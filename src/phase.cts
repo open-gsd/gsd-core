@@ -5859,8 +5859,8 @@ function undoRemoval(
   return { roadmapRestored, complete: true };
 }
 
-/** A `.removing-ROADMAP.md`, or its record, that stayed. */
-type RoadmapCopyLeft = { path: string; code: string; git_ignored: boolean };
+/** A `.removing-ROADMAP.md`, or its record, that stayed; `record` when the copy keeps the record too. */
+type RoadmapCopyLeft = { path: string; code: string; git_ignored: boolean; record?: string };
 
 /**
  * #7521: deletes the ROADMAP.md copy, then the record, its own step: the removal or its undo is already
@@ -5872,18 +5872,49 @@ function deleteRemovalFiles(ctx: ProjectContext, copy: string, record: string): 
     try {
       fs.rmSync(file, { force: true });
     } catch (err) {
-      const [parent, name] = [path.dirname(file), path.basename(file)];
-      if (file === copy) excludeFromGit(parent, path.basename(record));
-      excludeFromGit(parent, name);
-      return { path: toPosixPath(path.relative(ctx.projectRoot, file)), code: codeOf(err), git_ignored: isIgnoredByGit(parent, name) };
+      const kept = file === copy ? [copy, record] : [record];
+      for (const each of kept) excludeFromGit(path.dirname(each), path.basename(each));
+      const relative = (each: string): string => toPosixPath(path.relative(ctx.projectRoot, each));
+      return {
+        path: relative(file),
+        code: codeOf(err),
+        git_ignored: kept.every((each) => isIgnoredByGit(path.dirname(each), path.basename(each))),
+        ...(file === copy ? { record: relative(record) } : {}),
+      };
     }
   }
   return null;
 }
 
+/** `deleteRemovalFiles` once the removal is complete, with the warning about what stayed. */
+function removeRemovalFiles(ctx: ProjectContext, targetPhase: string, copy: string, record: string): RoadmapCopyLeft | null {
+  const left = deleteRemovalFiles(ctx, copy, record);
+  if (left) process.stderr.write(`Warning: phase ${targetPhase} is removed, but ${roadmapCopyNotice(left)}\n`);
+  return left;
+}
+
+/**
+ * #7521: what another `phase remove` changes: its unfinished leftovers, ROADMAP.md and the names in
+ * phases/. The leftovers are read first, as a removal deletes its record last.
+ */
+function phasesState(planning: string): string {
+  const names = (dir: string): string[] => {
+    try {
+      return fs.readdirSync(dir).sort();
+    } catch {
+      return [];
+    }
+  };
+  const leftovers = names(planning).filter((name) => name.startsWith(UNFINISHED));
+  const roadmap = phaseLocatorMod.removalFileHash(path.join(planning, 'ROADMAP.md'));
+  const folders = names(path.join(planning, 'phases')).filter((name) => !name.startsWith('.') || name.startsWith(UNFINISHED));
+  return JSON.stringify([leftovers, roadmap, folders]);
+}
+
 /** What a message says about a copy that stayed. */
-function roadmapCopyNotice({ path: copy, code, git_ignored: ignored }: RoadmapCopyLeft): string {
+function roadmapCopyNotice({ path: copy, code, git_ignored: ignored, record }: RoadmapCopyLeft): string {
   return `${quotedName(copy)} could not be deleted (${code}). \`phase remove\` refuses while it is there: delete it by hand.`
+    + (record === undefined ? '' : ` ${quotedName(record)} stays with it: delete that too.`)
     + (ignored ? '' : ' git does not ignore it.');
 }
 
@@ -5937,18 +5968,8 @@ function summaryFilesAtRisk(phaseDir: string): SummaryFilesAtRisk {
   return {
     files,
     uncounted: files.filter((file) => !counted.includes(file)),
-    instances: files.map((file) => fileInstance(phaseDir, file)),
+    instances: files.map((file) => phaseLocatorMod.removalFileInstance(phaseDir, file)),
   };
-}
-
-/** #7521: which file `file` under `phaseDir` is and how it was last written, so a rewritten one is told apart. */
-function fileInstance(phaseDir: string, file: string): string {
-  try {
-    const { dev, ino, size, mtimeNs } = fs.lstatSync(path.join(phaseDir, file), { bigint: true });
-    return `${file}\0${dev}:${ino}:${size}:${mtimeNs}`;
-  } catch {
-    return `${file}\0`;
-  }
 }
 
 /** A path under the project as a message names it. */
@@ -5965,9 +5986,11 @@ function refuseBlockedPath(ctx: ProjectContext, targetPhase: string, { blocked, 
 interface PhaseRemoval {
   /** Where the removed phase's folder waits to be deleted; null when the phase had none. */
   setAside: string | null;
-  /** The summary files that folder held when it was checked, each as `fileInstance` saw it. */
+  /** The summary files that folder held when it was checked, each as `removalFileInstance` saw it. */
   summaries: string[];
   copyLeft: RoadmapCopyLeft | null;
+  /** The ROADMAP.md copy and the record, kept while the set-aside folder still has its unfinished name. */
+  pending: { copy: string; record: string } | null;
   report: {
     removed: string;
     directory_deleted: string | null;
@@ -6042,10 +6065,11 @@ function cmdPhaseRemove(
   };
   let locked = false;
   let removal: PhaseRemoval | null = null;
+  const seenBeforeLock = phasesState(planning);
   try {
     removal = withPlanningLock(ctx, () => {
       locked = true;
-      return withStateLock(statePath, () => removePhaseFromPlanning(ctx, targetPhase, options, raw));
+      return withStateLock(statePath, () => removePhaseFromPlanning(ctx, targetPhase, options, raw, seenBeforeLock));
     });
   } catch (err) {
     // Only taking the STATE.md lock can run out of a lock budget here.
@@ -6058,10 +6082,19 @@ function cmdPhaseRemove(
   if (removal === null) return;
 
   const leftBehind = removal.setAside === null ? null : deleteSetAsideFolder(ctx, targetPhase, removal.setAside, removal.summaries);
+  let { copyLeft } = removal;
+  if (removal.pending !== null) {
+    const { copy, record } = removal.pending;
+    if (leftBehind === null) {
+      copyLeft = removeRemovalFiles(ctx, targetPhase, copy, record);
+    } else if (leftBehind.code !== undefined) {
+      for (const file of [copy, record]) excludeFromGit(path.dirname(file), path.basename(file));
+    }
+  }
   const { removed, directory_deleted, ...changes } = removal.report;
   const left = {
     ...(leftBehind ? { directory_left_behind: leftBehind } : {}),
-    ...(removal.copyLeft ? { roadmap_copy_left_behind: removal.copyLeft } : {}),
+    ...(copyLeft ? { roadmap_copy_left_behind: copyLeft } : {}),
   };
   output({ removed, directory_deleted, ...left, ...changes }, raw);
   // #3227: unconditional here because the ROADMAP.md rewrite above always runs before this line is
@@ -6117,6 +6150,7 @@ function removePhaseFromPlanning(
   targetPhase: string,
   options: PhaseRemoveOptions,
   raw: boolean,
+  seenBeforeLock: string,
 ): PhaseRemoval | null {
   const planning = planningDir(ctx);
   const roadmapPath = path.join(planning, 'ROADMAP.md');
@@ -6141,8 +6175,16 @@ function removePhaseFromPlanning(
     const names = unfinished.map((target) => toPosixPath(path.relative(ctx.projectRoot, target)));
     error(
       `Phase ${targetPhase}: an earlier removal did not finish and left ${phaseLocatorMod.unfinishedRemovalList(names)}. `
-      + 'Later phases may already carry new numbers. Nothing was changed. '
+      + 'Later phases may already carry new numbers. Nothing was changed. Do not commit what is named. '
       + phaseLocatorMod.unfinishedRemovalAdvice(planning, names),
+    );
+  }
+
+  // #7521: the same number may name another phase than it did when this command was typed.
+  if (phasesState(planning) !== seenBeforeLock) {
+    error(
+      `Phase ${targetPhase}: another command changed the phases while this one waited. Nothing was changed. `
+      + 'Check ROADMAP.md, then run it again if the phase is still to be removed.',
     );
   }
 
@@ -6628,6 +6670,7 @@ function removePhaseFromPlanning(
     renames: toRenumber.map(({ from, to }) => [from, to]),
     before: phaseLocatorMod.removalHash(roadmapBefore),
     state: phaseLocatorMod.removalFileHash(statePath),
+    seen: checkedSummaries,
   };
   const mode = fs.statSync(roadmapPath).mode & 0o777;
   const saveRecord = (): void => platformRestoreFileSync(recordPath, phaseLocatorMod.removalRecordBytes(record), { mode });
@@ -6866,13 +6909,15 @@ function removePhaseFromPlanning(
   } catch {
     if (renameTookEffect(setAside, finished)) setAside = finished;
   }
-  const copyLeft = deleteRemovalFiles(ctx, backup, recordPath);
-  if (copyLeft) process.stderr.write(`Warning: phase ${targetPhase} is removed, but ${roadmapCopyNotice(copyLeft)}\n`);
+  // A folder that kept its unfinished name still counts as one, so the record stays until it is gone.
+  const pending = path.basename(setAside).startsWith(UNFINISHED) ? { copy: backup, record: recordPath } : null;
+  const copyLeft = pending === null ? removeRemovalFiles(ctx, targetPhase, backup, recordPath) : null;
 
   return {
     setAside,
     summaries: checkedSummaries,
     copyLeft,
+    pending,
     report: {
       removed: targetPhase,
       directory_deleted: targetDir,

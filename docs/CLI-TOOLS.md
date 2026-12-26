@@ -482,14 +482,25 @@ titles. Names in the record are only printed:
 
 | State | Advice |
 |---|---|
-| `ROADMAP.md` is the text from before and the removal is not marked written | It was not rewritten: rename back the folders listed, newest first (at most five at a time, the files inside too), move the set-aside folder back, delete what else is named, retry |
+| `ROADMAP.md` is the text from before and the removal is not marked written | It was not rewritten: rename back the folders listed, newest first (at most five at a time, the files inside too), move the set-aside folder of the record back, delete what else is named, retry. Another set-aside folder is pointed out |
 | `ROADMAP.md` is the text the removal wrote, or the removal is marked written | It is done: check the phase count in `STATE.md` (unless marked written), delete what is named, do not run it again |
-| `ROADMAP.md` is neither | Another program changed it, so this cannot be told: the folders carrying new numbers are listed; make the folders and `ROADMAP.md` agree before anything else, then retry only if `ROADMAP.md` still has the numbers from before the removal |
+| Anything else | The compare text, below |
 | Only a temporary file of the record is left | Nothing was renamed: delete what is named, retry |
-| No readable record | The same, without the names |
+
+The compare text is given when another program changed `ROADMAP.md`, when it is
+the old text although the removal is marked written, when the set-aside folder is
+not the record's, and when the record cannot be read. It says to make the folders
+and `ROADMAP.md` agree before anything else, and to retry only if `ROADMAP.md`
+still numbers its phases as before; with no renames planned, only if it still
+lists the removed phase as the copy does; with no record, only if both hold.
 
 For a phase with no `ROADMAP.md` entry both texts are equal; a changed
 `STATE.md` then says the removal got there.
+
+A summary that the removal did not see, or that was rewritten since, in a
+set-aside folder the text does not say to move back is named first: move it out
+before deleting the folder. A record is read only when every folder name in it is
+one plain path segment, and every name it prints is cut short.
 
 Order of a `phase remove` (every convention):
 
@@ -512,7 +523,7 @@ Order of a `phase remove` (every convention):
 4. The record is marked written, the folder is renamed to
    `.removed-<folder>-<8 hex digits>`, a finished name that blocks nothing, and
    then the copy and the record are deleted. The record stays while the copy
-   does.
+   does, and both stay while the folder keeps its `.removing-` name.
 5. The locks are released and that folder is deleted. The phase is removed
    either way: when the folder stays, the command exits 0, warns on stderr, and
    adds `directory_left_behind` to the JSON, with `path`, `git_ignored` and one
@@ -523,15 +534,21 @@ Order of a `phase remove` (every convention):
    `git_ignored` is what `git check-ignore` answers for the folder. Move what you
    need out of it, then delete it by hand. A `.removing-ROADMAP.md`, or a record,
    that cannot be deleted is reported the same way, as `roadmap_copy_left_behind`
-   with `path`, `code` and `git_ignored`, and `phase remove` refuses while it is
-   there.
+   with `path`, `code` and `git_ignored` (and `record` when the copy keeps the
+   record too), and `phase remove` refuses while it is there.
+
+A second `phase remove` started while one is running waits for the lock and then
+refuses, changing nothing, when the leftovers, `ROADMAP.md` or the names in
+`.planning/phases` are no longer what they were when it started.
 
 One limit is accepted: once the folder has its `.removed-` name the removal is
 complete, even if the command is killed before it reports, so running the same
 command again removes the phase that now has that number.
 
 A command that was killed leaves its `.removing-` entries, and `phase remove`
-refuses until they are gone. When the folder could not be renamed to its finished
+refuses until they are gone. git does not ignore them (the record, the copy, the
+set-aside folder), so do not commit them: a `gsd-tools commit` without `--files`
+stages all of `.planning/`. When the folder could not be renamed to its finished
 name and could not be deleted, it keeps the `.removing-` name and blocks in the
 same way. `validate health` reports what is left as `W034`; nothing repairs it
 automatically. `ROADMAP.md` and `STATE.md` that were links are regular files after a
