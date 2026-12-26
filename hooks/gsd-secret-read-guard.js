@@ -301,10 +301,11 @@ const MAX_NESTING_DEPTH = 3;
 // Work budget for one Bash command, in characters tokenized, across every
 // pass the scan makes over it (#5255): setCommandBudget sets it once, and every
 // reading, nested rescan, second look and heredoc pass spends from it. A
-// command holding a reading trigger (`$'`, `$"`, `$${`, `$$(`, or a quote with
-// `((` or `$[`; readsEachWay) is scanned under four readings and then, when
-// they find nothing, four more times by readAsBefore, so its text costs 8 times
-// its length; a nested body that holds one (`$( )`, backticks, `<( )`,
+// command holding a reading trigger (`$'`, `$"`, `$${`, `$$(`, a quote with
+// `((` or `$[`, a heredoc tag with a quoted `${…}`, or a `${…}` after a `"` that
+// holds a quote or a substitution; readsEachWay) is scanned under four readings
+// and then, when they find nothing, four more times by readAsBefore, so its text
+// costs 8 times its length; a nested body that holds one (`$( )`, backticks, `<( )`,
 // `eval`, `bash -c`, a heredoc or here-string fed to a shell) costs 8 times its
 // own length on top, at each level; and a command holding `<<` is scanned
 // again under #5513's other heredoc readings (findSecretReadUnderOtherReadings),
@@ -7411,6 +7412,39 @@ function scanEachWay(command, depth) {
   return scanCommand(command, depth, false) || unreadable;
 }
 
+// A `${…}` inside "…" that holds a quote (#7249). The plain reading opens no `${…}` inside "…" (dqElement), so it ends the
+// string at the nested quote: in `echo "${x#"'"}"; cat .env; : '"'` it then takes the `'` for an opening quote that runs to
+// the last `'` and hides `cat .env`, which every shell runs. The readings open the `${…}` and read its quotes as each shell
+// does. This only picks the commands they read, so it may match too much but must not end a `${` before ansiCBraceClose does:
+// an inner `${…}` takes a `}` of its own, and `\}` is text. A `$( )`, `<( )`, backtick span or bash 5.3 `${ cmd; }` (#5518)
+// inside can hold a `}` too, and where it ends is the readings' to say, so one counts as a match. Read as written: with
+// `\<newline>` already dropped, `\\` and a newline would leave a `\` that escapes the next character.
+// One pass, not a regex, which would be quadratic on `"${${${…`. It stops at the last `}`: a `${` with none after it never
+// closes, no shell runs what follows it, and the readings would only nest a call per `"${` of a long run.
+function quotedBraceHoldsQuote(command) {
+  const last = command.lastIndexOf('}');
+  const quote = command.indexOf('"');
+  if (quote === -1) return false;
+  let depth = 0;
+  for (let i = quote + 1; i < last; i++) {
+    const ch = command[i];
+    if (ch === '$' || ch === '<' || ch === '>') {
+      const next = afterContinuations(command, i + 1);
+      if (depth > 0 && command[next] === '(') return true;
+      if (ch === '$' && command[next] === '{') {
+        if (depth > 0 && /[ \t\n|]/.test(command[afterContinuations(command, next + 1)])) return true;
+        depth++;
+        i = next;
+      }
+    } else if (depth > 0) {
+      if (ch === '"' || ch === "'" || ch === '`') return true;
+      if (ch === '\\') i++;
+      else if (ch === '}') depth--;
+    }
+  }
+  return false;
+}
+
 // #6132: a heredoc tag with a quote or a backslash inside a `${…}` of its own, which can hide a `}` (`<<${x#'}'}`): bash and
 // zsh read the tag to its real end, the plain reading to the first `}`. A here-string (`<<<`) has no tag.
 function tagBraceQuoted(text) {
@@ -7433,7 +7467,8 @@ function readsEachWay(command) {
   return joined.includes("$'") || joined.includes('$"') || joined.includes('$${') || joined.includes('$$(')
     // zsh's arithmetic holding a quote (zshMathEnd): `$[`, `$((` and `((`.
     || ((joined.includes('"') || joined.includes("'")) && (joined.includes('((') || joined.includes('$[')))
-    || tagBraceQuoted(joined);
+    || tagBraceQuoted(joined)
+    || quotedBraceHoldsQuote(command);
 }
 
 // A Bash block for a read of the secret file `text` names.
@@ -7976,12 +8011,14 @@ function isDebuggerAgent(value) {
 // readsEachWay flags is read the way findSecretRead reads it (#5441): under
 // bash's, zsh's and dash's readings, then the plain one, and a launch any of
 // them finds is the answer, so `claude --agent $'gsd-debugger'` is a launch as
-// the unquoted spelling is. readsEachWay joins `\<newline>` continuations first
-// (bash joins them before it reads a quote), then flags dollar-quoting (`$'`,
-// `$"`), a `$${` or `$$(`, and a quote in a command that also holds `((` or
-// `$[`, so `(( n = 1 )); echo "x"` is read every way too. Each body the scan
-// rescans (a substitution, an `eval` operand, a `bash -c` body) comes back
-// through here and picks its own readings, so
+// the unquoted spelling is. readsEachWay looks past `\<newline>` continuations
+// (bash joins them before it reads a quote) and flags dollar-quoting (`$'`,
+// `$"`), a `$${` or `$$(`, a quote in a command that also holds `((` or
+// `$[`, so `(( n = 1 )); echo "x"` is read every way too, a heredoc tag with a
+// quoted `${…}` (tagBraceQuoted), and a `${…}` after a `"` that holds a quote or
+// a substitution (quotedBraceHoldsQuote). Each body the scan rescans (a
+// substitution, an `eval` operand, a `bash -c` body) comes back through here and
+// picks its own readings, so
 // `bash -c $'claude --agent gsd-debugger'` is decoded by the reading and then
 // read again. A command readsEachWay does not flag gets the plain scan alone,
 // which is the check as it was before #5441.
