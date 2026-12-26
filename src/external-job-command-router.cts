@@ -51,7 +51,7 @@ function routeExternalJobCommand({ args, cwd, error }: RouteExternalJobCommandOp
     args,
     subcommands: ['poll', 'show', 'submit'],
     handlers: { poll: run('poll'), show: run('show'), submit: run('submit') },
-    unknownMessage: (_sub: string, available: string[]) => `Usage: external-job <${available.join('|')}> ...`,
+    unknownMessage: (_sub: string, available: string[]) => `Unknown external-job subcommand. Available: ${available.join(', ')}`,
     error,
     cwd,
   });
