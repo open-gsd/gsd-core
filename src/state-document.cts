@@ -1604,7 +1604,11 @@ export const STATUS_EXACT_TOKENS: Readonly<Record<string, string>> = Object.free
  * NOTHING and passes through verbatim, the same discipline #1070 applies to
  * "Complete but needs manual QA".
  */
-export const STATUS_ANCHORED_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
+/**
+ * #7461: the statuses the phase commands write, the whole value, for every id
+ * shape. Both lists below take them from here.
+ */
+const PHASE_STATUS_SHAPES: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
   // begin-phase / planned transitions write `Executing Phase ${N}`.
   [/^executing phase\s+\S+$/, 'executing'],
   [/^planning phase\s+\S+$/, 'planning'],
@@ -1612,6 +1616,10 @@ export const STATUS_ANCHORED_PATTERNS: ReadonlyArray<readonly [RegExp, string]> 
   // phase-complete verbs write `Phase ${N} complete` (state.cts) — the exact
   // shape the #3578 demote guard then re-checks against the disk counters.
   [/^phase\s+\S+\s+complete$/, 'completed'],
+] as const);
+
+export const STATUS_ANCHORED_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
+  ...PHASE_STATUS_SHAPES,
   // milestoneCompleteCore writes `${version} milestone complete` (terminal,
   // ADR-2207); the version label is a single token (milestone.cts's charset
   // validation admits letters, digits, '.', '-', '_').
@@ -1784,6 +1792,8 @@ export const KNOWN_STATUS_PATTERNS: RegExp[] = [
   /^Planning Phase\s+\d+/i,
   /^Phase\s+\d+\s+complete/i,
   /^Verifying Phase\s+\d+/i,
+  // The same for an id that is not a plain number (`11-01`, `AB-29`, `AUTH`).
+  ...PHASE_STATUS_SHAPES.map(([pattern]) => new RegExp(pattern.source, 'i')),
   /^Phase complete/i,
   // #1070: LLM executors (e.g. OpenCode) may write "Complete ✓" or bare "Complete"
   // when finishing a phase.  Only bare terminal markers yield to the next phase's

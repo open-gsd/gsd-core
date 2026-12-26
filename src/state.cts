@@ -8925,13 +8925,13 @@ function completePhaseUnderLock(
   const read = statePhaseReadContext(ctx);
   const subject = stateSubjectPhase(change.phase, read);
   const { stored } = statePointerPhases(existingFm, body, read, subject);
-  // Where only zero padding differs, the id is written as the file records it, in every place.
-  const phase = stored !== null && unpaddedPhaseId(stored) === unpaddedPhaseId(change.phase) ? stored : change.phase;
-
   // #3489: the project moved past this phase, so marking it complete again would roll STATE.md back.
   if (stored !== null && !sameStatePhase(stored, subject, read)) {
     return { content, updated: [], pointerMove: null, data: { superseded: true } };
   }
+  // The id is written as the file records that phase (`11-01` for `11`, `05` for `5`), in every place.
+  // Where only the letter case differs, the id given is written.
+  const phase = stored !== null && stored.toUpperCase() !== change.phase.toUpperCase() ? stored : change.phase;
   const display = phaseDisplayFor(ctx, phase);
   const today = realClock.localToday();
   const fields: string[] = [];

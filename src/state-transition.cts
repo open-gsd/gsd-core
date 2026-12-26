@@ -1987,16 +1987,66 @@ export function statePhaseId(value: unknown, read: StatePhaseReadContext = {}, o
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   const text = String(value).trim().replace(/^Phase[ \t]+/i, '');
   const { convention, directoryContext } = read;
+  const asked = (id: string) => id.toUpperCase() === own?.toUpperCase();
   if (directoryContext?.phaseNaming === 'custom' && convention !== 'bracket') {
-    const token = text.split(/[ \t:]/, 1)[0].replace(/\.$/, '');
+    const token = leadingWord(text);
     const query = token ? phaseIdMod.customPhaseQuery(token, directoryContext) : null;
-    // A custom id nothing lists or records has a digit, or it is the one asked for.
-    if (query && (query.listed || query.recordedId !== undefined || /\d/.test(token)
-      || token.toUpperCase() === own?.toUpperCase())) return token;
+    // A custom id nothing lists or records is made of an id's characters and has a digit, or a phase command
+    // marked its line; or it is the one asked for.
+    if (query && (query.listed || query.recordedId !== undefined || asked(token)
+      || (CUSTOM_ID_SHAPE_RE.test(token) && (/\d/.test(token) || WRITTEN_MARKER_RE.test(afterPhaseName(text)))))) return token;
   }
   const parsed = parsePhaseFromProse(text, convention, directoryContext).phase;
   if (parsed === null || convention === 'bracket') return parsed;
   return WHOLE_PHASE_ID_RE.exec(text)?.[0] ?? parsed;
+}
+
+const CUSTOM_ID_SHAPE_RE = /^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?$/;
+/** The markers `begin-phase`, `planned-phase` and `complete-phase` put on a `Phase` line. */
+const WRITTEN_MARKER_RE = /—\s*(?:EXECUTING|READY TO EXECUTE|COMPLETE)\b/i;
+
+function leadingWord(text: string): string {
+  return text.trim().split(/[ \t:]/, 1)[0].replace(/\.$/, '');
+}
+
+/** A `Phase` line value without the `(name)` after its id, whose words are no marker. */
+function afterPhaseName(line: string): string {
+  const named = /^[ \t]*(?:Phase[ \t]+)?[^\s(]+[ \t]+\(/i.exec(line);
+  if (named === null) return line;
+  let depth = 1;
+  for (let i = named[0].length; i < line.length; i++) {
+    if (line[i] === '(') depth++;
+    else if (line[i] === ')' && --depth === 0) return line.slice(i + 1);
+  }
+  return line;
+}
+
+/** The phase a `Status` value says is executing, with or without a glyph before it. */
+function executingStatusId(status: string | null): string | null {
+  return /Executing Phase\s+(\S+)/i.exec(status ?? '')?.[1] ?? null;
+}
+
+/**
+ * Reads the ids of `body`, fences already masked. Under custom naming a plain
+ * word is one in `Current Phase` and `current_phase` too, where `Status` or a
+ * marked `Phase` line says these commands wrote it as an id.
+ */
+function statePhaseReader(body: string, read: StatePhaseReadContext, own?: string): (value: unknown) => string | null {
+  const written = new Set<string>();
+  if (read.directoryContext?.phaseNaming === 'custom' && read.convention !== 'bracket') {
+    const status = stateExtractField(body, 'Status');
+    const line = stateExtractField(sliceCurrentPositionSection(body) ?? '', 'Phase');
+    const said = [
+      executingStatusId(status),
+      /Phase\s+(\S+)\s+complete\b/i.exec(status ?? '')?.[1],
+      line !== null && WRITTEN_MARKER_RE.test(afterPhaseName(line)) ? leadingWord(line) : null,
+    ];
+    for (const word of said) if (word) written.add(word.toUpperCase());
+  }
+  return (value) => statePhaseId(value, read, own)
+    ?? (typeof value === 'string' && written.has(leadingWord(value).toUpperCase())
+      ? statePhaseId(value, read, leadingWord(value))
+      : null);
 }
 
 const HYPHENATED_PHASE_ID_RE = /^\d+[A-Z]?-\d/i;
@@ -2041,25 +2091,26 @@ export function statePointerPhases(
     stateExtractField(visible, 'Current Phase'),
     stateExtractField(sliceCurrentPositionSection(visible) ?? '', 'Phase'),
   ];
-  const [header, line] = raws.map((raw) => statePhaseId(raw, read, own));
+  const idOf = statePhaseReader(visible, read, own);
+  const [header, line] = raws.map(idOf);
   const lines = [header, line].filter((id) => id !== null);
-  const key = statePhaseId(fm['current_phase'], read, own);
+  const key = idOf(fm['current_phase']);
   const shortened = key !== null && raws.some((raw) => {
-    const id = statePhaseId(raw, read, own);
+    const id = idOf(raw);
     const short = parsePhaseFromProse(raw, read.convention, read.directoryContext).phase;
     return id !== null && short !== null && !samePhaseKey(id, key, read) && samePhaseKey(short, key, read);
   });
   return {
     all: key === null || shortened ? lines : [key, ...lines],
     position: lines.length > 0 || key === null ? lines : [key],
-    // What the file records as its phase (#3489): the key, else `Current Phase`.
-    stored: key === null || shortened ? header : key,
+    // What the file records as its phase (#3489): the key, else `Current Phase`; a shortened key is the line's id.
+    stored: shortened ? header ?? line : key ?? header,
   };
 }
 
 /** Whether a `Phase:` line value carries the `— EXECUTING` marker `begin-phase` writes. */
 export function hasExecutingMarker(line: string): boolean {
-  return /—\s*EXECUTING\b/i.test(line);
+  return /—\s*EXECUTING\b/i.test(afterPhaseName(line));
 }
 
 /**
@@ -2077,9 +2128,9 @@ function executingPhaseOtherThan(body: string, planned: string | number, read: S
     id = hasExecutingMarker(line) ? statePhaseId(line, read, own) : null;
   } else {
     // With no such line: the `Current Phase` header, where `Status` says that same phase is executing.
-    const header = statePhaseId(stateExtractField(visible, 'Current Phase'), read, own);
-    const said = /^Executing Phase\s+(\S+)/i.exec(stateExtractField(visible, 'Status')?.trim() ?? '')?.[1];
-    id = header !== null && said !== undefined && sameStatePhase(header, said, read) ? header : null;
+    const header = statePhaseReader(visible, read, own)(stateExtractField(visible, 'Current Phase'));
+    const said = executingStatusId(stateExtractField(visible, 'Status'));
+    id = header !== null && said !== null && sameStatePhase(header, said, read) ? header : null;
   }
   return id === null || sameStatePhase(id, own, read) ? null : id;
 }
