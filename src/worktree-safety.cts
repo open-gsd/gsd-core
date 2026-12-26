@@ -957,7 +957,6 @@ function rescueSummaryArtifacts(
   const failures: Array<{ relPath: string; error: string }> = [];
 
   for (const { absPath, relPath, dest } of uncommittedSummaries(worktreePath, repoRoot, deps)) {
-
     // A spurious rescue is usually a no-op: the copy is skipped when the main tree already holds identical content
     // (which is also what guards the #706 merge collision). A divergent dest is overwritten, but only uncommitted
     // main-tree content could be lost (committed content is git-recoverable). `reap-orphans` does not come here.
@@ -1032,9 +1031,8 @@ function statusLines(
 }
 
 /**
- * Why `reap-orphans` must keep a dead owner's folder, or null when it may be removed. It runs unattended and its output
- * is discarded, so it never overwrites a SUMMARY in the main tree, and it copies one only after nothing else keeps the
- * folder. A deletion that was not staged is not work here: a removal that stopped partway leaves those, and the merged
+ * Why `reap-orphans` must keep a dead owner's folder, or null when it may be removed. It runs unattended, so it never
+ * overwrites a SUMMARY in the main tree, and it copies one only after nothing else keeps the folder. A deletion that was not staged is not work here: a removal that stopped partway leaves those, and the merged
  * branch has the files. (The seam trims stdout, so the first line may have lost its leading space.)
  */
 function orphanKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDeps): { reason: string; why: string } | null {
@@ -1058,6 +1056,8 @@ function orphanKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDep
   if (differing.length > 0) {
     return { reason: 'summary_rescue_failed', why: `kept, the main checkout holds a different or unreadable ${differing.join(', ')}` };
   }
+  const ignored = ignoredKeptFor(worktreePath, repoRoot, deps, new Set(summaries.map((s) => s.relPath)));
+  if (ignored !== null) return ignored;
 
   const mkdirSync = deps.mkdirSync || ((d: string, o?: { recursive?: boolean }) => fs.mkdirSync(d, o));
   // Exclusive: a file that appears after the look above is not overwritten either.
@@ -1073,6 +1073,27 @@ function orphanKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDep
   return null;
 }
 
+/**
+ * What a folder with a clean `status` can still lose (#7318): a repository inside an ignored folder, and ignored secrets
+ * or user data (ADR-5812 decisions 3 and 4). `rescued` are the SUMMARY files the caller copies or found equal.
+ */
+function ignoredKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDeps, rescued: Set<string>): { reason: string; why: string } | null {
+  const stat = (deps.lstatSafe || defaultLstatSafe)(worktreePath);
+  const walk = stat === null ? null : walkResidue(worktreePath, stat, deps, true);
+  if (walk?.nestedRepo) return { reason: 'residue_contains_repository', why: 'holds another repository and is kept' };
+  if (walk?.overLimit) return { reason: 'residue_unverified', why: 'kept, it has too many entries to check' };
+  if (walk === null || walk.unreadable || walk.ageUnknown) return { reason: 'residue_unreadable', why: 'kept, it could not be read in full' };
+
+  const held = new Set<string>();
+  const data = residueHoldsUserData(deps.execGit || execGitDefault, repoRoot, worktreePath, held, rescued);
+  if (data === 'unverified') return { reason: 'residue_unverified', why: 'kept, its ignored files could not be listed' };
+  if (data === 'present') {
+    const named = [...held].slice(0, 5).join(', ');
+    return { reason: 'residue_has_user_data', why: `kept, it holds ignored files that the main checkout lacks: ${named}${held.size > 5 ? ', ...' : ''}` };
+  }
+  return null;
+}
+
 type UncommittedWork =
   | { kind: 'rescue_failed'; detail: string }
   | { kind: 'unreadable'; stderr: string }
@@ -1083,8 +1104,8 @@ type UncommittedWork =
  * the main tree first; `lines` is what `status` shows besides the copied files.
  */
 function uncommittedWork(worktreePath: string, repoRoot: string, deps: WorktreeDeps): UncommittedWork {
-  // Safety net: the executor leaves <quick_id>-SUMMARY.md uncommitted by contract, and the orchestrator commits it.
-  // Mirrors the quick.md shell fallback (#2296, #2070, #2838, #3804).
+  // Safety net: the executor leaves <quick_id>-SUMMARY.md uncommitted by contract, and the orchestrator commits it
+  // (#2296, #2070, #2838, #3804).
   const { rescuedRelPaths, failures } = rescueSummaryArtifacts(worktreePath, repoRoot, deps);
   if (failures.length > 0) return { kind: 'rescue_failed', detail: failures.map((f) => `${f.relPath}: ${f.error}`).join('; ') };
   return statusLines(worktreePath, repoRoot, deps.execGit || execGitDefault, rescuedRelPaths);
@@ -3000,7 +3021,7 @@ interface ReapResult {
   reason: string;
   /** ADR-5812 D6: the top-level names a removed residue directory held. */
   contents?: string[];
-  /** #7318: on a `remove_stalled` row only: what stopped changing, and what is left. */
+  /** #7318: why the admin-directory pass kept a folder, or what a stalled removal left. */
   detail?: string;
 }
 
@@ -3211,6 +3232,14 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
       continue;
     }
 
+    // A submodule checked out here keeps its repository, with commits no one else may have, in this admin entry, and
+    // `remove` deletes it even when `status` is clean, or when the folder is already gone (#7318).
+    const modules = path.join(adminDir, 'modules');
+    if (lstatSafe(modules) !== null && readDirSafe(modules)?.length !== 0) {
+      results.push({ path: worktreePath, status: 'skipped', reason: 'residue_contains_repository', detail: `${gitKnownPath} has a submodule repository in ${modules}; its lock and branch are kept` });
+      continue;
+    }
+
     // 4d. Uncommitted work (#7318): `remove --force` would delete it without a word. Checked before the unlock, so a
     // row skipped here keeps its lock. A folder that is gone or has lost `.git` is not asked, since `git -C` would
     // walk up and answer for the enclosing repository; `remove` refuses a folder without `.git`.
@@ -3374,9 +3403,10 @@ interface ResidueWalk {
 /**
  * D3 walk: one pass that never follows a link, bounded at RESIDUE_WALK_LIMIT entries. It finds a repository at any
  * depth (a `.git` entry, or a bare `HEAD` + `objects` + `refs` layout, names case-folded), the newest timestamp of
- * any entry, and every `.gitignore` (D2 asks whether each is tracked).
+ * any entry, and every `.gitignore` (D2 asks whether each is tracked). `ownGit`: a registered worktree, whose own
+ * top-level `.git` is not another repository.
  */
-function walkResidue(dir: string, dirStat: fs.Stats, deps: WorktreeDeps): ResidueWalk {
+function walkResidue(dir: string, dirStat: fs.Stats, deps: WorktreeDeps, ownGit = false): ResidueWalk {
   const limit = deps.residueWalkLimit ?? RESIDUE_WALK_LIMIT;
   const readDirSafe = deps.readDirSafe || ((d: string): string[] | null => readDirBounded(d, limit + 1));
   const lstatSafe = deps.lstatSafe || defaultLstatSafe;
@@ -3395,7 +3425,8 @@ function walkResidue(dir: string, dirStat: fs.Stats, deps: WorktreeDeps): Residu
     const names = readDirSafe(abs);
     if (names === null) { out.unreadable = true; continue; }
     const folded = new Set(names.map((n) => n.toLowerCase()));
-    if (folded.has('.git') || (folded.has('head') && folded.has('objects') && folded.has('refs'))) out.nestedRepo = true;
+    const gitEntry = folded.has('.git') && !(ownGit && rel === '');
+    if (gitEntry || (folded.has('head') && folded.has('objects') && folded.has('refs'))) out.nestedRepo = true;
     for (const name of names) {
       out.entries += 1;
       if (out.entries > limit) { out.overLimit = true; return out; }
@@ -3540,13 +3571,13 @@ function residueHoldsWork(execGit: ExecGitFn, readDirSafe: (dir: string) => stri
  * candidate loses nothing. Anything else (absent in the main checkout, different, not a regular file, unreadable, or
  * a main-checkout path that leads into the candidate through a link) is not a copy.
  */
-function isHarnessCopy(topLevel: string, dir: string, realDir: string, rel: string): boolean {
+function isHarnessCopy(topLevel: string, dir: string, realDir: string, rel: string, maxBytes = RESIDUE_COPY_MAX_BYTES): boolean {
   try {
     const mine = path.join(dir, rel);
     const theirs = path.join(topLevel, rel);
     const a = fs.lstatSync(mine);
     const b = fs.lstatSync(theirs);
-    if (!a.isFile() || !b.isFile() || a.size > RESIDUE_COPY_MAX_BYTES || b.size > RESIDUE_COPY_MAX_BYTES) return false;
+    if (!a.isFile() || !b.isFile() || a.size > maxBytes || b.size > maxBytes) return false;
     if (isContainedIn(canonicalPath(theirs), realDir)) return false;
     return fs.readFileSync(mine).equals(fs.readFileSync(theirs));
   } catch {
@@ -3558,25 +3589,31 @@ function isHarnessCopy(topLevel: string, dir: string, realDir: string, rel: stri
  * D4 (maintainer ruling on #5812): ignored files are disposable, except an ignored secret or user-data file the
  * harness did not create. Listed with `git ls-files --others --ignored` against an empty throwaway index, so every
  * ignored match is seen, including files inside a wholly ignored directory such as `node_modules/`.
+ *
+ * `rescued` (#7318): `dir` is a registered worktree, not residue. git is asked in it, against its own index, so a
+ * committed file is never listed; the SUMMARY files named are the caller's to copy, and a byte-equal file of any size
+ * is a copy, so that planning files a project does not commit do not keep every folder.
  */
-function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string, held?: Set<string>): 'none' | 'present' | 'unverified' {
-  return withThrowawayIndex((index): 'none' | 'present' | 'unverified' => {
-    const listed = execGit(
-      ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${path.dirname(index)}`, '--work-tree', dir, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...RESIDUE_USER_DATA_PATHSPECS],
+function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string, held?: Set<string>, rescued?: Set<string>): 'none' | 'present' | 'unverified' {
+  const list = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...RESIDUE_USER_DATA_PATHSPECS];
+  const listed = rescued !== undefined
+    ? execGit(['-c', 'core.fsmonitor=false', '-C', dir, ...list], { cwd: topLevel })
+    : withThrowawayIndex<GitResult | null>((index) => execGit(
+      ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${path.dirname(index)}`, '--work-tree', dir, ...list],
       { cwd: topLevel, env: { GIT_INDEX_FILE: index } },
-    );
-    if (!gitResultOk(listed)) return 'unverified';
-    const realDir = canonicalPath(dir);
-    // #6512: with `held` every offending path is collected, not just the first.
-    let present = false;
-    for (const rel of listed.stdout.split('\0')) {
-      if (rel === '' || isHarnessCopy(topLevel, dir, realDir, rel)) continue;
-      if (held === undefined) return 'present';
-      present = true;
-      held.add(rel);
-    }
-    return present ? 'present' : 'none';
-  }, 'unverified');
+    ), null);
+  if (listed === null || !gitResultOk(listed)) return 'unverified';
+  const realDir = canonicalPath(dir);
+  const maxBytes = rescued === undefined ? RESIDUE_COPY_MAX_BYTES : Infinity;
+  // #6512: with `held` every offending path is collected, not just the first.
+  let present = false;
+  for (const rel of listed.stdout.split('\0')) {
+    if (rel === '' || rescued?.has(rel) || isHarnessCopy(topLevel, dir, realDir, rel, maxBytes)) continue;
+    if (held === undefined) return 'present';
+    present = true;
+    held.add(rel);
+  }
+  return present ? 'present' : 'none';
 }
 
 /**
