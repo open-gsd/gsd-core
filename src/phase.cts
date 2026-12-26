@@ -5931,10 +5931,10 @@ function changedSinceStart(ctx: ProjectContext, planning: string, startedAt: num
  * neither time can be set, the removal that is done does not fail.
  */
 function stampRemoval(planning: string): void {
-  const now = Date.now();
-  // A whole second would be read as a coarse file time.
-  const stamp = new Date(now % 1000 === 0 ? now - 1 : now);
   for (const name of ['phases', 'ROADMAP.md']) {
+    const now = Date.now();
+    // A whole second would be read as a coarse file time.
+    const stamp = new Date(now % 1000 === 0 ? now - 1 : now);
     try {
       fs.utimesSync(path.join(planning, name), stamp, stamp);
       return;

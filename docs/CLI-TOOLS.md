@@ -529,8 +529,9 @@ Order of a `phase remove` (every convention):
    phase folder is.
 4. The record is marked written, the folder is renamed to
    `.removed-<folder>-<8 hex digits>`, a finished name that blocks nothing, and
-   then the copy and the record are deleted, the record as the last change made
-   under the locks. The record stays while the copy does, and both stay while the
+   then the copy and the record are deleted, the record as the last file. After
+   that only the time of `.planning/phases` is set (see below). The record stays
+   while the copy does, and both stay while the
    folder keeps its `.removing-` name; the warning then names them, and so does
    `directory_left_behind`, as `kept`.
 5. The locks are released and that folder is deleted. The phase is removed
