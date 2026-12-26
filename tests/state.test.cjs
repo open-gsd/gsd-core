@@ -32044,22 +32044,79 @@ describe('#7460: Current Position and the text above the first heading are read 
     assert.strictEqual(statusLine7460(after), 'Phase complete — ready for verification');
   });
 
-  test('#7460: an empty `Plan:` beside a readable pair further down -> the pair is read and both are written', (t) => {
-    const state = positioned('Plan:', 'Status: In progress') + lines7459('', '## Progress', '', 'Current Plan: 1', 'Total Plans in Phase: 3');
-    const { json, after } = advance7460(t, { state });
+  const history = lines7459('', '## Previous Phase', '', 'Current Plan: 5', 'Total Plans in Phase: 5');
+  const twice = (project) => {
+    const first = cli7460(project);
+    const second = cli7460(project);
+    assert.strictEqual(second.after, first.after);
+    assert.notStrictEqual(second.json.reason, 'position_corrected', JSON.stringify(second.json));
+    return first;
+  };
+
+  test('#7460: a total only under `## Metrics` is read and never written', (t) => {
+    const state = positioned('**Current Plan:** 1', 'Status: In progress') + lines7459('', '## Metrics', '', 'Total Plans in Phase: 3');
+    const { json, after } = twice(project7460(t, { state }));
     assert.deepStrictEqual(pick7460(json, 'advanced', 'current_plan'), { advanced: true, current_plan: 2 });
-    assert.match(after, /^Current Plan: 2$/m);
-    assert.strictEqual(planLine7460(after), '2 of 3');
+    assert.match(after, /^\*\*Current Plan:\*\* 2$/m);
+    assert.match(after, /^## Metrics\n\nTotal Plans in Phase: 3$/m);
   });
 
-  test('#7460: a fallback to a pair further down corrects the header lines too, so a second call writes nothing', (t) => {
-    const state = titled('**Current Plan**: 3', 'Total Plans in Phase: 3', '', '## Current Position', '', 'Phase: 1', '**Plan:** ',
-      '', '## Session', '', 'Current Plan: 4', 'Total Plans in Phase: 4');
-    const project = project7460(t, { state, phases: { '01-one': plans7460('od') } });
-    const first = cli7460(project);
-    assert.match(first.after, /^\*\*Current Plan\*\*: 1$/m);
-    assert.strictEqual(cli7460(project).after, first.after);
+  for (const plan of ['Plan: —', 'Plan:', 'Plan: the second one']) {
+    test(`#7460: \`${plan}\` in the section and a history pair -> \`plan_position_unreadable\`, nothing written`, (t) => {
+      const state = positioned(plan, 'Status: In progress') + history;
+      const { json, after } = advance7460(t, { state });
+      assert.strictEqual(json.reason, 'plan_position_unreadable', JSON.stringify(json));
+      assert.ok(json.suggested, JSON.stringify(json));
+      assert.strictEqual(after, state);
+    });
+  }
+
+  test('#7460: `Current Plan` without a total in the section, a history pair -> the section is corrected', (t) => {
+    const state = positioned('Current Plan: 1', 'Status: In progress') + history;
+    const { json, after } = twice(project7460(t, { state }));
+    assert.deepStrictEqual(pick7460(json, 'previous_plan', 'current_plan'), { previous_plan: 1, current_plan: 2 });
+    assert.strictEqual(line7460(after, 'Current Plan'), '2');
+    assert.ok(after.includes(history), after);
   });
+
+  for (const [name, rows] of [['plain', ['Status:', 'Last activity:']], ['bold', ['**Status:**', '**Last Activity:**']]]) {
+    test(`#7460: empty ${name} \`Status\` and \`Last activity\` lines are filled`, (t) => {
+      const { json, after } = twice(project7460(t, { state: positioned('Plan: 3 of 3', ...rows), phases: { '01-one': plans7460('ddd') } }));
+      assert.match(after, /^(\*\*)?Status:(\*\*)? Phase complete — ready for verification$/m);
+      assert.match(after, new RegExp(`^(\\*\\*)?Last [Aa]ctivity:(\\*\\*)? ${TODAY7460}$`, 'm'));
+      assert.match(after, /^status: verifying$/m);
+      for (const field of ['Status', 'Last Activity']) assert.ok(json.updated.includes(field), JSON.stringify(json));
+    });
+  }
+
+  test('#7460: a line another section holds is read first -> `skipped` and a warning name the key', (t) => {
+    const state = titled('## Deploy', '', 'Status: Paused', '', '## Current Position', '', 'Phase: 1 (One)', 'Plan: 1 of 3',
+      'Status: Executing');
+    const { json, stderr, after } = advance7460(t, { state });
+    assert.strictEqual(json.advanced, true, JSON.stringify(json));
+    assert.deepStrictEqual(json.skipped, [{ field: 'status', reason: 'overridden_by_other_line' }]);
+    assert.match(stderr, /WARNING: .*status/);
+    assert.match(after, /^status: paused$/m);
+  });
+
+  test('#7460: later bold lines and an earlier `Current Plan` -> one `skipped` row per key', (t) => {
+    const state = titled('## Previous Phase', '', 'Current Plan: 5', '', '## Current Position', '', 'Phase: 1 (One)', 'Current Plan: 1',
+      'Total Plans in Phase: 3', 'Status: In progress', 'Last activity: 2026-01-01', '', '## Deploy', '',
+      '**Status:** Completed', '**Last Activity:** 2026-01-02');
+    const { json } = advance7460(t, { state, phases: { '01-one': plans7460('ddd') } });
+    assert.deepStrictEqual(json.skipped.map((row) => row.field).sort(), ['current_plan', 'last_activity', 'status']);
+  });
+
+  for (const [name, state] of [
+    ['an ordinary document', doc7460()],
+    ['a header and a section that agree', titled('**Status:** In progress', '', '## Current Position', '', 'Phase: 1 (One)', 'Plan: 1 of 3',
+      'Status: In progress')],
+  ]) {
+    test(`#7460: ${name} -> no \`skipped\` key`, (t) => {
+      const { json } = advance7460(t, { state });
+      assert.strictEqual('skipped' in json, false, JSON.stringify(json));
+    });
+  }
 
   test('#7460: with no Current Position section the whole body is read, `Plan` too', (t) => {
     const state = titled('## Status', '', 'Phase: 1', 'Plan: 1 of 3');
@@ -32121,7 +32178,14 @@ describe('#7460: `Status` with plans open and one summarized', () => {
     assert.strictEqual(statusLine7460(after), 'Completed by hand');
   });
 
-  for (const status of ['Ready to execute', 'Paused', 'Phase 1 complete']) {
+  for (const [plan, marks] of [['3 of 3', 'ddo'], ['2 of 3', 'doo'], ['3 of 5', 'doooo']]) {
+    test(`#7460: \`Paused\` with no plan finished since (\`${plan}\`) -> it stays`, (t) => {
+      const { after } = advance7460(t, { state: doc7460({ plan, status: 'Paused' }), phases: { '01-one': plans7460(marks) } });
+      assert.strictEqual(statusLine7460(after), 'Paused');
+    });
+  }
+
+  for (const status of ['Ready to execute', 'Phase 1 complete']) {
     test(`#7460: claims the last plan with \`${status}\` -> \`In progress\` on the first call`, (t) => {
       const project = project7460(t, { state: doc7460({ plan: '3 of 3', status }), phases: { '01-one': plans7460('ddo') } });
       const first = cli7460(project);
