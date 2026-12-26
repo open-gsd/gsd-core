@@ -175,6 +175,7 @@ const CALL_ARGUMENTS = {
   'gsd-core/workflows/code-review/steps/reviewer-rules.md': [raw('execute:post')],
   'gsd-core/workflows/discuss-phase.md': [raw('discuss:pre'), raw('discuss:post')],
   'gsd-core/workflows/execute-phase.md': [raw('execute:post'), TDD, raw('execute:wave:pre'), raw('execute:wave:post')],
+  'gsd-core/workflows/execute-phase/steps/per-plan-executor-routing.md': [['execute:wave:pre', '--into', 'executor']],
   'gsd-core/workflows/execute-phase/steps/pre-execute-gate-hooks.md': [raw('execute:pre')],
   'gsd-core/workflows/execute-phase/steps/tdd-gate-split-dispatch.md': [TDD],
   'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md': [TDD, raw('execute:post'), raw('verify:post'), raw('execute:post')],
