@@ -436,7 +436,7 @@ Artifacts:
 
 **Clean up temp files:**
 
-Remove the temp directory created by profile-sample (contains sample JSONL and analysis JSON):
+Remove the temp directory created by profile-sample (contains sample JSONL and analysis JSON). Set `TEMP_DIR` to {temp_dir} in this block:
 ```bash
 rm -rf "$TEMP_DIR"
 ```

@@ -32,6 +32,8 @@ Extract from $ARGUMENTS:
 - `--branch` → `BRANCH_NAME` (defaults to `workspace/$WORKSPACE_NAME`)
 - `--auto` → skip interactive questions
 
+Set `WORKSPACE_NAME`, `TARGET_PATH` and `BRANCH_NAME` to those values in each block that reads them, written single-quoted: a name only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, a branch only if it matches `^[A-Za-z0-9][A-Za-z0-9._/-]*$`, neither holding `..`, a path only if it holds no quote, `$`, backquote or newline, else stop. Write a path's leading `~/` as `"$HOME"/` before the quoted rest (quotes stop `~` expanding).
+
 **If `--name` is missing and not `--auto`:**
 
 
@@ -119,7 +121,7 @@ if [ -d "$TARGET_PATH" ] && [ "$(ls -A "$TARGET_PATH" 2>/dev/null)" ]; then
 fi
 ```
 
-2. **Source repos exist and are git repos** — for each repo path:
+2. **Source repos exist and are git repos** — run this once for each repo path. Set `REPO_PATH` to that path, single-quoted, under the same rule as section 2:
 ```bash
 if [ ! -d "$REPO_PATH/.git" ]; then
   echo "Error: Not a git repo: $REPO_PATH"
@@ -141,6 +143,8 @@ mkdir -p "$TARGET_PATH"
 ```
 
 ### For each repo:
+
+Set `SOURCE_REPO_PATH` and `REPO_NAME` to this repo's values, single-quoted, under the same rule as section 2.
 
 **Worktree strategy:**
 ```bash

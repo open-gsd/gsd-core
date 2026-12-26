@@ -184,6 +184,9 @@ const ARGUMENT_CAPTURE_LINES = new Set([
   '$ARGUMENTS',
   'GSD_ARGS_END',
   "GSD_ARGS=${GSD_ARGS%$'\\n'}",
+  // #7474: the workstream line that follows the capture, the same in every file (plan-phase-workstream.test.cjs).
+  String.raw`GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')`,
+  String.raw`[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac`,
 ]);
 
 /**

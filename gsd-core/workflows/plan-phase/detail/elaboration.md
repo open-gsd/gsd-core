@@ -217,6 +217,8 @@ Max passes: ${BOUNCE_PASSES}
 
 **For each PLAN.md file in the phase directory:**
 
+Set `PLAN_FILE` to that PLAN.md path in each block below: shell variables do not survive between blocks.
+
 1. **Backup:** Copy `*-PLAN.md` to `*-PLAN.pre-bounce.md`
 ```bash
 cp "${PLAN_FILE}" "${PLAN_FILE%.md}.pre-bounce.md"

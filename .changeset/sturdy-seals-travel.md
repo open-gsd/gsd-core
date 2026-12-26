@@ -2,4 +2,4 @@
 type: Fixed
 pr: 7423
 ---
-**`execute-plan` passes the phase id and plan number separately** — `PHASE` held the combined token such as `07-01`, so `find-phase` and `roadmap.update-plan-progress` reported that the phase did not exist and `PLAN` was never set. (#7421)
+**`execute-plan` records the real plan file in the session record** — `--stopped-at` rebuilt `${PHASE}-${PLAN}-PLAN.md`, so a plan file whose name carries a slug or a lettered phase id was recorded under a name that does not exist. It now passes the plan file's own basename. (#7421)

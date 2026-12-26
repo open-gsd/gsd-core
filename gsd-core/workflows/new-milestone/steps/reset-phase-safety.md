@@ -1,5 +1,7 @@
 ## 7.5 Reset-phase safety (only when `--reset-phase-numbers`)
 
+From the caller: `phase_archive_path`, `phases_dir`. Write these values into each block that reads them.
+
 If `--reset-phase-numbers` is active:
 
 1. Set starting phase number to `1` for the upcoming roadmap.

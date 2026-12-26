@@ -33,6 +33,12 @@ before(() => {
   bin = path.join(project, 'bin');
   fs.mkdirSync(worktree);
   fs.mkdirSync(bin);
+  // The plans the step's create block looks up in the plan index by id.
+  const phase = path.join(project, '.planning', 'phases', '07-x');
+  fs.mkdirSync(phase, { recursive: true });
+  for (const plan of ['03', '11', '12', '13']) {
+    fs.writeFileSync(path.join(phase, `07-${plan}-PLAN.md`), `---\nphase: 07-x\nplan: ${plan}\n---\n`);
+  }
   // Stand-in host: records its stdin byte for byte.
   fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\ncat > "$STDIN_COPY"\n', { mode: 0o755 });
 });
@@ -221,6 +227,8 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const prompt = `<required_reading>\nskipped_gitignored\n${HOSTILE}${'y'.repeat(200 * 1024)}\n`;
     const manifest = path.join(project, 'gsd-worktree-wave-aBc123.json');
     fs.writeFileSync(manifest, '{"worktrees":[]}');
+    // The record the step makes once per wave, before its first worktree (#7474).
+    fs.writeFileSync(`${manifest}.07-03.deletions`, '[]');
     fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
     promptFile(prompt, path.join('.claude', 'gsd-executor-prompt-gsd-worktree-wave-aBc123-7-3-aaaaaa'));
     const copy = path.join(project, 'step-stdin-copy');
@@ -272,12 +280,13 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const cases = [['11', 'kimi', real, 0], ['12', 'claude', real, 1], ['13', 'codex', failing, 1]];
     for (const [plan, runtime, gsdRun, exitCode] of cases) {
       const block = extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation')
-        .replaceAll('{plan_number}', plan).replaceAll('{plan_id}', `07-${plan}`);
+        .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', plan).replaceAll('{plan_id}', `07-${plan}`);
       const script = path.join(project, `step-${plan}.sh`);
       const result = path.join(project, `step-result-${plan}`);
       const manifest = path.join(project, `manifest-${plan}.json`);
       fs.writeFileSync(manifest, '{"worktrees":[]}');
-      fs.writeFileSync(script, ['set -euo pipefail', 'trap \'printf %s "$WT_PATH" > "$RESULT"\' EXIT', gsdRun, block].join('\n'));
+      fs.writeFileSync(`${manifest}.07-${plan}.deletions`, '[]');
+      fs.writeFileSync(script,['set -euo pipefail', 'trap \'printf %s "$WT_PATH" > "$RESULT"\' EXIT', gsdRun, block].join('\n'));
       const r = runHook(script, [], {
         interpreter: 'bash', cwd: project, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
         env: envFor(runtime, {

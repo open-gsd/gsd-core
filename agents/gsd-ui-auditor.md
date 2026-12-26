@@ -98,9 +98,10 @@ Keeps captures out of a commit even after `git add .`: screenshots by extension,
 
 ## Screenshot Capture (CLI only — no MCP, no persistent browser)
 
+Parse `padded_phase` as `PADDED_PHASE` from the `<config>` block (digits, letters, dots only; else stop).
+
 ```bash
-# Ports 3000, 5173 (Vite), 8080 (DEV_PORTS keeps only its digit runs). -L follows redirects; only 000 or a 5xx is
-# "no server"; --max-time bounds a silent port. A capture counts only if playwright exits 0 AND the file is non-empty.
+# DEV_PORTS: digit runs only; 000/5xx = no server; a shot counts only if playwright exits 0 and the file is non-empty.
 DEV_URL=""
 SCREENSHOT_DIR=""
 for PORT in $(printf '%s' "${DEV_PORTS:-3000 5173 8080}" | tr -cs '0-9' ' '); do
@@ -514,6 +515,7 @@ For each of the 6 pillars:
 ## Step 6: Registry Safety Audit
 
 Run the registry audit from `<registry_audit>`. Only executes if `components.json` exists AND UI-SPEC.md lists third-party registries.
+
 ## Step 7: Write UI-REVIEW.md
 
 Use output format from `<output_format>`. If registry audit produced flags, add a `## Registry Safety` section before `## Files Audited`. Write to `$PHASE_DIR/$PADDED_PHASE-UI-REVIEW.md`. If UI-REVIEW.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.

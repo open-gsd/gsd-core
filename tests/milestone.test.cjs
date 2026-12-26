@@ -3085,13 +3085,13 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
   test('behavioral: parity between executor resolver and the orchestrator plan identity (#4944)', (t) => {
     const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-plan.md'), 'utf-8');
-    const ident = workflow.match(/grep -oE '([^']{1,200})'/);
-    assert.ok(ident, 'execute-plan.md must publish the plan-identity expression');
-    const tokenRe = new RegExp(ident[1]); // allow-adhoc-regex-escape: the pattern is execute-plan.md's published grep -oE expression, applied as a regex
+    const lines = workflow.split(/\r?\n/);
+    const bound = lines.findIndex((l) => l.startsWith('PLAN='));
+    assert.notEqual(bound, -1, 'execute-plan.md must publish the plan-identity lines');
+    const identity = lines.slice(lines.lastIndexOf('```bash', bound) + 1, bound + 1).join('\n');
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-feature');
     fs.mkdirSync(phaseDir, { recursive: true });
-    // Nested plans/PLAN-NN.md has no phase-plan token for this expression.
-    // The nested-layout test covers that shape.
+    // Nested plans/PLAN-NN.md carries no phase in its name. The nested-layout test covers that shape.
     const names = [
       '05-01-PLAN.md',
       '05-02-auth-gate-PLAN.md',
@@ -3100,12 +3100,13 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
       '05A-05-PLAN.md',
     ];
     for (const name of names) {
-      const token = name.match(tokenRe);
-      assert.ok(token, `${name} must match the orchestrator identity expression`);
-      const split = token[0].match(/^(.*)-(\d+)$/);
-      assert.ok(split, token[0]);
-      const phase = split[1];
-      const plan = split[2];
+      // The phase number init returns for these files is the part before the first dash.
+      const out = runHook('-c', [`${identity}\nprintf '%s|%s' "$PHASE" "$PLAN"`], {
+        interpreter: 'bash', cwd: tmpDir, env: { ...process.env, PLAN_PATH: name, PHASE_NUMBER: name.slice(0, name.indexOf('-')) },
+      });
+      assertShellExit(out, `${name}: ${out.stderr}`);
+      const [phase, plan] = out.stdout.split('|');
+      assert.match(out.stdout, /^05[A-Z0-9.]*\|0\d$/, `${name} must give a phase and a plan`);
       const file = path.join(phaseDir, name);
       fs.writeFileSync(file, `---\nplan: ${plan}\n---\n${name}\n`);
       const res = runExtractedExecutorBash(tmpDir, {

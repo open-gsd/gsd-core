@@ -18,7 +18,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    fi
    ```
 
-Set local variables from INIT (parsed once in step 1):
+Set `AUTO_CHAIN` and `AUTO_CFG` in each block below that reads them, from INIT (parsed once in step 1):
 - `AUTO_CHAIN` = `auto_chain_active` from INIT JSON (boolean, default false)
 - `AUTO_CFG` = `auto_advance` from INIT JSON (boolean, default false)
 

@@ -2,6 +2,8 @@
 
 Run right after CONTEXT.md is written, before any hook, commit or auto-advance. The plan gate reads only `D-NN` decisions, so a section without them is never checked later.
 
+From the caller: `phase_dir`, `padded_phase`.
+
 Shell variables do not survive between commands: when `phase_dir`, `padded_phase` or `GSD_WS` are not set in this shell, write the literal path of the CONTEXT.md just written and the literal workstream. Define `gsd_run` first with the launcher in `~/.claude/gsd-core/references/gsd-run-resolver.md`, in the same bash call.
 
 ```bash

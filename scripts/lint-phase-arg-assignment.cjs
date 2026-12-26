@@ -25,7 +25,7 @@
  * A workflow whose bash blocks read `$PHASE_ARG` must carry one of:
  *
  *   1. a **shell assignment** matching one of the frozen `CANONICAL_FORMS`
- *      below, textually before the first read; or
+ *      (scripts/lib/shipped-bindings.cjs), textually before the first read; or
  *   2. a **prose derivation step** — a line outside the bash blocks that
  *      tells the model to parse `$ARGUMENTS` into `$PHASE_ARG`
  *      (`execute-phase.md`: "First positional token → `PHASE_ARG`"); or
@@ -47,6 +47,8 @@
 const fs = require('fs');
 const path = require('path');
 const { ExitError, runMain } = require('./lib/cli-exit.cjs');
+// The accepted spellings live with the other binding forms of rule R4 (#7474).
+const { CANONICAL_FORMS } = require('./lib/shipped-bindings.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_ROOT = path.join(ROOT, 'gsd-core', 'workflows');
@@ -72,43 +74,6 @@ function loadSectionizer() {
 }
 
 const SHELL_INFO_STRINGS = new Set(['bash', 'sh', 'shell']);
-
-/**
- * The only accepted spellings of a PHASE_ARG assignment, keyed by grammar.
- * Compared after collapsing runs of whitespace, so indentation inside a
- * block is free but the pipeline itself is not.
- *
- * Known limitation (#4777 review): `phaseFlag` does not strip a surrounding
- * quote — `phaseFlag('--phase "4"')` yields an empty PHASE_ARG, reproducing
- * this issue's own defect for that input shape. Every `argument-hint` in the
- * repo documents unquoted usage as primary. `positional` strips one quoted
- * `--ws` token the way the workstream parse reads it (#6218); a quoted value
- * holding a space is not a workstream name and is left in place for xargs to unquote. See
- * tests/lint-phase-arg-assignment.test.cjs's dedicated describe block.
- */
-const CANONICAL_FORMS = Object.freeze({
-  /**
-   * `/gsd:secure-phase 4` — the phase is the first token of the typed text, minus a `--ws <name>` pair.
-   * Later tokens and lines are ignored (#6684): joining them made `4\nnext step` one argument.
-   */
-  positional: 'PHASE_ARG=$(echo "$_GSD_TXT" | awk \'NF{print $1; exit}\')',
-  /**
-   * `/gsd:new-milestone v1.1 Notifications` — the milestone name is the first non-empty line of the typed
-   * text, minus a `--ws <name>` pair; its words stay together and later lines are ignored (#6684).
-   * Not an ASSIGN_RE target (the lint reads `PHASE_ARG=` only); tests/lint-phase-arg-assignment.test.cjs pins it.
-   */
-  milestoneLine:
-    'MILESTONE_ARG=$(echo "$GSD_ARGS" | tr -d \'\\r\' | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)/ /g\' | awk \'NF{$1=$1; print; exit}\')',
-  /**
-   * `/gsd:review --phase 4 --codex` and `--phase=4` — the phase is the value of a named flag, in either spelling.
-   * The value starts with a letter or digit, so `--phase --codex` yields no phase, and exactly one `=` or a run of
-   * blanks separates it from the flag, so `--phase==4` and `--phase = 4` yield none (#4863).
-   */
-  phaseFlag:
-    'PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE \'s/.*--phase(=|[[:space:]]+)([A-Za-z0-9][A-Za-z0-9._-]*).*/\\2/p\')',
-  /** Skill dispatch passes the phase as `$1` (`Skill(skill="gsd-code-review", args="4")`). */
-  firstPositional: 'PHASE_ARG="${1}"',
-});
 
 /**
  * Files that read `$PHASE_ARG` and legitimately do not assign it. Each entry
@@ -266,17 +231,16 @@ function main() {
  * beside CANONICAL_FORMS so the derivation and its notice change together.
  */
 const NOTICE_FORMS = Object.freeze({
-  phase: 'if [ "$(echo "$_GSD_TXT" | wc -w)" -gt 1 ]; then echo "Extra text after the phase argument was ignored."; fi',
-  milestone:
-    'if [ "$(echo "$GSD_ARGS" | tr -d \'\\r\' | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)/ /g\' | awk \'NF\' | wc -l)" -gt 1 ]; then echo "Extra lines after the milestone name were ignored."; fi',
+  phase: 'if [ "$(printf \'%s\\n\' "$_GSD_TXT" | tr -s \' \' \'\\n\' | grep -civE \'^(phase)?$\')" -gt 1 ]; then echo "Extra text after the phase argument was ignored."; fi',
+  milestone: String.raw`if [ "$(printf '%s\n' "$GSD_ARGS" | tr -d '\r' | sed -E 's/^[[:space:]]*"([^"]*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+"[[:space:]]*$/\1/;s/^[[:space:]]*'\''([^'\'']*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+'\''[[:space:]]*$/\1/;s/(^|[[:space:]])["'\'']--ws(=|[[:space:]]+)[A-Za-z0-9._-]+["'\'']/\1 /g;s/(^|[[:space:]])["'\'']?--ws["'\'']?(=|[[:space:]]+)("[^"]*"|'\''[^'\'']*'\''|[A-Za-z0-9._-]+)/\1 /g' | awk 'NF' | wc -l)" -gt 1 ]; then echo "Extra lines after the milestone name were ignored."; fi`,
 });
 
 /**
- * The typed text with every `--ws <name>` pair removed and CRs dropped, computed once per workflow so the phase
- * argument and its notice read the same text (#6684). Pinned here so the workflows keep one spelling.
+ * The typed text on one line, with every flag that takes a value removed together with its value (quoted as a
+ * whole), computed once per workflow so the phase argument and its notice read the same text (#6684, #7474).
+ * Pinned here so the workflows keep one spelling.
  */
-const TEXT_FORM =
-  '_GSD_TXT=$(echo "$GSD_ARGS" | tr -d \'\\r\' | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)/ /g\')';
+const TEXT_FORM = String.raw`_GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:space:]])--batch[[:space:]]+[0-9]+([[:space:]]|$)/\1--batch\2/g' -e 's/(^|[[:space:]])["'\'']?--((ws["'\'']?|wave|force-mvp-gate|prd|ingest|ingest-format|granularity|max-cycles|on-escalation)(=|[[:space:]]+)|[A-Za-z-]+=)("([^"\\]|\\.)*"|'\''[^'\'']*'\''|[^[:space:]]+)/ /g')`;
 
 module.exports = { CANONICAL_FORMS, NOTICE_FORMS, TEXT_FORM, EXEMPT, DEFAULT_ROOT, inspect, scan };
 

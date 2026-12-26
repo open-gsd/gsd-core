@@ -10,6 +10,8 @@ core workflow-body substrate — NOT the `PLAN_PRE_HOOKS_JSON contribution into 
 
 ## 0. Gate — toggle + per-section absence (run first, in the orchestrator)
 
+From the caller: `SPEC_FILE`. It is a path: write it single-quoted, each `'` as `'\''`.
+
 Reads the default-ON toggle and computes `EDGE_ABSENT` / `PROHIB_ABSENT` via the shared `spec-section`
 helper; records a VISIBLE skip when disabled or when the phase has no requirement IDs (never a silent
 skip, never a hard-fail). Sets `SPECLESS_FALLBACK`, `EDGE_ABSENT`, `PROHIB_ABSENT`, and
