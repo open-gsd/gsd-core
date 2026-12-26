@@ -328,6 +328,20 @@ describe('#7473: shipped snippets list, without find, what their find call liste
     }
   }
 
+  // Git Bash shells that run at one time share one `/tmp`, taken from the first one's temp folder. So two runs in one
+  // folder can print two names for it. A link gives the folder two names on every platform.
+  test('two runs in one folder compare equal when their shells name it differently', (t) => {
+    const dir = createTempDir('gsd-7473-names-');
+    t.after(() => cleanup(dir));
+    const real = path.join(dir, 'real');
+    const link = path.join(dir, 'link');
+    fs.mkdirSync(real);
+    fs.symlinkSync(real, link, 'dir');
+    const list = (cwd) => runAll('bash', cwd, [['list', 'echo "$PLANNING_ROOT/a b.md"; echo "2 $PWD/c.md"']], true, { PWD: cwd }).out.get('list');
+    assert.deepEqual(list(link), list(real));
+    assert.deepEqual(list(real), ['.planning/a b.md', '2 c.md']);
+  });
+
   /** A temp tree holding `files`, a git repository, removed when the test ends. */
   function repoTree(t, files) {
     const dir = createTempDir('gsd-7473-tree-');
