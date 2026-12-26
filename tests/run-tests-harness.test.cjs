@@ -3665,20 +3665,16 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
     );
   });
 
-  // Boundary coverage (limit / limit+1) that actually constrains the
-  // EXPORTED function, not just arithmetic on literals: the invariant is
-  // that the shipped win32 cap must be the LARGEST value satisfying
-  // `cap * rate <= TARGET_MS` for the dearer of two rates: the measured worst
-  // per-file rate above and one weight unit of the committed win32 table. Both rows call
-  // defaultMaxFilesPerChunk('win32') so a change to the shipped constant
-  // moves both assertions with it — lowering the cap unnecessarily fails
-  // the maximality check below, raising it fails the safety check.
+  // Both rows call defaultMaxFilesPerChunk('win32'), so a change to the shipped
+  // constant moves both assertions with it. The safety row bounds the cap from
+  // above, together with the row that prices it from the committed win32 table
+  // ('the win32 chunk budget, priced by the committed win32 table, ...').
   //
-  // A limit-1 (cap-1) row is intentionally omitted: `(cap-1) * RATE <=
-  // TARGET_MS` is implied by the maximality check already passing at `cap`
-  // (if cap clears the target, cap-1 trivially does too), so it cannot add
-  // coverage the other two rows don't already provide.
-  describe('the derived cap is the largest value that still clears the target', () => {
+  // The lower bound leaves one unit of slack on purpose: that table prices a unit
+  // a little above or below the rate here, so the cap may sit one under
+  // floor(TARGET_MS / rate). Without the slack, a routine update of either
+  // timing table could fail this row with nothing wrong.
+  describe('the derived cap is within one unit of the largest value that clears the target', () => {
     test('the shipped cap stays under the target (safety)', () => {
       const cap = defaultMaxFilesPerChunk('win32');
       const product = cap * MEASURED_WORST_MS_PER_FILE;
@@ -3688,17 +3684,12 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
       );
     });
 
-    test('one file over the shipped cap WOULD exceed the target (maximality)', () => {
-      const { loadTestTimings, platformTimingsPath, makeFileWeigher, DEFAULT_TIMINGS_PATH } = require('../scripts/run-tests.cjs');
-      const win = loadTestTimings(platformTimingsPath('win32'));
-      const weigh = makeFileWeigher(loadTestTimings(DEFAULT_TIMINGS_PATH), 'win32', win);
-      const probe = Object.keys(win.timings).find((f) => win.timings[f] > 0);
-      const rate = Math.max(MEASURED_WORST_MS_PER_FILE, win.timings[probe] / weigh(probe));
+    test('two files over the shipped cap WOULD exceed the target (no needless slack)', () => {
       const cap = defaultMaxFilesPerChunk('win32');
-      const product = (cap + 1) * rate;
+      const product = (cap + 2) * MEASURED_WORST_MS_PER_FILE;
       assert.ok(
         product > TARGET_MS,
-        `win32 cap+1=${cap + 1} x ${rate.toFixed(0)}ms = ${product.toFixed(0)}ms must be > ${TARGET_MS}ms ` +
+        `win32 cap+2=${cap + 2} x ${MEASURED_WORST_MS_PER_FILE}ms/file = ${product}ms must be > ${TARGET_MS}ms ` +
           `(if this fails, the shipped cap has slack and could safely be raised)`,
       );
     });

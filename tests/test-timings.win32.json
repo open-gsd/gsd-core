@@ -11,7 +11,7 @@
     "test-timings-windows-latest-job4.jsonl",
     "test-timings-windows-latest-job5.jsonl"
   ],
-  "file_count": 434,
+  "file_count": 435,
   "timings": {
     "5100-win32-bare-bash-sentinel.property.test.cjs": 25,
     "6451-tdd-deviation-acceptance.test.cjs": 17349,
