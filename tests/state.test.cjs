@@ -2173,11 +2173,15 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
   const advanceFixture = [
     '# Project State',
     '',
+    '**Current Phase:** 01',
     '**Current Plan:** 1',
     '**Total Plans in Phase:** 3',
     '**Status:** Executing',
     '**Last Activity:** 2024-01-10',
   ].join('\n') + '\n';
+
+  // #7460 promise 1: the position comes from the plan files, so a fixture holds its phase's plans.
+  const seedPlans = (marks) => files7460(path.join(tmpDir, '.planning', 'phases', '01-setup'), plans7460(marks));
 
   beforeEach(() => {
     tmpDir = createFixture();
@@ -2189,6 +2193,7 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
 
   test('advances plan counter when not on last plan', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), advanceFixture);
+    seedPlans('doo');
 
     const PINNED_MS = Date.parse('2020-06-15T12:00:00.000Z');
     const PINNED_DATE = '2020-06-15';
@@ -2216,6 +2221,7 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
   test('marks phase complete on last plan', () => {
     const lastPlanFixture = advanceFixture.replace('**Current Plan:** 1', '**Current Plan:** 3');
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), lastPlanFixture);
+    seedPlans('ddd');
 
     const result = runGsdTools('state advance-plan', tmpDir);
     assert.ok(result.success, `Command failed: ${result.error}`);
@@ -2288,8 +2294,9 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
   test('advances plan in compound "Plan: X of Y" format', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
-      `# Project State\n\nPlan: 2 of 5 in current phase\nStatus: In progress\nLast activity: 2025-01-01\n`
+      `# Project State\n\nPhase: 1\nPlan: 2 of 5 in current phase\nStatus: In progress\nLast activity: 2025-01-01\n`
     );
+    seedPlans('ddooo');
 
     const result = runGsdTools('state advance-plan', tmpDir);
     assert.ok(result.success, `Command failed: ${result.error}`);
@@ -2310,8 +2317,9 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
   test('marks phase complete on last plan in compound format', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
-      `# Project State\n\nPlan: 3 of 3 in current phase\nStatus: In progress\nLast activity: 2025-01-01\n`
+      `# Project State\n\nPhase: 1\nPlan: 3 of 3 in current phase\nStatus: In progress\nLast activity: 2025-01-01\n`
     );
+    seedPlans('ddd');
 
     const result = runGsdTools('state advance-plan', tmpDir);
     assert.ok(result.success, `Command failed: ${result.error}`);
@@ -2393,11 +2401,8 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
       assert.ok(updated.includes('Phase complete'), 'Status should contain Phase complete');
     });
 
-    test('keeps counter-derived phase-complete when the phase directory cannot be determined', () => {
-      // No phase directory matching Current Position's "Phase: 2" exists —
-      // the disk answer is unavailable, so the guard fails open to the
-      // counter-derived decision (existing pinned fixtures exercise the
-      // no-Current-Position spelling; this one pins the no-matching-dir one).
+    // #7460 promise 3 (no plan files: refuse, write nothing) replaces the fail-open of #4067.
+    test('refuses, writing nothing, when the phase directory cannot be determined', () => {
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), waveFixture);
       seedPhaseDir('09-unrelated', 3, 0);
 
@@ -2405,11 +2410,11 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
       assert.ok(result.success, `Command failed: ${result.error}`);
 
       const out = JSON.parse(result.output);
-      assert.strictEqual(out.reason, 'last_plan',
-        `unresolvable phase dir must keep legacy counter behavior; got: ${JSON.stringify(out)}`);
+      assert.strictEqual(out.advanced, false);
+      assert.strictEqual(out.reason, 'no_plans', JSON.stringify(out));
 
       const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-      assert.ok(updated.includes('Phase complete'), 'Status should contain Phase complete');
+      assert.strictEqual(updated, waveFixture);
     });
 
     test('is idempotent when re-run while plans are outstanding', () => {
@@ -2423,15 +2428,17 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
       const second = runGsdTools('state advance-plan', tmpDir);
       assert.ok(second.success, `Second call failed: ${second.error}`);
       const out = JSON.parse(second.output);
-      assert.strictEqual(out.reason, 'plans_outstanding',
-        `re-run must decline identically; got: ${JSON.stringify(out)}`);
+      // #7460 (design item 6): the first run corrects `7 of 7` to the open plan, so the second
+      // finds the text right.
+      assert.strictEqual(out.reason, 'position_unchanged', JSON.stringify(out));
 
       const afterSecond = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
       assert.strictEqual(afterSecond, afterFirst,
-        'a declined advance-plan must leave STATE.md byte-identical (idempotent, race-safe)');
+        'a second advance-plan must leave STATE.md byte-identical (idempotent, race-safe)');
     });
 
-    test('normal advance is untouched by the disk guard', () => {
+    // #7460 promise 1: the position is the first plan without a summary, not the counter + 1.
+    test('the position stays while the current plan has no summary', () => {
       const midPhase = waveFixture.replace('Plan: 7 of 7', 'Plan: 1 of 3');
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), midPhase);
       seedPhaseDir('02-second', 3, 0);
@@ -2440,12 +2447,12 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
       assert.ok(result.success, `Command failed: ${result.error}`);
 
       const out = JSON.parse(result.output);
-      assert.strictEqual(out.advanced, true,
-        `counter below total must still advance (display-only counter); got: ${JSON.stringify(out)}`);
-      assert.strictEqual(out.current_plan, 2);
+      assert.strictEqual(out.advanced, false, JSON.stringify(out));
+      assert.strictEqual(out.reason, 'position_unchanged', JSON.stringify(out));
+      assert.strictEqual(out.current_plan, 1);
 
       const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-      assert.ok(updated.includes('Plan: 2 of 3'), 'Plan counter should advance to 2 of 3');
+      assert.strictEqual(updated, midPhase);
     });
   });
 
@@ -4478,11 +4485,17 @@ Progress: [..........] 0%
     );
     assert.ok(beginResult.success, `begin-phase failed: ${beginResult.error}`);
 
+    // #7460 promise 1: a plan counts as finished by its summary, so each step writes one.
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-setup');
+    files7460(phaseDir, plans7460('oo'));
+
     // Step 2: advance-plan to go from plan 1 to plan 2
+    files7460(phaseDir, { '01-01-SUMMARY.md': DONE7460 });
     const adv1 = runGsdTools(['state', 'advance-plan'], tmpDir);
     assert.ok(adv1.success, `advance-plan 1 failed: ${adv1.error}`);
 
-    // Step 3: advance-plan again — plan 2 of 2 is the last, should set "Phase complete"
+    // Step 3: advance-plan again — plan 2 of 2 is finished too, should set "Phase complete"
+    files7460(phaseDir, { '01-02-SUMMARY.md': DONE7460 });
     const adv2 = runGsdTools(['state', 'advance-plan'], tmpDir);
     assert.ok(adv2.success, `advance-plan 2 failed: ${adv2.error}`);
 
@@ -8989,9 +9002,11 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
     test('E2: cmdStateAdvancePlan — `updated` names only the fields whose persisted value actually changed (happy path)', () => {
       const content = [
         '---', 'gsd_state_version: 1.0', '---', '',
-        '# Project State', '', '## Current Position', '', 'Current Plan: 1', 'Total Plans in Phase: 3', 'Status: Executing', '',
+        '# Project State', '', '## Current Position', '', 'Phase: 1', 'Current Plan: 1', 'Total Plans in Phase: 3', 'Status: Executing', '',
       ].join('\n');
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
+      // #7460 promise 1: the position comes from the plan files.
+      files7460(path.join(tmpDir, '.planning', 'phases', '01-setup'), plans7460('doo'));
 
       const result = runGsdTools(['state', 'advance-plan'], tmpDir);
       assert.ok(result.success, `Command failed: ${result.error}`);
@@ -9021,6 +9036,8 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
         '# Project State', '', '## Current Position', '', 'Phase: 1 (Old Name)', 'Current Plan: 3', 'Total Plans in Phase: 3', 'Status: Executing', '',
       ].join('\n');
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
+      // #7460 promise 1: the position comes from the plan files.
+      files7460(path.join(tmpDir, '.planning', 'phases', '01-setup'), plans7460('ddd'));
 
       const result = runGsdTools(['state', 'advance-plan'], tmpDir);
       assert.ok(result.success, `Command failed: ${result.error}`);
@@ -13708,6 +13725,17 @@ function parseStateFile(tmpDir) {
 describe('bug #3454: state mutation must preserve literal $N amounts', () => {
   let tmpDir;
 
+  // #7460 promise 1: the position comes from the plan files. 20 plans, the first `done` summarized.
+  const seedTwentyPlans = (done) => {
+    for (let i = 1; i <= 20; i += 1) {
+      const id = `01-${String(i).padStart(2, '0')}`;
+      files7460(path.join(tmpDir, '.planning', 'phases', '01-setup'), {
+        [`${id}-PLAN.md`]: PLAN7460,
+        ...(i <= done ? { [`${id}-SUMMARY.md`]: DONE7460 } : {}),
+      });
+    }
+  };
+
   beforeEach(() => {
     tmpDir = createTempProject('bug-3454-');
   });
@@ -13718,6 +13746,7 @@ describe('bug #3454: state mutation must preserve literal $N amounts', () => {
 
   test('state advance-plan keeps Current Position dollar amount literal', () => {
     seedState(tmpDir, '1 of 20');
+    seedTwentyPlans(1);
     const result = runGsdTools(['state', 'advance-plan'], tmpDir);
     assert.equal(result.success, true, `state advance-plan failed: ${result.error || result.output}`);
 
@@ -13754,6 +13783,8 @@ describe('bug #3454: state mutation must preserve literal $N amounts', () => {
     const statePath = path.join(tmpDir, '.planning', 'STATE.md');
     let stabilizedSize = null;
     for (let i = 0; i < 8; i += 1) {
+      // #7460: one more plan finishes before each call, so every call writes.
+      seedTwentyPlans(i + 1);
       const result = runGsdTools(['state', 'advance-plan'], tmpDir);
       assert.equal(result.success, true, `iteration ${i + 1} failed: ${result.error || result.output}`);
       if (i === 0) stabilizedSize = fs.statSync(statePath).size;
@@ -14224,8 +14255,14 @@ describe('bug #397: executor-authored STATE.md fields must be preserved', () => 
   });
 
   // Case 4: advance-plan phase-complete, Status is executor-authored → preserved
+  // #7460 promise 1: advance-plan takes the position from the plan files, so cases 4 to 7 hold them.
+  const seedPlans = (dir, phaseNumber, marks) => files7460(
+    path.join(dir, '.planning', 'phases', `${phaseNumber}-work`), plans7460(marks, phaseNumber),
+  );
+
   test('case 4: advance-plan (phase-complete) preserves executor-authored Status', () => {
     const dir = makeTempPlanning(STATE_EXECUTOR_STATUS);
+    seedPlans(dir, '03', 'dd');
     try {
       // Current Plan=2, Total=2 → phase-complete branch
       const r = runGsdState(['advance-plan'], dir);
@@ -14253,6 +14290,7 @@ describe('bug #397: executor-authored STATE.md fields must be preserved', () => 
   // Case 5: advance-plan phase-complete, Status is a known default → replaced
   test('case 5: advance-plan (phase-complete) replaces known-default Status with phase-complete value', () => {
     const dir = makeTempPlanning(STATE_DEFAULT_STATUS);
+    seedPlans(dir, '03', 'dd');
     try {
       // Current Plan=2, Total=2 → phase-complete branch
       const r = runGsdState(['advance-plan'], dir);
@@ -14285,6 +14323,7 @@ describe('bug #397: executor-authored STATE.md fields must be preserved', () => 
   // Case 6: advance-plan normal advance, top-level Last Activity is executor-authored → preserved
   test('case 6: advance-plan (normal advance) preserves executor-authored Last Activity', () => {
     const dir = makeTempPlanning(STATE_EXECUTOR_LAST_ACTIVITY);
+    seedPlans(dir, '02', 'doo');
     try {
       // Current Plan=1, Total=3 → advance branch
       const r = runGsdState(['advance-plan'], dir);
@@ -14306,6 +14345,7 @@ describe('bug #397: executor-authored STATE.md fields must be preserved', () => 
   // Case 7: advance-plan preserves executor-authored Status and Last activity in Current Position
   test('case 7: advance-plan preserves executor-authored Current Position Status and Last activity', () => {
     const dir = makeTempPlanning(STATE_EXECUTOR_CURRENT_POSITION);
+    seedPlans(dir, '04', 'ddo');
     try {
       // Current Plan=2, Total=3 → advance branch
       const r = runGsdState(['advance-plan'], dir);
@@ -21370,9 +21410,11 @@ describe('ADR-3473 §8.7 (#3872): reconcileReportedFields / the transaction diff
     {
       const dir = createFixture();
       writeState(dir, [
-        '# Project State', '', '**Current Plan:** 1', '**Total Plans in Phase:** 3',
+        '# Project State', '', '**Current Phase:** 01', '**Current Plan:** 1', '**Total Plans in Phase:** 3',
         '**Status:** Executing', '**Last Activity:** 2024-01-10',
       ].join('\n') + '\n');
+      // #7460 promise 1: the position comes from the plan files.
+      files7460(path.join(dir, '.planning', 'phases', '01-setup'), plans7460('doo'));
       const r = runGsdTools(['state', 'advance-plan'], dir);
       assert.ok(r.success, `advance-plan failed: ${r.error}`);
       const out = JSON.parse(r.output);
@@ -23806,6 +23848,13 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
   const best = (field, extra = {}) => ({ field, requirement: 'best-effort', ...extra });
   const need = (field, extra = {}) => ({ field, requirement: 'required', ...extra });
   const section = { target: 'section' };
+  // #7460 design item 3: the transition takes the position read from the plan files; these are two
+  // plans, the second one open, and both finished.
+  const onSecond = {
+    state: 'position', dir: '05-five', ordinal: 2, total: 2, planName: '05-02-PLAN.md', openPlans: ['05-02-PLAN.md'], blocked: [],
+  };
+  const allDone = { ...onSecond, state: 'all_done', openPlans: [] };
+  const advancing = (disk) => [{ op: 'transition', transition: { kind: 'advancePlan', disk } }];
 
   /** An intent whose prior is what the file holds now, minus the `noPrior` names. */
   const intentFor = ({ assertions = [], scope, subject = PHASE_5, pointerMove, noPrior = [] } = {}) => {
@@ -24374,7 +24423,7 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
     test('advancePlan for phase 3 while the pointer is on phase 5', () => {
       fs.writeFileSync(statePath, SHORT);
       const intent = intentFor({ assertions: [best('Plan'), ...activity, best('Progress')], subject: PHASE_3 });
-      assertMismatch(intent, [{ op: 'transition', transition: { kind: 'advancePlan' } }]);
+      assertMismatch(intent, advancing(onSecond));
     });
     test('set-field Plan', () => {
       assertMismatch(intentFor({ assertions: [best('Plan')], subject: PHASE_3 }),
@@ -24594,16 +24643,15 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
   });
 
   describe('advancePlan is a pointer write when it moves no pointer value', () => {
-    /** `Current Plan: 1` beside this is two positions, which the transition declines. */
+    /** `Current Plan: 1` beside this is two positions. */
     const AMBIGUOUS = DOC.replace('Plan: 1 of 2', 'Plan: 2 of 2');
     const LAST = AMBIGUOUS.replace('Current Plan: 1\n', '');
     const assertions = [best('Plan'), best('Status'), best('Last activity'), best('Last Activity'), best('Progress')];
-    const advance = [{ op: 'transition', transition: { kind: 'advancePlan' } }];
-    for (const [name, doc] of [['the last plan', LAST], ['an ambiguous position', AMBIGUOUS]]) {
+    for (const [name, doc, disk] of [['the last plan', LAST, allDone], ['two positions', AMBIGUOUS, onSecond]]) {
       for (const subject of [{ kind: 'phase', ref: '3' }, { kind: 'milestone', ref: 'v1.0' }]) {
         test(`${name}: refused for ${subject.kind} ${subject.ref}`, () => {
           fs.writeFileSync(statePath, doc);
-          const result = apply(intentFor({ assertions, subject }), advance);
+          const result = apply(intentFor({ assertions, subject }), advancing(disk));
           assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], doc);
           assert.deepStrictEqual(result.subjectMismatch, { subject: subject.ref, pointer: '5' });
         });
@@ -24611,17 +24659,19 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
     }
     test('the last plan of the subject phase is written', () => {
       fs.writeFileSync(statePath, LAST);
-      const result = apply(intentFor({ assertions }), advance);
+      const result = apply(intentFor({ assertions }), advancing(allDone));
       assert.strictEqual(result.ok, true, JSON.stringify(result));
       assert.strictEqual(result.written, true, JSON.stringify(result));
       assert.ok(read().includes('Phase complete — ready for verification'), read());
     });
-    test('an ambiguous position of the subject phase writes nothing and says why', () => {
+    // #7460 design item 6: two spellings with different numbers are both corrected from the files.
+    test('two positions of the subject phase are both corrected', () => {
       fs.writeFileSync(statePath, AMBIGUOUS);
-      const result = apply(intentFor({ assertions }), advance);
-      assert.strictEqual(result.written, false, JSON.stringify(result));
-      assert.strictEqual(result.data.reason, 'ambiguous_plan_position', JSON.stringify(result));
-      assert.strictEqual(read(), AMBIGUOUS);
+      const result = apply(intentFor({ assertions: [...assertions, best('Current Plan')] }), advancing(onSecond));
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.strictEqual(result.data.current_plan, 2, JSON.stringify(result));
+      assert.ok(read().includes('Current Plan: 2\n'), read());
+      assert.ok(read().includes('Plan: 2 of 2\n'), read());
     });
     test('plannedPhase for another phase than the executing one is no subject mismatch', () => {
       fs.writeFileSync(statePath, DOC.replace('Phase: 5 of 9 (Five)', 'Phase: 5 (Five) — EXECUTING')
@@ -26343,7 +26393,10 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
   ]) {
     test(`${args[1]} keeps the description`, () => {
       seed(plain(OLD, DESC));
-      run(args);
+      // #7460 promise 1: advance-plan writes only what the plan files say, so it needs them.
+      if (args[1] === 'advance-plan') files7460(path.join(tmpDir, '.planning', 'phases', '02-build'), plans7460('do', '02'));
+      const out = run(args);
+      if (args[1] === 'advance-plan') assert.strictEqual(out.advanced, true, JSON.stringify(out));
       assertLine(plain(OLD, DESC));
       assert.strictEqual(readFm().last_activity_desc, DESC);
     });
@@ -31869,5 +31922,51 @@ describe('#7460 rows P1 to P4: properties over generated plan files', () => {
         assert.deepStrictEqual(rest(after), rest(state));
       });
     }), RUNS);
+  });
+});
+
+describe('#7460: phasePlanPosition, the one position rule', () => {
+  const { phasePlanPosition } = require('../gsd-core/bin/lib/state.cjs');
+  const name = (i) => `01-0${i}-PLAN.md`;
+  const folder = (t, held) => {
+    const dir = createTempDir('gsd-7460-at-');
+    t.after(() => cleanup(dir));
+    files7460(dir, held);
+    return dir;
+  };
+
+  for (const [title, marks, state, ordinal, total, open, blocked] of [
+    ['first plan without a summary', 'dod', 'position', 2, 3, [2], []],
+    ['every plan summarized', 'dd', 'all_done', 2, 2, [], []],
+    ['a blocked summary leaves the plan open', 'dbo', 'position', 2, 3, [2, 3], [2]],
+    ['a halted summary completes the plan', 'ho', 'position', 2, 2, [2], []],
+    ['a superseded plan is not counted', 'sdo', 'position', 2, 2, [3], []],
+    ['every plan superseded', 'ss', 'all_done', 0, 0, [], []],
+    ['no plan files', '', 'no_plans', 0, 0, [], []],
+  ]) {
+    test(`#7460: ${title} -> ${state}`, (t) => {
+      const at = phasePlanPosition(folder(t, plans7460(marks)));
+      const live = [...marks].flatMap((mark, i) => (mark === 's' ? [] : [name(i + 1)]));
+      assert.deepStrictEqual(at, {
+        state, ordinal, total, planName: live[ordinal - 1] ?? null, openPlans: open.map(name), blocked: blocked.map(name),
+      });
+    });
+  }
+
+  test('#7460: a `plans/` that cannot be listed -> unreadable', (t) => {
+    const dir = folder(t, plans7460('do'));
+    const plansDir = path.join(dir, 'plans');
+    fs.mkdirSync(plansDir);
+    const readdirSync = fs.readdirSync;
+    t.mock.method(fs, 'readdirSync', function (target, ...rest) {
+      if (String(target) === plansDir) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return readdirSync.call(this, target, ...rest);
+    });
+    assert.strictEqual(phasePlanPosition(dir).state, 'unreadable');
+  });
+
+  test('#7460: the open plans are those `phase-plan-index` lists', (t) => {
+    const project = project7460(t, { phases: { '01-one': plans7460('dbhos') } });
+    assert.deepStrictEqual(phasePlanPosition(path.join(project.base, 'phases', '01-one')).openPlans, index7460(project).open_plans);
   });
 });
