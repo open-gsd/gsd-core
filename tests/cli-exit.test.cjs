@@ -671,7 +671,8 @@ describe('regressions', () => {
       // #6530 adds QUICK_RESUME_NOT_FOUND and QUICK_RESUME_AMBIGUOUS for `init.quick --resume`: 37 -> 39.
       // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 39 -> 46.
       // #6533 adds the five QUICK_TASK_* refusals of the quick render and quick-tasks-task-json: 46 -> 51.
-      assert.strictEqual(seen.reasonCount, 51);
+      // #7517 adds LOCK_UNAVAILABLE for a `.planning` lock that cannot be taken: 51 -> 52.
+      assert.strictEqual(seen.reasonCount, 52);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',
         'SDK_FAIL_FAST', 'SDK_UNKNOWN_COMMAND', 'SDK_MISSING_ARG', 'PHASE_NOT_FOUND',
@@ -684,7 +685,7 @@ describe('regressions', () => {
         'USAGE', 'UNKNOWN', 'PHASE_ID_COLLISION', 'AMBIGUOUS_PHASE_OWNER', 'PHASE_NAMING_NOT_CUSTOM',
         'CONFIG_DEFAULTS_INVALID', 'CONFIG_DEFAULTS_WRITE_FAILED', 'CONFIG_DEFAULTS_LOCK_UNAVAILABLE',
         'CONFIG_DEFAULTS_LOCK_RELEASE_FAILED', 'COMMIT_NOT_GIT_REPO', 'COMMIT_OUTSIDE_WORKTREE', 'STATE_PLANS_NO_LINE',
-        'QUICK_RESUME_NOT_FOUND', 'QUICK_RESUME_AMBIGUOUS',
+        'QUICK_RESUME_NOT_FOUND', 'QUICK_RESUME_AMBIGUOUS', 'LOCK_UNAVAILABLE',
         'QUICK_TASK_DIR_NOT_FOUND', 'QUICK_TASK_DIR_AMBIGUOUS', 'QUICK_TASK_UNREADABLE', 'QUICK_TASK_FILE_EXISTS', 'QUICK_TASK_WRITE_FAILED',
         'REVIEW_SCOPE_PLAN_NOT_FOUND', 'REVIEW_SCOPE_PLAN_AMBIGUOUS', 'REVIEW_SCOPE_PLAN_NAME_CLASH',
         'REVIEW_SCOPE_EMPTY', 'REVIEW_SCOPE_UNREADABLE', 'REVIEW_SCOPE_APPEND_REFUSED', 'REVIEW_SCOPE_WRITE_FAILED',

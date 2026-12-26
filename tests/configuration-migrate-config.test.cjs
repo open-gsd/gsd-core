@@ -664,3 +664,97 @@ describe('migrate-config — GSD_PROJECT scoping (#3749)', () => {
     }
   });
 });
+
+// #7517: migrate-config exited 0 and called a config.json it could not read or parse "already canonical".
+describe('migrate-config — a config.json it cannot use (#7517)', () => {
+  const NOT_JSON = 'the file is not valid JSON';
+  const NOT_OBJECT = 'the file does not hold a JSON object';
+  const UNUSABLE = [
+    ['broken by a trailing comma', '{"depth":"quick",}\n', NOT_JSON],
+    ['empty', '', NOT_JSON],
+    ['preceded by a BOM, with no legacy key', '\uFEFF{"model_profile":"quality"}\n', NOT_JSON],
+    ['a JSON array', '["a"]\n', NOT_OBJECT],
+    ['a JSON string', '"str"\n', NOT_OBJECT],
+    ['a JSON number', '7\n', NOT_OBJECT],
+    ['JSON null', 'null\n', NOT_OBJECT],
+    // A folder in its place cannot be read, on every platform and for root.
+    ['a folder', null, 'the file could not be read (EISDIR)'],
+  ];
+  const SCOPES = [
+    ['the project config', ['.planning', 'config.json'], {}],
+    ['a workstream config', ['.planning', 'workstreams', 'ws1', 'config.json'], { GSD_WORKSTREAM: 'ws1' }],
+  ];
+
+  for (const [scope, segments, env] of SCOPES) {
+    for (const [label, text, why] of UNUSABLE) {
+      for (const args of [[], ['--raw']]) {
+        test(`${scope} that is ${label} is refused and left unchanged ${args.join(' ')}`, (t) => {
+          const tmpDir = createTempProject('gsd-7517-migrate-');
+          t.after(() => cleanup(tmpDir));
+          const configPath = path.join(tmpDir, ...segments);
+          fs.mkdirSync(path.dirname(configPath), { recursive: true });
+          if (text === null) fs.mkdirSync(configPath);
+          else fs.writeFileSync(configPath, text);
+
+          const result = runMigrateConfig(tmpDir, [...args, '--json-errors'], env);
+
+          assert.notEqual(result.status, 0, result.stdout);
+          assert.equal(result.stdout, '');
+          // The loader may warn about the same file first; the typed failure is the last line.
+          const failure = JSON.parse(result.stderr.trim().split('\n').at(-1));
+          assert.equal(failure.reason, 'config_parse_failed');
+          assert.ok(failure.message.startsWith('Failed to read config.json: '), failure.message);
+          assert.ok(failure.message.endsWith(`${path.join(...segments)}: ${why}`), failure.message);
+          if (text === null) assert.ok(fs.statSync(configPath).isDirectory());
+          else assert.equal(fs.readFileSync(configPath, 'utf8'), text);
+        });
+      }
+    }
+  }
+
+  test('a legacy key behind a leading BOM is still migrated, and the BOM is dropped', (t) => {
+    const tmpDir = createTempProject('gsd-7517-migrate-');
+    t.after(() => cleanup(tmpDir));
+    const configPath = path.join(tmpDir, '.planning', 'config.json');
+    fs.writeFileSync(configPath, '\uFEFF{"depth":"quick","my_own_key":1}\n');
+
+    const result = runMigrateConfig(tmpDir);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).migrated, true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { granularity: 'coarse', my_own_key: 1 });
+  });
+
+  for (const [label, text] of [
+    ['with a legacy key', '{"depth":"quick","note":"\xff"}\n'],
+    ['with no legacy key', '{"note":"\xff"}\n'],
+  ]) {
+    test(`a config.json that is not valid UTF-8, ${label}, is refused and left unchanged`, (t) => {
+      const tmpDir = createTempProject('gsd-7517-migrate-');
+      t.after(() => cleanup(tmpDir));
+      const configPath = path.join(tmpDir, '.planning', 'config.json');
+      // latin1 keeps \xff as one byte, which is not valid UTF-8.
+      const bytes = Buffer.from(text, 'latin1');
+      fs.writeFileSync(configPath, bytes);
+
+      const result = runMigrateConfig(tmpDir, ['--json-errors']);
+
+      assert.notEqual(result.status, 0, result.stdout);
+      const failure = JSON.parse(result.stderr.trim().split('\n').at(-1));
+      assert.equal(failure.reason, 'config_parse_failed');
+      assert.ok(failure.message.endsWith(`${path.join('.planning', 'config.json')}: the file is not valid UTF-8`), failure.message);
+      assert.deepEqual(fs.readFileSync(configPath), bytes);
+    });
+  }
+
+  test('a missing config.json is still reported as nothing to migrate', (t) => {
+    const tmpDir = createTempProject('gsd-7517-migrate-');
+    t.after(() => cleanup(tmpDir));
+
+    const result = runMigrateConfig(tmpDir);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).migrated, false);
+    assert.equal(fs.existsSync(path.join(tmpDir, '.planning', 'config.json')), false);
+  });
+});

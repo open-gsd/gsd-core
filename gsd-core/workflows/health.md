@@ -219,7 +219,7 @@ Report final status.
 | E002 | error | PROJECT.md not found | No |
 | E003 | error | ROADMAP.md not found | No |
 | E004 | error | STATE.md not found | No |
-| E005 | error | config.json parse error | No |
+| E005 | error | config.json parse error, or not a JSON object | No |
 | E010 | error | CWD resolves to the user's home directory — health check would target the wrong .planning/ | No |
 | W001 | warning | PROJECT.md missing required section | No |
 | W002 | warning | STATE.md references invalid phase | No |

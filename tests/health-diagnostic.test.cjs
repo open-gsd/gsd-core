@@ -194,7 +194,8 @@ describe('applyRepairs — risk gating (hand-constructed diagnostics)', () => {
       fakeDiagnostic('W018', REMEDY_ACTION.BACKFILL_MILESTONES, REMEDY_RISK.NONE),
     ];
     const result = applyRepairs(resolveProjectContext(tmpDir), diagnostics, true, false);
-    assert.deepEqual(result.applied.sort(), ['W003', 'W008', 'W016', 'W018']);
+    // #7517: W003 is not applied here, because createConfig leaves the config.json that is already there.
+    assert.deepEqual(result.applied.sort(), ['W008', 'W016', 'W018']);
     assert.deepEqual(result.refused, []);
   });
 
