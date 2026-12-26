@@ -110,6 +110,7 @@ function headOf(text) {
 let ticksOf = { text: '', at: [] };
 function backticksAhead(text, end) {
   if (ticksOf.text !== text) ticksOf = { text, at: [...text.matchAll(/`/g)].map((match) => match.index) };
+  ticksOf.text = text;
   let low = 0;
   let high = ticksOf.at.length;
   while (low < high) {
@@ -171,13 +172,19 @@ function oncePerLine(test) {
   let text;
   let answer;
   return (line) => {
-    if (line !== text) [text, answer] = [line, test(line)];
+    if (line !== text) answer = test(line);
+    // Kept even when equal: an equal copy of a long line is then compared once, not at every call.
+    text = line;
     return answer;
   };
 }
 const ordersInCell = oncePerLine((line) => CELL_ORDERS.test(line));
 const namesConfigYaml = oncePerLine((line) => line.includes('`config.yaml`'));
 const listsOutput = oncePerLine((lead) => /\bcreates\b|^<output>|\bartifacts\b/i.test(lead));
+const isErrorCodeRow = oncePerLine((line) => /^\s*\|\s*[EWI]\d{3}\s*\|/.test(line));
+const isTreeRow = oncePerLine((line) => /^[\s│]*[├└]──/.test(line));
+const isTableRow = oncePerLine((line) => /^\s*\|/.test(line));
+const isListItem = oncePerLine((line) => /^\s*[-*] /.test(line));
 // A rule that passes a mention for where it stands (a row, a listing, a title) does not pass one that
 // an instruction stands beside.
 const unordered = ({ line, head, rest }) => !ordersInCell(line) && !ORDERS.test(head) && !HANDS_BACK.test(rest);
@@ -219,7 +226,7 @@ const PROSE_RULES = [
     id: 'grep-prints-file-names-only',
     test: ({ before, after }) => /`Grep`[^.;]*\boutput_mode: files_with_matches\b[^.;]*\bon \S*$/.test(before) && (after === '' || after.startsWith('(')),
   },
-  { id: 'error-code-row', test: ({ line, rest }) => /^\s*\|\s*[EWI]\d{3}\s*\|/.test(line) && !ordersInCell(line) && !HANDS_BACK.test(rest) },
+  { id: 'error-code-row', test: ({ line, rest }) => isErrorCodeRow(line) && !ordersInCell(line) && !HANDS_BACK.test(rest) },
   // A list of the user's own project files, told apart by `config.yaml`.
   { id: 'users-own-project', test: (facts) => namesConfigYaml(facts.line) && unordered(facts) },
   // "Planning Configuration" in title case is the name of a section of a document.
@@ -228,33 +235,43 @@ const PROSE_RULES = [
     id: 'listed',
     test: ({ line, lead, head, rest }) =>
       !ordersInCell(line) && !HANDS_BACK.test(rest) &&
-      (/^[\s│]*[├└]──/.test(line) ||
-        (/^\s*\|/.test(line) && /\|$/.test(head)) ||
-        (/^$|^[-*]$/.test(head) && /^\s*[-*] /.test(line) && listsOutput(lead))),
+      (isTreeRow(line) ||
+        (isTableRow(line) && /\|$/.test(head)) ||
+        (/^$|^[-*]$/.test(head) && isListItem(line) && listsOutput(lead))),
   },
 ];
 
 // Rules for a line of a code fence. A comment is judged as prose, and so is a name in words.
 // In a repeated group, a `$` takes only what no other part of the group can (`$\w`, not `$\w+`): with
 // two ways to match a character, a line that fails at its end is tried 2^n times.
-const ASSIGNS_PATH = /^\s*(?:export |local |readonly )?[A-Za-z_]\w*=(?:"(?:[^"`$]|\$\{[^{}()]*\}|\$\w|\$\(gsd_run query config-path(?: --raw)?(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})?\))*"|[^\s"'`$();|&<>]+)\s*$/;
+const ASSIGNS_PATH = /^\s*(?:export |local |readonly )?[A-Za-z_]\w*=(?:"(?:[^"`$]|\$\{[^{}()`]*\}|\$\w|\$\(gsd_run query config-path(?: --raw)?(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})?\))*"|[^\s"'`$();|&<>]+)\s*$/;
+// A variable that a command of the block prints the content of, or reads as its input.
+const READ_VARIABLE = /(?<=\b(?:cat|head|tail|jq|grep|sed|awk|less|more)\b[^\n|;&]{0,120}|<\s*"?)\$\{?(\w+)/g;
+// `once(key, make)` keeps what is read out of a whole block, so it is made once however many lines ask.
 const CODE_RULES = [
   { id: 'code-tests-the-path', test: ({ line }) => /^\s*(?:if )?\[\[? -[znf] "[^"]*"\s*\]\]?(?:; then)?\s*$/.test(line) },
   // Only where the block does not then hand the variable to a command that prints the file.
   {
     id: 'code-assigns-the-path',
-    test: ({ line, block }) => {
+    test: ({ line, block, once }) => {
       if (!ASSIGNS_PATH.test(line)) return false;
-      const name = /([A-Za-z_]\w*)=/.exec(line)[1];
-      // allow-adhoc-regex-escape: `name` matched \w+ above
-      return !new RegExp(`(?:\\b(?:cat|head|tail|jq|grep|sed|awk|less|more)\\b[^\\n|;&]{0,120}|<\\s*"?)\\$\\{?${name}\\b`).test(block);
+      const read = once('read', () => new Set([...block.matchAll(READ_VARIABLE)].map((match) => match[1])));
+      return !read.has(/([A-Za-z_]\w*)=/.exec(line)[1]);
     },
   },
   { id: 'code-hands-it-to-gsd', test: ({ line }) => /^\s*gsd_run query (?:commit\b|config-\w)(?:[^"`$;&|<>]|"(?:[^"`$]|\$\{?\w)*"|\$\{?\w)*$/.test(line) },
   // Only a block that does nothing to print or read what it has built.
   {
     id: 'code-builds-the-path',
-    test: ({ line, block }) => /\bpath\.join\([^;]*"config\.json"\);\s*$/.test(line) && !/readFile|readSync|openSync|\.open\(|createReadStream|require\(|console\.|process\.stdout|\bcat\b/.test(block),
+    // The end first, then the call after the last earlier `;`: one expression for both would start
+    // again at every `path.join(` of the line.
+    test: ({ line, block, once }) => {
+      const end = /"config\.json"\);\s*$/.exec(line);
+      if (!end) return false;
+      const ahead = line.slice(0, end.index);
+      return /\bpath\.join\(/.test(ahead.slice(ahead.lastIndexOf(';') + 1))
+        && !once('uses', () => /readFile|readSync|openSync|\.open\(|createReadStream|require\(|console\.|process\.stdout|\bcat\b/.test(block));
+    },
   },
 ];
 
@@ -320,9 +337,19 @@ function findMentions(text) {
       if (fence) {
         fence = null;
       } else {
-        const close = lines.findIndex((line, j) => j > i && line.trim().startsWith(marker[1]));
-        const body = CODE_LANGUAGE.test(marker[2]) ? lines.slice(i + 1, close === -1 ? lines.length : close).join('\n') : null;
-        fence = { marker: marker[1], body };
+        let body = null;
+        if (CODE_LANGUAGE.test(marker[2])) {
+          // Searched from here on, not from the top of the file for each fence.
+          let close = i + 1;
+          while (close < lines.length && !lines[close].trim().startsWith(marker[1])) close += 1;
+          body = lines.slice(i + 1, close).join('\n');
+        }
+        const kept = new Map();
+        const once = (key, make) => {
+          if (!kept.has(key)) kept.set(key, make());
+          return kept.get(key);
+        };
+        fence = { marker: marker[1], body, once };
       }
       return;
     }
@@ -340,12 +367,16 @@ function findMentions(text) {
         return;
       }
       flush();
+      // A code rule judges the line, not the mention, so each set of rules is run once for the line.
+      const passing = (rules) => (input ? undefined : rules.find((candidate) => candidate.test({ line: raw, block: fence.body, once: fence.once }))?.id);
+      const passingPath = oncePerLine(() => passing(CODE_RULES));
+      const passingWords = oncePerLine(() => passing(CODE_RULES.filter((candidate) => candidate.id === 'code-hands-it-to-gsd')));
+      const message = oncePerLine(isMessage);
       for (const mention of mentionsIn(raw)) {
         // Words on a code line, and a printed message, are judged as prose.
         const inWords = /^config(?:uration)?(?: file)?$/.test(mention.text);
-        const rules = inWords ? CODE_RULES.filter((candidate) => candidate.id === 'code-hands-it-to-gsd') : CODE_RULES;
-        const code = input ? undefined : rules.find((candidate) => candidate.test({ line: raw, block: fence.body }))?.id;
-        const rule = code ?? (inWords || isMessage(raw) ? judge(raw, mention, { line: raw, lead, input }) : null);
+        const code = (inWords ? passingWords : passingPath)(raw);
+        const rule = code ?? (inWords || message(raw) ? judge(raw, mention, { line: raw, lead, input }) : null);
         found.push({ line: i + 1, mention: mention.text, rule });
       }
       return;
@@ -369,11 +400,15 @@ function findingsOf(files, exceptions = EXCEPTIONS) {
   const used = new Set();
   for (const { rel, text } of files) {
     const lines = text.split(/\r?\n/);
+    const about = oncePerLine((line) => ({
+      exception: exceptions.find((entry) => entry.file === rel && line.includes(entry.text)),
+      excerpt: line.trim().slice(0, WINDOW),
+    }));
     for (const { line, mention, rule } of findMentions(text)) {
       if (rule) continue;
-      const exception = exceptions.find((entry) => entry.file === rel && lines[line - 1].includes(entry.text));
+      const { exception, excerpt } = about(lines[line - 1]);
       if (exception) used.add(exception);
-      else findings.push({ rel, message: `line ${line}: an instruction has the config file as its object (${mention}); read a setting with config-get, change one with config-set, or say who else acts (the user, GSD, a command): ${lines[line - 1].trim().slice(0, WINDOW)}` });
+      else findings.push({ rel, message: `line ${line}: an instruction has the config file as its object (${mention}); read a setting with config-get, change one with config-set, or say who else acts (the user, GSD, a command): ${excerpt}` });
     }
   }
   for (const entry of exceptions) {
