@@ -19,7 +19,8 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { FIXTURE_HOOK_TIMEOUT_SECONDS } = require('./helpers/timeouts.cjs');
 const { isManagedHookCommand } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const {
-  applySettingsJsonHooks, buildHookCommand, reconcileManagedShellHookCommands, registersHook,
+  applySettingsJsonHooks, buildHookCommand, ensureCodexHooksJsonSessionStart, reconcileManagedShellHookCommands, registersHook,
+  removeCodexHooksJsonSessionStart,
   rewriteLegacyManagedNodeHookCommands, SETTINGS_JSON_HOOK_ROWS,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const {
@@ -203,7 +204,8 @@ describe('registersHook: what counts as a registration (#7540)', () => {
 
 // A server no test may reach: a lookup that names it is recorded and answered without the disk or the network.
 const SERVER = 'gsd-7539-server';
-const NAMES_SERVER = new RegExp(String.raw`^[\\/]{1,2}(?:[?.][\\/](?:UNC[\\/])?)?${SERVER}(?:[\\/]|$)`, 'i');
+const OTHER_SERVER = 'gsd-7539-other';
+const NAMES_SERVER = new RegExp(String.raw`^[\\/]{1,2}(?:[?.][\\/](?:UNC[\\/])?)?(?:${SERVER}|${OTHER_SERVER})(?:[\\/]|$)`, 'i');
 /** Every path the code under test hands to `fs`, with `/` separators. */
 function watchLookups(t) {
   const seen = [];
@@ -324,6 +326,33 @@ describe('a hook path that names a server is not looked up (#7539)', () => {
     assert.deepStrictEqual(seen.slice(before).filter((file) => file.includes('/other/')), []);
   });
 
+  // `fs` gets a path resolved, so `..` may lead it to another server than the one the text starts with.
+  const up = String.raw`\\?\UNC\gsd-7539-server\home\..\..\gsd-7539-other\s\hooks\gsd-write-guard.js`;
+  const out = String.raw`\\?\C:\p\..\..\UNC\gsd-7539-other\s\hooks\gsd-write-guard.js`;
+  for (const [name, dir, script] of [
+    ['`..` out of the install\'s share', `//${SERVER}/home/.claude`, up],
+    ['`..` out of the install\'s share, slashes', `//${SERVER}/home/.claude`, up.replace(/\\/g, '/')],
+    ['`..` from a drive to a share', '//?/C:/p/.claude', out],
+    ['`..` from a drive to a share, slashes', '//?/C:/p/.claude', out.replace(/\\/g, '/')],
+  ]) {
+    test(name, (t) => {
+      const seen = watchLookups(t);
+      assert.strictEqual(installHookFile(script, dir, { isGlobal: true }), null);
+      for (const hook of [{ command: `node "${script}"` }, { command: 'node', args: [script] }]) {
+        assert.strictEqual(gsdScriptPlace(hook, dir, true), 'unresolved');
+        assert.strictEqual(hookScriptFile(hook, dir, true), null);
+      }
+      assert.deepStrictEqual(seen.filter((file) => file.includes(OTHER_SERVER)), []);
+    });
+  }
+
+  test('`..` that stays on the install\'s share is looked up', (t) => {
+    const seen = watchLookups(t);
+    const script = `//${SERVER}/home/p/../.claude/hooks/gsd-write-guard.js`;
+    assert.strictEqual(gsdScriptPlace({ command: `node "${script}"` }, `//${SERVER}/home/.claude`, true), 'gone');
+    assert.ok(seen.some((file) => NAMES_SERVER.test(file)));
+  });
+
   test('an entry with a network path survives an install and the removal of retired hooks', (t) => {
     const { configDir, own, run } = tables(t);
     watchLookups(t);
@@ -399,6 +428,71 @@ describe('a hooks link to a folder that is not named hooks (#7539)', () => {
       assert.strictEqual(gsdScriptPlace(entry, configDir, true), null);
     }
   });
+});
+
+describe('a home or project folder at the filesystem root (#7539)', () => {
+  // `$HOME/x` must read `/x`, not `//x`, which names a server.
+  const atRoot = (t) => {
+    const base = fs.realpathSync(sandbox(t));
+    const { root } = path.parse(base);
+    t.mock.method(os, 'homedir', () => root);
+    return { base, root, below: slashed(base.slice(root.length)) };
+  };
+
+  for (const home of ['$HOME', '~']) {
+    test(`${home}: a gone call of another folder is gone, one through a linked hooks folder is this install's`, (t) => {
+      const { base, below } = atRoot(t);
+      const configDir = path.join(base, '.claude');
+      write(path.join(base, 'shared', 'gsd-check-update.js'), '');
+      fs.mkdirSync(configDir);
+      fs.symlinkSync(path.join(base, 'shared'), path.join(configDir, 'hooks'), 'junction');
+      const gone = { command: `node "${home}/${below}/nowhere/hooks/gsd-write-guard.js"` };
+      const linked = { command: `node "${home}/${below}/shared/gsd-check-update.js"` };
+      assert.strictEqual(gsdScriptPlace(gone, configDir, true), 'gone');
+      assert.strictEqual(gsdScriptPlace(linked, configDir, true), 'own');
+    });
+  }
+
+  test('a project at the root: its variable and a relative path are read below the root', (t) => {
+    const configDir = path.join(path.parse(fs.realpathSync(sandbox(t))).root, '.claude');
+    for (const script of ['$CLAUDE_PROJECT_DIR/nowhere-7539/hooks/gsd-write-guard.js', 'nowhere-7539/hooks/gsd-write-guard.js']) {
+      assert.strictEqual(gsdScriptPlace({ command: `node "${script}"` }, configDir, false), 'gone', script);
+    }
+  });
+});
+
+describe('Codex hooks.json and a call of this install through a link (#7539)', () => {
+  const NAME = 'gsd-check-update.js';
+  for (const [spelling, parts] of [
+    ['a link to the install', ['link', '.codex', 'hooks', NAME]],
+    ['the target of a linked hooks folder', ['shared', NAME]],
+  ]) {
+    test(`${spelling}: a reinstall leaves one update check and uninstall none`, (t) => {
+      const base = fs.realpathSync(sandbox(t));
+      const codex = path.join(base, '.codex');
+      write(path.join(base, 'shared', NAME), '');
+      fs.mkdirSync(codex);
+      fs.symlinkSync(path.join(base, 'shared'), path.join(codex, 'hooks'), 'junction');
+      fs.symlinkSync(base, path.join(base, 'link'), 'junction');
+      const json = path.join(codex, 'hooks.json');
+      const install = () => ensureCodexHooksJsonSessionStart(codex, { absoluteRunner: '"/usr/bin/node"', platform: 'linux' });
+      const commands = () => commandsOf(readJson(json));
+      install();
+      const [own] = commands();
+      const linked = `node "${slashed(path.join(base, ...parts))}"`;
+      const other = `node "${otherScript(base, NAME)}"`;
+      const seed = () => writeJson(json, { hooks: { SessionStart: [{ hooks: [hookOf(linked), hookOf(other)] }] } });
+
+      seed();
+      install();
+      install();
+      assert.deepStrictEqual(commands(), [other, own]);
+
+      seed();
+      removeCodexHooksJsonSessionStart(codex);
+      assert.deepStrictEqual(commands(), [other]);
+    });
+  }
 });
 
 const SECRET = 'SECRET-7539';
