@@ -98,8 +98,8 @@ const PRECHECK_CODES = [
  * same shape, one config key each).
  */
 const REMEDY_ACTION_METADATA = new Map([
-  ['createConfig', { effect: 'Create config.json with defaults', risk: 'None' }],
-  ['resetConfig', { effect: 'Delete + recreate config.json', risk: 'Loses custom settings' }],
+  ['createConfig', { effect: 'GSD creates config.json with defaults', risk: 'None' }],
+  ['resetConfig', { effect: 'GSD recreates config.json', risk: 'Loses custom settings' }],
   [
     'regenerateState',
     {
@@ -109,11 +109,11 @@ const REMEDY_ACTION_METADATA = new Map([
   ],
   [
     'addNyquistKey',
-    { effect: 'Add workflow.nyquist_validation: true to config.json', risk: 'None — matches existing default' },
+    { effect: 'GSD adds `workflow.nyquist_validation: true` to config.json', risk: 'None — matches existing default' },
   ],
   [
     'addAiIntegrationPhaseKey',
-    { effect: 'Add workflow.ai_integration_phase: true to config.json', risk: 'None — matches existing default' },
+    { effect: 'GSD adds `workflow.ai_integration_phase: true` to config.json', risk: 'None — matches existing default' },
   ],
   [
     'backfillMilestones',

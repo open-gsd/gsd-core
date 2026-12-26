@@ -13,11 +13,25 @@ If the prompt contains a `<required_reading>` block, you MUST use the `Read` too
 </role>
 
 <inputs>
-- `{planning_root}/config.json` (`{planning_root}`: the active scope's root, from `planning.inspect`) — read `mempalace.enabled`, `mempalace.memory_mode`, `mempalace.wing`, `mempalace.diary_journal`, `mempalace.cross_project_tunnels`, `mempalace.mirror_kg`, `project_code`.
+- The `mempalace.*` settings and `project_code`, printed by the block below (never open the config file: it holds API keys).
 - The completed phase artifacts: `UAT.md`, `SUMMARY.md`, and any `extract-learnings` output.
 </inputs>
 
+@~/.claude/gsd-core/references/gsd-run-resolver.md
+
+If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+```bash
+echo "enabled: $(gsd_run query config-get mempalace.enabled --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "memory_mode: $(gsd_run query config-get mempalace.memory_mode --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "wing: $(gsd_run query config-get mempalace.wing --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "diary_journal: $(gsd_run query config-get mempalace.diary_journal --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "cross_project_tunnels: $(gsd_run query config-get mempalace.cross_project_tunnels --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "mirror_kg: $(gsd_run query config-get mempalace.mirror_kg --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "project_code: $(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+```
+
 ## Gate
+A line reading `config-get-failed` means the setting could not be read (unset prints nothing): do nothing, report `MemPalace settings unreadable — curation skipped`.
 
 If `mempalace.enabled !== true`, do nothing and report `MemPalace disabled — curation skipped`. This is the hard gate; respect it before any other work.
 

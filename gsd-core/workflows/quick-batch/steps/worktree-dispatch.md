@@ -147,7 +147,7 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
      `${ITEM_DIR}/${quick_id}-SUMMARY.md`.
    - `{GSD_WS}` = this run's `GSD_WS` (`--ws <name>`, or empty).
    - `{project_rel}` = `${SCOPE_REL}/PROJECT.md`;
-     `{config_rel}` = `${SCOPE_REL}/config.json`. `SCOPE_REL="${PLANNING_ROOT#"${PROJECT_ROOT}"/}"`, with
+     `SCOPE_REL="${PLANNING_ROOT#"${PROJECT_ROOT}"/}"`, with
      `PLANNING_ROOT` from `gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root`.
    - `{phase_number}`, `{phase_name}` and `{plan_id}` are not applicable. The
      prompt header line reads `Execute quick item ${quick_id}.` in place of

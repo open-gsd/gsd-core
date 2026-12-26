@@ -996,7 +996,11 @@ as `config-get <key>` does. It takes no key and no `--default`.
 
 `config-new-project` takes the chosen settings as one JSON object, nested by section
 (`'{"mode":"yolo","workflow":{"research":false}}'`), and layers them over the built-in and
-user defaults. It checks each choice with the same key and value rules as `config-set` and
+user defaults. A setting of the user defaults (`$GSD_HOME/.gsd/defaults.json`) that holds or may hold
+an API key, including a string under a name GSD does not know, is not copied into the project
+([the rule](CONFIGURATION.md#global-defaults-and-api-keys)): the output names the settings it left there
+(`config-ensure-section` and `config-set-model-profile` do the same when they create the config), and the lookups read them from that file
+([Search API keys](CONFIGURATION.md#search-api-keys)). A key passed in the argument is written. It checks each choice with the same key and value rules as `config-set` and
 creates nothing if any choice is refused: an unknown key, a value the key does not accept,
 or a dotted key (`"workflow.research"`) in place of a nested one. A `null` choice is treated
 as not chosen: its key is still checked, and it takes the value it would have had without the

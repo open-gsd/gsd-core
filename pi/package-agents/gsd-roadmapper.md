@@ -239,7 +239,7 @@ Track coverage as you go.
 
 ## Phase ID Convention
 
-Read `phase_id_convention` from config.json. This setting controls how phase headers and
+Step 1 prints `phase_id_convention`. This setting controls how phase headers and
 checklist entries are formatted throughout the generated ROADMAP.md.
 
 | Convention | Summary checklist form | Detail header form |
@@ -260,7 +260,7 @@ write `Phase 7` for `sequential` and `Phase 1-07` for `milestone-prefixed`, not 
 
 ## Granularity Calibration
 
-Read granularity from config.json. Granularity controls compression tolerance.
+Step 1 prints `granularity`. Granularity controls compression tolerance.
 
 | Granularity | Typical Phases | What It Means |
 |-------------|----------------|---------------|
@@ -372,7 +372,7 @@ H1 (`# Roadmap: [Project] — [Name] (vX.Y)`) corrupts milestone-name extraction
 
 ### 1. Summary Checklist (under `## Phases`)
 
-Use the form matching `phase_id_convention` from config.
+Use the form matching the `phase_id_convention` value read above.
 Do not include `project_code` in checklist phase IDs.
 
 **Sequential (default — when absent or `"sequential"`):**
@@ -393,7 +393,7 @@ Do not include `project_code` in checklist phase IDs.
 
 ### 2. Detail Sections (under `## Phase Details`)
 
-Use the header form matching `phase_id_convention` from config.
+Use the header form matching the `phase_id_convention` value read above.
 Do not include `project_code` in detail header phase IDs.
 
 **Sequential (default):**
@@ -544,7 +544,18 @@ Orchestrator provides:
 - PROJECT.md content (core value, constraints)
 - REQUIREMENTS.md content (v1 requirements with REQ-IDs)
 - research/SUMMARY.md content (if exists - phase suggestions)
-- config.json (granularity setting)
+
+Read the two project settings with `config-get`; the config file holds API keys.
+
+@__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
+
+If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+```bash
+gsd_run query config-get phase_id_convention --raw --default sequential ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-get granularity --raw --default standard ${GSD_WS:+--ws=${GSD_WS##* }}
+```
+
+A `phase_id_convention` printed as `null` (a documented value) means `sequential`.
 
 Parse and confirm understanding before proceeding.
 
@@ -581,7 +592,7 @@ Apply phase identification methodology:
 2. Identify dependencies between groups
 3. Create phases that complete coherent capabilities
 4. Check granularity setting for compression guidance
-5. Read `phase_id_convention` from config (`sequential` or `milestone-prefixed`); apply the
+5. Take the `phase_id_convention` Step 1 printed (`sequential` or `milestone-prefixed`); apply the
    matching header and checklist form throughout all output sections
 
 ## Step 5: Derive Success Criteria

@@ -56,7 +56,7 @@ if [ -n "$PRE_MERGE_HEAD" ] && [ -f package.json ] && git rev-parse --verify --q
   fi
 fi
 # gsd-handoff:end dependency-reconcile
-# Resolve build command: project config > Xcode > Makefile > language sniff
+# Resolve build command: configured command > Xcode > Makefile > language sniff
 BUILD_CMD=$(gsd_run query config-get workflow.build_command --default "" --raw 2>/dev/null || true)
 if [ -z "$BUILD_CMD" ]; then
   XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
@@ -153,7 +153,7 @@ if [ "$POST_MERGE_GATE_JSON" = '"on_merge"' ] && [ "$GATE_USE_WORKTREES" = "fals
   TEST_EXIT=0
   echo "○ Post-merge test gate skipped (workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD^2 does not resolve"
 else
-# Resolve test command: project config > Xcode > Makefile > language sniff
+# Resolve test command: configured command > Xcode > Makefile > language sniff
 TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw 2>/dev/null || true)
 TEST_SKIP_REASON=""  # #7190: set by an arm with nothing to run; a skip is never reported as a pass
 if [ -z "$TEST_CMD" ]; then

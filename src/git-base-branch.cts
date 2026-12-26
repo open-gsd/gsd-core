@@ -37,6 +37,7 @@ import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
 import { resolveProjectContext, requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 import { sanitizeLabel } from './security.cjs';
+import { maskIfSecret } from './secrets.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
@@ -94,7 +95,8 @@ interface EffectiveGitConfig {
 /** Render a rejected config value for a diagnostic without throwing on exotic input. */
 function renderRejected(value: unknown): string {
   try {
-    return sanitizeLabel(JSON.stringify(value) ?? String(value));
+    // #7525: a rejected entry can hold a key.
+    return sanitizeLabel(JSON.stringify(maskIfSecret('git.protected_branches', value)) ?? String(value));
   } catch {
     return sanitizeLabel(String(value));
   }

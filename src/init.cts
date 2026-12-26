@@ -2316,9 +2316,9 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
   const result: Record<string, unknown> = {
     commit_docs: flagOrFalse(config, 'commit_docs'),
     // The loader passes on the stored value of any type, or `false`; booleans stay booleans.
-    brave_search: maskIfSecret('brave_search', config.brave_search as Parameters<typeof maskIfSecret>[1]),
-    firecrawl: maskIfSecret('firecrawl', config.firecrawl as Parameters<typeof maskIfSecret>[1]),
-    exa_search: maskIfSecret('exa_search', config.exa_search as Parameters<typeof maskIfSecret>[1]),
+    brave_search: maskIfSecret('brave_search', config.brave_search),
+    firecrawl: maskIfSecret('firecrawl', config.firecrawl),
+    exa_search: maskIfSecret('exa_search', config.exa_search),
 
     phase_found: !!phaseInfo,
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase.
@@ -3414,7 +3414,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
     );
     if (!safe) {
       process.stderr.write(
-        `gsd-tools: warning: manager.flags contains invalid tokens, ignoring: ${val}\n`,
+        `gsd-tools: warning: manager.flags contains invalid tokens, ignoring: ${String(maskIfSecret('manager.flags', val))}\n`,
       );
       return '';
     }
@@ -4321,6 +4321,8 @@ function buildAgentSkillsBlock(
     process.stderr.write(message);
     if (diagnostics) diagnostics.warnings.push(message.replace(/\n+$/, ''));
   };
+  // #7525: what a warning quotes out of config.json.
+  const shown = (text: string): string => String(maskIfSecret('', text));
 
   if (!config || !config['agent_skills'] || !agentType) return '';
 
@@ -4375,7 +4377,7 @@ function buildAgentSkillsBlock(
       // Rejects: empty segments (::), leading/trailing colon, dots, slashes, backslashes.
       if (!/^[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)*$/.test(skillName)) {
         warn(
-          `[agent-skills] WARNING: Invalid global skill name "${skillName}" — skipping\n`,
+          `[agent-skills] WARNING: Invalid global skill name "${shown(skillName)}" — skipping\n`,
         );
         continue;
       }
@@ -4387,7 +4389,7 @@ function buildAgentSkillsBlock(
           validEntries.push({ kind: 'directive', name: skillName });
         } else {
           warn(
-            `[agent-skills] WARNING: Plugin-namespaced skill "global:${skillName}" requires a Skill-tool-capable runtime (claude) — skipping on runtime "${runtime}"\n`,
+            `[agent-skills] WARNING: Plugin-namespaced skill "global:${shown(skillName)}" requires a Skill-tool-capable runtime (claude) — skipping on runtime "${shown(runtime)}"\n`,
           );
         }
         continue;
@@ -4395,7 +4397,7 @@ function buildAgentSkillsBlock(
       // Non-namespaced bare name: attempt filesystem resolution as before.
       if (globalSkillsBase === null) {
         warn(
-          `[agent-skills] WARNING: Runtime "${runtime}" does not use a skills directory — "global:${skillName}" is not supported on this runtime\n`,
+          `[agent-skills] WARNING: Runtime "${shown(runtime)}" does not use a skills directory — "global:${shown(skillName)}" is not supported on this runtime\n`,
         );
         continue;
       }
@@ -4404,7 +4406,7 @@ function buildAgentSkillsBlock(
       const displayPath = getGlobalSkillDisplayPath(runtime, skillName);
       if (!fs.existsSync(globalSkillMd)) {
         warn(
-          `[agent-skills] WARNING: Global skill not found at "${displayPath}/SKILL.md" — skipping\n`,
+          `[agent-skills] WARNING: Global skill not found at "${shown(displayPath)}/SKILL.md" — skipping\n`,
         );
         continue;
       }
@@ -4415,13 +4417,13 @@ function buildAgentSkillsBlock(
         );
         if (!acceptedViaTrustedRoot) {
           warn(
-            `[agent-skills] WARNING: Global skill "${skillName}" failed path check (symlink escape?) — skipping\n`,
+            `[agent-skills] WARNING: Global skill "${shown(skillName)}" failed path check (symlink escape?) — skipping\n`,
           );
           continue;
         }
         // Intentionally a direct stderr write, NOT warn(): this is an acceptance
         // trace, not a skip, so it must not land in the diagnostics warnings[].
-        process.stderr.write(`[agent-skills] NOTE: Global skill "${skillName}" accepted via trusted_global_roots (resolves outside the default skills dir)\n`);
+        process.stderr.write(`[agent-skills] NOTE: Global skill "${shown(skillName)}" accepted via trusted_global_roots (resolves outside the default skills dir)\n`);
       }
       // `ref` is an emitted display token, not a path anything reads or writes
       // through — the containment check above is a gate, not a path producer.
@@ -4437,7 +4439,7 @@ function buildAgentSkillsBlock(
     const skillPathContained = tryWithinRoot(skillPath, projectRoot);
     if (skillPathContained === null) {
       warn(
-        `[agent-skills] WARNING: Skipping unsafe path "${skillPath}": not confined to the project directory\n`,
+        `[agent-skills] WARNING: Skipping unsafe path "${shown(skillPath)}": not confined to the project directory\n`,
       );
       continue;
     }
@@ -4455,11 +4457,11 @@ function buildAgentSkillsBlock(
         const baseName = path.basename(skillPath);
         const globalDir = getGlobalSkillDir(runtime, baseName) as string;
         if (globalDir && fs.existsSync(path.join(globalDir, 'SKILL.md'))) {
-          hint = ` — a global skill named "${baseName}" exists; use "global:${baseName}" to reference it`;
+          hint = ` — a global skill named "${shown(baseName)}" exists; use "global:${shown(baseName)}" to reference it`;
         }
       }
       warn(
-        `[agent-skills] WARNING: Skill not found at "${skillPath}/SKILL.md"${hint} — skipping\n`,
+        `[agent-skills] WARNING: Skill not found at "${shown(skillPath)}/SKILL.md"${hint} — skipping\n`,
       );
       continue;
     }
