@@ -236,7 +236,7 @@ Each plan produces 2-4 commits (tasks + metadata). Clear, granular, bisectable.
 **Context engineering for AI:**
 - Git history becomes primary context source for future Claude sessions
 - `git log --grep="{phase}-{plan}"` shows all work for a plan
-- `git diff <hash>^..<hash>` shows exact changes per task
+- `git diff <hash>^..<hash> -- ':/' ':(top,exclude,glob)**/.planning/**/config.json*'` shows exact changes per task
 - Less reliance on parsing SUMMARY.md = more context for actual work
 
 **Failure recovery:**
@@ -264,7 +264,7 @@ For workspaces with separate git repos (e.g., `backend/`, `frontend/`, `shared/`
 
 ### Configuration
 
-In `.planning/config.json`, list sub-repo directories under `planning.sub_repos`:
+`planning.sub_repos` in `.planning/config.json` lists the sub-repo directories:
 
 ```json
 {
@@ -279,7 +279,7 @@ Set `commit_docs: false` so planning docs stay local and are not committed to an
 
 ### How It Works
 
-1. **Auto-detection:** During `/gsd:new-project`, directories with their own `.git` folder are detected and offered for selection as sub-repos. On subsequent runs, `loadConfig` auto-syncs the `sub_repos` list with the filesystem — adding newly created repos and removing deleted ones. This means `config.json` may be rewritten automatically when repos change on disk.
+1. **Auto-detection:** During `/gsd:new-project`, directories with their own `.git` folder are detected and offered for selection as sub-repos. On subsequent runs, `loadConfig` auto-syncs the `sub_repos` list with the filesystem — adding newly created repos and removing deleted ones. This means that, on a repo change, GSD may rewrite `config.json` automatically when repos change on disk.
 2. **File grouping:** Code files are grouped by their sub-repo prefix (e.g., `backend/src/api/users.ts` belongs to the `backend/` repo).
 3. **Independent commits:** Each sub-repo receives its own atomic commit via `gsd_run commit-to-subrepo`. File paths are made relative to the sub-repo root before staging.
 4. **Planning stays local:** The `.planning/` directory is not committed; it acts as cross-repo coordination.

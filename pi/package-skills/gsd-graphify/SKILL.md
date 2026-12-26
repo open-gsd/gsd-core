@@ -30,7 +30,7 @@ Then proceed to Step 1.
 
 ## Step 1 -- Config Gate
 
-Check if graphify is enabled from the project config, printed with its API keys masked. Never open `config.json` with the Read tool or print it: it holds API keys.
+Check if graphify is enabled from the project settings, printed with their API keys masked. Never open `config.json` with the Read tool or print it: it holds API keys.
 
 1. Run:
 

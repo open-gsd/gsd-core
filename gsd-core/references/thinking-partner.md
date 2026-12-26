@@ -1,6 +1,6 @@
 # Thinking Partner Integration
 
-Conditional extended thinking at workflow decision points. Activates when `features.thinking_partner: true` in `.planning/config.json` (default: false).
+Conditional extended thinking at workflow decision points. Activates when `gsd_run query config-get features.thinking_partner --raw --default false ${GSD_WS:+--ws=${GSD_WS##* }}` prints `true`.
 
 ---
 

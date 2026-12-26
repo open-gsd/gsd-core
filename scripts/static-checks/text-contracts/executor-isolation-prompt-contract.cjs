@@ -3,7 +3,7 @@
 // The orchestrator-worktree process spawn carries the gsd-executor identity and execution contract (#3637): the single
 // `text` fence of executor-isolation-dispatch.md is the prompt template, with the required-reading contract (plan path,
 // scope-resolved placeholders, no root .planning/ literals, and since #6388 no STATE.md: the executor loads only the
-// STATE.md sections it uses), the execution-context embeds, the gitignored-skip success path that forbids `git add -f`,
+// STATE.md sections it uses, and since #7525 no config file: it holds API keys), the execution-context embeds, the gitignored-skip success path that forbids `git add -f`,
 // the role definition and prior-wave summaries, and the persona. Also (#5531) the substitution instruction names every
 // placeholder a fenced block uses, the template sits in no bash block, it carries the two guard markers, the
 // conditional embed line is replaced whole, and the wave name shape matches execute-phase.md; (#5934) quick-batch gives
@@ -147,7 +147,7 @@ module.exports = {
         return !reading || !/\{state_rel\}|STATE\.md/.test(reading) || 'STATE.md is named in <required_reading>';
       }), 'state is not required reading (#6388)')
       .satisfies(onBody((body) => !body.includes('{state_rel}') || 'a {state_rel} placeholder is present'), 'no {state_rel} placeholder is left to substitute (#6388)')
-      .satisfies(has(/\{config_rel\}/, 'no {config_rel}'), 'config is required reading')
+      .satisfies(onBody((body) => !/\{config_rel\}|config\.json/.test(requiredReading(body)) || 'the config file is named in <required_reading>'), 'the config file holds API keys and is not required reading (#7525)')
       .satisfies(onBody((body) => !/\.planning\/(?:PROJECT|STATE)\.md|\.planning\/config\.json/.test(body) || 'a root .planning/ literal is present'), 'no root .planning/ literal in required reading')
       .satisfies(has(/<execution_context>/, 'no <execution_context>'), 'the prompt must carry an execution_context block')
       .satisfies(has(/execute-plan\.md/, 'no execute-plan.md'), 'execute-plan.md must be embedded (the executor workflow)')

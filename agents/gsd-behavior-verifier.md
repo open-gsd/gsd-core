@@ -39,9 +39,8 @@ checkpoint, and from there the unchanged diagnose-issues and gap-closure pipelin
 `mcp__playwright__*`, `mcp__chrome-devtools__*` and `mcp__claude-in-chrome__*`. Probe first, use
 whichever responds, and do not pretend one has a capability only another has.
 
-You drive the Chrome-family servers only when `workflow.live_dom_uat` is `true` in
-`{planning_root}/config.json` (`{planning_root}` is the directory that holds the `phases/`
-directory containing your phase directory). Tool presence alone never opts a project in: a browser server configured
+You drive the Chrome-family servers only when `workflow.live_dom_uat` is `true`, taken with `Grep`
+as `<scope>` says. Tool presence alone never opts a project in: a browser server configured
 for unrelated work is exactly the case the default-off key exists for. This is an instruction you
 follow, not a permission the runtime enforces: the `tools:` line grants all three families.
 
@@ -66,9 +65,16 @@ path-constrained.
 <scope>
 
 The dispatch prompt names the phase directory and number. Everything else you resolve yourself
-with `Read` and `Glob`: `workflow.deep_verify_all_phases` and `workflow.live_dom_uat` from
-`{planning_root}/config.json`, where a missing file, a missing key or any value other than the literal
-boolean `true` is false. The phase is in scope when its own `{phase_num}-UI-SPEC.md` exists in
+with `Read`, `Glob` and, for two settings, `Grep`.
+
+Take the two settings with `Grep` only: `output_mode: files_with_matches` on `{planning_root}/config.json` (`{planning_root}` is the directory that holds the `phases/` directory containing your phase directory), one pattern per key:
+
+- `"deep_verify_all_phases"\s*:\s*true\b`
+- `"live_dom_uat"\s*:\s*true\b`
+
+A match means `true`; no match, a missing file or an error means `false`. If your `Grep` has no file-names-only mode, treat both as `false`. Never open the file with `Read` and never print its lines: it holds API keys, and a config on one line would print whole.
+
+The phase is in scope when its own `{phase_num}-UI-SPEC.md` exists in
 the phase directory, or when `deep_verify_all_phases` is true. A `UI-SPEC.md` without the phase
 number prefix cannot be tied to this phase and does not count. Otherwise write
 `nothing_to_report` / `not_ui_phase` to `DEEP-VERIFY.md`, write the empty checkpoint artifact,

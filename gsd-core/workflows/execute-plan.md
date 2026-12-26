@@ -4,7 +4,6 @@ Execute a phase prompt (PLAN.md) and create the outcome summary (SUMMARY.md).
 
 <required_reading>
 Use `init_context`'s STATE.md section reads.
-Read config.json for planning behavior settings.
 
 @~/.claude/gsd-core/references/git-integration.md
 </required_reading>
@@ -72,7 +71,9 @@ Take the first PLAN in INIT `incomplete_plans` (no matching SUMMARY, or one with
 
 ```bash
 PHASE=$(echo "$PLAN_PATH" | grep -oE '[0-9]+[A-Z]?(\.[0-9]+)*-[0-9]+')
-# config settings can be fetched via gsd_run query config-get if needed
+# prints mode, then gates.execute_next_plan
+gsd_run query config-get mode --raw --default interactive ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-get gates.execute_next_plan --raw ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 <if mode="yolo">
@@ -381,7 +382,7 @@ If `NODE_REPAIR` is `true`: invoke `@./.claude/gsd-core/workflows/node-repair.md
 - FAILED_TASK: task number, name, done-criteria
 - ERROR: expected vs actual result
 - PLAN_CONTEXT: adjacent task names + phase goal
-- REPAIR_BUDGET: `workflow.node_repair_budget` from config (default: 2)
+- REPAIR_BUDGET: `gsd_run query config-get workflow.node_repair_budget --raw --default 2 ${GSD_WS:+--ws=${GSD_WS##* }}`
 
 Node repair will attempt RETRY, DECOMPOSE, or PRUNE autonomously. Only reaches this gate again if repair budget is exhausted (ESCALATE).
 

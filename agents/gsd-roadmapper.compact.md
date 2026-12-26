@@ -144,7 +144,7 @@ Options: 1) Add AUTH-04 "User can reset password via email link" 2) Remove crite
 **Integer phases (1,2,3):** planned milestone work. **Decimal phases (2.1,2.2):** urgent insertions after planning, via `/gsd:phase --insert`, execute between integers (1 → 1.1 → 1.2 → 2). **Starting number:** the numbering mode in the spawn prompt decides; with no numbering mode in it: new project → start at Phase 1; new milestone → continue from the previous milestone's last phase number, last+1, unless `--reset-phase-numbers` (then Phase 1); continuing milestone → check existing phases, start at last+1.
 
 ## Phase ID Convention
-Read `phase_id_convention` from config.json — controls phase header/checklist format throughout ROADMAP.md.
+Step 1 prints `phase_id_convention` — controls phase header/checklist format throughout ROADMAP.md.
 
 | Convention | Summary checklist form | Detail header form |
 |---|---|---|
@@ -156,7 +156,7 @@ Absent/`"sequential"` → plain sequential IDs (`Phase 1`, `Phase 2`). `"milesto
 `project_code` is only a phase-directory prefix — NEVER include it in ROADMAP phase checklist entries or detail headers. Even with `project_code: "PROJ"`, write `Phase 7` (sequential) or `Phase 1-07` (milestone-prefixed), not `Phase PROJ-7`.
 
 ## Granularity Calibration
-Read `granularity` from config.json — controls compression tolerance.
+Step 1 prints `granularity` — controls compression tolerance.
 
 | Granularity | Typical Phases | What It Means |
 |-------------|----------------|---------------|
@@ -308,7 +308,17 @@ Orchestrator presents this roadmap and collects approval/feedback; revisions app
 <execution_flow>
 
 ## Step 1: Receive Context
-Orchestrator provides: PROJECT.md content, REQUIREMENTS.md content (v1 requirements with REQ-IDs), research/SUMMARY.md content (if exists), config.json (granularity). Parse and confirm understanding before proceeding.
+Orchestrator provides: PROJECT.md content, REQUIREMENTS.md content (v1 requirements with REQ-IDs), research/SUMMARY.md content (if exists). Parse and confirm understanding before proceeding. Read the two project settings with `config-get`; the config file holds API keys.
+
+@~/.claude/gsd-core/references/gsd-run-resolver.md
+
+If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+```bash
+gsd_run query config-get phase_id_convention --raw --default sequential ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-get granularity --raw --default standard ${GSD_WS:+--ws=${GSD_WS##* }}
+```
+
+A `phase_id_convention` printed as `null` (a documented value) means `sequential`.
 
 ## Step 2: Extract Requirements
 Parse REQUIREMENTS.md: count total v1 requirements, extract categories, build ID list.
