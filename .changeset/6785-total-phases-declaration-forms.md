@@ -1,5 +1,0 @@
----
-type: Fixed
-pr: 7341
----
-**`progress.total_phases` now counts phases declared as checklist bullets or table rows, not just headings** — when the active milestone listed its phases as `- [ ] **Phase N: ...**` bullets or in a phase table, with the detail headings after the next milestone heading, every `state` write and `state json` reported the number of phase directories instead (1 of 3), so `percent` was wrong and disagreed with `roadmap analyze`. Both commands now share one set of declaration rules. `state` still never reports fewer phases than the milestone has phase directories. `roadmap analyze` no longer counts a Progress-table row for a `0`, `00` or `0.N` sentinel phase, as it already skipped such headings and bullets. The two commands can still differ when a named Progress table lists phases that are not among the headings, when a legacy `Phase 0` or `Phase 999.1` heading stands beside others, and on fenced example headings; three `roadmap analyze` miscounts are tracked in #7265. (#6785)
