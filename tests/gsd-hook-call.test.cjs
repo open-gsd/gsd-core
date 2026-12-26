@@ -610,3 +610,16 @@ describe('what this install writes is read back as its own working call (#7539)'
     }
   }
 });
+
+describe('uninstall removes the hooks of every event install registers (#7539)', () => {
+  test('Qwen: none is left, SubagentStart among them', (t) => {
+    const root = sandbox(t);
+    install(root, 'qwen');
+    const settings = path.join(root, '.qwen', 'settings.json');
+    assert.ok(hooksOf(readJson(settings)).some(({ event }) => event === 'SubagentStart'), 'the fixture registers it');
+
+    install(root, 'qwen', ['--uninstall']);
+
+    assert.deepStrictEqual(commandsOf(fs.existsSync(settings) ? readJson(settings) : {}), []);
+  });
+});
