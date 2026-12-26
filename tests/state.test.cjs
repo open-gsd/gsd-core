@@ -33316,7 +33316,7 @@ describe('#7461 after review: names, executing phases, refusal advice and usage 
     assert.notStrictEqual(exitCode, 0, after);
     assert.strictEqual(after, state);
     assert.match(stderr, /ROADMAP\.md/);
-    assert.doesNotMatch(stderr, /\u001b/);
+    assert.ok(!stderr.includes('\u001b'), stderr);
   });
 
   test('#7461: an invisible character in a refusal is written escaped', (t) => {
