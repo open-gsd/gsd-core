@@ -772,7 +772,8 @@ export function isFlagToken(tok: string): boolean {
  * without a value, or an empty one, is dropped.
  */
 export function fieldPairs(args: string[], from: number): Record<string, string> {
-  const pairs: Record<string, string> = {};
+  // No prototype, so a field named `__proto__` reaches the name validation.
+  const pairs = Object.create(null) as Record<string, string>;
   for (let i = from; i < args.length; i += 2) {
     const key = args[i].replace(/^--/, '');
     const value = args[i + 1];

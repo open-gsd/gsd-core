@@ -1337,10 +1337,10 @@ function stateSetKeys(
   const placed = [...keys.keys()].filter((key) => Object.prototype.hasOwnProperty.call(fm, key));
   for (const key of placed) {
     const order = Object.keys(Object.prototype.hasOwnProperty.call(before, key) ? before : derived);
-    const rest = Object.keys(fm).filter((other) => other !== key);
-    const previous = order.slice(0, order.indexOf(key)).reverse().find((other) => rest.includes(other));
-    rest.splice(previous === undefined ? 0 : rest.indexOf(previous) + 1, 0, key);
-    const moved = Object.fromEntries(rest.map((name) => [name, fm[name]]));
+    const others = Object.keys(fm).filter((other) => other !== key);
+    const previous = order.slice(0, order.indexOf(key)).reverse().find((other) => others.includes(other));
+    others.splice(previous === undefined ? 0 : others.indexOf(previous) + 1, 0, key);
+    const moved = Object.fromEntries(others.map((name) => [name, fm[name]]));
     propagateCommentChannel(fm as unknown as Frontmatter, moved as unknown as Frontmatter);
     fm = moved;
   }
