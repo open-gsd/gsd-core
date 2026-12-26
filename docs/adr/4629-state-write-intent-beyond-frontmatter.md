@@ -528,6 +528,14 @@ for the phase number, `planned-phase` moved the name, left the number and exited
 - **Worked out under the lock.** The three changes read the locked text, so the section they replace claims no earlier
   read (`prior: 'none'`); every other caller still needs one. What they settle there is judged by the executor like the
   declaration: the name, the `Also planned` entry, and that no pointer moves because another phase executes.
+- **One id.** A command has one phase id: the one given, trimmed and written whole. After the write the lines and
+  `current_phase` hold the same text, never a shorter form (`11` beside `11-01`) or another padding. `complete-phase` keeps
+  the recorded spelling where only the padding differs. One comparison, with the project's convention, says whether two ids
+  are one phase. The lines say which phase the file is on; the key does only where no line names one. A plain word in stored
+  text is a custom id only when the project lists it or the command asks for it.
+- **The position line says what executes.** While the `Phase` line, or without one a `Current Phase` header with
+  `Executing Phase N`, names another executing phase, `planned-phase` writes only `Also planned`; with no section to hold
+  that entry it is refused.
 - **`complete-phase` moves nothing.** The pointer stays on its phase, and the command also runs on a file that names no
   phase. The completion must land in the lines the file has, `Status` or the `Phase` line; with neither it is refused.
 - **No name given.** Owner, 2026-12-26: for another phase the name comes from the ROADMAP; without one the old name goes,

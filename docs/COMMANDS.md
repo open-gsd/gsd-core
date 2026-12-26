@@ -2589,13 +2589,13 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 | Flag | Description |
 |------|-------------|
 | `--phase N` | Phase number that was planned |
-| `--name NAME` | Name of the phase. Without it, or when it is empty, the stored name stays if the phase number stays; for another phase the name comes from ROADMAP.md |
+| `--name NAME` | Name of the phase. Without it, or when it is empty or only spaces, the stored name stays if the phase number stays; for another phase the name comes from ROADMAP.md |
 | `--plans N` | Number of plans generated: one whole number, 0 or more, given once. Any other value, a missing value or a repeated flag is a usage error and nothing is written |
 
 **Prerequisites:** Phase has been planned
 **Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase.
 
-Phase number and phase name move together (#7461), here and in `state begin-phase`. They are written in every place where STATE.md states them: the `Phase:` line of `## Current Position`, the `Current Phase` and `Current Phase Name` lines, and `current_phase` and `current_phase_name` in the frontmatter. When a number or name cannot be written, for example because Current Position holds only prose, nothing is written, the exit code is 1 and the message names what did not land. To repair such a file, add a `Phase:` line under `## Current Position`. When neither `--name` nor ROADMAP.md names the new phase, the old name is removed; if a `Current Phase Name` line would keep it, nothing is written and the message asks for `--name`.
+Phase number and phase name move together (#7461), here and in `state begin-phase`. They are written in every place where STATE.md states them: the `Phase:` line of `## Current Position`, the `Current Phase` and `Current Phase Name` lines, and `current_phase` and `current_phase_name` in the frontmatter. When a number or name cannot be written, for example because Current Position holds only prose, nothing is written, the exit code is 1 and the message names what did not land. It also says how to repair the file: add a `Phase:` line under `## Current Position` when it has none. The phase id is written whole and in one spelling, as given (`05`, `11-01`, `AB-30`). A `--phase` that is no phase id, and a line break or other control character in `--phase` or `--name`, is an error that writes nothing. While another phase executes, `planned-phase` writes only the `Also planned:` line in Current Position; without that section it writes nothing and exits 1. When neither `--name` nor ROADMAP.md names the new phase, the old name is removed; if a `Current Phase Name` line would keep it, nothing is written and the message asks for `--name`.
 
 ```bash
 node gsd-tools.cjs state planned-phase --phase 3 --name "Payments" --plans 2
