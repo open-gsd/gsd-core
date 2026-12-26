@@ -27,7 +27,7 @@ const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { parseRoadmapStatusCell, WIRE_STATUS } = require('../gsd-core/bin/lib/phase-status.cjs');
 const { scanPhasePlans } = require('../gsd-core/bin/lib/plan-scan.cjs');
 const { writeMethodFailurePreload } = require('./helpers/fs-failure.cjs');
-const { runTools } = require('./helpers/gsd-tools-cli.cjs');
+const { runToolsKeepingStderr: runTools } = require('./helpers/gsd-tools-cli.cjs');
 
 function normalizePhaseToken(token) {
   return String(token).replace(/\d+/g, (digits) => String(Number(digits)));
@@ -21417,7 +21417,9 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
         fs.cpSync(pristine, planning, { recursive: true });
         ({ exitCode } = runTools(['phase', 'remove', '2'], tmpDir, { preload: dieAfter(step) }));
         if (exitCode === 0) break;
-        const killed = snapshot();
+        // A killed process leaves its lock files; the next run takes them over.
+        const tree = () => snapshot().filter(([name]) => !name.endsWith('.lock'));
+        const killed = tree();
         const unfinished = killed.some(([name]) => /(^|\/)\.removing-/.test(name));
         // With no unfinished name, a renumbered tree is a finished removal: the next run is a new request.
         const complete = !unfinished && !killed.some(([name]) => name.startsWith('phases/04-delta/'));
@@ -21425,7 +21427,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
         const again = runGsdTools('phase remove 2', tmpDir);
         if (unfinished) {
           assert.ok(!again.success, `step ${step}: ${again.output}`);
-          assert.deepStrictEqual(snapshot(), killed, `step ${step}`);
+          assert.deepStrictEqual(tree(), killed, `step ${step}`);
         } else {
           assert.ok(again.success, `step ${step}: ${again.error}`);
           assert.strictEqual(later(), all - (hasFolder ? 1 : 0), `step ${step}`);
@@ -21622,6 +21624,8 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
   });
 
   const bracketLater = () => {
+    // The legacy `02-beta` every test here starts with is refused before anything a bracket test is about.
+    cleanup(phaseDir);
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ project_code: 'CK', phase_id_convention: 'bracket' }));
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n\n# State\n');
     fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),

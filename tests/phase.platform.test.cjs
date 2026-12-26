@@ -678,6 +678,8 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
       `# Roadmap\n${ids.map((id) => `### Phase ${id}: N${id}\n**Goal:** g\n`).join('')}`);
   };
   const laterBracket = () => {
+    // The legacy `02-beta` every test here starts with is refused before the later folders are looked at.
+    cleanup(phaseDir);
     bracketProject();
     fs.appendFileSync(path.join(planning, 'ROADMAP.md'), '\n### [CK.02] 03: Three\n**Goal:** c\n');
   };
