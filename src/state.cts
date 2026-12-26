@@ -1242,8 +1242,15 @@ function stateWrittenLines(
   const last = span === null ? -1 : first + body.slice(span.start, span.end).split('\n').length - 1;
   const inPosition = (at: number): boolean => at >= first && at <= last;
   const positionKeys = !fed || span === null ? null : keysOf(rest.slice(first, last + 1));
-  const headingAt = (at: number): number => masked.slice(0, at + 1)
-    .reduce((found, line, i) => (/^ {0,3}#{1,6}[ \t]/.test(line) ? i : found), -1);
+  // The heading each line stands under, made once and only where a line can be barred.
+  let headings: number[] | undefined;
+  const headingAt = (at: number): number => {
+    if (headings === undefined) {
+      let under = -1;
+      headings = masked.map((line, i) => (/^ {0,3}#{1,6}[ \t]/.test(line) ? (under = i) : under));
+    }
+    return headings[at];
+  };
   // The lines under another heading that do not take over from a silent line.
   const barred = new Set<number>();
   for (const key of new Set(found.flatMap((f) => f.keys))) {
