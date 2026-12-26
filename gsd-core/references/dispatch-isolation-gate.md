@@ -13,6 +13,8 @@ had in fact negotiated.
 
 ## Resolve ISOLATION
 
+From the caller: `RUNTIME`.
+
 Run this in the dispatch site's config-gate step, right after `RUNTIME` / `USE_WORKTREES` are
 read. It requires `gsd_run` to be defined (the standard shim preamble).
 

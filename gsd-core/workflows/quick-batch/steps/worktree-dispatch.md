@@ -1,5 +1,7 @@
 **Step 6: Worktree create + executor dispatch**
 
+From the caller: `ITEM_COUNT`, `BATCH_ID`, `CAPACITY`, `ISOLATION`, `JOBS`, `RUNTIME`, `quick_dir`, `quick_batches_dir`. Write their values into each block that reads them.
+
 This is the batch's MUTATING wave — worktree create/executor dispatch/merge
 are the operations `isolation == "none"` caps to concurrency 1 (row 6),
 unlike planning/research above.
@@ -49,7 +51,8 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
    `item_dir` derivation via `generate-slug` every other step uses), then
    let the PURE `quick-batch filter-executed` verb
    (`filterAlreadyExecuted`, `src/quick-batch-dispatch.cts`) decide which
-   ids are actually safe to spawn — never re-derive that split inline:
+   ids are actually safe to spawn — never re-derive that split inline.
+   Set `ELIGIBLE_IDS_JSON` to the JSON array `eligible` in the block:
    ```bash
    EXECUTED_IDS_JSON="[]" # JSON array of quick_ids whose SUMMARY.md already exists on disk this round
    QB_FILTER_JSON=$(gsd_run quick-batch filter-executed --eligible "$ELIGIBLE_IDS_JSON" --executed "$EXECUTED_IDS_JSON" --raw)
@@ -69,7 +72,7 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
 
 2. **Backpressure.** Not every eligible item necessarily spawns this round —
    cap fan-out at `$EXEC_CONCURRENCY` minus current in-flight count (row
-   27/39):
+   27/39). Set `IN_FLIGHT_COUNT` to the number of executors still running:
    ```bash
    QB_SPAWN_JSON=$(gsd_run quick-batch spawn-plan --eligible "$ELIGIBLE_IDS_JSON" --capacity "$EXEC_CONCURRENCY" --in-flight "$IN_FLIGHT_COUNT" --raw)
    ```
@@ -83,8 +86,12 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
 
    For each item in `spawn`, in order:
 
+   Set `quick_id` to the item's id. The description is user text: the block
+   reads it from `BATCH.json`.
+
    ```bash
-   SLUG=$(gsd_run query generate-slug "$description" --raw)
+   description=$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(j.items.find((i)=>i.quick_id===process.argv[2])?.description??"")' "${quick_batches_dir}/${BATCH_ID}/BATCH.json" "$quick_id")
+   SLUG=$(gsd_run query generate-slug " $description" --raw)
    ITEM_DIR="${quick_dir}/${quick_id}-${SLUG}"
    ```
 
@@ -147,7 +154,7 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
      `${ITEM_DIR}/${quick_id}-SUMMARY.md`.
    - `{GSD_WS}` = this run's `GSD_WS` (`--ws <name>`, or empty).
    - `{project_rel}` = `${SCOPE_REL}/PROJECT.md`;
-     `{config_rel}` = `${SCOPE_REL}/config.json`. `SCOPE_REL="${PLANNING_ROOT#"${PROJECT_ROOT}"/}"`, with
+     `SCOPE_REL="${PLANNING_ROOT#"${PROJECT_ROOT}"/}"`, with
      `PLANNING_ROOT` from `gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root`.
    - `{phase_number}`, `{phase_name}` and `{plan_id}` are not applicable. The
      prompt header line reads `Execute quick item ${quick_id}.` in place of
@@ -174,7 +181,9 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
    `orchestrator-worktree` only, skip for `none`):** immediately after
    recording `{agent_id, worktree_path, branch, expected_base}` into the
    EPHEMERAL `$QUICK_BATCH_WORKTREE_MANIFEST` above, ALSO persist the same
-   triple durably onto this item in `BATCH.json`:
+   triple durably onto this item in `BATCH.json`.
+   Set `quick_id`, `worktree_path`, `branch` and `expected_base` to the recorded
+   values (stop on a value holding a quote):
    ```bash
    gsd_run quick-batch update --batch "$BATCH_ID" --updates '[{"quickId":"'"$quick_id"'","dispatchedWorktree":"'"$worktree_path"'","dispatchedBranch":"'"$branch"'","dispatchedBase":"'"$expected_base"'"}]'
    ```

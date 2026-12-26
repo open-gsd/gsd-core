@@ -240,6 +240,7 @@ build/
 /gsd-core/bin/lib/gsd-tool-dir.cjs
 /gsd-core/bin/lib/dispatch-isolation.cjs
 /gsd-core/bin/lib/worktree-safety.cjs
+/gsd-core/bin/lib/watched-git.cjs
 /gsd-core/bin/lib/planning-workspace.cjs
 /gsd-core/bin/lib/planning-scope.cjs
 /gsd-core/bin/lib/planning-snapshot.cjs

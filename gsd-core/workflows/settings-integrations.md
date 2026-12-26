@@ -1,7 +1,7 @@
 <purpose>
 Interactive configuration of third-party integrations for GSD — search API keys
 (Brave / Firecrawl / Exa), code-review CLI routing (`review.models.<cli>`), and
-agent-skill injection (`agent_skills.<agent-type>`). Writes to
+agent-skill injection (`agent_skills.<agent-type>`). The CLI writes to
 `$GSD_CONFIG_PATH` (resolved via `config-path --raw`) via `gsd-tools` so unrelated keys are
 preserved, never clobbered.
 
@@ -11,8 +11,8 @@ cross-tool routing are *connectivity* concerns, not workflow or tuning knobs.
 </purpose>
 
 <security>
-**API keys are secrets.** They are written as plaintext to
-`$GSD_CONFIG_PATH` — that is where secrets live on disk, and file
+**API keys are secrets.** They are stored in
+`$GSD_CONFIG_PATH` as plaintext: that is where secrets live on disk, and file
 permissions are the security boundary. The UI must never display, echo, or
 log the plaintext value. The workflow follows these rules:
 
@@ -21,8 +21,8 @@ log the plaintext value. The workflow follows these rules:
   secret does not leak a meaningful fraction of its bytes. Unset values render
   as `(unset)`.
 - **Plaintext is never echoed by AskUserQuestion descriptions, confirmation
-  tables, or any log line.** It is not written to any file under `.planning/`
-  other than `config.json` itself.
+  tables, or any log line.** It is stored in `config.json` and in no other file
+  under `.planning/`.
 - **`config-set` output is masked** for keys in the secret set
   (the search API keys) — see
   `gsd-core/bin/lib/secrets.cjs`.
@@ -61,7 +61,8 @@ Store `$GSD_CONFIG_PATH`. Every later config command takes `${GSD_WS:+--ws=${GSD
 </step>
 
 <step name="read_current">
-Read the current config and compute a masked view for display. For each
+Get the current values with `gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }}`, which masks stored keys, and compute a
+display view. For each
 integration field, compute one of:
 
 - `(unset)` — field is null / missing
@@ -140,7 +141,8 @@ gsd_run query config-set exa_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }}     
 gsd_run query config-set search_gitignored true|false ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
-For "Clear", write `null`:
+For "Clear", write `null`. It removes the project's own value: a key kept in the
+user's global defaults then applies again, and `false` turns that search off for this project.
 
 ```bash
 gsd_run query config-set brave_search null ${GSD_WS:+--ws=${GSD_WS##* }}
@@ -296,6 +298,8 @@ Loop until "Done".
 <step name="confirm">
 Display the masked confirmation table. **No plaintext API keys appear in this
 output under any circumstance.**
+Read each search key again with `config-get <key> --raw --default null`, which also
+shows a key that applies from the global defaults.
 
 ```text
 ### GSD ► INTEGRATIONS UPDATED
@@ -321,6 +325,8 @@ Agent Skills Injection
 | ...              | ...                       |
 
 Notes:
+- A cleared key that the global defaults also hold applies again in this project.
+  To turn that search off here, set it to false.
 - API keys are stored plaintext in .planning/config.json. The confirmation
   table above never displays plaintext — keys appear as ****<last-4>.
 - Plaintext is not echoed back by this workflow, not written to any log,
@@ -335,9 +341,9 @@ Quick commands:
 </process>
 
 <success_criteria>
-- [ ] Current config read from `$GSD_CONFIG_PATH`
+- [ ] Current config read with `config-get`
 - [ ] User presented with three sections: Search Integrations, Review CLI Routing, Agent Skills Injection
-- [ ] API keys written plaintext only to `config.json`; never echoed, never logged, never displayed
+- [ ] API keys are written plaintext only to `config.json`; never echoed, never logged, never displayed
 - [ ] Masked confirmation table uses `****<last-4>` for set keys and `(unset)` for null
 - [ ] `agent_skills.<agent-type>` slugs validated against `[a-zA-Z0-9_-]+` before write; `review.models.<cli>` slugs accepted only from the registry-derived settable set; skill lists written as JSON arrays (never comma-joined strings)
 - [ ] Config merge preserves all keys outside the three sections this workflow owns

@@ -33,6 +33,8 @@ Or point at a file containing the list:
 /gsd-quick-batch --file .planning/my-tasks.md
 ```
 
+The file has to lie in `.planning/`; a file anywhere else is refused.
+
 Each item gets its own quick id, its own directory under
 `.planning/quick/`, and (when isolation is available) its own worktree — the
 same artifact shape a standalone `/gsd-quick` task produces, just planned and

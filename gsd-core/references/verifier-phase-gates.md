@@ -30,6 +30,8 @@ phase.
 (absent key = enabled). Also skip cleanly when CONTEXT.md is missing or has
 no `<decisions>` block.
 
+Set `PHASE_DIR` to the phase directory from your prompt, single-quoted with each `'` written `'\''`.
+
 ```bash
 GATE_CFG=$(gsd_run query config-get workflow.context_coverage_gate 2>/dev/null || echo "true")
 if [ "$GATE_CFG" != "false" ]; then
@@ -74,12 +76,14 @@ This step catches test-level deceptions that pass all prior checks: files exist,
 
 From PLAN and SUMMARY files, map each requirement to the test files that are supposed to prove it.
 
+In the commands below, fill `<TEST_FILE>` and `<TEST_DIRS>` only with values that match `^[A-Za-z0-9_./-]+$`; for any other value skip that check and say so in the report.
+
 **2. Disabled test scan**
 
 For ALL test files linked to requirements, search for disabled/skipped patterns:
 
 ```bash
-grep -rn -E "it\.skip|describe\.skip|test\.skip|xit\(|xdescribe\(|xtest\(|@pytest\.mark\.skip|@unittest\.skip|#\[ignore\]|\.pending|it\.todo|test\.todo" "$TEST_FILE"
+grep -rn -E "it\.skip|describe\.skip|test\.skip|xit\(|xdescribe\(|xtest\(|@pytest\.mark\.skip|@unittest\.skip|#\[ignore\]|\.pending|it\.todo|test\.todo" "<TEST_FILE>"
 ```
 
 **Rule:** A disabled test linked to a requirement = requirement NOT tested.
@@ -91,7 +95,7 @@ grep -rn -E "it\.skip|describe\.skip|test\.skip|xit\(|xdescribe\(|xtest\(|@pytes
 Search for scripts/utilities that generate expected values by running the system under test:
 
 ```bash
-grep -rn -E "writeFileSync|writeFile|fs\.write|open\(.*w\)" "$TEST_DIRS"
+grep -rn -E "writeFileSync|writeFile|fs\.write|open\(.*w\)" "<TEST_DIRS>"
 ```
 
 For each match, check if it also imports the system/service/module being tested. If a script both imports the system-under-test AND writes expected output values → CIRCULAR.

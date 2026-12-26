@@ -25,7 +25,7 @@ standard `default.md` discussion flow.
 ## Calibration tier
 
 Resolve `vendor_philosophy` calibration tier:
-1. **Priority 1:** Read `config.json` > `preferences.vendor_philosophy`
+1. **Priority 1:** `gsd_run query config-get preferences.vendor_philosophy --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}`
    (project-level override)
 2. **Priority 2:** Read USER-PROFILE.md `Vendor Choices/Philosophy` rating
    (global)

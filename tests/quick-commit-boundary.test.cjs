@@ -11,6 +11,13 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const WORKFLOWS_DIR = path.join(__dirname, '..', 'gsd-core', 'workflows');
 
@@ -32,10 +39,63 @@ describe('quick workflow commit boundary (#1503)', () => {
 
   test('Step 8 explicitly stages artifacts with git add before commit', () => {
     assert.ok(
-      content.includes('git add ${file_list}'),
+      content.includes('git add "${file_list[@]}"'),
       'Step 8 should explicitly git add the file list before gsd-tools commit'
     );
   });
+
+  // #7474: `file_list` is an array, so each path reaches git as one argument in zsh too.
+  const step8Fence = () => {
+    const lines = splitLines(fs.readFileSync(quickPath, 'utf-8'));
+    const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+      .filter((body) => body.includes('file_list[@]'));
+    assert.equal(hit.length, 1, 'one fence stages the file list');
+    return hit[0];
+  };
+  const zshSkip = posixBashSkip() || (process.platform !== 'darwin'
+    ? platformSkip('zsh behavior tests run on the macOS lane')
+    : createSkipUnless()('zsh'));
+  for (const [interpreter, skip] of [['bash', posixBashSkip()], ['zsh', zshSkip]]) {
+    for (const commitDocs of [true, false]) {
+      test(`Step 8 passes each file as one argument, commit_docs ${commitDocs} (${interpreter})`, { skip }, () => {
+        const dir = createTempDir('gsd-7474-');
+        try {
+          const planFile = '.planning/quick/260101-abc-x/260101-abc-PLAN.md';
+          const spaced = 'notes/a b.md';
+          for (const file of [planFile, spaced]) {
+            fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+            fs.writeFileSync(path.join(dir, file), 'x\n');
+          }
+          fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ commit_docs: commitDocs }));
+          const source = [
+            'git init -q && git commit -q --allow-empty -m base || exit 9',
+            'gsd_run() { node "$TOOLS" "$@"; }',
+            'quick_id=260101-abc DESCRIPTION=x',
+            `file_list=("${planFile}" "${spaced}")`,
+            step8Fence(),
+            commitDocs
+              ? 'git -c core.quotepath=false show --name-only --format= HEAD > listed.txt'
+              : 'git -c core.quotepath=false diff --cached --name-only > listed.txt',
+          ].join('\n');
+          const res = runHook('-c', [source], {
+            interpreter,
+            cwd: dir,
+            env: isolatedEnv({ home: dir, override: {
+              TOOLS: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'),
+              GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
+              GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
+            } }),
+          });
+          assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+          const listed = splitLines(fs.readFileSync(path.join(dir, 'listed.txt'), 'utf-8')).filter(Boolean).sort();
+          assert.deepEqual(listed, commitDocs ? [planFile, spaced] : [spaced], res.stdout);
+        } finally {
+          cleanup(dir);
+        }
+      });
+    }
+  }
 
   test('Step 8 includes PLAN.md in file list', () => {
     assert.ok(

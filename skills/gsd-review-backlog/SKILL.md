@@ -40,7 +40,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 
 4. **For items to PROMOTE:**
    - Find the next sequential phase number in the active milestone
-   - Rename the directory from `999.x-slug` to `{new_num}-slug`:
+   - Rename the directory from `999.x-slug` to `{new_num}-slug`. Set `DESCRIPTION` to the item description, single-quoted, each `'` written `'\''`:
      ```bash
      NEW_NUM=$(gsd_run query phase.add "${DESCRIPTION}" --raw)
      ```
