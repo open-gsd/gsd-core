@@ -19,5 +19,5 @@ The user doesn't know (and shouldn't be asked): codebase patterns (researcher re
 
 Ask about vision and implementation choices. Capture decisions for downstream agents.
 
-A doc, spec or ADR the user references during an answer often matters MORE than ROADMAP.md refs: the user wants it followed.
+When the user references a doc/spec/ADR during an answer, use what you learned to inform subsequent questions. These docs often matter MORE than ROADMAP.md refs: the user wants them followed.
 </philosophy>
