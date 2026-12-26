@@ -23,7 +23,8 @@ const {
   rewriteLegacyManagedNodeHookCommands, SETTINGS_JSON_HOOK_ROWS,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const {
-  gsdHookCallFile, gsdHookCallPath, gsdHookWorks, gsdScriptPlace, installHookFile, isGsdHookName, SHIPPED_HOOK_FILES,
+  gsdHookCallFile, gsdHookCallPath, gsdHookWorks, gsdScriptPlace, hookScriptFile, installHookFile, isGsdHookName,
+  SHIPPED_HOOK_FILES,
 } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const { cleanupOrphanedHooks } = require('../bin/install.js');
 
@@ -200,6 +201,24 @@ describe('registersHook: what counts as a registration (#7540)', () => {
   }
 });
 
+// A server no test may reach: a lookup that names it is recorded and answered without the disk or the network.
+const SERVER = 'gsd-7539-server';
+const NAMES_SERVER = new RegExp(String.raw`^[\\/]{1,2}(?:[?.][\\/](?:UNC[\\/])?)?${SERVER}(?:[\\/]|$)`, 'i');
+/** Every path the code under test hands to `fs`, with `/` separators. */
+function watchLookups(t) {
+  const seen = [];
+  for (const name of ['existsSync', 'realpathSync', 'lstatSync', 'statSync']) {
+    const original = fs[name];
+    t.mock.method(fs, name, (file, ...rest) => {
+      seen.push(String(file).replace(/\\/g, '/'));
+      if (!NAMES_SERVER.test(String(file))) return original(file, ...rest);
+      if (name === 'existsSync') return false;
+      throw Object.assign(new Error(`ENOENT ${name}`), { code: 'ENOENT' });
+    });
+  }
+  return seen;
+}
+
 describe('a hook path that reaches the install folder through a link (#7539, #976)', () => {
   const FILE = 'gsd-check-update.js';
   // `real/.claude/hooks`, `elsewhere/hooks`, and a link to each of the two folders (a junction on Windows).
@@ -222,15 +241,164 @@ describe('a hook path that reaches the install folder through a link (#7539, #97
     ['another folder, through a link', ['real', '.claude'], ['linked-elsewhere', 'hooks', FILE], null],
     ['another folder, install folder by the link', ['link', '.claude'], ['elsewhere', 'hooks', FILE], null],
     ['below the hooks folder, through a link', ['real', '.claude'], ['link', '.claude', 'hooks', 'old', FILE], null],
+    ['the file is absent, hook by the link', ['real', '.claude'], ['link', '.claude', 'hooks', 'gsd-context-monitor.js'],
+      'gsd-context-monitor.js'],
   ]) {
     test(name, (t) => {
       const at = tree(t);
       const dir = at(...installDir);
       const hook = { command: '/opt/launcher', args: [at(...script)] };
       assert.strictEqual(installHookFile(at(...script), dir, { isGlobal: true }), expected, name);
-      assert.strictEqual(registersHook(hook, 'gsd-check-update', dir, true), expected !== null, name);
+      assert.strictEqual(registersHook(hook, path.basename(script.at(-1), '.js'), dir, true), expected !== null, name);
     });
   }
+
+  test('the retired statusline.js, called through a link to the install, is retired', (t) => {
+    const at = tree(t);
+    fs.writeFileSync(at('real', '.claude', 'hooks', 'statusline.js'), '// Claude Code Statusline - GSD Edition\n');
+    t.mock.method(console, 'log', () => {});
+    const entry = hookOf(`node "${slashed(at('link', '.claude', 'hooks', 'statusline.js'))}"`);
+    const after = cleanupOrphanedHooks({ hooks: { Stop: [{ hooks: [entry] }] }, statusLine: { ...entry } },
+      { installDir: at('real', '.claude'), isGlobal: true });
+    assert.strictEqual(after.hooks, undefined);
+    assert.strictEqual(after.statusLine.command, entry.command.replace('statusline.js', 'gsd-statusline.js'));
+  });
+
+  test('a name that is not GSD\'s is read by its text alone: the path is not looked up', (t) => {
+    const at = tree(t);
+    const dir = at('real', '.claude');
+    const seen = watchLookups(t);
+    for (const folder of [['link', '.claude'], ['linked-elsewhere'], ['elsewhere'], ['nowhere']]) {
+      const script = at(...folder, 'hooks', 'user.js');
+      const hook = { command: 'node', args: [script] };
+      assert.strictEqual(installHookFile(script, dir, { isGlobal: true }), null, script);
+      assert.strictEqual(registersHook(hook, 'user', dir, true), false, script);
+      assert.strictEqual(gsdScriptPlace(hook, dir, true), null, script);
+      const top = slashed(at(folder[0]));
+      assert.deepStrictEqual(seen.filter((file) => file === top || file.startsWith(`${top}/`)), [], script);
+    }
+    assert.strictEqual(installHookFile(at('real', '.claude', 'hooks', 'user.js'), dir, { isGlobal: true }), 'user.js');
+  });
+});
+
+describe('a hook path that names a server is not looked up (#7539)', () => {
+  const posix = `//${SERVER}/share/p/.claude/hooks/gsd-write-guard.js`;
+  for (const [name, script] of [
+    ['slashes', posix],
+    ['backslashes', posix.replace(/\//g, '\\')],
+    ['the long UNC form', String.raw`\\?\UNC\gsd-7539-server\share\p\.claude\hooks\gsd-write-guard.js`],
+    ['the device form', String.raw`\\.\gsd-7539-server\share\p\.claude\hooks\gsd-write-guard.js`],
+  ]) {
+    test(name, (t) => {
+      const dir = path.join(sandbox(t), '.claude');
+      const seen = watchLookups(t);
+      const command = { command: `node "${script}"` };
+      const args = { command: 'node', args: [script] };
+
+      assert.strictEqual(installHookFile(script, dir, { isGlobal: true }), null);
+      assert.strictEqual(registersHook(command, 'gsd-write-guard', dir, true), true);
+      assert.strictEqual(registersHook(args, 'gsd-write-guard', dir, true), false);
+      for (const hook of [command, args]) {
+        assert.strictEqual(gsdScriptPlace(hook, dir, true), 'unresolved');
+        assert.strictEqual(hookScriptFile(hook, dir, true), null);
+      }
+
+      assert.deepStrictEqual(seen.filter((file) => NAMES_SERVER.test(file)), []);
+    });
+  }
+
+  test('on the host and share of the install folder it is looked up, in any case of the two', (t) => {
+    const seen = watchLookups(t);
+    const dir = `//${SERVER}/share/p/.claude`;
+    const script = `${dir}/hooks/gsd-write-guard.js`;
+    assert.strictEqual(installHookFile(script, dir, { isGlobal: true }), 'gsd-write-guard.js');
+    assert.strictEqual(registersHook({ command: 'node', args: [script] }, 'gsd-write-guard', dir, true), true);
+    for (const spelled of [script, script.replace(`//${SERVER}/share`, `//${SERVER.toUpperCase()}/SHARE`)]) {
+      const before = seen.length;
+      assert.strictEqual(gsdScriptPlace({ command: `node "${spelled}"` }, dir, true), 'gone', spelled);
+      assert.ok(seen.slice(before).some((file) => NAMES_SERVER.test(file)), spelled);
+    }
+    const before = seen.length;
+    const elsewhere = script.replace('/share/', '/other/');
+    assert.strictEqual(gsdScriptPlace({ command: `node "${elsewhere}"` }, dir, true), 'unresolved');
+    assert.deepStrictEqual(seen.slice(before).filter((file) => file.includes('/other/')), []);
+  });
+
+  test('an entry with a network path survives an install and the removal of retired hooks', (t) => {
+    const { configDir, own, run } = tables(t);
+    watchLookups(t);
+    const at = (file) => `//${SERVER}/share/p/.claude/hooks/${file}`;
+    const guards = [
+      hookOf(`node "${at('gsd-write-guard.js')}"`, { timeout: LEGACY_GUARD_BUDGET_S }),
+      { type: 'command', command: 'node', args: [at('gsd-write-guard.js')], timeout: LEGACY_GUARD_BUDGET_S },
+    ];
+    const retired = hookOf(`bash "${at('gsd-notify.sh')}"`);
+    const before = structuredClone({ PreToolUse: [{ matcher: 'Write', hooks: guards }], Stop: [{ hooks: [retired] }] });
+
+    const after = cleanupOrphanedHooks(run(before).settings, { installDir: configDir, isGlobal: true });
+
+    assert.deepStrictEqual(hooksOf(after).map(({ hook }) => hook).filter((h) => JSON.stringify(h).includes(SERVER)),
+      [...guards, retired]);
+    assert.strictEqual(commandsOf(after).filter((c) => c === own('gsd-write-guard.js')).length, 1);
+  });
+});
+
+describe('a hook path that cannot be followed to its end (#7539)', () => {
+  const FILE = 'gsd-write-guard.js';
+  const MISSING = 'gsd-context-monitor.js';
+  // `real/.claude/hooks`, a link to `real`, a link to nothing, and two links that name each other.
+  const tree = (t) => {
+    const base = fs.realpathSync(sandbox(t));
+    fs.mkdirSync(path.join(base, 'real', '.claude', 'hooks'), { recursive: true });
+    for (const [target, link] of [['real', 'link'], ['no-target', 'dangling'], ['loop-b', 'loop-a'], ['loop-a', 'loop-b']]) {
+      fs.symlinkSync(path.join(base, target), path.join(base, link), 'junction');
+    }
+    return base;
+  };
+
+  for (const [name, spell, file, place] of [
+    ['a link loop', (base) => path.join(base, 'loop-a', 'hooks', FILE), null, 'gone'],
+    ['a link to nothing', (base) => path.join(base, 'dangling', 'hooks', FILE), null, 'gone'],
+    ['a missing file below a link to the install', (base) => path.join(base, 'link', '.claude', 'hooks', MISSING), MISSING, 'gone'],
+    ['a path of 20,000 segments', (base) => `${base}${'/a'.repeat(20000)}/hooks/${FILE}`, null, 'gone'],
+  ]) {
+    test(name, (t) => {
+      const base = tree(t);
+      const dir = path.join(base, 'real', '.claude');
+      const script = spell(base);
+      const stem = path.basename(script, '.js');
+      assert.strictEqual(installHookFile(script, dir, { isGlobal: true }), file);
+      assert.strictEqual(registersHook({ command: '/opt/launcher', args: [script] }, stem, dir, true), file !== null);
+      assert.strictEqual(gsdScriptPlace({ command: `node "${slashed(script)}"` }, dir, true), place);
+    });
+  }
+});
+
+describe('a hooks link to a folder that is not named hooks (#7539)', () => {
+  test('either spelling, as a command or in args, is this install\'s and is registered once', (t) => {
+    const { configDir, run } = tables(t);
+    const hooks = path.join(configDir, 'hooks');
+    const shared = path.join(path.dirname(configDir), 'shared');
+    fs.renameSync(hooks, shared);
+    fs.symlinkSync(shared, hooks, 'junction');
+    const guards = (settings) => hooksOf(settings).filter(({ hook }) => JSON.stringify(hook).includes('gsd-write-guard.js'));
+
+    for (const folder of [hooks, shared]) {
+      const script = slashed(path.join(folder, 'gsd-write-guard.js'));
+      for (const entry of [hookOf(`node "${script}"`), { type: 'command', command: 'node', args: [script] }]) {
+        const label = `${entry.args ? 'args' : 'command'} ${script}`;
+        assert.strictEqual(gsdScriptPlace(entry, configDir, true), 'own', label);
+        const first = run({ PreToolUse: [{ matcher: 'Write', hooks: [entry] }] }).settings;
+        assert.strictEqual(guards(first).length, 1, label);
+        assert.strictEqual(guards(run(first.hooks).settings).length, 1, label);
+      }
+    }
+
+    const other = write(path.join(path.dirname(configDir), 'other', 'shared', 'gsd-write-guard.js'), '//\n');
+    for (const entry of [{ command: `node "${other}"` }, { command: 'node', args: [other] }]) {
+      assert.strictEqual(gsdScriptPlace(entry, configDir, true), null);
+    }
+  });
 });
 
 const SECRET = 'SECRET-7539';
@@ -263,10 +431,10 @@ const OWN_TIMEOUT = FIXTURE_HOOK_TIMEOUT_SECONDS + 600;
 const callsOfKinds = (root, configDir, file) => KINDS.map(({ kind }) => `node "${pathOfKind(root, configDir, kind, file)}"`);
 
 /** The hook tables over a config folder that holds every row's script, with the command this install writes for each. */
-function tables(t) {
+function tables(t, platform = 'linux') {
   const configDir = path.join(sandbox(t), '.claude');
   for (const row of SETTINGS_JSON_HOOK_ROWS) write(path.join(configDir, 'hooks', row.file), '');
-  const hookOpts = { runtime: 'claude', platform: 'linux' };
+  const hookOpts = { runtime: 'claude', platform };
   const own = (file) => buildHookCommand(configDir, file, hookOpts);
   const log = t.mock.method(console, 'log', () => {});
   const warn = t.mock.method(console, 'warn', () => {});
@@ -303,8 +471,8 @@ const groupsOf = (settings, event, file) => (settings.hooks[event] || [])
 
 describe('a reinstall restores the full coverage of the six guard rows (#7539)', () => {
   // Register, replace the row's registration by `change(matcher, hook)`, then register again.
-  function reinstallOver(t, event, file, change) {
-    const { run } = tables(t);
+  function reinstallOver(t, platform, event, file, change) {
+    const { run } = tables(t, platform);
     const [group] = groupsOf(run({}).settings, event, file);
     const { settings, stdout } = run({ [event]: [change(group.matcher, group.hooks[0])] });
     const after = groupsOf(settings, event, file);
@@ -312,37 +480,39 @@ describe('a reinstall restores the full coverage of the six guard rows (#7539)',
     return { after, stdout, installed: group.hooks[0] };
   }
 
-  for (const [file, event, matcher, part] of GUARD_ROWS) {
-    test(`${file}: installed under ${matcher}; a condition of the user keeps his entry and adds GSD's`, (t) => {
-      const { after, installed } = reinstallOver(t, event, file, (m, hook) => {
-        assert.strictEqual(m, matcher);
-        return { matcher: m, hooks: [{ ...hook, if: 'Write(*.md)' }] };
+  for (const platform of ['linux', 'win32']) {
+    for (const [file, event, matcher, part] of GUARD_ROWS) {
+      test(`${platform}, ${file}: installed under ${matcher}; a condition of the user keeps his entry and adds GSD's`, (t) => {
+        const { after, installed } = reinstallOver(t, platform, event, file, (m, hook) => {
+          assert.strictEqual(m, matcher);
+          return { matcher: m, hooks: [{ ...hook, if: 'Write(*.md)' }] };
+        });
+        const hooks = after.filter((g) => g.matcher === matcher).flatMap((g) => g.hooks);
+        assert.deepStrictEqual(hooks.map((h) => h.if), ['Write(*.md)', undefined]);
+        assert.strictEqual(hooks[1].command, installed.command);
       });
-      const hooks = after.filter((g) => g.matcher === matcher).flatMap((g) => g.hooks);
-      assert.deepStrictEqual(hooks.map((h) => h.if), ['Write(*.md)', undefined]);
-      assert.strictEqual(hooks[1].command, installed.command);
-    });
 
-    test(`${file}: a wider matcher and a timeout of the user stay`, (t) => {
-      const { after } = reinstallOver(t, event, file,
-        (m, hook) => ({ matcher: `${m}|NotebookEdit`, hooks: [{ ...hook, timeout: OWN_TIMEOUT }] }));
-      assert.deepStrictEqual(after.map((g) => [g.matcher, g.hooks.map((h) => h.timeout)]),
-        [[`${matcher}|NotebookEdit`, [OWN_TIMEOUT]]]);
-    });
+      test(`${platform}, ${file}: a wider matcher and a timeout of the user stay`, (t) => {
+        const { after } = reinstallOver(t, platform, event, file,
+          (m, hook) => ({ matcher: `${m}|NotebookEdit`, hooks: [{ ...hook, timeout: OWN_TIMEOUT }] }));
+        assert.deepStrictEqual(after.map((g) => [g.matcher, g.hooks.map((h) => h.timeout)]),
+          [[`${matcher}|NotebookEdit`, [OWN_TIMEOUT]]]);
+      });
 
-    test(`${file}: under a matcher that names another tool, GSD's own is added`, (t) => {
-      const { after, installed } = reinstallOver(t, event, file, (_m, hook) => ({ matcher: 'Nothing', hooks: [hook] }));
-      assert.deepStrictEqual(after.map((g) => g.matcher), ['Nothing', matcher]);
-      assert.strictEqual(after[1].hooks[0].command, installed.command);
-    });
+      test(`${platform}, ${file}: under a matcher that names another tool, GSD's own is added`, (t) => {
+        const { after, installed } = reinstallOver(t, platform, event, file, (_m, hook) => ({ matcher: 'Nothing', hooks: [hook] }));
+        assert.deepStrictEqual(after.map((g) => g.matcher), ['Nothing', matcher]);
+        assert.strictEqual(after[1].hooks[0].command, installed.command);
+      });
 
-    if (part === null) continue;
-    test(`${file}: a narrowed matcher is widened back, with a line`, (t) => {
-      const { after, stdout } = reinstallOver(t, event, file,
-        (_m, hook) => ({ matcher: part, hooks: [{ ...hook, timeout: OWN_TIMEOUT }] }));
-      assert.deepStrictEqual(after.map((g) => [g.matcher, g.hooks.map((h) => h.timeout)]), [[matcher, [OWN_TIMEOUT]]]);
-      assert.ok(splitLines(stdout).some((line) => /Updated .+ registration \(#7539\)/.test(line)), stdout);
-    });
+      if (part === null) continue;
+      test(`${platform}, ${file}: a narrowed matcher is widened back, with a line`, (t) => {
+        const { after, stdout } = reinstallOver(t, platform, event, file,
+          (_m, hook) => ({ matcher: part, hooks: [{ ...hook, timeout: OWN_TIMEOUT }] }));
+        assert.deepStrictEqual(after.map((g) => [g.matcher, g.hooks.map((h) => h.timeout)]), [[matcher, [OWN_TIMEOUT]]]);
+        assert.ok(splitLines(stdout).some((line) => /Updated .+ registration \(#7539\)/.test(line)), stdout);
+      });
+    }
   }
 });
 
@@ -934,9 +1104,11 @@ const rounds = once(() => {
   const slow = hooksOf(clean).filter(({ hook }) => hook.timeout === 120)
     .map(({ hook }) => hook.command)
     .filter((command) => !GUARD_ROWS.some(([row]) => command.includes(row)));
+  const conditional = { ...rowHook('gsd-write-guard.js', 'PreToolUse'), if: 'Write(*.md)' };
   settings.hooks = {
     PreToolUse: [
       ...narrowed,
+      { matcher: 'Write', hooks: [conditional] },
       { matcher: 'Write', hooks: [hookOf(projectGuard)] },
       ...(settings.hooks.PreToolUse || []).flatMap((g) => {
         const hooks = g.hooks.filter((h) => slow.includes(h.command)).map((h) => ({ ...h, timeout: LEGACY_GUARD_BUDGET_S }));
@@ -964,8 +1136,9 @@ const rounds = once(() => {
   };
   hooksOf(removal).forEach(({ hook }) => move(hook));
   move(removal.statusLine);
-  const stay = [...commandsOf(removal), projectGuard];
   const [own, gone, , unresolved] = callsOfKinds(root, configDir, 'gsd-write-guard.js');
+  const expected = structuredClone(removal);
+  expected.hooks.PreToolUse.push({ matcher: 'Write', hooks: [projectGuard, unresolved].map((c) => hookOf(c)) });
   const byVariable = 'node "$CLAUDE_CONFIG_DIR/hooks/gsd-write-guard.js"';
   removal.hooks.PreToolUse.push({ matcher: 'Write', hooks: [projectGuard, own, gone, unresolved, byVariable].map((c) => hookOf(c)) });
   writeJson(file, removal);
@@ -973,8 +1146,8 @@ const rounds = once(() => {
 
   return {
     root, snapshot, user, clean, after, bytes, first, second, secondBytes, kept,
-    projectGuard, linkArgs, dead, intel, retiredSh, slow,
-    moved: { left: readJson(file), expected: [...stay, unresolved], statusLine: removal.statusLine, stdout: removed.stdout },
+    projectGuard, conditional, linkArgs, dead, intel, retiredSh, slow,
+    moved: { left: readJson(file), expected: commandsOf(expected), statusLine: removal.statusLine, stdout: removed.stdout },
   };
 });
 
@@ -1005,8 +1178,14 @@ const portable = once(() => {
   const plain = seen(run().stdout);
   user = seedUserFiles(configDir, file);
 
-  const guardOf = (settings) => rowHooks(settings).find((hook) => hook.command.includes('gsd-write-guard.js'));
-  const groupOf = (settings, script) => settings.hooks.PreToolUse.find((g) => g.hooks.some((h) => isRow(h) && h.command.includes(script)));
+  const found = (value, what) => {
+    assert.ok(value, `the portable scenario found no ${what}`);
+    return value;
+  };
+  const guardOf = (settings) => found(rowHooks(settings).find((hook) => hook.command.includes('gsd-write-guard.js')),
+    'write guard call');
+  const groupOf = (settings, script) => found(
+    settings.hooks.PreToolUse.find((g) => g.hooks.some((h) => isRow(h) && h.command.includes(script))), `group of ${script}`);
   const today = guardOf(plain.settings).command;
   const fullMatcher = groupOf(plain.settings, 'gsd-prompt-guard.js').matcher;
   edit((settings) => {
@@ -1026,7 +1205,7 @@ const portable = once(() => {
 
   // As an older version wrote it: every call a plain `$HOME` path.
   edit((settings) => {
-    for (const hook of [...rowHooks(settings), settings.statusLine]) {
+    for (const hook of [...rowHooks(settings), found(settings.statusLine, 'statusLine')]) {
       const script = /gsd-[\w-]+\.(?:js|sh)/g.exec(hook.command.split('/hooks/').pop())?.[0];
       if (script) hook.command = `${script.endsWith('.sh') ? 'bash' : 'node'} "$HOME/.claude/hooks/${script}"`;
     }
@@ -1064,7 +1243,8 @@ const codexNamed = once(() => {
   const codex = path.join(root, '.codex');
   const [json, toml] = ['hooks.json', 'config.toml'].map((f) => path.join(codex, f));
   const command = `sha256sum hooks/gsd-check-update.js # ${SECRET}`;
-  write(json, JSON.stringify({ hooks: { SessionStart: [{ hooks: [hookOf(command)] }] } }));
+  const second = `wc -l hooks/gsd-check-update.js # ${SECRET}`;
+  write(json, JSON.stringify({ hooks: { SessionStart: [{ hooks: [hookOf(command), hookOf(second)] }] } }));
   write(toml, `[[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "${command}"\n`);
   const counts = () => [splitLines(textOf(toml)).filter((line) => line === `command = "${command}"`).length,
     commandsOf(settingsOrEmpty(json)).filter((c) => c === command).length];
@@ -1078,7 +1258,7 @@ const codexNamed = once(() => {
   fs.writeFileSync(toml,
     `hooks = { PreCompact = [ { hooks = [ { type = "command", command = "sha256sum hooks/gsd-check-update.js" } ] } ] }\n${textOf(toml)}`);
   const removed = run(['--uninstall']);
-  return { command, first, installed, again, removed, left: { counts: counts(), commands: commandsOf(settingsOrEmpty(json)) } };
+  return { command, second, first, installed, again, removed, left: { counts: counts(), commands: commandsOf(settingsOrEmpty(json)) } };
 });
 
 // Codex, global: config.toml sections that call a script somewhere, over a reinstall and then an uninstall.
@@ -1280,18 +1460,18 @@ describe('a user hook that names a GSD script survives install and uninstall (#7
 
   test('Codex: install and uninstall name each hook that only names the script, the inline table\'s too', () => {
     const { first, removed } = codexNamed();
-    // One line for hooks.json and one for config.toml.
-    assert.strictEqual(printed(first.stdout, 'SessionStart', 'gsd-check-update.js', 'is not a plain call').length, 2, first.stdout);
-    assert.strictEqual(printed(removed.stdout, 'SessionStart', 'gsd-check-update.js', 'kept an entry').length, 2, removed.stdout);
+    // Two lines for the two entries of hooks.json and one for config.toml: 3 only when both files are read.
+    assert.strictEqual(printed(first.stdout, 'SessionStart', 'gsd-check-update.js', 'is not a plain call').length, 3, first.stdout);
+    assert.strictEqual(printed(removed.stdout, 'SessionStart', 'gsd-check-update.js', 'kept an entry').length, 3, removed.stdout);
     assert.strictEqual(printed(removed.stdout, 'PreCompact', 'gsd-check-update.js', 'kept an entry').length, 1, removed.stdout);
     assert.ok(!`${first.stdout}${removed.stdout}`.includes(SECRET), 'no command text may be printed');
   });
 
   test(`Codex under ${JSON.stringify(SPECIAL_NAME)}: installs add nothing, uninstall leaves nothing of GSD's`, () => {
-    const { command, installed, again, left } = codexNamed();
+    const { command, second, installed, again, left } = codexNamed();
     assert.ok(installed.total > 1);
     assert.strictEqual(again.total, installed.total);
-    assert.deepStrictEqual(left.commands, [command]);
+    assert.deepStrictEqual(left.commands, [command, second]);
   });
 });
 
@@ -1308,6 +1488,16 @@ describe('a reinstall over one settings file (#7539)', () => {
       assert.strictEqual(groupsOf(left, event, file)[0].hooks[0].command, groupsOf(clean, event, file)[0].hooks[0].command, file);
     }
     assert.ok(splitLines(first.stdout).some((line) => /Updated .+ registration \(#7539\)/.test(line)), first.stdout);
+  });
+
+  test('an own guard entry under `if` stays as it is, beside GSD\'s own', () => {
+    const { after: left, clean, conditional, first } = rounds();
+    const own = groupsOf(clean, 'PreToolUse', 'gsd-write-guard.js')[0].hooks[0];
+    const hooks = left.hooks.PreToolUse.flatMap((g) => g.hooks).filter((h) => h.command === own.command);
+    assert.deepStrictEqual(hooks.map((h) => h.if), [conditional.if, undefined]);
+    assert.deepStrictEqual(hooks[0], conditional);
+    assert.strictEqual(printed(first.stdout, 'gsd-write-guard.js', 'under a condition or in the background').length, 1,
+      first.stdout);
   });
 
   test('a blocking guard on the old 5 s timeout is raised again (#3981)', () => {
@@ -1347,9 +1537,11 @@ describe('a reinstall over one settings file (#7539)', () => {
 
   test('a global install outside the home folder keeps a project\'s guard entry and registers its own', () => {
     const { after: left, first, moved } = rounds();
-    assert.strictEqual(commandsOf(left).filter((c) => c.includes('/.claude/hooks/gsd-write-guard.js')).length, 2);
+    // The project's entry, the user's entry under `if`, and GSD's own.
+    assert.strictEqual(commandsOf(left).filter((c) => c.includes('/.claude/hooks/gsd-write-guard.js')).length, 3);
     assert.strictEqual(printed(first.stdout, 'gsd-write-guard.js', 'cannot resolve here', 'run twice').length, 1, first.stdout);
-    assert.ok(printed(moved.stdout, 'gsd-write-guard.js', 'cannot resolve here').length > 0, moved.stdout);
+    // The `$CLAUDE_PROJECT_DIR` one and the `$TEAM_HOOKS` one.
+    assert.strictEqual(printed(moved.stdout, 'gsd-write-guard.js', 'cannot resolve here').length, 2, moved.stdout);
   });
 
   test('a registration of a removed GSD hook is still taken out', () => {
@@ -1368,7 +1560,7 @@ describe('uninstall and a call of another folder (#7539)', () => {
   test('the script is there: every row\'s call and the statusLine stay, with a line', () => {
     const { moved } = rounds();
     // This install's own, its gone one and the `$CLAUDE_CONFIG_DIR` spelling of it leave.
-    assert.deepStrictEqual(commandsOf(moved.left).sort(), [...moved.expected].sort());
+    assert.deepStrictEqual(commandsOf(moved.left), moved.expected);
     assert.deepStrictEqual(moved.left.statusLine, moved.statusLine);
     assert.ok(printed(moved.stdout, 'another folder').length > 0, moved.stdout);
   });
