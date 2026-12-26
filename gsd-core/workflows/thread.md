@@ -152,7 +152,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-   SLUG=$(gsd_run query generate-slug "$GSD_ARGS" --raw)
+   SLUG=$(gsd_run query generate-slug " $GSD_ARGS" --raw)
    ```
 
 2. Create the threads directory if needed:

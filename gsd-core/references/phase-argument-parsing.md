@@ -11,7 +11,7 @@ From `$ARGUMENTS`:
 
 ## Using gsd-tools
 
-The `find-phase` command handles normalization and validation in one step:
+The `find-phase` command handles normalization and validation in one step. Set `PHASE` to the phase number extracted above, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop:
 
 ```bash
 PHASE_INFO=$(gsd_run query find-phase "${PHASE}")

@@ -34,6 +34,12 @@ const path = require('path');
 const { lfByteCount } = require('../scripts/workflow-size.cjs');
 const { NEW_FILE_CAP } = require('./helpers/emitted-diff.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 /**
  * Extract the text strictly between an opening and closing tag, by line
@@ -337,9 +343,267 @@ describe('quick-batch workflow: durable worktree-recovery persistence (#3677)', 
 
   test('merge-wave.md fails closed (never guesses) when an item has no worktree record anywhere', () => {
     const content = readStep('merge-wave.md');
-    assert.match(content, /still `null`/);
+    assert.match(content, /NO_WORKTREE_RECORD/);
+    assert.match(content, /fail closed, never guess/);
     assert.match(content, /missing durable worktree/);
   });
+});
+
+// ─── #7474: merge-wave.md's blocks run ──────────────────────────────────────
+//
+// The manifest append was a comment, so cleanup-wave got an empty list and no item was merged. Steps 3 and 4 run
+// here as shipped, with the built CLI, on two items that each have their own worktree, branch and base.
+
+const posixSh = (interpreter) => posixBashSkip() || (interpreter === 'zsh'
+  ? (process.platform !== 'darwin' ? platformSkip('zsh behavior tests run on the macOS lane') : createSkipUnless()('zsh'))
+  : false);
+
+function mergeWaveFence(marker) {
+  const lines = splitLines(readStep('merge-wave.md'));
+  const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
+    .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+    .filter((body) => body.includes(marker));
+  assert.equal(hit.length, 1, `one merge-wave fence holds ${marker}`);
+  return hit[0];
+}
+
+/** Build a two-item batch, let `drop` blank durable fields, and run the build and cleanup fences. */
+function runMergeWave(interpreter, drop = () => ({})) {
+  const dir = fs.realpathSync(createTempDir('gsd-7474-qb-'));
+  try {
+    const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const env = isolatedEnv({ home: dir, override: {
+      TOOLS: tools, TMPDIR: dir,
+      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
+      GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
+    } });
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(path.join(repo, '.planning'), { recursive: true });
+    const sh = (source) => {
+      const res = runHook('-c', [source], { interpreter, cwd: repo, env });
+      assert.equal(res.exitCode, 0, `${source.slice(0, 200)}\n${res.stdout}\n${res.stderr}`);
+      return res.stdout.trim();
+    };
+    const cli = (args) => sh(`node "$TOOLS" ${args}`);
+    fs.writeFileSync(path.join(repo, '.planning', 'STATE.md'), '# State\n');
+    fs.writeFileSync(path.join(repo, '.planning', 'ROADMAP.md'), '# Roadmap\n');
+    // The first description is longer than the slug limit, so the folder name is a cut one.
+    fs.writeFileSync(path.join(repo, '.planning', 'tasks.md'),
+      '- add the first file with a description that is much longer than the sixty character slug limit\n'
+      + '- add the second file $(touch pwned)\n');
+    fs.writeFileSync(path.join(repo, '.gitignore'), '.planning/\n');
+    sh('git init -q && git add .gitignore && git commit -qm base');
+    const created = JSON.parse(cli('quick-batch create --file tasks.md --raw'));
+    const { batchId } = created;
+    const items = created.manifest.items.map((item, i) => ({ ...item, file: `file-${i}.txt` }));
+    for (const [i, item] of items.entries()) {
+      item.base = sh('git rev-parse HEAD');
+      item.branch = `worktree-agent-${item.quick_id}`;
+      item.worktree = path.join(dir, `wt-${i}`);
+      sh(`git worktree add -q -b ${item.branch} "${item.worktree}" ${item.base}`);
+      sh(`cd "${item.worktree}" && echo x > ${item.file} && git add ${item.file} && git commit -qm ${item.file}`);
+      // The next item forks from a later commit, so the two bases differ.
+      sh('git commit -q --allow-empty -m next');
+      // The folder the planner and executor steps make: the same slug verb on the same description, with the leading
+      // space the workflow blocks pass so that a description starting with `-` is not read as a flag. The space counts
+      // towards the length limit.
+      fs.writeFileSync(path.join(dir, 'description'), item.description);
+      const slug = sh(`node "$TOOLS" query generate-slug " $(cat "${path.join(dir, 'description')}")" --raw`);
+      assert.ok(slug.length <= 60, slug);
+      const itemDir = path.join(repo, '.planning', 'quick', `${item.quick_id}-${slug}`);
+      fs.mkdirSync(itemDir, { recursive: true });
+      fs.writeFileSync(path.join(itemDir, `${item.quick_id}-PLAN.md`), `---\nfiles_modified:\n  - ${item.file}\n---\n`);
+    }
+    const updates = items.map((item, i) => ({
+      quickId: item.quick_id, dispatchedWorktree: item.worktree, dispatchedBranch: item.branch, dispatchedBase: item.base,
+      ...drop(i),
+    }));
+    fs.writeFileSync(path.join(dir, 'updates.json'), JSON.stringify(updates));
+    cli(`quick-batch update --batch ${batchId} --updates "$(cat "${path.join(dir, 'updates.json')}")"`);
+    const out = sh([
+      'gsd_run() { node "$TOOLS" "$@"; }',
+      `quick_dir=.planning/quick quick_batches_dir=.planning/quick-batches BATCH_ID=${batchId}`,
+      `mergeable=(${items.map((item) => item.quick_id).join(' ')})`,
+      mergeWaveFence('quick-batch cleanup-entry'),
+      'cp "$MERGE_MANIFEST_PATH" ../manifest.json',
+      mergeWaveFence('worktree.cleanup-wave --manifest'),
+      '[ ! -e "$MERGE_MANIFEST_PATH" ] && echo MANIFEST_REMOVED',
+    ].join('\n'));
+    return {
+      out, items,
+      entries: JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf-8')).worktrees,
+      merged: items.filter((item) => fs.existsSync(path.join(repo, item.file))).map((item) => item.file),
+      pwned: fs.existsSync(path.join(repo, 'pwned')),
+    };
+  } finally {
+    cleanup(dir);
+  }
+}
+
+describe('quick-batch workflow: merge-wave.md builds the manifest and merges (#7474)', () => {
+  for (const interpreter of ['bash', 'zsh']) {
+    const skip = posixSh(interpreter);
+    test(`two items are merged, each with its own path, branch and base (${interpreter})`, { skip }, () => {
+      const { out, items, entries, merged, pwned } = runMergeWave(interpreter);
+      assert.deepEqual(entries.map((e) => [e.worktree_path, e.branch, e.expected_base]),
+        items.map((item) => [item.worktree, item.branch, item.base]), out);
+      assert.notEqual(items[0].base, items[1].base);
+      assert.match(out, /^QB_CLEANUP_RC=0$/m);
+      assert.match(out, /^MANIFEST_REMOVED$/m);
+      assert.deepEqual(merged, ['file-0.txt', 'file-1.txt'], out);
+      assert.equal(pwned, false, 'the description is data');
+    });
+
+    for (const field of ['dispatchedWorktree', 'dispatchedBranch', 'dispatchedBase']) {
+      test(`an item with no ${field} is refused and the other still merges (${interpreter})`, { skip }, () => {
+        const { out, items, entries, merged } = runMergeWave(interpreter, (i) => (i === 1 ? { [field]: null } : {}));
+        assert.match(out, new RegExp(`^NO_WORKTREE_RECORD quick_id=${items[1].quick_id}$`, 'm'));
+        assert.deepEqual(entries.map((e) => e.branch), [items[0].branch], out);
+        assert.deepEqual(merged, ['file-0.txt'], out);
+      });
+    }
+
+    test(`an empty manifest is reported, not hidden (${interpreter})`, { skip }, () => {
+      const { out, entries, merged } = runMergeWave(interpreter, () => ({ dispatchedBase: null }));
+      assert.deepEqual(entries, []);
+      assert.match(out, /empty_manifest/);
+      assert.match(out, /^QB_CLEANUP_RC=[1-9]\d*$/m);
+      assert.deepEqual(merged, []);
+    });
+  }
+});
+
+// #7474: the CLI reads a relative --file from .planning/, and the documented form is the path from the project root.
+/** The batch-init.md fence that holds `marker`, without the resolver line. */
+function batchInitFence(marker) {
+  const lines = splitLines(readStep('batch-init.md'));
+  const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
+    .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx))
+    .filter((body) => body.some((line) => line.includes(marker)));
+  assert.equal(hit.length, 1, `one batch-init fence holds ${marker}`);
+  return hit[0].filter((line) => !/^\s*_GSD_SHIM_NAME=/.test(line)).join('\n');
+}
+
+/**
+ * Run one batch-init fence in a throwaway project. `file` is what was typed after --file, or null for the inline list;
+ * `workstream` scopes quick_dir, and `relative` gives it as a path from the project root.
+ * `text` is the whole argument text instead; `preset` is a TASK_FILE already set, relative to .planning/.
+ */
+function runBatchInit(interpreter, { file = null, workstream = '', relative = false, text = null, preset = null }) {
+  const dir = fs.realpathSync(createTempDir('gsd-7474-qbi-'));
+  try {
+    const repo = path.join(dir, 'repo');
+    const planning = path.join(repo, '.planning');
+    const scoped = workstream ? path.join(planning, 'workstreams', workstream) : planning;
+    fs.mkdirSync(path.join(planning, 'my lists'), { recursive: true });
+    fs.mkdirSync(scoped, { recursive: true });
+    const list = '- add the first file\n- add the second file\n';
+    for (const file_ of [path.join(planning, 'my-tasks.md'), path.join(planning, 'my lists', 'two words.md'),
+      path.join(scoped, 'scoped.md'), path.join(repo, 'README.md'), path.join(planning, 'same.md'),
+      // The same name in the project root: the one in .planning/ is the one read.
+      path.join(repo, 'same.md')]) fs.writeFileSync(file_, list);
+    fs.symlinkSync(path.join(repo, 'README.md'), path.join(planning, 'link.md'));
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '# State\n');
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n');
+    const quickDir = path.join(scoped, 'quick');
+    const typed = text ?? (file === null ? '' : `--file ${file.replace('<planning>', planning)}`);
+    fs.writeFileSync(path.join(dir, 'list'), list);
+    const presetPath = preset === null ? null : path.join(planning, preset);
+    if (presetPath) fs.writeFileSync(presetPath, list);
+    const source = [
+      'gsd_run() { node "$TOOLS" "$@"; }',
+      // The inline list: the mktemp block makes the file, the copy stands for the Write tool.
+      ...(file === null && text === null && preset === null ? [batchInitFence('$(mktemp'), 'cat "$LIST" > "$TASK_FILE"'] : []),
+      batchInitFence('quick-batch create --file').replace('$ARGUMENTS', () => typed),
+      `printf 'QB_CREATE_RC=%s\\n' "$QB_CREATE_RC"`,
+    ].join('\n');
+    const env = isolatedEnv({ home: dir, override: {
+      TOOLS: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'),
+      quick_dir: relative ? path.relative(repo, quickDir) : quickDir,
+      LIST: path.join(dir, 'list'),
+      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
+      GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
+      ...(presetPath ? { TASK_FILE: presetPath } : {}),
+    } });
+    const init = runHook('-c', ['git init -q && git commit -q --allow-empty -m base'],
+      { interpreter: 'bash', cwd: repo, env });
+    assert.equal(init.exitCode, 0, init.stderr);
+    const res = runHook('-c', [source], { interpreter, cwd: repo, env });
+    return {
+      res,
+      tmpLeft: fs.readdirSync(scoped).some((name) => name.startsWith('.quick-batch-task-list')),
+      presetKept: presetPath !== null && fs.existsSync(presetPath),
+    };
+  } finally {
+    cleanup(dir);
+  }
+}
+
+describe('quick-batch workflow: batch-init.md takes a task file from the project root or from .planning/ (#7474)', () => {
+  for (const interpreter of ['bash', 'zsh']) {
+    const skip = posixSh(interpreter);
+    const created = (options) => {
+      const { res, tmpLeft } = runBatchInit(interpreter, options);
+      assert.match(res.stdout, /^QB_CREATE_RC=0$/m, `${JSON.stringify(options)}\n${res.stdout}\n${res.stderr}`);
+      return tmpLeft;
+    };
+
+    test(`a task file in .planning/ is read, however it is spelled (${interpreter})`, { skip }, () => {
+      for (const file of ['.planning/my-tasks.md', 'my-tasks.md', '".planning/my lists/two words.md"',
+        "'my lists/two words.md'", '"<planning>/my-tasks.md"']) created({ file });
+      created({ file: '.planning/workstreams/foo/scoped.md', workstream: 'foo' });
+      created({ file: '.planning/my-tasks.md', workstream: 'foo' });
+      created({ file: '.planning/my-tasks.md', relative: true });
+      created({ file: 'same.md' });
+    });
+
+    test(`--file is read with a space, with = and quoted (${interpreter})`, { skip }, () => {
+      for (const text of ['--file my-tasks.md', '--file=my-tasks.md', '--file="my-tasks.md"']) created({ text });
+    });
+
+    test(`a TASK_FILE that is set wins over --file, and a file of the user's stays (${interpreter})`, { skip }, () => {
+      for (const preset of ['my-tasks.md', 'my lists/.quick-batch-task-list-abcdef']) {
+        const { res, presetKept } = runBatchInit(interpreter, { preset, text: '--file no-such-list.md' });
+        assert.match(res.stdout, /^QB_CREATE_RC=0$/m, `${preset}\n${res.stdout}\n${res.stderr}`);
+        assert.equal(presetKept, true, preset);
+      }
+    });
+
+    test(`a file outside .planning/ is refused by the CLI (${interpreter})`, { skip }, () => {
+      for (const file of ['README.md', '.planning/link.md', 'link.md']) {
+        const { res } = runBatchInit(interpreter, { file });
+        assert.match(res.stdout, /^QB_CREATE_RC=[1-9]\d*$/m, file);
+        assert.match(res.stderr + res.stdout, /Path escapes allowed directory/, file);
+      }
+    });
+
+    // A fixed name lets two runs in one folder read or remove each other's list.
+    test(`the inline list gets a file of its own on every run (${interpreter})`, { skip }, () => {
+      const dir = createTempDir('gsd-7474-qbl-');
+      try {
+        const source = batchInitFence('$(mktemp');
+        const made = [1, 2].map(() => {
+          const res = runHook('-c', [source], {
+            interpreter, cwd: dir, env: isolatedEnv({ home: dir, override: { quick_dir: path.join(dir, 'quick') } }),
+          });
+          assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+          const printed = /^\w+=(.+)$/m.exec(res.stdout);
+          assert.ok(printed, `the block prints the path: ${res.stdout}`);
+          assert.equal(fs.existsSync(printed[1]), true, printed[1]);
+          return printed[1];
+        });
+        assert.notEqual(made[0], made[1]);
+      } finally {
+        cleanup(dir);
+      }
+    });
+
+    test(`the inline list file is read and removed (${interpreter})`, { skip }, () => {
+      for (const workstream of ['', 'foo']) {
+        for (const relative of [false, true]) assert.equal(created({ workstream, relative }), false);
+      }
+    });
+  }
 });
 
 // ─── planner-quick-batch mode (rows 13-15) ──────────────────────────────────

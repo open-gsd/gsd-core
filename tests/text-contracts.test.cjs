@@ -698,7 +698,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     const root = copyOfRepoFiles(t);
     const abs = path.join(root, 'agents', 'gsd-executor.md');
     const before = fs.readFileSync(abs, 'utf8');
-    const guard = /^Prefix each Bash call that runs `gsd_run` with `source "[^"\r\n]*_runtime-launcher\.snippet\.sh"`, never the \.md\.\r?\n/m;
+    const guard = /^.*`source "[^"\r\n]*_runtime-launcher\.snippet\.sh"`, never the \.md\b.*\r?\n/m;
     assert.match(before, guard, 'the guard line is present to start with');
     fs.writeFileSync(abs, before.replace(guard, ''));
     assert.deepEqual(runShipped(root, ['resolver-include-never-source']).map((f) => f.file), ['agents/gsd-executor.md']);

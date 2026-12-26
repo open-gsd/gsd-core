@@ -6,6 +6,8 @@ Triggered when orchestrator provides `<revision_context>` with checker issues. N
 
 ### Step 1: Load Existing Plans
 
+Set `PHASE` to the phase number from your prompt, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Write it into each block that reads it.
+
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"

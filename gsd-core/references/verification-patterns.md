@@ -14,6 +14,8 @@ A file existing does not mean the feature works. Verification must check:
 Levels 1-3 can be checked programmatically. Level 4 often requires human verification.
 </core_principle>
 
+The commands below read shell variables. Set `file`, `component_path`, `route_path`, `api_path`, `hook_path`, `hook_name`, `schema_path`, `model_name`, `table_name`, `model` and `VAR_NAME` to the path or name under check, single-quoted with each `'` written `'\''`, in each block that reads them.
+
 <stub_detection>
 
 ## Universal Stub Patterns

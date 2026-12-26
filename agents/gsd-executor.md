@@ -41,18 +41,17 @@ Before executing, discover project context:
 <execution_flow>
 
 <step name="load_project_state" priority="first">
-Load execution context:
-
 @~/.claude/gsd-core/references/gsd-run-resolver.md
-Prefix each Bash call that runs `gsd_run` with `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
+In each Bash call, `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).
+Set `PHASE` to the prompt's phase number, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Write the values this file sets into each block that reads them.
 ```bash
 INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `plans`, `incomplete_plans`, `state_path`.
+Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `phase_number` as `PHASE_NUMBER`, `plans`, `incomplete_plans`, `state_path`.
 
 Also load planning state, only the STATE.md sections execution uses (#6388):
 @~/.claude/gsd-core/references/executor-state-sections.md
@@ -394,7 +393,8 @@ specified in the canonical `gsd-core/references/tdd.md` "Gate Enforcement Rules"
 3. Update `STATE.md` with `last_gate_trip: {plan_id}/{task_id}`.
 4. Exit the current execution wave cleanly. Prior commits in the same wave stay — do not roll back.
 
-**Behavior-Adding Task detection** (the gate only fires when this predicate returns true): apply via the centralized verb instead of inlining the three checks:
+**Behavior-Adding Task detection** (the gate only fires when this predicate returns true): apply via the centralized verb instead of inlining the three checks.
+Set `TASK_FILE` to a scratch file under `.planning/` that holds only this task's `<task>` block; remove it after the check.
 
 ```bash
 IS_BEHAVIOR_ADDING=$(gsd_run query task.is-behavior-adding "$TASK_FILE" --pick is_behavior_adding)
@@ -434,6 +434,7 @@ esac
 Before any Edit or Write call that uses an absolute path, verify the path resolves inside the
 current worktree. Absolute paths constructed from prior `pwd` output (orchestrator's cwd) will
 resolve to the **main repo**, not the worktree — silently writing files to the wrong location.
+Set `ABS_PATH` to that path, single-quoted; stop if it holds a single quote.
 ```bash
 # Obtain the canonical worktree root
 WT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
@@ -743,6 +744,8 @@ Do NOT skip. Do NOT proceed to state updates if self-check fails.
 <state_updates>
 After SUMMARY.md, update ROADMAP.md progress FIRST, then STATE.md. The ROADMAP write is the step that can decline (`missing_phase_details`), and a decline stops the plan before any STATE.md write, so STATE.md never advances past a plan the ROADMAP did not record:
 
+Set `PLAN`, `DURATION`, `TASK_COUNT`, `FILE_COUNT` and `DECISIONS` to the plan number, run figures and SUMMARY `key-decisions`, single-quoted (`'` as `'\''`).
+
 ```bash
 # Update ROADMAP.md progress for this phase (plan counts, status). A decline stops here, before STATE.md moves.
 PROGRESS=$(gsd_run query roadmap.update-plan-progress "${PHASE_NUMBER}") && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE_NUMBER}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
@@ -751,18 +754,12 @@ PROGRESS=$(gsd_run query roadmap.update-plan-progress "${PHASE_NUMBER}") && [ -n
 Then update STATE.md using `gsd-tools query` state handlers (named flags):
 
 ```bash
-# Advance plan counter (handles edge cases automatically)
 gsd_run query state.advance-plan
-
-# Recalculate progress bar from disk state
 gsd_run query state.update-progress
-
-# Record execution metrics (phase, plan, duration, tasks, files)
 gsd_run query state.record-metric \
   --phase "${PHASE}" --plan "${PLAN}" --duration "${DURATION}" \
   --tasks "${TASK_COUNT}" --files "${FILE_COUNT}"
 
-# Add decisions (extract from SUMMARY.md key-decisions)
 # --phase is required here: without it the verb falls back to STATE.md's global
 # pointer, which misattributes decisions when plans execute out of pointer order (#4763).
 for decision in "${DECISIONS[@]}"; do
@@ -777,7 +774,7 @@ gsd_run query state.record-session \
 
 **Ready-ids gate (#4944, #2388):** resolve this plan, then mark only the IDs that are ready. Fail closed when the plan cannot be resolved.
 
-**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`. Shared requirements stay blocked until sibling plans finish; a `blocked` or `halted` SUMMARY, this plan's too, is unfinished. In the same Bash call, set `PHASE`, `PLAN`, `REQ_IDS` (from the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`). Preserve `GSD_WS` for an active workstream.
+**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`. Shared requirements stay blocked until sibling plans finish; a `blocked` or `halted` SUMMARY, this plan's too, is unfinished. Set `PHASE`, `PLAN`, `REQ_IDS` (the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`) in that Bash call. Preserve `GSD_WS` for an active workstream.
 
 @~/.claude/gsd-core/references/executor-ready-ids-gate.md
 

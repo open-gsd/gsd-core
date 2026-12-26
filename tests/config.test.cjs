@@ -3255,7 +3255,8 @@ describe('ship.pr_body_sections config (#3167)', () => {
     assert.match(workflow, /User Stories & Acceptance Criteria/);
     assert.match(workflow, /Definition of Done/);
     assert.match(workflow, /--body-file/);
-    assert.match(workflow, /trap 'rm -f "\$\{PR_BODY_FILE:-\}"' EXIT/);
+    // The body file goes once the pull request exists; plan-phase-workstream.test.cjs runs the block.
+    assert.match(workflow, /&& rm -f -- "\$\{PR_BODY_FILE\}" "\$\{PHASE_NAME_FILE\}"/);
   });
 
   test('default config and documentation describe ship.pr_body_sections', () => {

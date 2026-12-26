@@ -31,6 +31,8 @@ With existing decimals:
 
 ## Extract Values
 
+Set `AFTER_PHASE` to the phase to insert after, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
+
 ```bash
 DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" --pick next)
 BASE_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" --pick base_phase)
@@ -53,10 +55,10 @@ DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" --raw)
 
 ## Directory Naming
 
-Decimal phase directories use the full decimal number:
+Decimal phase directories use the full decimal number. Set `DESCRIPTION` to the new phase's description, single-quoted, each `'` written `'\''`:
 
 ```bash
-SLUG=$(gsd_run query generate-slug "$DESCRIPTION" --raw)
+SLUG=$(gsd_run query generate-slug " $DESCRIPTION" --raw)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 PHASE_DIR="${PLANNING_ROOT}/phases/${DECIMAL_PHASE}-${SLUG}"

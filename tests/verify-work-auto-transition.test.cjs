@@ -260,7 +260,8 @@ describe('bug #3381: verify-work forwards workstream context', () => {
     // #6218: verify-work parses --ws with the same canonical line as every other workflow (one optional quote
     // before the name) and strips a quoted value whole; the earlier grep-based copy is gone.
     assert.ok(
-      workflow.includes(String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)`),
+      // #7474: the line also reads --ws=<name>; the stop on the next line refuses a --ws without a name.
+      workflow.includes(String.raw`GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')`),
       'verify-work must extract the --ws flag pair from $GSD_ARGS with the canonical parse line',
     );
     assert.ok(

@@ -1,5 +1,7 @@
 Run this block after the plan's tasks are committed. It resolves `PLAN_PATH`, then marks only requirement IDs that are ready. It fails closed: an unresolved plan, an ambiguous plan, or a failed lookup marks nothing.
 
+From the caller: `REQ_IDS`. Each ID must match `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
+
 ```bash
 # Locate assigned plan path for ready-ids check; fail closed if not found (#4944).
 # Integers longer than 9 digits are rejected before arithmetic so bash and zsh cannot wrap them.
@@ -39,6 +41,7 @@ _pph() {
   [ "${#_digits}" -ge 2 ] || _digits="0$_digits"
   printf '%s%s' "$_digits" "$_suffix"
 }
+P="${PLAN:-}"
 # First frontmatter block only. CR and a leading UTF-8 BOM are ignored.
 _fm() {
   _b=$(tr -d '\r' <"$1") || return 1
@@ -60,7 +63,6 @@ _in() {
   case "$_f" in "$_d"/*) ;; *) return 1;; esac
 }
 _bad=0; _mc=0
-P="${PLAN:-}"
 case "${PLAN:-}" in ''|*[!0-9]*) ;; *) P=$(_pad "${PLAN:-}") || _bad=1;; esac
 if [ "$_bad" = 1 ]; then
   echo "WARN: plan number too long (${PLAN:-})" >&2

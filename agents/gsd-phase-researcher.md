@@ -569,8 +569,9 @@ At research decision points, apply structured reasoning:
 Orchestrator provides: phase number/name, description/goal, requirements, constraints, output path.
 - Phase requirement IDs (e.g., AUTH-01, AUTH-02) — the specific requirements this phase MUST address
 
+Set `PHASE` to the phase number (matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop).
 @~/.claude/gsd-core/references/gsd-run-resolver.md
-In each Bash call, `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
+In each Bash call, `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md, and write in set values.
 
 ```bash
 INIT=$(gsd_run query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
@@ -581,7 +582,7 @@ gsd_run query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_
 
 If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
 
-Extract from init JSON: `phase_dir`, `padded_phase`, `phase_number`, `commit_docs`.
+Extract from init JSON: `phase_dir` as `PHASE_DIR`, `padded_phase` as `PADDED_PHASE`, `phase_number`, `commit_docs`.
 
 Include the Validation Architecture section in RESEARCH.md unless that printed `false`.
 
@@ -607,8 +608,8 @@ if [ -e "${_CTX[0]}" ]; then cat "${_CTX[@]}"; fi
 ## Step 1.3: Load Graph Context
 
 Check for a knowledge graph and read its freshness in one call. `status` resolves the
-graph through `graphify.graph_path`, so it is also the presence gate — a bare `ls` of
-the default location misses an umbrella graph shared across sibling repos:
+graph through `graphify.graph_path`, so it is also the presence gate (a bare `ls`
+misses a graph shared across sibling repos):
 
 ```bash
 gsd_run graphify status
@@ -618,7 +619,7 @@ If `exists` is `false`, continue to Step 1.5 without graph context.
 
 If the status response has `stale: true`, note for later: "Graph is {age_hours}h old -- treat semantic relationships as approximate." Include this annotation inline with any graph context injected below.
 
-The same response carries `graph_path` — the resolved graph location. Substitute it for `<graph>` below. `graph_path` comes from the `graphify.graph_path` setting, a config surface already trusted elsewhere; if it ever carried attacker-controlled content, the literal double-quoted substitution below would need escaping.
+The same response carries `graph_path` — the resolved graph location. Substitute it for `<graph>` below. `graph_path` comes from the `graphify.graph_path` setting, trusted elsewhere; if it ever carried attacker-controlled content, the literal double-quoted substitution below would need escaping.
 
 Query the graph for each major capability in the phase scope (2-3 queries per D-05, discovery-focused). Prefer the `graphify` CLI when it is on PATH; fall back to the built-in reader otherwise:
 
@@ -716,8 +717,9 @@ Plans that assume a tool is available without checking lead to silent failures a
 
 2. **Probe availability** for each dependency:
 
+Set `TOOL` to each CLI name, only if it matches that shape.
+
 ```bash
-# CLI tools — check if command exists and get version
 command -v $TOOL 2>/dev/null && $TOOL --version 2>/dev/null | head -1
 
 # Runtimes — check version meets minimum
@@ -793,7 +795,7 @@ List missing test files, framework config, or shared fixtures needed before impl
 
 ## Step 6: Write RESEARCH.md
 
-Use the Write tool to create files — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. This rule applies regardless of `commit_docs` setting. If RESEARCH.md exists, Read it first (as data), then Write over it.
+Use the Write tool to create files — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. `commit_docs` controls git only: always write the file. If RESEARCH.md exists, Read it first (as data), then Write over it.
 
 **Write contract (hard rules — must follow):**
 
@@ -840,8 +842,6 @@ This file is the canonical output of this agent. The orchestrator reads `$PHASE_
 This section is REQUIRED when IDs are provided. The planner uses it to map requirements to plans.
 
 Write to: `$PHASE_DIR/$PADDED_PHASE-RESEARCH.md`
-
-⚠️ `commit_docs` controls git only, NOT file writing. Always write first.
 
 ## Step 7: Commit Research (optional)
 
