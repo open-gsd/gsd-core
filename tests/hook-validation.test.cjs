@@ -11,7 +11,18 @@ process.env.GSD_TEST_MODE = '1';
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const { validateHookFields } = require('../bin/install.js');
+const fs = require('node:fs');
+const path = require('node:path');
+const { cleanup } = require('./helpers.cjs');
+const { copyRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
+const { isDeepStrictEqual } = require('node:util');
+const fc = require('./helpers/fast-check-setup.cjs');
+const {
+  gsdHookCallFile, buildNodeRunnerChainToken, buildPowerShellHookCommand,
+} = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
+const {
+  validateHookFields, mergeSharedGsdHooks, pruneManagedSettingsHooks, isSharedGsdHook, cleanupOrphanedHooks,
+} = require('../bin/install.js');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -371,5 +382,222 @@ describe('validateHookFields — does not touch non-hook settings', () => {
     assert.strictEqual(result.theme, 'dark');
     assert.deepStrictEqual(result.plugins, ['a', 'b']);
     assert.deepStrictEqual(result.statusLine, { command: 'echo hi' });
+  });
+});
+
+// ─── Null and non-object entries (#7329) ────────────────────────────────────
+
+describe('validateHookFields — null and non-object entries (#7329)', () => {
+  const NOT_OBJECTS = [null, 'echo bare', 7, true];
+
+  for (const bad of NOT_OBJECTS) {
+    test(`removes a ${JSON.stringify(bad)} group and keeps the group beside it`, () => {
+      const result = validateHookFields({ hooks: { Stop: [bad, commandEntry('echo keep')] } });
+      assert.deepStrictEqual(result.hooks.Stop, [commandEntry('echo keep')]);
+    });
+
+    test(`removes a ${JSON.stringify(bad)} hook and keeps the hook beside it`, () => {
+      const entry = { matcher: 'm', hooks: [bad, { type: 'command', command: 'echo keep' }] };
+      const result = validateHookFields({ hooks: { Stop: [entry] } });
+      assert.deepStrictEqual(result.hooks.Stop, [commandEntry('echo keep', 'm')]);
+    });
+  }
+
+  test('a real install over a settings.local.json with null entries ends normally', (t) => {
+    const fixture = copyRuntimeFixture({ runtime: 'claude', scope: 'local' });
+    t.after(() => cleanup(fixture.root));
+    const localPath = path.join(fixture.root, '.claude', 'settings.local.json');
+    const user = { type: 'command', command: 'team-audit' };
+    fs.writeFileSync(localPath, JSON.stringify({
+      hooks: {
+        SessionStart: [null, { note: 'team', hooks: [null, user] }],
+        UserPromptSubmit: [{ hooks: [null] }],
+      },
+    }));
+
+    // Asserts exit 0.
+    runMinimalInstall({ runtime: 'claude', scope: 'local', root: fixture.root, extraArgs: ['--no-sdk'] });
+
+    const { hooks } = JSON.parse(fs.readFileSync(localPath, 'utf8'));
+    const groups = Object.values(hooks).flat();
+    assert.ok(groups.every((g) => g && g.hooks.every(Boolean)), 'no null group or hook may remain');
+    assert.deepStrictEqual(groups.filter((g) => g.note === 'team'), [{ note: 'team', hooks: [user] }]);
+    assert.strictEqual(hooks.UserPromptSubmit, undefined);
+  });
+});
+
+// ─── The #338 move loses no hook (#7329) ────────────────────────────────────
+
+describe('#338 move: every hook that leaves settings.json is in settings.local.json (#7329)', () => {
+  const RETIRED = 'bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-notify.sh';
+  const FILES = ['gsd-write-guard.js', 'gsd-read-guard.js'];
+  const EVENTS = ['PreToolUse', 'PostToolUse'];
+  /** The tools each generated matcher runs on; null is all of them. */
+  const TOOLS = new Map([[undefined, null], ['*', null], ['Write', ['Write']], ['Write|Edit', ['Write', 'Edit']]]);
+
+  const text = fc.oneof(
+    fc.record({
+      file: fc.constantFrom(...FILES),
+      root: fc.constantFrom('"$CLAUDE_PROJECT_DIR"', '/srv/other'),
+    }).map(({ file, root }) => `node ${root}/.claude/hooks/${file}`),
+    fc.constantFrom(...FILES).map((file) => `sha256sum .claude/hooks/${file} >> audit.log`),
+    fc.constantFrom('team-audit', RETIRED),
+  );
+  const hook = fc.record({
+    command: text,
+    args: fc.constantFrom(undefined, ['--strict']),
+    if: fc.constantFrom(undefined, 'Write(*.ts)'),
+    timeout: fc.constantFrom(undefined, 5, 60),
+  });
+  const group = fc.record({
+    matcher: fc.constantFrom(...TOOLS.keys()),
+    hooks: fc.array(hook, { minLength: 1, maxLength: 3 }),
+  });
+  const file = fc.record(Object.fromEntries(EVENTS.map((event) => [event, fc.array(group, { maxLength: 3 })])));
+
+  /** The settings object a file holds: absent fields are absent, not undefined. */
+  const toSettings = (model) => JSON.parse(JSON.stringify({
+    hooks: Object.fromEntries(EVENTS.map((event) => [event, model[event].map((g) => ({
+      matcher: g.matcher,
+      hooks: g.hooks.map((h) => ({ type: 'command', ...h })),
+    }))])),
+  }));
+  const registered = (settings, event) => ((settings.hooks || {})[event] || [])
+    .flatMap((g) => g.hooks.map((h) => ({ hook: h, matcher: g.matcher })));
+  const identity = ({ timeout: _timeout, ...rest }) => rest;
+  const covers = (have, need) => TOOLS.get(have) === null || have === need
+    || (TOOLS.get(need) !== null && TOOLS.get(need).every((tool) => TOOLS.get(have).includes(tool)));
+
+  test('property: nothing but a retired hook is lost, no local hook changes and a second move adds nothing', () => {
+    fc.assert(fc.property(file, file, (sharedModel, localModel) => {
+      const shared = toSettings(sharedModel);
+      const local = toSettings(localModel);
+      const before = toSettings(sharedModel);
+      const localBefore = toSettings(localModel);
+
+      cleanupOrphanedHooks(shared, { shared: true });
+      const cleaned = structuredClone(shared.hooks || {});
+      mergeSharedGsdHooks(shared.hooks || {}, local.hooks);
+      // The predicate the move prunes with; the default is uninstall's, which also takes commands that only name a script.
+      pruneManagedSettingsHooks(shared, isSharedGsdHook);
+      const once = structuredClone(local);
+      mergeSharedGsdHooks(cleaned, local.hooks);
+
+      assert.deepStrictEqual(local, once);
+      for (const event of EVENTS) {
+        const after = registered(local, event);
+        const stayed = registered(shared, event);
+        for (const left of registered(before, event)) {
+          if (left.hook.command === RETIRED) continue;
+          const has = (list, matches) => list.some((k) => isDeepStrictEqual(identity(k.hook), identity(left.hook))
+            && matches(k.matcher));
+          assert.ok(has(stayed, (m) => m === left.matcher) || has(after, (m) => covers(m, left.matcher)),
+            `${event}: lost ${JSON.stringify(left)}`);
+        }
+        const had = registered(localBefore, event);
+        assert.deepStrictEqual(after.slice(0, had.length), had);
+      }
+    }));
+  });
+
+  test('of one guard in several shared groups, a copy moves only under a matcher not yet covered', () => {
+    const guard = { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-write-guard.js' };
+    const user = { type: 'command', command: 'team-audit' };
+    const under = (matcher) => ({ matcher, hooks: [guard] });
+    const local = {};
+
+    mergeSharedGsdHooks({
+      PreToolUse: [under('Write'), { matcher: 'Write|Edit', hooks: [user, guard] }, under('Write'), under('Edit'), { hooks: [guard] }],
+    }, local);
+
+    assert.deepStrictEqual(local, { PreToolUse: [under('Write'), under('Write|Edit'), { hooks: [guard] }] });
+  });
+
+  test('a guard with a field nested too deeply to serialize moves, and is not taken for its twin', () => {
+    // Far past what JSON.stringify accepts with a replacer, which the key uses, so no key is built.
+    const deep = JSON.parse(`${'['.repeat(100000)}${']'.repeat(100000)}`);
+    const guard = { type: 'command', command: 'node /x/hooks/gsd-write-guard.js', extra: deep };
+    const local = {};
+
+    mergeSharedGsdHooks({ PreToolUse: [{ matcher: 'Write', hooks: [{ ...guard }, { ...guard }] }] }, local);
+
+    // Counted and compared by reference: a deep comparison of the field would overflow as well.
+    const moved = local.PreToolUse.flatMap((g) => g.hooks);
+    assert.strictEqual(moved.length, 2);
+    assert.ok(moved.every((h) => h.extra === deep));
+  });
+});
+
+// ─── Which commands only call a GSD hook (#7329) ────────────────────────────
+
+describe('gsdHookCallFile — a call of a GSD hook and nothing else (#7329)', () => {
+  const PATH = '/h/.claude/hooks/gsd-write-guard.js';
+  const POWERSHELL = { platform: 'win32', runtime: 'claude', execPath: '/n/node.exe' };
+  const call = (command) => gsdHookCallFile({ type: 'command', command });
+  const chain = buildNodeRunnerChainToken({ execPath: '/n/node' });
+
+  test('reads the runner chain as the installer builds it', () => {
+    assert.strictEqual(call(`${chain} "${PATH}"`), 'gsd-write-guard.js');
+  });
+
+  for (const command of [
+    `${chain.replace('/usr/bin/node', '/usr/bin/node; team-audit')} "${PATH}"`,
+    `${chain.replace('"/n/node"', '"$(team-audit)"')} "${PATH}"`,
+    `"$(team-audit)/node" "${PATH}"`,
+    `"\`team-audit\`/node" "${PATH}"`,
+    `bash "/h/gsd-node-runner.sh" "$(team-audit)" "${PATH}"`,
+  ]) {
+    test(`refuses ${command.slice(0, 60)}`, () => assert.strictEqual(call(command), null));
+  }
+
+  test('reads the Windows form for a config path that holds a `$`', () => {
+    const command = buildPowerShellHookCommand("'C:/a$b/hooks/gsd-write-guard.js'", POWERSHELL);
+    assert.strictEqual(call(command), 'gsd-write-guard.js');
+  });
+
+  const runner = buildPowerShellHookCommand("'/h/.claude/hooks/gsd-notify.sh'", POWERSHELL);
+
+  test('a command with a statement of its own in the runner is not a pure call and stays', () => {
+    for (const command of [
+      runner.replace('-ErrorAction SilentlyContinue', '-ErrorAction SilentlyContinue; team-audit'),
+      runner.replace('-First 1)', '-First 1; team-audit)'),
+      runner.replace('; exit $(', '; team-audit; exit $('),
+      runner.replace('else { 1 })', 'else { team-audit })'),
+      `${runner}; team-audit`,
+      runner.replace("'/n/node.exe'", "'/n/node.exe') + @(team-audit"),
+    ]) {
+      assert.notStrictEqual(command, runner);
+      assert.strictEqual(call(command), null, command);
+      const settings = { hooks: { PreToolUse: [commandEntry(command)] } };
+      cleanupOrphanedHooks(settings, { shared: true });
+      assert.deepStrictEqual(settings.hooks.PreToolUse, [commandEntry(command)]);
+    }
+  });
+
+  // Every script argument the installer has written; the text around it has had one form since #5850.
+  for (const argument of [
+    "'C:/h/.claude/hooks/gsd-write-guard.js'",
+    '"$env:CLAUDE_PROJECT_DIR/.claude/hooks/gsd-write-guard.js"',
+    "($env:CLAUDE_PROJECT_DIR + '/a$b/hooks/gsd-write-guard.js')",
+    '"$HOME/.claude/hooks/gsd-write-guard.js"',
+    "($HOME + '/a$b/hooks/gsd-write-guard.js')",
+  ]) {
+    test(`reads the PowerShell script argument ${argument}`, () => {
+      const command = buildPowerShellHookCommand(argument, POWERSHELL);
+      assert.strictEqual(call(command), 'gsd-write-guard.js');
+      assert.strictEqual(call(command.replace(/^& /, '')), 'gsd-write-guard.js');
+    });
+  }
+
+  test('reads back what the builder writes for paths with a space, a quote and a `$`', () => {
+    const literal = (text) => `'${text.replace(/'/g, "''")}'`;
+    const script = "C:/a b/o'brien/$x/hooks/gsd-write-guard.js";
+    const command = buildPowerShellHookCommand(literal(script), { ...POWERSHELL, execPath: "/o'brien $n/node.exe" });
+    assert.strictEqual(call(command), 'gsd-write-guard.js');
+  });
+
+  test('reads a long command as it reads a short one', () => {
+    const command = buildPowerShellHookCommand(`'/${'a'.repeat(20000)}/hooks/gsd-write-guard.js'`, POWERSHELL);
+    assert.strictEqual(call(command), 'gsd-write-guard.js');
   });
 });

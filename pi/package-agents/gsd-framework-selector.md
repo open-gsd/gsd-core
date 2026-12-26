@@ -18,7 +18,11 @@ Read `__GSD_PI_ENGINE_ROOT__/gsd-core/references/ai-frameworks.md` before asking
 <project_context>
 Scan for existing technology signals before the interview:
 ```bash
-find . -maxdepth 2 \( -name "package.json" -o -name "pyproject.toml" -o -name "requirements*.txt" \) -not -path "*/node_modules/*" 2>/dev/null | head -5
+# package.json, pyproject.toml and requirements*.txt, here and one level down
+(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
+for f in ./package.json ./pyproject.toml ./requirements*.txt ./*/package.json ./*/pyproject.toml ./*/requirements*.txt; do
+  case "$f" in (./node_modules/*) ;; (*) if [ -e "$f" ]; then echo "$f"; fi ;; esac
+done) | head -5
 ```
 Read found files to extract: existing AI libraries, model providers, language, team size signals. This prevents recommending a framework the team has already rejected.
 </project_context>

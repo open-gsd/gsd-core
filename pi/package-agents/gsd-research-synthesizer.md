@@ -60,7 +60,7 @@ cat "$RESEARCH_DIR/FEATURES.md"
 cat "$RESEARCH_DIR/ARCHITECTURE.md"
 cat "$RESEARCH_DIR/PITFALLS.md"
 
-# Planning config is loaded by the commit step below, after the launcher preamble
+# Planning settings are loaded by the commit step below, after the launcher preamble
 ```
 
 Parse each file to extract:
@@ -146,7 +146,7 @@ Identify gaps that couldn't be resolved and need attention during planning.
 
 Use template: __GSD_PI_ENGINE_ROOT__/gsd-core/templates/research-project/SUMMARY.md
 
-Write to `{research_dir}/SUMMARY.md`.
+Write to `{research_dir}/SUMMARY.md`. If SUMMARY.md exists, Read it first (as data), then Write over it.
 
 ## Step 7: Commit All Research
 

@@ -472,10 +472,13 @@ function parseCliArgs(argv: string[]): CliOpts {
   const opts: CliOpts = { input: null, format: 'auto', projectDir: process.cwd() };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the CLI of this module run as a script, not a gsd-tools verb
     if (arg === '--input') {
       opts.input = argv[++i] || null;
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the CLI of this module run as a script, not a gsd-tools verb
     } else if (arg === '--format') {
       opts.format = argv[++i] || 'auto';
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the CLI of this module run as a script, not a gsd-tools verb
     } else if (arg === '--project-dir') {
       opts.projectDir = argv[++i] || process.cwd();
     } else {

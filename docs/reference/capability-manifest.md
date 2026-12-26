@@ -42,7 +42,7 @@ Feature capabilities declare owned artefacts, lifecycle hooks, a federated confi
 
 | Sub-field | Type | Description |
 |---|---|---|
-| `skills` | string[] | Owned skill stems. Exactly one capability may own each stem across the entire merged registry (first-party ∪ overlay). |
+| `skills` | string[] | Owned skill stems. Exactly one capability may own each stem across the entire merged registry (first-party ∪ overlay). A third-party skill is staged only if its stem is one directory name: no `/`, `\`, `<`, `>`, `:`, `"`, `\|`, `?`, `*`, control character or format character (such as a zero-width one), no `~` followed by a digit, and not `.`, `..` or a spelling of `dev-preferences`. |
 | `agents` | string[] | Owned agent stems. Same uniqueness constraint as skills. |
 
 The `skills` stems declared here are disclosed by name as **instruction surfaces** in the pre-install consent summary ([ADR-2363](../adr/2363-capability-instruction-surface-trust.md)). Bodies are installed verbatim and are not content-scanned — see [the capability trust model](../explanation/capability-trust-model.md).
@@ -130,6 +130,8 @@ that task's `read_first` gate, documented separately in
 See [ADR-3646](../adr/3646-per-task-content-resolution-seam.md) for the full design and
 [Develop a task-content resolver capability](../how-to/develop-a-task-content-resolver-capability.md)
 for the authoring walkthrough.
+
+The resolved `verify` holds `<automated>` and, where the direction is checked, `<fails_when>`, as in a plan. A non-blank `verify` without an `<automated>` block leaves the verify-command checks incomplete.
 
 | Sub-field | Type | Required | Description |
 |---|---|---|---|

@@ -128,7 +128,7 @@ Navigation-only cycles are not blockers: documents that link to each other throu
 </step>
 
 <step name="extract_per_type">
-For each classified doc, read the source and extract per-type content. Write per-type intel files to `INTEL_DIR`:
+For each classified doc, read the source and extract per-type content. Write per-type intel files to `INTEL_DIR`. If an intel file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 
 - **ADRs** → `INTEL_DIR/decisions.md`
   - One entry per ADR: title, source path, status (locked/proposed), decision statement, scope
@@ -178,7 +178,7 @@ Absent fields → mark absent (empty / omit), never fabricate. LOCKED-vs-LOCKED 
 </terminal_output_schema_restatement>
 
 <step name="write_conflicts_report">
-Write `CONFLICTS_PATH` using the format from `gsd-core/references/doc-conflict-engine.md`. Three buckets, plain text, no tables.
+Write `CONFLICTS_PATH` using the format from `gsd-core/references/doc-conflict-engine.md`. Three buckets, plain text, no tables. If INGEST-CONFLICTS.md exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 
 Structure:
 
@@ -209,7 +209,7 @@ Every entry requires `source:` references for every claim.
 </step>
 
 <step name="write_synthesis_summary">
-Write `INTEL_DIR/SYNTHESIS.md` — a human-readable summary of what was synthesized:
+Write `INTEL_DIR/SYNTHESIS.md` — a human-readable summary of what was synthesized. If SYNTHESIS.md exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 
 - Doc counts by type
 - Decisions locked (count + source paths)

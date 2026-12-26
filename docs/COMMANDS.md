@@ -230,7 +230,7 @@ Research, plan, and verify a phase.
 | `--tdd` | TDD mode — planner applies `type: tdd` to eligible behavior-adding tasks so each begins with a failing test. Composable with `--mvp`: `--mvp --tdd` produces vertical slices where every behavior-adding task starts red-green. The leading `tracer` task also starts red under `--tdd`. |
 | `--granularity <coarse\|standard\|fine>` | Override the planning granularity for this invocation, ignoring config. Valid values: `coarse`, `standard`, `fine`. Takes precedence over `granularities.planning`, top-level `granularity`, and `planning.granularity` config. |
 
-**Smart-zone estimate report (#2631).** Every generated PLAN.md carries an optional `estimate` block (`{tokens, tasks, confidence}`). During the plan-check pass, `gsd-plan-checker` runs each plan's `estimate.tokens` through `estimate-check` against the configurable `workflow.smart_zone_tokens` budget (default `100000`) and reports the result; a plan above budget gets a concrete split recommendation. The report is **advisory and never blocks planning**, and it is skipped with `--skip-verify` since it runs inside the verification pass. `confidence` is derived from how many completed phases carry recorded actuals — `low` means fewer than three, so the figure is not yet calibrated for your project. See [ADR-2629](adr/2629-phase-effort-estimation-calibration.md).
+**Smart-zone estimate report (#2631).** Every generated PLAN.md carries an optional `estimate` block (`{tokens, tasks, confidence}`). During the plan-check pass, `gsd-plan-checker` runs each plan's `estimate.tokens` through `estimate-check` against the configurable `workflow.smart_zone_tokens` budget (default `100000`) and reports the result; a plan above budget gets a concrete split recommendation. The report is **advisory and never blocks planning**, and it is skipped with `--skip-verify` since it runs inside the verification pass. `confidence` is derived from how many plans carry actuals marked `basis: touched` — `low` means fewer than three, so the figure is not yet calibrated for your project. See [ADR-2629](adr/2629-phase-effort-estimation-calibration.md).
 
 **Prerequisites:** `.planning/ROADMAP.md` exists, `jq` installed (the requirements coverage gate reads each plan's `requirements` frontmatter through it; without it the gate stops instead of reporting coverage)
 **Produces:** `{phase}-RESEARCH.md`, `{phase}-{N}-PLAN.md`, `{phase}-VALIDATION.md`; `{phase}/SKELETON.md` when Walking Skeleton mode fires
@@ -549,9 +549,9 @@ Archive milestone, tag release.
 | CONTEXT questions | `*-CONTEXT.md` | questions left open |
 | **Deferred items** | `deferred-items.md` | entry lacks `status: resolved` |
 
-The four phase-scoped categories above (UAT gaps, Verification gaps, CONTEXT questions, Deferred items) read phase directories from **both** the active `.planning/phases/` root and every archived milestone root (#3458): `.planning/milestones/vX.Y-phases/` and `.planning/milestones/ws-*/phases/`, plus the same two shapes under each `.planning/workstreams/<name>/milestones/` — an item still unresolved when its milestone closed and its phase directory archived stays visible in every later audit instead of silently disappearing. In `--json` output, an item sourced from an archived milestone carries an `archived_milestone` field (e.g. `"v1.0"`); active items omit the field entirely. The human-readable report labels an archived item's line with `(archived vX.Y)` so a phase number that repeats across milestones (numbering restarts at `01` after each archive) is not misread as one duplicate line.
+The four phase-scoped categories above (UAT gaps, Verification gaps, CONTEXT questions, Deferred items) read phase directories from **both** the active `.planning/phases/` root and every archived milestone root (#3458): `.planning/milestones/vX.Y-phases/` and `.planning/milestones/ws-*/phases/`, plus the same two shapes under each `.planning/workstreams/<name>/milestones/` — an item still unresolved when its milestone closed and its phase directory archived stays visible in every later audit instead of silently disappearing. The archived items are the same whichever workstream is active (`--ws`, `GSD_WORKSTREAM` or none); only the active `phases/` directory follows the active workstream, and `GSD_PROJECT` keeps the whole audit inside that project's planning folder. An item from a workstream's archive carries `<workstream>/<version>` (e.g. `"api/v1.0"`), and an item from the root archive the bare version. In `--json` output, an item sourced from an archived milestone carries an `archived_milestone` field (e.g. `"v1.0"`); active items omit the field entirely. The human-readable report labels an archived item's line with `(archived vX.Y)` so a phase number that repeats across milestones (numbering restarts at `01` after each archive) is not misread as one duplicate line.
 
-If any category is non-empty you are prompted with `[R] Resolve` / `[A] Acknowledge all` / `[C] Cancel`. `[A]` calls `gsd-tools audit-open acknowledge` once per open item — the CLI writer that actually suppresses each item starting at the next `audit-open` scan — then records the same items to `STATE.md` under its own `## Deferred Items` heading (a disclosure record, not the suppression mechanism) and closes as `override_closeout`; an all-clear closes as `verified_closeout`.
+If any category is non-empty you are prompted with `[R] Resolve` / `[A] Acknowledge all` / `[C] Cancel`. `[A]` calls `audit-open acknowledge` once per open item — the CLI writer that actually suppresses each item starting at the next `audit-open` scan — then records the same items to `STATE.md` under its own `## Deferred Items` heading (a disclosure record, not the suppression mechanism) and closes as `override_closeout`; an all-clear closes as `verified_closeout`, or as `override_closeout` when this close already wrote a row before a halt. A `|` or `\` in a value is escaped in the table and a control character other than TAB becomes a space; every accepted call gets its own row, also when another call is refused.
 
 **`audit-open acknowledge` (#3458 follow-up).** Suppresses one open item by writing (or refreshing) a verdict-preserving `audit_acknowledged` marker in the artifact's own frontmatter:
 
@@ -568,8 +568,12 @@ gsd-tools audit-open acknowledge --category <category> --milestone <version> [--
 | `seeds` | `--seed-id <id>` |
 | `todos` | `--filename <file>` |
 | `quick_tasks` | `--dir <dir>` (the `.planning/quick/<dir>/` directory name — note this is the ORIGINAL directory name, not the date-stripped `slug` the audit JSON displays) |
-| `uat_gaps`, `verification_gaps`, `context_questions` | `--phase <phase> --file <file>` [`--archived-milestone <version>`] |
-| `deferred_items` | `--phase <phase> --file <file> --text <exact bullet text>` [`--archived-milestone <version>`] |
+| `uat_gaps`, `verification_gaps`, `context_questions` | `--phase <phase> --file <file>` [`--archived-milestone <label>`] |
+| `deferred_items` | `--phase <phase> --file <file> --text <exact bullet text>` [`--archived-milestone <label>`] |
+
+For the four phase-scoped categories, pass `--phase`, `--file` and `--archived-milestone` exactly as `audit-open --json` printed them: `--file` is a file name the audit reads for that category in that phase folder (a path, or any other file, is refused), and `<label>` is the item's `archived_milestone` value, such as `v1.0` or `api/v1.0`. The label is the same with and without `--ws`; omit the flag for an item in the active `phases/` directory.
+
+`phase` is the phase number. When two folders of one milestone (or of the active `phases/` directory) share a number, it is the folder name, such as `01-api`, and `acknowledge` refuses the bare number. A `--seed-id` that several open seeds carry is refused, unless it is also the file name of one of them. Links are not followed out of the folder they must stay in, and what is left out because of a link is named in a warning. A link decides what is written, not what is read: a report that is a link is read, and its open items are listed, when it resolves inside the folder it must stay in, and a quick task whose summary is a link is listed as `[missing]`. A thread, debug session, todo or seed that is a link is left out. `acknowledge` never writes through a link: it refuses and says to replace the link by the file, or, for a phase report, to resolve the item in the file itself. An active scope or `phases/` folder that links outside `.planning` is refused. A category that cannot be read is listed under `Not checked:` in the report.
 
 The marker never overwrites the artifact's own `status:` field for the eight frontmatter-marker categories — only `deferred_items` is the deliberate exception, where the marker IS the entry's `status:` field (there is no other meaning for that field on a `deferred-items.md` bullet). The marker also self-invalidates: it snapshots the artifact's current observed state at acknowledgment time — its `status:` for most categories, a composite of `status:` plus its open-scenario count for `uat_gaps` (a status can stay the same while more scenarios go pending), and a content digest of the full question set (not just a count) for `context_questions` (so replacing every question's text while holding the count steady still invalidates the snapshot) — and the item resurfaces on its own the moment that snapshot no longer matches — an edited, reopened, or otherwise-changed artifact is never silently suppressed forever. `--json` output on `audit-open` (the `run` subcommand, default) now reports an `acknowledged` count per category alongside `counts`, plus an `acknowledged.total`, so a clean audit (`counts.total === 0`) can be told apart from one that is clean only because earlier items are still being suppressed (`acknowledged.total > 0`).
 
@@ -644,7 +648,7 @@ CRUD for phases in ROADMAP.md — add, insert, remove, or edit phases with a sin
 | (none) | Append a new integer phase to the end of the current milestone |
 | `--insert <N>` | Insert urgent work as a decimal phase (e.g., 3.1) after phase N. After a decimal phase N it nests by default (`15.2` → `15.2.1`); bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`) |
 | `--sibling` | With `--insert`, join the parent level instead of nesting (`--insert 15.2 --sibling` → `15.3`) |
-| `--remove <N>` | Remove a future phase and renumber subsequent phases |
+| `--remove <N>` | Remove a future phase and renumber subsequent phases; a phase folder that holds a summary file (a `.md` file with "summary" in its name, in any case, at any depth) is kept unless the removal is forced; a phase folder that is a link or holds a folder that cannot be listed or changed is kept even then, and a later phase folder that is a link stops the renumbering; while an earlier removal is unfinished (`.planning/.removing-*`) nothing is removed |
 | `--edit <N>` | Edit any field of an existing phase in place |
 | `--force` | Allow editing in-progress or completed phases (used with `--edit`) |
 
@@ -676,7 +680,7 @@ Guided MVP planning for a phase — prompts for a user story, runs SPIDR splitti
 
 **Prerequisites:** Phase must already exist in ROADMAP.md (created via `/gsd-new-project`, `/gsd-phase`, or `/gsd-phase --insert`). The command does not create new phases — it converts an existing phase.
 
-**Behaviour:** Collects a structured user story, validates format, runs a SPIDR splitting check, writes `**Goal:**` and `**Mode:** mvp` to the phase's ROADMAP.md section, then delegates to `/gsd-plan-phase <N>`. See [How to plan an MVP phase](USER-GUIDE.md#mvp-phase-planning) for a walkthrough.
+**Behaviour:** Collects a structured user story, validates format, runs a SPIDR splitting check, writes `**Goal:**` and `**Mode:** mvp` to the phase's ROADMAP.md section, then delegates to `/gsd-plan-phase <N>`. See [How to plan a phase](how-to/plan-a-phase.md#tracer-first-slices-the-default-and-opting-out) for how MVP mode shapes the plan.
 
 **Walking Skeleton:** Auto-triggered when `--mvp` (or `mode: mvp`) is used on Phase 1 of a new project with no prior phase summaries. The planner produces `SKELETON.md` alongside `PLAN.md`.
 
@@ -922,7 +926,7 @@ Interactive command center for managing multiple phases from one terminal.
 /gsd-manager --analyze-deps         # Scan ROADMAP phases for dependency relationships before parallel execution
 ```
 
-**Phase completion is disk-strict (ADR-3180 §7.4, issue #3186).** A phase's status here — and in `roadmap analyze`, `roadmap update-plan-progress`, and `phase complete` — is decided by one rule: a passing `*-VERIFICATION.md` on disk, checked unconditionally (plan count is never a precondition, so a zero-plan phase with a passing verification reports complete). A ticked `- [x]` checkbox in `ROADMAP.md` is a human annotation only; it carries no machine authority and is never consulted for these commands' completion verdicts. `roadmap update-plan-progress` additionally withholds writing the checkbox/completion date while any plan in the phase has no matching `*-SUMMARY.md`, mirroring `phase complete`'s own coverage gate. One reader of the checkbox is not a completion verdict: `/gsd-ship`'s preflight (#5221) first requires the disk verdict (`verification.status` = `passed`), then refuses a phase whose ROADMAP record — checklist checkbox and progress-table Status — does not read complete, or that has no such record, to catch a completion that was never written back. That check grants nothing the disk verdict withheld; the ADR-3180 §7.4 rule above is unchanged.
+**Phase completion is disk-strict (ADR-3180 §7.4, issue #3186).** A phase's status here — and in `roadmap analyze`, `roadmap update-plan-progress`, and `phase complete` — is decided by one rule: a passing `*-VERIFICATION.md` on disk, checked unconditionally (plan count is never a precondition, so a zero-plan phase with a passing verification reports complete). A ticked `- [x]` checkbox in `ROADMAP.md` is a human annotation only; it carries no machine authority and is never consulted for these commands' completion verdicts. `roadmap update-plan-progress` additionally withholds writing the checkbox/completion date while any plan in the phase has no completion record (no `*-SUMMARY.md`, or one with `status: blocked`), mirroring `phase complete`'s own coverage gate. One reader of the checkbox is not a completion verdict: `/gsd-ship`'s preflight (#5221) first requires the disk verdict (`verification.status` = `passed`), then refuses a phase whose ROADMAP record — checklist checkbox and progress-table Status — does not read complete, or that has no such record, to catch a completion that was never written back. That check grants nothing the disk verdict withheld; the ADR-3180 §7.4 rule above is unchanged.
 
 **Which phase comes *next* is a different question, and the roadmap answers it.** Disk-strictness
 governs whether a phase is *complete*; it does not decide the successor. `phase complete` resolves
@@ -1266,6 +1270,8 @@ a git repo — "unknown" is reported as unknown, not as fresh.
 
 **Project skills that defeat the scoped discovery read (`W033`).** Agents discover your project skills by reading each skill's frontmatter and opening the whole `SKILL.md` only when its `description` fits the task (`gsd-core/references/project-skills-discovery.md`). Two kinds of skill escape that bound, and health adds one WARNING per skill and cause: a `SKILL.md` with no non-empty string frontmatter `description` (discovery reads it in full on every agent spawn), and a `SKILL.md` of more than 500 lines (the limit the [Agent Skills specification](https://agentskills.io/specification) gives for a main `SKILL.md`, loaded in full whenever the skill is relevant). It checks `.claude/skills/` and `.agents/skills/` under the project, names the path in each finding, skips GSD's own `gsd-*` directories, and counts a line as a newline-terminated segment, so LF, CRLF and a missing final newline agree. The fix is to add a `description` that says what the skill does and when to use it, or to move detail into the skill's `references/` directory. The 500-line limit is fixed, not a config key. Not auto-fixable. The check reads `SKILL.md` only when it is a regular file of at most 256 KiB, opens at most 200 skill directories per root (sorted, after the name filter; the directory listing itself is not capped), and skips a directory whose name has characters outside letters, digits, `.`, `_` and `-`; an unreadable root or file gives no finding. Skill roots of other runtimes (`.cursor/skills`, `.github/skills`, `.codex/skills`) and global roots are not checked.
 
+**A phase removal that did not finish (`W034`).** `phase remove` leaves a `.removing-*` entry in `.planning/` or `.planning/phases/` until it is finished, so one that is there means an earlier removal was killed or could not clean up. Later phases may already carry new numbers, so do not just run it again. The warning gives the facts it can tell from the record the removal keeps (`.planning/.removing-record.json`) and from the files: the phase that was being removed, which text `ROADMAP.md` holds, the folders that carry new numbers now, and where the copy and the set-aside folder are. It then says not to run `phase remove` again yet, to make the folders in `phases/`, the count in `STATE.md` and `ROADMAP.md` agree, to move what is needed out of a set-aside folder, and then to delete the `.removing-` entries in the planning folder of that removal (`.planning/`, or `.planning/workstreams/<name>/` in a workstream) and in its `phases/`, and nothing else. Do not commit the leftovers. `phase remove` refuses while one of those entries is there. Not auto-fixable. See [`phase remove`](CLI-TOOLS.md).
+
 **Verification report status outside the closed set (`W030`).** A phase's `*-VERIFICATION.md` may carry only `status: passed`, `gaps_found`, or `human_needed`. Any other value — `verified`, `Passed`, `stale`, a number — is a hard error for every other command that reads the report (`verification_status_invalid`); `/gsd-health` instead reports the file as a WARNING naming the value and the accepted set, so the check itself never fails on the defect it diagnoses. Set the report's frontmatter `status:` to an accepted value, or delete the report and re-run the phase's verification with `/gsd-execute-phase` (a deleted report reads `missing`, which routes there). Not auto-fixable. See [`verification status`](CLI-TOOLS.md#verification-status-the-verification-verdict-5118).
 
 **STATE.md far over its line target (`W031`).** STATE.md is a digest with a 100-line target (`templates/state.md`). When the file is more than 3x that (over 300 lines), health adds a WARNING naming the line count. Run `gsd-tools state prune` to archive old Decisions and Recently Completed entries; it does not touch the Quick Tasks table. For that table, `gsd-tools milestone archive-quick <version>` (the command [`/gsd-cleanup`](#gsd-cleanup) offers, opt-in) moves every directory under `.planning/quick/` into `milestones/<version>-quick/` and then resets the table. The reset runs whenever at least one directory exists under `.planning/quick/`, whether or not a table row links to it, and it deletes every row. That includes rows without a task directory, such as those `/gsd-fast` logs, and their text is archived nowhere, so copy them out (or trim them) before running `archive-quick`. `gsd-tools milestone archive-quick <version> --dry-run` lists the directories it would move. When `.planning/quick/` holds no directory, `archive-quick` leaves the table alone, so trim it by hand. Not auto-fixable: `--repair` never touches STATE.md for this warning, because which history to archive is your call.
@@ -1451,7 +1457,7 @@ pass and handed to `gsd-plan-checker`; runnable by hand to see what the checker 
 
 | Flag | Description |
 |------|-------------|
-| `--dir <path>` | Probe the `-PLAN.md` files in this directory instead of a phase (quick mode's `.planning/quick/<id>/`); resolved against the project root (#4767) |
+| `--dir <path>` | Probe the `-PLAN.md` files in this directory instead of a phase (quick mode's `.planning/quick/<id>/`); resolved against the project root (#4767). Superseded plans in it are probed too, because quick mode runs its plan by name (#7291) |
 | `--raw` | Emit the JSON payload with no surrounding prose |
 
 **Prerequisites:** none — an unresolvable phase degrades to a JSON payload with `readError` set
@@ -1492,7 +1498,10 @@ the replacement to the planner.
 | `manifest_unreadable` | `warning` | `package.json` is oversized, unparseable, or not a JSON object |
 | `null` | `none` | Nothing to report |
 
-A non-empty `readError` means the probe **could not look** — distinct from finding nothing.
+A non-empty `readError` means the probe **could not look** — distinct from finding nothing. The
+probe reads the plans `phase-plan-index` schedules (superseded plans are checked only with `--dir`) and, for a
+`tracker-id` task, the `verify` its tracker returns; anything it could not read is named in
+`readError`, and the top-level `status` is then `unresolvable` unless a command is `broken` (#7291).
 
 ```bash
 gsd-tools check verify-command-paths 3 --raw    # probe phase 3's verify commands
@@ -1524,6 +1533,8 @@ rather than failing.
 **Exit status:** `0` whenever the probe could look — a blocker finding is still exit `0` (the
 payload's `counts.blocker` carries the verdict). A probe that **could not look** (`status:
 "unresolvable"`, `readError` set) exits `69` (`UNAVAILABLE`) with the same JSON on stdout (#5170).
+
+It reads the same plans and `tracker-id` tasks as `check verify-command-paths` (#7291).
 
 **It never executes command text**, and it never authors a statement for the planner — a
 prescribed failure signal would be copied verbatim and carry no information.
@@ -2333,6 +2344,7 @@ and is not itself part of the same migration.
 An apply refuses a dirty tracked working tree. If a later migration operation
 fails, it reverses completed renames and restores the exact files it changed;
 this rollback also works when `.planning/` is ignored by Git.
+A `.planning/config.json` that cannot be read (a folder, pipe or file over 1 MiB included), is not valid UTF-8, does not parse or does not hold a JSON object stops both the dry run and `--apply` before anything changes; a missing one is created by `--apply`. `--apply` reads and writes it under the file lock `config-set` takes, and rolls back if the lock cannot be taken.
 
 ```bash
 node gsd-tools.cjs roadmap upgrade --convention milestone-prefixed         # dry-run
@@ -2420,7 +2432,7 @@ A custom or non-roster agent (no matching file under the bundled `agents/*.md` s
 Update a single STATE.md field.
 
 **Prerequisites:** `.planning/STATE.md` exists
-**Produces:** `{updated: true, preserved: [...]}`, or `{updated: false, reason, preserved: [...]}`
+**Produces:** `{updated: true, preserved: [...]}`, or `{updated: false, reason, preserved: [...]}`. `preserved` names the fields that kept their earlier value although the write derived another one; `also_updated`, present only when not empty, names the other fields it changed. A field that is there but would not be read back with the new value is refused: exit code 1, the reason on stderr, STATE.md unchanged.
 
 ```bash
 node gsd-tools.cjs state update "Stopped at" "finished the migration"
@@ -2526,6 +2538,7 @@ Each `warnings` entry is a coded diagnostic object (`{code, severity, message, r
 | `S007` | warning | Every plan in the phase has a summary, but STATE.md still says "executing" or "planned" |
 | `S008` | warning | STATE.md's `Last activity` value does not begin with a real calendar date, so no reader can date the project's activity |
 | `S009` | warning | The `Last activity` description wrapped onto a second line, and every reader silently drops the remainder |
+| `S010` | warning | A decisions or blockers section has content that no reader can use, and no entry of that kind was read (see [`state-snapshot`](CLI-TOOLS.md#state-snapshot) for the accepted forms) |
 
 ---
 

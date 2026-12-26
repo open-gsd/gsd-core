@@ -32,7 +32,7 @@ node gsd-tools.cjs <command> [args] [--raw] [--cwd <path>]
 | `--ws <name>`       | Workstream context for `.planning/workstreams/<name>` paths |
 | `--pick <field>`    | Extract one field from a command's JSON output — see [`--pick <field>` contract](#--pick-field-contract) below |
 
-These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`. Global flags are read only before a bare `--`, so a `--cwd`, `--pick`, `--raw` or `-h` after it is passed to the command instead of being taken by gsd-tools (#4863). `--json-errors` and `--exit-contract=<v>` are the exception for most commands: they apply wherever they appear and are removed from the command's arguments, including the child argv of `run-with-timeout 30 -- <child command>`. Commands that take a whole argument list after `--` (`review-scope select … -- <review arguments>`, `review-lane explicit-from-argv`) are the exception to that: there, every token after `--` is the command's own, `--json-errors` and `--exit-contract` included.
+These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`. Global flags are read only before a bare `--`, so a `--cwd`, `--pick`, `--raw` or `-h` after it is passed to the command instead of being taken by gsd-tools (#4863). `--json-errors` and `--exit-contract=<v>` are the exception for most commands: they apply wherever they appear and are removed from the command's arguments, including the child argv of `run-with-timeout 30 -- <child command>`. Commands that take a whole argument list after `--` (`review-scope select … -- <review arguments>`, `review-lane explicit-from-argv`, `quick-batch parse-args -- <arguments>`) are the exception to that: there, every token after `--` is the command's own, `--json-errors` and `--exit-contract` included. Every `--raw` before a bare `--` is read as the flag, also a repeated one and one where a value is expected, except in `run-with-timeout`, whose arguments belong to the command it runs.
 
 ---
 
@@ -42,8 +42,10 @@ Each command declares its flags in one place, `src/cli-surface.cts` ([ADR-4909](
 - the command name and its aliases;
 - how many positional words it takes, and whether further words may appear among the flags (`freePositionals`), and whether a short flag such as `-n` is refused instead of read as a word (`rejectShortFlags`);
 - each flag and its kind;
-- the flags it requires;
+- the flags it requires, and the flags its handler refuses to run without in words of its own (`requiredByHandler`);
+- whether any `--name` is a field of the caller's own (`openFields`, for `state patch`);
 - the global value flags it refuses before they are consumed (`rejectedGlobalFlags`), for the commands that declare any;
+- the flags it accepts and ignores (`ignored`), for the commands that declare any;
 - whether the command reads the active workstream.
 
 Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:generated-sync` fails when it is stale.
@@ -54,11 +56,13 @@ Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:g
 | `value-or-bare` | As `value`, but a bare `--name` means "present and empty". |
 | `boolean` | `--name` |
 | `optional-value` | `--name` with or without a value |
-| `repeatable` | `--name <value>` any number of times; every non-empty value is kept, in order. An empty value counts as none. |
+| `repeatable` | `--name <value>` any number of times; every non-empty value is kept, in order. An empty value counts as none, except where the command reads a literal empty value (`emptyValue`, `emptyEq`). |
 | `list` | `--name a b c`. The values run until the command's next list flag, and repeated runs merge. |
 | `multiword` | `--name some words`. The words run until the next `--` token and are joined with spaces. |
 
-A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins, except for the flags listed under `single` (`singleFlags` in `src/cli-surface.cts`): each of those may occur once, and a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also listed under `eq`) is a usage error, even when both give the same value. A command with `passthroughAfter: "--"` does not check anything after a literal `--`.
+A flag listed under `verbatim` takes the next token as its value whatever that token starts with, so a plan that begins with `---` is a value of `quick-batch cleanup-entry --plan-content`, not an unknown flag (also `quick-batch complete --description`, `merge-routing --detail` and `parse-args --text`). A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins, except for repeatable flags (see `lastWins` and `refusedIfRepeated` below) and the flags listed under `single` (`singleFlags` in `src/cli-surface.cts`): each of those may occur once, and a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also listed under `eq`) is a usage error, even when both give the same value. A command with `passthroughAfter: "--"` does not check anything after a literal `--`. For repeatable flags the manifest also lists `lastWins` (the last value is read) or `refusedIfRepeated` (a second occurrence is refused, as for `refactor --phase`; the phase of the `init` verbs, `phase complete` and `phase list-plans` accepts a second value only when it names the same phase). A repeatable flag with neither is a list whose every value is used (`prompt-budget --plan-file`, `verification fingerprint --files`, `check evaluation-scope --pathspec`). `bareEmpty` (a bare `--name` is present and empty) is listed for plain and repeatable flags alike. `refactor evaluate --since` needs a value when it is passed; `--since=` is accepted.
+
+**`--json` where the output is JSON anyway.** `--json` is not a global flag: a command takes it only if its manifest entry lists it, under `flags` where the command declares it as its own (it changes the output of `audit-open`, `validate context` and others; some, `audit-open acknowledge` and `assumption-delta scan` among them, print the same with or without it) or under `ignored`. A command of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate`, `verification`, `quick-batch`, `claude-orchestration`, `refactor`, `graphify` and `check` families that lists it under `ignored` accepts it after the subcommand and drops it before the command reads its arguments, except in the value slot of a flag that takes a value (there the call is refused), so `roadmap analyze --json` answers exactly as `roadmap analyze` does. These are the commands that ignored the flag before their flags were declared; the ones that refused it still do, as do `audit-uat run` and the `--descriptions` form of `phase add-batch`. `init quick` still reads it as part of the description, and `state patch` as a field name or value. Before the subcommand (`phases --json clear`) it is not accepted. A new command does not take `--json` unless it declares it.
 
 A declared command rejects bad arguments before it does any work. Each rejection exits non-zero with reason `usage`, which `--json-errors` reports as `reason: "usage"`:
 
@@ -70,7 +74,9 @@ A declared command rejects bad arguments before it does any work. Each rejection
 | A `single` flag given more than once | `--name given more than once` |
 | A positional word the command does not take | the word |
 
-Commands listed under `undeclared` in the manifest still parse their own flags. Their declarations land in [#6088](https://github.com/open-gsd/gsd-core/issues/6088), [#6089](https://github.com/open-gsd/gsd-core/issues/6089) and [#6090](https://github.com/open-gsd/gsd-core/issues/6090); the last one removes the `undeclared` list.
+Every command declares its flags. Three families answer a rejection their own way: `windows` reports reason `windows_usage`, a `worktree` command exits 2, and `eval score` exits 1. An overlay capability's commands belong to their author: they are not declared and not in the manifest.
+
+`profile-questionnaire`, `profile-sample`, `write-profile`, `generate-dev-preferences`, `generate-claude-md` and `generate-claude-profile` accept `--json` and ignore it.
 
 ---
 
@@ -137,6 +143,9 @@ node gsd-tools.cjs state advance-plan
 # to pure narrative prose), declines with reason "plan_position_unreadable" plus
 # the disk-derived counts and the exact labeled lines to re-insert; STATE.md is
 # left byte-identical.
+# It does not move past the plan the position names when that plan's SUMMARY says
+# `status: blocked`: `advanced: false`, reason "plan_blocked", exit 0, STATE.md
+# unchanged. Run the plan again, or retire it with `status: superseded`.
 
 # Record execution metrics
 node gsd-tools.cjs state record-metric --phase N --plan M --duration Xmin [--tasks N] [--files N]
@@ -148,6 +157,9 @@ node gsd-tools.cjs state update-progress
 node gsd-tools.cjs state add-decision --summary "..." [--phase N] [--rationale "..."]
 # Or from files:
 node gsd-tools.cjs state add-decision --summary-file path [--rationale-file path]
+# Text with line breaks is stored over several lines. STATE.md gets a blank line after
+# the first, so state-snapshot reads the first line only (and indented lines under it);
+# a later line of a decision or blocker that starts with "- " reads as an entry of its own.
 # Text-file inputs (--summary-file, --rationale-file, --text-file, --note-file) are
 # read once and copied into STATE.md, so any readable regular file of up to 256 KiB is
 # accepted, including one in a temp/scratch directory outside the project; a relative
@@ -188,13 +200,42 @@ node gsd-tools.cjs state signal-resume
 
 # Reset STATE.md for a new milestone cycle (new-milestone workflow, step 5)
 node gsd-tools.cjs state milestone-switch --milestone <version> --name <name>
+
+# Append one bullet to STATE.md's Roadmap Evolution section (a repeat of the same entry is skipped)
+node gsd-tools.cjs state add-roadmap-evolution --note <text> [--note-file <path>] [--phase <N>] [--action <verb>] [--after <N>] [--urgent]
+
+# Record that a phase is planned and ready to execute
+node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 ```
 
 `state milestone-switch` resets `milestone`, `milestone_name`, `status` (`planning`), `last_updated`, `last_activity` and the zeroed `progress` block in the frontmatter, and the four template lines (Phase, Plan, Status, Last activity) of `## Current Position`. Frontmatter keys STATE.md does not define, such as a custom `team_owner`, keep their lines unchanged, including full-line and inline comments, when the frontmatter is spliced (the usual case; only the reset keys are regenerated). When the splice cannot match the block key for key (a duplicate key), the frontmatter is rebuilt instead: the custom keys and their full-line comments are kept, inline comments are not, and comments inside a mapping nested more than three levels are not re-emitted. An unparseable frontmatter block is never rebuilt: the command refuses with `FRONTMATTER_UNPARSEABLE` and leaves STATE.md unchanged. A spliced frontmatter keeps the document's own key order and each kept key's raw text, so for a hand-edited STATE.md the frontmatter bytes can differ from a full rebuild; the reset keys and the classified curated keys behave as before. The reset rewrites only the first line outside a fenced block of `Phase`, `Plan`, `Status`, `Last activity` and `Progress` in `## Current Position`, together with the indented lines directly below it that wrap its value; those are not moved. An indented line that itself reads as `label:`, `**label:**` or a table row is not a wrap line: it is moved. Every other line, including a second `Status:` line and every other field the frontmatter sync reads (`Current Plan`, `Total Phases`, `Stopped At`, `Paused At`, ...), is moved, once and in its original order, to the top of `## Accumulated Context` (the section is created when it is missing) and listed in the JSON result under `moved_current_position_lines` as the operator wrote it; the key is absent when nothing moved. A moved line the frontmatter sync would still read as a field is written to the file as a list item (`- Status: ...`), so an old-milestone value cannot return to the frontmatter, and a fenced block left unclosed gets a closing delimiter. Blank lines outside a fenced block are not moved. `milestone complete` handles `## Current Position` the same way (#6174).
 
 `state update`, `state patch` and `state record-session` take single-line values: a value containing a line break — CR, LF, U+2028 LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR, each of which starts a new line for the STATE.md readers — is refused with an error naming the field or flag, before anything is written.
 
+`progress.percent` counts every phase of the milestone equally: a finished phase counts 1, an open phase counts its summarized plans divided by its plans, and the value stays at 99 or below until every phase is finished. A phase is finished when it is complete, or when it got more work after completion and its own verification report still says `passed`. A finished phase never loses its credit, so the value can stay at 100 while such a phase is open again; `state sync` then shows 99, because it recounts `completed_phases`. The stored completed count gives no credit when a phase folder or a counted ROADMAP mark exists; only without both does it decide. `state sync`, every command that rebuilds the frontmatter, `state update-progress` and `phase complete` use this one rule. The stored count of completed phases never falls on ordinary writes, but `state sync` recounts it from the disk and the ROADMAP, so `state sync` can lower the value. The exception on other writes: on a write that names one of the progress fields above, a stored completed count above the total just measured is replaced by the measured count, where that total is above 0. Any other write keeps the stored count, which then gives the percent no credit. A phase folder that cannot be listed leaves the stored counts and percent as they are, and `phase complete` names it in `warnings`. When the milestone's phases are all in its archive and the ROADMAP declares none, every write except `state sync` keeps the stored totals, counts and percent. A phase counts as completed when the disk or the ROADMAP marks it complete, once per phase and never more than the declared total; it adds no plan fraction of its own. A ROADMAP mark counts only for a phase that this milestone declares or has a folder for, so a shipped milestone's rows do not count; the declaration is a phase heading or a phase table with a `Name` column; a checklist bullet declares a phase only where the milestone has neither phase headings nor a phase table. A phase with more than one row naming it counts only when all of them are Complete; a plan row such as `1-01` never decides about its phase, neither alone nor beside other rows. `state update-progress` reports the `percent`, `completed`, `total` and `bar` that STATE.md holds after the write. Naming `Progress`, `Total Plans in Phase` or `Total Phases` with `state update` or `state patch` takes the totals from the disk scan and never lowers a completed counter. A percent given with `Progress` is held to 0-100, counts only when the body has that field, and stands only when the scan sees no phase folder, until the next command that composes the percent again; naming another field never writes the percent of the body line. A scan that finds no plan files takes `progress.total_plans` to 0. Except with `state sync`, the stored total stays when the milestone's phases are in its archive, when there is no phases folder, or when the phase counts are withheld. `progress.total_plans` comes from the disk scan or the stored value, never from the body line `Total Plans in Phase` or from `state planned-phase --plans`. `state update` lists under `preserved` the fields that kept their earlier value although the write derived another one, and under `also_updated` (present only when not empty) the other fields the write changed.
+
 `state patch` lists the fields it wrote under `updated` and those it did not under `failed`; when `failed` is not empty, `reasons` maps each failed field to why (for example a body-derived frontmatter key such as `stopped_at` names the body field to patch instead, #6506).
+
+**Field commands: what they check and report (#7459).** `state update`, `state patch` and `state update-progress` read the file again before they save it, and report from what it holds.
+
+- A field STATE.md does not have is not written: `updated: false` or `failed` with a reason, exit code 0. A field that is there but whose new value would not be found by the readers afterwards is refused: the reason is on stderr, the exit code is 1 and STATE.md is unchanged. Examples are a field below a code fence that is never closed, a line whose value another line overrides (`**Status**: x` beside `Status: y` in the same section, or `Phase: 2` below `Current Phase: 1`), and a `**Progress**: x` line. Values are compared by meaning: `01` and `1` are one phase, `Executing Phase 1` and `In progress` one status. A line without a value, or a `Phase` line without a phase number (`Phase: Not started`), conflicts with nothing. Its frontmatter key then becomes what every state write makes of such a file, in any spelling of the line. Mostly an emptied line removes its key, also when another line has a value: `Current Phase` emptied beside `Phase: 2 of 2 (Two)` removes `current_phase`. What stays is described below.
+- A label with the colon outside the bold (`**Status**: x`) is not read by the other commands. `state update` and `state patch` write such a line and set the frontmatter key themselves. When a line of the same field also stands under another heading, such as an archive, the next `state sync` that writes takes that one again.
+- Naming a field also corrects its frontmatter key when an earlier version left it outdated, even if the line already has the given text; the corrected keys are in `also_updated` or `updated`. Where no such line has a value, an empty `Status`, `Last Activity` or `Total Phases` keeps the stored key, and so does an empty `Current Phase Name` while the phase stays. For `Last Activity` that is the date; a description that stood on the line is removed. When a `Phase` line changes the phase, the name is what the lines now say, or it is removed. `Current Phase` changes only the number; its name has the field `Current Phase Name`. A name that only the frontmatter holds stays while the phase does; a description that only the frontmatter holds stays. While the file has a `Paused At:` line, any changed line can make the status `paused`.
+- `Progress` is counted from the phases on disk. When a given percent differs from the measured one, the field is reported as not updated, and the reason names the measured percent. A percent equal to it is reported as updated.
+- A line in a closed code fence is an example: the frontmatter and `state update-progress` never take a field from it.
+- `preserved` names a body field when STATE.md has that line, otherwise the frontmatter key (`current_phase_name`).
+- `state update-progress` counts plans and summaries while it holds the lock, so a summary added by another command just before is counted.
+
+A milestone heading in ROADMAP.md that has only a placeholder for a name (`v3.0.0 milestone (ACTIVE)`, `v3.0.0 [Name]`) no longer replaces the stored `milestone_name`. Without a stored name the key is not written. `init progress`, `progress json` and `stats json` read the name from ROADMAP.md, so they give `null` for such a heading, also when STATE.md holds a name. A placeholder that an earlier version already stored is replaced as soon as the heading has a real name.
+
+**Section commands: what they change and report (#7458).** `state add-decision`, `state add-blocker`, `state resolve-blocker`, `state add-roadmap-evolution`, `state record-metric` and `state record-session` each declare the one section they are about, and the write is checked before it is saved.
+
+- `updated` lists what changed on disk. A section is named by its heading as the file has it (`Concerns`, `Decisions Made`); `record-session` lists field names. As for the other state commands, frontmatter values that the same write refreshed (`status`, `progress.percent`) are listed too, except `last_updated` and a key that the frontmatter did not have before (a new `gsd_state_version` is listed).
+- `skipped` is present when something was asked for and left alone, as `{ "field", "reason" }` rows: `duplicate` (`add-roadmap-evolution`, the entry is already there), `no_match` and `no_section` (`resolve-blocker`), and the `record-session` reasons described below. The exit code is 0, and `added`, `resolved`, `recorded` and `reason` keep their meaning.
+- A write that would change anything outside its section, or whose entry no reader would find, is refused: the reason is on stderr, the exit code is 1 and STATE.md is unchanged. Examples are an entry text with a `## Heading` line, with a line such as `**Status:** Completed` or `**Plan:** 2 of 2` that the frontmatter or another command would then read, or that the next field command would write to, or with a code fence that is never closed, and a section that itself ends inside an unclosed fence. The frontmatter and `Progress` values that every state write refreshes do not count as a change outside the section.
+- `add-decision`, `add-blocker` and `add-roadmap-evolution` remove a placeholder such as `None yet.` or `No decisions yet.` only when it is a paragraph of its own in a section without entries. The same words inside a sentence stay, and so does every other line.
+- `resolve-blocker` removes each list entry whose first line contains the text (any case; `-`, `*` or `+` bullets; a bullet pasted in front of the text is ignored), together with the lines that continue it: the indented ones, and those directly below it. When no entry is left, it adds the line `None`, unless a line such as `N/A` already says so; other text in the section stays, including an unindented code fence, comment or block quote, and lines that follow the entry after a blank line and are not indented. When a text over several lines is added, its later, unindented lines are stored after a blank line, so they stay too.
+- `record-metric` adds its row to the `Plan | Duration | Tasks | Files` table and keeps the text below the table. A `|` or `\` in a value is escaped with a backslash, and a line break becomes a space.
 
 `state record-session` lists the fields it wrote under `updated`, and under `replacedRecord` any Stopped At / Resume File value the write displaced (the `None` placeholder is not a record). In the session section, a line inside a fenced code block is an example: no session writer (`record-session`, `state update`/`patch` of a session field, `phase complete`) changes it, and neither the frontmatter sync nor `state-snapshot` reads it as a field. A field whose current value continues onto the next line is left unchanged, because a single-line write would orphan the rest (a line directly below shaped `words: text` counts as a continuation unless its label is bold or one STATE.md defines, such as `Resume file` or `Status`, since a wrapped sentence can take that shape): it is listed under `skipped` as `{ "field", "reason": "wrapped_value", "continuation" }` with a warning on stderr (the continuation is echoed up to 200 characters, then `…`), and when every field to update was skipped the call reports `"recorded": false`. With no session heading, Last session, Last Date and Resume file are not written in place — `state-snapshot` reads them from a session section only — and the call appends a `## Session` section (reported as `"created": true`, which an insert into an existing section is not) holding the new Last session and Stopped at, and the passed Resume file or else the body's existing one rather than `None` (a Stopped at skipped as wrapped carries its existing value); a carried value holding U+2028/U+2029 is left out and listed as `{ "field", "reason": "line_separator" }`, and when the document ends inside an unclosed code fence nothing is appended (it would land inside the fence) and each field the call writes (Last session, and Stopped at or Resume file when passed) that was not written in place or skipped for another reason is listed with `"reason": "unclosed_fence"`. `state record-session`, `state update` and `state patch` write a session field (Stopped At, Paused At, Resume File, Last session, Last Date) inside the session section — not a fenced example there, and not a copy in another section such as `## Session Continuity Archive` — which is where the frontmatter sync and `state-snapshot` read it. `record-session` inserts a field the section lacks; `state update` and `state patch` report it updated, and a document whose session section lacks the field, or that has no session section, reports it not found and is left unchanged. `state patch`, like `state update`, reports a field that already holds the requested value as updated. `state update` and `state patch` replace a field's first line only and do not check for a wrapped value, so a continuation line below it stays in place: fold a wrapped value onto one line before updating it with them.
 
@@ -234,7 +275,15 @@ Structured parse of the full STATE.md:
 node gsd-tools.cjs state-snapshot
 ```
 
-Returns JSON with: current position, phase, plan, status, decisions, blockers, metrics, last activity.
+Returns JSON with: current position, phase, plan, status, progress, last activity, decisions, blockers, paused-at, and session continuity.
+
+`decisions` is a list of `{ phase, summary, rationale }` strings and `blockers` a list of strings. They are read from every matching section, in document order: level 2 or 3 headings `Decisions` or `Accumulated … Decisions` and `Decisions Made` at any level (decisions), and level 2 or 3 headings `Blockers`, `Blockers/Concerns` or `Concerns` (blockers), in any case. A section ends at the next level 1, 2 or 3 heading (a level 4 to 6 `Decisions Made` section also ends at a heading of its own level or higher); a blockers section also ends at a `Decisions Made` heading of any level. A deeper subheading that is none of the headings above (`####` under a `##` or `###` heading) does not end a section: what is under it belongs to the section, so a table under `## Blockers` and `####` gives `S010` when no blocker is read. Two headings also read on past a subheading that does end their section (`###` under `##`), up to the next heading of the same or a higher level as their own: `-`, `*` and `+` items under such a subheading of a level 2 `Blockers` section, and the rows of a table under a subheading of any depth of a `Decisions Made` section when it is the section's first table. Other content under a subheading that ends the section is ignored, and a subheading that is itself one of the headings above starts its own section. Entries under a `###` subheading of the other level 2 headings (`Decisions`, `Accumulated … Decisions`, `Blockers/Concerns`, `Concerns`) are not read and not reported. Headings are found as the writers find them; a fence that starts inside a comment still hides the headings after it.
+
+An entry is a `-`, `*` or `+` list item. A following line that is not a list item, heading, table row or rule, or a numbered item that starts at 1 (`1.` or `1)`), belongs to it, as does an indented paragraph after a blank line. A list item that is indented deeper than the entry above it continues that entry (`- a` with `  - b` below it is one entry, `a b`). A placeholder item goes on only over an indented line right below it that is not a list item, and is then an entry. A decisions section may also hold table rows with at least three filled cells (phase, decision, rationale); the first three filled cells of a row count. A decision is written `[Phase N]: summary — rationale`; the label and the rationale are optional.
+
+These are not entries: `None`, `None yet`, `None active`, `N/A`, `Nothing`, `No blockers`, `No blockers yet`, `No decisions` and `No decisions yet` (any case, with an optional period and surrounding `()`, `_` or `*`); the instructions that the STATE.md template and the GSD-2 importer put there; table rows made only of those, `-` or `—`; fenced examples; HTML comments that start a line, through the line that closes them; a line that is only `-->`; and a line that is only `<!--` when a `-->` follows later in the document. A comment inside a line is part of the entry or table cell, and an entry that is one comment is a placeholder; a `<!--` with no closing `-->` before the next heading is text. Lines end at LF or CRLF only.
+
+`state validate` reports `S010` when a section holds other content that is not an entry and no entry of that kind was read.
 
 ### Smart Entry
 
@@ -287,6 +336,13 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # Otherwise every row after the removed phase is renumbered with the headings, keeping its spelling, except the rows of
 # another milestone that has its own row for the removed number. Word-prefixed (`Phase 4: D`), letter-suffixed (`4A`),
 # multi-segment (`4.1.2`), `4) Name` and `4-name` cells are not renumbered.
+# (#7521) Without `--force` it also refuses when the phase folder or any folder below it holds a `.md` file with "summary" in its
+# name, in any case, or `plans` is a file or a link that leads nowhere. With or without `--force` it refuses
+# when .planning/phases, the phase folder or any folder below it cannot be listed, .planning/phases is a dead link, the phase
+# folder or a phase it would renumber is a link, ROADMAP.md or STATE.md is not a regular file, the planning or STATE.md lock
+# stays busy, a folder or file it would have to change or read denies access, or an earlier removal did not finish
+# (.planning/.removing-*). A step that fails is undone. The phase folder is renamed aside first and deleted last; when it
+# stays, the command still exits 0, with `directory_left_behind`.
 node gsd-tools.cjs phase remove <phase> [--force]
 
 # Mark phase complete, update state + roadmap
@@ -327,6 +383,10 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # The readers count those, and also read a leading number: `3) C`, `3-setup` and `3-01. C` are phase `3`.
 # A digit-led custom id such as `2FA` is read as itself when `phase_naming` is `custom` or a `Phase 2FA` heading declares it.
 # `phase complete` adds no second row beside a row the readers count. It reports that row instead.
+#
+# Plan coverage. The command refuses, and writes nothing, while a plan has no completion record: no SUMMARY, or one
+# with `status: blocked` (a `halted` SUMMARY is a record). Run the plan again, or retire it with `status: superseded`
+# in its PLAN frontmatter.
 node gsd-tools.cjs phase complete <phase>
 
 # Evaluate HUMAN-UAT results for a phase (markdown-aware; ignores false-positive contexts)
@@ -345,6 +405,16 @@ node gsd-tools.cjs phases list [--type planned|executed|all] [--phase N] [--incl
 # --force skips the uncommitted-changes check only; nothing is deleted.
 node gsd-tools.cjs phases clear [--confirm] [--force] [--archive-version <version>]
 ```
+
+| Command | What it does |
+|---|---|
+| `phase add <description> [--id <custom-id>]` | `--id` names the new phase's id, on a project with `phase_naming: "custom"` only. |
+| `phase add-batch <description>... [--descriptions <json-array>]` | Appends several phases in one write. Every description is checked before anything is written. Takes words or `--descriptions`, not both. |
+| `phase complete <phase> [--phase <N>]` | As above. The phase is a word or `--phase`. |
+| `phase list-plans <phase> [--phase <N>]` | `phase`, `phase_dir`, `plan_count`, `has_plans` and the plan file paths. |
+| `phase mvp-mode <phase> [--cli-flag]` | Whether MVP mode is on for the phase, and why: `--cli-flag`, then `**Mode:** mvp` in the ROADMAP section, then config `mvp_mode`. |
+| `phase tdd-applicable <plan-file> [--cli-flag]` | Whether the TDD gate applies to the plan: `--cli-flag`, then `type: tdd` frontmatter, then a task with `tdd="true"`, then `workflow.tdd_mode`. |
+| `phase uat-passed <phase> [--require-verification] [--uat-only]` | `--require-verification` also demands a passed verification report; `--uat-only` judges the UAT files alone. Passing both is refused. |
 
 ### Bracket phase ids (`phase remove`, `phase next-decimal`)
 
@@ -367,6 +437,33 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
 
 `phase remove` refuses, with nothing changed, when:
 
+- `.planning/phases`, the phase folder or any folder below it cannot be listed
+  (also with `--force`): restore access, then retry;
+- the phase folder is a link (also with `--force`): remove the link by hand,
+  then retry;
+- something it would change cannot be changed, or `ROADMAP.md` or `STATE.md`
+  cannot be read (also with `--force`): a non-empty folder under the phase
+  folder, a phase folder it would renumber that holds a file it would rename,
+  `.planning/phases` or `.planning`; restore access, then retry;
+- `ROADMAP.md` or `STATE.md` is not a regular file (a link to one is), or the
+  phase folder cannot be renamed (also with `--force`);
+- `.planning/phases` is a link that leads nowhere, or the planning lock or the
+  `STATE.md` lock cannot be taken (also with `--force`): another process holds
+  it, or the planning lock cannot be read or created, which its message says;
+- a `.removing-*` entry is in `.planning/` or `.planning/phases` (also with
+  `--force`): an earlier removal did not finish, so later phases may already
+  carry new numbers. The message tells the case from the files; see below;
+- a later phase folder that the removal would renumber is a link (also with
+  `--force`): move the folder it points to into its place, or remove the link by
+  hand, then retry;
+- `ROADMAP.md` or `.planning/phases` was modified after the command started, or
+  carries a time in the future (also with `--force`); see below;
+- without `--force`, the phase folder or any folder below it holds a summary, or
+  `plans` is a file or a link that leads nowhere. For this check a summary is
+  any `.md` name with "summary" in it, in any case, so a plan whose slug says
+  "summary" needs `--force` too. What counts as a finished plan is not changed,
+  and the message calls only those executed plans: the other files it names as
+  ones that may record finished work;
 - a qualified argument carries a slug that does not exactly match the
   directory for its phase number;
 - the target has neither a directory nor a live heading or checklist row in the
@@ -389,6 +486,121 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
   the current phase at a phase before the target, or, when there is none,
   clear the current-phase fields, then retry. A current phase qualified with
   another milestone (`[CK.01] 02`) does not count.
+
+What the refusal over an unfinished removal, and `W034`, say. Before the first
+rename, `phase remove` writes `.planning/.removing-record.json`: the phase's
+number and title, the planned folder renames, and a hash of `ROADMAP.md` as it
+was. Just before `ROADMAP.md` is written it
+adds the hash of the new text, and after `STATE.md` it marks the removal as
+written. A record is read only when it is a regular file of at most 1 MiB and
+every folder name in it is one plain path segment with no control character.
+
+The text is facts, then fixed closing sentences. It gives no
+steps to undo or repeat the removal. Each fact is given only when it is known:
+
+- which phase was being removed (quoted and cut short);
+- whether `ROADMAP.md` is the text from before, the text the removal wrote,
+  neither, or whether that cannot be told (no readable record, an unreadable
+  `ROADMAP.md`, or a record marked written while the old text is there). A
+  removal that does not change `ROADMAP.md`, because it has no entry there, says
+  that once it is marked written;
+- the folders that carry new numbers now, as now (was old), at most five and a
+  count of the rest;
+- that `.removing-ROADMAP.md` holds the `ROADMAP.md` from before, or is a changed
+  copy when its text is not the recorded one (with no readable record, only that
+  it is the copy). `ROADMAP.md` and the copy are read only as regular files of at
+  most 16 MiB, `ROADMAP.md` also through a link; anything else cannot be read;
+- where each set-aside folder is, that it may hold the only copy of the phase's
+  files, and, when it is a link, that it is a link. The folder is not read.
+
+The closing sentences are: "Do not run `phase remove` again yet: a number may
+name another phase now. Compare the folders in phases/ and the count in STATE.md
+with ROADMAP.md and make them agree. Look into any set-aside folder and move out
+what you need before you delete it. Then delete the `.removing-` entries in
+".planning/" and ".planning/phases/", and nothing else." The two folders named
+are those of the planning folder the removal worked in, so in a workstream they
+are `.planning/workstreams/<name>/` and its `phases/`.
+
+Order of a `phase remove` (every convention):
+
+1. The planning lock (`.planning/.lock`), then the `STATE.md` lock, are taken and
+   held through steps 2 to 4, so the checks above and the changes see the same
+   files. A lock that another process keeps is a refusal with nothing changed.
+2. The record and then a copy of `ROADMAP.md`
+   (`.planning/.removing-ROADMAP.md`) are written, and the phase folder is renamed
+   to `.planning/.removing-<folder>`, or to the same name inside
+   `.planning/phases` when `.planning` cannot take it. A phase with no folder gets
+   an empty `.planning/.removing-phase-<N>`. A `.removing-` name says the removal
+   is not finished.
+3. Later phases are renumbered, then `ROADMAP.md` and `STATE.md` are written. A
+   step that fails is undone: `ROADMAP.md` gets its old content and mode back
+   (a linked `ROADMAP.md` gets its link back), renamed folders and files get
+   their old names, and the phase folder gets its name back. A `ROADMAP.md` that
+   another writer changed is left alone. Only when the undo fails does the
+   command stop part way. Its message names what is still renamed and where the
+   phase folder is.
+4. The record is marked written, the folder is renamed to
+   `.removed-<folder>-<8 hex digits>`, a finished name that blocks nothing, and
+   then the copy and the record are deleted, the record as the last file. After
+   that only the time of `.planning/phases` is set (see below). The record stays
+   while the copy does, and both stay while the
+   folder keeps its `.removing-` name; the warning then names them, and so does
+   `directory_left_behind`, as `kept`.
+5. The locks are released and that folder is deleted. The phase is removed
+   either way: when the folder stays, the command exits 0, warns on stderr, and
+   adds `directory_left_behind` to the JSON, with `path`, `git_ignored` and one
+   of two more fields. `code` says the delete failed; the folder is then added to
+   the repository's local `info/exclude`, so it is not committed with
+   `.planning/`. `reason: "summary_written_after_check"` says a summary appeared
+   in the folder, or was rewritten there, after the check, so it was not deleted and not excluded.
+   `git_ignored` is what `git check-ignore` answers for the folder. Move what you
+   need out of it, then delete it by hand. A `.removing-ROADMAP.md`, or a record,
+   that cannot be deleted is reported the same way, as `roadmap_copy_left_behind`
+   with `path`, `code` and `git_ignored` (and `record` when the copy keeps the
+   record too), and `phase remove` refuses while it is there.
+
+Under the lock, `phase remove` refuses, changing nothing, when `ROADMAP.md` or
+the `.planning/phases` folder was modified after the command started: another
+command changed the phases after this one was started, so a number may name
+another phase than it did. Check `ROADMAP.md`, then run it again if the phase is
+still to be removed. The start is that of the `gsd-tools` process, or, for a
+caller in a running process, the moment of the call; a change up to 16 ms after
+the start counts as before it, because Node's clock can lag a file's time by that
+much. As its last change under the locks, a removal gives `.planning/phases`
+(without that folder, or when its time cannot be set, `ROADMAP.md`) the time of
+then, so a command started before that is refused. A command started later is a
+new request: it is run against the numbers as they are then, so
+`phase remove 5 && phase remove 4` removes both.
+
+Where this can miss, or refuse more:
+
+- The limit is the release of the locks, not the end of the command: the delete of
+  the set-aside folder comes after the release and can take seconds. A process
+  also counts as started a short while after it was spawned. So from shortly
+  before the first command releases its locks (about 50 ms and the 16 ms above,
+  more on a busy machine) a second command counts as a new request.
+- A file system that keeps coarse file times (1 to 2 s) can miss a change.
+- A file time on a whole second is compared with the start cut to that second,
+  so on such a file system two commands in a row can be refused; run the second
+  one again.
+- A removal that can set neither time (another user owns both) succeeds all the
+  same, and a command started in its last moments is not refused.
+- A time more than 16 ms in the future, from another machine's clock for example, is refused
+  with the file and its time: check that no other command is running, then save
+  the file again (for the folder, create a file in it and delete it).
+
+One more limit is accepted: once the folder has its `.removed-` name the removal is
+complete, even if the command is killed before it reports, so running the same
+command again removes the phase that now has that number.
+
+A command that was killed leaves its `.removing-` entries, and `phase remove`
+refuses until they are gone. git does not ignore them (the record, the copy, the
+set-aside folder), so do not commit them: a `gsd-tools commit` without `--files`
+stages all of `.planning/`. When the folder could not be renamed to its finished
+name and could not be deleted, it keeps the `.removing-` name and blocks in the
+same way. `validate health` reports what is left as `W034`; nothing repairs it
+automatically. `ROADMAP.md` and `STATE.md` that were links are regular files after a
+removal that succeeds, and the files they pointed to are not changed.
 
 Known limits of bracket `phase remove`, which it neither rewrites nor refuses:
 
@@ -479,7 +691,7 @@ tokens after the phase are ignored, with or without the flag, as before.
 | Field | Set | Answers |
 |---|---|---|
 | `plan_count` | live — `status: superseded` plans excluded | "how much outstanding work is left in this phase?" (same set as `plans[]`) |
-| `summary_count` | live | same, for `summaries[]` |
+| `summary_count` | SUMMARY files on disk | "how many SUMMARY files are in this phase?" (same set as `summaries[]`) |
 | `plan_count_all` | physical — every canonically-named plan file on disk, superseded included | "what has the planner actually written to disk?" |
 
 Naming mirrors `roadmap analyze`'s existing `plan_count`/`summary_count`, and the
@@ -493,6 +705,37 @@ untouched.
 
 When the phase can't be resolved, all three fields are `null`, not `0` — a
 fabricated `0` would read identically to a genuinely empty phase.
+
+`summaries[]` and `summary_count` are files on disk, not completion records: a
+`status: blocked` SUMMARY is listed, and so may one left by a retired plan. To ask
+whether a phase's plans are done, read `phase-plan-index`'s `completion`.
+
+### `phase-plan-index`: `completion` and `open_plans`
+
+`completion` is what `phase complete` would say about the phase's plans, taken from
+the same plan set (every live plan, including names this index does not schedule,
+such as a bare `PLAN.md` beside none that are canonical):
+
+| `completion` | Meaning |
+|--------------|---------|
+| `complete` | every live plan has a completion record (a SUMMARY that is not `status: blocked`) |
+| `incomplete` | at least one has none; `open_plans` lists their file names |
+| `no_plans` | the phase has no live plan: none at all, or all `status: superseded` |
+
+Both fields are absent from an `error` payload, and when the nested `plans/`
+directory cannot be listed. Read an absent or other value as unknown. `incomplete`
+(plan ids, scheduled plans only) keeps its meaning. A `depends_on` cycle is an
+error while a plan is open; in a phase that is `complete` it is reported in
+`warning`, every `blocked_by` is `[]` and the command exits 0.
+
+A nested `plans/` directory that cannot be listed (a `plans` link that leads
+nowhere included) records no completion: `phase complete` refuses, and
+`roadmap update-plan-progress`, `state advance-plan` on the last plan and
+`requirements ready-ids` leave everything as it was, with the reason
+`plan_scan_incomplete`, and say how to repair the folder: restore read access, or
+repair or remove a `plans` that is a broken link or not a directory (removing it
+drops any plans it was meant to hold). `roadmap update-plan-progress` exits `69`
+for it; `state advance-plan` and `requirements ready-ids` exit `0`.
 
 ### Phase SUMMARY artifact check
 
@@ -699,6 +942,16 @@ node gsd-tools.cjs roadmap analyze
 
 # Update progress table row from disk
 node gsd-tools.cjs roadmap update-plan-progress <N>
+# A plan id and a status word may follow <N> (execute-phase passes `<plan-id> complete`);
+# both are ignored, because the progress counts are read from the files on disk
+
+# Write wave notes and cross-cutting constraints under the phase's plan list, from
+# PLAN.md frontmatter (an unchanged result writes nothing)
+node gsd-tools.cjs roadmap annotate-dependencies <phase>
+
+# The current milestone's phase ids exactly as the window reads them (`scope`,
+# `phases`, `phase_count`), with no fallback: compare two readings to catch a narrowed window
+node gsd-tools.cjs roadmap milestone-scope
 ```
 
 When the phase has no writable ROADMAP entry — no matching Progress-table row,
@@ -707,6 +960,11 @@ convention), and no checklist bullet this command can update
 (the checklist-only form) — the command declines with `updated: false` and a
 `missing_phase_details` reason instead of claiming success, and leaves
 `ROADMAP.md` byte-identical.
+
+When the phase's plan directory cannot be listed, `update-plan-progress` could not
+look: it exits `69` (`UNAVAILABLE`, [exit statuses](#gate-verb-exit-statuses-5170))
+with `updated: false` and `reason: "plan_scan_incomplete"` on stdout, and writes
+nothing. A caller that stops on a failed query stops here too.
 
 ### Checkbox conflicts (`roadmap analyze`)
 
@@ -856,10 +1114,14 @@ node gsd-tools.cjs config-set <key> <value> [--dry-run]
 # Get a config value
 node gsd-tools.cjs config-get <key> [--default <value>] [--raw]
 
+# Print the whole project config, search API keys masked
+node gsd-tools.cjs config-get --all
+
 # Set model profile
 node gsd-tools.cjs config-set-model-profile <profile>
 
-# Migrate legacy config keys to their canonical names
+# Migrate legacy config keys to their canonical names. A config.json that cannot be read, is not
+# valid UTF-8, does not parse or is not a JSON object fails with config_parse_failed and is left unchanged
 node gsd-tools.cjs migrate-config
 
 # Create config.json for a new project from the chosen settings
@@ -885,12 +1147,21 @@ the same as a key set to an empty array.
 `--raw` prints the value as plain text for shell use. It is a display format, not JSON: an array
 prints its items joined by commas and an object prints `[object Object]`, so read structured
 values without `--raw`. Under `--raw`, a `--default` value prints exactly as typed (`007` stays
-`007`). Secret keys (`brave_search`, `firecrawl`, `exa_search`) print masked in both modes, and an
+`007`). Secret keys (`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`) print masked in both modes, and an
 unset one prints `(unset)`.
+
+`config-get --all` prints the project's `config.json` (the file `config-path` names, so the
+workstream's when one is active) as JSON, with every search API key masked. It prints the stored
+content only: no defaults are filled in and nothing is inherited. A missing or unreadable file fails
+as `config-get <key>` does. It takes no key and no `--default`.
 
 `config-new-project` takes the chosen settings as one JSON object, nested by section
 (`'{"mode":"yolo","workflow":{"research":false}}'`), and layers them over the built-in and
-user defaults. It checks each choice with the same key and value rules as `config-set` and
+user defaults. A setting of the user defaults (`$GSD_HOME/.gsd/defaults.json`) that holds or may hold
+an API key, including a string under a name GSD does not know, is not copied into the project
+([the rule](CONFIGURATION.md#global-defaults-and-api-keys)): the output names the settings it left there
+(`config-ensure-section` and `config-set-model-profile` do the same when they create the config), and the lookups read them from that file
+([Search API keys](CONFIGURATION.md#search-api-keys)). A key passed in the argument is written. It checks each choice with the same key and value rules as `config-set` and
 creates nothing if any choice is refused: an unknown key, a value the key does not accept,
 or a dotted key (`"workflow.research"`) in place of a nested one. A `null` choice is treated
 as not chosen: its key is still checked, and it takes the value it would have had without the
@@ -1287,7 +1558,8 @@ node gsd-tools.cjs verify-summary <path> [--check-count N]
 # Check PLAN.md structure + tasks
 node gsd-tools.cjs verify plan-structure <file>
 
-# Check all plans have summaries
+# Check every plan has a completion record: no SUMMARY, or one with `status: blocked`, reads incomplete.
+# `incomplete_plans` names both; `summary_count` counts SUMMARY files, blocked ones included.
 node gsd-tools.cjs verify phase-completeness <phase>
 
 # Check @-refs + paths resolve
@@ -1301,6 +1573,21 @@ node gsd-tools.cjs verify artifacts <plan-file>
 
 # Check must_haves.key_links
 node gsd-tools.cjs verify key-links <plan-file>
+
+# Schema files the phase's plans change with no database push evidenced (--skip bypasses it)
+node gsd-tools.cjs verify schema-drift <phase> [--skip]
+
+# The phase's RESEARCH, PATTERNS, VALIDATION and SPEC files older than its CONTEXT.md
+node gsd-tools.cjs verify context-drift <phase>
+
+# Print the path of the phase's verification report (empty when it has none)
+node gsd-tools.cjs verification resolve-file <phase-dir>
+
+# covered_files and covered_digest for a VERIFICATION.md (--raw prints the digest)
+node gsd-tools.cjs verification fingerprint <phase-dir> <file>... [--files <a,b>]
+
+# Append an audit section `## <heading> <date>` to a *-SECURITY.md or *-VALIDATION.md file
+node gsd-tools.cjs verification append-audit <file> --heading <text> --rows <json-object> [--date <date>]
 ```
 
 **Exit status (#5170).** These verbs are verdict-driven: the JSON on stdout is the verdict and is unchanged, and the exit status follows it, so a caller can branch on `$?`. `0` = positive verdict (`valid` / `complete` / `all_valid` / `all_passed` / `all_verified` is `true`); `1` = negative verdict (read the JSON for what failed); `66` (`NO_INPUT`) = the plan was read and declares nothing to verify (`verify artifacts` with no `must_haves.artifacts`, `verify key-links` with no `must_haves.key_links`); `69` (`UNAVAILABLE`) = the verb could not look (the plan or document is absent or unreadable, the phase did not resolve, the directory is not a git work tree): never a clean exit. A plan file that exists but is empty was read: for `verify artifacts` and `verify key-links` it is `66`, for `verify plan-structure` a negative verdict (`1`). `verify schema-drift` is the exception: it is also the capability gate dispatched as `check verify-schema-drift`, whose consumer reads `.block` from stdout and routes a non-zero exit by `onError`, so a blocking drift verdict stays exit `0` and only "could not look" exits `69`.
@@ -1322,6 +1609,8 @@ The exit status of a gate verb is a function of its verdict (`gateExitOutcome`, 
 |---|---|---|---|
 | Status | `phase uat-passed`, `verify artifacts`, `verify plan-structure`, `verify phase-completeness`, `verify references`, `verify commits`, `verify key-links` | stdout JSON and `$?` (`valid` / `complete` / `all_valid` / `all_passed` / `all_verified` / `passed`) | `1` negative verdict, `66` empty scope, `69` could not look |
 | Payload | every `check <verb>`, `verify schema-drift`, `verify codebase-drift`, `verify context-drift`, `check prohibition-enforcement` | stdout JSON, `.block` | only `69` (or an `error()`): the gate dispatch routes a non-zero status by `onError`, so a blocking verdict stays `0` |
+
+One verb outside the gate set uses the same status: `roadmap update-plan-progress` exits `69` when the phase's plan directory cannot be listed (`reason: "plan_scan_incomplete"` on stdout, nothing written).
 
 `phase uat-passed` exits `0` when `passed` is `true` and `1` when it is `false` with the JSON on stdout; a phase it cannot read is `error()` (exit `1`, stdout empty), so the two are told apart by whether stdout is empty. `verify commits` outside a git work tree answers `{"error":"Not a git repository"}` with `69`. `verify schema-drift` reads `files_modified` through the Frontmatter Module, so a YAML block sequence and CRLF line endings yield their files (#4562). `verify plan-structure` flags a `! grep -q 'LIT' f` negative gate whose literal also appears in the same task `<action>`, as it does for the positive form (#4541). To handle every status from a script see [Handle gate verb exit statuses](how-to/handle-gate-verb-exit-statuses.md).
 
@@ -1400,7 +1689,7 @@ node gsd-tools.cjs verification all-summarized <phase-dir> [--filter-active] [--
 
 When every plan in a phase has a `SUMMARY.md`, `execute-phase` has no plan work left to dispatch. Whether it then exits, presents a route, or resumes at the verification gates is decided here, by code, so a judgment such as "this change is test-only" cannot override the owner's staleness verdict. The result is `{ "decision": <one of the values below> }`, plus the full `verification status` result (`status`, `next_action`, `next_command`, `route`, ...) whenever the decision needed the report, so a caller can `--pick decision` and, for `present-route`, read `next_action` and `next_command` from the same call.
 
-`--filter-active` says a `--gaps-only` or wave filter is set. `--plan-index` is `phase-plan-index`'s own output (inline JSON, or the `@file:` form it prints for a large one); the blocked and not-ready skips are derived from it by the command, never asserted by the caller: an incomplete plan (no `has_summary`) with a non-empty `blocked_by` is a blocked skip, one with `ready: false` is a not-ready skip. It is required unless `--filter-active` already decides. `--phase-marked` is the roadmap checkbox from `roadmap.analyze` (`roadmap_complete`); any value other than `true`, including an empty one, reads as not marked. An unknown option, a missing or unparseable plan index, and a valueless option are errors.
+`--filter-active` says a `--gaps-only` or wave filter is set. `--plan-index` is `phase-plan-index`'s own output (inline JSON, or the `@file:` form it prints for a large one); the blocked and not-ready skips are derived from it by the command, never asserted by the caller: an incomplete plan (no `has_summary`) with a non-empty `blocked_by` is a blocked skip, one with `ready: false` is a not-ready skip. It is required unless `--filter-active` already decides. `--phase-marked` is the roadmap checkbox from `roadmap.analyze` (`roadmap_complete`); any value other than `true`, including an empty one, reads as not marked. An unknown flag, a missing or unparseable plan index, and a valueless option are errors.
 
 | `decision` | When (first match wins, in this order) |
 |------------|-----------------------------------------|
@@ -1425,14 +1714,16 @@ Check project integrity.
 node gsd-tools.cjs validate consistency
 
 # Check .planning/ integrity, optionally repair
-node gsd-tools.cjs validate health [--repair]
+node gsd-tools.cjs validate health [--repair] [--backfill]
 
 # Probe context-window utilization for status-line / hook callers (v1.40.0)
-node gsd-tools.cjs validate context
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n>
 
 # Context utilization as typed JSON surface (#455)
-node gsd-tools.cjs validate context --json
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n> --json
 ```
+
+`validate health --backfill` adds the missing `MILESTONES.md` entries from the archived milestone roadmaps; it only adds.
 
 `validate consistency`'s `warnings` entries are coded diagnostics (`{code, message, fix, repairable}`), not bare strings. A phase declared in ROADMAP.md with no directory on disk, or a directory on disk with no ROADMAP.md entry, reports under `W006`/`W007` — the same codes `validate health` uses for the identical check, since it's one enumeration with two callers, not a separate check. The four subjects unique to this command (numbering gaps in phases or plans, orphan `*-SUMMARY.md` files, plans missing `wave` frontmatter) use a new `C0NN` code range (`C001`-`C004`).
 
@@ -1485,6 +1776,7 @@ signal absence, because omission is itself something callers come to depend on.
 | `active` | `phase`, `plan`, and `status` — three distinct STATE.md facts, each scoped separately |
 | `phases[]` | Per phase: completion, verification (`status`, `next_action`, and the additive `route` — see [`verification status`](#verification-status-the-verification-verdict-5118)), roadmap acceptance, UAT, `plan_count`, `summary_count`, the additive `halted_count`, plan and task rows |
 | `orphan_phase_dirs[]` | Directories under `phases/` that the current milestone window does not declare |
+| `incomplete_plans` | Plans with no completion record (no SUMMARY, or one with `status: blocked`; superseded plans left out; a `halted` SUMMARY counts as a record) over every directory under `phases/`, not only this milestone's: `files` (absolute PLAN paths), `unread_dirs` (linked or unreadable directories, not checked), and `report`, the same as `Incomplete: <path>` / `Not checked: <path>` lines |
 | `requirements[]` | Requirement rows with mapped-phase traceability |
 | `progress` | `accepted_phases`, `completed_plans` and the additive `halted_plans`, as independent fractions |
 | `diagnostics[]` | Coded reasons for every non-answer above |
@@ -1579,7 +1871,8 @@ give different answers:
 - **A PLAN with lone-CR (`\r`) line endings.** `planning inspect` normalizes
   line endings before it reads a document (#3707); `phase-plan-index` does not,
   so the two can read a different `depends_on` from the same file.
-- **A `depends_on` cycle.** `phase-plan-index` refuses the phase. `planning
+- **A `depends_on` cycle.** `phase-plan-index` refuses the phase while a plan is
+  open. `planning
   inspect` still answers: a non-halted plan in or behind the cycle gets a
   non-empty `blocked_by` naming its own direct `depends_on` plans among the
   phase's live, canonically named plans, sorted, completed ones included (a
@@ -1817,6 +2110,29 @@ node gsd-tools.cjs init transition
 node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
+
+**Flags and the remaining verbs.** Each phase verb takes `<phase>` as a word or as `--phase <N>` / `--phase=<N>`. Naming two different phases in one call is refused, two `--phase` flags with different values included, and the same holds for the `state` verbs that take `--phase`, for `audit-open acknowledge`, for `phases list` and for the `--after` of `state add-roadmap-evolution`; two spellings of one plain numeric phase (`3` and `03`, `3.1` and `03.1`, `12a` and `12A`) are accepted (every other pair, `CK-01` and `CK-1`, `3.1` and `3.01`, or `3` and `003` included, is two phases unless the text is equal; only the leading number is padded, to two digits), and the value handed on is the last `--phase`, else the word, as typed. `init todos` takes an area the same way, compared as text. Most of the other flags only select sections of the workflow's `section_manifest`.
+
+| Command | What it does |
+|---|---|
+| `init execute-phase <phase> [--phase <N>] [--wave <N>] [--tdd] [--validate]` | `--wave` selects the partial-wave section (the workflow, not this command, reads the number). `--tdd` sets `tdd_mode`. `--validate` adds `state_validation_ran` and `state_warnings` (plan count in STATE.md against disk). |
+| `init plan-phase <phase> [--phase <N>] [--tdd] [--validate] [--granularity <value>] [--prd <path>] [--ingest <path>] [--research-phase <N>] [--reviews] [--chunked] [--skip-prior-verify-commands]` | `--tdd` and `--validate` as above. `--granularity` overrides the planning granularity; an invalid value is refused. `--prd`, `--ingest`, `--research-phase`, `--reviews` and `--chunked` select the matching sections. `--skip-prior-verify-commands` leaves `prior_verify_commands` empty, and `prior_verify_commands_read_error` says so. |
+| `init verify-work <phase> [--phase <N>]` | The context for `/gsd-verify-work`. |
+| `init phase-op <phase> [--phase <N>]` | The context shared by the phase operations. |
+| `init review <phase> [--phase <N>]` | The context for `/gsd-review`. |
+| `init code-review <phase> [--phase <N>] [--fix]` | The context for `/gsd-code-review`. |
+| `init discuss-phase-assumptions <phase> [--phase <N>] [--auto]` | The context for the assumptions mode of discuss-phase. |
+| `init todos [area] [--phase <area>]` | Pending todos, filtered to one area when given. |
+| `init new-project [--auto]` | `--auto` selects the auto-mode sections. |
+| `init new-milestone [--reset-phase-numbers]` | `--reset-phase-numbers` selects the phase-number reset safety section. |
+| `init progress [--forensic]` | `--forensic` selects the forensic audit section. |
+| `init quick <description> [--discuss] [--research] [--validate] [--full]` | The context for a quick task. `--full` implies the other three. |
+| `init quick-batch [--research] [--validate]` | Model profiles, the quick and quick-batches directories and roadmap existence. It allocates no batch; `quick-batch create` does. |
+| `init debug [--diagnose]` | `debug_dir`, `debugger_model`, `tdd_mode`, and `diagnose: true` when the flag is passed. |
+| `init ingest-docs` | Whether PROJECT.md and `.planning/` exist, the git state, and the paths the ingest agents write to. |
+| `init new-workspace` | The default workspace base (`~/gsd-workspaces`), the child git repositories and whether `git worktree` is available. |
+| `init list-workspaces` | Every directory under the workspace base that has a `WORKSPACE.md`, with its repository count and strategy. |
+| `init remove-workspace <name>` | That workspace's repositories and which of them have uncommitted changes. It removes nothing. |
 
 **Phase resolution in the phase verbs** (ADR-7241): `execute-phase`, `plan-phase`, `verify-work`, `phase-op`, `code-review`, `review` and `discuss-phase-assumptions` resolve `<phase>` through the phase locator's resolver, the same one every other phase-reading command uses:
 
@@ -2442,6 +2758,99 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 
 ---
 
+## Capability, Profiling, Estimation, Ledger and Worker Verbs
+
+Run each as `node gsd-tools.cjs <verb>` or `node gsd-tools.cjs query <verb>`.
+
+A value flag of these verbs given without its value is refused with `Missing value for --name`, with these exceptions, which answer in the command's own words: a flag the command requires, the flags of `estimate-check`, `eval score`, `gap-analysis` and `worktree base-check`, `capability set --gate` and `task is-behavior-adding --task-content`. These are not refused when bare: `git base-branch --is-protected`, which warns and reads an empty branch name; and `--files`, `--deletions`, `--log-file`, `--executor-runtime` and `--note` of `worktree` `create`, `record-agent`, `worker-record` and `worker-complete`, which count as not given when they are the last argument. Those five take the next argument whatever it looks like, so a mistyped flag right after one of them is read as its value.
+
+### Capability lifecycle
+
+Installing, updating and consenting to capabilities. `<spec>` is a capability source; `--shared-file` may be repeated.
+
+| Verb | What it does |
+| --- | --- |
+| `capability install <spec> [--integrity <sri>] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Install a capability; `--scope` defaults to `global` and `--integrity` is the expected hash of the source. One with executable surfaces needs `--yes`: without it the disclosure is printed, nothing is installed and the exit status is 1. Prints JSON. |
+| `capability update (<id> \| --all) [--scope global\|project] [--yes] [--shared-file <rel>]…` | Update one installed capability, or with `--all` every one in the scope; exactly one of the two is required, and `--scope` defaults to `global`. Prints JSON. |
+| `capability remove <id> [--purge-data] [--scope global\|project]` | Remove an installed capability; its data is kept unless `--purge-data` is given. A first-party capability with no installed copy is refused. `--scope` defaults to `global`. Prints JSON. |
+| `capability list [--scope global\|project] [--json]` | Print a JSON array of the first-party and installed capabilities. `--json` is accepted and unused. |
+| `capability outdated [--scope global\|project] [--json]` | List every installed capability with its status (`outdated`, `current`, `pinned`, `manual` or `unknown`), as a table, or as JSON with `--json` or `--raw`. Without `--scope`, both scopes. |
+| `capability enable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability on in the runtime surface (`.gsd-surface.json`); with `--runtime`, also write its skill files. `--scope` is read only with `--runtime`. |
+| `capability disable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability off; the flags are those of `capability enable`. |
+| `capability trust list [--scope project] [--json]` | Print the consent records for project-scope capabilities as a JSON array. `--json` is accepted and unused. |
+| `capability trust revoke <id> [--project <path>]` | Remove the consent record of a capability for a project, by default the current directory. Prints JSON. |
+| `capability state [--config-dir <path>] [--runtime <r>]` | Print each capability's install, surface and hook state as JSON. Writes nothing. |
+
+### Session profiling
+
+Reading session history, and writing artifacts from an analysis of it. Session history is under `~/.claude/projects` unless `--path` names another directory.
+
+| Verb | What it does |
+| --- | --- |
+| `scan-sessions [--path <dir>] [--verbose] [--json]` | List projects with their session counts, sizes and last activity; `--verbose` adds the sessions, `--json` or `--raw` prints JSON. Writes nothing. |
+| `extract-messages <project> [--session <id>] [--limit <n>] [--path <dir>]` | Write the user messages of one project to `extracted-messages.jsonl` in a new temporary directory and print JSON naming the file. `--session` reads one session; `--limit` is a number of sessions, not of messages. |
+| `profile-sample [--limit <n>] [--max-per-project <n>] [--max-chars <n>] [--path <dir>]` | Write a sample of messages across projects to `profile-sample.jsonl` in a new temporary directory, taking more from sessions of the last 30 days. `--limit` is the total of messages (default 150), `--max-per-project` the sessions read per project, `--max-chars` the length kept of each message (default 500). |
+| `profile-questionnaire [--answers <list>]` | Print the profiling questions as JSON, or, with `--answers` (comma-separated, one per question), the analysis made from them. Writes nothing. |
+| `write-profile --input <analysis.json> [--output <path>] [--profile-path <path>]` | Write USER-PROFILE.md from an analysis, with sensitive text in the evidence redacted: to `--output`, else `--profile-path`, else `gsd-core/USER-PROFILE.md` in the runtime's global configuration directory. |
+| `generate-dev-preferences --analysis <file> [--output <path>] [--stack <text>]` | Write the `SKILL.md` of the generated `gsd-dev-preferences` skill: at `--output` when given, else under the global skills directory of the runtime (a runtime without one needs `--output`). `--stack` is the text of its stack section and is unused when the analysis comes from the questionnaire. |
+| `generate-claude-profile --analysis <file> [--output <path>] [--global]` | Write the Developer Profile section of an instruction file: `--output`, else `claude_md_path` (default `.claude/CLAUDE.md`) or the runtime's own file. `--global` writes the one in the home directory and takes precedence over `--output`. |
+| `generate-claude-md [--output <path>] [--auto] [--force]` | Write the managed sections of the instruction file. A file without GSD markers is left unchanged unless `--force` is given; `--auto` keeps sections edited by hand. |
+
+### Planning estimates and project checks
+
+| Verb | What it does |
+| --- | --- |
+| `estimate-check --tokens <n> [--calibrated]` | Compare an estimate with `workflow.smart_zone_tokens` (default 100000) and print JSON with `over_budget`; the exit status is 0 either way. The calibration factor is applied first unless `--calibrated` says it already was. |
+| `estimate-calibration` | Print the current correction factor, whether it applies, the number of samples and the confidence. Writes nothing. |
+| `estimate-calibrate` | Rebuild `.planning/estimation-calibration.json` from the estimates and actuals of completed phases. |
+| `gap-analysis --phase-dir <dir> [--phase-req-ids <ids>]` | Report which requirement ids and CONTEXT.md decision ids the phase plans do not mention, as JSON, or as a table with `--raw`. `--phase-req-ids` limits the requirements to those ids. Off when `workflow.post_planning_gaps` is `false`. |
+| `requirements ready-ids <plan-path> <ids>…` | Read-only: split the ids into `ready` and `blocked`. An id is blocked while another plan of the phase that declares it is unfinished; a gap-closure plan has none ready. |
+| `task is-behavior-adding <plan-path> \| --task-content <task>` | Print as JSON whether a task adds behavior: `tdd="true"`, a `<behavior>` block and a non-test source file in `<files>`. `--task-content` must come first. |
+| `docs-init` | Print the project context of `/gsd-docs-update` as JSON. Writes nothing. |
+| `git base-branch [--is-protected <branch>]` | Print the base branch, or `true`/`false` for whether a branch is protected (`true` when that cannot be verified). `--is-protected` must come first. |
+| `run-with-timeout <seconds> [--] <command> [args…]` | Run a command with a wall-clock bound (`0` sets none); the command's own arguments are passed through unchecked. `--json-errors` and `--exit-contract=<v>` are the exception: gsd-tools takes them even after `--`, and the command does not receive them. Exits with the command's status, 124 on timeout, or 2 on a usage error. |
+| `agent classify-failure <text>…` | Print the class of an agent failure text as JSON: `quota-exceeded`, `classify-handoff-bug` or `unknown-failure`. |
+| `workstream set <name> \| --clear` | Make an existing workstream the active one, or clear it. A name that is invalid or has no workstream is reported in the JSON `error` field. |
+
+### Intel maintenance
+
+These sit beside `intel query` and `intel api-surface`. With intel disabled (`intel.enabled`), each verb here but `patch-meta` and `extract-exports` reports that and does nothing.
+
+| Verb | What it does |
+| --- | --- |
+| `intel status` | Show for each intel file whether it exists, when it was updated and whether it is older than 24 hours. |
+| `intel update` | Print that a refresh is the work of the `gsd-intel-updater` agent. Writes nothing. |
+| `intel diff` | List the intel files changed, added or removed since the last snapshot. |
+| `intel snapshot` | Write the hashes of the intel files to `.planning/intel/.last-refresh.json`, the baseline of `intel diff`. |
+| `intel validate` | Report errors and warnings about the intel files: missing, not JSON, stale or incomplete entries. |
+| `intel patch-meta <file>` | Set `_meta.updated_at` of a JSON file to now and raise `_meta.version` by one. |
+| `intel extract-exports <file>` | Print the names a JavaScript file exports (CommonJS and ES module forms). |
+
+### Broken-windows ledger
+
+The cross-phase defect register in `.planning/WINDOWS.md`. A usage error reports reason `windows_usage`; other refusals report their own `windows_` reason.
+
+| Verb | What it does |
+| --- | --- |
+| `windows status` | Print the ledger as JSON; an absent file prints as an empty ledger. Writes nothing. |
+| `windows append --kind <kind> --phase <n> --description <text> [--file <path>] [--line <n>]` | Record an open entry; a repeated flag keeps the last value. Kinds: `stub`, `todo`, `fixme`, `skipped-test`, `lint-warning`, `unmet-truth`, `unrun-verify`, `deviation`. |
+| `windows fixed <id>` | Mark an open entry fixed. |
+| `windows waive <id> <reason>` | Waive an open entry, with a recorded reason. |
+
+### Worktree cleanup and workers
+
+These sit beside the verbs under [Worktree Commands](#worktree-commands). A usage error exits 2.
+
+| Verb | What it does |
+| --- | --- |
+| `worktree cleanup-wave --manifest <path>` | Merge the branches a wave manifest records into the current checkout and remove their worktrees. Prints JSON; exits 1 when the cleanup is not complete. |
+| `worktree reap-orphans` | Remove locked worktrees whose owning process has ended and whose branch is merged into the default branch and whose folder holds no uncommitted work or data found nowhere else, and leftover directories under `.claude/worktrees` that hold nothing unrecoverable; prune stale worktree records. Prints JSON and exits 0. |
+| `worktree worker-record --path <worktree> --pid <n> --plan <id> --summary-path <path> [--log-file <path>] [--executor-runtime <r>]` | Write `<worktree>.worker.json` for a running worker. Refused with exit 1 while that record says one is running. |
+| `worktree worker-status (--path <worktree> \| --root <dir>)` | Print as JSON the recorded workers of a worktree or of a directory of worktrees; exactly one of `--path` and `--root` is required, and either one without a value is refused. `needsReconciliation` marks a worker recorded as running whose process has ended. |
+| `worktree worker-complete --path <worktree> --exit-code <n> [--note <text>]` | Mark the worker's record complete with its exit status. Exits 1 when there is no record. |
+
+---
+
 ## Commit Selection, Sub-repo and Reviewer-flag Verbs
 
 These verbs run as `node gsd-tools.cjs <verb>` (or `node gsd-tools.cjs query <verb>`); the [global flags](#command-flags-and-the-cli-surface-manifest) apply.
@@ -2638,7 +3047,7 @@ Two deliberate limits keep it from crying wolf. `.planning/**/*SUMMARY.md` paths
 
 **Merge timeout and a killed merge's residue (#4721)**
 
-The merge step is the one git call in `cleanup-wave` that runs the commit-family hooks (`pre-merge-commit`, `prepare-commit-msg`, `commit-msg`, `post-merge`), so it runs under its own budget — 10 minutes by default (`DEFAULT_MERGE_TIMEOUT_MS`; `deps.mergeTimeoutMs` for callers of the module) — rather than the 10-second timeout every other git call in the wave keeps. (`worktree add` runs `post-checkout` and every ref update runs `reference-transaction`; those are plumbing-cheap and stay on the default.) A repo whose pre-merge hook is a test-suite gate therefore merges instead of being killed mid-hook.
+The merge step is the one git call in `cleanup-wave` that runs the commit-family hooks (`pre-merge-commit`, `prepare-commit-msg`, `commit-msg`, `post-merge`), so it runs under its own budget — 10 minutes by default (`DEFAULT_MERGE_TIMEOUT_MS`; `deps.mergeTimeoutMs` for callers of the module) — rather than the 10-second timeout that every git call in the wave keeps, apart from this one and `git worktree remove`, which has no time limit (below). (`worktree add` runs `post-checkout` and every ref update runs `reference-transaction`; those are plumbing-cheap and stay on the default.) A repo whose pre-merge hook is a test-suite gate therefore merges instead of being killed mid-hook.
 
 When the merge does exceed its budget the entry blocks on `reason: "merge_timed_out"`, and its `stderr` names the budget, says the hook may still be running, and labels whatever the hook had printed as output before the kill — instead of the old `merge_failed`, which carried that partial output as though it were git's own error. `merge_failed` is otherwise unchanged — a merge git refused, one that conflicted, or one killed by a signal from outside (which the seam reports with the signal, not as a timeout; that case still takes the restore below).
 
@@ -2647,6 +3056,18 @@ A merge killed while its hook runs has already staged the merged tree into the p
 The kill gate is what makes the staged set attributable to the merge. Before the merge runs, `cleanup-wave` reads the primary checkout (#6917) and blocks the entry as `merge_failed`, naming the clause and paths, when git would refuse the merge over the primary's own uncommitted state: a staged change anywhere, an unmerged path, an unstaged edit on a path the branch changes, or an untracked file at a path the branch adds. Git never runs on that path, so the index and working tree are untouched. The pre-check stands aside and the merge runs as before when a read fails (for example on git older than 2.38). An already-merged branch merges unless paths are unmerged. With autostash on (`merge.autostash`, or `--autostash` in the current branch's `mergeOptions`), staged or unstaged changes do not block; untracked collisions and unmerged paths still do. A merge git *refuses* anyway (`error: Your local changes to the following files would be overwritten by merge`) is the immediate exit a pre-existing dirty index earns, and git's own rollback leaves that index untouched when that rollback succeeds; on that path nothing is read or reset, because anything staged is your own work. The one exception is `merge.autoStash`: git then parks your staged work in `MERGE_AUTOSTASH` and starts anyway, and a merge killed before `MERGE_HEAD` exists never re-applies it. `git reset --merge` moves that autostash into the stash list, and `cleanup-wave` then runs `git stash pop --index` to put it back with its staged state intact. If the pop fails, or the autostash state could not be determined, the entry carries a `code: "merge_autostash_unrestored"` warning (`path: null`) and your work stays in `git stash list`; the index is then re-read, and the wave continues only if it is clean — a pop that left conflict entries behind halts the remaining entries as `merge_residue_left_staged`, since the next merge would fail on unmerged files. A kill that lands once `MERGE_HEAD` exists (inside `commit-msg`, say) is the ordinary abort path: `git merge --abort` restores the tree and re-applies an autostash itself — unstaged, as git does for any aborted autostashed merge — and the residue step finds nothing to do.
 
 Known limit: the kill terminates `git`, not the hook process it spawned. A hook that keeps running and itself stages files after the wave has verified the index clean can re-dirty the primary; the `merge_timed_out` detail says so, and a hook that takes minutes belongs under a larger `mergeTimeoutMs`, not under this recovery.
+
+**Worktree removal and a removal that stalls (#7318)**
+
+`git worktree remove` deletes every file in the checkout, so its time grows with the checkout, build output included. It has no time limit. In `cleanup-wave`, in `reap-orphans` and in the rollback of `worktree create` it is watched instead: every 10 seconds the entries left in the folder are counted, and git is stopped only after 60 seconds in which no count was lower than every count since the counting process started, or in which the folder could not be counted. A folder that cannot be read for a while keeps the count it had when it was last read. A folder that could not be read at the start adds nothing when it can be read later. A count that rises, or falls without passing the lowest one, is not progress, so another program writing into the folder cannot keep a hung git alive. If the counting process dies, a new one takes over. Its first count only replaces the count to get below and never counts as progress; once per stretch without progress, git is not stopped on that first count. A large checkout takes as long as it takes.
+
+In `cleanup-wave`, a stalled removal blocks the entry on `reason: "worktree_remove_stalled"`. The message names the folder and says that it got no smaller, or could not be counted, for 60 seconds, and if git could not be stopped and may still be running. The same reason is reported when GSD loses the process that watches git (it dies or gives no readable answer): the message says so, and git may still be running in that folder, so finish by hand only once it has ended. The merge has landed. Nothing else is done for that entry: no unlock or second removal, no prune, and the branch is kept, because the folder may be partly deleted. The rest of the wave is processed; when a later entry runs `git worktree prune`, the abandoned worktree is locked for that call and unlocked after it, so it stays registered; only GSD's own lock is taken off. The lock's reason starts with the process id of the run. If that run is killed before it unlocks, the next `cleanup-wave` answers `base_mismatch` for an entry whose branch has commits of its own; one without any passes that check and, with a half-removed or missing folder, ends in `branch_delete_failed` until the lock is recovered. `reap-orphans` recovers it once the lock is 5 minutes old, the process is gone and the merge has reached the default branch: `origin`'s, as last fetched, if there is a remote, else the local one (until then the row says `branch_not_merged`, and a remote without `origin/HEAD` ends the pass as `default_branch_unresolved`). It then removes the folder if that is already gone or holds no uncommitted work. A folder that has lost its `.git` gives `remove_failed` and stays, no longer registered: a later run removes it only if it is under `.claude/worktrees` and passes the residue guards of ADR-5812, which keep any folder with a missing, changed or untracked file; otherwise delete it by hand. The branch is kept in every case, for `git branch -d`. If the unlock fails, the message says that the worktree is still locked; if GSD cannot tell whether its lock was written, the message says that the worktree may be locked. To finish by hand, run `git worktree unlock <folder>` (it may say that the worktree is not locked), delete the folder, run `git worktree prune`, then `git branch -d <branch>`. A removal that git refuses, or that a signal from outside ends, is still unlocked and retried, and reports `worktree_remove_failed` if it keeps failing.
+
+In `reap-orphans`, a stalled removal gives a row with `status: "skipped"`, `reason: "remove_stalled"` and a `detail` that names the folder and says why, as above. A run with such a row does not run its final `git worktree prune`; the next run does. Other removal failures stay `remove_failed`, without `detail`.
+
+Before it removes the folder of a dead owner, `reap-orphans` makes the check for uncommitted work that `cleanup-wave` makes (ignored files do not count), except that a tracked file which is only missing does not count, since a removal that stopped partway leaves those. Unlike `cleanup-wave`, it never overwrites a SUMMARY in the main checkout: an uncommitted SUMMARY is copied there only when no file is in its place and nothing else keeps the folder, an equal one counts as copied, and a different one keeps the folder, as does a place in the main checkout that leads into that folder through a link. A folder whose `.git` does not lead to its own entry under `.git/worktrees/` is not checked and is kept (`"cannot_check_status"`); the status check runs with `core.fsmonitor` off. A folder with work gives `reason: "worktree_dirty"`, one whose status cannot be read `"cannot_check_status"`, one whose SUMMARY cannot be copied, or differs from the file in the main checkout, `"summary_rescue_failed"` (the `detail` names the file); each row has a `detail` naming the folder, and the folder, its lock and its branch are kept. A change to a file marked `assume-unchanged` or `skip-worktree` is not seen.
+
+A folder with a clean status is still kept, the same way, when removing it would lose something ([ADR-5812](adr/5812-worktree-residue-removal-guards.md) decisions 3 and 4). An ignored `.env*`, `.secrets` or `.planning/` file gives `"residue_has_user_data"` unless the main checkout holds the same bytes at the same path or it is a SUMMARY that is copied there; in a project that does not commit its planning files, a planning file that has since changed in either place therefore keeps the folder. A repository inside an ignored folder, or a submodule repository in the worktree's git directory (`.git/worktrees/<name>/modules`, checked even when the folder is gone), gives `"residue_contains_repository"`. A folder with more than 200,000 entries, or whose ignored files cannot be listed, gives `"residue_unverified"`, and one that cannot be read in full `"residue_unreadable"`.
 
 ---
 
@@ -2659,7 +3080,7 @@ Build, query, and inspect the project knowledge graph in `.planning/graphs/`. Re
 node gsd-tools.cjs graphify build
 
 # Search the graph for a term
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>" [--budget <N>]
 
 # Show graph freshness and statistics
 node gsd-tools.cjs graphify status
@@ -2667,11 +3088,130 @@ node gsd-tools.cjs graphify status
 # Show changes since the last build
 node gsd-tools.cjs graphify diff
 
-# Write a named snapshot of the current graph
-node gsd-tools.cjs graphify snapshot [name]
+# Write a snapshot of the current graph
+node gsd-tools.cjs graphify build snapshot
 ```
 
 User-facing entry point: `/gsd-graphify` (see [Command Reference](COMMANDS.md#gsd-graphify)).
+
+---
+
+## Quick-batch commands
+
+`/gsd-quick-batch` runs these. No verb takes a positional word. An optional value flag given without a value is refused (`Missing value for --name`); an empty value is read as before, and `effective-concurrency --mutating` is capped at 1 unless `--isolation` is `harness-worktree` or `orchestrator-worktree`.
+
+```bash
+# Create a batch from a task list
+node gsd-tools.cjs quick-batch create --file <path> [--base-revision <sha>] [--options <json>]
+
+# Apply item updates, record the head revision
+node gsd-tools.cjs quick-batch update --batch <id> [--updates <json>] [--head-revision <sha>]
+
+# Resume a batch
+node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
+
+# Record one finished item
+node gsd-tools.cjs quick-batch complete --batch <id> --quick-id <id> --description <text> --date <date> --commit <sha> [--directory <dir>]
+
+# Concurrency for this round
+node gsd-tools.cjs quick-batch effective-concurrency --jobs <auto|N> --task-count <N> --capacity <N> --isolation <mode> [--mutating]
+
+# Which ready items may merge
+node gsd-tools.cjs quick-batch merge-eligible --wave-order <json-array> --ready <json-array>
+
+# Which items to spawn
+node gsd-tools.cjs quick-batch spawn-plan --eligible <json-array> --capacity <N> --in-flight <N> [--refused <json-array>]
+
+# Split off items that already ran
+node gsd-tools.cjs quick-batch filter-executed --eligible <json-array> --executed <json-array>
+
+# Route a verifier status
+node gsd-tools.cjs quick-batch verification-routing --status <passed|gaps_found|human_needed>
+
+# Route a merge outcome
+node gsd-tools.cjs quick-batch merge-routing --kind <merged|merge_failed|scope_violation> [--detail <text>]
+
+# Build one cleanup manifest entry
+node gsd-tools.cjs quick-batch cleanup-entry --worktree-path <path> --branch <branch> --expected-base <branch> --plan-content <text> [--agent-id <id>] [--allowed-bases <json-array>]
+
+# Parse the text a user typed
+node gsd-tools.cjs quick-batch parse-args [--stdin] [--text <text>] [-- <arguments>]
+```
+
+---
+
+## Claude orchestration commands
+
+An optional value flag of these verbs given without a value is refused; an empty value is accepted.
+
+```bash
+# Whether the Workflow backend applies
+node gsd-tools.cjs claude-orchestration detect-backend [--runtime <id>] [--agent-sdk-version <ignored>] [--no-nested-dispatch]
+
+# Emit the Workflow script for a wave manifest
+node gsd-tools.cjs claude-orchestration emit-workflow --waves <path> --run-id <id> [--phase-dir <dir>] [--budget <n>] [--executor-model <id>]
+
+# Both in one call
+node gsd-tools.cjs claude-orchestration resolve-wave-dispatch --waves <path> --run-id <id> [--runtime <id>] [--agent-sdk-version <ignored>] [--no-nested-dispatch] [--phase-dir <dir>] [--budget <n>] [--executor-model <id>]
+```
+
+---
+
+## Check commands
+
+Each `check` verb is a gate or a resolver; see [check gate modules](reference/check-gate-modules.md). A gate takes at most two positional words, because the generic gate dispatch passes a phase and its requirement ids to any gate a hook names. `evaluation-scope` and `predicate` take none; `prohibition-enforcement --json` without a value is refused; `evaluation-scope` needs exactly one of `--phase`, `--phase-dir`, `--plan` and `--quick`.
+
+```bash
+# API coverage before verification
+node gsd-tools.cjs check api-coverage-verify-pre <phase>
+
+# Whether auto mode is on
+node gsd-tools.cjs check auto-mode
+
+# Every decision is covered by a plan
+node gsd-tools.cjs check decision-coverage-plan <phase-dir> <context-path> [--context <path>]
+
+# Every decision was honored
+node gsd-tools.cjs check decision-coverage-verify <phase-dir> <context-path>
+
+# Decisions are written in the expected form
+node gsd-tools.cjs check decision-format [<context-path>] [--context <path>]
+
+# Resolve the commits and files of one unit of work
+node gsd-tools.cjs check evaluation-scope [--phase <phase>] [--phase-dir <dir>] [--plan <phase>-<plan>] [--quick <id>] [--since <rev>] [--ref <ref>] [--pathspec <spec>] [--committed-since <date>] [--max-commits <n>] [--milestone-bound] [--include-body] [--include-files] [--commits-only] [--all-branches]
+
+# Gap analysis after planning
+node gsd-tools.cjs check gap-analysis-plan-post <phase-dir> [<requirement-ids>]
+
+# Evaluate a gate predicate
+node gsd-tools.cjs check predicate --predicate <json> [--phase-dir <dir>] [--phase-number <n>] [--phase-req-ids <ids>]
+
+# Test-tier prohibition gate
+node gsd-tools.cjs check prohibition-enforcement [<request.json>] [--json <json>]
+
+# Validate a RED evidence record
+node gsd-tools.cjs check tdd-red-evidence <record.json>
+
+# Review checkpoint after TDD plans
+node gsd-tools.cjs check tdd-review-checkpoint <phase>
+
+# UI gate before planning
+node gsd-tools.cjs check ui-plan-gate <phase>
+
+# UI safety gate
+node gsd-tools.cjs check ui-safety-gate <phase>
+
+# Codebase drift
+node gsd-tools.cjs check verify-codebase-drift
+
+# Context drift
+node gsd-tools.cjs check verify-context-drift <phase>
+
+# Schema drift
+node gsd-tools.cjs check verify-schema-drift <phase>
+```
+
+`check verify-command-paths` and `check verify-failure-directions` are in the [Command Reference](COMMANDS.md#gsd-tools-check-verify-command-paths).
 
 ---
 
@@ -2797,7 +3337,7 @@ Slugs are validated against `[a-zA-Z0-9_-]+`; empty or path-containing slugs are
 
 ## Secret Handling
 
-API keys configured via `/gsd-settings` (`brave_search`, `firecrawl`, `exa_search`) are written plaintext to `.planning/config.json` but are masked (`****<last-4>`) in every `config-set` / `config-get` output, confirmation table, and interactive prompt. See `gsd-core/bin/lib/secrets.cjs` for the masking implementation. The `config.json` file itself is the security boundary — protect it with filesystem permissions and keep it out of git (`.planning/` is gitignored by default).
+The search API keys (`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`) are set with `config-set`; `/gsd-config --integrations` asks for `brave_search`, `firecrawl` and `exa_search`. They are written plaintext to `.planning/config.json` but are masked (`****<last-4>`) in every `config-set` / `config-get` output, confirmation table, and interactive prompt. See `gsd-core/bin/lib/secrets.cjs` for the masking implementation. The `config.json` file itself is the security boundary — protect it with filesystem permissions and keep it out of git (`.planning/` is gitignored by default).
 
 ---
 

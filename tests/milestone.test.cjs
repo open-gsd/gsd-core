@@ -2194,6 +2194,134 @@ describe('requirements ready-ids command (#2388 shared-ID gate)', () => {
   });
 });
 
+describe('requirements ready-ids: a blocked or halted plan holds its shared IDs (#7319)', () => {
+  let tmpDir;
+  let dir;
+
+  beforeEach(() => { tmpDir = createTempProject(); dir = makePhaseDir(tmpDir); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const summaryOf = (status) => `---\nstatus: ${status}\n---\nbody\n`;
+
+  // summary: null writes no SUMMARY; any string is the SUMMARY file's whole content.
+  function writePlan(n, reqs, summary = null, { nested = false, frontmatter = '' } = {}) {
+    const planDir = nested ? path.join(dir, 'plans') : dir;
+    fs.mkdirSync(planDir, { recursive: true });
+    const [planName, summaryName] = nested
+      ? [`PLAN-0${n}.md`, `SUMMARY-0${n}.md`]
+      : [`05-05-0${n}-p-PLAN.md`, `05-05-0${n}-p-SUMMARY.md`];
+    const plan = path.join(planDir, planName);
+    fs.writeFileSync(plan, `---\nphase: 05-05\nplan: 0${n}\n${frontmatter}requirements: [${reqs.join(', ')}]\n---\nbody\n`);
+    if (summary !== null) fs.writeFileSync(path.join(planDir, summaryName), summary);
+    return plan;
+  }
+
+  const readyIds = (plan, ...ids) => {
+    const { ready, blocked } = JSON.parse(runGsdTools(['query', 'requirements.ready-ids', plan, ...ids], tmpDir).output);
+    return { ready, blocked };
+  };
+  const held = { ready: [], blocked: ['SHARED-01'] };
+  const released = { ready: ['SHARED-01'], blocked: [] };
+
+  for (const status of ['blocked', 'halted']) {
+    for (const nested of [false, true]) {
+      test(`a sibling SUMMARY with status: ${status} holds the shared ID (${nested ? 'nested plans/' : 'flat'} layout)`, () => {
+        writePlan(1, ['SHARED-01'], summaryOf(status), { nested });
+        const asking = writePlan(2, ['SHARED-01'], summaryOf('complete'), { nested });
+        assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), held);
+      });
+    }
+
+    test(`the asking plan's own status: ${status} SUMMARY holds a shared ID`, () => {
+      writePlan(1, ['SHARED-01'], summaryOf('complete'));
+      const asking = writePlan(2, ['SHARED-01'], summaryOf(status));
+      assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), held);
+    });
+
+    test(`control: an ID only the asking plan declares stays ready with its own status: ${status}`, () => {
+      writePlan(1, ['OTHER-01'], summaryOf('complete'));
+      const asking = writePlan(2, ['SHARED-01'], summaryOf(status));
+      assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), released);
+    });
+  }
+
+  for (const [label, summary] of [
+    ['status: Blocked', summaryOf('Blocked')],
+    ['status: halted with a trailing comment', summaryOf('halted  # designed stop')],
+    ['a CRLF SUMMARY with status: halted', summaryOf('halted').replace(/\n/g, '\r\n')],
+  ]) {
+    test(`spelling: ${label} holds the shared ID`, () => {
+      writePlan(1, ['SHARED-01'], summary);
+      const asking = writePlan(2, ['SHARED-01']);
+      assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), held);
+    });
+  }
+
+  for (const [label, summary] of [
+    ['status: complete', summaryOf('complete')],
+    ['frontmatter without status', '---\nphase: 05-05\n---\nbody\n'],
+    ['an empty SUMMARY', ''],
+  ]) {
+    test(`control: a sibling with ${label} leaves the ID ready`, () => {
+      writePlan(1, ['SHARED-01'], summary);
+      const asking = writePlan(2, ['SHARED-01'], summaryOf('complete'));
+      assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), released);
+    });
+  }
+
+  test('control: an asking plan without a SUMMARY gets the ID when its sibling is complete', () => {
+    writePlan(1, ['SHARED-01'], summaryOf('complete'));
+    const asking = writePlan(2, ['SHARED-01']);
+    assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), released);
+  });
+
+  test('control: a superseded sibling with a blocked SUMMARY does not hold the ID', () => {
+    writePlan(1, ['SHARED-01'], summaryOf('blocked'), { frontmatter: 'status: superseded\n' });
+    const asking = writePlan(2, ['SHARED-01'], summaryOf('complete'));
+    assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), released);
+  });
+
+  test('of three plans, a halted one holds only the ID it declares', () => {
+    const asking = writePlan(1, ['A-01', 'B-01'], summaryOf('complete'));
+    writePlan(2, ['A-01', 'B-01'], summaryOf('complete'));
+    writePlan(3, ['A-01'], summaryOf('halted'));
+    assert.deepStrictEqual(readyIds(asking, 'A-01', 'B-01'), { ready: ['B-01'], blocked: ['A-01'] });
+  });
+
+  test('a halted SUMMARY rewritten as complete releases the ID', () => {
+    writePlan(1, ['SHARED-01'], summaryOf('halted'));
+    const asking = writePlan(2, ['SHARED-01'], summaryOf('complete'));
+    assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), held);
+    writePlan(1, ['SHARED-01'], summaryOf('complete'));
+    assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), released);
+  });
+
+  test('property: a shared ID is held exactly when a declaring plan is unfinished, blocked or halted', () => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    const stopped = (status) => status === 'blocked' || status === 'halted';
+    const status = fc.constantFrom(null, 'blocked', 'halted', 'complete');
+    fc.assert(
+      fc.property(
+        fc.array(fc.record({ declares: fc.boolean(), status }), { minLength: 1, maxLength: 4 }),
+        status,
+        (siblings, own) => {
+          cleanup(dir);
+          dir = makePhaseDir(tmpDir);
+          const contentOf = (s) => (s === null ? null : summaryOf(s));
+          siblings.forEach((s, i) => writePlan(i + 2, [s.declares ? 'SHARED-01' : 'OTHER-01'], contentOf(s.status)));
+          const asking = writePlan(1, ['SHARED-01'], contentOf(own));
+          const declaring = siblings.filter((s) => s.declares);
+          const expectHeld = declaring.length > 0 &&
+            (stopped(own) || declaring.some((s) => s.status === null || stopped(s.status)));
+          assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), expectHeld ? held : released);
+        },
+      ),
+      // The example fails without the fix.
+      { seed: 7319, numRuns: 50, examples: [[[{ declares: true, status: 'halted' }], 'complete']] },
+    );
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared helpers for requirements ready-ids tests (#4956, #4944)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2957,13 +3085,13 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
   test('behavioral: parity between executor resolver and the orchestrator plan identity (#4944)', (t) => {
     const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-plan.md'), 'utf-8');
-    const ident = workflow.match(/grep -oE '([^']{1,200})'/);
-    assert.ok(ident, 'execute-plan.md must publish the plan-identity expression');
-    const tokenRe = new RegExp(ident[1]); // allow-adhoc-regex-escape: the pattern is execute-plan.md's published grep -oE expression, applied as a regex
+    const lines = workflow.split(/\r?\n/);
+    const bound = lines.findIndex((l) => l.startsWith('PLAN='));
+    assert.notEqual(bound, -1, 'execute-plan.md must publish the plan-identity lines');
+    const identity = lines.slice(lines.lastIndexOf('```bash', bound) + 1, bound + 1).join('\n');
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-feature');
     fs.mkdirSync(phaseDir, { recursive: true });
-    // Nested plans/PLAN-NN.md has no phase-plan token for this expression.
-    // The nested-layout test covers that shape.
+    // Nested plans/PLAN-NN.md carries no phase in its name. The nested-layout test covers that shape.
     const names = [
       '05-01-PLAN.md',
       '05-02-auth-gate-PLAN.md',
@@ -2972,12 +3100,13 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
       '05A-05-PLAN.md',
     ];
     for (const name of names) {
-      const token = name.match(tokenRe);
-      assert.ok(token, `${name} must match the orchestrator identity expression`);
-      const split = token[0].match(/^(.*)-(\d+)$/);
-      assert.ok(split, token[0]);
-      const phase = split[1];
-      const plan = split[2];
+      // The phase number init returns for these files is the part before the first dash.
+      const out = runHook('-c', [`${identity}\nprintf '%s|%s' "$PHASE" "$PLAN"`], {
+        interpreter: 'bash', cwd: tmpDir, env: { ...process.env, PLAN_PATH: name, PHASE_NUMBER: name.slice(0, name.indexOf('-')) },
+      });
+      assertShellExit(out, `${name}: ${out.stderr}`);
+      const [phase, plan] = out.stdout.split('|');
+      assert.match(out.stdout, /^05[A-Z0-9.]*\|0\d$/, `${name} must give a phase and a plan`);
       const file = path.join(phaseDir, name);
       fs.writeFileSync(file, `---\nplan: ${plan}\n---\n${name}\n`);
       const res = runExtractedExecutorBash(tmpDir, {

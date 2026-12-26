@@ -53,18 +53,19 @@ function makePhase(overrides = {}) {
 // ─── 1. Adapter translation — CLI args → handler calls ───────────────────────
 
 describe('phase-command-router — CLI arg translation (CJS path)', () => {
-  test('routes phase mvp-mode: passes ctx, args.slice(2), raw to handler', () => {
+  test('routes phase mvp-mode: passes ctx, the phase, the --cli-flag value and raw to handler', () => {
     const calls = [];
     const phase = makePhase({
-      cmdPhaseMvpMode: (ctx, slicedArgs, raw) => calls.push({ ctx, slicedArgs, raw }),
+      cmdPhaseMvpMode: (ctx, phaseNum, cliFlag, raw) => calls.push({ ctx, phaseNum, cliFlag, raw }),
     });
 
     const ctx = { sentinel: 'resolved-context' };
-    routePhaseCommand({ phase, args: ['phase', 'mvp-mode', '--enable'], cwd: '/proj', raw: false, ctx, error: (m) => { throw new Error(m); } });
+    routePhaseCommand({ phase, args: ['phase', 'mvp-mode', '--cli-flag', '4'], cwd: '/proj', raw: false, ctx, error: (m) => { throw new Error(m); } });
 
     assert.equal(calls.length, 1);
     assert.equal(calls[0].ctx, ctx);
-    assert.deepEqual(calls[0].slicedArgs, ['--enable']);
+    assert.equal(calls[0].phaseNum, '4');
+    assert.equal(calls[0].cliFlag, true);
     assert.equal(calls[0].raw, false);
   });
 
@@ -82,13 +83,14 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
     assert.equal(calls[0].raw, true);
   });
 
-  test('routes phase add: strips --raw, passes joined description and no customId', () => {
+  // main() strips global flags such as --raw before any router sees the argv.
+  test('routes phase add: passes joined description and no customId', () => {
     const calls = [];
     const phase = makePhase({
       cmdPhaseAdd: (cwd, desc, raw, customId) => calls.push({ cwd, desc, raw, customId }),
     });
 
-    routePhaseCommand({ phase, args: ['phase', 'add', 'My', 'phase', '--raw'], cwd: '/p', raw: true, error: (m) => { throw new Error(m); } });
+    routePhaseCommand({ phase, args: ['phase', 'add', 'My', 'phase'], cwd: '/p', raw: true, error: (m) => { throw new Error(m); } });
 
     assert.equal(calls[0].desc, 'My phase');
     assert.equal(calls[0].customId, null);
@@ -130,7 +132,7 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
 
     routePhaseCommand({
       phase,
-      args: ['phase', 'add-batch', 'A', 'B', '--raw'],
+      args: ['phase', 'add-batch', 'A', 'B'],
       cwd: '/p',
       raw: true,
       error: (m) => { throw new Error(m); },
@@ -176,6 +178,17 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
     routePhaseCommand({ phase, args: ['phase', 'remove', '--force', '03'], cwd: '/p', raw: false, error: (m) => { throw new Error(m); } });
 
     assert.deepEqual(calls[0].opts, { force: true });
+  });
+
+  test('routes phase remove: the start of the command is handed on (#7521)', () => {
+    const calls = [];
+    const phase = makePhase({
+      cmdPhaseRemove: (ctx, phaseNum, opts, _raw) => calls.push({ opts }),
+    });
+
+    routePhaseCommand({ phase, args: ['phase', 'remove', '03'], cwd: '/p', raw: false, commandStartedAt: 5, error: (m) => { throw new Error(m); } });
+
+    assert.deepEqual(calls[0].opts, { force: false, startedAt: 5 });
   });
 
   test('routes phase complete: passes ctx, args[2], raw', () => {

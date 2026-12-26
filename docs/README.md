@@ -121,6 +121,7 @@ Language versions: [English](README.md) · [Português (pt-BR)](pt-BR/README.md)
 - [Add or update a host's integration](how-to/add-or-update-a-host-integration.md) — set a host's documentation-sourced `runtime.hostIntegration` axes (ADR-1239 Phase A), with the `undocumented` sentinel rule
 - [Migrate an install test to the executed plan](how-to/migrate-an-install-test-to-the-executed-plan.md) — convert an `fs.existsSync`-probing install test group to a value assertion against `installRuntimeArtifacts`'s executed-plan return, and test against a fake fs adapter
 - [Vendor a dependency](how-to/vendor-a-dependency.md) — add a third-party package `gsd-core/bin/**` needs at runtime as a verbatim vendored artifact, keep it out of `dependencies`, and pick the right upstream bundle
+- [Export the docs to the published site](how-to/export-the-docs-site.md) — for maintainers: check the export, run it into a site checkout, and act on each violation
 - [Turn a capability off (and keep it off)](how-to/turn-a-capability-off.md) — disable a capability via the surface, or gate individual hooks off without removing the capability
 - [Drive GSD from a tracker issue](how-to/drive-gsd-from-a-tracker-issue.md) — start a phase from a GitHub, Linear, or Jira issue
 - [Migrate from GSD 2](how-to/migrate-from-gsd-2.md) — upgrade an existing GSD 2 project to GSD Core
@@ -167,6 +168,7 @@ Language versions: [English](README.md) · [Português (pt-BR)](pt-BR/README.md)
 - [Compact content mode](reference/compact-content-mode.md) — the spine-and-detail, variant-swap and agent-payload mechanisms behind `workflow.compact_content`
 - [Project-root resolution](reference/project-root-resolution.md) — the ordered rules that walk a child repo up to the workspace that owns `.planning/`
 - [Decision-coverage plan gate](reference/check-decision-coverage-plan.md) — invoking `check decision-coverage-plan` directly, with its fail-closed reasons
+- [Decision format check](reference/check-decision-format.md) — `check decision-format`, the check discuss-phase runs on the CONTEXT.md it has just written
 - [Check gate modules](reference/check-gate-modules.md) — support modules, ESLint boundaries and behavior differences for the `check <gate>` router
 - [Evaluation scope resolver](reference/evaluation-scope.md) — the fields, design rules and flags of `check evaluation-scope`
 - [Runtime install contracts](reference/runtime-install-contracts.md) — the installed file layout, the per-runtime install contract matrix, and the upstream docs each row was checked against

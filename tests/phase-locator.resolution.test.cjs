@@ -815,10 +815,12 @@ describe('#7254 lookup seams in the phase locator', () => {
     const sibling = { dir: '01-beta', fullPath: '/x/phases/01-beta' };
     const targets = [archived, later, active, sibling];
     const select = (phase, milestone) => phaseLocator.selectPhaseTarget(targets, phase, milestone);
-    assert.equal(select('01', null), active);
-    assert.equal(select('01', 'v1.1'), later);
-    assert.equal(select('01', 'v9.9'), null);
-    assert.equal(select('1', null), null);
-    assert.equal(phaseLocator.selectPhaseTarget([archived], '01', null), null);
+    assert.deepEqual(select('01', null), [active, sibling], 'a shared number answers with every folder, not the first');
+    assert.deepEqual(select('01-beta', null), [sibling], 'a folder name picks its folder');
+    assert.deepEqual(select('01', 'v1.1'), [later]);
+    assert.deepEqual(select('01-alpha', 'v1.0'), [archived]);
+    assert.deepEqual(select('01', 'v9.9'), []);
+    assert.deepEqual(select('1', null), []);
+    assert.deepEqual(phaseLocator.selectPhaseTarget([archived], '01', null), []);
   });
 });

@@ -19,6 +19,7 @@ tests/agent-skills.test.cjs	baseline (#6551)
 tests/antigravity-hooks-json-6648.test.cjs	#6648: joins the tier: runs the real installer and hook adapter as child processes, so command quoting and home paths are real OS signal
 tests/api-coverage.test.cjs	baseline (#6551)
 tests/args-terminator-nonce.test.cjs	baseline (#6551)
+tests/audit-workstream-layouts.test.cjs	#7419: joins the tier: its archived reports are file links to outside the planning root, and the containment check resolves real paths, which differ per OS
 tests/autopause-cli.test.cjs	baseline (#6551)
 tests/blocking-guard-budget-parity.test.cjs	baseline (#6551)
 tests/broken-windows.test.cjs	baseline (#6551)
@@ -54,11 +55,18 @@ tests/claude-md.test.cjs	baseline (#6551)
 tests/claude-orchestration-4747.test.cjs	baseline (#6551)
 tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compares real git status paths with the primary checkout's files, so path case and separators are real OS signal
 tests/cli-parity.process.test.cjs	baseline (#6551)
+tests/cli-surface-host-router-locks.test.cjs	#6088: joins the tier: its cases run the CLI against projects under the resolved temp directory, which on macOS is a /var to /private/var link
+tests/cli-surface-last-verbs.test.cjs	#6090: joins the tier: runs the CLI against git projects with worktrees under the resolved temp directory, which on macOS is a /var to /private/var link
+tests/cli-surface-orchestration-gate-locks.test.cjs	#6089: joins the tier: runs the shipped graphify query fence under zsh, and the CLI against projects under the resolved tmpdir (/var -> /private/var)
+tests/cli-surface-parity.test.cjs	#6088: joins the tier: its --json cases compare CLI output and files under the resolved temp directory, which on macOS is a /var to /private/var link
+tests/cli-surface-remaining-router-locks.test.cjs	#6090: joins the tier: runs the CLI against git projects under the resolved temp directory, and branches on process.platform for rows that run echo
 tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
 tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and git fences of the code-review-fix pipeline, moved from the unit file
+tests/code-review-fix-report-7304.process.test.cjs	#7304: joins the tier: it runs the shipped fix and ledger fences with real git and the macOS mv and awk, under bash and under zsh (the zsh rows run on darwin only)
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows and realpath comparisons of the carried file are real macOS signal (the temp directory is a /var to /private/var link), and the commit_review glob fence runs under zsh, the macOS default shell, where an unmatched glob is an error
 tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
+tests/code-review-structural-findings.process.test.cjs	#7422: runs the shipped structural findings block with the macOS BSD sed, which refuses a byte that is not UTF-8 in a UTF-8 locale, under bash and zsh
 tests/code-review-tier3-files-override-scoping.test.cjs	baseline (#6551)
 tests/code-review.test.cjs	baseline (#6551)
 tests/codex-agent-roster-emit-6158.test.cjs	baseline (#6551)
@@ -90,6 +98,7 @@ tests/custom-phase-readers.test.cjs	baseline (#6551)
 tests/custom-phase-review-round7.test.cjs	baseline (#6551)
 tests/decisions.test.cjs	#5798: canonical-tmpdir routes it to the real macOS tier
 tests/default-flip-documentation-lint.test.cjs	baseline (#6551)
+tests/deferred-items-table-rows.process.test.cjs	#7420: joins the tier: runs the shipped milestone-close block in bash and zsh with the system jq
 tests/dispatch-isolation-derived-executor.test.cjs	baseline (#6551)
 tests/docs-update.test.cjs	baseline (#6551)
 tests/drift-whole-change-set.test.cjs	baseline (#6551)
@@ -106,6 +115,7 @@ tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a 
 tests/executor-contribution.process.test.cjs	#7282: runs shipped bash lines and a POSIX sh stub; the BSD userland behaves differently
 tests/executor-mvp-tdd-section.test.cjs	baseline (#6551)
 tests/executor-sequential-linked-worktree.test.cjs	baseline (#6551)
+tests/export-docs-site.process.test.cjs	#7486: joins the tier: exports real folders and refuses symlinks inside them
 tests/external-job.test.cjs	baseline (#6551)
 tests/failing-direction.test.cjs	baseline (#6551)
 tests/feat-2483-review-claude-mds-guard.test.cjs	baseline (#6551)
@@ -128,6 +138,7 @@ tests/gate-ui-plan.unit.test.cjs	baseline (#6551)
 tests/gate-ui-safety.unit.test.cjs	baseline (#6551)
 tests/gate-verify-command-paths.unit.test.cjs	baseline (#6551)
 tests/gate-verify-failure-directions.unit.test.cjs	baseline (#6551)
+tests/gen-install-manifest.test.cjs	#6052: joins the tier: symlinked plugin directories are real macOS signal for the realpath containment
 tests/git-base-branch.test.cjs	baseline (#6551)
 tests/git-head-tree.test.cjs	baseline (#6551)
 tests/git-layout-parity.process.test.cjs	baseline (#6551)
@@ -139,6 +150,8 @@ tests/gsd-mcp-server.test.cjs	#6146: joins the tier: its confinement cases creat
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the `ps` host-process lookup and creates a real directory symlink, behavior only a real macOS lane proves
 tests/gsd-phase-boundary-backslash-6816.test.cjs	#6816: joins the tier: it runs the shipped phase-boundary hook under real bash, sh and zsh and the session-state hook under real bash and zsh, with backslash and separator payloads, shell behavior only a real macOS lane proves
+tests/gsd-quick-batch-quick-regression.test.cjs	#7474: joins the tier by its text: the row 48 carve-out list quotes a quick.md line that names zsh. It runs no zsh itself; on a macOS lane it runs its git diff and path cases with the macOS git
+tests/gsd-quick-batch-workflow.test.cjs	#7474: joins the tier: it runs the shipped quick-batch shell blocks (mktemp, sed, awk, slug and task-list files) with the BSD tools, behavior only a real macOS lane proves
 tests/gsd-resume-hook.test.cjs	#7028: joins the tier: it runs the shipped SessionStart hook script and the `ps` host-process lookup under a `claude`-named launcher and creates a real executable symlink, behavior only a real macOS lane proves
 tests/gsd-secret-read-guard-brace-expansion.test.cjs	#6142: pins zsh's own brace-range readings (macOS's default shell), the zsh-dispatch signal the tier exists for
 tests/gsd-secret-read-guard-comment-continuation-5945.test.cjs	#5945: joins the tier: it spawns the shipped hook and real shells (bash, dash, zsh readings of comments and line continuations inside substitutions), shell behavior only a real macOS lane proves
@@ -169,6 +182,7 @@ tests/ingest-docs-dependency-cycles-6693.test.cjs	#6693: joins the tier: its sym
 tests/init-manager.test.cjs	baseline (#6551)
 tests/init.test.cjs	baseline (#6551)
 tests/insert-phase-init-context.test.cjs	#6968: joins the tier: it runs the shipped insert-phase.md argument fences under real bash and zsh, the macOS default shell, where word splitting and echo's backslash handling differ
+tests/install-file-plan.test.cjs	#7472: joins the tier: symlink refusal and temp-dir realpaths of the install plan
 tests/install-fs-adapter-seam.test.cjs	baseline (#6551)
 tests/install-minimal-hooks.test.cjs	baseline (#6551)
 tests/install-path-detection.test.cjs	baseline (#6551)
@@ -199,6 +213,7 @@ tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planni
 tests/lint-docs-command-form.test.cjs	baseline (#6551)
 tests/lint-frontmatter-scalar-broad-grep.test.cjs	baseline (#6551)
 tests/lint-retired-runtime-name.test.cjs	baseline (#6551)
+tests/lint-shipped-contract.test.cjs	#7474: joins the tier: it runs the documented blocks that gained a shell value under real bash, with mktemp
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
 tests/list-seeds.test.cjs	baseline (#6551)
 tests/lockfile-cve-audit.test.cjs	baseline (#6551)
@@ -228,6 +243,7 @@ tests/opencode-plugin-adapter.test.cjs	baseline (#6551)
 tests/opencode-statusline-plugin.test.cjs	baseline (#6551)
 tests/opencode-uninstall-roundtrip.test.cjs	baseline (#6551)
 tests/opencode-uninstall-symlinked-settings-5948.test.cjs	#5948: joins the tier: it runs the shipped installer as a real subprocess against symlinked and regular settings.json files, symlink and file-removal behavior only a real macOS lane proves
+tests/orphaned-hooks.test.cjs	#7329: joins the tier: refuses a symlinked shared settings file and resolves temp-dir realpaths
 tests/packaging-shipped-scripts-require-only-shipped.test.cjs	baseline (#6551)
 tests/path-replacement.test.cjs	baseline (#6551)
 tests/pause-work-autopause-arm.test.cjs	baseline (#6551)
@@ -246,6 +262,7 @@ tests/plan-authoring-verification-gaps.test.cjs	baseline (#6551)
 tests/plan-count-single-owner.test.cjs	baseline (#6551)
 tests/plan-document.test.cjs	baseline (#6551)
 tests/plan-phase-stall-detection.test.cjs	baseline (#6551)
+tests/plan-phase-workstream.test.cjs	#7290: runs the shipped plan-phase shell fences under bash and zsh against real workstream paths
 tests/plan-review-convergence.test.cjs	baseline (#6551)
 tests/planning-inspect.test.cjs	baseline (#6551)
 tests/planning-inspect.unit.test.cjs	baseline (#6551)
@@ -257,6 +274,7 @@ tests/pr-branch-planning-filter.test.cjs	#7150: joins the tier: runs the pr-bran
 tests/precommit-alias-drift-hook.test.cjs	baseline (#6551)
 tests/prepush-enterprise-email-hook.test.cjs	baseline (#6551)
 tests/process-seam.process.test.cjs	baseline (#6551)
+tests/profile-output.test.cjs	#7472: joins the tier: its linked capability-marker case creates a real symlink, checks that the link is removed and its target kept
 tests/profile-pipeline.test.cjs	baseline (#6551)
 tests/project-context-cli.test.cjs	baseline (#6551)
 tests/project-context.test.cjs	baseline (#6551)
@@ -271,6 +289,8 @@ tests/quick-commit-boundary.test.cjs	baseline (#6551)
 tests/quick-research.test.cjs	baseline (#6551)
 tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real macOS signal for the resume lookup's real-directory filter
 tests/quick-review-scope-tip-bound.test.cjs	baseline (#6551)
+tests/raw-state-write-guard.process.test.cjs	#5120: joins the tier: its sentinel and file-key rows compare symlinked and real paths, real macOS signal for /var against /private/var
+tests/reapply-patches.test.cjs	#7474: joins the tier: it runs the shipped Step 1 block that finds gsd-tools.cjs and the verifier beside it, with PATH and home-directory lookups under real bash and the BSD tools, behavior only a real macOS lane proves
 tests/reapply-verify-hunks.test.cjs	baseline (#6551)
 tests/refactor-1390-t3-characterization.test.cjs	baseline (#6551)
 tests/release-notes-real-os-5922.test.cjs	baseline (#6551)
@@ -316,6 +336,8 @@ tests/shared-hooks-dir-resolution.test.cjs	baseline (#6551)
 tests/shared-install-fixture.test.cjs	baseline (#6551)
 tests/shell-command-projection-dispatch.test.cjs	baseline (#6551)
 tests/shell-command-projection-md-normalize.test.cjs	baseline (#6551)
+tests/shipped-find-replacements.test.cjs	#7473: joins the tier: it runs the shipped file-listing snippets under real bash and zsh against real git trees with symlinks, shell, git and path behavior only a real macOS lane proves
+tests/shipped-markdown.test.cjs	#7473: the reader behind lint-shipped-contract splits shipped markdown and shell text, and the tier sweep puts it on a real macOS lane
 tests/shipped-reference-cites.test.cjs	baseline (#6551)
 tests/skill-manifest.test.cjs	baseline (#6551)
 tests/skip-root-resolution-invoking-dir.test.cjs	#6898: joins the tier: it creates a real linked git worktree and runs the file-path verbs and research-store from it, git behavior only a real macOS lane proves
@@ -324,8 +346,10 @@ tests/stall-leftovers.test.cjs	baseline (#6551)
 tests/state-document.test.cjs	baseline (#6551)
 tests/state-io.test.cjs	#6146: joins the tier: its confinement cases create file, directory, dangling and symlinked-root links, real macOS signal for the realpath containment (/var vs /private/var temp roots)
 tests/state-transition.test.cjs	baseline (#6551)
+tests/state-write-path-drift-guard.test.cjs	#5279: symlink-keyword and realpath match fs method names in fixture source text; no link is created or resolved and only node is spawned; the classifier has no per-file release and takes over-inclusion as safe (ADR-4641)
 tests/state.platform.test.cjs	baseline (#6551)
 tests/state.test.cjs	baseline (#6551)
+tests/structural-pre-pass-fence.test.cjs	#7473: runs the shipped structural pre-pass fence under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/sub-repos-evaluation-scope-5867.test.cjs	baseline (#6551)
 tests/tdd-gate-model-overrides.test.cjs	baseline (#6551)
 tests/text-contracts.test.cjs	baseline (#6551)
@@ -347,10 +371,13 @@ tests/user-artifact-staging.test.cjs	baseline (#6551)
 tests/verification-append-audit.test.cjs	baseline (#6551)
 tests/verification-status.test.cjs	baseline (#6551)
 tests/verify-command-grounding.test.cjs	baseline (#6551)
+tests/verify-lifecycle-writes-e2e.test.cjs	#7233: joins the tier: runs the verifier and execute-phase shell fences as shipped, in bash against the real CLI and git
 tests/verify.test.cjs	baseline (#6551)
+tests/watched-git.test.cjs	#7318: joins the tier: counts real folders behind symlinks, and folders swapped for links during the walk, under macOS's symlinked tmpdir
 tests/windows-powershell-hook-runner.test.cjs	baseline (#6551)
 tests/windsurf-hooks-bridge.test.cjs	baseline (#6551)
 tests/workflow-fragments.test.cjs	baseline (#6551)
+tests/workspace.test.cjs	#7474: joins the tier: runs the shipped delete block through the macOS bash and zsh against real linked worktrees
 tests/workstream-inventory.test.cjs	baseline (#6551)
 tests/workstream-scoped-paths.test.cjs	baseline (#6551)
 tests/workstream.test.cjs	baseline (#6551)

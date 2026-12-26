@@ -2566,7 +2566,7 @@ describe('check.decision-coverage-verify — phase-prefixed decisions are readab
  *
  * Convention mirrored from the ONE flag-driven sibling check verb
  * (`check predicate`, src/gate-predicate.cts): `--flag value` pairs
- * parsed with parsePredicateFlags semantics, `--context <path>` supplying the
+ * read by the command-argument seam (`cli-surface.cts`), `--context <path>` supplying the
  * CONTEXT.md path, the flag WINNING over a same-purpose positional, and the
  * positional form kept working (no sibling deprecates positionals; the
  * plan-phase workflow caller passes positionals).
@@ -2725,8 +2725,8 @@ describe('check.decision-coverage-plan — --context flag matches the positional
   });
 
   test('valueless trailing --context falls through to the #2770 fail-closed caller error', () => {
-    // Mirrors the sibling parser (parsePredicateFlags): a `--flag` with no
-    // value is a boolean, never a path. The caller supplied no context path,
+    // As for the sibling `check predicate` flags: a `--flag` with no value is
+    // dropped, never read as a path. The caller supplied no context path,
     // which #2770 treats as a caller error — NOT as "no CONTEXT.md".
     const viaFlag = JSON.parse(runDcp([phaseDir, '--context']).output || '{}');
     assert.strictEqual(viaFlag.passed, false,
@@ -2739,16 +2739,15 @@ describe('check.decision-coverage-plan — --context flag matches the positional
     writePlanFile(phaseDir, '01', coveredPlan());
     const contextPath = path.join(phaseDir, 'CONTEXT.md');
 
-    // The verify gate is out of scope by directive: its positional contract
-    // is unchanged, and it does not gain --context handling.
+    // The verify gate keeps its positional contract and does not gain
+    // --context handling: #6089 refuses the flag it does not declare.
     const verify = JSON.parse(runGsdTools(['query', 'check.decision-coverage-verify', phaseDir, contextPath], tmpDir).output || '{}');
     assert.strictEqual(verify.total, 1);
     assert.strictEqual(verify.honored, 1);
 
-    const verifyFlagForm = JSON.parse(runGsdTools(['query', 'check.decision-coverage-verify', phaseDir, '--context', contextPath], tmpDir).output || '{}');
-    assert.strictEqual(verifyFlagForm.skipped, true,
-      `verify must keep reading args[3] positionally (unchanged base behavior). Got: ${JSON.stringify(verifyFlagForm)}`);
-    assert.strictEqual(verifyFlagForm.reason, 'CONTEXT.md missing');
+    const verifyFlagForm = runGsdTools(['query', 'check.decision-coverage-verify', phaseDir, '--context', contextPath], tmpDir);
+    assert.strictEqual(verifyFlagForm.success, false, verifyFlagForm.output);
+    assert.match(verifyFlagForm.error, /unknown flag "--context"/);
   });
 });
 

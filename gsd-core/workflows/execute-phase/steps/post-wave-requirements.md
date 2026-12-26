@@ -2,14 +2,16 @@
 
 Read and follow this fragment from `execute-phase.md` step 5.7 (the post-wave shared artifact update), after the
 ROADMAP plan-progress loop and inside the same `TEST_EXIT` guard. Substitute `{completed_plan_ids}` exactly as that
-loop does: the plan IDs that COMPLETED in this wave (each has a `*-SUMMARY.md`), written out as a literal list.
+loop does: the plan IDs that COMPLETED in this wave (each has a `*-SUMMARY.md` that is not `status: blocked`), written out as a literal list.
+
+From the caller: `TEST_EXIT`, `PHASE_DIR`, `PHASE_NUMBER`, `N`. Write their values into each block that reads them.
 
 Each worktree executor runs `execute-plan.md`'s `update_requirements` against a tree that holds only ITS OWN
 `*-SUMMARY.md`, so a requirement ID declared by two or more plans of the wave is blocked in every executor and none
 marks it (the shared-ID gate, #2388, is correct; it just cannot see the sibling worktrees). The orchestrator is the
 only place the merged tree exists, so it evaluates the same gate once there for the IDs the wave's plans declare and
-marks the ones whose declaring plans all have summaries. An ID with an unfinished declaring plan stays unmarked, and
-nothing is marked when the post-merge tests failed or timed out, exactly like the ROADMAP update. Single-plan IDs
+marks the ones whose declaring plans all have summaries, none `blocked` or `halted`.
+Nothing is marked when the post-merge tests failed or timed out, exactly like the ROADMAP update. Single-plan IDs
 were already marked by their executor; marking them again is a no-op.
 
 ```bash

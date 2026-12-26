@@ -84,27 +84,31 @@ Note accumulated context that may need updating after transition.
 
 <step name="verify_completion">
 
-Check current phase has all plan summaries:
+Check every plan of the current phase has a completion record. `current_phase` is the number of the phase being
+transitioned: the one the caller passed, else the one STATE.md's Current Position names (read above).
+Set `current_phase` to that number (only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop) and write it into each block that reads it: shell variables do not survive
+between blocks.
 
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-PLAN.md 2>/dev/null || true) | sort
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-SUMMARY.md 2>/dev/null || true) | sort
+PHASE_STATE=$(gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
+echo "$PHASE_STATE"
 ```
 
-**Verification logic:**
+**Verification logic** (the last line printed). Delete nothing before this is known.
 
-- Count PLAN files
-- Count SUMMARY files
-- If counts match: all plans complete
-- If counts don't match: incomplete
+- `complete`: all plans complete
+- `incomplete`: a plan has no SUMMARY, or one with `status: blocked`. Run the query again with `--pick open_plans` and show the plans it lists
+- `no_plans`: the phase has no live plan. Say so and go on as for complete plans; `phase complete` decides
+- anything else, or nothing: unknown. Run the query again without `--pick`, show its output and stop
 
 <config-check>
 
 ```bash
-CONFIG_PATH=$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})
-cat "${CONFIG_PATH}" 2>/dev/null || true
+gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true
 ```
 
 </config-check>
@@ -169,13 +173,13 @@ Present:
 Phase [X] has incomplete plans:
 - {phase}-01-SUMMARY.md ✓ Complete
 - {phase}-02-SUMMARY.md ✗ Missing
-- {phase}-03-SUMMARY.md ✗ Missing
+- {phase}-03-SUMMARY.md ✗ status: blocked
 
 ⚠️ Safety rail: Skipping plans requires confirmation (destructive action)
 
 Options:
 1. Continue current phase (execute remaining plans)
-2. Mark complete anyway (skip remaining plans)
+2. Retire the remaining plans (`status: superseded` in each PLAN frontmatter), then mark complete
 3. Review what's left
 ```
 
@@ -464,7 +468,8 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 INIT_TRANSITION=$(gsd_run query init.transition ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT_TRANSITION" == @file:* ]]; then INIT_TRANSITION=$(cat "${INIT_TRANSITION#@file:}"); fi
 ```
@@ -706,11 +711,11 @@ If user wants to move on but phase isn't fully complete:
 
 ```
 Phase [X] has incomplete plans:
-- {phase}-02-PLAN.md (not executed)
-- {phase}-03-PLAN.md (not executed)
+- {phase}-02-PLAN.md (no completion record)
+- {phase}-03-PLAN.md (no completion record)
 
 Options:
-1. Mark complete anyway (plans weren't needed)
+1. Retire them (plans weren't needed), then mark complete
 2. Defer work to later phase
 3. Stay and finish current phase
 ```
@@ -719,7 +724,7 @@ Respect user judgment — they know if work matters.
 
 **If marking complete with incomplete plans:**
 
-- Update ROADMAP: "2/3 plans complete" (not "3/3")
+- Set `status: superseded` in each skipped PLAN's frontmatter first: `phase complete` refuses while a plan has no completion record
 - Note in transition message which plans were skipped
 
 </partial_completion>
@@ -728,7 +733,7 @@ Respect user judgment — they know if work matters.
 
 Transition is complete when:
 
-- [ ] Current phase plan summaries verified (all exist or user chose to skip)
+- [ ] Current phase completion verified (`complete`, or the skipped plans retired)
 - [ ] Any stale handoffs deleted
 - [ ] ROADMAP.md updated with completion status and plan count
 - [ ] PROJECT.md evolved (requirements, decisions, description if needed)

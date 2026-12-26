@@ -7,9 +7,9 @@
  * from the prior hand-written .cjs; only types are added.
  */
 
-import { splitTableRow } from './markdown-table.cjs';
+import { splitTableRow, parseMarkdownTable, isDelimiterRow, escapeCell } from './markdown-table.cjs';
 import { clampPercentFromFraction } from './phase-lifecycle.cjs';
-import { collectSection, withSection, scanFencedBlocks } from './markdown-sectionizer.cjs';
+import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
@@ -33,6 +33,151 @@ type Scope = planningScopeMod.Scope;
 export function toFiniteNumber(value: unknown): number | null {
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+/** What a disk scan and the ROADMAP say about which phases are complete. */
+export interface OpenPhases {
+  /** Phases the disk or the ROADMAP calls complete, each counted once. */
+  completed: number;
+  /** Plan fraction of every folder whose phase is not among them. */
+  openFractions: readonly number[];
+  /** Folders finished and then reopened, not counted in `completed`: they give no fraction. */
+  reopened: number;
+  /** How many phase folders the scan saw; 0 or absent: none. */
+  phaseFolders?: number;
+}
+
+/**
+ * Join the scanned folders and the ROADMAP's completed phases, one phase at a
+ * time: a phase is complete when either side says so. Both sides name a phase by
+ * the same key. A complete phase gives no fraction. A ROADMAP key counts when
+ * the milestone declares it or has a folder for it, so a shipped milestone's row
+ * does not; with no declared phases named, only a folder's key counts.
+ * An open folder without a plan (`fraction` null) is no evidence.
+ */
+export function collectOpenPhases(
+  folders: readonly { key: string; complete: boolean; reopened?: boolean; fraction: number | null }[],
+  roadmapCompleteKeys: Iterable<string>,
+  declaredKeys: ReadonlySet<string> | null = null
+): OpenPhases {
+  const scanned = new Set(folders.map((f) => f.key));
+  const completed = new Set([...roadmapCompleteKeys]
+    .filter((key) => declaredKeys?.has(key) === true || scanned.has(key)));
+  for (const f of folders) if (f.complete) completed.add(f.key);
+  const open = folders.filter((f) => !completed.has(f.key));
+  return {
+    completed: completed.size,
+    openFractions: open.flatMap((f) => (f.reopened || f.fraction === null ? [] : [f.fraction])),
+    reopened: open.filter((f) => f.reopened).length,
+    phaseFolders: folders.length,
+  };
+}
+
+// #7455: the percent of a line: an optional bar, then the number before `%` (a decimal
+// comma counts). A version run such as `v1.2-` is not part of it. The line is scanned once;
+// each character is visited a constant number of times.
+const PERCENT_NUMBER_RE = /(?:(?<![^ \t\]])-)?(?:(?<!\d)\d+(?:[.,]\d+)?|[.,]\d+)(?=%$)/;
+const isDigit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9';
+const isNumberRun = (c: string | undefined): boolean => isDigit(c) || c === '-' || c === '+' || c === '.' || c === ',';
+
+function runEndFrom(line: string, from: number): number {
+  let i = from;
+  while (isNumberRun(line[i])) i++;
+  return i;
+}
+
+/** The end of the percent that the run ending at `at` leads to, through a `[bar]` if one is there; -1 without. */
+function percentEnd(line: string, from: number, at: number): number {
+  if (line[at] !== '[') return at > from && isDigit(line[at - 1]) && line[at] === '%' ? at + 1 : -1;
+  let close = at + 1;
+  while (close < line.length && !'[]\r\n'.includes(line[close])) close++;
+  if (line[close] !== ']') return -1;
+  let after = close + 1;
+  while (line[after] === ' ' || line[after] === '\t') after++;
+  const end = runEndFrom(line, after);
+  return end > after && isDigit(line[end - 1]) && line[end] === '%' ? end + 1 : -1;
+}
+
+/** Where the replaced span begins within the run `[from, at]`; -1 when none of it can begin one. */
+function percentStart(line: string, from: number, at: number): number {
+  const begins = (i: number): boolean => line[i] === '-' || line[i] === '+' || line[i] === '['
+    || isDigit(line[i]) || (line[i] === '.' && isDigit(line[i + 1]));
+  // After a letter, the signed run is a version: the span begins after its last usable sign.
+  if (/\p{L}$/u.test(line.slice(Math.max(0, from - 2), from))) {
+    for (let i = at; i > from; i--) {
+      if ((line[i - 1] === '-' || line[i - 1] === '+') && begins(i)) return i;
+    }
+  }
+  for (let i = from; i <= at; i++) {
+    const before = line[i - 1];
+    const inside = isDigit(before) || before === '-' || before === '+' || before === '.'
+      || (before === ',' && (isDigit(line[i - 2]) || line[i - 2] === ','));
+    if (!inside && begins(i)) return i;
+  }
+  return -1;
+}
+
+/** The span a progress bar replaces in `line`, and the percent it names; null without one. */
+export function findProgressPercent(line: string): { start: number; end: number; percent: number } | null {
+  for (let from = 0; from < line.length; from++) {
+    if (line[from] !== '[' && !isNumberRun(line[from])) continue;
+    const at = runEndFrom(line, from);
+    const end = percentEnd(line, from, at);
+    const start = end < 0 ? -1 : percentStart(line, from, at);
+    if (start >= 0) {
+      const number = PERCENT_NUMBER_RE.exec(line.slice(start, end)) as RegExpExecArray;
+      return { start, end, percent: Number(number[0].replace(',', '.')) };
+    }
+    // Go on at the character after the run; a `[` there is read on its own.
+    if (at > from) from = at - 1;
+  }
+  return null;
+}
+
+/** #7455: a percent someone wrote, rounded and held to 0..100; null when it is not finite. */
+export function holdStatedPercent(percent: number): number | null {
+  return Number.isFinite(percent) ? Math.max(0, clampPercentFromFraction(percent / 100)) : null;
+}
+
+/**
+ * #7455: what a progress value reads as: its percent by the rule above, else the integer it starts
+ * with, rounded and held to 0..100; null when neither gives a finite number.
+ */
+export function readProgressPercent(value: string | null): number | null {
+  if (value === null) return null;
+  const percent = findProgressPercent(value)?.percent ?? Number.parseInt(value, 10);
+  return holdStatedPercent(percent);
+}
+
+/** #7455: completed and declared phases as the frontmatter scan counts them. */
+export interface PhasesOnRecord {
+  completed: number;
+  total: number;
+  /** The completed count holds only declared phases, so it replaces the table's. */
+  named: boolean;
+}
+
+/**
+ * The counts a transition writes: the ROADMAP table's, or the record's when the
+ * disk knows a completed phase the table does not. The record brings its own
+ * declared total, as that table may lack the row.
+ */
+export function raiseToRecord(
+  completed: number,
+  total: number | null,
+  record: PhasesOnRecord | null | undefined
+): { completed: number; total: number | null } {
+  if (!record || !(record.completed > completed)) return { completed, total };
+  return { completed: record.completed, total: Math.max(total ?? 0, record.total) };
+}
+
+/** #7455: a record that names its phases replaces the table's counts; any other can only raise them. */
+export function countsToWrite(
+  completed: number,
+  total: number | null,
+  record: PhasesOnRecord | null | undefined
+): { completed: number; total: number | null } {
+  return record?.named ? { completed: record.completed, total: record.total } : raiseToRecord(completed, total, record);
 }
 
 interface ProgressRecord {
@@ -558,6 +703,19 @@ export function maskFencedLines(content: string, scope: FenceScope = {}): string
 }
 
 /**
+ * #7459: a body with the lines of its closed fenced blocks blanked, for the
+ * frontmatter readers: an example line is not the field. A fence that is never
+ * closed hides nothing here; the field writers refuse it on their own.
+ */
+export function maskClosedFences(body: string): string {
+  const lines = body.split('\n');
+  for (const block of markdownFencedBlocks(lines, {})) {
+    for (let i = block.openLineIdx; i <= block.closeLineIdx; i++) lines[i] = lines[i].replace(/[^\r]/g, ' ');
+  }
+  return lines.join('\n');
+}
+
+/**
  * #4998: apply a single-line field write (`stateReplaceField` and kin) to
  * `content` as if its fenced blocks were absent, so a fenced example line is
  * never the occurrence a write replaces — the same rule
@@ -740,23 +898,28 @@ export function insertMissingSessionFields(body: string, fields: readonly Sessio
 }
 
 export function stateExtractField(content: string, fieldName: string): string | null {
+  return stateFieldRead(content, fieldName)?.value ?? null;
+}
+
+/** What `stateExtractField` reads, with an offset on the line it takes it from. */
+export function stateFieldRead(content: string, fieldName: string): { value: string; at: number } | null {
   const escaped = escapeRegex(fieldName);
   // Bold line-start format: **FieldName:** value. Leading same-line whitespace
   // matches the writer's established indented-field tolerance.
   const boldPattern = new RegExp(`^[ \\t]*\\*\\*${escaped}:\\*\\*[ \\t]*(.+)`, 'im');
   const boldMatch = content.match(boldPattern);
   if (boldMatch)
-    return boldMatch[1].trim();
+    return { value: boldMatch[1].trim(), at: boldMatch.index ?? 0 };
   // Plain line-start format: FieldName: value
   const plainPattern = new RegExp(`^${escaped}:[ \\t]*(.+)`, 'im');
   const plainMatch = content.match(plainPattern);
   if (plainMatch)
-    return plainMatch[1].trim();
+    return { value: plainMatch[1].trim(), at: plainMatch.index ?? 0 };
   // Pipe-table format: | FieldName | value |
   // (Separator rows such as `| --- | --- |` are excluded.)
   const hit = locateFieldRow(content, fieldName);
   if (hit)
-    return hit.rawValue.trim();
+    return { value: hit.rawValue.trim(), at: hit.valueStart };
   return null;
 }
 
@@ -865,10 +1028,14 @@ export function stateFieldValue(
  * Returns the section body, or null (caller falls back to full-body search).
  */
 export function stateCurrentPositionSlice(body: string): string | null {
+  return stateCurrentPositionSection(body)?.body ?? null;
+}
+
+/** The Current Position section with its place in `body`. */
+export function stateCurrentPositionSection(body: string): ReturnType<typeof collectSection> {
   const isCurrentPosition = (h: HeadingToken): boolean =>
     (h.level === 2 || h.level === 3) && h.text.trim().toLowerCase() === 'current position';
-  const section = collectSection(body, isCurrentPosition, { levelBounded: true });
-  return section ? section.body : null;
+  return collectSection(body, isCurrentPosition, { levelBounded: true });
 }
 
 /**
@@ -890,6 +1057,24 @@ function joinFieldReplacement(prefix: string, newValue: string): string {
   const value = `${newValue}`;
   const needsSeparator = value.length > 0 && !/[ \t]$/.test(prefix);
   return `${prefix}${needsSeparator ? ' ' : ''}${value}`;
+}
+
+/**
+ * The place `stateReplaceField` writes `fieldName`: the first bold line, else
+ * the first plain line, else the first table row. `at` is an offset on that line.
+ */
+export function stateFieldWriteTarget(content: string, fieldName: string) {
+  const parsed = parsePlanningDoc(content, 'STATE.md');
+  if (parsed.ok) {
+    for (const node of parsed.value.nodes) {
+      if (node.kind !== 'boldField' || node.label.toLowerCase() !== fieldName.toLowerCase()) continue;
+      return { kind: 'bold' as const, at: node.labelSpan.start, field: node, source: parsed.value.source };
+    }
+  }
+  const plain = new RegExp(`^${escapeRegex(fieldName)}:[ \\t]*`, 'im').exec(content);
+  if (plain) return { kind: 'plain' as const, at: plain.index };
+  const row = locateFieldRow(content, fieldName);
+  return row ? { kind: 'table' as const, at: row.valueStart, row } : null;
 }
 
 export function stateReplaceField(content: string, fieldName: string, newValue: string): string | null {
@@ -967,32 +1152,24 @@ export function stateReplaceField(content: string, fieldName: string, newValue: 
   // (`FIELD_LINE_BREAK_RE` — would forge sibling structure on splice, the
   // same hazard `setFieldValue` refuses at #4917/ADR-4910 Decision 2 & 4)
   // is refused by every rung (#4998): the function returns null.
-  const parsed = parsePlanningDoc(content, 'STATE.md');
-  if (parsed.ok) {
-    let boldField: Extract<(typeof parsed.value.nodes)[number], { kind: 'boldField' }> | null = null;
-    for (const node of parsed.value.nodes) {
-      if (node.kind !== 'boldField') continue;
-      if (node.label.toLowerCase() !== fieldName.toLowerCase()) continue;
-      boldField = node;
-      break;
-    }
-    if (boldField) {
-      // Replicates joinFieldReplacement's own `` `${newValue}` `` coercion
-      // (a caller may pass a non-string, e.g. a number, at the JS boundary
-      // even though the type signature says `string`) before the
-      // missing-separator normalization below: insert a single space when
-      // the existing label-to-value gap has none, so `**Status:**value`
-      // still becomes `**Status:** value` rather than gluing the two
-      // together.
-      const spacingText = parsed.value.source.slice(boldField.labelSpan.end, boldField.valueSpan.start);
-      const newValueStr = `${newValue}`;
-      const needsSeparator = newValueStr.length > 0 && !/[ \t]$/.test(spacingText);
-      const writeValue = `${needsSeparator ? ' ' : ''}${newValueStr}`;
-      if (!FIELD_LINE_BREAK_RE.test(writeValue)) {
-        return (
-          content.slice(0, boldField.valueSpan.start) + writeValue + content.slice(boldField.trailingSpan.end)
-        );
-      }
+  const target = stateFieldWriteTarget(content, fieldName);
+  if (target?.kind === 'bold') {
+    const boldField = target.field;
+    // Replicates joinFieldReplacement's own `` `${newValue}` `` coercion
+    // (a caller may pass a non-string, e.g. a number, at the JS boundary
+    // even though the type signature says `string`) before the
+    // missing-separator normalization below: insert a single space when
+    // the existing label-to-value gap has none, so `**Status:**value`
+    // still becomes `**Status:** value` rather than gluing the two
+    // together.
+    const spacingText = target.source.slice(boldField.labelSpan.end, boldField.valueSpan.start);
+    const newValueStr = `${newValue}`;
+    const needsSeparator = newValueStr.length > 0 && !/[ \t]$/.test(spacingText);
+    const writeValue = `${needsSeparator ? ' ' : ''}${newValueStr}`;
+    if (!FIELD_LINE_BREAK_RE.test(writeValue)) {
+      return (
+        content.slice(0, boldField.valueSpan.start) + writeValue + content.slice(boldField.trailingSpan.end)
+      );
     }
   }
   // #4998: the plain and table rungs refuse a line break too. Spliced in, it
@@ -1006,9 +1183,8 @@ export function stateReplaceField(content: string, fieldName: string, newValue: 
   }
   // Pipe-table format: | FieldName | value |
   // Preserve the surrounding pipe/whitespace structure; only swap the value cell.
-  const hit = locateFieldRow(content, fieldName);
-  if (hit) {
-    return content.slice(0, hit.valueStart) + newValue + content.slice(hit.valueEnd);
+  if (target?.kind === 'table') {
+    return content.slice(0, target.row.valueStart) + newValue + content.slice(target.row.valueEnd);
   }
   return null;
 }
@@ -1067,6 +1243,292 @@ export function isSessionHeading(h: HeadingToken): boolean {
 }
 export function isSessionContinuityHeading(h: HeadingToken): boolean {
   return h.level === 2 && h.text.trim().toLowerCase() === 'session continuity';
+}
+
+/** The session section (`## Session`, else `## Session Continuity`) with its place in `body`. */
+export function stateSessionSpan(body: string): ReturnType<typeof collectSection> {
+  return collectSection(body, isSessionHeading, { levelBounded: true })
+    ?? collectSection(body, isSessionContinuityHeading, { levelBounded: true });
+}
+
+/**
+ * #4998: where the session fields (Stopped At, Paused At) are read from — the
+ * session section, else the whole body — with fenced blocks blanked, because
+ * `state record-session` writes them outside fences (`writeOutsideFences`).
+ * A reader that still took a fenced example would sync it into frontmatter
+ * over the field the writer just wrote.
+ */
+export function sessionFieldScope(body: string): string {
+  return maskFencedLines(stateSessionSpan(body)?.body ?? body);
+}
+
+export type StateEntryKind = 'decisions' | 'blockers';
+
+const ENTRY_HEADING_RE: Record<StateEntryKind, RegExp> = {
+  decisions: /^(?:Decisions|Decisions Made|Accumulated.*Decisions)$/i,
+  blockers: /^(?:Blockers|Blockers\/Concerns|Concerns)$/i,
+};
+
+/** The headings that hold decisions or blockers, for readers and writers alike. */
+export function isStateEntryHeading(kind: StateEntryKind, h: HeadingToken): boolean {
+  return (h.level === 2 || h.level === 3) && ENTRY_HEADING_RE[kind].test(h.text);
+}
+
+/** Where the readers end such a section: at a level 1-3 heading, or one of its own level or higher. */
+function endsStateEntrySection(sectionLevel: number, headingLevel: number): boolean {
+  return headingLevel <= Math.max(3, sectionLevel);
+}
+
+/** Readers also take `Decisions Made` at any level, as they always have; writers do not. */
+function isReadEntryHeading(kind: StateEntryKind, h: HeadingToken): boolean {
+  return isStateEntryHeading(kind, h) || (kind === 'decisions' && /^Decisions Made$/i.test(h.text));
+}
+
+export interface StateDecision {
+  phase: string;
+  summary: string;
+  rationale: string;
+}
+
+export interface StateSectionEntries<T> {
+  /** In document order, over every section of the kind. */
+  entries: T[];
+  /** When nothing was read: the heading of the first section with content that is not a placeholder. */
+  unreadable: string | null;
+}
+
+/** What `templates/state.md` and the GSD-2 importer put under these headings. */
+const SHIPPED_ENTRY_SECTION_TEXTS: ReadonlySet<string> = new Set([
+  'Decisions are logged in PROJECT.md Key Decisions table.',
+  'Recent decisions affecting current work:',
+  '[Phase X]: [Decision summary]',
+  '[Phase Y]: [Decision summary]',
+  '[Issues that affect future work]',
+  'Migrated from GSD-2. Review PROJECT.md for key decisions.',
+]);
+
+/** The one list of "nothing here" wordings, for readers and writers. */
+export const NOTHING_WORDINGS: ReadonlySet<string> = new Set([
+  'none', 'none yet', 'none active', 'n/a', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
+]);
+
+/** A "nothing here" wording, with an optional period and `()`, `_` or `*` around it. By index: linear. */
+export function isNothingWording(text: string): boolean {
+  let start = 0;
+  let end = text.length;
+  while (end > start && '()_*.'.includes(text[end - 1])) end--;
+  while (start < end && '()_*'.includes(text[start])) start++;
+  return NOTHING_WORDINGS.has(text.slice(start, end).toLowerCase());
+}
+
+function isEntryPlaceholder(text: string): boolean {
+  if (SHIPPED_ENTRY_SECTION_TEXTS.has(text)) return true;
+  // A text that is one comment and nothing else.
+  if (text.startsWith('<!--') && text.indexOf('-->', 2) === text.length - 3) return true;
+  return isNothingWording(text);
+}
+
+/**
+ * Blanks block comments: a line that starts with `<!--`, through the line that
+ * holds the next `-->`. With a heading before that `-->`, or none at all, the
+ * mark is text, and so is one inside a line. Linear.
+ */
+export function blankBlockComments(lines: string[], headings: ReadonlyMap<number, unknown>): string[] {
+  for (const [from, to] of blockCommentRanges(lines, headings)) lines.fill('', from, to + 1);
+  return lines;
+}
+
+/** First and last line of each block comment, as `blankBlockComments` takes them. */
+export function blockCommentRanges(lines: string[], headings: ReadonlyMap<number, unknown>): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let close = 0;
+  let heading = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^[ \t]*<!--/.test(lines[i])) continue;
+    let end = i;
+    if (!lines[i].includes('-->', lines[i].indexOf('<!--') + 2)) {
+      close = Math.max(close, i + 1);
+      while (close < lines.length && !lines[close].includes('-->')) close++;
+      end = close;
+    }
+    heading = Math.max(heading, i + 1);
+    while (heading < lines.length && !headings.has(heading + 1)) heading++;
+    if (end >= lines.length || heading <= end) continue;
+    ranges.push([i, end]);
+    i = end;
+  }
+  return ranges;
+}
+
+// Where a list entry ends. The readers and `removeStateEntries` share these.
+
+/** Any whitespace may follow the mark; `[\s\S]` keeps U+2028 and a lone CR in the entry. */
+const STATE_ITEM_RE = /^([ \t]*)[-*+](?:\s+([\s\S]*))?$/;
+/** As in CommonMark, only a numbered list that starts at 1 interrupts. */
+const STATE_LIST_FROM_ONE_RE = /^[ \t]*0{0,8}1[.)](?:\s|$)/;
+
+/** A thematic break, or a mark of a comment that closes after a heading. `text` is trimmed. */
+function isStateEntryBreak(text: string, commentClosesLater: boolean): boolean {
+  return text === '-->' || (text === '<!--' && commentClosesLater) || /^([-*_])(?:[ \t]*\1){2,}$/.test(text);
+}
+
+/**
+ * Whether a line with text goes on the entry above it. `gap`: a blank line stands
+ * between them. A placeholder wording that goes on over an indented line is an entry.
+ */
+function continuesStateEntry(item: { indent: number; gap: boolean; placeholder: boolean }, line: string): boolean {
+  const bullet = STATE_ITEM_RE.exec(line);
+  if (bullet) return !item.placeholder && bullet[1].length > item.indent;
+  const indented = /^[ \t]/.test(line);
+  return item.placeholder ? indented && !item.gap : indented || !item.gap;
+}
+
+/** The dash between a decision's summary and its rationale. Entry text is trimmed, so a space after it means a rationale follows. */
+const RATIONALE_DASH_RE = /\s—\s/;
+
+function readStateSectionEntries<T>(
+  body: string,
+  kind: StateEntryKind,
+  fromItem: (text: string) => T,
+  fromRow: (cells: string[]) => T | null,
+): StateSectionEntries<T> {
+  // Headings come from the raw text, as in the writers. Fences are masked first, so a comment
+  // mark in one is text; both keep the line numbers.
+  const headings = new Map(tokenizeHeadings(body).map((h) => [h.line, h]));
+  const masked = maskFencedLines(body).split('\n');
+  const lastClose = masked.map((line) => line.includes('-->')).lastIndexOf(true);
+  const visible = blankBlockComments(masked, headings);
+  const otherKind: StateEntryKind = kind === 'decisions' ? 'blockers' : 'decisions';
+  const entries: T[] = [];
+  let unreadable: string | null = null;
+  let section: HeadingToken | null = null;
+  let other: HeadingToken | null = null;
+  let outer: HeadingToken | null = null;
+  let item: { indent: number; parts: string[]; gap: boolean; placeholder: boolean } | null = null;
+  let table: string[] = [];
+  let inTable = false;
+  let skipTable = false;
+  let hadTable = false;
+  // A subheading of `outer` has been passed.
+  let under = false;
+
+  const stray = (): void => { unreadable ??= section?.text ?? null; };
+  const flush = (): void => {
+    if (item !== null) {
+      const text = item.parts.map((part) => part.trim()).filter(Boolean).join(' ');
+      if (text && !isEntryPlaceholder(text)) entries.push(fromItem(text));
+      item = null;
+    }
+    if (table.length > 0) {
+      const parsed = parseMarkdownTable(table.join('\n'));
+      if (!parsed.ok) stray();
+      else {
+        for (const row of parsed.value.rows) {
+          const cells = parsed.value.columns.map((c) => (row[c] ?? '').trim()).filter(Boolean);
+          if (cells.every((c) => c === '-' || c === '—' || isEntryPlaceholder(c))) continue;
+          const entry = fromRow(cells);
+          if (entry !== null) entries.push(entry);
+          else stray();
+        }
+      }
+      table = [];
+    }
+  };
+
+  visible.forEach((line, index) => {
+    const text = line.trim();
+    const heading = headings.get(index + 1);
+    if (heading) {
+      flush();
+      inTable = false;
+      if (outer && heading.level <= outer.level) outer = null;
+      if (section && (endsStateEntrySection(section.level, heading.level) || isReadEntryHeading(otherKind, heading))) section = null;
+      if (other && (endsStateEntrySection(other.level, heading.level) || isReadEntryHeading(kind, heading))) other = null;
+      if (!section && isReadEntryHeading(kind, heading)) section = heading;
+      if (!other && isReadEntryHeading(otherKind, heading)) other = heading;
+      if (outer) under = true;
+      // Level-2 `Blockers` takes its subheadings in; so does `Decisions Made`, at any level.
+      else if (kind === 'decisions' ? /^Decisions Made$/i.test(heading.text) : heading.level === 2 && /^Blockers$/i.test(heading.text)) {
+        outer = heading;
+        under = false;
+        hadTable = false;
+      }
+      return;
+    }
+    // Under a subheading of `outer` that is no decisions or blockers heading.
+    const carried = !section && !other && outer !== null;
+    const pipe = text.startsWith('|');
+    if (pipe && !inTable) {
+      // Under a subheading, `Decisions Made` reads a table only as the section's first.
+      skipTable = kind === 'decisions' && hadTable && under && (carried || section === outer);
+      hadTable = true;
+    }
+    inTable = pipe;
+    // Carried content never counts as unreadable: `section` is null there.
+    if (!section && !carried) return;
+    if (pipe) {
+      if (item !== null) flush();
+      if (!skipTable) table.push(text);
+      return;
+    }
+    if (table.length > 0) flush();
+    if (carried && kind === 'decisions') return;
+    if (!text) {
+      // A blank line: only an indented line can still continue the entry.
+      if (item !== null) item.gap = true;
+      return;
+    }
+    if (isStateEntryBreak(text, index < lastClose)) {
+      flush();
+      return;
+    }
+    if (STATE_LIST_FROM_ONE_RE.test(line)) {
+      flush();
+      stray();
+      return;
+    }
+    const bullet = STATE_ITEM_RE.exec(line);
+    if (item && continuesStateEntry(item, line)) {
+      item.parts.push(bullet ? bullet[2] ?? '' : text);
+      item.gap = false;
+      item.placeholder = false;
+    } else if (bullet) {
+      flush();
+      const first = bullet[2] ?? '';
+      item = { indent: bullet[1].length, parts: [first], gap: false, placeholder: isEntryPlaceholder(first.trim()) };
+    } else {
+      flush();
+      if (!isEntryPlaceholder(text)) stray();
+    }
+  });
+  flush();
+
+  return { entries, unreadable: entries.length === 0 ? unreadable : null };
+}
+
+/** A leading `[Phase N]:`, found by index: a pattern for it backtracks over long runs. */
+function splitPhaseLabel(text: string): { phase: string; rest: string } {
+  const close = /^\[Phase\s/i.test(text) ? text.indexOf(']') : -1;
+  const after = close === -1 ? '' : text.slice(close + 1).trimStart();
+  if (!after.startsWith(':')) return { phase: '', rest: text };
+  return { phase: text.slice('[Phase'.length, close).trim(), rest: after.slice(1).trimStart() };
+}
+
+/** `- [Phase N]: summary — rationale` bullets (label and rationale optional) and three-column table rows. */
+export function readStateDecisions(body: string): StateSectionEntries<StateDecision> {
+  return readStateSectionEntries<StateDecision>(body, 'decisions', (text) => {
+    const { phase, rest } = splitPhaseLabel(text);
+    const dash = RATIONALE_DASH_RE.exec(rest);
+    return {
+      phase,
+      summary: (dash ? rest.slice(0, dash.index) : rest).trim(),
+      rationale: dash ? rest.slice(dash.index + dash[0].length).trim() : '',
+    };
+  }, (cells) => (cells.length >= 3 ? { phase: cells[0], summary: cells[1], rationale: cells[2] } : null));
+}
+
+export function readStateBlockers(body: string): StateSectionEntries<string> {
+  return readStateSectionEntries<string>(body, 'blockers', (text) => text, () => null);
 }
 
 /**
@@ -1196,19 +1658,24 @@ export function normalizeStateStatus(status: string | null | undefined, pausedAt
  * ADR-3180 §7.6 rule 4 (#3217): `scope` is the `listMilestonePhaseDirs`-owner
  * discriminator for the phase/plan set these four counts were derived from.
  * A caller that cannot vouch for `scope === SCOPE.COMPLETE` must pass the
- * scope it actually has — this function refuses to compose a percentage
- * from counts whose scope says they are not a trustworthy answer, returning
- * `null` (never `0`; see the module's already-existing "no data" `null`
- * below, which this generalizes) exactly like its pre-existing "no data"
- * case. `scope` is REQUIRED (no default) so a caller cannot silently opt out
- * of rule 4 by omission.
+ * scope it actually has: an untrusted scope returns `null` (never `0`), like
+ * the "no data" case below. `scope` is REQUIRED (no default) so a caller
+ * cannot silently opt out of rule 4 by omission.
+ *
+ * ADR-4629 §8.5 (#7455): every phase counts equally. `openPhases` is what disk
+ * and ROADMAP show about each phase; where they show anything, the percent comes
+ * from that alone and `completedPhases` gives no credit (a phase finished and
+ * then reopened counts as finished). Where they show nothing, the stored count
+ * decides. At most 99 while `completedPhases` is below the total or a phase is
+ * open. Without phase data the plan fraction is used. Only this composes it.
  */
 export function computeProgressPercent(
   completedPlans: number | null,
   totalPlans: number | null,
   completedPhases: number | null,
   totalPhases: number | null,
-  scope: Scope
+  scope: Scope,
+  openPhases?: OpenPhases
 ): number | null {
   if (scope !== SCOPE.COMPLETE) return null;
   const hasPlanData = totalPlans !== null && totalPlans > 0 && completedPlans !== null;
@@ -1217,9 +1684,17 @@ export function computeProgressPercent(
     return null;
   // Use nullish coalescing to avoid non-null assertion operators (flow narrowing
   // cannot track through intermediate boolean variables).
-  const planFraction = hasPlanData ? (completedPlans ?? 0) / (totalPlans ?? 1) : 1;
-  const phaseFraction = hasPhaseData ? (completedPhases ?? 0) / (totalPhases ?? 1) : 1;
-  return clampPercentFromFraction(Math.min(planFraction, phaseFraction));
+  if (!hasPhaseData) return clampPercentFromFraction((completedPlans ?? 0) / (totalPlans ?? 1));
+  const done = completedPhases ?? 0;
+  const total = totalPhases ?? 1;
+  const fractions = openPhases?.openFractions ?? [];
+  const finished = openPhases ? openPhases.completed + (openPhases.reopened ?? 0) : 0;
+  // With no folder and no counted mark there is no evidence, only the counter.
+  const earned = finished + fractions.length > 0
+    ? finished + fractions.reduce((sum, f) => sum + Math.min(1, Math.max(0, f)), 0)
+    : done;
+  const percent = clampPercentFromFraction(earned / total);
+  return done < total || fractions.length > 0 ? Math.min(99, percent) : percent;
 }
 
 export function shouldPreserveExistingProgress(existingProgress: unknown, derivedProgress: unknown): boolean {
@@ -1399,3 +1874,462 @@ export function stateReplaceFieldIfTemplate(content: string, field: string, know
   // Executor-authored — preserve.
   return content;
 }
+
+// ----------------------------------------------------------------------------
+// Sections a write declares (ADR-4629 §8.6): one resolver, and the operations
+// that add or remove entries. Text in, text out.
+// ----------------------------------------------------------------------------
+
+/** A body section: a list the readers know, the session record, or a heading by its text. */
+export type StateSectionTarget =
+  | { readonly kind: 'decisions' | 'blockers' | 'session' }
+  | { readonly heading: string; readonly level?: number; readonly within?: string };
+
+/** One resolved section; the offsets are into the text it was resolved on. */
+export interface StateSectionSpan {
+  /** The heading text as the file has it. */
+  readonly heading: string;
+  readonly level: number;
+  /** The heading line. */
+  readonly start: number;
+  readonly bodyStart: number;
+  /** The heading that ends the section, or the end of the text. */
+  readonly end: number;
+}
+
+const SECTION_KIND_NAMES = Object.freeze({ decisions: 'Decisions', blockers: 'Blockers/Concerns', session: 'Session' });
+
+export function isStateSectionTarget(target: unknown): target is StateSectionTarget {
+  if (typeof target !== 'object' || target === null) return false;
+  const t = target as Record<string, unknown>;
+  const named = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
+  if (t['kind'] !== undefined) {
+    const kind = t['kind'];
+    return t['heading'] === undefined && typeof kind === 'string' && Object.prototype.hasOwnProperty.call(SECTION_KIND_NAMES, kind);
+  }
+  const level = t['level'];
+  return named(t['heading'])
+    && (level === undefined || (typeof level === 'number' && Number.isInteger(level) && level >= 1 && level <= 6))
+    && (t['within'] === undefined || named(t['within']));
+}
+
+/** The name a section goes by in assertions and reports, before its heading is known. */
+export function stateSectionName(target: StateSectionTarget): string {
+  return 'kind' in target ? SECTION_KIND_NAMES[target.kind] : target.heading;
+}
+
+/** The level a `within` parent stands at: one above the section inside it. */
+export function stateParentLevel(target: { readonly level?: number }): number {
+  return (target.level ?? 3) - 1;
+}
+
+/**
+ * The one rule for where a declared section is. A list section (`kind`) ends at
+ * the next heading of level 1-3 or of its own level, as the readers end it. A
+ * heading named by text, and the session section (which its writer treats so),
+ * end at the next heading of the same or a higher level.
+ */
+export function resolveStateSection(text: string, target: StateSectionTarget): StateSectionSpan | null {
+  if (!isStateSectionTarget(target)) return null;
+  const headings = tokenizeHeadings(text);
+  let index = -1;
+  if ('kind' in target) {
+    const kind = target.kind;
+    if (kind === 'session') {
+      index = headings.findIndex(isSessionHeading);
+      if (index < 0) index = headings.findIndex(isSessionContinuityHeading);
+    } else {
+      index = headings.findIndex((h) => isStateEntryHeading(kind, h));
+    }
+  } else {
+    const within = target.within;
+    const name = (value: string): string => (within === undefined ? value.trim() : value.trim().replace(/\s+/g, ' ')).toLowerCase();
+    let from = 0;
+    let to = headings.length;
+    if (within !== undefined) {
+      const parent = headings.findIndex((h) => h.level === stateParentLevel(target) && name(h.text) === name(within));
+      if (parent < 0) return null;
+      from = parent + 1;
+      const after = headings.findIndex((h, i) => i > parent && h.level <= headings[parent].level);
+      if (after >= 0) to = after;
+    }
+    index = headings.findIndex((h, i) => i >= from && i < to
+      && name(h.text) === name(target.heading) && (target.level === undefined || h.level === target.level));
+  }
+  if (index < 0) return null;
+  const heading = headings[index];
+  const listSection = 'kind' in target && target.kind !== 'session';
+  const next = headings.slice(index + 1).find((h) => (
+    listSection ? endsStateEntrySection(heading.level, h.level) : h.level <= heading.level
+  ));
+  return {
+    heading: heading.text,
+    level: heading.level,
+    start: heading.offset,
+    bodyStart: heading.offset + text.split('\n')[heading.line - 1].length + 1,
+    end: next ? next.offset : text.length,
+  };
+}
+
+const STATE_LIST_ITEM_OR_TABLE_ROW_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s|\|)/;
+
+/**
+ * `body` without the placeholder lines an entry takes the place of: each a
+ * "nothing here" wording (`isNothingWording`) that is a paragraph of its own,
+ * with no list item and no table row before the first child heading. A
+ * description paragraph or a comment stays, and so does a wording that answers
+ * a line ending in `:` or `?` (one ending in `yet` never answers), one in a
+ * code fence, and a child section's placeholder.
+ */
+export function stripPlaceholderLines(body: string): string {
+  const lines = body.split('\n');
+  const unfenced = maskFencedLines(body).split('\n');
+  const child = unfenced.findIndex((line) => /^ {0,3}#{1,6}\s/.test(line));
+  const end = child < 0 ? lines.length : child;
+  // What the readers see: a line inside a block comment is no entry and no placeholder.
+  const visible = blankBlockComments([...unfenced], new Map(tokenizeHeadings(body).map((h) => [h.line, h])));
+  if (visible.slice(0, end).some((line) => STATE_LIST_ITEM_OR_TABLE_ROW_RE.test(line))) return body;
+  const blank = (i: number): boolean => i < 0 || i >= end || lines[i].trim() === '';
+  // The last line with text above each line.
+  let last = '';
+  const above = lines.map((line) => {
+    const before = last;
+    if (line.trim() !== '') last = line.trimEnd();
+    return before;
+  });
+  const answers = (i: number): boolean => !/yet[\s()_*.]*$/i.test(lines[i]) && /[:?][*_]*$/.test(above[i]);
+  return lines
+    .filter((_, i) => !(i < end && isNothingWording(visible[i].trim()) && blank(i - 1) && blank(i + 1) && !answers(i)))
+    .join('\n');
+}
+
+/** `content` with a new section holding `entry` at its end. */
+export function scaffoldStateListSection(content: string, heading: string, entry: string): string {
+  return content.trimEnd() + '\n' + ['', heading, '', entry, ''].join('\n');
+}
+
+export type StateSectionOperation =
+  | {
+      readonly op: 'append-entry';
+      readonly target: StateSectionTarget;
+      readonly entry: string;
+      /** Add the section (inside `within`, the subsection) when the file has none. */
+      readonly create?: boolean;
+      /** Leave the file as it is when the section already holds the entry's line. */
+      readonly ifPresent?: 'skip';
+    }
+  | { readonly op: 'remove-entries'; readonly target: StateSectionTarget; readonly containing: string }
+  | {
+      readonly op: 'insert-table-row';
+      readonly target: StateSectionTarget;
+      readonly columns: ReadonlyArray<string>;
+      readonly cells: ReadonlyArray<string>;
+      /** The line above a table that is added to an existing section. */
+      readonly title?: string;
+      readonly create?: boolean;
+    };
+
+export interface StateSectionOperationResult {
+  content: string;
+  /** The heading of the section that was changed, as the file has it. */
+  updated: string[];
+  /** What was asked for and left alone. */
+  skipped: Array<{ field: string; reason: string }>;
+  data: Record<string, unknown>;
+  /** The lines the caller declared, and the one of them that speaks for all. */
+  entry?: { lines: string[]; by: string };
+  /** The addition stands inside a code fence that is never closed, so no reader sees it. */
+  unreadable?: boolean;
+}
+
+/** The body of a document, and where it starts in the document. */
+function stateBodyOf(content: string): { body: string; base: number } {
+  const body = frontmatterModule.stripFrontmatter(content);
+  return { body, base: content.length - body.length };
+}
+
+/**
+ * The part of `content` a span's entries live in: from the line after the
+ * heading, without the line break before the heading that follows.
+ */
+function stateSectionBounds(content: string, body: string, base: number, span: StateSectionSpan): { from: number; to: number } {
+  return { from: base + span.bodyStart, to: span.end < body.length ? base + span.end - 1 : content.length };
+}
+
+/** True when `offset` of the document lies in a code fence that is never closed. */
+function insideUnclosedFence(content: string, offset: number): boolean {
+  const { body, base } = stateBodyOf(content);
+  const line = body.slice(0, Math.max(0, offset - base)).split('\n').length - 1;
+  return markdownFencedBlocks(body.split('\n')).some((b) => b.closeLineIdx === -1 && line >= b.openLineIdx);
+}
+
+/** `content` changed by an addition that ends at `insertedUpTo`. */
+function stateAddition(
+  content: string,
+  target: StateSectionTarget,
+  insertedUpTo: number,
+  lines: string[],
+  by: string,
+  data: Record<string, unknown> = {},
+): StateSectionOperationResult {
+  const span = resolveStateSection(stateBodyOf(content).body, target);
+  return {
+    content,
+    updated: span ? [span.heading] : [],
+    skipped: [],
+    data,
+    entry: { lines, by },
+    ...(insideUnclosedFence(content, insertedUpTo) ? { unreadable: true } : {}),
+  };
+}
+
+function stateNothingDone(content: string, field: string, reason: string, data: Record<string, unknown> = {}): StateSectionOperationResult {
+  return { content, updated: [], skipped: [{ field, reason }], data };
+}
+
+/** The heading a missing list section is created with. */
+const SECTION_KIND_SCAFFOLDS = Object.freeze({ decisions: '## Decisions', blockers: '### Blockers', session: '## Session' });
+
+/** Add one entry at the end of its section, taking the place of the placeholder lines there. */
+export function appendStateEntry(
+  content: string,
+  change: Extract<StateSectionOperation, { op: 'append-entry' }>,
+): StateSectionOperationResult {
+  const { target, entry } = change;
+  const lines = entry.split(/\r?\n/);
+  const { body, base } = stateBodyOf(content);
+  const span = resolveStateSection(body, target);
+  if (span) {
+    const { from, to } = stateSectionBounds(content, body, base, span);
+    const section = content.slice(from, to);
+    if (change.ifPresent === 'skip' && section.split('\n').some((line) => line.trim() === entry.trim())) {
+      return stateNothingDone(content, stateSectionName(target), 'duplicate');
+    }
+    const head = content.slice(0, from) + stripPlaceholderLines(section).trimEnd() + '\n' + entry;
+    return stateAddition(`${head}\n${content.slice(to)}`, target, head.length - 1, lines, lines[0]);
+  }
+  if (!change.create) return stateNothingDone(content, stateSectionName(target), 'no_section');
+  // A new section: `next` holds the entry `tail` characters before its end.
+  const added = (next: string, tail: number, data: Record<string, unknown>): StateSectionOperationResult =>
+    stateAddition(next, target, next.length - tail - 1, lines, lines[0], data);
+  if ('kind' in target) {
+    return added(scaffoldStateListSection(content, SECTION_KIND_SCAFFOLDS[target.kind], entry), 1, { created: true });
+  }
+  const heading = `${'#'.repeat(target.level ?? 2)} ${target.heading}`;
+  if (target.within === undefined) return added(scaffoldStateListSection(content, heading, entry), 1, { created: true });
+  const parent = resolveStateSection(body, { heading: target.within, level: stateParentLevel(target), within: undefined });
+  if (parent === null) {
+    const parentHeading = `${'#'.repeat(stateParentLevel(target))} ${target.within}`;
+    return added(
+      scaffoldStateListSection(content, `${parentHeading}\n\n${heading}`, entry),
+      1,
+      { created: true, subsectionCreated: true },
+    );
+  }
+  const { from, to } = stateSectionBounds(content, body, base, parent);
+  const kept = content.slice(from, to).trimEnd();
+  const head = content.slice(0, from) + `${kept ? `${kept}\n\n` : ''}${heading}\n\n${entry}`;
+  return stateAddition(`${head}\n${content.slice(to)}`, target, head.length - 1, lines, lines[0], { subsectionCreated: true });
+}
+
+const STATE_BULLET_RE = /^([ \t]*)[-*+](?:\s|$)/;
+const STATE_THEMATIC_BREAK_RE = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+
+/** True when a section's visible lines still hold a list entry or a table row. */
+function holdsStateEntry(visible: string[]): boolean {
+  let rows = false;
+  return visible.some((line, i) => {
+    const text = line.trim();
+    if (!text.startsWith('|')) rows = false;
+    else if (rows) return true;
+    else rows = i > 0 && visible[i - 1].trim().startsWith('|') && isDelimiterRow(splitTableRow(text));
+    return (STATE_BULLET_RE.test(line) && !STATE_THEMATIC_BREAK_RE.test(line)) || /^[ \t]*\d+[.)]\s/.test(line);
+  });
+}
+
+const STATE_COMMENT_OPEN_RE = /^[ \t]*<!--/;
+
+/**
+ * The line after the entry that starts at `start`: where the readers end it, plus
+ * a unit of `closingLine` that opens indented under it, through its closing line;
+ * one at or left of the entry's indent ends it. For the entry that is removed
+ * (`removed`), a block quote there and a comment that never closes end it too,
+ * and stay.
+ */
+function stateEntryEnd(
+  lines: string[],
+  visible: string[],
+  headings: ReadonlyMap<number, unknown>,
+  closingLine: ReadonlyMap<number, number>,
+  lastClose: number,
+  start: number,
+  removed = false,
+  lastRawClose = -1,
+): number {
+  const opening = STATE_ITEM_RE.exec(visible[start]);
+  const indent = opening ? opening[1].length : 0;
+  const item = { indent, gap: false, placeholder: isEntryPlaceholder((opening?.[2] ?? '').trim()) };
+  let end = start + 1;
+  for (let i = start + 1; i < lines.length; i++) {
+    const close = closingLine.get(i);
+    const indented = lines[i].length - lines[i].trimStart().length > indent;
+    if (close !== undefined) {
+      if (!indented) break;
+      end = close + 1;
+      i = close;
+      item.gap = true;
+      continue;
+    }
+    const text = visible[i].trim();
+    if (headings.has(i + 1) || text.startsWith('|')) break;
+    if (removed && text.startsWith('>') && !indented) break;
+    // A mark the readers take for text: under the entry, with nothing that
+    // closes it further down, it is the entry's; otherwise it stays.
+    if (removed && STATE_COMMENT_OPEN_RE.test(visible[i]) && !(indented && i >= lastRawClose)) break;
+    if (text === '') {
+      item.gap = true;
+      continue;
+    }
+    if (isStateEntryBreak(text, i < lastClose) || STATE_LIST_FROM_ONE_RE.test(visible[i])
+      || !continuesStateEntry(item, visible[i])) break;
+    item.gap = false;
+    item.placeholder = false;
+    end = i + 1;
+  }
+  return end;
+}
+
+/**
+ * Remove each list entry whose first line holds the text after its bullet, as far
+ * as the readers take the entry to run. A bullet in front of the text is dropped.
+ * A section left without entries gets one `None`.
+ */
+export function removeStateEntries(
+  content: string,
+  change: Extract<StateSectionOperation, { op: 'remove-entries' }>,
+): StateSectionOperationResult {
+  const name = stateSectionName(change.target);
+  const { body, base } = stateBodyOf(content);
+  const span = resolveStateSection(body, change.target);
+  if (!span) return stateNothingDone(content, name, 'no_section', { sectionFound: false, matched: false });
+  const { from, to } = stateSectionBounds(content, body, base, span);
+  const section = content.slice(from, to);
+  const visibleOf = (text: string): string[] =>
+    blankBlockComments(maskFencedLines(text).split('\n'), new Map(tokenizeHeadings(text).map((h) => [h.line, h])));
+  const lines = section.split('\n');
+  const visible = visibleOf(section);
+  const pasted = STATE_BULLET_RE.exec(change.containing);
+  const needle = (pasted ? change.containing.slice(pasted[0].length).trim() : change.containing).toLowerCase();
+  const headings = new Map(tokenizeHeadings(section).map((h) => [h.line, h]));
+  // An entry that stays runs as the readers have it, fences and all, so no line
+  // under it is taken for an entry of its own; the removed one stops short of
+  // what is not its own.
+  const fences = new Map(markdownFencedBlocks(lines)
+    .filter((b) => b.closeLineIdx !== -1)
+    .map((b) => [b.openLineIdx, b.closeLineIdx]));
+  // The fences and comments as the readers have them: fences first, then the
+  // comments of what is left.
+  const units = new Map([...fences, ...blockCommentRanges(maskFencedLines(section).split('\n'), headings)]);
+  const closingLines = new Set(units.values());
+  const lastRawClose = lines.map((line) => line.includes('-->')).lastIndexOf(true);
+  // Found once, not per entry: a list may run to many thousands of lines.
+  const lastClose = visible.map((line) => line.includes('-->')).lastIndexOf(true);
+  const kept: string[] = [];
+  let matched = false;
+  for (let i = 0; i < lines.length;) {
+    const bullet = STATE_THEMATIC_BREAK_RE.test(visible[i]) ? null : STATE_BULLET_RE.exec(visible[i]);
+    if (!bullet) {
+      kept.push(lines[i++]);
+      continue;
+    }
+    const match = needle !== '' && lines[i].slice(bullet[0].length).toLowerCase().includes(needle);
+    const end = stateEntryEnd(lines, visible, headings, match ? units : fences, lastClose, i, match, lastRawClose);
+    if (match) {
+      matched = true;
+      // What stays directly below must not attach to the entry above: a fence or
+      // comment that goes may be all that parts them, and a quote or an unclosed
+      // mark is read as its next line. A blank line keeps the two apart.
+      if ((kept[kept.length - 1] ?? '').trim() !== '' && (visible[end] ?? '').trim() !== '' && !STATE_ITEM_RE.test(visible[end])
+        && (closingLines.has(end - 1) || /^[ \t]*(?:>|<!--)/.test(lines[end]))) kept.push('');
+      i = end;
+    }
+    // Line by line: spreading a long entry into one call overflows the stack.
+    while (i < end) kept.push(lines[i++]);
+  }
+  if (!matched) return stateNothingDone(content, name, 'no_match', { sectionFound: true, matched: false });
+
+  let next = kept.join('\n');
+  const left = visibleOf(next);
+  if (!holdsStateEntry(left)) {
+    const child = left.findIndex((line) => /^ {0,3}#{1,6}\s/.test(line));
+    const own = child < 0 ? kept : kept.slice(0, child);
+    const rest = child < 0 ? [] : kept.slice(child);
+    // Behind a fence that is never closed, a `None` would be a line of its code.
+    const open = markdownFencedBlocks(own).some((b) => b.closeLineIdx === -1);
+    if (!open && !own.some((line) => isNothingWording(line.trim()) && line.trim() !== '')) {
+      const above = own.join('\n').trimEnd();
+      next = `${above ? `${above}\n` : ''}\nNone\n${rest.length > 0 ? `\n${rest.join('\n')}` : ''}`;
+    }
+  }
+  return {
+    content: content.slice(0, from) + next + content.slice(to),
+    updated: [span.heading],
+    skipped: [],
+    data: { sectionFound: true, matched: true },
+  };
+}
+
+/** Add one row to the section's table of these columns, or add the table. */
+export function insertStateTableRow(
+  content: string,
+  change: Extract<StateSectionOperation, { op: 'insert-table-row' }>,
+): StateSectionOperationResult {
+  const { target, columns, title } = change;
+  const row = `| ${change.cells.map((cell) => escapeCell(cell.split(FIELD_LINE_BREAK_RE).join(' '))).join(' | ')} |`;
+  const header = `| ${columns.join(' | ')} |`;
+  const delimiter = `|${columns.map((column) => '-'.repeat(column.length + 2)).join('|')}|`;
+  const { body, base } = stateBodyOf(content);
+  const span = resolveStateSection(body, target);
+
+  if (!span) {
+    if (!change.create) return stateNothingDone(content, stateSectionName(target), 'no_section');
+    const scaffold = ['', `## ${stateSectionName(target)}`, '', header, delimiter, row, ''].join('\n');
+    const next = content.trimEnd() + '\n' + scaffold;
+    return stateAddition(next, target, next.length - 2, [header, delimiter, row], row, { created: true });
+  }
+
+  const from = base + span.bodyStart;
+  const section = content.slice(from, base + span.end).trimEnd();
+  const eol = /\r\n/.test(section) ? '\r\n' : '\n';
+  const lines = section.split(/\r?\n/);
+  // This table by its header cells: another table may share the section (#2245).
+  const headerIndex = lines.findIndex((line, i) => {
+    const next = lines[i + 1]?.trim();
+    if (!line.trim().startsWith('|') || line.trim().indexOf('|', 1) === -1 || !next?.startsWith('|')) return false;
+    const cells = splitTableRow(line);
+    const under = splitTableRow(lines[i + 1]);
+    return isDelimiterRow(under) && under.length === cells.length && cells.length === columns.length
+      && cells.every((cell, c) => cell.trim().toLowerCase() === columns[c].toLowerCase());
+  });
+  const spliced = (next: string, endOfRow: number, added: string[]): StateSectionOperationResult => stateAddition(
+    content.slice(0, from) + next + content.slice(from + section.length), target, from + endOfRow, added, row,
+  );
+
+  if (headerIndex < 0) {
+    const added = [...(title === undefined ? [] : [title]), header, delimiter, row];
+    const next = [section, ...(title === undefined ? [] : [title, '']), header, delimiter, row, ''].join(eol);
+    return spliced(next, next.length - eol.length - 1, added);
+  }
+  const delimiterIndex = headerIndex + 1;
+  // Every `|` line after the delimiter is a row, ragged ones included.
+  let last = delimiterIndex;
+  while (lines[last + 1]?.trim().startsWith('|')) last++;
+  if (last === delimiterIndex) {
+    // An empty table: its own "nothing here" line gives way to the row.
+    const first = lines.findIndex((line, i) => i > delimiterIndex && line.trim() !== '');
+    if (first > 0 && isNothingWording(lines[first].trim())) lines.splice(first, 1);
+  }
+  lines.splice(last + 1, 0, row);
+  return spliced(lines.join(eol), lines.slice(0, last + 2).join(eol).length - 1, [row]);
+}
+

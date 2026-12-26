@@ -95,4 +95,4 @@ Workflows match these markers to detect agent completion:
 - `## PHASE COMPLETE` (all plans in phase done)
 - `## Self-Check: FAILED` (summary self-check)
 
-> **NOTE:** `## PLAN COMPLETE` is the gsd-executor's completion marker but execute-phase.md does not regex-match it. Instead, it detects executor completion via spot-checks (SUMMARY.md existence, git commit state). This is intentional behavior, not a mismatch.
+> **NOTE:** `## PLAN COMPLETE` is the gsd-executor's completion marker but execute-phase.md does not regex-match it. Instead, it detects executor completion via spot-checks (a SUMMARY.md that is not `status: blocked`, git commit state). This is intentional behavior, not a mismatch.

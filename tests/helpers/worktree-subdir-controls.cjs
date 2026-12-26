@@ -18,7 +18,6 @@ const path = require('node:path');
 
 const { runGsdToolsAsync, cleanup } = require('../helpers.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
-const { GIT_TIMEOUT_MS } = require('./timeouts.cjs');
 const { gitOrThrow } = require('./git-fixture.cjs');
 
 const GIT_ENV = {
@@ -64,8 +63,9 @@ function write(file, body = '') {
   fs.writeFileSync(file, body);
 }
 
+/** No `timeoutMs`: with several full runs on one machine `git status` took more than 15 s, so only the seam's backstop bounds it. */
 function git(args, cwd) {
-  return gitOrThrow(args, { cwd, env: { ...process.env, ...GIT_ENV }, timeoutMs: GIT_TIMEOUT_MS }).trim();
+  return gitOrThrow(args, { cwd, env: { ...process.env, ...GIT_ENV } }).trim();
 }
 
 /** Main checkout with tracked `.planning`, a linked worktree of it, and a sub directory in that worktree. */

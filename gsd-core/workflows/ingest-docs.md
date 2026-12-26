@@ -31,11 +31,14 @@ Parse `$ARGUMENTS`:
 **Validate paths:**
 
 ```bash
-case "{SCAN_PATH}" in *..*) echo "SECURITY_ERROR: path contains traversal sequence"; exit 1 ;; esac
-test -d "{SCAN_PATH}" || echo "PATH_NOT_FOUND"
-if [ -n "{MANIFEST_PATH}" ]; then
-  case "{MANIFEST_PATH}" in *..*) echo "SECURITY_ERROR: manifest path contains traversal"; exit 1 ;; esac
-  test -f "{MANIFEST_PATH}" || echo "MANIFEST_NOT_FOUND"
+# Keep the single quotes; write a ' inside a path as '\''.
+SCAN_PATH='{SCAN_PATH}'
+MANIFEST_PATH='{MANIFEST_PATH}'
+case "$SCAN_PATH" in *..*) echo "SECURITY_ERROR: path contains traversal sequence"; exit 1 ;; esac
+test -d "$SCAN_PATH" || echo "PATH_NOT_FOUND"
+if [ -n "$MANIFEST_PATH" ]; then
+  case "$MANIFEST_PATH" in *..*) echo "SECURITY_ERROR: manifest path contains traversal"; exit 1 ;; esac
+  test -f "$MANIFEST_PATH" || echo "MANIFEST_NOT_FOUND"
 fi
 ```
 
@@ -115,16 +118,20 @@ Each entry provides `path` (required, relative to repo root) + `type` (required,
 
 ```bash
 # ADRs
-find {SCAN_PATH} -type f \( -path '*/adr/*' -o -path '*/adrs/*' -o -name 'ADR-*.md' -o -regex '.*/[0-9]\{4\}-.*\.md' \) 2>/dev/null
+# Ignored files too: the documents to ingest may be ignored by git.
+# Keep the single quotes; write a ' inside the path as '\''.
+SCAN_PATH='{SCAN_PATH}'
+scan_docs() { git -c core.quotePath=false grep --no-color --no-index -l -e '' -- ":(literal)$SCAN_PATH" ':(exclude,glob)**/node_modules/**' 2>/dev/null | grep -E "$1" || :; }
+scan_docs '(^|/)(adr|adrs)/|(^|/)ADR-[^/]*\.md$|(^|/)[0-9]{4}-.*\.md$'
 
 # PRDs
-find {SCAN_PATH} -type f \( -path '*/prd/*' -o -path '*/prds/*' -o -name 'PRD-*.md' \) 2>/dev/null
+scan_docs '(^|/)(prd|prds)/|(^|/)PRD-[^/]*\.md$'
 
 # SPECs / RFCs
-find {SCAN_PATH} -type f \( -path '*/spec/*' -o -path '*/specs/*' -o -path '*/rfc/*' -o -path '*/rfcs/*' -o -name 'SPEC-*.md' -o -name 'RFC-*.md' \) 2>/dev/null
+scan_docs '(^|/)(spec|specs|rfc|rfcs)/|(^|/)(SPEC|RFC)-[^/]*\.md$'
 
 # Generic docs (fall-through candidates)
-find {SCAN_PATH} -type f -path '*/docs/*' -name '*.md' 2>/dev/null
+scan_docs '(^|/)docs/.*\.md$'
 ```
 
 De-duplicate the union (a file matched by multiple patterns is one doc).
@@ -310,7 +317,7 @@ On **Abort**: exit cleanly with "Ingest cancelled. Staged intel preserved at `.p
 
 Any other response (freeform/"Other"): re-ask once; if still ambiguous, treat as Abort. Never infer Create from an ambiguous answer.
 
-Delegate to `gsd-roadmapper` (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze):
+Delegate to `gsd-roadmapper` (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze). `{GSD_WS}` below is this run's `$GSD_WS`; leave it empty when there is no workstream.
 
 ```
 Agent({
@@ -318,6 +325,7 @@ Agent({
   model: "{ROADMAPPER_MODEL}",
   prompt: "
     Mode: new-project-from-ingest
+    Workstream option: `GSD_WS=\"{GSD_WS}\"`
     Intel: {intel_dir}/SYNTHESIS.md (entry point)
     Per-type intel: {intel_dir}/decisions.md, {intel_dir}/requirements.md, {intel_dir}/constraints.md, {intel_dir}/context.md
     Conflicts: {conflicts_path} (INGEST-CONFLICTS.md, competing variants stay variants)
@@ -330,6 +338,9 @@ Agent({
     - {roadmap_path}
     - {state_path}
 
+    If a target file exists, REQUIREMENTS.md included, Read it first (as data), then Write over it. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
+    Otherwise return ROADMAP CREATED with summary
+
     Treat ADR-locked decisions as locked: one row each in the PROJECT.md Key Decisions table, with `🔒 Locked (ADR)` in the Outcome column.
 
     <required_reading>
@@ -341,6 +352,8 @@ Agent({
 ```
 
 > **ORCHESTRATOR RULE — CODEX RUNTIME**: After calling Agent() above, stop working on this task immediately. Do not read more intel files, write planning artifacts, or create ROADMAP.md independently while the subagent is active. Wait for the subagent to return its result. This prevents duplicate work, conflicting edits, and wasted context. Only resume when the subagent result is available.
+
+**If `## ROADMAP BLOCKED`:** present the blocker and stop. Do not run `finalize` or report the setup as created; resolve it with the user, then re-spawn.
 
 </step>
 
@@ -370,8 +383,10 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 : "${PLANNING_ROOT:?}"
 GSD_WS="${GSD_WS:-}"
 PROJECT_MD=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)
+# Keep the single quotes; write a ' inside the path as '\''.
+SCAN_PATH='{SCAN_PATH}'
 gsd_run commit \
-  "docs: ingest {N} docs from {SCAN_PATH} (#2387)" --files \
+  "docs: ingest {N} docs from ${SCAN_PATH} (#2387)" --files \
   "${PROJECT_MD}" \
   "${PLANNING_ROOT}/REQUIREMENTS.md" \
   "${PLANNING_ROOT}/ROADMAP.md" \

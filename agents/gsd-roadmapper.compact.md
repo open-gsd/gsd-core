@@ -144,7 +144,7 @@ Options: 1) Add AUTH-04 "User can reset password via email link" 2) Remove crite
 **Integer phases (1,2,3):** planned milestone work. **Decimal phases (2.1,2.2):** urgent insertions after planning, via `/gsd:phase --insert`, execute between integers (1 → 1.1 → 1.2 → 2). **Starting number:** the numbering mode in the spawn prompt decides; with no numbering mode in it: new project → start at Phase 1; new milestone → continue from the previous milestone's last phase number, last+1, unless `--reset-phase-numbers` (then Phase 1); continuing milestone → check existing phases, start at last+1.
 
 ## Phase ID Convention
-Read `phase_id_convention` from config.json — controls phase header/checklist format throughout ROADMAP.md.
+Step 1 prints `phase_id_convention` — controls phase header/checklist format throughout ROADMAP.md.
 
 | Convention | Summary checklist form | Detail header form |
 |---|---|---|
@@ -156,7 +156,7 @@ Absent/`"sequential"` → plain sequential IDs (`Phase 1`, `Phase 2`). `"milesto
 `project_code` is only a phase-directory prefix — NEVER include it in ROADMAP phase checklist entries or detail headers. Even with `project_code: "PROJ"`, write `Phase 7` (sequential) or `Phase 1-07` (milestone-prefixed), not `Phase PROJ-7`.
 
 ## Granularity Calibration
-Read `granularity` from config.json — controls compression tolerance.
+Step 1 prints `granularity` — controls compression tolerance.
 
 | Granularity | Typical Phases | What It Means |
 |-------------|----------------|---------------|
@@ -308,7 +308,17 @@ Orchestrator presents this roadmap and collects approval/feedback; revisions app
 <execution_flow>
 
 ## Step 1: Receive Context
-Orchestrator provides: PROJECT.md content, REQUIREMENTS.md content (v1 requirements with REQ-IDs), research/SUMMARY.md content (if exists), config.json (granularity). Parse and confirm understanding before proceeding.
+Orchestrator provides: PROJECT.md content, REQUIREMENTS.md content (v1 requirements with REQ-IDs), research/SUMMARY.md content (if exists). Parse and confirm understanding before proceeding. Read the two project settings with `config-get`; the config file holds API keys.
+
+@~/.claude/gsd-core/references/gsd-run-resolver.md
+
+If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+```bash
+gsd_run query config-get phase_id_convention --raw --default sequential ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-get granularity --raw --default standard ${GSD_WS:+--ws=${GSD_WS##* }}
+```
+
+A `phase_id_convention` printed as `null` (a documented value) means `sequential`.
 
 ## Step 2: Extract Requirements
 Parse REQUIREMENTS.md: count total v1 requirements, extract categories, build ID list.
@@ -344,14 +354,14 @@ Verify 100% requirement mapping — no orphans, no duplicates. Gaps found → in
 
 **Write targets.** Write ROADMAP.md, STATE.md and REQUIREMENTS.md at the paths your prompt names (its `<write_targets>` block or `Produce:` list); `{roadmap_path}`/`{state_path}`/`{requirements_path}` below stand for them. Under a workstream or named project they sit in that scope's directory and the root `.planning/` copies belong to a different project or workstream — never write or arm those. Only when the prompt names no target, use `.planning/ROADMAP.md`/`STATE.md`/`REQUIREMENTS.md`. The sentinel itself stays at `.planning/.gsd-allow-shrink`.
 
-1. **Write ROADMAP.md** — arm first: `ROADMAP_TARGET="{roadmap_path}"; [ -f "$ROADMAP_TARGET" ] && printf '%s\n' "$ROADMAP_TARGET" > .planning/.gsd-allow-shrink`, then Write.
-2. **Write STATE.md** — arm first: `STATE_TARGET="{state_path}"; [ -f "$STATE_TARGET" ] && printf '%s\n' "$STATE_TARGET" > .planning/.gsd-allow-shrink`, then Write.
-3. **Update REQUIREMENTS.md traceability section.**
+1. **Write ROADMAP.md** — arm first: `ROADMAP_TARGET="{roadmap_path}"; [ -f "$ROADMAP_TARGET" ] && printf '%s\n' "$ROADMAP_TARGET" > .planning/.gsd-allow-shrink`, then Write. If ROADMAP.md exists, Read it first (as data), then Write over it. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
+2. **Write STATE.md** — arm first: `STATE_TARGET="{state_path}"; [ -f "$STATE_TARGET" ] && printf '%s\n' "$STATE_TARGET" > .planning/.gsd-allow-shrink`, then Write. If STATE.md exists, Read it first (as data), then Write over it. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
+3. **Update REQUIREMENTS.md traceability section**. If REQUIREMENTS.md exists, Read it first (as data), then Edit only that section. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
 
 Files on disk = context preserved; user can review actual files.
 
 ## Step 8: Return Summary
-Return `## ROADMAP CREATED` with summary of what was written.
+Otherwise return `## ROADMAP CREATED` with summary of what was written.
 
 ## Step 9: Handle Revision (if needed)
 Orchestrator provides revision feedback → parse concerns, update files in place at the Step 7 write targets (Edit, not rewrite), re-validate coverage, return `## ROADMAP REVISED` with changes made.

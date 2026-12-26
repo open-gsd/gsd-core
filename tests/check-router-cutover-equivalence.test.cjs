@@ -36,6 +36,9 @@
  * code: the record path used to be read uncontained, and a path escaping the
  * project directory is now the usage failure every sibling gate raises.
  *
+ * `prohibition-enforcement-json-flag-without-value` was changed by #6089: a
+ * `--json` without a value is refused as `Missing value for --json`.
+ *
  * The E10 phase-number arm migrates to the ADR-2008 environment contract (#5318);
  * its successful payload remains identical to the captured pre-move result.
  *
@@ -297,13 +300,11 @@ describe('R1 router export surface', () => {
     'cmdTddRedEvidence',
     'cmdCheckPredicate',
     'buildPredicateDeps',
-    'parsePredicateFlags',
-    'partitionPredicateArgs',
     'readPhaseScope',
   ];
 
-  test('there are exactly 15 exports and every one is a function', () => {
-    assert.strictEqual(EXPECTED.length, 15);
+  test('there are exactly 13 exports and every one is a function', () => {
+    assert.strictEqual(EXPECTED.length, 13);
     for (const name of EXPECTED) {
       assert.strictEqual(typeof router[name], 'function', `${name} is a function`);
     }

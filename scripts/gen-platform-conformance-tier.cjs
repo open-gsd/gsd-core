@@ -363,6 +363,12 @@ const ALWAYS_REAL_OS = new Map([
       '(#4384/#4421); its win32 branch (drive letters, \\ separator) is unreachable on Linux. The test ' +
       "file's only content signal was a node-only spawnSync, which #6002 deliberately ignores.",
   ],
+  [
+    'tests/cli-surface-last-verbs.test.cjs',
+    'Checks that a refused call of a verb that writes or deletes changes nothing (#6090): git ' +
+      'worktrees, locks and paths under the resolved temp directory, with the sandbox home set through ' +
+      'withHome (no windows-env-var token in the file).',
+  ],
   // #6638: files whose real-OS run is the point, declared here because they build their env with
   // isolatedEnv(), which sets HOME and USERPROFILE without the `windows-env-var` token appearing in
   // the file. The sandbox home is what each one asserts against, so a Windows run is what proves it.
@@ -452,6 +458,18 @@ const ALWAYS_REAL_OS = new Map([
     'Asserts that runtime home resolution stays inside the sandbox home while hostile ambient config ' +
       'keys leak into the child; the home resolves through USERPROFILE on Windows.',
   ],
+  // #7307: its git and node spawns moved onto the process seam, which left no spawn token in the file.
+  [
+    'tests/commit-files-pathspec.test.cjs',
+    'Drives real git staging, pathspec and sequencer behavior on real paths (--files values that start ' +
+      'with a dash, assume-unchanged entries, sub-repos), where Windows git and path semantics differ.',
+  ],
+  // #5807: split from part 3, which keeps the one test whose text names a platform.
+  [
+    'tests/codex-config-agents-part-4.test.cjs',
+    'Runs the shipped Codex installer over user config.toml files with CRLF and multiline values; these ' +
+      'install-driving blocks ran on the Windows lane as part of codex-config-agents-part-3.test.cjs.',
+  ],
 ]);
 
 /**
@@ -473,7 +491,7 @@ const ALWAYS_REAL_OS = new Map([
  * so a CRLF signal pulls in Windows-relevant files already covered by the
  * general tier, not a macOS-narrowing one.
  */
-const CANONICAL_TMPDIR_HELPERS = ['canonicalizePath', 'createCanonicalTempDir', 'runGateWithStatFailure'];
+const CANONICAL_TMPDIR_HELPERS = ['canonicalizePath', 'createCanonicalTempDir', 'runGateWithStatFailure', 'makeLockProject'];
 const canonicalTmpdirCall = new RegExp(String.raw`\b(?:${CANONICAL_TMPDIR_HELPERS.join('|')})\s*\(`);
 
 const MACOS_CATEGORIES = [
@@ -486,7 +504,8 @@ const MACOS_CATEGORIES = [
   { name: 'realpath', test: (content) => /\brealpath(Sync)?\b/.test(content) },
   // #5798: tests/helpers.cjs wraps that normalization in canonicalizePath / createCanonicalTempDir,
   // and tests/helpers/fs-failure.cjs's runGateWithStatFailure canonicalizes the phase directory it
-  // mocks. A test that calls any of them needs the real macOS tmpdir symlink without naming realpath.
+  // mocks; tests/helpers/router-locks.cjs's makeLockProject copies into a canonical scratch directory
+  // (#6089). A test that calls any of them needs the real macOS tmpdir symlink without naming realpath.
   {
     name: 'canonical-tmpdir',
     test: (content) => canonicalTmpdirCall.test(content),

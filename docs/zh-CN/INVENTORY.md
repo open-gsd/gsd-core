@@ -431,7 +431,7 @@
 | `runtime-homes.cjs` | 规范的运行时 → 全局配置/技能目录映射；对所有 15 个运行时的一流支持，包括 Hermes 嵌套布局和 Cline 基于规则的排除（#3126） |
 | `runtime-slash.cjs` | 运行时感知的斜杠命令格式化器 — 在面向用户的输出和持久化产物中发出 `/gsd-<cmd>`（基于技能的运行时）和 `$gsd-<cmd>`（codex）的单一真实来源（#3584） |
 | `schema-detect.cjs` | ORM 模式的模式漂移检测（Prisma、Drizzle、Supabase、TypeORM、Payload）；导出 `detectSchemaFiles`、`detectSchemaOrm`、`checkSchemaDrift`、`SCHEMA_PATTERNS`、`ORM_INFO` |
-| `secrets.cjs` | 集成密钥的密钥配置掩码约定（`****<last-4>`）；导出 `SECRET_CONFIG_KEYS`、`isSecretKey`、`maskSecret`、`maskIfSecret` |
+| `secrets.cjs` | 集成密钥的密钥配置掩码约定（`****<last-4>`）；导出 `SECRET_CONFIG_KEYS`、`isSecretKey`、`maskSecret`、`maskIfSecret`、`maskConfigSecrets` |
 | `semver-compare.cjs` | 共享 semver 比较策略帮助器（`compareSemverCore`、稳定三元组验证、规范化元组解析），由更新检查钩子、statusline 开发安装检测和变更集提取范围逻辑使用（#10） |
 | `security.cjs` | 路径遍历防护、提示注入检测、安全 JSON/shell 帮助器 |
 | `shell-command-projection.cjs` | 托管钩子序列化的运行时感知 shell 命令投影：根据运行时/平台决定 PowerShell 调用操作符使用，并规范化 Windows 脚本路径令牌 |

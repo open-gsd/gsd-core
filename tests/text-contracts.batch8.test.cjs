@@ -178,6 +178,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     'gsd-core/workflows/diagnose-issues.md',
     'gsd-core/workflows/discuss-phase.md',
     'gsd-core/workflows/execute-phase.md',
+    'gsd-core/workflows/execute-phase/steps/human-needed-uat.md',
     'gsd-core/workflows/execute-phase/steps/pre-execute-gate-hooks.md',
     'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md',
     'gsd-core/workflows/execute-phase/steps/wave-post-gate-hooks.md',
@@ -189,6 +190,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     'gsd-core/workflows/pause-work.md',
     'gsd-core/workflows/plan-phase.md',
     'gsd-core/workflows/plan-phase/steps/auto-advance-check.md',
+    'gsd-core/workflows/plan-phase/steps/plan-post-gates.md',
     'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md',
     'gsd-core/workflows/progress.md',
     'gsd-core/workflows/quick.md',
@@ -592,23 +594,23 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         ['archived_debt gone from step 1.6 (#3782)', 'gsd-core/workflows/progress.md', within('**Step 1.6: Cross-phase health check**', '**Step 1.7:', eraseAll('archived_debt')), 'progress-debt-segmentation-guard', /archived debt must be tracked as its own value/],
         ['the archived-milestones label gone from step 1.6 (#3782)', 'gsd-core/workflows/progress.md', within('**Step 1.6: Cross-phase health check**', '**Step 1.7:', erase(/items still open in archived milestones\)/g)), 'progress-debt-segmentation-guard', /warning header must label the archived segment/],
         // execute-phase-human-needed-uat-merge
-        ['the Step A heading renamed in execute-phase (#5845)', 'gsd-core/workflows/execute-phase.md', eraseAll('**Step A: Persist human verification items'), 'execute-phase-human-needed-uat-merge', /marker .*Step A.* not found/],
-        ['the Step B heading renamed in execute-phase (#5845)', 'gsd-core/workflows/execute-phase.md', eraseAll('**Step B: Present to user**'), 'execute-phase-human-needed-uat-merge', /closing marker .* not found/],
-        ['the test -f check gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('test -f')), 'execute-phase-human-needed-uat-merge', /Step A must run a literal `test -f` existence check/],
-        ['the template gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('status: testing')), 'execute-phase-human-needed-uat-merge', /Step A must still carry the template/],
-        ['the template ahead of the existence check in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => step.replace('\n', '\nstatus: testing\n')), 'execute-phase-human-needed-uat-merge', /existence check must precede the create-from-template block/],
-        ['"keep every recorded result" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/keep every recorded result/gi)), 'execute-phase-human-needed-uat-merge', /must keep every recorded result/],
-        ['"Keep status and started unchanged" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/Keep `status` and `started` unchanged/g)), 'execute-phase-human-needed-uat-merge', /must keep status and started unchanged/],
-        ['"never reset/overwrite/replace" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/never (reset|overwrite|replace)/gi)), 'execute-phase-human-needed-uat-merge', /must never be reset, overwritten or replaced/],
-        ['"not already present" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/not already present/gi)), 'execute-phase-human-needed-uat-merge', /only items not already present are appended/],
-        ['"matched by description" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/matched by description/gi)), 'execute-phase-human-needed-uat-merge', /items must be matched by description/],
-        ['"result: [pending]" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/result: \[pending\]/g)), 'execute-phase-human-needed-uat-merge', /appended items must be pending/],
-        ['the Summary recompute gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/recompute the `## Summary` counts/gi)), 'execute-phase-human-needed-uat-merge', /Summary counts must be recomputed/],
-        ['the nothing-to-append rule gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/nothing to append[^.]{0,500}(no write|do not write|skip)[^.]{0,500}commit/gi)), 'execute-phase-human-needed-uat-merge', /nothing to append must mean no write or commit/],
-        ['"passed: 0" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/passed: 0/g)), 'execute-phase-human-needed-uat-merge', /still create the template with passed: 0/],
-        ['the original commit message gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('test({phase_num}): persist human verification items as UAT')), 'execute-phase-human-needed-uat-merge', /commit with the original message/],
-        ['a mv of the old file added to Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\nmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
-        ['"do not rename" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/do not rename/gi)), 'execute-phase-human-needed-uat-merge', /say not to rename the old file/],
+        ['the Step A heading renamed in execute-phase (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', eraseAll('**Step A: Persist human verification items'), 'execute-phase-human-needed-uat-merge', /marker .*Step A.* not found/],
+        ['the Step B heading renamed in execute-phase (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', eraseAll('**Step B: Present to user**'), 'execute-phase-human-needed-uat-merge', /closing marker .* not found/],
+        ['the test -f check gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('test -f')), 'execute-phase-human-needed-uat-merge', /Step A must run a literal `test -f` existence check/],
+        ['the template gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('status: testing')), 'execute-phase-human-needed-uat-merge', /Step A must still carry the template/],
+        ['the template ahead of the existence check in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => { const body = step.indexOf('\n') + 1; return `${step.slice(0, body)}status: testing\n${step.slice(body)}`; }), 'execute-phase-human-needed-uat-merge', /existence check must precede the create-from-template block/],
+        ['"keep every recorded result" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/keep every recorded result/gi)), 'execute-phase-human-needed-uat-merge', /must keep every recorded result/],
+        ['"Keep status and started unchanged" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/Keep `status` and `started` unchanged/g)), 'execute-phase-human-needed-uat-merge', /must keep status and started unchanged/],
+        ['"never reset/overwrite/replace" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/never (reset|overwrite|replace)/gi)), 'execute-phase-human-needed-uat-merge', /must never be reset, overwritten or replaced/],
+        ['"not already present" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/not already present/gi)), 'execute-phase-human-needed-uat-merge', /only items not already present are appended/],
+        ['"matched by description" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/matched by description/gi)), 'execute-phase-human-needed-uat-merge', /items must be matched by description/],
+        ['"result: [pending]" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/result: \[pending\]/g)), 'execute-phase-human-needed-uat-merge', /appended items must be pending/],
+        ['the Summary recompute gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/recompute the `## Summary` counts/gi)), 'execute-phase-human-needed-uat-merge', /Summary counts must be recomputed/],
+        ['the nothing-to-append rule gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/nothing to append[^.]{0,500}(no write|do not write|skip)[^.]{0,500}commit/gi)), 'execute-phase-human-needed-uat-merge', /nothing to append must mean no write or commit/],
+        ['"passed: 0" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/passed: 0/g)), 'execute-phase-human-needed-uat-merge', /still create the template with passed: 0/],
+        ['the original commit message gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('test({phase_num}): persist human verification items as UAT')), 'execute-phase-human-needed-uat-merge', /commit with the original message/],
+        ['a mv of the old file added to Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\nmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['"do not rename" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/do not rename/gi)), 'execute-phase-human-needed-uat-merge', /say not to rename the old file/],
         // secure-phase-single-writer
         ['Write added to the security auditor tools (#2119)', 'agents/gsd-security-auditor.md', (text) => text.replace('  - Read\n', '  - Read\n  - Write\n'), 'secure-phase-single-writer', /Write must not be in auditor tools/],
         ['Edit added to the security auditor tools (#2119)', 'agents/gsd-security-auditor.md', (text) => text.replace('  - Read\n', '  - Read\n  - Edit\n'), 'secure-phase-single-writer', /Edit must not be in auditor tools/],
@@ -731,8 +733,8 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         ['the top-level permissions block gone (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { delete d.permissions; }), 'reviewed-or-maintainer-workflow', /no top-level permissions block/],
         ['a ruleset without a rules array (#5607)', '.github/rulesets/next-queue.json', () => '{}', 'reviewed-or-maintainer-workflow', /no rules array/],
         ['a required_status_checks rule without its checks list (#5607)', '.github/rulesets/next-queue.json', (text) => { const spec = JSON.parse(text); spec.rules.push({ type: 'required_status_checks' }); return JSON.stringify(spec, null, 2); }, 'reviewed-or-maintainer-workflow', /a required_status_checks rule without its checks list/],
-        ['a mv indented 60 spaces in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n${' '.repeat(60)}mv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
-        ['a git mv with 30 spaces after git in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\ngit${' '.repeat(30)}mv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['a mv indented 60 spaces in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n${' '.repeat(60)}mv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['a git mv with 30 spaces after git in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\ngit${' '.repeat(30)}mv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
         ['a Track outstanding_debt line with 50 spaces after Track: in step 1.6 (#3782)', 'gsd-core/workflows/progress.md', within('**Step 1.6: Cross-phase health check**', '**Step 1.7:', (step) => `${step}\nTrack:${' '.repeat(50)}\`outstanding_debt\`${' '.repeat(50)}\u2014${' '.repeat(50)}\`summary.total_items\`\n`), 'progress-debt-segmentation-guard', /outstanding_debt must not read the cross-population summary\.total_items/],
         ['an inline verification fence 300 whitespace characters after its label in the manager (#1523)', 'gsd-core/workflows/manager.md', within('### Compound Action', '### Discuss Phase N', (block) => `${block}\nInline verification:${' '.repeat(300)}\`\`\`\nSkill(skill="gsd-verify-work", args="{PHASE_NUM}")\n\`\`\`\n`), 'ui-review-next-guidance', /must not carry an inline verification fence/],
         ['a null pull_request_review trigger (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.pull_request_review = null; }), 'reviewed-or-maintainer-workflow', /must trigger on target, review and merge_group events only \(pull_request_review has no configuration\)/],
@@ -741,9 +743,9 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         ['a ruleset that is JSON null (#5607)', '.github/rulesets/next-queue.json', () => 'null', 'reviewed-or-maintainer-workflow', /no rules array/],
         ['a null rule in a ruleset (#5607)', '.github/rulesets/next-queue.json', (text) => { const spec = JSON.parse(text); spec.rules.push(null); return JSON.stringify(spec, null, 2); }, 'reviewed-or-maintainer-workflow', /a rule that is not an object/],
         ['a null entry in a required checks list (#5607)', '.github/rulesets/next-queue.json', (text) => { const spec = JSON.parse(text); spec.rules.push({ type: 'required_status_checks', parameters: { required_status_checks: [null] } }); return JSON.stringify(spec, null, 2); }, 'reviewed-or-maintainer-workflow', /a required status check that is not an object/],
-        ['a mv after a form feed in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n\fmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
-        ['a mv after a vertical tab in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n\vmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
-        ['a git mv separated by a form feed in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\ngit\fmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['a mv after a form feed in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n\fmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['a mv after a vertical tab in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n\vmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['a git mv separated by a form feed in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\ngit\fmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
         // ---- group 3: doc-writer-no-run-mode (both variants, every asserted phrase)
         ...['agents/gsd-doc-writer.md', 'agents/gsd-doc-writer.compact.md'].flatMap((rel) => [
           [`no standalone run mode gone from getting-started in ${rel} (#4928)`, rel, within('<template_getting_started>', '</template_getting_started>', erase(/no\s+standalone\s+run\s+mode/gi)), 'doc-writer-no-run-mode', /getting-started "First run" must fall back to an explicit/],
@@ -840,7 +842,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         // ---- check-predicate-dispatch-phase-flags-4483
         ...[
           ['execute-phase/steps/verify-phase-goal.md', ['--phase-dir', '--phase-number']],
-          ['plan-phase.md', ['--phase-dir', '--phase-number', '--phase-req-ids']],
+          ['plan-phase/steps/plan-post-gates.md', ['--phase-dir', '--phase-number', '--phase-req-ids']],
           ['plan-phase/steps/plan-pre-dispatch.md', ['--phase-dir', '--phase-number', '--phase-req-ids']],
           ['ship.md', ['--phase-dir', '--phase-number']],
           ['verify-work.md', ['--phase-dir', '--phase-number']],
@@ -1510,9 +1512,9 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
       const STEP_A = '**Step A: Persist human verification items';
       const STEP_B = '**Step B: Present to user**';
       const withoutNothingToAppend = (step) => step.replace(/nothing to append[^.]{0,500}(no write|do not write|skip)[^.]{0,500}commit/gi, '');
-      gapCases('"nothing to append" and "skip"', 'gsd-core/workflows/execute-phase.md', 'execute-phase-human-needed-uat-merge',
+      gapCases('"nothing to append" and "skip"', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md','execute-phase-human-needed-uat-merge',
         (text, gap) => within(STEP_A, STEP_B, (step) => `${withoutNothingToAppend(step)}\nnothing to append${'x'.repeat(gap)}skip y commit\n`)(text), 500, /nothing to append must mean no write or commit/);
-      gapCases('"skip" and "commit"', 'gsd-core/workflows/execute-phase.md', 'execute-phase-human-needed-uat-merge',
+      gapCases('"skip" and "commit"', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md','execute-phase-human-needed-uat-merge',
         (text, gap) => within(STEP_A, STEP_B, (step) => `${withoutNothingToAppend(step)}\nnothing to append skip${'y'.repeat(gap)}commit\n`)(text), 500, /nothing to append must mean no write or commit/);
 
       // init-debug-workflow-contract: `null` ... read this workflow in full, one gap.
@@ -1835,6 +1837,11 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
             if (fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8').includes('mcp__context7__resolve-library-id')) keep.add(rel);
           }
           // Any scan-surface file may go (only this contract runs here), except the ones the contract needs.
+          // Each scanned folder keeps one file, so that only the total count is at its bound.
+          const folderOf = (rel) => rel.split('/')[0];
+          for (const rel of scanSurface(root)) {
+            if (![...keep].some((kept) => folderOf(kept) === folderOf(rel))) keep.add(rel);
+          }
           const removable = scanSurface(root).filter((rel) => !keep.has(rel));
           const excess = scanSurface(root).length - surface;
           assert.ok(excess >= 0 && excess <= removable.length, 'the copy can be trimmed to the boundary');
@@ -2093,7 +2100,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     ['gsd-core/workflows/cleanup.md', 'close-phase-todos-stage-deletion'],
     ['gsd-core/workflows/add-todo.md', 'add-todo'],
     ['gsd-core/workflows/progress.md', 'progress-debt-segmentation-guard'],
-    ['gsd-core/workflows/execute-phase.md', 'execute-phase-human-needed-uat-merge'],
+    ['gsd-core/workflows/execute-phase/steps/human-needed-uat.md', 'execute-phase-human-needed-uat-merge'],
     ['agents/gsd-security-auditor.md', 'secure-phase-single-writer'],
     ['gsd-core/workflows/mvp-phase.md', 'mvp-phase-spidr'],
     ['agents/gsd-ui-researcher.md', 'ui-researcher-inventory-self-check'],

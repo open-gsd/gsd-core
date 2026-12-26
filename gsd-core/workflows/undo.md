@@ -24,7 +24,7 @@ Display the stage banner:
 </step>
 
 <step name="parse_arguments">
-Parse $ARGUMENTS for the undo mode:
+Parse $ARGUMENTS for the undo mode. Set `COUNT`, `TARGET_PHASE` and `TARGET_PLAN` (whichever the mode uses) from its value in each block below that reads it: `COUNT` only digits, the others only if they match `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
 - `--last N` → MODE=last, COUNT=N (integer, default 10 if N missing)
 - `--phase NN` → MODE=phase, TARGET_PHASE=NN (two-digit phase number)
@@ -523,8 +523,9 @@ Exit immediately — do not proceed to any revert operations.
 
 Sort COMMITS in reverse chronological order (newest first). If commits came from git log (already newest-first), they are already in correct order.
 
-For each commit hash in COMMITS:
+For each commit hash in COMMITS. Set `HASH` to it in this block:
 ```bash
+case "$HASH" in ''|*[!0-9a-fA-F]*) echo "ERROR: not a commit hash" >&2; exit 1 ;; esac
 git revert --no-commit ${HASH}
 ```
 
@@ -551,20 +552,23 @@ If any revert fails (merge conflict or error):
    ```
 4. Exit with error.
 
-After all reverts are staged successfully, create a single commit:
+After all reverts are staged successfully, create a single commit. The reason is typed text: write it with the Write tool to a file made by `mktemp`, never into a block. Set `N` and `REASON_FILE` in its block: the number of commits reverted, and that file's path:
 
 For MODE=phase:
 ```bash
+REVERT_REASON=$(cat -- "$REASON_FILE"); rm -f -- "$REASON_FILE"
 git commit -m "revert(${TARGET_PHASE}): undo phase ${TARGET_PHASE} — ${REVERT_REASON}"
 ```
 
 For MODE=plan:
 ```bash
+REVERT_REASON=$(cat -- "$REASON_FILE"); rm -f -- "$REASON_FILE"
 git commit -m "revert(${TARGET_PLAN}): undo plan ${TARGET_PLAN} — ${REVERT_REASON}"
 ```
 
 For MODE=last:
 ```bash
+REVERT_REASON=$(cat -- "$REASON_FILE"); rm -f -- "$REASON_FILE"
 git commit -m "revert: undo ${N} selected commits — ${REVERT_REASON}"
 ```
 </step>

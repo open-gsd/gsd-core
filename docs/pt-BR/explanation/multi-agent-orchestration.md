@@ -51,7 +51,7 @@ Orquestrador (arquivo .md de workflow)
     ├── Coletar resultado
     │
     └── Atualizar estado
-        gsd-tools.cjs state update / state patch / state advance-plan
+        gsd-tools.cjs state update/patch/advance-plan
 ```
 
 O orquestrador é deliberadamente enxuto. Ele não raciocina sobre o domínio,

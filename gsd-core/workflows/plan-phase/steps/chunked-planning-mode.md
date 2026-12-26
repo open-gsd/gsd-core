@@ -1,13 +1,15 @@
 ## 8.5. Chunked Planning Mode
 
+From the caller: `PHASE_DIR`, `PADDED_PHASE`. Write these values into each block that reads them.
+
 **Skip if `CHUNKED_MODE` is `false`.**
 
 Chunked mode splits the single planner run into a short outline run + N short per-plan
 runs (~3–5 min each), committing each plan individually for crash resilience. Rerunning
-`/gsd:plan-phase {N} --chunked` resumes from the last committed plan.
+`/gsd:plan-phase {N} --chunked ${GSD_WS}` resumes from the last committed plan.
 
 For recovering plans from a prior *non-chunked* run, use step 6's "Add more plans" or
-proceed to `/gsd:execute-phase` — don't start a fresh chunked run over them.
+proceed to `/gsd:execute-phase {N} ${GSD_WS}` — don't start a fresh chunked run over them.
 
 Set `CHUNKED_PARALLEL` from config, here rather than in `plan-phase.md`, so the two extra
 `gsd_run` calls it costs are paid only on a run that already reached this section (#3777) —
@@ -99,7 +101,8 @@ path regardless of `CHUNKED_PARALLEL` — there is nothing to batch.
 1. **Build the batch's plan-ID list** from the outline rows sharing this Wave value, in outline
    row order, deduplicated defensively — a malformed outline naming the same Plan ID twice must
    never produce two concurrent Agent() calls targeting the same `{plan_id}-PLAN.md` output path
-   (mirrors `review.md`'s `DISPATCH_SLUGS` dedup, #3034):
+   (mirrors `review.md`'s `DISPATCH_SLUGS` dedup, #3034).
+   Set `WAVE_PLAN_IDS` to that Wave's Plan IDs, space-separated and single-quoted, in this block (the outline is agent output: stop if an ID does not match `^[A-Za-z0-9][A-Za-z0-9._-]*$`):
    ```bash
    # Rewrapped through unquoted command substitution, not consumed as a bare
    # `$WAVE_PLAN_IDS`: bash word-splits an unquoted scalar on IFS by default,
@@ -123,7 +126,8 @@ path regardless of `CHUNKED_PARALLEL` — there is nothing to batch.
    this batch's runnable set) if `${PHASE_DIR}/{plan_id}-PLAN.md` exists with valid frontmatter —
    UNLESS `--reviews` is set, whose purpose is to REPLAN with review feedback (§6), so existing
    plans are overwritten, not skipped (#2762). Unchanged from before this change, applied per entry
-   before dispatch rather than immediately before each individual spawn:
+   before dispatch rather than immediately before each individual spawn.
+   Set `plan_id` to that entry's Plan ID in each block below that reads it:
    ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
@@ -203,9 +207,15 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    If the scan reports collisions, return the structured issues to the planner to revise the
    affected uncommitted entries from this batch with distinct IDs, then scan again. Allow at
    most two revisions. If collisions remain or the scan fails, report the result and stop
-   before committing the entry.
+   before committing the entry. Wherever the snippet shows `$ARGUMENTS`, write the parent command's original argument string there (#4772).
 ```bash
-gsd_run query commit "docs(${PADDED_PHASE}): plan ${plan_id} (chunked)" --files "${PHASE_DIR}/${plan_id}-PLAN.md"
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs(${PADDED_PHASE}): plan ${plan_id} (chunked)" --files "${PHASE_DIR}/${plan_id}-PLAN.md"
 ```
 
 8. **Recovery:** any entry that did not reach `marker_received` (missing file in step 6, or

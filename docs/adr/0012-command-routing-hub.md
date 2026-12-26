@@ -49,3 +49,10 @@ Future direction (deferred): the hub should consult `manifest` to detect per-sub
 
 - Extends ADR-0001 (Dispatch Policy Module) — the hub implements the no-throw + structured-result contract ADR-0001 established for the SDK query layer, applying it to the CJS adapter layer.
 - Issue: [#3788](https://github.com/open-gsd/get-shit-done-redux/issues/3788)
+
+## Amendment (2026-12-25): `VerificationStatusInvalid` and `LockUnavailable`
+
+The hub no longer has modes or an SDK path ([ADR-0174](0174-retire-gsd-sdk-package-boundary.md)); the field is `kind`. Two kinds were added to `ERROR_KINDS`. Each carries the thrown error's own `ERROR_REASON` in `reason`, and each router adapter fails with `error(message, reason)`.
+
+- **`VerificationStatusInvalid`** (#5118): a handler read a verification report whose `status` is outside the closed set. Payload `{ message, reason, file }`; reason `verification_status_invalid`.
+- **`LockUnavailable`** (#7517): a handler could not take a `.planning` lock. Payload `{ message, reason }`; reason `lock_unavailable`.

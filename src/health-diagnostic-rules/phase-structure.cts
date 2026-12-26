@@ -72,6 +72,11 @@ import { phaseStatusFromFacts, toDisplayLabel } from '../phase-status.cjs';
 // a pure read of a frozen table, so `check` stays free of ambient I/O (§8.1 rule 1).
 import { legacyStatusRepairTarget } from '../verification.cjs';
 
+// #7521: W034 words its list as the `phase remove` refusal does; the function is pure.
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7521: phase-locator.cjs is an export= CommonJS module
+import phaseLocatorMod = require('../phase-locator.cjs');
+const { unfinishedRemovalList } = phaseLocatorMod;
+
 // ─── W005 — phase directory doesn't follow NN-name format (verify.cts:1893-1902) ─
 
 function checkW005(snapshot: PlanningSnapshot): Diagnostic[] {
@@ -165,7 +170,7 @@ function checkI001(snapshot: PlanningSnapshot): Diagnostic[] {
       diagnostics.push({
         code: 'I001',
         severity: SEVERITY.INFO,
-        message: `Phase ${phase.dir} has ${deficit} plan(s) without a matching summary`,
+        message: `Phase ${phase.dir} has ${deficit} plan(s) without a completion record (no SUMMARY.md, or status: blocked)`,
         remedy: adviseRemedy('May be in progress'),
       });
     }
@@ -227,6 +232,25 @@ function checkW030(snapshot: PlanningSnapshot): Diagnostic[] {
   return diagnostics;
 }
 
+// ─── W034 — an earlier `phase remove` did not finish (#7521) ───────────────
+//
+// Advise only: whether to move a folder back or delete it depends on which
+// numbers the later phases carry now. The snapshot carries the advice `phase
+// remove` itself gives, which tells that case from the files.
+
+function checkW034(snapshot: PlanningSnapshot): Diagnostic[] {
+  const { value: left, advice } = snapshot.unfinishedRemovals;
+  if (left.length === 0) return [];
+  return [{
+    code: 'W034',
+    severity: SEVERITY.WARNING,
+    message:
+      `Unfinished phase removal: an earlier removal did not finish and left ${unfinishedRemovalList(left)}. `
+      + 'Later phases may already carry new numbers.',
+    remedy: adviseRemedy(`${advice} \`phase remove\` refuses while one of them is there.`),
+  }];
+}
+
 // ─── Exports ────────────────────────────────────────────────────────────────
 
 const RULES: Rule[] = [
@@ -247,7 +271,7 @@ const RULES: Rule[] = [
   {
     code: 'I001',
     severity: SEVERITY.INFO,
-    description: 'Plan without SUMMARY (may be in progress)',
+    description: 'Plan without a completion record: no SUMMARY, or `status: blocked` (may be in progress)',
     repairable: false,
     check: checkI001,
   },
@@ -266,6 +290,13 @@ const RULES: Rule[] = [
     // is rewritten by `--repair`; any other value stays advise-only.
     repairable: true,
     check: checkW030,
+  },
+  {
+    code: 'W034',
+    severity: SEVERITY.WARNING,
+    description: 'An earlier `phase remove` did not finish',
+    repairable: false,
+    check: checkW034,
   },
 ];
 

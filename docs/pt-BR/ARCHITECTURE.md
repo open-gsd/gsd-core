@@ -324,7 +324,7 @@ Orquestrador (workflow .md)
     │
     ├── Coletar resultado
     │
-    └── Atualizar estado: gsd-tools.cjs state update / state patch / state advance-plan
+    └── Atualizar estado: gsd-tools.cjs state update/patch/advance-plan
 ```
 
 ### Categorias Principais de Criação de Agentes

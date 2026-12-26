@@ -72,10 +72,10 @@ Dispatch the referenced unit. Exactly one of `ref.skill`, `ref.agent`, or `ref.c
   `` ` ``, `$(`, or a newline would terminate the assignment and run as its own statement
   before any shell-side check could execute. A value that fails is a malformed manifest:
   record a warning, skip that hook, continue to the next entry. Only a value that has passed
-  is run, with the phase number appended:
+  is run, with the phase number and the workstream appended (the caller's fence sets `GSD_WS`). Set `PHASE_NUMBER` to the number of the phase whose hooks are dispatched, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else skip the hook:
 
   ```bash
-  gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --raw
+  gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}
   ```
 
 Wait for the result before continuing to the next hook or the next step.

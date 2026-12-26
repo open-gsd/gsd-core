@@ -259,13 +259,13 @@ they never call `deny()`. See
 
 ### Command Routing Hub (`gsd-core/bin/lib/command-routing-hub.cjs`)
 
-CJS command family routers dispatch through `CommandRoutingHub`. The hub owns the no-throw pure-result contract (`hub.dispatch()` catches internal exceptions and returns `{ ok: false, kind, ...typedPayload }`) and the closed runtime error taxonomy (`UnknownCommand`, `InvalidArgs`, `HandlerRefusal`, `HandlerFailure`, and `VerificationStatusInvalid` — a handler that read a verification report whose `status` is outside the closed set; the adapter fails with the error's own reason, `verification_status_invalid`). Router adapters remain thin CLI translators — they build the hub, call `dispatch`, then map the Result to `output()`/`error()` calls. The runtime is single-path (no dual-runtime mode selection). See `docs/adr/0174-retire-gsd-sdk-package-boundary.md`.
+CJS command family routers dispatch through `CommandRoutingHub`. The hub owns the no-throw pure-result contract (`hub.dispatch()` catches internal exceptions and returns `{ ok: false, kind, ...typedPayload }`) and the closed runtime error taxonomy (`UnknownCommand`, `InvalidArgs`, `HandlerRefusal`, `HandlerFailure`, `VerificationStatusInvalid` — a handler that read a verification report whose `status` is outside the closed set — and `LockUnavailable` — a handler that could not take a `.planning` lock; for both, the adapter fails with the error's own reason, `verification_status_invalid` or `lock_unavailable`). Router adapters remain thin CLI translators — they build the hub, call `dispatch`, then map the Result to `output()`/`error()` calls. The runtime is single-path (no dual-runtime mode selection). See `docs/adr/0174-retire-gsd-sdk-package-boundary.md`.
 
 > **Planned (ADR-2346 / epic #2345):** the `runCommand` 73-case switch is being dissolved into a two-layer dispatch — families via the `commandFamilies` registry (ADR-959 mechanism, completed) and single-purpose leaf verbs via a table filling the prepared `_dispatchNonFamily` seam — collapsing `runCommand` to a ~15-line dispatcher. Behavior-preserving; tracked phase-by-phase under epic #2345. The current-state description above holds until each phase lands.
 
 ### Check Gate Modules (`src/gate-*.cts`, `src/check-command-router.cts`, #5139, epic #5056)
 
-Every `gsd-tools check <gate>` verb is a module that returns a value; the router only turns that value into output. Each gate module (`gate-decision-coverage-plan`, `gate-decision-coverage-verify`, `gate-ui-plan`, `gate-ui-safety`, `gate-tdd-review-checkpoint`, `gate-tdd-red-evidence`, `gate-verify-command-paths`, `gate-verify-failure-directions`, `gate-gap-analysis-plan-post`, `gate-predicate`, `gate-api-coverage-verify-pre`, and, since #5219 (ADR-5057 §4), `gate-schema-drift`, `gate-codebase-drift`, `gate-context-drift` and `gate-prohibition-enforcement`) returns a `GateResult` from `gate-verdict`: a `GateVerdict` (`outcome`, `block`, a frozen ordered `payload`) or a `GateUsageFailure`. `GATE_FAILURE_CODE` is the closed set of failure codes.
+Every `gsd-tools check <gate>` verb is a module that returns a value; the router only turns that value into output. Each gate module (`gate-decision-coverage-plan`, `gate-decision-coverage-verify`, `gate-decision-format`, `gate-ui-plan`, `gate-ui-safety`, `gate-tdd-review-checkpoint`, `gate-tdd-red-evidence`, `gate-verify-command-paths`, `gate-verify-failure-directions`, `gate-gap-analysis-plan-post`, `gate-predicate`, `gate-api-coverage-verify-pre`, and, since #5219 (ADR-5057 §4), `gate-schema-drift`, `gate-codebase-drift`, `gate-context-drift` and `gate-prohibition-enforcement`) returns a `GateResult` from `gate-verdict`: a `GateVerdict` (`outcome`, `block`, a frozen ordered `payload`) or a `GateUsageFailure`. `GATE_FAILURE_CODE` is the closed set of failure codes.
 
 The gate roster, support modules, ESLint boundaries and the behavior differences from the pre-refactor router are in [Check gate modules](reference/check-gate-modules.md); the design is [ADR-5057](adr/5057-one-owner-per-workflow-verdict.md), and the roster is in [`docs/INVENTORY.md`](INVENTORY.md).
 
@@ -359,7 +359,7 @@ Orchestrator (workflow .md)
     │
     ├── Collect result
     │
-    └── Update state: gsd-tools.cjs state update / state patch / state advance-plan
+    └── Update state: gsd-tools.cjs state update/patch/advance-plan
 ```
 
 ### Primary Agent Spawn Categories
@@ -534,6 +534,12 @@ The installer (`bin/install.js`, ~10,700 lines) handles:
 7. **Patch backup** — Since v1.17, backs up locally modified files to `gsd-local-patches/` for `/gsd-update --reapply`
 8. **Manifest tracking** — Writes `gsd-file-manifest.json` for clean uninstall. The manifest also records which `runtime` and which `scope` (`global`/`local`) wrote it, under a `manifestVersion` schema field, so a reader can answer "which surfaces are installed, at which scopes" without inferring it from the directory the file sits in ([ADR 2866](adr/2866-install-surface-resolution.md), #2872). Manifests written before that carry no such fields and are read without error — no reinstall is required. See [Installer Migrations → File Manifest](installer-migrations.md#file-manifest)
 9. **Uninstall mode** — `--uninstall` removes all GSD files, hooks, and settings
+
+`install-file-plan.cjs` lists the files an install writes, section by section (`createInstallPlan`),
+and applies the copy entries (`applyPlannedFiles`). The installer calls the same planners where it
+writes each section. Planning never reads the install target. It reads the package source, the
+user's GSD defaults (model overrides, when OpenCode and Kilo agents are staged) and, given a
+capability registry, the installed capability skills.
 
 `installRuntimeArtifacts` (`install-engine.cjs`) returns the executed plan it ran — per kind, per
 scope, including on the combined OpenCode/Kilo family path, which previously early-returned `void` —

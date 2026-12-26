@@ -28,6 +28,7 @@
 import path from 'node:path';
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { evidenceFromError, readDirEntriesEvidence, readTextEvidence, statEvidence } from './gate-evidence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
@@ -140,8 +141,9 @@ export function evaluateApiCoverageVerifyPre(input: { ctx: ProjectContext; args:
   requireProjectContext(input.ctx, 'evaluateApiCoverageVerifyPre');
   const ctx = input.ctx;
   const projectDir = ctx.projectRoot;
-  const { args } = input;
-  const phaseArg = typeof args[0] === 'string' ? args[0] : '';
+  const read = readGateArgs('api-coverage-verify-pre', input.args);
+  if ('failure' in read) return read;
+  const phaseArg = read.words[0] ?? '';
   if (!phaseArg) {
     return gateUsageFailure(
       GATE_FAILURE_CODE.SDK_MISSING_ARG,

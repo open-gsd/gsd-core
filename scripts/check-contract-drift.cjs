@@ -163,7 +163,7 @@ function referenceIncludes(content) {
   // bare form the bare form by construction, since it needs a segment BEFORE `gsd-core`.
   //
   // THE SHAPE IS NARROWER THAN THE FAMILY, and saying otherwise would be the overstatement this
-  // function has already had to retract once. `_computePathPrefix` can emit a prefix this character
+  // function has already had to retract once. `computePathPrefix` can emit a prefix this character
   // class does not match — a config dir named `config+nested` or `ümlaut` — and widening the class to
   // arbitrary directory names is what would turn every `@scope/…` token in prose into a pointer. So a
   // prefix outside the class is not followed, which is where this follower was for ALL

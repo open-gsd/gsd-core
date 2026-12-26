@@ -30,7 +30,7 @@ import path from 'node:path';
 import { execGit, platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configFileReadMod = require('./config-file-read.cjs');
-const { CONFIG_MAX_BYTES, readConfigFileBounded, printablePath } = configFileReadMod;
+const { CONFIG_MAX_BYTES, readConfigFileBounded, readConfigFileForWrite, printablePath, jsonErrorMessage, configShapeError, NOT_A_JSON_OBJECT } = configFileReadMod;
 // #4717: runtime-identity fill — env rung + per-install marker rung.
 import { readInstallRuntimeMarker } from './runtime-slash.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
@@ -42,6 +42,7 @@ const { planningDir, planningRoot } = planningWorkspace;
 import coreUtilsModule = require('./core-utils.cjs');
 const { detectSubRepos } = coreUtilsModule;
 // ─── Configuration Module (generated CJS mirror) ────────────────────────────
+import { splitGlobalKeys, knownSettings, maskIfSecret } from './secrets.cjs';
 import { CONFIG_DEFAULTS as CANONICAL_CONFIG_DEFAULTS, normalizeLegacyKeys, isConfigSection } from './configuration.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configSchema = require('./config-schema.cjs');
@@ -259,7 +260,7 @@ const CONFIG_KEY_ALIASES = Object.freeze([
 type ConfigKeyAlias = typeof CONFIG_KEY_ALIASES[number];
 type AliasedConfigKey = ConfigKeyAlias['key'];
 
-/** The flat spellings the loader reads; the blocked-section barrier keeps only these. */
+/** The flat spellings the loader reads: the blocked-section barrier keeps only these, and the unknown-key warning accepts them. */
 const _ALIAS_KEYS: ReadonlySet<string> = new Set(CONFIG_KEY_ALIASES.map((alias) => alias.key));
 
 /**
@@ -463,6 +464,11 @@ function isGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<stri
 const RUNTIME_OVERRIDE_TIERS = ADAPTIVE_TIER_VALUES;
 const _warnedConfigKeys = new Set<string>();
 
+/** #7525: a name read out of a config file, as a warning may quote it: it can be written as `NAME=value`. */
+function shownName(name: string): string {
+  return String(maskIfSecret('', name));
+}
+
 /**
  * #5231 (ADR-1411): an invalid `git.commit_timeout_ms` falls back to the default at the commit sites,
  * so the loader says so once per value. Returns true when it wrote; the stored value is never changed.
@@ -474,7 +480,7 @@ function _warnInvalidCommitTimeout(value: unknown, configLabel: string): boolean
   _warnedConfigKeys.add(key);
   try {
     process.stderr.write(
-      `gsd: warning — config key "git.commit_timeout_ms" has invalid value ${JSON.stringify(value)} ` +
+      `gsd: warning — config key "git.commit_timeout_ms" has invalid value ${JSON.stringify(maskIfSecret('git.commit_timeout_ms', value))} ` +
       `(expected an integer from 1 to ${COMMIT_TIMEOUT_MAX_MS}). Commits use the default ${COMMIT_TIMEOUT_DEFAULT_MS} ms. (#5231)\n`
     );
   } catch { /* stderr might be closed in some test harnesses */ }
@@ -491,7 +497,7 @@ function _warnUnknownProfileOverrides(parsed: Record<string, unknown>, configLab
       _warnedConfigKeys.add(key);
       try {
         process.stderr.write(
-          `gsd: warning — config key "runtime" has unknown value "${runtime}". ` +
+          `gsd: warning — config key "runtime" has unknown value "${shownName(runtime)}". ` +
           `Known runtimes: ${[...(KNOWN_RUNTIMES)].sort().join(', ')}. ` +
           `Resolution will fall back to safe defaults. (#2517)\n`
         );
@@ -508,8 +514,8 @@ function _warnUnknownProfileOverrides(parsed: Record<string, unknown>, configLab
           _warnedConfigKeys.add(key);
           try {
             process.stderr.write(
-              `gsd: warning — model_profile_overrides.${overrideRuntime}.* uses ` +
-              `unknown runtime "${overrideRuntime}". Known runtimes: ` +
+              `gsd: warning — model_profile_overrides.${shownName(overrideRuntime)}.* uses ` +
+              `unknown runtime "${shownName(overrideRuntime)}". Known runtimes: ` +
               `${[...(KNOWN_RUNTIMES)].sort().join(', ')}. (#2517)\n`
             );
           } catch { /* ok */ }
@@ -523,8 +529,8 @@ function _warnUnknownProfileOverrides(parsed: Record<string, unknown>, configLab
             _warnedConfigKeys.add(key);
             try {
               process.stderr.write(
-                `gsd: warning — model_profile_overrides.${overrideRuntime}.${tierName} ` +
-                `uses unknown tier "${tierName}". Allowed tiers: opus, sonnet, haiku. (#2517)\n`
+                `gsd: warning — model_profile_overrides.${shownName(overrideRuntime)}.${shownName(tierName)} ` +
+                `uses unknown tier "${shownName(tierName)}". Allowed tiers: opus, sonnet, haiku. (#2517)\n`
               );
             } catch { /* ok */ }
           }
@@ -545,7 +551,7 @@ function _warnUnknownProfileOverrides(parsed: Record<string, unknown>, configLab
         _warnedConfigKeys.add(pkey);
         try {
           process.stderr.write(
-            `gsd: warning — model_policy.provider has unknown value "${provider}". ` +
+            `gsd: warning — model_policy.provider has unknown value "${String(maskIfSecret('model_policy.provider', provider))}". ` +
             `Known providers: ${[...(KNOWN_PROVIDERS)].sort().join(', ')}. ` +
             `For manual model IDs use provider="custom". (#49)\n`
           );
@@ -562,8 +568,8 @@ function _warnUnknownProfileOverrides(parsed: Record<string, unknown>, configLab
             _warnedConfigKeys.add(key);
             try {
               process.stderr.write(
-                `gsd: warning — model_policy.runtime_tiers.${pruntime}.* uses ` +
-                `unknown runtime "${pruntime}". Known runtimes: ` +
+                `gsd: warning — model_policy.runtime_tiers.${shownName(pruntime)}.* uses ` +
+                `unknown runtime "${shownName(pruntime)}". Known runtimes: ` +
                 `${[...(KNOWN_RUNTIMES)].sort().join(', ')}. (#49)\n`
               );
             } catch { /* ok */ }
@@ -577,8 +583,8 @@ function _warnUnknownProfileOverrides(parsed: Record<string, unknown>, configLab
               _warnedConfigKeys.add(key);
               try {
                 process.stderr.write(
-                  `gsd: warning — model_policy.runtime_tiers.${pruntime}.${tierName} ` +
-                  `uses unknown tier "${tierName}". Allowed: opus, sonnet, haiku. (#49)\n`
+                  `gsd: warning — model_policy.runtime_tiers.${shownName(pruntime)}.${shownName(tierName)} ` +
+                  `uses unknown tier "${shownName(tierName)}". Allowed: opus, sonnet, haiku. (#49)\n`
                 );
               } catch { /* ok */ }
             }
@@ -753,7 +759,7 @@ function readConfigFilesQuiet(
       configError = { path: file, message: 'configuration must be a JSON object' };
       return null;
     } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') configError = { path: file, message: (cause as Error).message };
+      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') configError = { path: file, message: jsonErrorMessage(cause, 'file') };
       return null;
     }
   };
@@ -814,12 +820,69 @@ function honorsGlobalDefaults(dottedKey: string): boolean {
     .some(([key, spelling]) => spelledAs({ key, ...spelling }));
 }
 
+/**
+ * The settings the global file keeps because they hold an API key or may hold one, which no new
+ * project takes (#7525), in the store's shape. A flat spelling is given under its nested one, so a
+ * project's value wins in either spelling.
+ */
+function _keysOf(store: Record<string, unknown>): Record<string, unknown> {
+  const keys = splitGlobalKeys(store).keys;
+  for (const { key, section, field } of CONFIG_KEY_ALIASES) {
+    // `parallelization` is a value of its own as well as a section.
+    if (key === section || !Object.prototype.hasOwnProperty.call(keys, key)) continue;
+    const nested = keys[section];
+    keys[section] = { [field]: keys[key], ...(typeof nested === 'object' && nested !== null ? nested : {}) };
+    delete keys[key];
+  }
+  return keys;
+}
+
+/** _keysOf the global defaults file; nothing when it is absent or unusable. */
+function readGlobalKeys(): Record<string, unknown> {
+  try {
+    const read = _readConfigFile(globalDefaultsPath());
+    return read.kind === 'ok' ? _keysOf(read.data) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * A resolved config with those settings in it, for a resolution that reads no project config. An
+ * aliased setting goes where the loader publishes it. The config given is not changed.
+ */
+function _withGlobalKeys(config: Record<string, unknown>, held: Record<string, unknown>): Record<string, unknown> {
+  const keys = knownSettings(held);
+  if (Object.keys(keys).length === 0) return config;
+  const out = (_deepMergeConfig(config, keys) as Record<string, unknown> | null) ?? config;
+  for (const { section, field, resolvedAt } of CONFIG_KEY_ALIASES) {
+    const held = keys[section];
+    if (resolvedAt.includes('.') || typeof held !== 'object' || held === null) continue;
+    if (Object.prototype.hasOwnProperty.call(held, field)) out[resolvedAt] = (held as Record<string, unknown>)[field];
+  }
+  return out;
+}
+
+/**
+ * The project's settings over the ones the global file keeps (readGlobalKeys). Capability settings
+ * (`review.*_host`) are read from this.
+ */
+function _overGlobalKeys(projectParsed: ParsedConfig): ParsedConfig {
+  try {
+    return (_deepMergeConfig(readGlobalKeys(), projectParsed) as ParsedConfig | null) ?? projectParsed;
+  } catch {
+    return projectParsed;
+  }
+}
+
 /** Project config over the global defaults layer, per key. A faulty or absent global file adds nothing. */
 function _underGlobalDefaults(projectParsed: ParsedConfig): ParsedConfig {
   try {
     const read = _readConfigFile(globalDefaultsPath());
     if (read.kind !== 'ok') return projectParsed;
-    return (_deepMergeConfig(_globalDefaultsLayer(read.data), projectParsed) as ParsedConfig | null) ?? projectParsed;
+    // #7525: no new project takes an API key from this file, so its keys sit under the project too.
+    const layer = _deepMergeConfig(_globalDefaultsLayer(read.data), knownSettings(_keysOf(read.data))) as Record<string, unknown>;
+    return (_deepMergeConfig(layer, projectParsed) as ParsedConfig | null) ?? projectParsed;
   } catch {
     return projectParsed;
   }
@@ -959,7 +1022,7 @@ const CONFIG_REASON = Object.freeze({
   CONFIGURED_EMPTY: 'configured_empty',
   /** A workstream was requested but had no config; fell back to root. */
   WORKSTREAM_FALLBACK: 'workstream_fallback',
-  /** The file exists but is not valid JSON — settings were NOT applied. */
+  /** The file exists but is not valid JSON, or not a JSON object — settings were NOT applied. */
   CONFIG_UNPARSEABLE: 'config_unparseable',
   /** The file exists but could not be read (EACCES/EIO/…) — NOT applied. */
   CONFIG_UNREADABLE: 'config_unreadable',
@@ -976,6 +1039,8 @@ interface ConfigFault {
   path: string;
   /** errno for an unreadable file; '' for a parse failure. The other half. */
   code: string;
+  /** Set when the file parsed but is not a JSON object (#7517). */
+  notAnObject?: true;
 }
 
 interface ConfigResolution {
@@ -1001,7 +1066,7 @@ interface ConfigResolution {
  * this separable at all.
  */
 function _readConfigFile(filePath: string):
-  | { kind: 'ok'; data: Record<string, unknown> }
+  | { kind: 'ok'; data: Record<string, unknown>; raw: string }
   | { kind: 'absent' }
   | { kind: 'fault'; fault: ConfigFault } {
   let raw: string | null;
@@ -1023,10 +1088,24 @@ function _readConfigFile(filePath: string):
   // parse "ok", then throw downstream, and be reported not_configured by the
   // outer catch — a corrupt file indistinguishable from an absent one, which is
   // the exact defect this change closes. Caught by the fast-check property.
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { kind: 'fault', fault: { reason: CONFIG_REASON.CONFIG_UNPARSEABLE, path: filePath, code: '' } };
+  if (configShapeError(parsed) !== null) {
+    return { kind: 'fault', fault: { reason: CONFIG_REASON.CONFIG_UNPARSEABLE, path: filePath, code: '', notAnObject: true } };
   }
-  return { kind: 'ok', data: parsed as Record<string, unknown> };
+  return { kind: 'ok', data: parsed as Record<string, unknown>, raw };
+}
+
+/**
+ * #7517: save migrated legacy keys on a read. Only when the file's lock is free (tried once, never waited on) and the
+ * file still holds `readRaw`, so a write made in between is not replaced. `readRaw` is decoded text, so the file is read
+ * again as a writer reads it: bytes that are not UTF-8 throw there and are not written over. A skipped or failed write
+ * changes nothing.
+ */
+function _writeBackConfig(configPath: string, readRaw: string, data: unknown): void {
+  try {
+    planningWorkspace.tryWithConfigFileLock(configPath, () => {
+      if (readConfigFileForWrite(configPath) === readRaw) platformWriteSync(configPath, JSON.stringify(data, null, 2));
+    });
+  } catch { /* ignore */ }
 }
 
 /**
@@ -1063,7 +1142,7 @@ function _warnUnusableConfig(fault: ConfigFault, fallback: ConfigFallback = 'def
   if (_warnedUnusableConfig.has(key)) return;
   _warnedUnusableConfig.add(key);
   const what = fault.reason === CONFIG_REASON.CONFIG_UNPARSEABLE
-    ? 'is not valid JSON'
+    ? (fault.notAnObject ? NOT_A_JSON_OBJECT : 'is not valid JSON')
     : `could not be read (${fault.code})`;
   const instead = fallback === 'root' ? '; using the root config instead'
     : fallback === 'defaults' ? '; using defaults instead'
@@ -1187,7 +1266,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
         }
         rootParsed = rootNormalized;
         if (persist) {
-          try { platformWriteSync(rootConfigPath, JSON.stringify(rootParsed, null, 2)); } catch { /* ignore */ }
+          _writeBackConfig(rootConfigPath, rootRead.raw, rootParsed);
         }
       } else {
         rootParsed = rootNormalized;
@@ -1255,7 +1334,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
     }
 
     if (configDirty && persist) {
-      try { platformWriteSync(configPath, JSON.stringify(fileData, null, 2)); } catch { /* ignore */ }
+      _writeBackConfig(configPath, read.raw, fileData);
     }
 
     const projectParsed: ParsedConfig = rootParsed
@@ -1270,7 +1349,8 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       ...[...VALID_CONFIG_KEYS].map((k: string) => k.split('.')[0]),
       ...(DYNAMIC_KEY_PATTERNS as unknown as Array<{ topLevel: string }>).map(p => p.topLevel),
       'model_overrides', 'context_window', 'resolve_model_ids', 'claude_md_path', 'effort', 'fast_mode',
-      'depth', 'multiRepo', 'branching_strategy', 'research',
+      'depth', 'multiRepo',
+      ..._ALIAS_KEYS,
     ]);
 
     let _preWarningFedValidKeys: string[] = [];
@@ -1300,7 +1380,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       if (!_warnedUnknownConfigKeys.has(warnKey)) {
         _warnedUnknownConfigKeys.add(warnKey);
         process.stderr.write(
-          `gsd-tools: warning: unknown config key(s) in .planning/config.json: ${unknownKeys.join(', ')} — these will be ignored\n`
+          `gsd-tools: warning: unknown config key(s) in .planning/config.json: ${unknownKeys.map(shownName).join(', ')} — these will be ignored\n`
         );
       }
     }
@@ -1425,7 +1505,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
           const _fedOverlay = mergeFederatedConfig({
             configSchema: _fedRegistrySchema,
             isCentralKey: (key: string) => _isCentralConfigKeyFn(key),
-            userConfig: projectParsed,
+            userConfig: _overGlobalKeys(projectParsed),
           });
           _applyFederatedValues(_baseConfig, _fedOverlay.values, _fedOverlay.validKeys);
         }
@@ -1485,10 +1565,11 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
         return fallback({ config: fb.config, source: 'root', degraded: true });
       }
       // Branch C: .planning/ exists but no config.json and no root config — federated/builtin defaults
+      const keys = readGlobalKeys();
       try {
-        return fallback({ config: _applyFederatedOverlay(defaults, {}, ctx), source: 'builtin-defaults', degraded: false });
+        return fallback({ config: _withGlobalKeys(_applyFederatedOverlay(defaults, keys, ctx), keys), source: 'builtin-defaults', degraded: false });
       } catch {
-        return fallback({ config: defaults, source: 'builtin-defaults', degraded: false });
+        return fallback({ config: _withGlobalKeys(defaults, keys), source: 'builtin-defaults', degraded: false });
       }
     }
     // Branch D or E: no .planning/
@@ -1559,6 +1640,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       } catch {
         globalConfig = _globalBaseCfg;
       }
+      globalConfig = _withGlobalKeys(globalConfig, _keysOf(globalDefaults));
       _removeBlockedSectionDefaults(globalDefaults, globalConfig, _GLOBAL_DEFAULTS_FLAT_KEYS);
       return fallback({ config: globalConfig, source: 'global-defaults', degraded: false });
     } catch {
@@ -1654,6 +1736,7 @@ export = {
   FLAT_WRITTEN_TWIN_KEYS,
   resolvePlannerStallDetectionEnabled,
   _deepMergeConfig,
+  readGlobalKeys,
   globalDefaultsPath,
   readConfigFilesQuiet,
   // #6032: defined beside `planningDir` (their owner); re-exported so the loader names every layer file.

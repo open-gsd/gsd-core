@@ -1494,7 +1494,7 @@ describe('#6002: detectors match platform behavior, not text', () => {
   });
 
   test('canonical-tmpdir names refer to exported test helpers (#5798)', () => {
-    const helpers = { ...require('./helpers.cjs'), ...require('./helpers/fs-failure.cjs') };
+    const helpers = { ...require('./helpers.cjs'), ...require('./helpers/fs-failure.cjs'), ...require('./helpers/router-locks.cjs') };
     for (const name of CANONICAL_TMPDIR_HELPERS) {
       assert.equal(typeof helpers[name], 'function', name);
     }
@@ -1504,6 +1504,7 @@ describe('#6002: detectors match platform behavior, not text', () => {
     assert.ok(classifyMacosContent('const root = canonicalizePath(os.tmpdir());').signals.includes('canonical-tmpdir'));
     assert.ok(classifyMacosContent('const dir = h.createCanonicalTempDir("x");').signals.includes('canonical-tmpdir'));
     assert.ok(classifyMacosContent('const out = runGateWithStatFailure(t, dir, "g", "EACCES", opts);').signals.includes('canonical-tmpdir'));
+    assert.ok(classifyMacosContent('const root = makeLockProject(files);').signals.includes('canonical-tmpdir'));
   });
 
   test('canonicalizing helper names only count as a call, in code (#5798)', () => {

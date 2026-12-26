@@ -27,6 +27,7 @@
  *   - ./io.cjs / ./shell-command-projection.cjs (typed write errors and files)
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PhaseDirectoryContext } from './phase-id.cjs';
@@ -56,10 +57,12 @@ const {
 } = phaseIdModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsModule = require('./core-utils.cjs');
-const { readSubdirectories, getPhaseFileStats, extractCanonicalPlanId, toPosixPath, findUnsummarizedPlans } = coreUtilsModule;
+const { readSubdirectories, getPhaseFileStats, extractCanonicalPlanId, toPosixPath } = coreUtilsModule;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module (#7392)
+import planScanModule = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir, planningRoot, resolvePhaseIdConvention } = planningWorkspace;
+const { planningDir, planningRoot, isPlanningSegment, resolvePhaseIdConvention } = planningWorkspace;
 // Naming readers and writers share the loader's scoped-key precedence and defaults.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderModule = require('./config-loader.cjs');
@@ -69,7 +72,7 @@ import frontmatterModule = require('./frontmatter.cjs');
 const { extractFrontmatter } = frontmatterModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planDependencyGraphModule = require('./plan-dependency-graph.cjs');
-const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted, isSummaryFileBlocked } = planDependencyGraphModule;
+const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted } = planDependencyGraphModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
 const { getMilestoneInfo, getMilestonePhaseFilter, getRoadmapPhaseInternal, sameMilestoneVersion } = roadmapParserModule;
@@ -81,7 +84,9 @@ import planningScopeMod = require('./planning-scope.cjs');
 import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6746: security.cts is a leaf module; the CJS build keeps this require.
 import securityMod = require('./security.cjs');
-const { tryWithinRoot, PathAcceptance } = securityMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7521: capability-ledger.cts is a leaf module.
+import capabilityLedgerMod = require('./capability-ledger.cjs');
+const { tryWithinRoot, sanitizeLabel, PathAcceptance } = securityMod;
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
@@ -100,6 +105,10 @@ interface PhaseSearchResult {
   phase_slug: string | null;
   plans: string[];
   summaries: string[];
+  /**
+   * Plan filenames with no completion record: no matching SUMMARY, or one whose `status` is `blocked`
+   * (#7392). A `halted` SUMMARY is a completion record (#2830).
+   */
   incomplete_plans: string[];
   has_research: boolean;
   has_context: boolean;
@@ -121,8 +130,7 @@ interface PhaseSearchResult {
   blocked_by: Record<string, string[]>;
   /**
    * #2830: the runnable-only view — `incomplete_plans` filtered to exclude
-   * anything present as a key in `blocked_by`. `incomplete_plans` itself
-   * keeps its pre-#2830 meaning ("no matching SUMMARY yet") unchanged.
+   * anything present as a key in `blocked_by`.
    * NOTE (#4628): runnable means "not halted-blocked", NOT DAG-ready — a
    * runnable plan whose dependencies lack completion evidence is NOT ready.
    * Consumers dispatch from `ready_plans`.
@@ -130,8 +138,8 @@ interface PhaseSearchResult {
   runnable_plans: string[];
   /**
    * #4628: the DAG-ready view the dispatcher consumes — incomplete plans
-   * whose every resolved dependency has completion evidence (a matching
-   * SUMMARY file) and which are not halted-blocked. Ready-ness is transitive:
+   * whose every resolved dependency has completion evidence (a matching,
+   * non-blocked SUMMARY file) and which are not halted-blocked. Ready-ness is transitive:
    * a ready plan's own dependencies are complete.
    */
   ready_plans: string[];
@@ -290,7 +298,7 @@ function lookupPhaseInDir(
   } else {
     let entries: fs.Dirent[] = [];
     try {
-      entries = fs.readdirSync(phasesDir, { withFileTypes: true });
+      entries = fs.readdirSync(phasesDir, { withFileTypes: true }).filter((e) => !coreUtilsModule.isRemovalLeftover(e.name));
     } catch (err) {
       readError = err as Error;
     }
@@ -328,28 +336,42 @@ function lookupPhaseInMilestone(
   return retry.matches.length > 0 ? retry.matches[0] : null;
 }
 
+/** The number a phase folder starts with; a folder without one goes by its own name. */
+function auditPhaseNumber(dir: string): string {
+  const match = dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));
+  return match ? match[1] : dir;
+}
+
 /**
- * The first target whose directory starts with exactly the `phase` token, in the
- * given archived milestone, or outside any when `archivedMilestone` is empty.
- * The caller decides the order of `targets`.
+ * Gives each audit target the `phase` the audit prints and `selectPhaseTarget`
+ * accepts back: the number, or the folder name when another target of the same
+ * milestone (or of the active scope) has that number (#7419).
+ */
+function labelPhaseTargets<T extends { dir: string; milestone?: string }>(targets: T[]): Array<T & { phase: string }> {
+  const keyOf = (target: T): string => JSON.stringify([target.milestone ?? null, auditPhaseNumber(target.dir)]);
+  const count = new Map<string, number>();
+  for (const target of targets) count.set(keyOf(target), (count.get(keyOf(target)) ?? 0) + 1);
+  return targets.map((target) => ({
+    ...target,
+    phase: (count.get(keyOf(target)) as number) > 1 ? target.dir : auditPhaseNumber(target.dir),
+  }));
+}
+
+/**
+ * The targets `phase` names in the given archived milestone, or outside any when
+ * `archivedMilestone` is empty: the folder of that name, else every folder with
+ * that number. More than one means the number does not say which (#7419).
+ * Both values are compared as the audit prints them (`sanitizeLabel`).
  */
 function selectPhaseTarget<T extends { dir: string; milestone?: string }>(
   targets: T[],
   phase: string,
   archivedMilestone: string | null,
-): T | null {
-  const phaseTokenRe = new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i');
-  for (const target of targets) {
-    const phaseMatch = target.dir.match(phaseTokenRe);
-    const phaseNum = phaseMatch ? phaseMatch[1] : target.dir;
-    if (phaseNum !== phase) continue;
-    if (archivedMilestone) {
-      if (target.milestone === archivedMilestone) return target;
-    } else if (target.milestone === undefined) {
-      return target;
-    }
-  }
-  return null;
+): T[] {
+  const inScope = targets.filter((target) =>
+    archivedMilestone ? sanitizeLabel(target.milestone) === archivedMilestone : target.milestone === undefined);
+  const named = inScope.filter((target) => sanitizeLabel(target.dir) === phase);
+  return named.length > 0 ? named : inScope.filter((target) => sanitizeLabel(auditPhaseNumber(target.dir)) === phase);
 }
 
 // ─── Phase search helpers ─────────────────────────────────────────────────────
@@ -387,11 +409,13 @@ function compareArchiveVersionDesc(aName: string, bName: string): number {
 
 const FLAT_ARCHIVE_DIR_RE = /^v\d.*-phases$/;
 
-function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): ArchiveVersionDir[] {
+function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null, scopeDir?: string): ArchiveVersionDir[] {
   const cwd = ctx.projectRoot;
   // #3804: enumerate BOTH archive shapes under the CURRENT SCOPE's milestones
   // tree (planningDir — GSD_WORKSTREAM/GSD_PROJECT-aware, exactly the
-  // #2855 scoping findPhaseInternal and getArchivedPhaseDirs rely on):
+  // #2855 scoping findPhaseInternal and getArchivedPhaseDirs rely on). A null
+  // `wsOverride` is the environment's workstream too (#5186). Only the audit
+  // walk names another folder, in `scopeDir` (#7419).
   //   flat:               <scope>/milestones/vX.Y-phases/<phase-dir>/
   //   workstream archive: <scope>/milestones/ws-<slug>-<date>/phases/<phase-dir>/
   // Pre-#3804 only the flat shape matched, so workstream-archived milestones
@@ -403,11 +427,10 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
   // Version labels: flat keeps the bare vX.Y; ws-* shapes carry the dir name
   // (no numeric version). Flat-newest-first (compareArchiveVersionDesc), then
   // ws dirs by name descending — deterministic. The AUDIT's cross-workstream
-  // enumeration (audit.cts listAuditPhaseTargets) calls this helper once per
-  // tree (root + each workstream) rather than widening this scope — the
-  // #2855 no-leak contract for findPhaseInternal/getArchivedPhaseDirs is
-  // preserved untouched.
-  const milestonesDir = path.join(planningDir(ctx, wsOverride ?? undefined), 'milestones');
+  // enumeration (getAllArchivedPhaseDirs) calls this helper once per tree
+  // (root + each workstream) rather than widening this scope — the #2855
+  // no-leak contract for findPhaseInternal/getArchivedPhaseDirs is preserved.
+  const milestonesDir = path.join(scopeDir ?? planningDir(ctx, wsOverride ?? undefined), 'milestones');
   const out: ArchiveVersionDir[] = [];
   const seen = new Set<string>();
   const pushVersion = (version: string, archivePath: string, layout: ArchiveVersionDir['layout']): void => {
@@ -689,10 +712,14 @@ function searchPhaseInDir(
     // #3183 (ADR-3180 Decision 2): the summary→plan pairing used to be a
     // bespoke rule local to this function (a third pairing rule alongside
     // scanPhasePlans's completion check and countMatchedSummaries). Routed
-    // through the canonical core-utils.findUnsummarizedPlans instead, which
+    // through plan-scan's planCompletion (core-utils.findUnsummarizedPlans), which
     // shares its `summaryCandidates` matching rule with countMatchedSummaries
     // so the count and this named list can never disagree.
-    const incompletePlans = findUnsummarizedPlans(plans, summaries);
+    // #3345/#7392: a `status: blocked` SUMMARY is a failure record, so its plan stays incomplete, as in
+    // cmdPhasePlanIndex. This one filtered list is also the readiness evidence below.
+    const { completionSummaries: countableSummaries, incompletePlans } = planScanModule.planCompletion(
+      phaseDir, plans, summaries,
+    );
 
     // #2830: reverse lookup from a completed plan's id (exact or canonical) to
     // its actual summary filename. Shared builder (also used by phase.cts's
@@ -718,10 +745,7 @@ function searchPhaseInDir(
     const rawDeps = plans.map((p) => parsePlanDependsOn(phaseDir, p));
     // #4628: completion evidence excludes status:blocked summaries (#3345) —
     // a failure record is not completion, matching cmdPhasePlanIndex's count.
-    const completionEvidence = buildSummaryFileIndex(
-      summaries.filter((f) => !isSummaryFileBlocked(path.join(phaseDir, f))),
-      extractCanonicalPlanId,
-    );
+    const completionEvidence = buildSummaryFileIndex(countableSummaries, extractCanonicalPlanId);
     const haltNodes = plans.map((p, i) => {
       const planId = planIds[i];
       const canonical = extractCanonicalPlanId(p);
@@ -1152,7 +1176,7 @@ function listMilestonePhaseDirs(
  * unreadable.
  */
 function readPhasesDirEntries(phasesDir: string): fs.Dirent[] {
-  return fs.readdirSync(phasesDir, { withFileTypes: true });
+  return fs.readdirSync(phasesDir, { withFileTypes: true }).filter((e) => !coreUtilsModule.isRemovalLeftover(e.name));
 }
 
 /**
@@ -1260,7 +1284,13 @@ function listAllPhaseDirs(
   return { value, scope: SCOPE.COMPLETE };
 }
 
-function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): ArchivedPhaseDir[] {
+/**
+ * The archived phase directories of ONE scope. An empty `wsOverride` (undefined
+ * or null) is the environment's workstream (#5186). The audit walk passes the
+ * scope's planning folder as `auditScopeDir`, which then decides the scope, the
+ * root included, and lists every version (#7419).
+ */
+function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null, auditScopeDir?: string): ArchivedPhaseDir[] {
   requireProjectContext(ctx, 'getArchivedPhaseDirs');
   const cwd = ctx.projectRoot;
   // #2855: same workstream-scoped resolution as findPhaseInternal above, via
@@ -1269,9 +1299,10 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): 
   // archive either.
   const results: ArchivedPhaseDir[] = [];
 
-  for (const { version, archivePath, layout } of listArchiveVersionDirs(ctx, wsOverride)) {
-    // #7253 widened the flat grammar for resolution only; this enumeration keeps the numeric versions it always listed.
-    if (layout === 'flat' && !/^v[\d.]+$/.test(version)) continue;
+  for (const { version, archivePath, layout } of listArchiveVersionDirs(ctx, wsOverride, auditScopeDir)) {
+    // #7253 widened the flat grammar for resolution; `phases list` keeps the numeric
+    // versions it always listed, and the audit walk takes every one (#7419).
+    if (auditScopeDir === undefined && layout === 'flat' && !/^v[\d.]+$/.test(version)) continue;
     const dirs = readSubdirectories(archivePath, true);
 
     for (const dir of dirs) {
@@ -1292,42 +1323,359 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): 
  * getArchivedPhaseDirs above is deliberately #2855-SCOPED (an ambient
  * workstream must not leak other trees' phases to findPhaseInternal), but
  * audit-uat's charter (#2766: outstanding items do not stop mattering) is
- * cross-workstream: enumerate the project root plus every workstream's own
+ * cross-workstream: enumerate the planning root plus every workstream's own
  * milestones tree, labeling workstream entries '<ws>/<version>' so
- * acknowledge-by-label stays unambiguous. Deduped by full path (the same
- * tree cannot be reached twice, but the guard keeps the invariant explicit).
+ * acknowledge-by-label stays unambiguous. The result does not depend on the
+ * active workstream (#7419): the root is `planningDir(ctx, null)`, which
+ * GSD_PROJECT still scopes. No link below that root is followed, wherever it
+ * points: each is skipped and named on stderr. `.planning` itself may be a link,
+ * as ADR-4908 does for the git-boundary walk, where only that link is a hop.
+ * A folder of the walk that exists and cannot be listed goes to `onUnreadable`,
+ * which throws unless the caller passes its own.
  */
-function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
+function getAllArchivedPhaseDirs(
+  ctx: ProjectContext,
+  onUnreadable: (err: unknown) => void = (err) => { throw err; },
+): ArchivedPhaseDir[] {
   requireProjectContext(ctx, 'getAllArchivedPhaseDirs');
-  const cwd = ctx.projectRoot;
   const out: ArchivedPhaseDir[] = [];
-  const seen = new Set<string>();
-  const collect = (labelPrefix: string, wsOverride: string | null): void => {
-    for (const archived of getArchivedPhaseDirs(ctx, wsOverride)) {
-      const rel = toPosixPath(path.relative(cwd, archived.fullPath));
-      if (seen.has(rel)) continue;
-      seen.add(rel);
-      out.push({ ...archived, milestone: `${labelPrefix}${archived.milestone}` });
+  // A caller that records the failure still gets every folder that can be listed.
+  const attempt = (step: () => void): void => {
+    try {
+      step();
+    } catch (err) {
+      onUnreadable(err);
     }
   };
+  // `wsOverride` null is the root here: `planningDir` reads it so, and the two
+  // helpers below are given the folder itself.
+  const collect = (labelPrefix: string, wsOverride: string | null): void => attempt(() => {
+    const scopeDir = planningDir(ctx, wsOverride);
+    const milestonesDir = path.join(scopeDir, 'milestones');
+    if (!isRealFolder(ctx, milestonesDir)) return;
+    // The listings below leave links out; these calls name them.
+    reportLinks(ctx, milestonesDir, (name) => FLAT_ARCHIVE_DIR_RE.test(name) || /^ws-/.test(name));
+    for (const { archivePath } of listArchiveVersionDirs(ctx, wsOverride, scopeDir)) {
+      attempt(() => {
+        if (isRealFolder(ctx, archivePath)) reportLinks(ctx, archivePath, () => true);
+      });
+    }
+    for (const archived of getArchivedPhaseDirs(ctx, wsOverride, scopeDir)) {
+      // A real `ws-*` folder can still hold a linked `phases/`.
+      attempt(() => {
+        if (isRealFolder(ctx, path.dirname(archived.fullPath))) out.push({ ...archived, milestone: `${labelPrefix}${archived.milestone}` });
+      });
+    }
+  });
   collect('', null);
-  const workstreamsDir = path.join(planningRoot(ctx), 'workstreams');
-  try {
-    const wsEntries = fs.readdirSync(workstreamsDir, { withFileTypes: true })
-      .filter((e) => e.isDirectory())
+  // The folder the workstream archives below are read from (GSD_PROJECT aware).
+  attempt(() => {
+    const workstreamsDir = path.join(planningDir(ctx, null), 'workstreams');
+    if (!isRealFolder(ctx, workstreamsDir)) return;
+    const wsEntries = listFolder(workstreamsDir)
+      .filter((e) => e.isDirectory() || e.isSymbolicLink())
       .map((e) => e.name)
+      // planningDir throws on a name such as `a..b`, which no command can select; it must not end the walk for the rest.
+      .filter(isPlanningSegment)
       .sort()
       .reverse();
     for (const ws of wsEntries) {
-      collect(`${ws}/`, ws);
+      attempt(() => {
+        if (isRealFolder(ctx, path.join(workstreamsDir, ws))) collect(`${ws}/`, ws);
+      });
     }
-  } catch {
-    /* no workstreams dir — the root pass above already ran */
-  }
+  });
   return out;
 }
 
+// One command shares one context, so each path is named once per command.
+const reportedPaths = new WeakMap<ProjectContext, Set<string>>();
+
+/**
+ * Names on stderr, once per command, a path the audit leaves out because of a
+ * link (#7419). A path with nothing there is silent; a dangling link is named.
+ */
+function warnLeftOut(ctx: ProjectContext, target: string, why: string): void {
+  try {
+    fs.lstatSync(target);
+  } catch {
+    return;
+  }
+  const reported = reportedPaths.get(ctx) ?? new Set<string>();
+  reportedPaths.set(ctx, reported);
+  if (reported.has(target)) return;
+  reported.add(target);
+  const reason = fs.existsSync(target) ? why : 'it is a link';
+  process.stderr.write(`[gsd-tools] WARNING: not reading ${ioMod.formatDiagnosticToken(target)}: ${reason}\n`);
+}
+
+/** The warning for a path that resolves outside the folder it must stay in. */
+function warnLinkedOutside(ctx: ProjectContext, target: string): void {
+  warnLeftOut(ctx, target, 'it links outside the folder it must stay in');
+}
+
+/**
+ * The entries of the folder `dir`: none when nothing is there. Any other failure
+ * is thrown, a folder that cannot be searched included, so that a folder which
+ * cannot be listed is never read as an empty one (#7419).
+ */
+function listFolder(dir: string): fs.Dirent[] {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    // Without search permission the names are listed and none of them opens.
+    fs.accessSync(dir, fs.constants.X_OK);
+    return entries;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+/**
+ * Names the links among the entries of `dir` that `include` selects, or `dir`
+ * itself when it is a dangling link. With `foldersOnly`, for a folder whose
+ * files are not read, a link to a file is not named.
+ */
+function warnLinkedEntries(ctx: ProjectContext, dir: string, include: (name: string) => boolean, foldersOnly = false): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    if (!fs.existsSync(dir)) warnLeftOut(ctx, dir, 'it is a link');
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isSymbolicLink() || !include(entry.name)) continue;
+    const linked = path.join(dir, entry.name);
+    if (foldersOnly && fs.existsSync(linked) && fs.statSync(linked).isFile()) continue;
+    warnLeftOut(ctx, linked, 'it is a link');
+  }
+}
+
+/**
+ * True for a folder that is not a link. A missing one is false and silent; a
+ * link to a folder, or a dangling one, is false and named on stderr (#7419).
+ * A folder that cannot be looked at is thrown, as `listFolder` does.
+ */
+function isRealFolder(ctx: ProjectContext, folder: string): boolean {
+  try {
+    const stats = fs.lstatSync(folder);
+    if (!stats.isSymbolicLink()) return stats.isDirectory();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+  try {
+    if (!fs.statSync(folder).isDirectory()) return false;
+  } catch {
+    /* dangling: named below */
+  }
+  warnLeftOut(ctx, folder, 'it is a link');
+  return false;
+}
+
+/** Names the links among the entries of `dir` that `include` selects. */
+function reportLinks(ctx: ProjectContext, dir: string, include: (name: string) => boolean): void {
+  for (const entry of listFolder(dir)) {
+    if (entry.isSymbolicLink() && include(entry.name)) isRealFolder(ctx, path.join(dir, entry.name));
+  }
+}
+
+/**
+ * The audit commands' one entry check (#7419): the active planning scope, the
+ * project folder above it and its `phases/`, where they exist, resolve inside
+ * `.planning`, which may itself be a link. Otherwise the command ends here:
+ * nothing is read, listed or written.
+ */
+function assertActiveScopeInside(ctx: ProjectContext): void {
+  const scope = planningDir(ctx);
+  for (const folder of [planningDir(ctx, null), scope, path.join(scope, 'phases')]) {
+    if (fs.existsSync(folder) && tryWithinRoot(folder, planningRoot(ctx), PathAcceptance.AbsoluteInsideRoot) === null) {
+      ioMod.error(`refusing to audit: ${ioMod.formatDiagnosticToken(folder)} links outside the planning folder`);
+    }
+  }
+}
+
+const { UNFINISHED_REMOVAL_PREFIX } = coreUtilsModule;
+
+/** #7521: the ROADMAP.md copy `phase remove` keeps in `.planning/` while it works. */
+const UNFINISHED_REMOVAL_ROADMAP = `${UNFINISHED_REMOVAL_PREFIX}ROADMAP.md`;
+
+/** #7521: the record of the removal that is running, written beside the copy before the first rename. */
+const UNFINISHED_REMOVAL_RECORD = `${UNFINISHED_REMOVAL_PREFIX}record.json`;
+
+/** #7521: a text as a message about a removal quotes it: printable, and at most `limit` characters. */
+function quotedCapped(text: string, limit: number): string {
+  const characters = [...planScanModule.printableName(text)];
+  return JSON.stringify(characters.length > limit ? `${characters.slice(0, limit).join('')}...` : characters.join(''));
+}
+
+/** #7521: a file or folder name, long enough for any real path. */
+const quotedLeftover = (name: string): string => quotedCapped(name, 400);
+
+/** #7521: at most five leftovers of a removal, printable and quoted, then how many are left out. */
+function unfinishedRemovalList(names: string[]): string {
+  const shown = names.slice(0, 5).map(quotedLeftover).join(', ');
+  return names.length > 5 ? `${shown} and ${names.length - 5} more` : shown;
+}
+
+/** #7521: what a removal was doing, as it wrote it down. The hashes are SHA-256. */
+interface RemovalRecord {
+  version: 1;
+  /** The phase as the command was asked for it, and its title, null when ROADMAP.md has none. */
+  phase: string;
+  title: string | null;
+  /** The folder renames, old and new name, in the order they are made. */
+  renames: [string, string][];
+  /** ROADMAP.md before, and the text to be written, from just before that write. */
+  before: string;
+  after?: string;
+  /** Set once ROADMAP.md and STATE.md are written. */
+  stage?: 'written';
+}
+
+const removalHash = (content: Buffer | string): string => crypto.createHash('sha256').update(content).digest('hex');
+
+/** #7521: the most of ROADMAP.md or its copy that is read for the facts about a removal. */
+const REMOVAL_ROADMAP_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * #7521: the hash of ROADMAP.md or its copy, null when it cannot be read. Only a regular file of at most
+ * `REMOVAL_ROADMAP_MAX_BYTES` is read, so a FIFO or a device cannot hold the command. A link is followed
+ * only with `followLink`.
+ */
+function removalFileHash(file: string, followLink = false): string | null {
+  try {
+    if (!followLink && !fs.lstatSync(file).isFile()) return null;
+    const bytes = capabilityLedgerMod.readSmallRegularFileBuffer(file, REMOVAL_ROADMAP_MAX_BYTES);
+    return bytes === null ? null : removalHash(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** #7521: the record in `planning`, null unless it is a readable one of this shape. Its paths are only printed. */
+function readRemovalRecord(planning: string): RemovalRecord | null {
+  const text = (value: unknown): boolean => typeof value === 'string';
+  // A folder name is one plain path segment with no control character, no longer than a file system takes.
+  const segment = (value: unknown): boolean => typeof value === 'string' && value.length <= 255
+    && !/[/\\\p{Cc}]/u.test(value) && !['', '.', '..'].includes(value);
+  try {
+    const file = path.join(planning, UNFINISHED_REMOVAL_RECORD);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > 2 ** 20) return null;
+    const record = JSON.parse(fs.readFileSync(file, 'utf-8')) as RemovalRecord;
+    const valid = record.version === 1 && text(record.phase) && (record.title === null || text(record.title))
+      && text(record.before) && (record.after === undefined || text(record.after))
+      && (record.stage === undefined || record.stage === 'written')
+      && Array.isArray(record.renames)
+      && record.renames.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(segment));
+    return valid ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #7521: the renames of `record` that have been made, newest first: they are made in order, so the last
+ * one whose new name is in phases/ and whose old name is not ends them. Null when phases/ cannot be listed.
+ */
+function renamesMade(planning: string, { renames }: RemovalRecord): [string, string][] | null {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(path.join(planning, 'phases'));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return null;
+  }
+  const folders = new Set(names);
+  let made = renames.length;
+  while (made > 0 && !(folders.has(renames[made - 1][1]) && !folders.has(renames[made - 1][0]))) made -= 1;
+  // A folder moved or deleted by hand since is not one to name.
+  return renames.slice(0, made).reverse().filter(([, now]) => folders.has(now));
+}
+
+const UNTOLD_REWRITE = 'It cannot be told whether that removal rewrote ROADMAP.md';
+
+/** #7521: which text ROADMAP.md holds now, as far as the record of the removal tells. */
+function removalRoadmapFact(planning: string, { before, after, stage }: RemovalRecord): string {
+  const current = removalFileHash(path.join(planning, 'ROADMAP.md'), true);
+  if (current === null) return `${UNTOLD_REWRITE}, because ROADMAP.md cannot be read.`;
+  if (current === before) {
+    if (stage !== 'written') return 'ROADMAP.md is the text from before that removal.';
+    return after === before
+      ? 'That removal does not change ROADMAP.md.'
+      : `${UNTOLD_REWRITE}: its record says it was written, and it is the text from before.`;
+  }
+  return current === after
+    ? 'ROADMAP.md is the text that removal wrote.'
+    : 'ROADMAP.md is neither the text from before that removal nor the text it wrote.';
+}
+
+/** #7521: what the ROADMAP.md copy of a removal holds, as far as the record tells. */
+function removalCopyFact(planning: string, record: RemovalRecord | null): string {
+  if (record === null) return 'is the copy that removal made of ROADMAP.md.';
+  const held = removalFileHash(path.join(planning, UNFINISHED_REMOVAL_ROADMAP));
+  if (held === null) return 'is the copy that removal made of ROADMAP.md, and it cannot be read.';
+  return held === record.before ? 'holds the ROADMAP.md from before.' : 'is a changed copy of ROADMAP.md.';
+}
+
+/**
+ * #7521: what is known about an unfinished removal, for the leftovers `names` found in and below
+ * `planning`, and the one thing to do about it. It gives no recipe per state: a step that is right in
+ * one state loses something in another. A set-aside folder is not walked.
+ */
+function unfinishedRemovalAdvice(planning: string, names: string[]): string {
+  const record = readRemovalRecord(planning);
+  const facts: string[] = [];
+  if (record === null) {
+    facts.push(`${UNTOLD_REWRITE}, because its record cannot be read.`);
+  } else {
+    const title = record.title === null ? '' : ` ${quotedCapped(record.title, 60)}`;
+    facts.push(`The unfinished removal was of phase ${quotedCapped(record.phase, 60)}${title}.`, removalRoadmapFact(planning, record));
+    const made = renamesMade(planning, record);
+    if (made !== null) {
+      const listed = made.slice(0, 5).map(([old, now]) => `${quotedLeftover(now)} (was ${quotedLeftover(old)})`).join(', ');
+      const more = made.length > 5 ? ` and ${made.length - 5} more` : '';
+      facts.push(made.length === 0 ? 'No folder carries a new number.' : `Folders that carry new numbers now, as now (was old): ${listed}${more}.`);
+    }
+  }
+  const copy = names.find((name) => path.posix.basename(name) === UNFINISHED_REMOVAL_ROADMAP);
+  if (copy !== undefined) facts.push(`${quotedLeftover(copy)} ${removalCopyFact(planning, record)}`);
+  // Temporary files and the link an undo makes start with the names of the two files.
+  const asides = names.filter((name) => ![UNFINISHED_REMOVAL_ROADMAP, UNFINISHED_REMOVAL_RECORD]
+    .some((file) => path.posix.basename(name).startsWith(file)));
+  if (asides.length === 1) {
+    facts.push(`The set-aside folder is ${quotedLeftover(asides[0])}; it may hold the only copy of that phase's files.`);
+  } else if (asides.length > 1) {
+    facts.push(`The set-aside folders are ${unfinishedRemovalList(asides)}; they may hold the only copies of removed phases' files.`);
+  }
+  for (const name of asides.slice(0, 5)) {
+    const parent = path.posix.basename(path.posix.dirname(name)) === 'phases' ? 'phases' : '';
+    const entry = fs.lstatSync(path.join(planning, parent, path.posix.basename(name)), { throwIfNoEntry: false });
+    if (entry?.isSymbolicLink()) facts.push(`${quotedLeftover(name)} is a link.`);
+  }
+  // The planning folder of this removal, relative to the project as the names are: a workstream has its own.
+  const parent = path.posix.dirname(names[0]);
+  const folder = planning.split(path.sep).join('/').endsWith(`/${parent}`) ? parent : path.posix.dirname(parent);
+  return [
+    ...facts,
+    'Do not run `phase remove` again yet: a number may name another phase now.',
+    'Compare the folders in phases/ and the count in STATE.md with ROADMAP.md and make them agree.',
+    // Also where no set-aside folder was found: phases/ may be one that cannot be listed.
+    'Look into any set-aside folder and move out what you need before you delete it.',
+    // Names only the leftovers: the facts above quote live phase folders too.
+    `Then delete the \`${UNFINISHED_REMOVAL_PREFIX}\` entries in ${quotedLeftover(`${folder}/`)} and ${quotedLeftover(`${folder}/phases/`)}, and nothing else.`,
+  ].join(' ');
+}
+
 export = {
+  UNFINISHED_REMOVAL_PREFIX,
+  UNFINISHED_REMOVAL_ROADMAP,
+  UNFINISHED_REMOVAL_RECORD,
+  unfinishedRemovalList,
+  removalHash,
+  removalRecordBytes: (record: RemovalRecord): Buffer => Buffer.from(JSON.stringify(record)),
+  unfinishedRemovalAdvice,
   createPhaseDirectories,
   phaseDirectoryOptions,
   phaseDirectoryContextForRoot,
@@ -1337,7 +1685,13 @@ export = {
   matchPhaseDirsForLookup,
   lookupPhaseInDir,
   lookupPhaseInMilestone,
+  labelPhaseTargets,
   selectPhaseTarget,
+  assertActiveScopeInside,
+  warnLeftOut,
+  warnLinkedOutside,
+  warnLinkedEntries,
+  listFolder,
   resolvePhase,
   resolvePhaseDirectory,
   findPhaseInternal,

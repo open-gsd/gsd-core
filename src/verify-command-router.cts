@@ -14,6 +14,7 @@ const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import checkCommandRouter = require('./check-command-router.cjs');
 const { routeCheckCommand } = checkCommandRouter;
+import { readVerbArgs } from './cli-surface.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -42,6 +43,8 @@ interface RouteVerifyCommandOptions {
 // ─── Implementation ───────────────────────────────────────────────────────────
 
 function routeVerifyCommand({ verify, args, raw, error, ctx }: RouteVerifyCommandOptions): void {
+  const read = (verb: string) => readVerbArgs(args, verb, error);
+
   routeCjsCommandFamily({
     args,
     subcommands: VERIFY_SUBCOMMANDS,
@@ -50,35 +53,35 @@ function routeVerifyCommand({ verify, args, raw, error, ctx }: RouteVerifyComman
     unknownMessage: (_subcommand: string, available: string[]) => `Unknown verify subcommand. Available: ${available.join(', ')}`,
     handlers: {
       'plan-structure': () => {
-        const rest = args.slice(2);
-        const replay = rest.includes('--replay');
-        const positional = rest.filter((a) => a !== '--replay');
-        verify.cmdVerifyPlanStructure(ctx, positional[0], raw, { replay });
+        const { flags, words } = read('verify.plan-structure');
+        verify.cmdVerifyPlanStructure(ctx, words[0], raw, { replay: flags['replay'] === true });
       },
-      'phase-completeness': () => verify.cmdVerifyPhaseCompleteness(ctx, args[2], raw),
-      references: () => verify.cmdVerifyReferences(ctx, args[2], raw),
-      commits: () => verify.cmdVerifyCommits(ctx, args.slice(2), raw),
-      artifacts: () => verify.cmdVerifyArtifacts(ctx, args[2], raw),
-      'key-links': () => verify.cmdVerifyKeyLinks(ctx, args[2], raw),
+      'phase-completeness': () => verify.cmdVerifyPhaseCompleteness(ctx, read('verify.phase-completeness').words[0], raw),
+      references: () => verify.cmdVerifyReferences(ctx, read('verify.references').words[0], raw),
+      commits: () => verify.cmdVerifyCommits(ctx, read('verify.commits').words, raw),
+      artifacts: () => verify.cmdVerifyArtifacts(ctx, read('verify.artifacts').words[0], raw),
+      'key-links': () => verify.cmdVerifyKeyLinks(ctx, read('verify.key-links').words[0], raw),
       // The three drift verbs are the `drift` capability's gates (#5219, ADR-5057 §4): each is one gate
       // module (src/gate-{schema,codebase,context}-drift.cts) that the check router formats; this
       // surface hands them to it. `--skip` is this surface's bypass of the schema gate (it reads no
       // GSD_SKIP_SCHEMA_CHECK), carried to the gate as the env flag the check router reads.
       'schema-drift': () => {
-        const rest = args.slice(2);
-        const skipFlag = rest.includes('--skip');
-        const phaseArg = rest.find((arg) => !arg.startsWith('-')) ?? '';
+        const { flags, words } = read('verify.schema-drift');
         routeCheckCommand({
-          args: ['check', 'verify-schema-drift', phaseArg],
+          args: ['check', 'verify-schema-drift', words[0] ?? ''],
           ctx,
           raw,
-          env: skipFlag ? { GSD_SKIP_SCHEMA_CHECK: 'true' } : {},
+          env: flags['skip'] === true ? { GSD_SKIP_SCHEMA_CHECK: 'true' } : {},
         });
       },
       // verify codebase-drift and context-drift are the same gate modules `check verify-<name>`
       // runs (#5219, ADR-5057 §4): this surface hands them to the check router, which formats them.
-      'codebase-drift': () => routeCheckCommand({ args: ['check', 'verify-codebase-drift'], raw, ctx }),
-      'context-drift': () => routeCheckCommand({ args: ['check', 'verify-context-drift', args[2] ?? ''], ctx, raw }),
+      'codebase-drift': () => {
+        read('verify.codebase-drift');
+        routeCheckCommand({ args: ['check', 'verify-codebase-drift'], raw, ctx });
+      },
+      'context-drift': () =>
+        routeCheckCommand({ args: ['check', 'verify-context-drift', read('verify.context-drift').words[0] ?? ''], ctx, raw }),
     },
   });
 }

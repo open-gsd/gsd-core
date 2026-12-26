@@ -23,6 +23,11 @@
  *   check still blocks, but the error note says so" — same dangling-symlink
  *   fault injection as the test above, opposite (blocked) branch
  *   (process-platform, win32-darwin-literal, symlink-keyword).
+ * - "phase remove: summary files stop the delete (#7521)": the line-break and
+ *   quote names, the FIFO, the file link and the trailing-space name are
+ *   skip-gated on `process.platform === 'win32'`; the dead `plans` and `phases`
+ *   links and the linked phase folders are junctions on Windows
+ *   (process-platform, win32-darwin-literal, symlink-keyword).
  */
 
 const { test, describe, beforeEach, afterEach } = require('node:test');
@@ -31,7 +36,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { runGsdTools, createTempProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
-const { assertSeamExit, runHook, runNode } = require('./helpers/process-seam.cjs');
+const { assertSeamExit, runGit, runHook, runNode } = require('./helpers/process-seam.cjs');
+const { writeMethodFailurePreload } = require('./helpers/fs-failure.cjs');
+const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { join } = path;
 
 describe('phase-plan-index command', () => {
@@ -534,4 +541,356 @@ describe('phase remove renumbering a file whose destination is a dangling symlin
       });
     }
   }
+});
+
+describe('phase remove: summary files stop the delete (#7521)', () => {
+  let tmpDir;
+  let planning;
+  let phaseDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+    planning = path.join(tmpDir, '.planning');
+    fs.writeFileSync(
+      path.join(planning, 'ROADMAP.md'),
+      '# Roadmap\n### Phase 1: Alpha\n**Goal:** a\n### Phase 2: Beta\n**Goal:** b\n'
+    );
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '# State\n\nPhase: 1 of 2\n');
+    fs.mkdirSync(path.join(planning, 'phases', '01-alpha'), { recursive: true });
+    phaseDir = path.join(planning, 'phases', '02-beta');
+    fs.mkdirSync(path.join(phaseDir), { recursive: true });
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  /** Every entry under `dir`, with the bytes of each file and the target of each link. */
+  function snapshot(dir = planning, prefix = '') {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        const name = `${prefix}${entry.name}`;
+        if (entry.isSymbolicLink()) return [[name, `link:${fs.readlinkSync(full)}`]];
+        if (entry.isDirectory()) return [[`${name}/`, ''], ...snapshot(full, `${name}/`)];
+        return [[name, fs.readFileSync(full, 'base64')]];
+      });
+  }
+
+  function assertRefused(args) {
+    const before = snapshot();
+    const result = runGsdTools(args, tmpDir);
+    assert.ok(!result.success, `should refuse, got: ${result.output}`);
+    assert.deepStrictEqual(snapshot(), before, 'a refusal must write nothing');
+    return result.error.trim();
+  }
+
+  function writePlansFile(name) {
+    fs.mkdirSync(path.join(phaseDir, 'plans'), { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, 'plans', name), 'done\n');
+  }
+
+  test('a line break in a name does not hide the summary', {
+    skip: process.platform === 'win32' && 'Windows cannot create a file name with a line break',
+  }, () => {
+    writePlansFile('SUMMARY\nx.md');
+    const error = assertRefused('phase remove 2');
+    assert.ok(error.includes('Phase 2: files with "summary" in their name may record finished work: "plans/SUMMARY?x.md".'), error);
+  });
+
+  test('a removal that finishes while a second one waits for the lock is not repeated on the next phase', () => {
+    fs.appendFileSync(path.join(planning, 'ROADMAP.md'), '### Phase 3: Gamma\n**Goal:** c\n');
+    fs.writeFileSync(path.join(phaseDir, '02-01-PLAN.md'), '# Plan\n');
+    fs.mkdirSync(path.join(planning, 'phases', '03-gamma'));
+    const preload = path.join(tmpDir, 'first-wins-preload.cjs');
+    const marker = path.join(tmpDir, 'first-ran');
+    // The first removal runs just before the second takes the lock: at the link onto `.planning/.lock`,
+    // or, where links do not work, at the create of it.
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      "const { spawnSync } = require('node:child_process');",
+      'let ran = false;',
+      'const firstRuns = (target) => {',
+      "  if (ran || !/[\\\\/]\\.planning[\\\\/]\\.lock$/.test(String(target))) return;",
+      '  ran = true;',
+      `  const first = spawnSync(process.execPath, [${JSON.stringify(TOOLS_PATH)}, 'phase', 'remove', '2'], { cwd: process.cwd() });`,
+      '  if (first.status !== 0) process.exit(98);',
+      `  fs.writeFileSync(${JSON.stringify(marker)}, '');`,
+      '};',
+      'const { linkSync, openSync } = fs;',
+      'fs.linkSync = function (from, to) { firstRuns(to); return linkSync.call(fs, from, to); };',
+      "fs.openSync = function (p, flags, ...rest) { if (flags === 'wx') firstRuns(p); return openSync.call(fs, p, flags, ...rest); };",
+      '',
+    ].join('\n'));
+    const second = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.ok(fs.existsSync(marker), `the first removal did not run: ${second.stderr}`);
+    assert.notStrictEqual(second.exitCode, 0, second.stdout);
+    assert.ok(second.stderr.includes('another command changed the phases after this one was started. Nothing was changed.'), second.stderr);
+    assert.ok(fs.existsSync(path.join(planning, 'phases', '02-gamma')), second.stderr);
+  });
+
+  test('a set-aside folder that is a link is said to be one, and nothing below it is named', () => {
+    const elsewhere = path.join(tmpDir, 'elsewhere');
+    fs.mkdirSync(elsewhere);
+    fs.writeFileSync(path.join(elsewhere, '02-01-SUMMARY.md'), 'kept\n');
+    fs.symlinkSync(elsewhere, path.join(planning, '.removing-02-beta'), 'junction');
+    const error = assertRefused('phase remove 2');
+    assert.ok(error.includes('".planning/.removing-02-beta" is a link.'), error);
+    assert.ok(!error.includes('SUMMARY'), error);
+  });
+
+  test('a quote in a name does not end the quotation', {
+    skip: process.platform === 'win32' && 'Windows cannot create a file name with a quote',
+  }, () => {
+    writePlansFile('SUMMARY".md');
+    const error = assertRefused('phase remove 2');
+    assert.ok(error.includes(JSON.stringify('plans/SUMMARY".md')), error);
+  });
+
+  test('refuses when plans is a link that leads nowhere, and --force removes only the link', () => {
+    const target = path.join(tmpDir, 'gone');
+    fs.symlinkSync(target, path.join(phaseDir, 'plans'), 'junction');
+    const error = assertRefused('phase remove 2');
+    assert.ok(error.includes('".planning/phases/02-beta/plans" is a link that leads nowhere'), error);
+    assert.ok(error.includes('use --force'), error);
+    const forced = runGsdTools('phase remove 2 --force', tmpDir);
+    assert.ok(forced.success, forced.error);
+    assert.ok(!fs.existsSync(phaseDir));
+    assert.ok(!fs.existsSync(target));
+  });
+
+  const bracketProject = () => {
+    fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify({ project_code: 'CK', phase_id_convention: 'bracket' }));
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '---\nmilestone: v2.0\n---\n\n# State\n');
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'),
+      '# Roadmap\n\n## [CK.02] v2.0 — Current\n\n### [CK.02] 01: One\n**Goal:** a\n\n### [CK.02] 02: Two\n**Goal:** b\n');
+  };
+  const milestoneProject = () => {
+    fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n### Phase 1-02: Beta\n**Goal:** b\n');
+  };
+
+  for (const [label, dir, arg, setup] of [
+    ['legacy', '02-beta', '2', () => {}],
+    ['milestone-prefixed', '01-02-beta', '1-02', milestoneProject],
+    ['bracket', 'CK.02-02-two', '2', bracketProject],
+  ]) {
+    for (const [kind, exists] of [['a folder', true], ['nothing', false]]) {
+      test(`refuses with and without --force when the ${label} phase folder is a link to ${kind}`, () => {
+        setup();
+        cleanup(phaseDir);
+        const target = path.join(tmpDir, 'elsewhere');
+        if (exists) {
+          fs.mkdirSync(target);
+          fs.writeFileSync(path.join(target, '02-01-SUMMARY.md'), 'done\n');
+        }
+        const link = path.join(planning, 'phases', dir);
+        fs.symlinkSync(target, link, 'junction');
+        const error = assertRefused(`phase remove ${arg}`);
+        assert.strictEqual(assertRefused(`phase remove ${arg} --force`), error);
+        assert.ok(error.includes(`".planning/phases/${dir}" is a link`), error);
+        assert.ok(error.includes('Remove the link by hand, then retry.'), error);
+        assert.ok(!error.includes('--force'), error);
+        assert.ok(fs.lstatSync(link).isSymbolicLink());
+        if (exists) assert.deepStrictEqual(snapshot(target), [['02-01-SUMMARY.md', Buffer.from('done\n').toString('base64')]]);
+        else assert.ok(!fs.existsSync(target));
+      });
+    }
+  }
+
+  test('a link below the phase folder is removed as a link and not listed', () => {
+    const target = path.join(tmpDir, 'elsewhere');
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(target, 'notes.md'), 'kept\n');
+    fs.mkdirSync(path.join(phaseDir, 'research'));
+    fs.symlinkSync(target, path.join(phaseDir, 'research', 'linked'), 'junction');
+    const listed = path.join('.planning', 'phases', '02-beta', 'research', 'linked');
+    const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', listed, 'EACCES');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(!fs.existsSync(phaseDir));
+    assert.strictEqual(fs.readFileSync(path.join(target, 'notes.md'), 'utf8'), 'kept\n');
+  });
+
+  const laterRoadmap = (ids) => {
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'),
+      `# Roadmap\n${ids.map((id) => `### Phase ${id}: N${id}\n**Goal:** g\n`).join('')}`);
+  };
+  const laterBracket = () => {
+    // The legacy `02-beta` every test here starts with is refused before the later folders are looked at.
+    cleanup(phaseDir);
+    bracketProject();
+    fs.appendFileSync(path.join(planning, 'ROADMAP.md'), '\n### [CK.02] 03: Three\n**Goal:** c\n');
+  };
+
+  for (const [label, dirs, linkDir, arg, setup] of [
+    ['integer', ['01-alpha', '02-beta'], '03-gamma', '2', () => laterRoadmap(['1', '2', '3'])],
+    ['decimal', ['05-alpha', '05.1-beta'], '05.2-gamma', '5.1', () => laterRoadmap(['5', '5.1', '5.2'])],
+    ['bracket', ['CK.02-01-one', 'CK.02-02-two'], 'CK.02-03-three', '2', laterBracket],
+  ]) {
+    for (const [kind, exists] of [['a folder', true], ['nothing', false]]) {
+      test(`refuses with and without --force when a later ${label} phase that would be renumbered is a link to ${kind}`, () => {
+        setup();
+        for (const dir of dirs) fs.mkdirSync(path.join(planning, 'phases', dir), { recursive: true });
+        const target = path.join(tmpDir, 'elsewhere');
+        if (exists) fs.mkdirSync(target);
+        fs.symlinkSync(target, path.join(planning, 'phases', linkDir), 'junction');
+        const error = assertRefused(`phase remove ${arg}`);
+        assert.strictEqual(assertRefused(`phase remove ${arg} --force`), error);
+        assert.ok(error.includes(`".planning/phases/${linkDir}"`), error);
+        assert.ok(error.includes('by hand, then retry.'), error);
+        assert.ok(!error.includes('--force'), error);
+      });
+    }
+  }
+
+  for (const [label, linkDir, arg, setup] of [
+    ['an earlier phase is a link', '00-gamma', '2', () => laterRoadmap(['1', '2'])],
+    ['a milestone-prefixed removal renumbers nothing', '01-03-gamma', '1-02', milestoneProject],
+  ]) {
+    test(`removes the phase when ${label}`, () => {
+      setup();
+      const phase = arg === '2' ? '02-beta' : '01-02-beta';
+      fs.mkdirSync(path.join(planning, 'phases', phase), { recursive: true });
+      fs.symlinkSync(path.join(tmpDir, 'gone'), path.join(planning, 'phases', linkDir), 'junction');
+      const result = runGsdTools(`phase remove ${arg}`, tmpDir);
+      assert.ok(result.success, result.error);
+      assert.strictEqual(JSON.parse(result.output).directory_deleted, phase);
+    });
+  }
+
+  test('refuses with and without --force when .planning/phases is a link that leads nowhere', () => {
+    cleanup(path.join(planning, 'phases'));
+    fs.symlinkSync(path.join(tmpDir, 'gone'), path.join(planning, 'phases'), 'junction');
+    const error = assertRefused('phase remove 2');
+    assert.strictEqual(assertRefused('phase remove 2 --force'), error);
+    assert.ok(error.includes('".planning/phases" is a link that leads nowhere'), error);
+  });
+
+  test('a link to a file among the later phases does not stop the removal', {
+    skip: process.platform === 'win32' && 'a file symlink needs privilege on Windows',
+  }, () => {
+    laterRoadmap(['1', '2', '3']);
+    fs.writeFileSync(path.join(tmpDir, 'note.txt'), 'kept\n');
+    fs.symlinkSync(path.join(tmpDir, 'note.txt'), path.join(planning, 'phases', '03-gamma'));
+    const result = runGsdTools('phase remove 2', tmpDir);
+    assert.ok(result.success, result.error);
+    assert.ok(fs.lstatSync(path.join(planning, 'phases', '03-gamma')).isSymbolicLink());
+  });
+
+  for (const file of ['STATE.md', 'ROADMAP.md']) {
+    test(`refuses when ${file} is a FIFO`, { skip: process.platform === 'win32' && 'Windows has no mkfifo' }, () => {
+      const target = path.join(planning, file);
+      cleanup(target);
+      assertSeamExit(assert, runHook(target, [], { interpreter: 'mkfifo' }));
+      // Nothing may open the FIFO: a reader would block on it, so no snapshot of the tree is taken here.
+      const result = runGsdTools('phase remove 2', tmpDir);
+      assert.ok(!result.success, result.output);
+      assert.ok(result.error.includes(`".planning/${file}" is not a regular file. Nothing was changed.`), result.error);
+      assert.ok(fs.existsSync(phaseDir));
+    });
+  }
+
+  // The facts about an unfinished removal read ROADMAP.md and its copy: a regular file only, so neither a
+  // FIFO nor a device can hold the command.
+  const noLinks = process.platform === 'win32' && 'Windows has no mkfifo, and a file symlink needs privilege';
+  const UNREAD = 'is the copy that removal made of ROADMAP.md, and it cannot be read.';
+  const fifo = (target) => assertSeamExit(assert, runHook(target, [], { interpreter: 'mkfifo' }));
+  const leaveRemoval = (makeCopy) => {
+    const before = require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(planning, 'ROADMAP.md'))).digest('hex');
+    fs.writeFileSync(path.join(planning, '.removing-record.json'),
+      JSON.stringify({ version: 1, phase: '2', title: 'Beta', renames: [], before }));
+    makeCopy(path.join(planning, '.removing-ROADMAP.md'));
+  };
+  /** What both commands say about the removal. Neither a snapshot nor anything else here may open a FIFO. */
+  const assertBothSay = (text) => {
+    const refused = runGsdTools('phase remove 2', tmpDir);
+    assert.ok(!refused.success, refused.output);
+    assert.ok(refused.error.includes(text), refused.error);
+    const health = runGsdTools('validate health', tmpDir);
+    assert.ok(health.success, health.error);
+    assert.ok(health.output.includes(JSON.stringify(text).slice(1, -1)), health.output);
+  };
+
+  for (const [kind, makeCopy] of [
+    ['a FIFO', fifo],
+    ['a link to a device that never ends', (copy) => fs.symlinkSync('/dev/zero', copy)],
+    ['a link to a regular file', (copy) => fs.symlinkSync(path.join(planning, 'ROADMAP.md'), copy)],
+  ]) {
+    test(`a ROADMAP.md copy that is ${kind} is not read`, { skip: noLinks }, () => {
+      leaveRemoval(makeCopy);
+      assertBothSay(`".planning/.removing-ROADMAP.md" ${UNREAD}`);
+    });
+  }
+
+  test('a linked ROADMAP.md is read for the facts about an unfinished removal', { skip: noLinks }, () => {
+    const roadmap = path.join(planning, 'ROADMAP.md');
+    const real = path.join(tmpDir, 'real-roadmap.md');
+    fs.renameSync(roadmap, real);
+    fs.symlinkSync(real, roadmap);
+    leaveRemoval((copy) => fs.copyFileSync(real, copy));
+    assertBothSay('ROADMAP.md is the text from before that removal.');
+  });
+
+  /**
+   * Fails the STATE.md write, which comes after ROADMAP.md was rewritten. The write is a temporary file
+   * renamed onto STATE.md, so the rename's destination is matched, not its source.
+   */
+  const failStateWrite = () => {
+    const preload = path.join(tmpDir, 'fail-state-write-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      `  if (String(b).endsWith(${JSON.stringify(path.join('.planning', 'STATE.md'))})) {`,
+      "    throw Object.assign(new Error('EIO: simulated failure'), { code: 'EIO' });",
+      '  }',
+      '  return real.call(fs, a, b);',
+      '};',
+      '',
+    ].join('\n'));
+    return preload;
+  };
+
+  test('an undone removal keeps a linked ROADMAP.md a link', {
+    skip: process.platform === 'win32' && 'a file symlink needs privilege on Windows',
+  }, () => {
+    const roadmap = path.join(planning, 'ROADMAP.md');
+    const real = path.join(tmpDir, 'real-roadmap.md');
+    fs.renameSync(roadmap, real);
+    fs.symlinkSync(real, roadmap);
+    const before = fs.readFileSync(real, 'utf8');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failStateWrite() });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(result.stderr.includes('Nothing was changed.'), result.stderr);
+    assert.ok(fs.lstatSync(roadmap).isSymbolicLink(), 'ROADMAP.md is still a link');
+    assert.strictEqual(fs.readlinkSync(roadmap), real);
+    assert.strictEqual(fs.readFileSync(real, 'utf8'), before);
+  });
+
+  test('an undone removal keeps the mode of a read-only ROADMAP.md', {
+    skip: process.platform === 'win32' && 'Windows cannot rename over a read-only file',
+  }, () => {
+    const roadmap = path.join(planning, 'ROADMAP.md');
+    const before = fs.readFileSync(roadmap, 'utf8');
+    fs.chmodSync(roadmap, 0o444);
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failStateWrite() });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(result.stderr.includes('Nothing was changed.'), result.stderr);
+    if (process.platform !== 'win32') assert.strictEqual(fs.statSync(roadmap).mode & 0o777, 0o444);
+    assert.strictEqual(fs.readFileSync(roadmap, 'utf8'), before);
+  });
+
+  test('an exclude entry keeps a trailing space', { skip: process.platform === 'win32' && 'Windows drops a trailing space' }, () => {
+    assertSeamExit(assert, runGit(['init', '-q'], { cwd: tmpDir }));
+    const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
+    for (const name of ['left ', 'left']) fs.writeFileSync(path.join(tmpDir, name), 'x\n');
+    assert.strictEqual(excludeFromGit(tmpDir, 'left '), true);
+    const listed = runGit(['ls-files', '--others', '--exclude-standard', '-z'], { cwd: tmpDir });
+    assertSeamExit(assert, listed);
+    const offered = listed.stdout.split('\0');
+    assert.ok(!offered.includes('left '), offered.join('|'));
+    assert.ok(offered.includes('left'), offered.join('|'));
+  });
 });

@@ -65,6 +65,7 @@ const FENCE_CLOSE = '```';
 // never a regex, per the #4228 constraint.
 const TDD_SLICE_START_MARKER = '_TDD_APPLICABLE_RAW=';
 const TDD_SLICE_END_MARKER = 'TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"';
+const ARGS_CAPTURE_MARKER = "IFS= read -rd '' GSD_ARGS";
 
 // The pseudo-bash embed-list ternary this harness's resolved value ultimately
 // gates (#3800/#4266) — NOT executable, documented here only so the QA
@@ -145,7 +146,8 @@ const readBlock = (content) => extractFencedBashBlockContaining(content, PROMPT_
 /**
  * From executor-isolation-dispatch.md's later fenced block (the one that creates
  * `PROMPT_FILE`), slice out ONLY the TDD-applicability resolution lines:
- * from `_TDD_APPLICABLE_RAW=` through the `TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"`
+ * from the argument capture above `_TDD_APPLICABLE_RAW=` (that line itself when
+ * the block has no capture) through the `TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"`
  * line, inclusive. Everything before (comments) and after (the `PROMPT_FILE` creation)
  * is dropped.
  *
@@ -163,14 +165,17 @@ function sliceTddResolution(blockBody) {
   }
   const endOfLineIdx = blockBody.indexOf('\n', endMarkerIdx);
   const sliceEnd = endOfLineIdx === -1 ? blockBody.length : endOfLineIdx;
-  return blockBody.slice(startIdx, sliceEnd);
+  // The resolution reads --ws from the argument capture above it (#7292).
+  const captureIdx = blockBody.lastIndexOf(ARGS_CAPTURE_MARKER, startIdx);
+  return blockBody.slice(captureIdx === -1 ? startIdx : captureIdx, sliceEnd);
 }
 
 /**
  * Build the standalone, placeholder-substituted bash script for one backend.
  *
  * @param {'harness'|'worktree'} backend
- * @param {{phaseDir: string, planFile: string, planNumber: string}} placeholders
+ * @param {{phaseDir: string, planFile: string, planNumber: string, args?: string}} placeholders
+ *   `args` is the typed text written in place of `$ARGUMENTS`; default empty.
  * @returns {string}
  */
 function buildBackendScript(backend, placeholders) {
@@ -189,7 +194,9 @@ function buildBackendScript(backend, placeholders) {
   const substituted = template
     .replaceAll('{phase_dir}', placeholders.phaseDir)
     .replaceAll('{plan_file}', placeholders.planFile)
-    .replaceAll('{plan_number}', placeholders.planNumber);
+    .replaceAll('{plan_number}', placeholders.planNumber)
+    // The typed text, substituted as the orchestrator does (#4772).
+    .replaceAll('$ARGUMENTS', () => placeholders.args ?? '');
   return `${substituted}\necho "TDD_APPLICABLE_RESULT=$TDD_APPLICABLE"\n`;
 }
 
@@ -326,13 +333,15 @@ class TddWalk {
    * `executeBackendScript` for the return shape.
    *
    * @param {'harness'|'worktree'} backend
+   * @param {{args?: string}} [opts] the typed text written in place of `$ARGUMENTS`.
    * @returns {ReturnType<typeof executeBackendScript>}
    */
-  resolveViaBackend(backend) {
+  resolveViaBackend(backend, { args } = {}) {
     const script = buildBackendScript(backend, {
       phaseDir: this.phaseDir,
       planFile: this.planFileName,
       planNumber: this.planNumber,
+      args,
     });
     return executeBackendScript(script, this.dir);
   }

@@ -839,7 +839,9 @@ None
       const result = runGsdTools(['state', 'add-decision', '--phase', '3', '--summary', 'Chosen', '--rationale-file', file], tmpDir);
 
       assert.strictEqual(result.exitCode, 0, `Command failed: ${result.error}`);
-      assert.deepStrictEqual(JSON.parse(result.output), { added: true, decision: '- [Phase 3]: Chosen' });
+      // #7458 (promise 7): `updated` is a new key; the fixture also gets its first frontmatter.
+      assert.deepStrictEqual(JSON.parse(result.output),
+        { added: true, decision: '- [Phase 3]: Chosen', updated: ['Decisions', 'gsd_state_version'] });
     });
 
     // Same parity for the optional field: a whitespace-only rationale, inline or
@@ -856,7 +858,9 @@ None
         const result = runGsdTools(['state', 'add-decision', '--phase', '3', '--summary', 'Chosen', ...form.argv()], tmpDir);
 
         assert.strictEqual(result.exitCode, 0, `Command failed: ${result.error}`);
-        assert.deepStrictEqual(JSON.parse(result.output), { added: true, decision: '- [Phase 3]: Chosen' });
+        // #7458 (promise 7): `updated` is a new key; the fixture also gets its first frontmatter.
+        assert.deepStrictEqual(JSON.parse(result.output),
+          { added: true, decision: '- [Phase 3]: Chosen', updated: ['Decisions', 'gsd_state_version'] });
       });
     }
 
@@ -909,7 +913,9 @@ None
       const result = runGsdTools(['state', 'add-decision', '--phase', '3', '--summary-file', '.planning/decision.md', '--cwd', tmpDir], outsideDir);
 
       assert.strictEqual(result.exitCode, 0, `Command failed: ${result.error}`);
-      assert.deepStrictEqual(JSON.parse(result.output), { added: true, decision: '- [Phase 3]: Relative entry.' });
+      // #7458 (promise 7): `updated` is a new key; the fixture also gets its first frontmatter.
+      assert.deepStrictEqual(JSON.parse(result.output),
+        { added: true, decision: '- [Phase 3]: Relative entry.', updated: ['Decisions', 'gsd_state_version'] });
     });
 
     // An unconfined path is hostile input, so the read is bounded: a file over
@@ -2824,16 +2830,14 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
 
     const output = JSON.parse(result.output);
     assert.strictEqual(output.updated, true, 'updated should be true');
-    // #3583: percent is now min(plan_fraction, phase_fraction) — the SAME
-    // value the frontmatter sync seam derives — not raw plan throughput.
-    // Plan fraction is 1/2 (50%), but neither phase has a passing
-    // *-VERIFICATION.md, so completed_phases is 0/2 (0%) and the min caps at 0.
-    assert.strictEqual(output.percent, 0, 'percent should be 0 (min-capped: 0/2 phases verified)');
+    // #3583/#7455: the SAME value the frontmatter sync seam derives. Phase 01 is
+    // open at all its plans (1), phase 02 has none done (0), so (1 + 0) / 2.
+    assert.strictEqual(output.percent, 50, 'percent should be 50 (1 of 2 phase fractions)');
     assert.strictEqual(output.completed, 1, 'completed should be 1');
     assert.strictEqual(output.total, 2, 'total should be 2');
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.ok(updated.includes('0%'), 'STATE.md Progress should contain 0% (min-capped)');
+    assert.strictEqual(bodyProgressPercent(updated), 50, 'STATE.md Progress should contain 50%');
   });
 
   test('#3233: zero plans (0/0) is a no-op — does not clobber the Progress record', () => {
@@ -2947,15 +2951,14 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     assert.ok(result.success, `Command failed: ${result.error}`);
     const out = JSON.parse(result.output);
     assert.strictEqual(out.updated, true);
-    // #3583: min-capped, not raw plan throughput — phase 01 has no passing
-    // *-VERIFICATION.md, so completed_phases is 0/1 and the min caps at 0.
-    assert.strictEqual(out.percent, 0);
+    // #7455: phase 01 is open with 1 of 2 plans done, so half of 1 phase.
+    assert.strictEqual(out.percent, 50);
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    // The body line advanced to 0% (min-capped) AND its descriptive suffix survived.
+    // The body line advanced to 50% AND its descriptive suffix survived.
     // CONTRIBUTING.md "Prohibited: Raw Text Matching" — assert on the field
     // extractor's parsed value, not a substring of the whole rendered file.
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'body Progress line must update to 0% (min-capped)');
+    assert.strictEqual(bodyProgressPercent(updated), 50, 'body Progress line must update to 50%');
     const progressField = stateDocument.stateExtractField(updated, 'Progress');
     assert.ok(progressField && progressField.includes('(1/2 plans complete)'),
       'descriptive suffix must survive on the extracted Progress field');
@@ -2969,7 +2972,7 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [█████░░░░░] 50% (2/4 plans done; blocked on API keys)\n'
     );
-    // 1 of 1 plan summarized, but no passing *-VERIFICATION.md → 0% (min-capped, see below).
+    // 1 of 1 plan summarized, but no passing *-VERIFICATION.md → 99% (open, see below).
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '01');
     fs.mkdirSync(phaseDir, { recursive: true });
     fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '# Plan\n');
@@ -2978,11 +2981,10 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     const result = runGsdTools('state update-progress', tmpDir);
     assert.ok(result.success);
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    // #3583: min-capped, not raw plan throughput — phase 01 has no passing
-    // *-VERIFICATION.md, so completed_phases is 0/1 and the min caps at 0
-    // even though the single plan is fully summarized.
+    // #7455: the one phase is at all its plans but not verified, so it reads 99,
+    // never 100.
     // CONTRIBUTING.md "Prohibited: Raw Text Matching" — parsed value, not rendered text.
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'the machine segment updates to 0% (min-capped)');
+    assert.strictEqual(bodyProgressPercent(updated), 99, 'the machine segment updates to 99%');
     const progressField = stateDocument.stateExtractField(updated, 'Progress');
     assert.ok(progressField && progressField.includes('(2/4 plans done; blocked on API keys)'),
       'the descriptive suffix is preserved verbatim on the extracted Progress field');
@@ -3010,10 +3012,10 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
   });
 
   // ── #3583: single-percent parity — stdout, body bar, and frontmatter must
-  // agree, all derived through the SAME computeProgressPercent(min(plan,
-  // phase)) call the frontmatter sync seam (buildStateFrontmatter) uses. ──
+  // agree, all derived through the SAME computeProgressPercent call the
+  // frontmatter sync seam (buildStateFrontmatter) uses. ──
 
-  test('#3583: 3/4 plans done, 1/2 phases verified -> stdout, frontmatter, body bar, and state json all agree at 50', () => {
+  test('#3583: 3/4 plans done, 1/2 phases verified -> stdout, frontmatter, body bar, and state json all agree at 75', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [░░░░░░░░░░] 0%\n'
@@ -3035,23 +3037,23 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     fs.writeFileSync(path.join(phase02Dir, '02-01-SUMMARY.md'), '# Summary\n');
     fs.writeFileSync(path.join(phase02Dir, '02-02-PLAN.md'), '# Plan\n');
 
-    // 3/4 plans summarized (75%), 1/2 phases verified (50%) -> min = 50.
+    // #7455: (1 complete phase + 1/2 of the open one) of 2 phases = 75.
     const result = runGsdTools('state update-progress', tmpDir);
     assert.ok(result.success, `Command failed: ${result.error}`);
     const output = JSON.parse(result.output);
     assert.strictEqual(output.updated, true);
-    assert.strictEqual(output.percent, 50, 'stdout percent should be min-capped at 50');
+    assert.strictEqual(output.percent, 75, 'stdout percent counts the open phase\'s finished plan');
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.strictEqual(bodyProgressPercent(updated), 50, 'body bar should read 50%');
+    assert.strictEqual(bodyProgressPercent(updated), 75, 'body bar should read 75%');
 
     const jsonResult = runGsdTools('state json', tmpDir);
     assert.ok(jsonResult.success, `state json failed: ${jsonResult.error}`);
     const jsonOutput = JSON.parse(jsonResult.output);
-    assert.strictEqual(Number(jsonOutput.progress.percent), 50, 'frontmatter/state json percent should also be 50');
+    assert.strictEqual(Number(jsonOutput.progress.percent), 75, 'frontmatter/state json percent should also be 75');
   });
 
-  test('#3583: 3/4 plans, 0/2 phases verified -> all four surfaces are 0', () => {
+  test('#3583: 3/4 plans, 0/2 phases verified -> all four surfaces are 75', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [██████████] 100%\n'
@@ -3076,15 +3078,16 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     assert.ok(result.success, `Command failed: ${result.error}`);
     const output = JSON.parse(result.output);
     assert.strictEqual(output.updated, true);
-    assert.strictEqual(output.percent, 0, 'stdout percent should be 0 (0/2 phases verified caps the min)');
+    // #7455: no phase is complete; the open phases earn 1 and 1/2 of 2.
+    assert.strictEqual(output.percent, 75, 'open phases earn credit per finished plan');
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'body bar should read 0%');
+    assert.strictEqual(bodyProgressPercent(updated), 75, 'body bar should read 75%');
 
     const jsonResult = runGsdTools('state json', tmpDir);
     assert.ok(jsonResult.success, `state json failed: ${jsonResult.error}`);
     const jsonOutput = JSON.parse(jsonResult.output);
-    assert.strictEqual(Number(jsonOutput.progress.percent), 0, 'frontmatter/state json percent should also be 0');
+    assert.strictEqual(Number(jsonOutput.progress.percent), 75, 'frontmatter/state json percent should also be 75');
   });
 
   test('#3583: fully planned but partially realized ROADMAP still caps — no false 100%', () => {
@@ -3249,9 +3252,9 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     // *-VERIFICATION.md. If the verb ever re-derives completed_phases from
     // summary parity instead of routing through the same isPhaseComplete
     // (verification-passed) owner buildStateFrontmatter uses, this becomes a
-    // false 100% (plan fraction 2/2 AND a summary-parity phase fraction 1/1
-    // both read 100%). The correct min-capped answer is 0, because
-    // completed_phases is 0/1 under the verification-passed definition.
+    // false 100%. The correct answer is 99 (#7455: the phase is open at all
+    // its plans), with completed_phases 0 under the verification-passed
+    // definition.
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [░░░░░░░░░░] 0%\n'
@@ -3270,13 +3273,14 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     assert.strictEqual(output.updated, true);
     assert.strictEqual(
       output.percent,
-      0,
+      99,
       'completed_phases must come from verification-passed status (isPhaseComplete), not summary parity — ' +
       'a summary-parity derivation would wrongly report 100 here'
     );
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'body bar must reflect the verification-passed derivation, not summary parity');
+    assert.strictEqual(bodyProgressPercent(updated), 99, 'body bar must reflect the verification-passed derivation, not summary parity');
+    assert.strictEqual(Number(frontmatterLib.extractFrontmatter(updated).progress.completed_phases), 0);
   });
 
   test('#3583 finding 1: percent and completed/total must come from the SAME (stored-milestone-scoped) window, not a differently-scoped auto-derive', () => {
@@ -3345,9 +3349,11 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
 
     // The mutual-consistency assertion finding 1 requires: completed/total
     // must describe the SAME window percent was computed against (v2.0 only:
-    // phase 02, 1 plan, not phase-verified → percent 0; NOT phase 03's leaked
-    // unsummarized plan folded into the denominator).
-    assert.strictEqual(output.percent, 0, 'v2.0-scoped plan fraction (1/1) is capped to 0 by the missing phase verification');
+    // phase 02, 1 plan done, not phase-verified; NOT phase 03's leaked
+    // unsummarized plan folded into the plan counts).
+    // #7455: phase 02's fraction 1 over a total_phases of 2. The 2 counts the
+    // preamble heading and is what the frontmatter held before this change.
+    assert.strictEqual(output.percent, 50, 'one open phase at all its plans, of total_phases 2');
     assert.strictEqual(output.total, 1, 'total must be v2.0-scoped (phase 02 only) — Phase 03 must not leak in from the auto-derived scan');
     assert.strictEqual(output.completed, 1, 'completed must be v2.0-scoped (phase 02 only)');
   });
@@ -4829,7 +4835,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
       'Status: Executing Phase 1',
       'Last activity: 2026-08-01 — did a thing',
       '',
-      'Progress: [█████░░░░░] 50% (1/2 plans done)',
+      'Progress: [█████████░] 90% (1/2 plans done)',
       '',
       '## Accumulated Context',
       '',
@@ -4859,7 +4865,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
     assert.ok(pos, 'Current Position section should exist');
     assert.match(
       pos[1],
-      new RegExp(`^Progress: \\[${'░'.repeat(10)}\\] ${out.percent}% \\(1/2 plans done\\)$`, 'm'),
+      new RegExp(`^Progress: \\[${'█'.repeat(5)}${'░'.repeat(5)}\\] ${out.percent}% \\(1/2 plans done\\)$`, 'm'),
       'the real plain line takes the machine-segment rewrite with its suffix intact',
     );
     const fm = frontmatterLib.extractFrontmatter(content);
@@ -4882,7 +4888,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
       '',
       '## Current Position',
       '',
-      '**Progress:** [█████░░░░░] 50% (2/4 plans done; blocked on API keys)',
+      '**Progress:** [█████████░] 90% (2/4 plans done; blocked on API keys)',
       '',
     ].join('\n'));
     seedOnePhaseTwoPlans();
@@ -4903,7 +4909,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
     assert.ok(pos, 'Current Position section should exist');
     assert.match(
       pos[1],
-      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'░'.repeat(10)}\\] ${out.percent}% \\(2/4 plans done; blocked on API keys\\)$`, 'm'),
+      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'█'.repeat(5)}${'░'.repeat(5)}\\] ${out.percent}% \\(2/4 plans done; blocked on API keys\\)$`, 'm'),
       'the real line-start bold line takes the machine-segment rewrite with its suffix intact',
     );
   });
@@ -4945,7 +4951,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
       '',
       freeText,
       '',
-      '**Progress:** [█████░░░░░] 50%',
+      '**Progress:** [█████████░] 90%',
       '',
       '## Accumulated Context',
       '',
@@ -4972,7 +4978,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
     const beforeFirstSection = lines.slice(0, firstSectionIdx === -1 ? lines.length : firstSectionIdx).join('\n');
     assert.match(
       beforeFirstSection,
-      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'░'.repeat(10)}\\] ${out.percent}%$`, 'm'),
+      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'█'.repeat(5)}${'░'.repeat(5)}\\] ${out.percent}%$`, 'm'),
       'the line-start bold status line is the one rewritten',
     );
   });
@@ -10510,17 +10516,29 @@ describe('state add-roadmap-evolution (bug #1140)', () => {
     assert.strictEqual(readState(tmpDir), before, 'flag-shaped value must not be consumed as the note');
   });
 
-  test('duplicate --phase flags do not crash; first value wins', () => {
+  test('two different --phase values are refused and STATE.md is left as it was', () => {
     writeState(tmpDir, STATE_WITH_ACC_CONTEXT);
+    const before = readState(tmpDir);
 
     const result = runGsdTools(
       ['state', 'add-roadmap-evolution', '--phase', '7', '--phase', '9', '--action', 'inserted', '--note', 'dup flags'],
       tmpDir
     );
+    assert.equal(result.success, false, result.output);
+    assert.ok(result.error.includes('two different phases'), result.error);
+    assert.equal(readState(tmpDir), before);
+  });
+
+  test('the same --phase given twice writes the one entry', () => {
+    writeState(tmpDir, STATE_WITH_ACC_CONTEXT);
+
+    const result = runGsdTools(
+      ['state', 'add-roadmap-evolution', '--phase', '7', '--phase', '7', '--action', 'inserted', '--note', 'dup flags'],
+      tmpDir
+    );
     assert.ok(result.success, `Command failed: ${result.error}`);
     const state = readState(tmpDir);
-    assert.ok(state.includes('- Phase 7 inserted: dup flags'), `expected phase 7 entry:\n${state}`);
-    assert.ok(!state.includes('Phase 9'), 'second --phase value must not be used');
+    assert.equal((state.match(/- Phase 7 inserted: dup flags/g) || []).length, 1, state);
   });
 
   test('shell metacharacters in --note are stored literally, never executed', () => {
@@ -16863,13 +16881,10 @@ describe('cmdStateSync nested plans/ layout (#3257)', () => {
     const planCountChange = parsed.changes.find(c => c.startsWith('Total Plans in Phase:'));
     assert.ok(planCountChange, `Total Plans in Phase change expected; got: ${JSON.stringify(parsed.changes)}`);
     assert.ok(planCountChange.includes('-> 3'), `current phase plan count must be 3; got: "${planCountChange}"`);
-    // Progress: computeProgressPercent uses min(plan_fraction, phase_fraction).
-    // plan_fraction = 3 summaries / 5 plans = 60%.
-    // phase_fraction = 1 completed phase / 2 total phases = 50%.
-    // min(60%, 50%) = 50% — the phase cap applies (#3242).
+    // #7455: (1 complete phase + 1/3 of the open one) of 2 phases = 67.
     const progressChange = parsed.changes.find(c => c.startsWith('Progress:'));
     assert.ok(progressChange, `Progress change expected; got: ${JSON.stringify(parsed.changes)}`);
-    assert.ok(progressChange.includes('50%'), `progress must reflect nested counts (min(3/5, 1/2)=50%); got: "${progressChange}"`);
+    assert.ok(progressChange.includes('67%'), `progress must reflect nested counts ((1 + 1/3) / 2 = 67%); got: "${progressChange}"`);
   });
 });
   });
@@ -19896,7 +19911,8 @@ describe('#6920: completed_phases floor on a milestone-grouped ROADMAP', () => {
     });
     const reported = progressOf(cwd);
     assert.strictEqual(Number(reported.completed_phases), 7);
-    assert.strictEqual(Number(reported.percent), 70);
+    // #7455: phases 8-10 have every plan summarized, so each earns full credit; capped at 99.
+    assert.strictEqual(Number(reported.percent), 99);
   });
 
   test('Complete rows of other milestones are not counted', (t) => {
@@ -23373,8 +23389,11 @@ describe('#4998 regression: record-session leaves a wrapped field whole and inse
 // everything could not pass this block. Documents are the SHIPPED template
 // (`gsd-core/templates/state.md`), never a hand fixture (#4564/#4316).
 describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () => {
-  const { createStateWriteIntent, openStateTransaction, rebuildStateTransaction } = stateTransitionMod;
-  const { _verifyStateWriteIntent: verify, applyStateWriteIntent, STATE_WRITE_INTENT_FAILURE } = stateLib;
+  const { openStateTransaction, rebuildStateTransaction } = stateTransitionMod;
+  // #7456 (ADR-4629 §8.6): an open intent names its subject.
+  const createStateWriteIntent = (tx, init = {}) => stateTransitionMod.createStateWriteIntent(
+    tx, tx.kind === 'open' ? { subject: { kind: 'phase', ref: '1' }, ...init } : init);
+  const { _verifyStateWriteIntent: verify, applyStateWriteIntent, captureStateWritePrior, STATE_WRITE_INTENT_FAILURE } = stateLib;
   const STATE_PATH = '/virtual/.planning/STATE.md';
   const PRE = readShippedStateTemplateBody([]);
   const STATUS_LINE = 'Status: [Ready to plan / Planning / Ready to execute / In progress / Phase complete]';
@@ -23671,8 +23690,15 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
     });
     afterEach(() => cleanup(tmpDir));
 
+    // #7456 (ADR-4629 §8.6, row 13): a declared field with no prior counts as absent for the caller, so it states one.
+    const statusIntent = (value, txInit = {}) => {
+      const assertions = [{ field: 'Status', requirement: 'required', ...(value ? { value } : {}) }];
+      const tx = openStateTransaction({ ...captureStateWritePrior(PRE, statePath, assertions), ...txInit });
+      return createStateWriteIntent(tx, { assertions, scope: 'narrow' });
+    };
+
     test('an out-of-scope transform is refused before the write: ok=false, written=false, bytes unchanged', () => {
-      const result = applyStateWriteIntent(statePath, narrowStatus(), (c) => setStatus(c).replace(BLOCKERS_LINE, 'x'), stubProjectContext(tmpDir));
+      const result = applyStateWriteIntent(statePath, statusIntent(),(c) => setStatus(c).replace(BLOCKERS_LINE, 'x'), stubProjectContext(tmpDir));
       assert.strictEqual(result.ok, false);
       assert.strictEqual(result.written, false);
       assert.ok(result.outOfScope.some((o) => o.region === 'section' && o.name === 'Blockers/Concerns'), JSON.stringify(result));
@@ -23681,10 +23707,7 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
 
     test('an in-scope transform is written and reports the measured delta', () => {
       // The realistic C3 shape: narrow scope, default resync (sync + preservation both run).
-      const intent = createStateWriteIntent(openStateTransaction({ snapshot: {}, resync: true }), {
-        assertions: [{ field: 'Status', requirement: 'required', value: 'In progress' }],
-        scope: 'narrow',
-      });
+      const intent = statusIntent('In progress', { resync: true });
       const result = applyStateWriteIntent(statePath, intent, setStatus, stubProjectContext(tmpDir));
       assert.strictEqual(result.ok, true, JSON.stringify(result));
       assert.strictEqual(result.written, true);
@@ -23693,7 +23716,7 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
     });
 
     test('a no-op transform writes nothing and a required change-assertion reports as missed', () => {
-      const result = applyStateWriteIntent(statePath, narrowStatus(), (c) => c, stubProjectContext(tmpDir));
+      const result = applyStateWriteIntent(statePath, statusIntent(), (c) => c, stubProjectContext(tmpDir));
       assert.strictEqual(result.written, false);
       assert.deepStrictEqual(result.missedRequired, ['Status']);
       assert.strictEqual(fs.readFileSync(statePath, 'utf-8'), PRE);
@@ -23703,14 +23726,13 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
     // to differ from the verified content (a writer outside the lock); the result
     // must say written=true and ok=false, with no restore attempted.
     test('a re-read that differs from the verified content is reread_mismatch: ok=false, written=true, not restored', () => {
-      const intent = createStateWriteIntent(openStateTransaction({ snapshot: {}, resync: true }), {
-        assertions: [{ field: 'Status', requirement: 'required', value: 'In progress' }],
-      });
+      const intent = statusIntent('In progress', { resync: true });
       const realRead = fs.readFileSync;
       let reads = 0;
       fs.readFileSync = function patched(file, ...rest) {
         const out = realRead.call(this, file, ...rest);
-        if (file === statePath && ++reads === 2) return out + '\ntampered\n';
+        // #7456 row 21: the read under the lock is by descriptor, so the re-read is the first read by path.
+        if (file === statePath && ++reads === 1) return out + '\ntampered\n';
         return out;
       };
       let result;
@@ -23719,7 +23741,7 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
       } finally {
         fs.readFileSync = realRead;
       }
-      assert.strictEqual(reads >= 2, true, 'the executor re-read the file after writing');
+      assert.strictEqual(reads, 1, 'the executor re-read the file after writing');
       assert.deepStrictEqual(result.reasons, [STATE_WRITE_INTENT_FAILURE.REREAD_MISMATCH]);
       assert.strictEqual(result.ok, false);
       assert.strictEqual(result.written, true);
@@ -23733,6 +23755,1381 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
       const rebuild = createStateWriteIntent(rebuildStateTransaction({ snapshot: {} }), {});
       assert.throws(() => applyStateWriteIntent(statePath, rebuild, setStatus, stubProjectContext(tmpDir)), { code: 'STATE_TRANSACTION_KIND_INVALID' });
       assert.throws(() => applyStateWriteIntent(statePath, null, setStatus, stubProjectContext(tmpDir)), { code: 'STATE_WRITE_INTENT_REQUIRED' });
+    });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #7456 (part of epic #4629) — ADR-4629 §8.6: a write intent names its subject and
+// the prior value its caller read. Every case drives the real executor on disk.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected prior', () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const {
+    createStateWriteIntent, openStateTransaction, rebuildStateTransaction,
+    STATE_POINTER_TARGETS, stateSubjectLabel,
+  } = stateTransitionMod;
+  const {
+    applyStateWriteIntent, captureStateWritePrior, readModifyWriteStateMd,
+    STATE_WRITE_INTENT_FAILURE, STATE_WRITE_OPTION_HOMES,
+  } = stateLib;
+  const PHASE_5 = { kind: 'phase', ref: '5' };
+  const DOC = [
+    '---', 'gsd_state_version: "1.0"', 'milestone: v1.0', 'status: executing', '---', '',
+    '# Project State', '',
+    '## Current Position', '',
+    'Phase: 5 of 9 (Five)', 'Current Phase: 5', 'Current Phase Name: Five',
+    'Plan: 1 of 2', 'Current Plan: 1', 'Status: In progress', 'Last activity: 2026-10-01 - x', '',
+    '## Accumulated Context', '',
+    '### Decisions', '',
+    '- [Phase 1]: old', '',
+    '### Blockers/Concerns', '',
+    'None yet.', '',
+    '## Session Continuity', '',
+    'Last session: 2026-01-01', 'Stopped at: before', 'Resume file: None', '',
+  ].join('\n');
+
+  let tmpDir;
+  let statePath;
+  let ctx;
+  beforeEach(() => {
+    tmpDir = createTempProject('gsd-7456-');
+    statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    ctx = stubProjectContext(tmpDir);
+    fs.writeFileSync(statePath, DOC);
+  });
+  afterEach(() => cleanup(tmpDir));
+
+  const read = () => fs.readFileSync(statePath, 'utf-8');
+  const edit = (from, to) => fs.writeFileSync(statePath, read().replace(from, () => to));
+  const best = (field, extra = {}) => ({ field, requirement: 'best-effort', ...extra });
+  const need = (field, extra = {}) => ({ field, requirement: 'required', ...extra });
+  const section = { target: 'section' };
+
+  /** An intent whose prior is what the file holds now, minus the `noPrior` names. */
+  const intentFor = ({ assertions = [], scope, subject = PHASE_5, pointerMove, noPrior = [] } = {}) => {
+    const prior = captureStateWritePrior(read(), statePath, assertions);
+    for (const name of noPrior) delete prior.bodyDeltas[name];
+    const tx = openStateTransaction({ ...prior, resync: true });
+    return createStateWriteIntent(tx, { assertions, scope, subject, pointerMove });
+  };
+  const apply = (intent, changes, options) => applyStateWriteIntent(statePath, intent, changes, ctx, options);
+  const setStopped = [{ op: 'set-field', field: 'Stopped at', value: 'after' }];
+  const setPlan = [{ op: 'set-field', field: 'Current Plan', value: '2' }];
+  const appendDecision = (entry) => [{ op: 'append-to-section', section: 'Decisions', entry }];
+  const decisionIntent = () => intentFor({
+    assertions: [need('Decisions', { ...section, labelled: true })],
+    subject: { kind: 'phase', ref: '3' },
+    noPrior: ['Decisions'],
+  });
+  const assertRefused = (result, reasons, before) => {
+    assert.deepStrictEqual(result.reasons, reasons, JSON.stringify(result));
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.written, false);
+    assert.strictEqual(read(), before, 'the file must be byte-identical');
+  };
+
+  test('a write that would replace a record the caller never saw is refused', () => {
+    const intent = intentFor({ assertions: [need('Stopped at', { value: 'after' })] });
+    edit('Stopped at: before', 'Stopped at: by another writer');
+    const before = read();
+    const result = apply(intent, setStopped);
+    assertRefused(result, [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR], before);
+    assert.deepStrictEqual(result.conflicts, [
+      { target: 'field', name: 'Stopped at', expected: 'before', actual: 'by another writer' },
+    ]);
+  });
+
+  test('a changed section in scope is refused', () => {
+    const intent = intentFor({ assertions: [need('Blockers/Concerns', section)] });
+    edit('None yet.', 'Vendor API is down');
+    const before = read();
+    const result = apply(intent, [{ op: 'set-section', section: 'Blockers/Concerns', content: 'None.' }]);
+    assertRefused(result, [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR], before);
+    assert.deepStrictEqual(result.conflicts, [
+      { target: 'section', name: 'Blockers/Concerns', expected: 'None yet.', actual: 'Vendor API is down' },
+    ]);
+  });
+
+  test('a change outside the declared scope is no conflict and survives', () => {
+    const intent = intentFor({ assertions: [need('Stopped at', { value: 'after' })] });
+    edit('Status: In progress', 'Status: Verifying');
+    edit('None yet.', 'Vendor API is down');
+    edit('milestone: v1.0', 'milestone: v1.0\ncustom_key: theirs');
+    const result = apply(intent, setStopped);
+    assert.strictEqual(result.ok, true, JSON.stringify(result));
+    for (const line of ['Stopped at: after', 'Status: Verifying', 'Vendor API is down', 'custom_key: theirs']) {
+      assert.ok(read().includes(line), `${line} missing:\n${read()}`);
+    }
+  });
+
+  test('appearing and vanishing fields are conflicts', () => {
+    const appeared = intentFor({ assertions: [best('Paused At')] });
+    edit('Resume file: None', 'Resume file: None\nPaused At: noon');
+    let before = read();
+    let result = apply(appeared, setStopped);
+    assertRefused(result, [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR], before);
+    assert.deepStrictEqual(result.conflicts, [{ target: 'field', name: 'Paused At', expected: null, actual: 'noon' }]);
+
+    const vanished = intentFor({ assertions: [best('Paused At')] });
+    edit('\nPaused At: noon', '');
+    before = read();
+    result = apply(vanished, setStopped);
+    assertRefused(result, [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR], before);
+    assert.deepStrictEqual(result.conflicts, [{ target: 'field', name: 'Paused At', expected: 'noon', actual: null }]);
+  });
+
+  describe('the subject is required and well-formed', () => {
+    const open = () => openStateTransaction({ snapshot: {} });
+    test('an open intent without a subject is refused', () => {
+      assert.throws(() => createStateWriteIntent(open(), {}), { code: 'STATE_WRITE_INTENT_SUBJECT_REQUIRED' });
+      assert.throws(() => createStateWriteIntent(open()), { code: 'STATE_WRITE_INTENT_SUBJECT_REQUIRED' });
+    });
+    test('an unknown kind, or a blank or non-string phase ref, is refused', () => {
+      for (const subject of [
+        'phase 3', {}, { kind: 'plan', ref: '1' }, { kind: 'phase' }, { kind: 'phase', ref: '  ' },
+        { kind: 'phase', ref: 3 }, { kind: 'phase', ref: null }, { kind: 'milestone', ref: '' },
+        { kind: 'milestone' },
+      ]) {
+        assert.throws(() => createStateWriteIntent(open(), { subject }),
+          { code: 'STATE_WRITE_INTENT_SUBJECT_INVALID' }, JSON.stringify(subject));
+      }
+    });
+    test('a milestone subject with ref null is legal', () => {
+      const subject = { kind: 'milestone', ref: null };
+      assert.deepStrictEqual({ ...createStateWriteIntent(open(), { subject }).subject }, subject);
+      assert.strictEqual(stateSubjectLabel(subject), null);
+      assert.strictEqual(stateSubjectLabel({ kind: 'milestone', ref: 'v1.0' }), 'v1.0');
+      assert.strictEqual(stateSubjectLabel(PHASE_5), 'Phase 5');
+    });
+    test('a rebuild intent takes no subject', () => {
+      const rebuild = () => rebuildStateTransaction({ snapshot: {} });
+      assert.strictEqual(createStateWriteIntent(rebuild(), {}).subject, undefined);
+      assert.throws(() => createStateWriteIntent(rebuild(), { subject: PHASE_5 }),
+        { code: 'STATE_WRITE_INTENT_SUBJECT_INVALID' });
+    });
+    test('pointerMove is a closed value and needs a phase subject', () => {
+      assert.throws(() => createStateWriteIntent(open(), { subject: PHASE_5, pointerMove: 'jump' }),
+        { code: 'STATE_WRITE_INTENT_POINTER_MOVE_INVALID' });
+      assert.throws(() => createStateWriteIntent(open(), { subject: { kind: 'milestone', ref: 'v1.0' }, pointerMove: 'enter' }),
+        { code: 'STATE_WRITE_INTENT_POINTER_MOVE_INVALID' });
+    });
+    test('an unknown declared change is refused', () => {
+      const intent = intentFor();
+      assert.throws(() => apply(intent, [{ op: 'delete-section', section: 'Decisions' }]),
+        { code: 'STATE_WRITE_INTENT_CHANGE_INVALID' });
+      assert.strictEqual(read(), DOC);
+    });
+  });
+
+  test('an append for phase 3 lands, labelled, while the pointer is on phase 5', () => {
+    const result = apply(decisionIntent(), appendDecision(`- [${stateSubjectLabel({ kind: 'phase', ref: '3' })}]: chosen`));
+    assert.strictEqual(result.ok, true, JSON.stringify(result));
+    assert.ok(read().includes('- [Phase 3]: chosen'));
+    assert.ok(result.updated.includes('Decisions'), JSON.stringify(result.updated));
+  });
+
+  describe('a pointer write about another phase is refused', () => {
+    for (const target of STATE_POINTER_TARGETS) {
+      test(`pointer target ${target}`, () => {
+        const assertions = [best(target, target === 'Current Position' ? section : {})];
+        const intent = intentFor({ assertions, subject: { kind: 'phase', ref: '3' } });
+        const before = read();
+        const result = apply(intent, (c) => c.replace('Status: In progress', 'Status: Verifying'));
+        assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], before);
+        assert.deepStrictEqual(result.subjectMismatch, { subject: '3', pointer: '5' });
+      });
+    }
+
+    test('a declared change of a pointer field is a pointer write even when it is not asserted', () => {
+      const intent = intentFor({ subject: { kind: 'phase', ref: '3' } });
+      const before = read();
+      assertRefused(apply(intent, setPlan), [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], before);
+    });
+
+    test('the list of pointer targets', () => {
+      assert.deepStrictEqual([...STATE_POINTER_TARGETS], [
+        'Current Position', 'Phase', 'Current Phase', 'Current Phase Name', 'Current Plan',
+        'current_phase', 'current_phase_name', 'current_plan',
+      ]);
+    });
+
+    // #7459: only a field command that names `Plan` declares that pointer line.
+    const milestone = { kind: 'milestone', ref: 'v1.0' };
+    const patchPlan = { op: 'transition', transition: { kind: 'patch', patches: { Plan: '2 of 2' } } };
+    const planRefusals = [
+      ['with `expected` that does not name `Plan`', () => {
+        const assertions = [best('Status')];
+        const tx = openStateTransaction({ ...captureStateWritePrior(read(), statePath, assertions), resync: true });
+        return createStateWriteIntent(tx, { assertions, subject: milestone, expected: 'transition' });
+      }, [patchPlan], ['SUBJECT_MISMATCH', 'OUT_OF_SCOPE']],
+      ['without `expected` that names only `Plan`',
+        () => intentFor({ assertions: [best('Plan')], subject: milestone }),
+        [{ op: 'set-field', field: 'Plan', value: '2 of 2' }], ['SUBJECT_MISMATCH']],
+    ];
+    for (const [name, intent, changes, reasons] of planRefusals) {
+      test(`#7459: a milestone intent ${name} and moves its line is refused`, () => {
+        const result = apply(intent(), changes);
+        assertRefused(result, reasons.map((reason) => STATE_WRITE_INTENT_FAILURE[reason]), DOC);
+        assert.deepStrictEqual(result.subjectMismatch, { subject: 'v1.0', pointer: '5' });
+      });
+    }
+  });
+
+  describe('phase refs compare as phase keys', () => {
+    const writePlan = (ref, pointer) => {
+      // Every spelling must agree, so only the one under test stays.
+      fs.writeFileSync(statePath, DOC.replace('Phase: 5 of 9 (Five)\n', '').replace('Current Phase: 5', `Current Phase: ${pointer}`));
+      const intent = intentFor({ assertions: [need('Current Plan', { value: '2' })], subject: { kind: 'phase', ref } });
+      return apply(intent, setPlan);
+    };
+    for (const [ref, pointer] of [['3', '3'], ['03', '3'], ['3', '03'], ['2.1', '02.1']]) {
+      test(`${ref} is the phase ${pointer}`, () => {
+        const result = writePlan(ref, pointer);
+        assert.strictEqual(result.ok, true, JSON.stringify(result));
+        assert.ok(read().includes('Current Plan: 2'));
+      });
+    }
+    for (const [ref, pointer] of [['3', '30'], ['2.1', '2.10']]) {
+      test(`${ref} is not the phase ${pointer}`, () => {
+        assert.deepStrictEqual(writePlan(ref, pointer).reasons, [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH]);
+      });
+    }
+  });
+
+  describe('entering a phase is verified on the result', () => {
+    test('a document with no readable pointer is written', () => {
+      fs.writeFileSync(statePath, '# Project State\n\nCurrent Plan: 1\n');
+      const intent = intentFor({ assertions: [need('Current Plan', { value: '2' })], subject: { kind: 'phase', ref: '3' } });
+      const result = apply(intent, setPlan);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+    test('phase 4 is entered while the pointer names 5', () => {
+      const intent = intentFor({
+        assertions: [need('Current Phase', { value: '4' }), need('Phase')],
+        subject: { kind: 'phase', ref: '4' }, pointerMove: 'enter',
+      });
+      const result = apply(intent, [
+        { op: 'set-field', field: 'Current Phase', value: '4' },
+        { op: 'set-field', field: 'Phase', value: '4 of 9 (Four)' },
+      ]);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.ok(read().includes('Current Phase: 4'));
+    });
+    for (const field of ['Current Phase', 'Phase']) {
+      test(`entering through ${field} alone leaves another spelling on the old phase: refused`, () => {
+        const intent = intentFor({ assertions: [best(field)], subject: { kind: 'phase', ref: '4' }, pointerMove: 'enter' });
+        const before = read();
+        assertRefused(apply(intent, [{ op: 'set-field', field, value: '4' }]),
+          [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], before);
+      });
+    }
+    test('an entering change that does not move the pointer is refused', () => {
+      const intent = intentFor({
+        assertions: [need('Current Plan', { value: '2' })], subject: { kind: 'phase', ref: '4' }, pointerMove: 'enter',
+      });
+      const before = read();
+      assertRefused(apply(intent, setPlan), [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], before);
+    });
+    test('an entering change that changes nothing is refused', () => {
+      const intent = intentFor({ subject: { kind: 'phase', ref: '4' }, pointerMove: 'enter' });
+      assertRefused(apply(intent, []), [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], DOC);
+    });
+  });
+
+  describe('a replaced section needs a prior', () => {
+    const declared = [need('Blockers/Concerns', section)];
+    test('no prior is a construction error, nothing is written and the lock is released', () => {
+      const intent = intentFor({ assertions: declared, noPrior: ['Blockers/Concerns'] });
+      const replace = [{ op: 'set-section', section: 'Blockers/Concerns', content: 'Vendor API is down' }];
+      assert.throws(() => apply(intent, replace), { code: 'STATE_WRITE_INTENT_PRIOR_REQUIRED' });
+      assert.throws(() => apply(intent, (c) => c.replace('None yet.', 'x')), { code: 'STATE_WRITE_INTENT_PRIOR_REQUIRED' });
+      assert.strictEqual(read(), DOC);
+      assert.strictEqual(fs.existsSync(`${statePath}.lock`), false);
+    });
+    test('an appended section with a differing prior is refused', () => {
+      const intent = intentFor({ assertions: [need('Decisions', section)] });
+      edit('- [Phase 1]: old', '- [Phase 1]: old\n- [Phase 2]: theirs');
+      const before = read();
+      assertRefused(apply(intent, appendDecision('- [Phase 5]: mine')), [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR], before);
+    });
+  });
+
+  test('parallel appends built from the same text both land, in order', () => {
+    const first = decisionIntent();
+    const second = decisionIntent();
+    assert.strictEqual(apply(first, appendDecision('- [Phase 3]: first')).ok, true);
+    assert.strictEqual(apply(second, appendDecision('- [Phase 3]: second')).ok, true);
+    const text = read();
+    const order = ['- [Phase 1]: old', '- [Phase 3]: first', '- [Phase 3]: second', '### Blockers/Concerns']
+      .map((line) => text.indexOf(line));
+    assert.ok(order[0] >= 0, text);
+    assert.deepStrictEqual(order, [...order].sort((a, b) => a - b), text);
+  });
+
+  describe('broad scope compares the frontmatter without provenance', () => {
+    const broad = () => intentFor({ assertions: [need('Stopped at', { value: 'after' })], scope: 'broad' });
+    test('only last_updated and state_head changed: written', () => {
+      const intent = broad();
+      edit('status: executing', 'status: executing\nlast_updated: "2030-01-01T00:00:00.000Z"\nstate_head: abc1234');
+      const result = apply(intent, setStopped);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+    test('a real key changed: refused', () => {
+      const intent = broad();
+      edit('milestone: v1.0', 'milestone: v2.0');
+      const before = read();
+      const result = apply(intent, setStopped);
+      assertRefused(result, [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR], before);
+      assert.deepStrictEqual(result.conflicts, [{ target: 'field', name: 'milestone', expected: 'v1.0', actual: 'v2.0' }]);
+    });
+  });
+
+  describe('labelled content must carry the subject', () => {
+    for (const [name, entry] of [
+      ['another phase', '- [Phase 30]: chosen'],
+      ['no label', '- chosen'],
+      ['the label only in an old line', '- chosen as before'],
+    ]) {
+      test(name, () => {
+        edit('- [Phase 1]: old', '- [Phase 3]: old');
+        const intent = decisionIntent();
+        const before = read();
+        assertRefused(apply(intent, appendDecision(entry)), [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], before);
+      });
+    }
+  });
+
+  test('CRLF endings and another spelling of the same scalar are no conflicts', () => {
+    fs.writeFileSync(statePath, DOC.replace('status: executing', 'status: executing\nretries: "2"'));
+    const assertions = [need('Stopped at', { value: 'after' }), best('retries')];
+    const prior = captureStateWritePrior(read(), statePath, assertions);
+    const tx = openStateTransaction({ ...prior, snapshot: { ...prior.snapshot, retries: 2 }, resync: true });
+    const intent = createStateWriteIntent(tx, { assertions, subject: PHASE_5 });
+    fs.writeFileSync(statePath, read().split('\n').join('\r\n'));
+    const result = apply(intent, setStopped);
+    assert.strictEqual(result.ok, true, JSON.stringify(result));
+  });
+
+  test('a write failure runs onWriteFailure once, under the lock, and leaves the file untouched', (t) => {
+    const intent = intentFor({ assertions: [need('Stopped at', { value: 'after' })] });
+    const realRename = fs.renameSync;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (path.basename(String(to)) === 'STATE.md') throw Object.assign(new Error('boom'), { code: 'EIO' });
+      return realRename(from, to);
+    });
+    const seen = [];
+    assert.throws(() => apply(intent, setStopped, {
+      atomicWrite: true,
+      onWriteFailure: (err) => seen.push([err.code, fs.existsSync(`${statePath}.lock`)]),
+    }), { code: 'EIO' });
+    assert.deepStrictEqual(seen, [['EIO', true]]);
+    assert.strictEqual(fs.existsSync(`${statePath}.lock`), false);
+    assert.strictEqual(read(), DOC);
+  });
+
+  describe('the executor and readModifyWriteStateMd agree', () => {
+    const CURATED = DOC.replace('status: executing', 'status: executing\nstopped_at: curated');
+    // Stored counters that one plan on disk does not bear out, so the options change what is written.
+    const STORED = CURATED.replace('status: executing', [
+      'status: executing', 'progress:', '  total_phases: 18', '  completed_phases: 11',
+      '  total_plans: 150', '  completed_plans: 150', '  percent: 61',
+    ].join('\n'));
+    const change = (c) => c.replace('Status: In progress', 'Status: Verifying');
+    beforeEach(() => {
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-five');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(phaseDir, '05-01-PLAN.md'), '# Plan\n');
+    });
+    // With a ROADMAP the scope is complete; without one it is incomplete (#7266).
+    const writeRoadmap = () => fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n\n## v1.0\n\n### Phase 5: Five\n\n**Goal**: x\n');
+    const pinClock = (t) => t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T12:00:00Z') });
+    const oldSeam = (doc, options) => {
+      fs.writeFileSync(statePath, doc);
+      readModifyWriteStateMd(statePath, change, ctx, options);
+      return read();
+    };
+    const both = (rmwOptions, txInit, executorOptions, doc) => {
+      const viaRmw = oldSeam(doc, rmwOptions);
+      fs.writeFileSync(statePath, doc);
+      const prior = captureStateWritePrior(doc, statePath, [need('Status')]);
+      const tx = openStateTransaction({ ...prior, resync: true, ...txInit });
+      const intent = createStateWriteIntent(tx, { assertions: [need('Status')], scope: 'broad', subject: PHASE_5 });
+      const result = apply(intent, change, executorOptions);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      return { viaRmw, viaExecutor: read() };
+    };
+    /**
+     * The options that change the bytes: [the old seam's options without the option, with it,
+     * the transaction's, the executor's].
+     */
+    const cases = () => {
+      const onExecutor = (value) => [{}, value, {}, value];
+      const onIntent = (value, without = {}) => [without, value, value, {}];
+      return {
+        resync: onIntent({ resync: false }),
+        deriveProgressKeys: onIntent({ resync: false, deriveProgressKeys: true }, { resync: false }),
+        explicitProgressField: onIntent({ explicitProgressField: true }),
+        explicitPercentRefresh: onIntent(
+          { explicitProgressField: true, explicitPercentRefresh: true }, { explicitProgressField: true },
+        ),
+        // #7455
+        namedPercent: onIntent({ explicitProgressField: true, namedPercent: 40 }, { explicitProgressField: true }),
+        authoritativeFm: onExecutor({ authoritativeFm: { current_phase_name: 'Named' } }),
+      };
+    };
+    /** The option must matter on the old seam, or the comparison with the executor proves nothing. */
+    const parity = (name) => {
+      const [without, withIt, txInit, executorOptions] = cases()[name];
+      const plain = oldSeam(STORED, without);
+      const { viaRmw, viaExecutor } = both(withIt, txInit, executorOptions, STORED);
+      assert.notStrictEqual(viaRmw, plain, `${name} does not change what the old seam writes`);
+      assert.strictEqual(viaExecutor, viaRmw);
+      return { plain, viaExecutor };
+    };
+
+    test('every option of the old seam has a case here', () => {
+      // None of these five changes the bytes of a successful write. `atomicWrite` and a failing
+      // `onWriteFailure` are held by the EIO write-failure test above; the two out-params,
+      // `onWritten`, and `onWriteFailure` staying silent on success, are tested below.
+      const elsewhere = ['atomicWrite', 'onWriteFailure', 'onWritten', 'divergedFields', 'preWriteState'];
+      assert.deepStrictEqual([...Object.keys(cases()), ...elsewhere].sort(), Object.keys(STATE_WRITE_OPTION_HOMES).sort());
+    });
+
+    for (const name of ['resync', 'deriveProgressKeys', 'explicitProgressField', 'authoritativeFm']) {
+      test(`${name}: byte-identical file`, (t) => {
+        writeRoadmap();
+        pinClock(t);
+        parity(name);
+      });
+    }
+
+    // #7455: the option acts only when no phase folder exists to compose a percent from.
+    test('namedPercent: byte-identical file', (t) => {
+      writeRoadmap();
+      cleanup(path.join(tmpDir, '.planning', 'phases', '05-five'));
+      pinClock(t);
+      parity('namedPercent');
+    });
+
+    // #7266: the option acts only on an incomplete scope.
+    test('explicitPercentRefresh: byte-identical file, and the withheld percent is not kept', (t) => {
+      pinClock(t);
+      const { plain, viaExecutor } = parity('explicitPercentRefresh');
+      const percentOf = (text) => frontmatterLib.extractFrontmatter(text, statePath).progress.percent;
+      assert.strictEqual(percentOf(viaExecutor), undefined);
+      assert.strictEqual(Number(percentOf(plain)), 61);
+
+      // The executor without the option keeps the stored percent too: it does not always pass it.
+      const [, rmwOptions, txInit, executorOptions] = cases().explicitProgressField;
+      const control = both(rmwOptions, txInit, executorOptions, STORED);
+      assert.strictEqual(control.viaExecutor, control.viaRmw);
+      assert.strictEqual(Number(percentOf(control.viaExecutor)), 61);
+    });
+
+    test('divergedFields lists the same fields', (t) => {
+      pinClock(t);
+      const rmw = [];
+      const executor = [];
+      both({ divergedFields: rmw }, {}, { divergedFields: executor }, CURATED);
+      assert.ok(rmw.includes('stopped_at'), JSON.stringify(rmw));
+      assert.deepStrictEqual(executor, rmw);
+    });
+
+    test('preWriteState: the executor fills it as the old seam does', (t) => {
+      writeRoadmap();
+      pinClock(t);
+      const rmw = {};
+      const executor = {};
+      both({ preWriteState: rmw }, {}, { preWriteState: executor }, STORED);
+      assert.deepStrictEqual(Object.keys(rmw).sort(), ['body', 'bodyDeltas', 'fm']);
+      assert.deepStrictEqual(executor, rmw);
+    });
+
+    test('onWriteFailure: a successful write does not call it', () => {
+      let calls = 0;
+      const intent = intentFor({ assertions: [need('Stopped at', { value: 'after' })] });
+      const result = apply(intent, setStopped, { onWriteFailure: () => { calls++; } });
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.strictEqual(calls, 0);
+    });
+
+    // #5120: as on readModifyWriteStateMd.
+    test('onWritten: called once, under the lock, with the bytes on disk; not for an unchanged document or a refusal', () => {
+      const seen = [];
+      const onWritten = (written) => seen.push([written.toString('utf-8'), fs.existsSync(`${statePath}.lock`)]);
+      apply(intentFor({ assertions: [best('Status')] }), [], { onWritten });
+      assert.deepStrictEqual(seen, []);
+      // The changes run and differ, and the verification refuses them.
+      const missed = intentFor({ assertions: [need('Stopped at', { value: 'after' }), need('Status', { value: 'Done' })] });
+      assertRefused(apply(missed, setStopped, { onWritten }), [STATE_WRITE_INTENT_FAILURE.REQUIRED_ASSERTION_MISSED], DOC);
+      assert.deepStrictEqual(seen, []);
+      const result = apply(intentFor({ assertions: [need('Stopped at', { value: 'after' })] }), setStopped, { onWritten });
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.deepStrictEqual(seen, [[read(), true]]);
+    });
+
+    test('onWritten: null when the read-back of the write fails', (t) => {
+      const intent = intentFor({ assertions: [need('Stopped at', { value: 'after' })] });
+      let published = false;
+      let failedReads = 0;
+      const realRename = fs.renameSync;
+      const realOpen = fs.openSync;
+      t.mock.method(fs, 'renameSync', (from, to) => {
+        const out = realRename.call(fs, from, to);
+        if (path.basename(String(to)) === 'STATE.md') published = true;
+        return out;
+      });
+      t.mock.method(fs, 'openSync', (file, ...rest) => {
+        if (published && failedReads === 0 && file === statePath) {
+          failedReads++;
+          throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        }
+        return realOpen.call(fs, file, ...rest);
+      });
+      const seen = [];
+      const result = apply(intent, setStopped, { onWritten: (written) => seen.push(written) });
+      t.mock.restoreAll();
+      assert.strictEqual(failedReads, 1, 'precondition: the read-back failed');
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.deepStrictEqual(seen, [null]);
+    });
+  });
+
+  describe('onWriteFailure runs exactly when the changes ran and STATE.md was not written', () => {
+    test('a re-read that throws after the write is reread_mismatch, with no rollback', (t) => {
+      const intent = intentFor({ assertions: [need('Stopped at', { value: 'after' })] });
+      const realRead = fs.readFileSync;
+      t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+        if (file === statePath) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        return realRead.call(fs, file, ...rest);
+      });
+      let calls = 0;
+      const result = apply(intent, setStopped, { onWriteFailure: () => { calls++; } });
+      t.mock.restoreAll();
+      assert.deepStrictEqual(result.reasons, [STATE_WRITE_INTENT_FAILURE.REREAD_MISMATCH]);
+      assert.strictEqual(result.written, true);
+      assert.strictEqual(calls, 0);
+      assert.ok(read().includes('Stopped at: after'));
+    });
+
+    for (const [name, intentOptions, changes, reason] of [
+      ['out_of_scope', { assertions: [best('Status')] }, setStopped, 'OUT_OF_SCOPE'],
+      ['required_assertion_missed', { assertions: [need('Status', { value: 'Done' })] }, [], 'REQUIRED_ASSERTION_MISSED'],
+      ['subject_not_landed', { subject: { kind: 'phase', ref: '4' }, pointerMove: 'enter' }, [], 'SUBJECT_NOT_LANDED'],
+      ['a measured subject_mismatch', { assertions: [best('Plan')], subject: { kind: 'phase', ref: '3' } },
+        [{ op: 'set-field', field: 'Plan', value: '2 of 2' }], 'SUBJECT_MISMATCH'],
+    ]) {
+      test(`a refusal for ${name} calls it once, under the lock`, () => {
+        const seen = [];
+        const result = apply(intentFor(intentOptions), changes,
+          { onWriteFailure: () => seen.push(fs.existsSync(`${statePath}.lock`)) });
+        assertRefused(result, [STATE_WRITE_INTENT_FAILURE[reason]], DOC);
+        assert.deepStrictEqual(seen, [true]);
+      });
+    }
+
+    test('a replaced section without a prior calls it once, under the lock', () => {
+      const intent = intentFor({ assertions: [need('Decisions', section)], noPrior: ['Decisions'] });
+      const seen = [];
+      assert.throws(() => apply(intent, (c) => c.replace('- [Phase 1]: old', 'gone'),
+        { onWriteFailure: () => seen.push(fs.existsSync(`${statePath}.lock`)) }),
+      { code: 'STATE_WRITE_INTENT_PRIOR_REQUIRED' });
+      assert.deepStrictEqual(seen, [true]);
+    });
+
+    test('a refusal before the changes ran does not call it', () => {
+      let calls = 0;
+      const options = { onWriteFailure: () => { calls++; } };
+      const stale = intentFor({ assertions: [need('Stopped at')] });
+      edit('Stopped at: before', 'Stopped at: theirs');
+      assert.strictEqual(apply(stale, setStopped, options).ok, false);
+      const other = intentFor({ subject: { kind: 'phase', ref: '3' } });
+      assert.strictEqual(apply(other, setPlan, options).ok, false);
+      assert.strictEqual(calls, 0);
+    });
+  });
+
+  test('the frontmatter twin of a declared body field is part of the prior', () => {
+    fs.writeFileSync(statePath, DOC.replace('status: executing', 'status: executing\nstopped_at: before'));
+    const intent = intentFor({ assertions: [need('Stopped at', { value: 'after' })] });
+    edit('stopped_at: before', 'stopped_at: theirs');
+    const before = read();
+    const result = apply(intent, setStopped);
+    assertRefused(result, [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR], before);
+    assert.deepStrictEqual(result.conflicts, [{ target: 'field', name: 'stopped_at', expected: 'before', actual: 'theirs' }]);
+  });
+
+  describe('a pointer write is recognised by what it changes', () => {
+    const PHASE_3 = { kind: 'phase', ref: '3' };
+    const SHORT = DOC.replace('Current Phase: 5\nCurrent Phase Name: Five\n', '').replace('Current Plan: 1\n', '');
+    const activity = [best('Status'), best('Last activity'), best('Last Activity')];
+    const assertMismatch = (intent, changes) => {
+      const before = read();
+      assertRefused(apply(intent, changes), [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], before);
+    };
+
+    test('advancePlan for phase 3 while the pointer is on phase 5', () => {
+      fs.writeFileSync(statePath, SHORT);
+      const intent = intentFor({ assertions: [best('Plan'), ...activity, best('Progress')], subject: PHASE_3 });
+      assertMismatch(intent, [{ op: 'transition', transition: { kind: 'advancePlan' } }]);
+    });
+    test('set-field Plan', () => {
+      assertMismatch(intentFor({ assertions: [best('Plan')], subject: PHASE_3 }),
+        [{ op: 'set-field', field: 'Plan', value: '2 of 2' }]);
+    });
+    test('an append whose text brings in a Current Phase line', () => {
+      fs.writeFileSync(statePath, SHORT);
+      const intent = intentFor({
+        assertions: [need('Decisions', { ...section, labelled: true })], subject: PHASE_3, noPrior: ['Decisions'],
+      });
+      assertMismatch(intent, appendDecision('- [Phase 3]: use X\nCurrent Phase: 9'));
+    });
+    test('a milestone subject that did not declare the pointer', () => {
+      const intent = intentFor({ subject: { kind: 'milestone', ref: 'v1.0' } });
+      const before = read();
+      // The undeclared change is also out of scope.
+      assertRefused(apply(intent, [{ op: 'set-field', field: 'Current Phase', value: '9' }]),
+        [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH, STATE_WRITE_INTENT_FAILURE.OUT_OF_SCOPE], before);
+    });
+    test('a milestone subject that declared the pointer is written', () => {
+      const intent = intentFor({ assertions: [need('Current Phase', { value: '9' })], subject: { kind: 'milestone', ref: 'v1.0' } });
+      const result = apply(intent, [{ op: 'set-field', field: 'Current Phase', value: '9' }]);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+    test('Status and Last activity are not pointer values', () => {
+      const result = apply(intentFor({ assertions: activity, subject: PHASE_3 }), [
+        { op: 'set-field', field: 'Status', value: 'Verifying' },
+        { op: 'set-field', field: 'Last activity', value: '2026-10-02 - y' },
+      ]);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+    test('a stale frontmatter current_plan that the body corrects is not refused', () => {
+      fs.writeFileSync(statePath, DOC.replace('status: executing', 'status: executing\ncurrent_plan: 9'));
+      const result = apply(intentFor({ assertions: activity }), [{ op: 'set-field', field: 'Status', value: 'Verifying' }]);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+    for (const subject of [PHASE_3, { kind: 'milestone', ref: 'v1.0' }]) {
+      test(`emptying a filled Current Plan is a pointer move: refused for a ${subject.kind} subject`, () => {
+        const before = read();
+        const result = apply(intentFor({ subject }), (c) => c.replace('Current Plan: 1', 'Current Plan:'));
+        assert.ok(result.reasons.includes(STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH), JSON.stringify(result));
+        assert.strictEqual(result.written, false);
+        assert.strictEqual(read(), before);
+      });
+    }
+  });
+
+  describe('every entry line of a labelled append carries the label', () => {
+    test('one unlabelled entry among labelled ones is refused', () => {
+      const intent = decisionIntent();
+      assertRefused(apply(intent, appendDecision('- [Phase 3]: x\n- [Phase 5]: other')),
+        [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], DOC);
+    });
+    test('continuation lines need no label', () => {
+      const result = apply(decisionIntent(), appendDecision('- [Phase 3]: x\n  and why'));
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+    test('a nested list item is part of the entry above it', () => {
+      const result = apply(decisionIntent(), appendDecision('- [Phase 3]: x\n  - detail'));
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+    test('a nested item under a labelled entry that was there before needs no label', () => {
+      edit('- [Phase 1]: old', '- [Phase 3]: old');
+      const result = apply(decisionIntent(), appendDecision('  - detail'));
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+    test('a nested item under an entry for another phase does not carry the subject on its own', () => {
+      const before = read();
+      assertRefused(apply(decisionIntent(), appendDecision('  - detail')),
+        [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], before);
+    });
+    test('nor does it when the same write adds a labelled entry', () => {
+      const result = apply(decisionIntent(), appendDecision('  - detail\n- [Phase 3]: x'));
+      assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], DOC);
+    });
+  });
+
+  for (const change of [null, { op: 'transition', transition: { kind: 'no-such-transition' } }]) {
+    test(`the change ${JSON.stringify(change)} is invalid`, () => {
+      assert.throws(() => apply(intentFor(), [change]), { code: 'STATE_WRITE_INTENT_CHANGE_INVALID' });
+      assert.strictEqual(read(), DOC);
+    });
+  }
+
+  describe('phase ids: two bare hyphenated ids compare in full, the rest by phase key', () => {
+    const rows = [
+      ['11-01', '11-01 of 12 (X)', true, { fm: '11' }], ['11-01', '11-02 of 12', false], ['11-1', '11-01', true],
+      ['5', '05-2fa-login', true], ['05-2fa-login', '5', true], ['5', '05-auth', true], ['05-auth', '5', true],
+      ['5', '05-2024-refresh', true, { only: 'none' }], ['05-2024-refresh', '5', true, { only: 'none' }],
+      ['5', '6', false], ['5', '5A', false], ['5a', '5A', true], ['03', '3', true],
+      // A bare id ends at anything but a letter, a digit or a hyphen; `11-02-login` is a slug.
+      ['11-01', '11-02: Login', false], ['11-01', '11-02, y', false], ['11-01', '11-02-login', true, { only: 'none' }],
+      // A `.` before a letter or a digit does not end a bare id; `11-02.1` stays with the shared parser.
+      ['11-02', '11-02.1', true, { only: 'none' }], ['11-02', '11-02.1', false, { only: 'milestone-prefixed' }],
+      ['11-01', '11-02.', false],
+    ];
+    for (const convention of ['none', 'milestone-prefixed']) {
+      for (const [ref, pointer, same, extra = {}] of rows) {
+        // Under milestone-prefixed the shared parser reads `05-2024` as an id, and `11` is not `11-01`.
+        if (extra.only !== undefined && extra.only !== convention) continue;
+        test(`${convention}: ${ref} and ${pointer}`, () => {
+          if (convention !== 'none') {
+            fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: convention }));
+          }
+          let doc = DOC.replace('Current Phase: 5\n', '').replace('Phase: 5 of 9 (Five)', `Phase: ${pointer}`);
+          if (extra.fm && convention === 'none') doc = doc.replace('status: executing', `status: executing\ncurrent_phase: ${extra.fm}`);
+          fs.writeFileSync(statePath, doc);
+          const intent = intentFor({ assertions: [best('Current Plan')], subject: { kind: 'phase', ref } });
+          const result = apply(intent, setPlan);
+          assert.deepStrictEqual(result.reasons, same ? [] : [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], JSON.stringify(result));
+        });
+      }
+    }
+    test('11-01 is entered although sync writes current_phase: 11', () => {
+      const intent = intentFor({ assertions: [need('Phase')], subject: { kind: 'phase', ref: '11-01' }, pointerMove: 'enter' });
+      fs.writeFileSync(statePath, DOC.replace('Current Phase: 5\nCurrent Phase Name: Five\n', ''));
+      const result = apply(intent, [{ op: 'set-field', field: 'Phase', value: '11-01 of 12 (X)' }]);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+    test('pointer spellings that disagree are refused for either phase', () => {
+      fs.writeFileSync(statePath, DOC.replace('Current Phase: 5', 'Current Phase: 3'));
+      const before = read();
+      const intent = intentFor({ assertions: [need('Plan')], subject: { kind: 'phase', ref: '3' } });
+      const result = apply(intent, [{ op: 'set-field', field: 'Plan', value: '2 of 2' }]);
+      assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], before);
+      assert.deepStrictEqual(result.subjectMismatch, { subject: '3', pointer: '5' });
+    });
+  });
+
+  describe('a frontmatter twin that sync derived from the unchanged body is no conflict', () => {
+    for (const [field, value] of [['Stopped at', 'after'], ['Last activity', '2026-10-03 - z']]) {
+      test(field, () => {
+        const intent = intentFor({ assertions: [need(field)] });
+        const theirs = intentFor({ assertions: [need('Decisions', section)], noPrior: ['Decisions'] });
+        assert.strictEqual(apply(theirs, appendDecision('- [Phase 5]: theirs')).ok, true);
+        const result = apply(intent, [{ op: 'set-field', field, value }]);
+        assert.strictEqual(result.ok, true, JSON.stringify(result));
+        assert.ok(read().includes(`${field}: ${value}`), read());
+      });
+    }
+  });
+
+  describe('leaving a phase', () => {
+    const assertions = [
+      best('Current Position', section), best('Status'), best('Last activity'), best('Last Activity'), best('Phase'),
+      best('Current Phase'), best('Current Phase Name'), best('Current Plan'), best('Plan'), best('Progress'),
+      best('current_phase'), best('current_phase_name'), best('progress'), best('Session Continuity', section),
+      best('Stopped at'), best('Last session'), best('Resume file'), best('Current focus'), best('Total Plans in Phase'),
+    ];
+    const complete = (isLastPhase) => [{
+      op: 'transition',
+      transition: {
+        kind: 'completePhase', phaseNum: '5', nextPhaseNum: isLastPhase ? null : '6',
+        nextPhaseName: isLastPhase ? null : 'Six', isLastPhase, planCount: 2, summaryCount: 2,
+      },
+    }];
+    const leave = (subject = PHASE_5) => intentFor({ assertions, subject, pointerMove: 'leave' });
+    /** One pointer spelling, the `Phase:` line. */
+    const SHORT = DOC.replace('Current Phase: 5\nCurrent Phase Name: Five\n', '').replace('Current Plan: 1\n', '');
+    beforeEach(() => fs.writeFileSync(statePath, SHORT));
+
+    test('a move of one spelling only is refused', () => {
+      fs.writeFileSync(statePath, DOC);
+      const intent = intentFor({ assertions: [need('Current Phase')], pointerMove: 'leave' });
+      const result = apply(intent, [{ op: 'set-field', field: 'Current Phase', value: '9' }]);
+      assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], DOC);
+    });
+    test('completePhase that leaves the two body spellings apart is refused', () => {
+      fs.writeFileSync(statePath, DOC);
+      assertRefused(apply(leave(), complete(false)), [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], DOC);
+    });
+
+    for (const isLastPhase of [false, true]) {
+      test(`completePhase of phase 5, last phase ${isLastPhase}`, () => {
+        const result = apply(leave(), complete(isLastPhase));
+        assert.strictEqual(result.ok, true, JSON.stringify(result));
+      });
+    }
+    test('the subject must be the phase that is left', () => {
+      const result = apply(leave({ kind: 'phase', ref: '3' }), complete(false));
+      assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], SHORT);
+    });
+    test('without leave a write that moves the pointer on is refused', () => {
+      assertRefused(apply(intentFor({ assertions }), complete(false)), [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], SHORT);
+    });
+    test('a document without a pointer has no phase to leave', () => {
+      fs.writeFileSync(statePath, '# Project State\n\nStatus: x\n');
+      const before = read();
+      const intent = intentFor({ assertions: [best('Status')], pointerMove: 'leave' });
+      assertRefused(apply(intent, [{ op: 'set-field', field: 'Status', value: 'y' }]),
+        [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], before);
+    });
+    test('a milestone or rebuild intent takes no leave', () => {
+      for (const tx of [openStateTransaction({ snapshot: {} }), rebuildStateTransaction({ snapshot: {} })]) {
+        assert.throws(() => createStateWriteIntent(tx, { subject: { kind: 'milestone', ref: 'v1.0' }, pointerMove: 'leave' }),
+          (err) => err.code.startsWith('STATE_WRITE_INTENT_'));
+      }
+    });
+  });
+
+  describe('a transition that names a phase needs a phase subject', () => {
+    const SHORT = DOC.replace('Current Phase: 5\nCurrent Phase Name: Five\n', '').replace('Current Plan: 1\n', '');
+    const subject = { kind: 'milestone', ref: 'v1.0' };
+    for (const [transition, phase] of [
+      [{ kind: 'completePhase', phaseNum: '3', nextPhaseNum: '6', nextPhaseName: 'Six', isLastPhase: false, planCount: 2, summaryCount: 2 }, '3'],
+      [{ kind: 'beginPhase', phaseNumber: '6', phaseName: 'Six', planCount: 2 }, '6'],
+      [{ kind: 'plannedPhase', phaseNumber: '6', phaseName: 'Six', planCount: 4 }, '6'],
+    ]) {
+      test(`${transition.kind} is refused for a milestone subject that declared the pointer`, () => {
+        fs.writeFileSync(statePath, SHORT);
+        const assertions = [best('Current Position', section), best('Phase'), best('Status')];
+        const result = apply(intentFor({ assertions, subject }), [{ op: 'transition', transition }]);
+        assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], SHORT);
+        assert.deepStrictEqual(result.subjectMismatch, { subject: 'v1.0', pointer: phase });
+      });
+    }
+  });
+
+  describe('advancePlan is a pointer write when it moves no pointer value', () => {
+    /** `Current Plan: 1` beside this is two positions, which the transition declines. */
+    const AMBIGUOUS = DOC.replace('Plan: 1 of 2', 'Plan: 2 of 2');
+    const LAST = AMBIGUOUS.replace('Current Plan: 1\n', '');
+    const assertions = [best('Plan'), best('Status'), best('Last activity'), best('Last Activity'), best('Progress')];
+    const advance = [{ op: 'transition', transition: { kind: 'advancePlan' } }];
+    for (const [name, doc] of [['the last plan', LAST], ['an ambiguous position', AMBIGUOUS]]) {
+      for (const subject of [{ kind: 'phase', ref: '3' }, { kind: 'milestone', ref: 'v1.0' }]) {
+        test(`${name}: refused for ${subject.kind} ${subject.ref}`, () => {
+          fs.writeFileSync(statePath, doc);
+          const result = apply(intentFor({ assertions, subject }), advance);
+          assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], doc);
+          assert.deepStrictEqual(result.subjectMismatch, { subject: subject.ref, pointer: '5' });
+        });
+      }
+    }
+    test('the last plan of the subject phase is written', () => {
+      fs.writeFileSync(statePath, LAST);
+      const result = apply(intentFor({ assertions }), advance);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.ok(read().includes('Phase complete — ready for verification'), read());
+    });
+    test('an ambiguous position of the subject phase writes nothing and says why', () => {
+      fs.writeFileSync(statePath, AMBIGUOUS);
+      const result = apply(intentFor({ assertions }), advance);
+      assert.strictEqual(result.written, false, JSON.stringify(result));
+      assert.strictEqual(result.data.reason, 'ambiguous_plan_position', JSON.stringify(result));
+      assert.strictEqual(read(), AMBIGUOUS);
+    });
+    test('plannedPhase for another phase than the executing one is no subject mismatch', () => {
+      fs.writeFileSync(statePath, DOC.replace('Phase: 5 of 9 (Five)', 'Phase: 5 (Five) — EXECUTING')
+        .replace('Status: In progress', 'Status: Executing Phase 5'));
+      const intent = intentFor({ assertions, subject: { kind: 'phase', ref: '6' } });
+      const result = apply(intent, [{ op: 'transition', transition: { kind: 'plannedPhase', phaseNumber: '6', phaseName: 'Six', planCount: 4 } }]);
+      assert.ok(!result.reasons.includes(STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH), JSON.stringify(result));
+    });
+  });
+
+  describe('an append keeps what was there', () => {
+    test('a None line that continues an entry stays', () => {
+      fs.writeFileSync(statePath, DOC.replace('- [Phase 1]: old', '- [Phase 1]: open risks accepted:\n  None'));
+      const result = apply(decisionIntent(), appendDecision('- [Phase 3]: y'));
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.ok(read().includes('- [Phase 1]: open risks accepted:\n  None\n- [Phase 3]: y'), read());
+    });
+    test('an append to a parent section leaves the placeholder of a child section', () => {
+      const intent = intentFor({ assertions: [need('Accumulated Context', section)], noPrior: ['Accumulated Context'] });
+      const result = apply(intent, [{ op: 'append-to-section', section: 'Accumulated Context', entry: '- y' }]);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.ok(read().includes('None yet.\n- y'), read());
+    });
+    for (const [name, child] of [['a list', '- a'], ['a table', '| a |\n| - |'], ['prose', 'text']]) {
+      test(`the placeholder goes above a child section holding ${name}, and no prior is needed`, () => {
+        const kid = DOC.replace('### Decisions', '## Decisions').replace('- [Phase 1]: old', `None yet.\n\n### Archive\n\n${child}`)
+          .replace('### Blockers', '## Blockers');
+        fs.writeFileSync(statePath, kid);
+        const result = apply(decisionIntent(), appendDecision('- [Phase 3]: y'));
+        assert.strictEqual(result.ok, true, JSON.stringify(result));
+        const written = read();
+        assert.ok(!written.slice(written.indexOf('## Decisions'), written.indexOf('## Blockers')).includes('None yet.'), written);
+        assert.ok(written.includes(`### Archive\n\n${child}`), written);
+      });
+    }
+    for (const [name, kept] of [
+      ['that answers a paragraph ending in a colon', 'Risks accepted in Phase 1:\n\nNone.'],
+      ['that answers a bold label', '**Risks accepted in Phase 1:**\n\nNone.'],
+      ['that answers a question', 'Any open risks?\n\nNone.'],
+      ['inside a code fence', '```\nresult\n\nNone\n\nend\n```'],
+    ]) {
+      test(`a placeholder ${name} stays`, () => {
+        fs.writeFileSync(statePath, DOC.replace('- [Phase 1]: old', kept));
+        const result = apply(decisionIntent(), appendDecision('- [Phase 3]: y'));
+        assert.strictEqual(result.ok, true, JSON.stringify(result));
+        assert.ok(read().includes(kept), read());
+      });
+    }
+    test('an append before a level 3 child section needs no prior', () => {
+      const kid = DOC.replace('### Decisions', '## Decisions').replace('- [Phase 1]: old', '- [Phase 1]: old\n\n### Archive\n\n- a')
+        .replace('### Blockers', '## Blockers');
+      fs.writeFileSync(statePath, kid);
+      const result = apply(decisionIntent(), appendDecision('- [Phase 3]: y'));
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      const tail = (text) => text.slice(text.indexOf('## Decisions'));
+      assert.strictEqual(tail(read()), tail(kid).replace('- [Phase 1]: old\n', '- [Phase 1]: old\n- [Phase 3]: y\n'));
+    });
+  });
+
+  describe('a twin another writer changed is a conflict', () => {
+    const stale = (doc, assertions, theirs, changes, extra = {}) => {
+      fs.writeFileSync(statePath, doc);
+      const intent = intentFor({ assertions, scope: extra.scope });
+      for (const [from, to] of theirs) edit(from, to);
+      const before = read();
+      assertRefused(apply(intent, changes, extra.options), [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR], before);
+    };
+    test('a twin the caller saw', () => {
+      stale(DOC.replace('status: executing', 'status: paused'), [need('Status')], [['status: paused', 'status: executing']],
+        [{ op: 'set-field', field: 'Status', value: 'Paused' }]);
+    });
+    test('a curated twin, rewritten to the body value', () => {
+      stale(DOC.replace('status: executing', 'status: executing\nstopped_at: curated'), [need('Stopped at')],
+        [['stopped_at: curated', 'stopped_at: before']], setStopped);
+    });
+    test('broad scope, a renamed phase', () => {
+      const doc = DOC.replace('Current Phase: 5\nCurrent Phase Name: Five\n', '')
+        .replace('status: executing', 'status: executing\ncurrent_phase: 5\ncurrent_phase_name: Five');
+      stale(doc, [need('Status'), best('Current Phase Name')],
+        [['(Five)', '(Theirs)'], ['current_phase_name: Five', 'current_phase_name: Theirs']],
+        [{ op: 'set-field', field: 'Status', value: 'Verifying' }],
+        { scope: 'broad', options: { authoritativeFm: { current_phase_name: 'Mine' } } });
+    });
+    test('broad scope refuses the keys a sync added, and writes on the second try', () => {
+      const make = () => intentFor({ scope: 'broad', assertions: [need('Stopped at')] });
+      const first = make();
+      const theirs = intentFor({ assertions: [need('Decisions', section)], noPrior: ['Decisions'] });
+      assert.strictEqual(apply(theirs, appendDecision('- [Phase 5]: theirs')).ok, true);
+      const before = read();
+      assertRefused(apply(first, setStopped), [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR], before);
+      const second = apply(make(), setStopped);
+      assert.strictEqual(second.ok, true, JSON.stringify(second));
+    });
+  });
+
+  describe('a transition names its subject', () => {
+    const SHORT = DOC.replace('Current Phase: 5\nCurrent Phase Name: Five\n', '').replace('Current Plan: 1\n', '');
+    const complete = (phaseNum) => ({
+      kind: 'completePhase', phaseNum, nextPhaseNum: '9', nextPhaseName: 'Nine', isLastPhase: false, planCount: 2, summaryCount: 2,
+    });
+    for (const [name, subject, pointerMove, transition, pointer] of [
+      ['leave 5, completePhase 3', '5', 'leave', complete('3'), '3'],
+      ['enter 6, completePhase 5', '6', 'enter', complete('5'), '5'],
+      ['plannedPhase 7 for subject 5', '5', undefined, { kind: 'plannedPhase', phaseNumber: '7', phaseName: 'S', planCount: 1 }, '7'],
+      ['enter 6, beginPhase 7', '6', 'enter', { kind: 'beginPhase', phaseNumber: 7, phaseName: 'S', planCount: 1 }, '7'],
+    ]) {
+      test(name, () => {
+        fs.writeFileSync(statePath, SHORT);
+        const intent = intentFor({ assertions: [best('Status')], subject: { kind: 'phase', ref: subject }, pointerMove });
+        const result = apply(intent, [{ op: 'transition', transition }]);
+        assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], SHORT);
+        assert.deepStrictEqual(result.subjectMismatch, { subject, pointer });
+      });
+    }
+  });
+
+  describe('a line outside a list that names another phase first', () => {
+    test('is refused beside a labelled entry', () => {
+      const result = apply(decisionIntent(), appendDecision('- [Phase 3]: x\n\nPhase 5: also done'));
+      assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], DOC);
+    });
+    test('an entry may name other phases below its own label', () => {
+      const result = apply(decisionIntent(), appendDecision('- [Phase 3]: x\n  after Phase 5\n\n  Phase 6: next'));
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+  });
+
+  describe('placeholders of the shipped template', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
+    const template = `${source.slice(source.indexOf('```markdown') + '```markdown'.length + 1).split('\n```')[0]}\n`;
+    for (const [name, keeps] of [
+      ['Decisions', '- [Phase Y]: [Decision summary]\n- new'],
+      ['Pending Todos', 'ideas captured during sessions]\n- new'],
+      ['Blockers/Concerns', '[Issues that affect future work]\n- new'],
+    ]) {
+      test(name, () => {
+        fs.writeFileSync(statePath, template);
+        const intent = intentFor({ assertions: [need(name, section)], noPrior: [name] });
+        const result = apply(intent, [{ op: 'append-to-section', section: name, entry: '- new' }]);
+        assert.strictEqual(result.ok, true, JSON.stringify(result));
+        assert.ok(read().replace(/\r/g, '').includes(keeps), read());
+      });
+    }
+    test('None yet under an intro ending in a colon goes on the first append', () => {
+      const empty = template.replace(/\r/g, '').replace('- [Phase X]: [Decision summary]\n- [Phase Y]: [Decision summary]', 'None yet.');
+      assert.ok(empty.includes('Recent decisions affecting current work:\n\nNone yet.'), empty);
+      fs.writeFileSync(statePath, empty);
+      const intent = intentFor({ assertions: [need('Decisions', section)], noPrior: ['Decisions'] });
+      const result = apply(intent, [{ op: 'append-to-section', section: 'Decisions', entry: '- new' }]);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.ok(read().replace(/\r/g, '').includes('Recent decisions affecting current work:\n- new'), read());
+    });
+  });
+
+  // `add-decision` and `add-blocker` keep their own older removal list until #7458.
+  describe('one heading rule for commands, executor, readers and validate; one wording list for readers and executor', () => {
+    const { readStateDecisions, readStateBlockers, isStateEntryHeading } = require('../gsd-core/bin/lib/state-document.cjs');
+    const source = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
+    const body = source.slice(source.indexOf('```markdown')).split('\n```')[0];
+    const HEAD = DOC.slice(0, DOC.indexOf('### Decisions'));
+    const ENTRY_HEADINGS = {
+      'Decisions': 'decisions', 'DECISIONS': 'decisions', 'Decisions Made': 'decisions', 'Accumulated Decisions': 'decisions',
+      'Blockers': 'blockers', 'Blockers/Concerns': 'blockers', 'Concerns': 'blockers',
+    };
+    const others = [...body.matchAll(/^(#{1,6}) (.+?)\r?$/gm)]
+      .map((m) => [m[2], m[1].length])
+      .filter(([name]) => !Object.hasOwn(ENTRY_HEADINGS, name));
+    assert.ok(others.length > 0 && body.includes('### Blockers/Concerns'), 'the template headings must be read');
+    // Two unrelated template headings go through the commands; the rule alone is asked about the rest.
+    const THROUGH_COMMANDS = ['Accumulated Context', 'Pending Todos'];
+    const cases = [
+      ...Object.keys(ENTRY_HEADINGS).flatMap((name) => [1, 2, 3, 4].map((level) => [name, level])),
+      ...others.filter(([name]) => THROUGH_COMMANDS.includes(name)), ['Decision log', 2], ['Blockers and Concerns', 2],
+    ];
+    test('no other template heading is a decisions or blockers heading', () => {
+      for (const [name, level] of others.filter(([other]) => !THROUGH_COMMANDS.includes(other))) {
+        for (const kind of ['decisions', 'blockers']) {
+          assert.strictEqual(isStateEntryHeading(kind, { level, text: name, line: 1, offset: 0 }), false, `${kind}: ${name}`);
+        }
+      }
+    });
+    const LISTS = [
+      { kind: 'decisions', section: 'Decisions', entry: '- [Phase 5]: probe', argv: ['state', 'add-decision', '--phase', '5', '--summary', 'probe'] },
+      { kind: 'blockers', section: 'Blockers', entry: '- probe', argv: ['state', 'add-blocker', '--text', 'probe'] },
+    ];
+    const run = (argv) => {
+      const result = runGsdTools(argv, tmpDir);
+      assert.ok(result.success, result.error);
+      return JSON.parse(result.output);
+    };
+    const readers = () => {
+      const text = read();
+      return { decisions: readStateDecisions(text), blockers: readStateBlockers(text) };
+    };
+    const appendTo = (name, asSection, entry) => apply(
+      intentFor({ assertions: [need(name, section)], noPrior: [name] }),
+      [{ op: 'append-to-section', section: asSection, entry }],
+    );
+
+    for (const [name, level] of cases) {
+      test(`"${'#'.repeat(level)} ${name}"`, () => {
+        const listKind = Object.hasOwn(ENTRY_HEADINGS, name) ? ENTRY_HEADINGS[name] : null;
+        // Writers take levels 2 and 3 only.
+        const written = level === 2 || level === 3 ? listKind : null;
+        // Part C's rule, the one difference: readers take `Decisions Made` at any level.
+        const readAs = written ?? (name === 'Decisions Made' ? 'decisions' : null);
+        const heading = `${'#'.repeat(level)} ${name}`;
+        const doc = `${HEAD}${heading}\n\n- seed\n`;
+        const placed = (entry) => read().includes(`${heading}\n\n- seed\n${entry}`);
+
+        fs.writeFileSync(statePath, doc);
+        assert.strictEqual(readers().decisions.entries.length > 0, readAs === 'decisions', 'decisions reader');
+        assert.strictEqual(readers().blockers.entries.length > 0, readAs === 'blockers', 'blockers reader');
+
+        for (const list of LISTS) {
+          fs.writeFileSync(statePath, doc);
+          run(list.argv);
+          assert.strictEqual(placed(list.entry), written === list.kind, `command, ${list.kind}:\n${read()}`);
+
+          fs.writeFileSync(statePath, doc);
+          appendTo(name, list.section, list.entry);
+          assert.strictEqual(placed(list.entry), written === list.kind, `executor, ${list.kind}:\n${read()}`);
+        }
+
+        if (written !== null) {
+          fs.writeFileSync(statePath, doc);
+          const result = appendTo(name, name, '- alias');
+          assert.strictEqual(result.ok, true, JSON.stringify(result));
+          assert.ok(placed('- alias'), read());
+        }
+
+        fs.writeFileSync(statePath, `${HEAD}${heading}\n\nstray prose\n`);
+        const s010 = run(['state', 'validate']).warnings.filter((w) => w.code === 'S010');
+        assert.strictEqual(s010.length > 0, readAs !== null, JSON.stringify(s010));
+      });
+    }
+
+    const SECTIONS = [
+      { name: 'Decisions', heading: '### Decisions', from: '- [Phase 1]: old', entry: '- [Phase 5]: y' },
+      { name: 'Blockers/Concerns', heading: '### Blockers/Concerns', from: 'None yet.', entry: '- y' },
+    ];
+    const appendUnder = (list, text) => {
+      fs.writeFileSync(statePath, DOC.replace(list.from, () => text));
+      const before = readers();
+      for (const kind of ['decisions', 'blockers']) {
+        assert.strictEqual(before[kind].unreadable, null, `${kind} unreadable: ${text}`);
+      }
+      assert.deepStrictEqual(before[list.name === 'Decisions' ? 'decisions' : 'blockers'].entries, [], text);
+      const result = appendTo(list.name, list.name, list.entry);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      return read();
+    };
+    for (const wording of [
+      'None', 'None yet.', 'None active', 'N/A', 'Nothing', 'No blockers', 'No blockers yet', 'No decisions',
+      'No decisions yet', '(None)', '*None yet.*', '_N/A_',
+    ]) {
+      test(`"${wording}" is no entry, and an append replaces it`, () => {
+        for (const list of SECTIONS) {
+          const after = appendUnder(list, wording);
+          assert.ok(after.includes(`${list.heading}\n\n${list.entry}\n`) || after.includes(`${list.heading}\n${list.entry}\n`), after);
+        }
+      });
+    }
+    for (const line of [
+      'Decisions are logged in PROJECT.md Key Decisions table.',
+      'Recent decisions affecting current work:',
+      '[Phase X]: [Decision summary]',
+      '[Issues that affect future work]',
+      'Migrated from GSD-2. Review PROJECT.md for key decisions.',
+      '<!-- add entries here -->',
+    ]) {
+      test(`"${line}" is no entry, and stays after an append`, () => {
+        for (const list of SECTIONS) {
+          const after = appendUnder(list, line);
+          assert.ok(after.includes(`${line}\n${list.entry}\n`), after);
+        }
+      });
+    }
+    for (const [name, text, expected] of [
+      ['a wording inside a block comment stays', '<!--\n\nNone\n\n-->', '<!--\n\nNone\n\n-->\n- y\n'],
+      // No `-->` follows, so the mark is text for the readers and the wording below it is a placeholder.
+      ['a wording below an unclosed comment mark goes', '<!--\n\nNone', '<!--\n- y\n'],
+      ['a list item inside a block comment is no entry', '<!--\n- example\n-->\n\nNone yet.', '<!--\n- example\n-->\n- y\n'],
+    ]) {
+      test(name, () => {
+        fs.writeFileSync(statePath, DOC.replace('None yet.', text));
+        const result = appendTo('Blockers/Concerns', 'Blockers', '- y');
+        assert.strictEqual(result.ok, true, JSON.stringify(result));
+        assert.ok(read().includes(`### Blockers/Concerns\n\n${expected}`), read());
+      });
+    }
+    for (const [wording, stays] of [['None.', true], ['N/A', true], ['No blockers', true], ['None yet.', false], ['No blockers yet', false]]) {
+      test(`"${wording}" under a line ending in ? ${stays ? 'stays' : 'goes'}`, () => {
+        fs.writeFileSync(statePath, DOC.replace('None yet.', `Any open risks?\n\n${wording}`));
+        const result = appendTo('Blockers/Concerns', 'Blockers', '- y');
+        assert.strictEqual(result.ok, true, JSON.stringify(result));
+        assert.strictEqual(read().includes(`Any open risks?\n\n${wording}`), stays, read());
+      });
+    }
+  });
+
+  describe('a declared field that was absent may be added', () => {
+    const SHORT = DOC.replace('Current Phase: 5\nCurrent Phase Name: Five\n', '').replace('Current Plan: 1\n', '');
+    const EXECUTING = SHORT.replace('Phase: 5 of 9 (Five)', 'Phase: 5 (Five) — EXECUTING')
+      .replace('Status: In progress', 'Status: Executing Phase 5');
+    const ALSO = 'Also planned: Phase 8 — 1 plan';
+    const planned = [{ op: 'transition', transition: { kind: 'plannedPhase', phaseNumber: '6', phaseName: 'Six', planCount: 4 } }];
+    const moving = [
+      best('Current Position', section), best('Status'), best('Last activity'), best('Last Activity'),
+      best('Total Plans in Phase'), best('Also planned'),
+    ];
+    const six = (extra = {}) => intentFor({ assertions: [best('Also planned')], subject: { kind: 'phase', ref: '6' }, ...extra });
+    const addAlso = (text) => text.replace('Last activity: 2026-10-01 - x', `Last activity: 2026-10-01 - x\n${ALSO}`);
+
+    for (const [name, doc] of [['new', EXECUTING], ['already there', addAlso(EXECUTING)]]) {
+      test(`plannedPhase 6 while phase 5 executes, the line ${name}`, () => {
+        fs.writeFileSync(statePath, doc);
+        const result = apply(six(), planned);
+        assert.strictEqual(result.ok, true, JSON.stringify(result));
+        assert.ok(read().includes('Phase 6 (Six) — 4 plans'), read());
+      });
+    }
+    test('a line another writer added meanwhile is stale_prior', () => {
+      fs.writeFileSync(statePath, EXECUTING);
+      const intent = six();
+      fs.writeFileSync(statePath, addAlso(read()));
+      const before = read();
+      assertRefused(apply(intent, planned), [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR], before);
+    });
+    test('a declared field may change in the section a declared line is added to', () => {
+      fs.writeFileSync(statePath, EXECUTING);
+      const intent = intentFor({ assertions: [best('Also planned'), best('Status')] });
+      const result = apply(intent, (c) => addAlso(c).replace('Status: Executing Phase 5', 'Status: x'));
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.ok(read().includes(ALSO) && read().includes('Status: x'), read());
+    });
+    test('the line with an undeclared change, or two new lines, stay out of scope', () => {
+      fs.writeFileSync(statePath, EXECUTING);
+      for (const changes of [
+        (c) => addAlso(c).replace('Status: Executing Phase 5', 'Status: x'),
+        (c) => addAlso(c).replace(ALSO, `${ALSO}\nPaused At: noon`),
+        (c) => addAlso(c).replace(ALSO, `${ALSO}\n${ALSO}`),
+      ]) {
+        const intent = intentFor({ assertions: [best('Also planned'), best('Paused At')] });
+        assertRefused(apply(intent, changes), [STATE_WRITE_INTENT_FAILURE.OUT_OF_SCOPE], EXECUTING);
+      }
+    });
+    test('with nothing executing the transition moves Phase and needs enter', () => {
+      fs.writeFileSync(statePath, SHORT);
+      const refused = apply(intentFor({ assertions: moving, subject: { kind: 'phase', ref: '6' } }), planned);
+      assertRefused(refused, [STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], SHORT);
+      const entered = apply(intentFor({ assertions: moving, subject: { kind: 'phase', ref: '6' }, pointerMove: 'enter' }), planned);
+      assert.strictEqual(entered.ok, true, JSON.stringify(entered));
+    });
+    test('built without enter, the running phase ends before the write: refused', () => {
+      fs.writeFileSync(statePath, EXECUTING);
+      const intent = six();
+      fs.writeFileSync(statePath, SHORT);
+      assert.strictEqual(apply(intent, planned).written, false);
+      assert.strictEqual(read(), SHORT);
+    });
+    test('built with enter, a phase starts before the write: refused', () => {
+      fs.writeFileSync(statePath, SHORT);
+      const intent = intentFor({ assertions: moving, subject: { kind: 'phase', ref: '6' }, pointerMove: 'enter' });
+      fs.writeFileSync(statePath, EXECUTING);
+      assert.strictEqual(apply(intent, planned).written, false);
+      assert.strictEqual(read(), EXECUTING);
+    });
+  });
+
+  describe('the first phase label of an entry counts', () => {
+    test('another phase first is refused', () => {
+      const result = apply(decisionIntent(), appendDecision('- [Phase 5]: replaces the Phase 3 rule'));
+      assertRefused(result, [STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED], DOC);
+    });
+    test('the subject first is written', () => {
+      const result = apply(decisionIntent(), appendDecision('- [Phase 3]: replaces the Phase 5 rule'));
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+    });
+  });
+
+  describe('append-to-section does what add-decision and add-blocker do', () => {
+    const EMPTY = DOC.replace('- [Phase 1]: old', 'None yet.');
+    const WITHOUT = '# Project State\n\n## Current Position\n\nPhase: 5 of 9 (Five)\nStatus: In progress\n';
+    const body = () => read().replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim();
+    const verbs = [
+      ['Decisions', '- [Phase 5]: chosen', ['state', 'add-decision', '--phase', '5', '--summary', 'chosen']],
+      ['Blockers', '- vendor is down', ['state', 'add-blocker', '--text', 'vendor is down']],
+    ];
+    for (const [name, entry, argv] of verbs) {
+      // #7458 (row 4): the command and the executor clear the same placeholder lines.
+      const placeholder = EMPTY.replace('### Blockers/Concerns\n\nNone yet.', '### Blockers\n\nNone.');
+      for (const [shape, doc] of [['with a placeholder', placeholder], ['without the section', WITHOUT]]) {
+        test(`${name} ${shape}: the same body as the command`, () => {
+          fs.writeFileSync(statePath, doc);
+          const command = runGsdTools(argv, tmpDir);
+          assert.ok(command.success, command.error);
+          const viaCommand = body();
+          fs.writeFileSync(statePath, doc);
+          const intent = intentFor({ assertions: [need(name, section)], noPrior: [name] });
+          const result = apply(intent, [{ op: 'append-to-section', section: name, entry, ifMissing: 'create' }]);
+          assert.strictEqual(result.ok, true, JSON.stringify(result));
+          assert.strictEqual(body(), viaCommand);
+        });
+      }
+    }
+    test('two first appends built from the same text both land', () => {
+      fs.writeFileSync(statePath, EMPTY);
+      const first = decisionIntent();
+      const second = decisionIntent();
+      assert.strictEqual(apply(first, appendDecision('- [Phase 3]: first')).ok, true);
+      assert.strictEqual(apply(second, appendDecision('- [Phase 3]: second')).ok, true);
+      assert.ok(read().includes('- [Phase 3]: first\n- [Phase 3]: second'), read());
+      assert.ok(!read().split('### Blockers/Concerns')[0].includes('None yet.'), read());
+    });
+    test('a None yet. line beside other content stays', () => {
+      fs.writeFileSync(statePath, DOC.replace('### Blockers/Concerns\n\nNone yet.', '### Blockers\n\nNone yet.\n- None of the APIs work'));
+      const intent = intentFor({ assertions: [need('Blockers', section)] });
+      const result = apply(intent, [{ op: 'append-to-section', section: 'Blockers', entry: '- b' }]);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.ok(read().includes('### Blockers\n\nNone yet.\n- None of the APIs work\n- b'), read());
+    });
+    test('without ifMissing a missing section leaves the content as it is', () => {
+      fs.writeFileSync(statePath, WITHOUT);
+      const result = apply(intentFor(), appendDecision('- x'));
+      assert.strictEqual(result.written, false, JSON.stringify(result));
+      assert.strictEqual(read(), WITHOUT);
+    });
+    test('an unknown ifMissing is refused', () => {
+      assert.throws(() => apply(intentFor(), [{ op: 'append-to-section', section: 'Decisions', entry: '- x', ifMissing: 'fail' }]),
+        { code: 'STATE_WRITE_INTENT_CHANGE_INVALID' });
+    });
+  });
+
+  describe('declared changes', () => {
+    test('are applied in order', () => {
+      const intent = intentFor({ assertions: [need('Stopped at', { value: 'second' }), need('Blockers/Concerns', section)] });
+      const result = apply(intent, [
+        { op: 'set-field', field: 'Stopped at', value: 'first' },
+        { op: 'set-field', field: 'Stopped at', value: 'second' },
+        { op: 'set-section', section: 'Blockers/Concerns', content: 'Vendor API' },
+        { op: 'append-to-section', section: 'Blockers/Concerns', entry: '- and quota' },
+      ]);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.ok(read().includes('Stopped at: second'), read());
+      assert.ok(read().includes('Vendor API\n- and quota'), read());
+    });
+
+    test('a named transition runs, and its data is in the result', () => {
+      const intent = intentFor({ assertions: [need('Stopped at', { value: 'via transition' })] });
+      const result = apply(intent, [{
+        op: 'transition', transition: { kind: 'update', field: 'Stopped at', value: 'via transition' },
+      }]);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.strictEqual(result.data.updated, true);
+      assert.ok(result.updated.includes('Stopped at'), JSON.stringify(result.updated));
+    });
+
+    for (const change of [
+      { op: 'set-field', field: 'No Such Field', value: 'x' },
+      { op: 'append-to-section', section: 'No Such Section', entry: 'x' },
+      { op: 'set-section', section: 'No Such Section', content: 'x' },
+    ]) {
+      test(`${change.op} on a missing target changes nothing and its required assertion fails`, () => {
+        const name = change.field ?? change.section;
+        const intent = intentFor({ assertions: [need(name, change.section ? section : {})] });
+        assertRefused(apply(intent, [change]), [STATE_WRITE_INTENT_FAILURE.REQUIRED_ASSERTION_MISSED], DOC);
+      });
+    }
+  });
+
+  test('all reasons are reported and nothing is applied', () => {
+    const intent = intentFor({ assertions: [best('Current Plan')], subject: { kind: 'phase', ref: '3' } });
+    edit('Current Plan: 1', 'Current Plan: 2');
+    const before = read();
+    let applied = false;
+    const result = apply(intent, (c) => { applied = true; return c; });
+    assertRefused(result, [STATE_WRITE_INTENT_FAILURE.STALE_PRIOR, STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH], before);
+    assert.strictEqual(applied, false);
+  });
+
+  describe('properties (fast-check)', () => {
+    const FC_OPTS = { seed: 7456, numRuns: 60 };
+    const LINES = { 'Status': 'In progress', 'Stopped at': 'before', 'Last session': '2026-01-01', 'Resume file': 'None' };
+    const names = Object.keys(LINES);
+    const value = fc.stringMatching(/^[a-z][a-z0-9 ]{0,12}[a-z0-9]$/);
+    const inScope = fc.subarray(names, { minLength: 1 });
+
+    test('the scope decides the conflict', () => {
+      fc.assert(fc.property(inScope, fc.constantFrom(...names), value, (scope, changed, next) => {
+        fc.pre(next !== LINES[changed]);
+        fs.writeFileSync(statePath, DOC);
+        const intent = intentFor({ assertions: scope.map((n) => best(n)) });
+        edit(`${changed}: ${LINES[changed]}`, `${changed}: ${next}`);
+        const result = apply(intent, []);
+        assert.strictEqual(result.reasons.includes(STATE_WRITE_INTENT_FAILURE.STALE_PRIOR), scope.includes(changed));
+      }), FC_OPTS);
+    });
+
+    test('an unchanged file is never stale', () => {
+      fc.assert(fc.property(inScope, value, fc.boolean(), (scope, next, crlf) => {
+        const doc = DOC.replace('Stopped at: before', `Stopped at: ${next}`);
+        fs.writeFileSync(statePath, crlf ? doc.split('\n').join('\r\n') : doc);
+        const assertions = [...scope.map((n) => best(n)), best('Decisions', section),
+          best('Current Position', section), best('progress.percent')];
+        const result = apply(intentFor({ assertions }), []);
+        assert.deepStrictEqual(result.conflicts, []);
+      }), FC_OPTS);
     });
   });
 });
@@ -24970,6 +26367,555 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
   }
 });
 
+describe('#7457 snapshot and validate read the shipped STATE.md', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createFixture();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  const statePath = () => path.join(tmpDir, '.planning', 'STATE.md');
+  const seed = (content) => fs.writeFileSync(statePath(), content);
+  const doc = (...lines) => ['# Project State', '', ...lines, ''].join('\n');
+
+  function ok(args) {
+    const result = runGsdTools(args, tmpDir);
+    assert.ok(result.success, `${args.join(' ')} failed: ${result.error}`);
+    // A large answer is written to a file and named on stdout.
+    const { output } = result;
+    return JSON.parse(output.startsWith('@file:') ? fs.readFileSync(output.slice('@file:'.length), 'utf-8') : output);
+  }
+  const snapshot = () => ok(['state-snapshot']);
+  const validate = () => ok(['state', 'validate']);
+  const entries = (content) => {
+    seed(content);
+    const { decisions, blockers } = snapshot();
+    return { decisions, blockers };
+  };
+  const d = (phase, summary, rationale = '') => ({ phase, summary, rationale });
+
+  test('snapshot returns what the writers put into the shipped template', () => {
+    seed(readShippedStateTemplateBody([]));
+    ok(['state', 'add-decision', '--phase', '3', '--summary', 'S', '--rationale', 'R']);
+    ok(['state', 'add-blocker', '--text', 'T']);
+
+    const output = snapshot();
+    assert.deepStrictEqual(output.decisions, [d('3', 'S', 'R')]);
+    assert.deepStrictEqual(output.blockers, ['T']);
+    assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+  });
+
+  test('a summary that ends in a dash comes back whole from add-decision', () => {
+    seed(readShippedStateTemplateBody([]));
+    ok(['state', 'add-decision', '--phase', '3', '--summary', 'a —']);
+    ok(['state', 'add-decision', '--phase', '4', '--summary', 'b —   ']);
+
+    assert.deepStrictEqual(snapshot().decisions, [d('3', 'a —'), d('4', 'b —')]);
+  });
+
+  test('the untouched template has no entries and no S010', () => {
+    const template = readShippedStateTemplateBody([]);
+    for (const heading of ['### Decisions', '### Blockers/Concerns']) {
+      assert.ok(template.includes(heading), `shipped state template must keep ${heading}`);
+    }
+    assert.deepStrictEqual(entries(template), { decisions: [], blockers: [] });
+    assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+  });
+
+  describe('headings', () => {
+    const DECISION_HEADINGS = ['Decisions', 'DECISIONS', 'Decisions Made', 'Accumulated Decisions', 'accumulated project decisions'];
+    const BLOCKER_HEADINGS = ['Blockers', 'BLOCKERS', 'Blockers/Concerns', 'blockers/concerns', 'Concerns'];
+
+    for (const hashes of ['##', '###']) {
+      for (const heading of DECISION_HEADINGS) {
+        test(`reads decisions under "${hashes} ${heading}"`, () => {
+          assert.deepStrictEqual(entries(doc(`${hashes} ${heading}`, '', '- [Phase 1]: A')).decisions, [d('1', 'A')]);
+        });
+      }
+      for (const heading of BLOCKER_HEADINGS) {
+        test(`reads blockers under "${hashes} ${heading}"`, () => {
+          assert.deepStrictEqual(entries(doc(`${hashes} ${heading}`, '', '- A')).blockers, ['A']);
+        });
+      }
+    }
+
+    for (const line of [
+      '# Decisions', '#### Decisions', '## Decisions Pending', '## Accumulated Context',
+      '# Blockers', '#### Blockers', '## Blockers resolved', '### Old Concerns',
+    ]) {
+      test(`reads nothing under "${line}"`, () => {
+        assert.deepStrictEqual(entries(doc(line, '', '- A')), { decisions: [], blockers: [] });
+      });
+    }
+
+    for (const heading of ['# Decisions Made', '#### Decisions Made']) {
+      test(`reads a table and a bullet under "${heading}", as before`, () => {
+        const content = doc(
+          heading, '',
+          '| Phase | Decision | Rationale |',
+          '|---|---|---|',
+          '| 1 | A | B |', '',
+          '- [Phase 2]: C',
+        );
+        assert.deepStrictEqual(entries(content).decisions, [d('1', 'A', 'B'), d('2', 'C')]);
+      });
+    }
+  });
+
+  test('table, bullets and repeated sections are all read in document order', () => {
+    const content = doc(
+      '## Decisions Made', '',
+      '- [Phase 1]: first', '',
+      '| Phase | Decision | Rationale |',
+      '|---|---|---|',
+      '| 2 | second | because |', '',
+      '- [Phase 3]: third', '',
+      '## Blockers', '',
+      '- one', '',
+      '## Other', '',
+      '- not an entry', '',
+      '### Decisions', '',
+      '- [Phase 4]: fourth', '',
+      '### Concerns', '',
+      '- two',
+    );
+    assert.deepStrictEqual(entries(content), {
+      decisions: [d('1', 'first'), d('2', 'second', 'because'), d('3', 'third'), d('4', 'fourth')],
+      blockers: ['one', 'two'],
+    });
+  });
+
+  test('label and rationale are optional; the first dash splits', () => {
+    const content = doc(
+      '## Decisions', '',
+      '- no label',
+      '- [Phase 2.1]: no rationale',
+      '- [Phase 3]: a — b — c',
+    );
+    assert.deepStrictEqual(entries(content).decisions, [
+      d('', 'no label'),
+      d('2.1', 'no rationale'),
+      d('3', 'a', 'b — c'),
+    ]);
+  });
+
+  test('wrapped entries and other bullet marks, to the end of the file', () => {
+    const content = [
+      '# Project State', '',
+      '## Decisions', '',
+      '* [Phase 1]: starred', '  wrapped — why', '  and more',
+      '+ plussed', '',
+      '## Blockers', '',
+      '* one', '+ two', '- three', '  wraps to the end',
+    ].join('\n');
+    assert.deepStrictEqual(entries(content), {
+      decisions: [d('1', 'starred wrapped', 'why and more'), d('', 'plussed')],
+      blockers: ['one', 'two', 'three wraps to the end'],
+    });
+  });
+
+  describe('placeholders are not entries', () => {
+    for (const line of [
+      'None', 'None.', 'None yet.', 'none yet', 'No decisions yet.',
+      '- None', '* None yet.', '- No decisions yet.', '-',
+      '- [Phase X]: [Decision summary]', '[Issues that affect future work]', '- [Issues that affect future work]',
+      'Migrated from GSD-2. Review PROJECT.md for key decisions.',
+      '<!-- add entries below -->', '---', '* * *',
+    ]) {
+      test(`"${line}"`, () => {
+        const content = doc('## Decisions', '', line, '', '## Blockers', '', line);
+        assert.deepStrictEqual(entries(content), { decisions: [], blockers: [] });
+        assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+      });
+    }
+  });
+
+  test('entries that start with a bracket are entries', () => {
+    const content = doc(
+      '## Decisions', '',
+      '- [Phase 3]: [Decision summary]',
+      '',
+      '## Blockers', '',
+      '- [Phase 3]: the API is down',
+      '- [link](https://example.invalid) is down',
+    );
+    assert.deepStrictEqual(entries(content), {
+      decisions: [d('3', '[Decision summary]')],
+      blockers: ['[Phase 3]: the API is down', '[link](https://example.invalid) is down'],
+    });
+  });
+
+  test('fenced examples are not entries and raise no S010', () => {
+    const content = doc(
+      '## Decisions', '', '```', '- [Phase 1]: example', 'example prose', '```', '',
+      '## Blockers', '', '~~~', '- example', '~~~',
+    );
+    assert.deepStrictEqual(entries(content), { decisions: [], blockers: [] });
+    assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+  });
+
+  describe('S010: a section with content that no reader can use', () => {
+    for (const [label, name, lines] of [
+      ['prose under Decisions', 'Decisions', ['### Decisions', '', 'We went with Postgres.']],
+      ['a numbered list under Blockers/Concerns', 'Blockers/Concerns', ['### Blockers/Concerns', '', '1. the API is down']],
+      ['a two-column decisions table', 'Decisions Made', ['## Decisions Made', '', '| Phase | Decision |', '|---|---|', '| 1 | A |']],
+      ['a table under Concerns', 'Concerns', ['## Concerns', '', '| Item | Owner |', '|---|---|', '| API | me |']],
+    ]) {
+      test(`S010 names the section: ${label}`, () => {
+        seed(doc('## Current Position', '', 'Phase: 1 of 1', '', ...lines));
+        fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-a'), { recursive: true });
+
+        const output = validate();
+        assert.strictEqual(output.valid, false);
+        assert.deepStrictEqual(output.warnings.map((w) => [w.code, w.severity]), [['S010', SEVERITY.WARNING]]);
+        assert.ok(output.warnings[0].message.includes(`"${name}"`), output.warnings[0].message);
+        assert.strictEqual(runGsdToolsCaptured(['state', 'validate', '--strict'], tmpDir).exitCode, 1);
+      });
+    }
+
+    test('text beside an entry, and an absent section, raise no S010', () => {
+      seed(doc('## Decisions', '', 'We talked a lot.', '', '- [Phase 1]: A'));
+      assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+      seed(doc('## Current Position', '', 'Phase: 1 of 1'));
+      assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+      assert.deepStrictEqual(entries(doc('Nothing here.')), { decisions: [], blockers: [] });
+    });
+
+    test('S010 is reported when validate stops early: no phase, then no phases folder', () => {
+      seed(doc('## Blockers', '', 'prose'));
+      assert.deepStrictEqual(validate().warnings.map((w) => w.code).sort(), ['S002', 'S010']);
+
+      seed(doc('## Current Position', '', 'Phase: 1 of 1', '', '## Blockers', '', 'prose'));
+      cleanup(path.join(tmpDir, '.planning', 'phases'));
+      assert.deepStrictEqual(validate().warnings.map((w) => w.code).sort(), ['S004', 'S010']);
+    });
+  });
+
+  test('a CRLF document reads the same as LF', () => {
+    const content = doc(
+      '## Decisions', '', '- [Phase 1]: A — B', '  wrapped', '',
+      '| Phase | Decision | Rationale |', '|---|---|---|', '| 2 | C | D |', '',
+      '## Blockers', '', '- one', '  more', '', 'None yet.',
+    );
+    const lf = entries(content);
+    assert.deepStrictEqual(lf, { decisions: [d('1', 'A', 'B wrapped'), d('2', 'C', 'D')], blockers: ['one more'] });
+    assert.deepStrictEqual(entries(content.replace(/\n/g, '\r\n')), lf);
+  });
+
+  const read = (content) => {
+    const found = entries(content);
+    return { ...found, s010: findWarning(validate(), 'S010') !== undefined };
+  };
+  const expected = (decisions, blockers, s010 = false) => ({ decisions, blockers, s010 });
+
+  describe('a section ends at the next heading of level 1, 2 or 3', () => {
+    const table = ['### Quick Tasks Completed', '', '| # | Description | Date |', '|---|---|---|', '| 1 | a | b |'];
+    for (const [label, lines, decisions] of [
+      ['a table after an empty Blockers section', ['## Blockers', '', 'None yet.', '', ...table], []],
+      ['a table after a decision', ['## Decisions', '', '- [Phase 1]: A', '', ...table], [d('1', 'A')]],
+      ['todos after an empty Decisions section', ['## Decisions', '', 'None yet.', '', '### Pending Todos', '', '- buy milk'], []],
+    ]) {
+      test(label, () => {
+        assert.deepStrictEqual(read(doc(...lines)), expected(decisions, []));
+      });
+    }
+  });
+
+  test('every line the template ships under the two headings is known', () => {
+    const lines = readShippedStateTemplateBody([]).split(/\r?\n/);
+    const known = [];
+    for (const heading of ['### Decisions', '### Blockers/Concerns']) {
+      const start = lines.indexOf(heading);
+      assert.notStrictEqual(start, -1, `shipped state template must keep ${heading}`);
+      for (const line of lines.slice(start + 1)) {
+        if (/^#{1,3} /.test(line)) break;
+        if (line.trim() !== '') known.push([heading, line]);
+      }
+    }
+    assert.ok(known.length >= 4, 'the template ships instructions under both headings');
+    for (const [heading, line] of known) {
+      assert.deepStrictEqual(read(doc(heading, '', line)), expected([], []), line);
+    }
+  });
+
+  test('bracketed text that the template does not ship is an entry', () => {
+    const content = doc(
+      '## Blockers', '', '- [#123]', '- [API-42] [DB]', '- [Waiting on legal sign-off]', '',
+      '## Decisions', '', '- [Phase PROJ-42]: [Use X]',
+    );
+    assert.deepStrictEqual(read(content), expected(
+      [d('PROJ-42', '[Use X]')],
+      ['[#123]', '[API-42] [DB]', '[Waiting on legal sign-off]'],
+    ));
+  });
+
+  describe('wordings for "nothing here" are placeholders', () => {
+    for (const word of [
+      'None', 'NONE.', 'none yet', 'None active.', 'N/A', 'nothing.', 'No blockers', 'no blockers yet.',
+      'No decisions.', 'no decisions yet', '(none)', '_None yet._', '*(None)*', '**Nothing**',
+    ]) {
+      test(`"${word}" as a line and as a bullet`, () => {
+        const content = doc('## Decisions', '', word, '', `- ${word}`, '', '## Blockers', '', word, '', `- ${word}`);
+        assert.deepStrictEqual(read(content), expected([], []));
+      });
+    }
+
+    test('a sentence that only starts with one is an entry', () => {
+      assert.deepStrictEqual(read(doc('## Blockers', '', '- None of the APIs respond')), expected([], ['None of the APIs respond']));
+    });
+  });
+
+  test('continuation lines belong to the entry above them', () => {
+    const content = doc(
+      '## Blockers', '',
+      '- a', 'no indent', '', '  indented paragraph', '',
+      '- b', '---', '- c', '', 'a new paragraph',
+    );
+    assert.deepStrictEqual(read(content), expected([], ['a no indent indented paragraph', 'b', 'c']));
+  });
+
+  test('an unindented paragraph with a dash after a decision is not part of it', () => {
+    for (const [bullet, decision] of [['- [Phase 1]: A', d('1', 'A')], ['- [Phase 1]: A — B', d('1', 'A', 'B')]]) {
+      assert.deepStrictEqual(read(doc('## Decisions', '', bullet, '', 'and prose — with a dash')), expected([decision], []));
+    }
+  });
+
+  describe('HTML comments are not content', () => {
+    test('as a whole bullet and inside one', () => {
+      const content = doc('## Blockers', '', '- <!-- add blockers here -->', '- real <!-- a note -->', '<!--', '- hidden', '-->');
+      assert.deepStrictEqual(read(content), expected([], ['real <!-- a note -->']));
+    });
+
+    test('a comment mark inside a line is text, even with a comment further down', () => {
+      const content = doc(
+        '## Blockers', '', '- parser dies on <!-- in input', '- API is down', '',
+        '## Notes', '', '<!-- keep short -->',
+      );
+      assert.deepStrictEqual(read(content), expected([], ['parser dies on <!-- in input', 'API is down']));
+    });
+
+    test('a comment in a table cell is the cell', () => {
+      const content = doc('## Decisions Made', '', '| Phase | Decision | Rationale |', '|---|---|---|', '| 1 | A | <!-- tbd --> |');
+      assert.deepStrictEqual(read(content), expected([d('1', 'A', '<!-- tbd -->')], []));
+    });
+
+    test('a comment block starts at the beginning of a line and ends with the line that closes it', () => {
+      const content = doc('## Blockers', '', '  <!-- note', '- hidden', '- also hidden --> tail', '- real');
+      assert.deepStrictEqual(read(content), expected([], ['real']));
+    });
+
+    test('a comment mark is text when a heading comes before the closing mark', () => {
+      const content = doc('## Blockers', '', '<!--', '## Concerns', '', '- real', '-->');
+      assert.deepStrictEqual(read(content).blockers, ['real']);
+    });
+
+    test('a line that is only a closing mark is no content', () => {
+      assert.deepStrictEqual(read(doc('<!--', '## Blockers', '-->')), expected([], []));
+      const content = doc('<!--', '### Blockers/Concerns', '', '- example blocker', '-->');
+      assert.deepStrictEqual(read(content), expected([], ['example blocker']));
+    });
+
+    test('a line that is only an opening mark is no content when a closing mark follows', () => {
+      seed(doc('## Current Position', '', 'Phase: 1 of 1', '', '## Decisions', '', 'None yet.', '', '<!--', '### Old', '', '- x', '-->'));
+      fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-a'), { recursive: true });
+      assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+      assert.strictEqual(validate().valid, true);
+      assert.deepStrictEqual(read(doc('## Blockers', '', '- real', '<!--', '## Old', '-->')), expected([], ['real']));
+      // With no closing mark after it, the line is text.
+      assert.deepStrictEqual(read(doc('## Blockers', '', '- real', '<!--')), expected([], ['real <!--']));
+    });
+
+    test('a NUL byte in an entry stays', () => {
+      assert.deepStrictEqual(read(doc('## Blockers', '', '- a\u0000b')), expected([], ['a\u0000b']));
+    });
+
+    test('a fence opened inside a comment hides the headings after it, as it does from the writers', () => {
+      assert.deepStrictEqual(read(doc('<!--', '```', '-->', '', '## Blockers', '', '- real')), expected([], []));
+    });
+
+    test('a comment marker inside a code fence opens no comment', () => {
+      assert.deepStrictEqual(read(doc('```', '<!--', '```', '', '## Blockers', '', '- real', '', '-->')).blockers, ['real']);
+    });
+
+    test('a comment that never closes stays text', () => {
+      assert.deepStrictEqual(read(doc('## Blockers', '', '<!-- never closed')), expected([], [], true));
+    });
+
+    test('a comment mark in a code span is text, even with a comment further down', () => {
+      const content = doc(
+        '## Decisions', '',
+        '- [Phase 1]: Strip the `<!--` marker — parser',
+        '- [Phase 1]: Use Postgres', '',
+        '## Blockers', '', '- API is down', '',
+        '## Notes', '', '<!-- maintainers: keep short -->',
+      );
+      assert.deepStrictEqual(read(content), expected(
+        [d('1', 'Strip the `<!--` marker', 'parser'), d('1', 'Use Postgres')],
+        ['API is down'],
+      ));
+    });
+
+    test('a comment over several lines between two entries', () => {
+      const content = doc('## Blockers', '', '- one', '<!--', '- hidden', '', '-->', '- two');
+      assert.deepStrictEqual(read(content), expected([], ['one', 'two']));
+    });
+
+    test('a heading is found where the writers find it, comment or not', () => {
+      seed(doc('<!--', '## Blockers', '-->', '', '## Other', '', 'text'));
+      ok(['state', 'add-blocker', '--text', 'API down']);
+      assert.deepStrictEqual(snapshot().blockers, ['API down']);
+    });
+  });
+
+  test('a numbered list line does not continue a bullet', () => {
+    for (const marker of ['.', ')']) {
+      const content = doc('## Decisions', '', '- A', `1${marker} B`, `2${marker} C`);
+      assert.deepStrictEqual(read(content), expected([d('', 'A')], []), marker);
+      assert.deepStrictEqual(read(doc('## Blockers', '', `1${marker} B`)), expected([], [], true), marker);
+    }
+  });
+
+  test('only a numbered item that starts at 1 ends a bullet', () => {
+    const content = doc('## Blockers', '', '- Vendor key expires in', '  2027. Renew it first', '- b', '2. c');
+    assert.deepStrictEqual(read(content), expected([], ['Vendor key expires in 2027. Renew it first', 'b 2. c']));
+  });
+
+  test('a placeholder bullet goes on only over an indented line', () => {
+    assert.deepStrictEqual(read(doc('## Blockers', '', '- None', 'see #12')), expected([], [], true));
+    assert.deepStrictEqual(
+      read(doc('## Blockers', '', '- Nothing', '  works on staging since Tuesday')),
+      expected([], ['Nothing works on staging since Tuesday']),
+    );
+    assert.deepStrictEqual(read(doc('## Blockers', '', '- None', '  - API is down')), expected([], ['API is down']));
+  });
+
+  describe('what older documents hold under subheadings stays readable', () => {
+    test('blockers under the subheadings of a level-2 Blockers section', () => {
+      const content = doc(
+        '## Blockers', '', '### Critical', '', '- API is down', '', 'prose', '', '### Minor', '', '- slow CI', '',
+        '## Other', '', '- not a blocker',
+      );
+      assert.deepStrictEqual(read(content), expected([], ['API is down', 'slow CI']));
+    });
+
+    test('a table under a subheading of a Decisions Made section', () => {
+      for (const heading of ['## Decisions Made', '# Decisions Made']) {
+        const content = doc(
+          heading, '', '### Phase 1', '', '| Phase | Decision | Rationale |', '|---|---|---|', '| 1 | A | B |', '',
+          '- not a decision',
+        );
+        assert.deepStrictEqual(read(content), expected([d('1', 'A', 'B')], []), heading);
+      }
+    });
+
+    test('a subheading table counts only when the section has had no table', () => {
+      const table = (a) => ['| Phase | Decision | Rationale |', '|---|---|---|', `| 1 | ${a} | B |`, ''];
+      for (const sub of ['### Quick Tasks Completed', '#### Metrics']) {
+        const content = doc('## Decisions Made', '', ...table('A'), sub, '', ...table('task'));
+        assert.deepStrictEqual(read(content), expected([d('1', 'A', 'B')], []), sub);
+      }
+    });
+
+    test('under the other level-2 headings, what subheadings hold is not read and not reported', () => {
+      const todos = ['### Pending Todos', '', '- buy milk'];
+      for (const lines of [
+        ['## Blockers/Concerns', '', 'None yet.', '', '### Resolved', '', '- old outage (fixed)', '', ...todos],
+        ['## Decisions', '', ...todos],
+        ['## Decisions', '', '### Quick Tasks Completed', '', '| A | B |', '|---|---|', '| 1 | 2 |'],
+        ['## Decisions', '', '<!-- none so far -->', '', ...todos],
+      ]) {
+        assert.deepStrictEqual(read(doc(...lines)), expected([], []), lines.join('|'));
+      }
+    });
+
+    test('other content under such a subheading raises no S010', () => {
+      for (const heading of ['## Blockers', '## Decisions Made']) {
+        const content = doc(heading, '', 'None yet.', '', '### Notes', '', 'prose', '', '| A | B |', '|---|---|', '| 1 | 2 |');
+        assert.deepStrictEqual(read(content), expected([], []), heading);
+      }
+    });
+
+    test('every other heading ends at the next subheading of level 3', () => {
+      for (const heading of ['### Blockers', '## Concerns', '## Blockers/Concerns']) {
+        assert.deepStrictEqual(read(doc(heading, '', '- a', '', '### Other', '', '- b')), expected([], ['a']), heading);
+      }
+    });
+  });
+
+  test('table rows made of placeholders are neither entries nor unreadable', () => {
+    const content = doc(
+      '## Decisions Made', '',
+      '| Phase | Decision | Rationale |', '|---|---|---|',
+      '| - | - | - |', '| — | *(none)* | None |', '',
+      '## Concerns', '',
+      '| Item | Owner |', '|---|---|', '| - | n/a |',
+    );
+    assert.deepStrictEqual(read(content), expected([], []));
+  });
+
+  test('only LF and CRLF end a line, and any space may follow the bullet mark', () => {
+    assert.deepStrictEqual(read(doc('## Blockers', '', '- a\u2028b', '- c')), expected([], ['a\u2028b', 'c']));
+    assert.deepStrictEqual(read(doc('## Blockers', '', '- a\rb')), expected([], ['a\rb']));
+    assert.deepStrictEqual(read(doc('## Blockers', '', '-\u00a0item')), expected([], ['item']));
+  });
+
+  test('table headers named like object members change nothing', () => {
+    const content = doc('## Decisions', '', '| __proto__ | constructor | toString |', '|---|---|---|', '| 1 | A | B |');
+    assert.deepStrictEqual(read(content), expected([d('1', 'A', 'B')], []));
+  });
+
+  describe('very large input is read correctly', () => {
+    test('a long run of brackets in one bullet', () => {
+      const text = '['.repeat(200000);
+      assert.deepStrictEqual(entries(doc('## Blockers', '', `- ${text}`)).blockers, [text]);
+    });
+
+    test('many comments that never close', () => {
+      assert.deepStrictEqual(read(doc('## Blockers', '', '<!--\n'.repeat(80000))), expected([], [], true));
+    });
+
+    test('a phase label that never closes', () => {
+      const text = `[Phase${' '.repeat(100000)}x`;
+      assert.deepStrictEqual(entries(doc('## Decisions', '', `- ${text}`)).decisions, [d('', text)]);
+    });
+  });
+
+  test('S010 shows the heading without control or invisible characters, at most 80 characters of it', () => {
+    seed(doc(`## Accumulated \u001b[31m\u202e\u200b${'x'.repeat(200)} Decisions`, '', 'prose'));
+    const shown = `Accumulated [31m${'x'.repeat(200)} Decisions`.slice(0, 80);
+    assert.strictEqual(findWarning(validate(), 'S010').message, `"${shown}…" section has content that no reader can use`);
+  });
+
+  test('property: a decision written by add-decision is read back by state-snapshot', () => {
+    const fcShared = require('./helpers/fast-check-setup.cjs');
+    const template = readShippedStateTemplateBody([]);
+    const summaryFile = path.join(tmpDir, 'summary.txt');
+    const rationaleFile = path.join(tmpDir, 'rationale.txt');
+    // No line breaks or control characters, and no em dash: the entry is one line split at " — ".
+    const oneLine = fcShared.string({ unit: 'grapheme', maxLength: 40 }).filter((s) => !/[\p{Cc}\u2028\u2029—]/u.test(s));
+
+    fcShared.assert(
+      fcShared.property(
+        fcShared.stringMatching(/^[1-9][0-9]?(\.[1-9])?$/),
+        oneLine.filter((s) => s.trim() !== ''),
+        oneLine,
+        (phase, summary, rationale) => {
+          seed(template);
+          fs.writeFileSync(summaryFile, summary);
+          fs.writeFileSync(rationaleFile, rationale);
+          ok(['state', 'add-decision', '--phase', phase, '--summary-file', summaryFile, '--rationale-file', rationaleFile]);
+          assert.deepStrictEqual(snapshot().decisions, [d(phase, summary.trim(), rationale.trim())]);
+        },
+      ),
+      { seed: 42, numRuns: 100 },
+    );
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // #7266: on an incomplete scope a write that changes none of the four progress
 // counters keeps the stored percent. No percent is computed there.
@@ -25048,12 +26994,12 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     assert.ok(!(output.updated || []).includes('progress.percent'), JSON.stringify(output));
   });
 
-  test('planned-phase with another plan count removes the percent', (t) => {
+  // #4314 / #7455: `--plans` is one phase's count and no longer goes to progress.total_plans,
+  // so no counter changes and #7266 keeps the percent.
+  test('planned-phase with another plan count leaves the progress block', (t) => {
     const cwd = seed(t);
     run(cwd, ['state', 'planned-phase', '--phase', '12', '--name', 'Topic', '--plans', '1']);
-    const progress = progressOf(cwd);
-    assert.strictEqual(progress.total_plans, 1);
-    assert.ok(!('percent' in progress), JSON.stringify(progress));
+    assert.deepStrictEqual(progressOf(cwd), STORED);
   });
 
   for (const [name, args] of [['record-session', RECORD_SESSION], ['sync', SYNC]]) {
@@ -25272,8 +27218,10 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     });
   }
 
+  // #4314 / #7455: `Total Plans in Phase` no longer changes progress.total_plans, so the
+  // new percent comes from a body `Total Phases` that differs from the stored total.
   test('a new percent computed without a phases directory reaches the body line', (t) => {
-    const cwd = seed(t, { phases: false, body: ['**Total Plans in Phase:** 5', 'Progress: 61%'] });
+    const cwd = seed(t, { phases: false, body: ['**Total Phases:** 12', 'Progress: 61%'] });
     run(cwd, RECORD_SESSION);
     assert.notStrictEqual(progressOf(cwd).percent, 61, 'the case needs a new percent');
     const line = progressLineOf(cwd);
@@ -25291,4 +27239,3923 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     });
     assert.ok(!divergedFields.includes('progress'), JSON.stringify(divergedFields));
   });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #7458 (part F of epic #4629): the six section commands write through a
+// declared, verified intent. Rows follow the phase's test matrix (sections A-F).
+// Goldens were made by running the CLI built from eb00428ceb, before any change
+// in src/, with the clock pinned as below.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const env7458 = Object.freeze({ GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.parse('2026-12-24T12:00:00.000Z')) });
+
+/** The frontmatter the sync writes for these fixtures; `extra` lines follow `status`. */
+const fm7458 = (...extra) => [
+  '---', 'gsd_state_version: "1.0"', 'status: unknown', ...extra, 'last_updated: "2026-12-24T12:00:00.000Z"',
+  'progress:', '  total_phases: 0', '  completed_phases: 0', '  total_plans: 0', '  completed_plans: 0', '---', '', '',
+].join('\n');
+const FM7458 = fm7458();
+const lines7458 = (...lines) => `${lines.join('\n')}\n`;
+/** A settled file: a write that changes only its own section leaves the rest byte for byte. */
+const settled7458 = (...body) => FM7458 + lines7458('# Project State', '', ...body);
+/** The body of the shipped template, without its frontmatter. */
+const templateBody7458 = () => {
+  const template = readShippedStateTemplateBody([]);
+  return template.slice(template.indexOf('# Project State'));
+};
+
+function project7458(t, content, { git = false } = {}) {
+  const dir = (git ? createTempGitProject : createTempProject)('gsd-7458-');
+  t.after(() => cleanup(dir));
+  const statePath = path.join(dir, '.planning', 'STATE.md');
+  if (content !== null) fs.writeFileSync(statePath, content);
+  return { dir, statePath, read: () => fs.readFileSync(statePath, 'utf-8') };
+}
+
+/** One `state` command at the pinned clock: exit code, parsed stdout (or null) and stderr. */
+function cli7458(project, args) {
+  const result = runGsdToolsCaptured(['state', ...args], project.dir, env7458);
+  const out = result.stdout.trim();
+  return { exitCode: result.exitCode, stderr: result.stderr, json: out.startsWith('{') ? JSON.parse(out) : null };
+}
+
+function ok7458(t, content, args) {
+  const project = project7458(t, content);
+  const result = cli7458(project, args);
+  assert.strictEqual(result.exitCode, 0, result.stderr);
+  return { ...result, project, after: project.read() };
+}
+
+/** Non-blank runs of lines; a heading is a run of its own. */
+const paragraphs7458 = (text) => text.replace(/^#{1,6} .*$/gm, '\n$&\n')
+  .split(/\n[ \t]*\n/).map((p) => p.replace(/^\n+|\s+$/g, '')).filter(Boolean);
+const nonBlank7458 = (text) => text.split('\n').filter((line) => line.trim() !== '');
+
+const addArgs7458 = Object.freeze({
+  decision: (summary = 'X') => ['add-decision', '--phase', '2', '--summary', summary],
+  blocker: (text = 'X') => ['add-blocker', '--text', text],
+  evolution: (note = 'n') => ['add-roadmap-evolution', '--phase', '2', '--note', note],
+  metric: () => ['record-metric', '--phase', '2', '--plan', '1', '--duration', '5min'],
+});
+const METRIC_ROW_7458 = '| Phase 2 P1 | 5min | - tasks | - files |';
+const METRIC_HEAD_7458 = ['| Plan | Duration | Tasks | Files |', '|------|----------|-------|-------|'];
+
+/** The three list sites of #4551: heading lines, command and the entry it adds. */
+const SITES_7458 = Object.freeze({
+  'add-decision': { head: ['### Decisions'], args: addArgs7458.decision(), entry: '- [Phase 2]: X' },
+  'add-blocker': { head: ['### Blockers'], args: addArgs7458.blocker(), entry: '- X' },
+  'add-roadmap-evolution': {
+    head: ['## Accumulated Context', '', '### Roadmap Evolution'],
+    args: addArgs7458.evolution(),
+    entry: '- Phase 2 changed: n',
+  },
+});
+
+/** Run one site over `section` and compare the whole file with `section` kept plus the entry. */
+function assertKeptAndAppended7458(t, site, section) {
+  const { head, args, entry } = SITES_7458[site];
+  const before = settled7458(...head, '', ...section);
+  assert.strictEqual(ok7458(t, before, args).after, `${before}${entry}\n`);
+}
+
+/** Run one site over a section that holds only `wording`; the section must hold the entry alone. */
+function assertPlaceholderCleared7458(t, site, wording) {
+  const { head, args, entry } = SITES_7458[site];
+  const before = settled7458(...head, '', wording);
+  const { after } = ok7458(t, before, args);
+  const prefix = settled7458(...head);
+  assert.ok(after.startsWith(prefix), after);
+  assert.strictEqual(after.slice(prefix.length).trim(), entry, `${site}: ${JSON.stringify(wording)}`);
+}
+
+describe('#7458 A: main promises through the commands', () => {
+  const nonetheless = '- Nonetheless the finding holds: None of the retries succeeded';
+
+  test('A1: add-blocker beside a sentence with "Nonetheless" and "None of" -> old text whole, entry added', (t) => {
+    assertKeptAndAppended7458(t, 'add-blocker', [nonetheless]);
+  });
+
+  test('A2: add-blocker on the shipped template -> `None yet.` line gone, description stays, nothing else changes', (t) => {
+    const body = templateBody7458();
+    const { after } = ok7458(t, FM7458 + body, addArgs7458.blocker('Vendor down'));
+    const slot = '[Issues that affect future work]\n\nNone yet.\n';
+    assert.ok(body.includes(slot), 'the shipped template holds the Blockers placeholder');
+    assert.strictEqual(frontmatterLib.stripFrontmatter(after).replace(/^\n+/, ''),
+      body.replace(slot, '[Issues that affect future work]\n- Vendor down\n'));
+  });
+
+  test('A3: add-decision beside "none yet" / "No decisions yet" inside sentences -> text unchanged', (t) => {
+    assertKeptAndAppended7458(t, 'add-decision', [
+      '- [Phase 1]: we have none yet of the numbers',
+      '- [Phase 1]: No decisions yet on the vendor, wait',
+    ]);
+  });
+
+  test('A3: add-roadmap-evolution beside "none yet" inside a sentence -> text unchanged', (t) => {
+    assertKeptAndAppended7458(t, 'add-roadmap-evolution', ['- Phase 1 added: none yet of it, No decisions yet either']);
+  });
+
+  // The wordings each site cleared before (#4551's acceptance list), which keep being cleared.
+  const already = {
+    'add-decision': ['None yet', 'None yet.', 'No decisions yet', 'No decisions yet.'],
+    'add-blocker': ['None', 'None.'],
+    'add-roadmap-evolution': ['None yet', 'None yet.'],
+  };
+  for (const [site, wordings] of Object.entries(already)) {
+    for (const wording of wordings) {
+      test(`A4: ${site} on a section holding only "${wording}" -> the entry alone`, (t) => {
+        assertPlaceholderCleared7458(t, site, wording);
+      });
+    }
+  }
+
+  for (const site of Object.keys(SITES_7458)) {
+    test(`A4: ${site} on each wording of the module's own list, alone -> the entry alone`, (t) => {
+      const wordings = [...(stateDocument.NOTHING_WORDINGS ?? [])];
+      assert.ok(wordings.length > 0, 'state-document exports NOTHING_WORDINGS');
+      for (const wording of wordings) assertPlaceholderCleared7458(t, site, wording);
+    });
+  }
+
+  for (const site of Object.keys(SITES_7458)) {
+    test(`A5: ${site} with "None yet." beside an entry -> the line stays`, (t) => {
+      assertKeptAndAppended7458(t, site, ['- old', '', 'None yet.']);
+    });
+  }
+
+  const resolve = ['resolve-blocker', '--text', 'target'];
+  const resolved = { resolved: true, blocker: 'target' };
+  const blockers = (...section) => settled7458('## Blockers', '', ...section);
+  const assertResolved = (t, section, expected) => {
+    const { after, json } = ok7458(t, blockers(...section), resolve);
+    assert.strictEqual(json.resolved, resolved.resolved);
+    assert.strictEqual(json.blocker, resolved.blocker);
+    assert.deepStrictEqual(paragraphs7458(after), paragraphs7458(blockers(...expected)));
+  };
+
+  test('A6: resolve-blocker on the last entry below hand-written prose -> prose stays, `None` added', (t) => {
+    assertResolved(t,
+      ['Hand-written context.', '', '- target one', '', '## Notes', '', 'kept'],
+      ['Hand-written context.', '', 'None', '', '## Notes', '', 'kept']);
+  });
+
+  test('A6: resolve-blocker with a `* ` entry beside the match -> the other entry stays, no `None`', (t) => {
+    assertResolved(t, ['- target one', '* two'], ['* two']);
+  });
+
+  test('A6: resolve-blocker on a `+ ` entry -> removed (row 8)', (t) => {
+    assertResolved(t, ['+ target one', '* two'], ['* two']);
+  });
+
+  test('A6: resolve-blocker on the last entry above a `####` child -> `None` before the child, child stays', (t) => {
+    assertResolved(t,
+      ['- target one', '', '#### History', '', 'old detail'],
+      ['None', '', '#### History', '', 'old detail']);
+  });
+
+  test('A7: resolve-blocker on a wrapped entry with a nested bullet -> the whole entry goes, neighbours stay', (t) => {
+    const section = ['- before', '- target wraps', '  onto a second line', '  - nested detail', '- after', '  its own tail'];
+    const { after } = ok7458(t, blockers(...section), resolve);
+    assert.deepStrictEqual(nonBlank7458(after), nonBlank7458(blockers('- before', '- after', '  its own tail')));
+  });
+
+  const emptyTableTemplate = () => {
+    const body = templateBody7458();
+    assert.ok(body.includes('**Recent Trend:**'));
+    return body.replace('**Recent Trend:**', `${METRIC_HEAD_7458.join('\n')}\n\n**Recent Trend:**`);
+  };
+  for (const [name, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+    test(`A8: record-metric into an empty table with text below, ${name} -> row added, text stays`, (t) => {
+      const body = emptyTableTemplate();
+      const { after } = ok7458(t, (FM7458 + body).replace(/\n/g, eol), addArgs7458.metric());
+      const delimiter = `${METRIC_HEAD_7458[1]}\n`;
+      assert.strictEqual(frontmatterLib.stripFrontmatter(after).replace(/^\n+/, ''),
+        body.replace(`${delimiter}\n**Recent Trend:**`, `${delimiter}${METRIC_ROW_7458}\n\n**Recent Trend:**`));
+    });
+  }
+
+  test('A8: record-metric into an empty table with a `None yet` line and text below -> row replaces the line only', (t) => {
+    const before = settled7458('## Performance Metrics', '', ...METRIC_HEAD_7458, 'None yet', '', '**Recent Trend:**', '- Trend: Stable');
+    const { after } = ok7458(t, before, addArgs7458.metric());
+    assert.strictEqual(after, before.replace('None yet\n', `${METRIC_ROW_7458}\n`));
+  });
+
+  test('A9: record-metric cells with `|`, `\\|` and a line break -> one row of four cells, rest unchanged', (t) => {
+    const before = settled7458('## Performance Metrics', '', ...METRIC_HEAD_7458, '| Phase 1 P1 | 3min | 2 tasks | 2 files |');
+    const { after } = ok7458(t, before,
+      ['record-metric', '--phase', '2', '--plan', '1', '--duration', 'a|b', '--tasks', 'x\\|y', '--files', 'p\nq']);
+    assert.ok(after.startsWith(before), after);
+    const added = nonBlank7458(after.slice(before.length));
+    assert.strictEqual(added.length, 1, after);
+    const cells = splitTableRow(added[0]);
+    assert.strictEqual(cells.length, 4, added[0]);
+    assert.strictEqual(cells[0], 'Phase 2 P1');
+  });
+
+  for (const site of Object.keys(SITES_7458)) {
+    test(`A10: ${site} on a section followed by a level 1 heading -> entry in its section`, (t) => {
+      const { head, args, entry } = SITES_7458[site];
+      const appendix = ['', '# Appendix', '', 'keep'];
+      const before = settled7458(...head, '', '- old', ...appendix);
+      assert.strictEqual(ok7458(t, before, args).after, settled7458(...head, '', '- old', entry, ...appendix));
+    });
+  }
+
+  test('A10: resolve-blocker with a matching line under a later level 1 heading -> that line stays', (t) => {
+    const appendix = ['', '# Appendix', '', '- target in appendix'];
+    assertResolved(t, ['- target one', ...appendix], ['None', ...appendix]);
+  });
+
+  /** Heading texts whose section differs between the two files. */
+  const changedSections = (before, after) => {
+    const blocks = (text) => new Map(frontmatterLib.stripFrontmatter(text).split(/^(?=#{1,6} )/m)
+      .filter((block) => block.startsWith('#'))
+      .map((block) => [block.split('\n')[0].replace(/^#+\s*/, ''), block.trim()]));
+    const old = blocks(before);
+    return [...blocks(after)].filter(([heading, block]) => old.get(heading) !== block).map(([heading]) => heading);
+  };
+  const updatedCases = [
+    ['add-decision', ['### Decisions Made', '', '- old'], addArgs7458.decision(), 'Decisions Made'],
+    ['add-blocker', ['## Concerns', '', '- old'], addArgs7458.blocker(), 'Concerns'],
+    ['resolve-blocker', ['### BLOCKERS', '', '- target', '- other'], ['resolve-blocker', '--text', 'target'], 'BLOCKERS'],
+    ['add-roadmap-evolution', ['## Accumulated Context', '', '### ROADMAP EVOLUTION', '', '- old'], addArgs7458.evolution(), 'ROADMAP EVOLUTION'],
+    ['record-metric', ['### performance metrics', '', ...METRIC_HEAD_7458, '| Phase 1 P1 | 3min | 2 tasks | 2 files |'],
+      addArgs7458.metric(), 'performance metrics'],
+  ];
+  for (const [command, section, args, heading] of updatedCases) {
+    test(`A11: ${command} under "${section[0]}" -> \`updated\` is exactly the heading that changed on disk`, (t) => {
+      const before = settled7458(...section, '', '## Notes', '', 'kept');
+      const { after, json } = ok7458(t, before, args);
+      assert.deepStrictEqual(changedSections(before, after), [heading]);
+      assert.deepStrictEqual(json.updated, [heading]);
+    });
+  }
+
+  test('A11: record-session -> `updated` names the labels that changed on disk', (t) => {
+    const before = settled7458('## Session', '', 'Last session: 2026-01-01', 'Stopped at: before', 'Resume file: None');
+    const { after, json } = ok7458(t, before, ['record-session', '--stopped-at', 'mine']);
+    const old = new Set(before.split('\n'));
+    const labels = frontmatterLib.stripFrontmatter(after).split('\n')
+      .filter((line) => line && !old.has(line)).map((line) => line.split(':')[0].toLowerCase());
+    assert.deepStrictEqual(labels, ['last session', 'stopped at']);
+    assert.deepStrictEqual(json.updated.map((name) => name.toLowerCase()), labels);
+  });
+
+  const cases4551 = {
+    'mid-sentence "none"': '- There is none yet of it, no decisions yet either',
+    '"None yet." alone (double alternative)': 'None yet.',
+    '"nonetheless"': '- Nonetheless it stands',
+  };
+  for (const site of Object.keys(SITES_7458)) {
+    for (const [name, text] of Object.entries(cases4551)) {
+      const alone = text === 'None yet.';
+      test(`A12 (#4551): ${site}, ${name} -> ${alone ? 'cleared whole' : 'kept byte for byte'}`, (t) => {
+        if (alone) assertPlaceholderCleared7458(t, site, text);
+        else assertKeptAndAppended7458(t, site, [text]);
+      });
+    }
+  }
+
+  const stamp = '2026-12-24T12:00:00.000Z';
+
+  test('A13 (#4763): record-session over another session\'s record -> `replacedRecord` names it, `updated` measured', (t) => {
+    const session = (last, stopped) => ['# Project State', '', '## Session', '', `Last session: ${last}`, `Stopped at: ${stopped}`, 'Resume file: None'];
+    const { after, json } = ok7458(t, FM7458 + lines7458(...session('2026-01-01', 'other session record')),
+      ['record-session', '--stopped-at', 'mine']);
+    assert.strictEqual(after, fm7458('stopped_at: mine') + lines7458(...session(stamp, 'mine')));
+    assert.deepStrictEqual(json.replacedRecord, { 'Stopped At': 'other session record' });
+    assert.deepStrictEqual(json.updated, ['Last session', 'Stopped At']);
+  });
+
+  test('A14 (#4419): prose, `Stopped at`, real `Resume file`, no timestamp -> prose and path verbatim, line inserted', (t) => {
+    const head = ['# Project State', '', '## Session', '', 'Hand-written handoff prose.', ''];
+    const { after } = ok7458(t, FM7458 + lines7458(...head, 'Stopped at: before', 'Resume file: notes/handoff.md'),
+      ['record-session', '--stopped-at', 'mine']);
+    assert.strictEqual(after, fm7458('stopped_at: mine')
+      + lines7458(...head, `Last session: ${stamp}`, 'Stopped at: mine', 'Resume file: notes/handoff.md'));
+  });
+});
+
+/** Every section command with arguments it accepts. */
+const GOOD_ARGS_7458 = Object.freeze({
+  'add-decision': ['--summary', 's', '--phase', '2'],
+  'add-blocker': ['--text', 't'],
+  'resolve-blocker': ['--text', 'old'],
+  'add-roadmap-evolution': ['--note', 'n', '--phase', '2'],
+  'record-metric': ['--phase', '2', '--plan', '1', '--duration', '5min'],
+  'record-session': ['--stopped-at', 's'],
+});
+
+const fullDoc7458 = () => settled7458(
+  '## Performance Metrics', '', ...METRIC_HEAD_7458, '',
+  '## Accumulated Context', '', '### Decisions', '', '- old', '', '### Blockers/Concerns', '', '- old', '',
+  '## Session', '', 'Stopped at: x',
+);
+
+describe('#7458 B: skipped, refusals and exit codes', () => {
+  const evolutionDup = settled7458('## Accumulated Context', '', '### Roadmap Evolution', '', '- Phase 2 changed: n');
+  const noOps = [
+    ['an evolution duplicate', evolutionDup, ['add-roadmap-evolution', '--phase', '2', '--note', 'n'],
+      { added: false, reason: 'duplicate', entry: '- Phase 2 changed: n' }, 'duplicate'],
+    ['resolve-blocker with no match', settled7458('## Blockers', '', '- a'), ['resolve-blocker', '--text', 'zzz'],
+      { resolved: false, reason: 'no blocker matching zzz found in the Blockers section' }, 'no_match'],
+    ['resolve-blocker with no section', settled7458('## Notes', '', '- a'), ['resolve-blocker', '--text', 'zzz'],
+      { resolved: false, reason: 'no Blockers/Concerns section found in STATE.md' }, 'no_section'],
+  ];
+  for (const [name, doc, args, expected, skip] of noOps) {
+    for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+      test(`B1: ${name}, ${eolName} -> exit 0, old keys, one \`skipped\` row, bytes identical`, (t) => {
+        const before = doc.replace(/\n/g, eol);
+        const { after, json } = ok7458(t, before, args);
+        assert.strictEqual(after, before);
+        const { skipped, updated = [], ...old } = json;
+        assert.deepStrictEqual(old, expected);
+        assert.deepStrictEqual(updated, []);
+        assert.strictEqual(skipped?.length, 1, JSON.stringify(json));
+        assert.ok(String(skipped[0].field ?? '').length > 0, JSON.stringify(skipped));
+        assert.strictEqual(skipped[0].reason, skip);
+      });
+    }
+  }
+
+  test('B2: executor, best-effort assertions that did not change -> `skipped` as `unchanged`; a changed one is not listed', (t) => {
+    const project = project7458(t, fm7458().replace('status: unknown', 'status: executing') + lines7458(
+      '# Project State', '', '## Current Position', '', 'Status: In progress', 'Current Plan: 1', '', '## Session', '', 'Stopped at: before',
+    ));
+    const assertions = [
+      { field: 'Stopped at', requirement: 'required', value: 'after' },
+      { field: 'Current Plan', requirement: 'best-effort' },
+      { field: 'Paused At', requirement: 'best-effort' },
+      { field: 'Status', requirement: 'best-effort' },
+    ];
+    const prior = stateLib.captureStateWritePrior(project.read(), project.statePath, assertions);
+    const intent = stateTransitionMod.createStateWriteIntent(
+      stateTransitionMod.openStateTransaction({ ...prior, resync: true }),
+      { assertions, subject: { kind: 'milestone', ref: null } },
+    );
+    const result = stateLib.applyStateWriteIntent(project.statePath, intent, [
+      { op: 'set-field', field: 'Stopped at', value: 'after' },
+      { op: 'set-field', field: 'Current Plan', value: '2' },
+    ], resolveProjectContext(project.dir));
+    assert.strictEqual(result.ok, true, JSON.stringify(result));
+    assert.deepStrictEqual(
+      (result.skipped ?? []).map((row) => [row.field, row.reason]).sort(),
+      [['Paused At', 'unchanged'], ['Status', 'unchanged']],
+    );
+  });
+
+  test('B: a refusal names five regions, cuts each name and counts the rest', (t) => {
+    const long = 'L'.repeat(200);
+    const headings = [long, 'F2', 'F3', 'F4', 'F5', 'F6', 'F7'].map((name) => `## ${name}`);
+    const result = cli7458(project7458(t, settled7458('## Blockers', '', '- a')), addArgs7458.blocker(['a', ...headings].join('\n')));
+    assert.strictEqual(result.exitCode, 1);
+    assert.ok(result.stderr.includes(`"${'L'.repeat(80)}"`) && !result.stderr.includes('L'.repeat(81)), result.stderr);
+    assert.ok(result.stderr.includes('"F5" and 2 more') && !result.stderr.includes('"F6"'), result.stderr);
+  });
+
+  test('B: a refusal over a code fence that is never closed names its line', (t) => {
+    const before = settled7458('## Blockers', '', '- a', '', '```', 'open');
+    const result = cli7458(project7458(t, before), addArgs7458.blocker());
+    assert.strictEqual(result.exitCode, 1);
+    const line = before.split('\n').indexOf('```') + 1;
+    assert.ok(result.stderr.includes(`a code fence opened in line ${line} is never closed`), result.stderr);
+  });
+
+  test('B: resolve-blocker with blank text -> `text required`, nothing removed', (t) => {
+    const before = settled7458('## Blockers', '', '- a b');
+    const { after, json } = ok7458(t, before, ['resolve-blocker', '--text', ' ']);
+    assert.deepStrictEqual(json, { error: 'text required' });
+    assert.strictEqual(after, before);
+  });
+
+  test('B: resolve-blocker with only a bullet -> `no_match`, nothing removed', (t) => {
+    const before = settled7458('## Blockers', '', '- a', '- b');
+    const { after, json } = ok7458(t, before, ['resolve-blocker', '--text', '-']);
+    assert.deepStrictEqual(json.skipped.map((row) => row.reason), ['no_match']);
+    assert.strictEqual(after, before);
+  });
+
+  test('B: resolve-blocker with a pasted bullet line -> that entry goes', (t) => {
+    const { after } = ok7458(t, settled7458('## Blockers', '', '- foo', '- b'), ['resolve-blocker', '--text', '- foo']);
+    assert.strictEqual(after, settled7458('## Blockers', '', '- b'));
+  });
+
+  const fenced = (...head) => settled7458(...head, '', '- old', '', '```', 'open');
+  const refusals = [
+    ['add-blocker text with `## Forged`', fullDoc7458, addArgs7458.blocker('a\n## Forged'), 'Forged'],
+    ['add-decision summary with `## Forged`', fullDoc7458, addArgs7458.decision('a\n## Forged'), 'Forged'],
+    ['add-decision rationale with `## Forged`', fullDoc7458, [...addArgs7458.decision('s'), '--rationale', 'a\n## Forged'], 'Forged'],
+    ['add-blocker text with an open fence', fullDoc7458, addArgs7458.blocker('a\n```'), null],
+    ['add-blocker into a section that ends in an open fence', () => fenced('## Blockers'), addArgs7458.blocker(), null],
+    ['add-decision into a section that ends in an open fence', () => fenced('## Decisions'), addArgs7458.decision(), null],
+    ['add-roadmap-evolution into a section that ends in an open fence',
+      () => fenced('## Accumulated Context', '', '### Roadmap Evolution'), addArgs7458.evolution(), null],
+    ['record-metric into a section that ends in an open fence', () => fenced('## Performance Metrics'), addArgs7458.metric(), null],
+  ];
+  for (const [name, doc, args, region] of refusals) {
+    for (const [version, flags] of [['v1', []], ['v2', ['--exit-contract=v2']]]) {
+      test(`B3: ${name}, ${version} -> exit 1, names command and reason, bytes identical`, (t) => {
+        const project = project7458(t, doc());
+        const result = cli7458(project, [...args, ...flags, '--json-errors']);
+        assert.strictEqual(result.exitCode, 1, result.stderr);
+        assert.strictEqual(project.read(), doc());
+        const envelope = JSON.parse(result.stderr.trim().split('\n').pop());
+        assert.strictEqual(envelope.ok, false);
+        const { message } = envelope;
+        assert.ok(message.includes(args[0]), message);
+        assert.ok(Object.values(stateLib.STATE_WRITE_INTENT_FAILURE).some((reason) => message.includes(reason)), message);
+        if (region !== null) assert.ok(message.includes(region), message);
+      });
+    }
+  }
+
+  const stopped = ['record-session', '--stopped-at', 'y'];
+  const wrapped = (continuation) => [{ field: 'Stopped At', reason: 'wrapped_value', continuation }];
+  const skips = [
+    ['a wrapped value', settled7458('## Session', '', 'Stopped at: before', 'and more'), wrapped('and more')],
+    ['a U+2028 in the value', settled7458('## Session', '', 'Stopped at: before\u2028tail'), wrapped('tail')],
+    ['a document that ends in an open fence', settled7458('## Notes', '', '```', 'open'),
+      [{ field: 'Last session', reason: 'unclosed_fence' }, { field: 'Stopped at', reason: 'unclosed_fence' }]],
+  ];
+  for (const [name, doc, expected] of skips) {
+    test(`B4: record-session on ${name} -> the \`skipped\` rows of today`, (t) => {
+      const { json } = ok7458(t, doc, stopped);
+      assert.deepStrictEqual(json.skipped.filter((row) => row.reason !== 'unchanged'), expected);
+    });
+  }
+
+  // [missing STATE.md v1, v2, missing argument v1, v2]; an unknown flag is 1 / 64 for all.
+  const EXIT = {
+    'add-decision': [1, 64, 1, 64],
+    'add-blocker': [1, 64, 1, 64],
+    'resolve-blocker': [0, 80, 0, 80],
+    'add-roadmap-evolution': [1, 64, 1, 64],
+    'record-metric': [0, 80, 0, 80],
+    'record-session': [0, 80, 1, 1],
+  };
+  for (const [command, [missing1, missing2, argument1, argument2]] of Object.entries(EXIT)) {
+    test(`B5: ${command} with no file, no argument or an unknown flag -> today's exit codes in v1 and v2`, (t) => {
+      const none = project7458(t, null);
+      const full = project7458(t, fullDoc7458());
+      for (const [flags, missing, argument, unknown] of [[[], missing1, argument1, 1], [['--exit-contract=v2'], missing2, argument2, 64]]) {
+        assert.strictEqual(cli7458(none, [command, ...GOOD_ARGS_7458[command], ...flags]).exitCode, missing, 'missing file');
+        assert.strictEqual(cli7458(full, [command, ...flags]).exitCode, argument, 'missing argument');
+        assert.strictEqual(cli7458(full, [command, ...GOOD_ARGS_7458[command], '--bogus', '1', ...flags]).exitCode, unknown, 'unknown flag');
+        assert.strictEqual(full.read(), fullDoc7458());
+        assert.strictEqual(fs.existsSync(none.statePath), false);
+      }
+    });
+  }
+
+  const SUCCESS_KEY = {
+    'add-decision': 'added', 'add-blocker': 'added', 'resolve-blocker': 'resolved',
+    'add-roadmap-evolution': 'added', 'record-metric': 'recorded', 'record-session': 'recorded',
+  };
+  test('B6: each command, on a write and on a decline -> its old success key and never `failed`', (t) => {
+    for (const [command, key] of Object.entries(SUCCESS_KEY)) {
+      const written = ok7458(t, fullDoc7458(), [command, ...GOOD_ARGS_7458[command]]).json;
+      assert.strictEqual(written[key], true, `${command}: ${JSON.stringify(written)}`);
+      assert.ok(!('failed' in written), JSON.stringify(written));
+    }
+    const declined = ok7458(t, evolutionDup, ['add-roadmap-evolution', '--phase', '2', '--note', 'n']).json;
+    assert.strictEqual(declined.added, false);
+    assert.ok(!('failed' in declined), JSON.stringify(declined));
+  });
+});
+
+/** The project states of the sync measurement: each has one key or line the sync refreshes on any write. */
+const BODY_7458 = lines7458(
+  '# Project State', '',
+  '## Current Position', '', 'Phase: 2 of 3 (Core)', 'Plan: 1 of 2 in current phase', 'Status: In progress',
+  'Last activity: 2026-12-01 — Ran plan', '', 'Progress: [███░░░░░░░] 33%', '',
+  '## Performance Metrics', '', ...METRIC_HEAD_7458, '| Phase 1 P1 | 3min | 2 tasks | 2 files |', '',
+  '## Accumulated Context', '', '### Decisions', '', '- [Phase 1]: Start', '',
+  '### Blockers/Concerns', '', '- old blocker', '- other blocker', '',
+  '### Roadmap Evolution', '', '- Phase 1 added: initial', '',
+  '## Session Continuity', '', 'Last session: 2026-12-01 10:00', 'Stopped at: Finished plan 1', 'Resume file: None',
+);
+const ROADMAP_7458 = lines7458(
+  '# Roadmap', '', '## Milestone v1.0: Foundation', '', '### Phase 1: Setup', '**Goal:** a', '',
+  '### Phase 2: Core', '**Goal:** b', '', '### Phase 3: Polish', '**Goal:** c',
+);
+const MILESTONE_7458 = ['milestone: v1.0', 'milestone_name: Foundation'];
+const fmIs = (key, value) => (fm) => String(fm[key]) === value;
+const STATES_7458 = Object.freeze({
+  'HEAD moved': { git: true, fm: ['state_head: abc1234'], refreshed: (fm) => /^[0-9a-f]{40}$/.test(fm.state_head), refused: ['state_head'] },
+  'no git': { fm: ['state_head: abc1234'], refreshed: (fm) => fm.state_head === undefined, refused: ['state_head'] },
+  'gsd_state_version 0.9': { fm: ["gsd_state_version: '0.9'"], refreshed: fmIs('gsd_state_version', '1.0'), refused: ['gsd_state_version'] },
+  'an older last_activity': { fm: ["last_activity: '2026-01-01'"], refreshed: fmIs('last_activity', '2026-12-01'), refused: ['last_activity'] },
+  'a timestamp last_activity': { fm: ["last_activity: '2026-12-01T09:30:00Z'"], refreshed: fmIs('last_activity', '2026-12-01'), refused: ['last_activity'] },
+  'a prose last_activity': { fm: ['last_activity: 2026-12-01 — Ran plan'], refreshed: fmIs('last_activity', '2026-12-01'), refused: ['last_activity'] },
+  'status unknown': { fm: ['status: unknown'], refreshed: fmIs('status', 'executing'), refused: ['status'] },
+  'a renamed milestone': {
+    fm: ['milestone: v1.0', 'milestone_name: Old Name'], roadmap: true,
+    refreshed: fmIs('milestone_name', 'Foundation'), refused: ['milestone_name', 'Current Position'],
+  },
+  'the placeholder milestone name': {
+    fm: ['milestone: v1.0', 'milestone_name: milestone'], roadmap: true,
+    refreshed: fmIs('milestone_name', 'Foundation'), refused: ['milestone_name', 'Current Position'],
+  },
+  'an empty stopped_at': {
+    fm: ["stopped_at: ''"], refused: ['stopped_at'],
+    refreshed: (fm) => fm.stopped_at === 'Finished plan 1' || fm.stopped_at === 'Finished probe',
+  },
+  'a bold Progress line in Archive': {
+    fm: MILESTONE_7458, roadmap: true, phases: true, tail: ['', '## Archive', '', '**Progress:** 12%'], refused: ['Archive'],
+    refreshed: (fm, text) => text.includes('**Progress:** [█████░░░░░] 50%'),
+  },
+  'stale progress': {
+    fm: [...MILESTONE_7458, 'progress:', '  total_phases: 3', '  completed_phases: 0', '  total_plans: 9', '  completed_plans: 0', '  percent: 7'],
+    roadmap: true, phases: true,
+    refreshed: (fm) => String(fm.progress.total_plans) === '3' && String(fm.progress.percent) === '50',
+    refused: ['progress.total_plans', 'progress.completed_plans', 'progress.percent', 'Current Position'],
+  },
+});
+
+function writeState7458(project, spec) {
+  const front = spec.fm.length ? lines7458('---', ...spec.fm, '---', '') : '';
+  fs.writeFileSync(project.statePath, front + BODY_7458 + (spec.tail ? lines7458(...spec.tail) : ''));
+}
+
+function stateProject7458(t, spec) {
+  const project = project7458(t, null, { git: spec.git === true });
+  const planning = path.join(project.dir, '.planning');
+  writeState7458(project, spec);
+  if (spec.roadmap) fs.writeFileSync(path.join(planning, 'ROADMAP.md'), ROADMAP_7458);
+  const phases = {
+    '01-setup': ['01-01-PLAN.md', '01-01-SUMMARY.md'],
+    '02-core': ['02-01-PLAN.md', '02-01-SUMMARY.md', '02-02-PLAN.md'],
+  };
+  for (const [name, files] of Object.entries(spec.phases ? phases : {})) {
+    fs.mkdirSync(path.join(planning, 'phases', name), { recursive: true });
+    for (const file of files) fs.writeFileSync(path.join(planning, 'phases', name, file), '# x\n');
+  }
+  return project;
+}
+
+/** command -> [arguments, own section heading, "the own write landed"] */
+const COMMANDS_7458 = Object.freeze({
+  'add-decision': [['--summary', 'Use X', '--phase', '2'], 'Decisions', (s) => s.includes('- [Phase 2]: Use X')],
+  'add-blocker': [['--text', 'Blocked on Y'], 'Blockers/Concerns', (s) => s.includes('- Blocked on Y')],
+  'resolve-blocker': [['--text', 'old blocker'], 'Blockers/Concerns', (s) => !s.includes('- old blocker')],
+  'add-roadmap-evolution': [['--note', 'Added a phase', '--action', 'added', '--phase', '2'], 'Roadmap Evolution',
+    (s) => s.includes('- Phase 2 added: Added a phase')],
+  'record-metric': [['--phase', '2', '--plan', '1', '--duration', '5min'], 'Performance Metrics', (s) => s.includes('| Phase 2 P1 | 5min |')],
+  'record-session': [['--stopped-at', 'Finished probe'], 'Session Continuity', (s) => s.includes('Stopped at: Finished probe')],
+});
+
+/** The executor over one state: an append to Blockers, the section declared, nothing else. */
+function append7458(project, { flag = {}, stray = (c) => c } = {}) {
+  const assertions = [{ field: 'Blockers/Concerns', target: 'section', requirement: 'required' }];
+  const prior = stateLib.captureStateWritePrior(project.read(), project.statePath, assertions);
+  const intent = stateTransitionMod.createStateWriteIntent(
+    stateTransitionMod.openStateTransaction({ ...prior, resync: true }),
+    { assertions, subject: { kind: 'milestone', ref: null }, ...flag },
+  );
+  return stateLib.applyStateWriteIntent(
+    project.statePath, intent,
+    (content) => stray(content.replace('- other blocker', '- other blocker\n- new blocker')),
+    resolveProjectContext(project.dir),
+  );
+}
+const EXPECTED_REFRESH_7458 = Object.freeze({ syncRefresh: 'expected' });
+const frontmatterOf7458 = (project) => frontmatterLib.extractFrontmatter(project.read(), project.statePath);
+
+describe('#7458 C: nothing that works today is refused', () => {
+  for (const [name, spec] of Object.entries(STATES_7458)) {
+    test(`C1: the six commands on ${name} -> exit 0, own write landed, sync key refreshed`, (t) => {
+      const project = stateProject7458(t, spec);
+      for (const [command, [args, , landed]] of Object.entries(COMMANDS_7458)) {
+        writeState7458(project, spec);
+        const result = cli7458(project, [command, ...args]);
+        assert.strictEqual(result.exitCode, 0, `${command}: ${result.stderr}`);
+        assert.ok(landed(project.read()), `${command}:\n${project.read()}`);
+        assert.ok(spec.refreshed(frontmatterOf7458(project), project.read()), `${command}:\n${project.read()}`);
+      }
+    });
+
+    test(`C2: executor without \`syncRefresh\` on ${name} -> refused, naming ${spec.refused.join(', ')}`, (t) => {
+      const project = stateProject7458(t, spec);
+      const before = project.read();
+      const result = append7458(project);
+      assert.deepStrictEqual(result.reasons, [stateLib.STATE_WRITE_INTENT_FAILURE.OUT_OF_SCOPE], JSON.stringify(result));
+      assert.deepStrictEqual(result.outOfScope.map((region) => region.name), spec.refused);
+      assert.strictEqual(project.read(), before);
+    });
+
+    test(`C3: executor with \`syncRefresh: 'expected'\` on ${name} -> written, sync key refreshed`, (t) => {
+      const project = stateProject7458(t, spec);
+      const result = append7458(project, { flag: EXPECTED_REFRESH_7458 });
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.strictEqual(result.written, true);
+      assert.ok(project.read().includes('- new blocker'), project.read());
+      assert.ok(spec.refreshed(frontmatterOf7458(project), project.read()), project.read());
+    });
+  }
+
+  // The stale version key makes the sync change something on every one of these writes.
+  const strays = [
+    ['another section', 'Decisions', (c) => c.replace('- [Phase 1]: Start', '- [Phase 1]: Rewritten')],
+    ['a frontmatter key', 'custom_key', (c) => c.replace('custom_key: mine', 'custom_key: theirs')],
+    ['a second Progress line', 'Notes', (c) => c.replace('Progress: 12%', 'Progress: 77%')],
+  ];
+  for (const [name, region, stray] of strays) {
+    test(`C4: \`syncRefresh: 'expected'\` plus a change to ${name} -> refused, naming only ${region}`, (t) => {
+      const spec = { fm: ["gsd_state_version: '0.9'", 'custom_key: mine'], tail: ['', '## Notes', '', 'Progress: 12%'] };
+      const project = stateProject7458(t, spec);
+      const before = project.read();
+      const result = append7458(project, { flag: EXPECTED_REFRESH_7458, stray });
+      assert.deepStrictEqual(result.outOfScope.map((r) => r.name), [region], JSON.stringify(result));
+      assert.strictEqual(result.ok, false);
+      assert.strictEqual(project.read(), before);
+    });
+  }
+
+  test('C5 (property): crossed sync states x command -> never refused; only the own section beyond what the sync does', (t) => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    const projects = [stateProject7458(t, { fm: [] }), stateProject7458(t, { fm: [], git: true })];
+    const optional = (...values) => fc.option(fc.constantFrom(...values), { nil: undefined });
+    const sections = (text) => new Map(frontmatterLib.stripFrontmatter(text).split(/^(?=#{2,3} )/m)
+      .map((block) => [block.split('\n')[0].replace(/^#+\s*/, ''), block.trim()]));
+    fc.assert(fc.property(
+      fc.record({
+        git: fc.boolean(),
+        head: optional('state_head: abc1234'),
+        version: optional("gsd_state_version: '0.9'"),
+        activity: optional("last_activity: '2026-01-01'", "last_activity: '2026-12-01T09:30:00Z'"),
+        status: optional('status: unknown'),
+        stopped: optional("stopped_at: ''"),
+        name: optional('Old Name', 'milestone'),
+        roadmap: fc.boolean(),
+        archive: fc.boolean(),
+        command: fc.constantFrom(...Object.keys(COMMANDS_7458)),
+      }),
+      (c) => {
+        const project = projects[c.git ? 1 : 0];
+        const roadmapPath = path.join(project.dir, '.planning', 'ROADMAP.md');
+        if (c.roadmap) fs.writeFileSync(roadmapPath, ROADMAP_7458);
+        else if (fs.existsSync(roadmapPath)) fs.unlinkSync(roadmapPath);
+        const fm = [c.head, c.version, c.activity, c.status, c.stopped, c.name && 'milestone: v1.0',
+          c.name && `milestone_name: ${c.name}`].filter(Boolean);
+        writeState7458(project, { fm, tail: c.archive ? ['', '## Archive', '', '**Progress:** 12%'] : undefined });
+        const before = project.read();
+        // What the same sync does to the file when the caller changes nothing.
+        const unchanged = stateLib.syncAndPreserveStateMd(
+          before, before, project.statePath, resolveProjectContext(project.dir), { resync: true });
+        const [args, own, landed] = COMMANDS_7458[c.command];
+        const result = cli7458(project, [c.command, ...args]);
+        assert.strictEqual(result.exitCode, 0, result.stderr);
+        const after = project.read();
+        assert.ok(landed(after), after);
+        const expected = sections(unchanged);
+        const actual = sections(after);
+        assert.deepStrictEqual([...actual.keys()], [...expected.keys()]);
+        for (const [heading, block] of expected) {
+          if (heading !== own) assert.strictEqual(actual.get(heading), block, heading);
+        }
+        const moved = new Set(['last_updated', ...(c.command === 'record-session' ? ['stopped_at'] : [])]);
+        const keys = (text) => Object.fromEntries(Object.entries(
+          frontmatterLib.extractFrontmatter(text, project.statePath)).filter(([key]) => !moved.has(key)));
+        assert.deepStrictEqual(keys(after), keys(unchanged));
+      },
+    ), { seed: 7458, numRuns: 30 });
+  });
+
+  const nested = ['## Accumulated Context', '', '### Decisions', '', '- old'];
+  test('C6: add-roadmap-evolution without Accumulated Context -> both created, pinned bytes', (t) => {
+    const before = settled7458('## Notes', '', 'Kept.');
+    const { after } = ok7458(t, before, addArgs7458.evolution());
+    assert.strictEqual(after, settled7458('## Notes', '', 'Kept.', '', '## Accumulated Context', '',
+      '### Roadmap Evolution', '', '- Phase 2 changed: n'));
+  });
+
+  test('C6: add-roadmap-evolution without the subsection -> created inside its parent, pinned bytes', (t) => {
+    const { after } = ok7458(t, settled7458(...nested, '', '## Notes', '', 'Kept.'), addArgs7458.evolution());
+    assert.strictEqual(after, settled7458(...nested, '', '### Roadmap Evolution', '', '- Phase 2 changed: n', '',
+      '## Notes', '', 'Kept.'));
+  });
+
+  test('C6b: executor, a section created inside a missing parent -> the parent heading is in scope, nothing else new', (t) => {
+    const before = settled7458('## Notes', '', 'Kept.');
+    const run = (added) => {
+      const project = project7458(t, before);
+      const assertions = [{
+        field: 'Roadmap Evolution',
+        target: 'section',
+        section: { heading: 'Roadmap Evolution', within: 'Accumulated Context' },
+        requirement: 'required',
+      }];
+      const prior = stateLib.captureStateWritePrior(before, project.statePath, assertions);
+      const intent = stateTransitionMod.createStateWriteIntent(
+        stateTransitionMod.openStateTransaction({ ...prior, resync: true }),
+        { assertions, subject: { kind: 'milestone', ref: null }, ...EXPECTED_REFRESH_7458 },
+      );
+      const result = stateLib.applyStateWriteIntent(
+        project.statePath, intent, (content) => `${content}\n${lines7458(...added)}`, resolveProjectContext(project.dir),
+      );
+      return { result, after: project.read() };
+    };
+    const created = ['## Accumulated Context', '', '### Roadmap Evolution', '', '- entry'];
+
+    const clean = run(created);
+    assert.strictEqual(clean.result.ok, true, JSON.stringify(clean.result));
+    assert.ok(clean.after.includes('### Roadmap Evolution\n\n- entry\n'), clean.after);
+
+    const stray = [
+      ['## Accumulated Context', '', 'stray line', '', '### Roadmap Evolution', '', '- entry'],
+      [...created, '', '## Stray Heading'],
+    ];
+    for (const added of stray) {
+      const refused = run(added);
+      assert.strictEqual(refused.result.ok, false, added.join('|'));
+      assert.ok(refused.result.reasons.includes(stateLib.STATE_WRITE_INTENT_FAILURE.OUT_OF_SCOPE),
+        JSON.stringify(refused.result.reasons));
+      assert.strictEqual(refused.after, before);
+    }
+  });
+
+  // An empty value names no pointer, so a write that trims its trailing space moves nothing.
+  // With no session section, `record-session` writes its new one after the line.
+  const emptyPlan = [
+    ['add-blocker', ['## Blockers', '', '- old'], addArgs7458.blocker(), '- X'],
+    ['record-session', ['## Session', '', 'Stopped at: before'], ['record-session', '--stopped-at', 'mine'], 'mine'],
+    ['record-session with no session section', ['## Notes', ''], ['record-session', '--stopped-at', 'mine'], 'mine'],
+  ];
+  for (const [name, section, args, added] of emptyPlan) {
+    for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+      test(`C: ${name} beside an empty \`**Current Plan:** \`, ${eolName} -> exit 0, entry added`, (t) => {
+        const before = settled7458(...section, '**Current Plan:** ').replace(/\n/g, eol);
+        const { after } = ok7458(t, before, args);
+        assert.ok(after.includes(added), after);
+      });
+    }
+  }
+
+  const multi = 'first line\nPhase 9 depends on it\n- a sub point';
+  const stored = ['first line', '', 'Phase 9 depends on it', '- a sub point'];
+  const position = ['## Current Position', '', 'Phase: 2 of 3 (Core)', 'Current Phase: 2', ''];
+  const doc = (decisions, blockers) => lines7458('# Project State', '', ...position,
+    '## Accumulated Context', '', '### Decisions', '', '- old', ...decisions, '', '### Blockers', '', '- old', ...blockers);
+  const decided = [`- [Phase 2]: ${stored[0]}`, ...stored.slice(1)];
+  const several = [
+    ['add-decision with --phase', ['add-decision', '--phase', '2', '--summary', multi], doc(decided, [])],
+    ['add-decision without --phase', ['add-decision', '--summary', multi], doc(decided, [])],
+    ['add-blocker', ['add-blocker', '--text', multi], doc([], [`- ${stored[0]}`, ...stored.slice(1)])],
+  ];
+  for (const [name, args, expected] of several) {
+    test(`C7: ${name}, text over several lines naming another phase and a \`- \` line -> accepted, pinned bytes`, (t) => {
+      const { after } = ok7458(t, FM7458 + doc([], []), args);
+      assert.strictEqual(frontmatterLib.stripFrontmatter(after).replace(/^\n+/, ''), expected);
+    });
+  }
+  for (const [name, flags] of [['with', ['--phase', '2']], ['without', []]]) {
+    test(`C7: add-roadmap-evolution ${name} --phase, a note over several lines -> folded to one entry`, (t) => {
+      const { after } = ok7458(t, FM7458 + doc([], []), ['add-roadmap-evolution', '--note', multi, ...flags]);
+      assert.strictEqual(frontmatterLib.stripFrontmatter(after).replace(/^\n+/, ''),
+        `${doc([], [])}\n### Roadmap Evolution\n\n- Phase 2 changed: first line Phase 9 depends on it - a sub point\n`);
+    });
+  }
+  const removals = [
+    ['a fence whose content is not indented', 'ship', ['- ship', '  ```', 'log line', '  ```', '- keep']],
+    ['a fence in the last entry', 'ship', ['- keep', '- ship', '  ```', 'code', '  ```']],
+    ['an entry that wraps without an indent', 'foo', ['- keep', '- foo wraps', 'here']],
+  ];
+  for (const [name, text, entries] of removals) {
+    test(`C: resolve-blocker over ${name} -> the whole entry goes, the other stays`, (t) => {
+      const head = [...position, '## Blockers', ''];
+      const { after } = ok7458(t, settled7458(...head, ...entries), ['resolve-blocker', '--text', text]);
+      assert.strictEqual(frontmatterLib.stripFrontmatter(after).replace(/^\n+/, ''),
+        lines7458('# Project State', '', ...head, '- keep'));
+    });
+  }
+
+  // A line in a written entry must not become what the frontmatter says.
+  const forged = [
+    ['add-blocker, a bold Status line', 'status', addArgs7458.blocker('ops\n**Status:** Completed'), ['## Blockers', '', '- a']],
+    ['add-blocker, a plain Status line', 'status', addArgs7458.blocker('ops\nStatus: completed'), ['## Blockers', '', '- a']],
+    ['add-blocker, a fenced Status line', 'status', addArgs7458.blocker('ops\n```\nStatus: completed\n```'), ['## Blockers', '', '- a']],
+    ['add-decision, Status behind U+2028', 'status', addArgs7458.decision('x\u2028**Status:** completed'), ['## Decisions', '', '- a']],
+    ['add-decision, Status behind a lone CR', 'status', addArgs7458.decision('x\r**Status:** completed'), ['## Decisions', '', '- a']],
+    ['add-roadmap-evolution --after', 'last_activity',
+      [...addArgs7458.evolution(), '--after', '2\u2028**Last Activity:** 2026-01-01'],
+      ['## Accumulated Context', '', '### Roadmap Evolution', '', '- a']],
+  ];
+  for (const [name, key, args, section] of forged) {
+    test(`C: ${name} -> refused, frontmatter \`${key}\` out of scope, bytes identical`, (t) => {
+      const before = settled7458(...section);
+      const project = project7458(t, before);
+      const result = cli7458(project, args);
+      assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+      assert.match(result.stderr, new RegExp(`out_of_scope.*frontmatter "${key}"`));
+      assert.strictEqual(project.read(), before);
+    });
+  }
+
+  test('C: resolve-blocker removes a Status line that feeds the frontmatter', (t) => {
+    const before = fm7458().replace('status: unknown', 'status: completed')
+      + lines7458('# Project State', '', '## Blockers', '', '- a', '- ops', '  Status: completed');
+    const { after } = ok7458(t, before, ['resolve-blocker', '--text', 'ops']);
+    assert.ok(!after.includes('- ops'), after);
+  });
+
+  test('C: a section that already holds a Status line still takes another entry', (t) => {
+    const { after } = ok7458(t, settled7458('## Blockers', '', '- a', '  Status: completed'), addArgs7458.blocker('new'));
+    assert.ok(after.includes('- new'), after);
+  });
+
+  const curated = () => fm7458('current_phase: 2', 'current_phase_name: Curated');
+
+  for (const [command, args, section] of [
+    ['add-blocker', (line) => addArgs7458.blocker(`ops\n${line}`), '## Blockers'],
+    ['add-decision', (line) => addArgs7458.decision(`x\n${line}`), '## Decisions'],
+  ]) {
+    test(`C: ${command}, a plain Phase line in the entry, below the one in Current Position -> the curated name stays, unreported`, (t) => {
+      const before = curated() + lines7458('# Project State', '', ...position, section, '', '- a');
+      const { after, json } = ok7458(t, before, args('Phase: 9 of 9 (Evil)'));
+      assert.ok(after.includes('\ncurrent_phase_name: Curated\n'), after);
+      assert.ok(!json.updated.includes('Current Phase Name'), JSON.stringify(json));
+    });
+
+    test(`C: ${command}, a bold Phase line, which \`state update Phase\` would write -> refused`, (t) => {
+      const before = curated() + lines7458('# Project State', '', ...position, section, '', '- a');
+      const project = project7458(t, before);
+      const result = cli7458(project, args('**Phase:** 9 of 9 (Evil)'));
+      assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+      assert.match(result.stderr, /frontmatter "current_phase"/);
+      assert.strictEqual(project.read(), before);
+    });
+  }
+
+  for (const [name, section] of [['in Current Position', ['## Current Position', '']], ['with no Current Position section', []]]) {
+    test(`C: state update Phase ${name} -> the curated name follows the move`, (t) => {
+      const before = curated() + lines7458('# Project State', '', ...section, 'Phase: 2 of 5 (Curated)');
+      const { after } = ok7458(t, before, ['update', 'Phase', '4 of 5 (Web)']);
+      assert.ok(after.includes('\ncurrent_phase_name: Web\n'), after);
+    });
+  }
+
+  // Removing an entry makes a line that was there before the one the sync reads.
+  const statusLines = (indent) => ['- API outage', `${indent}**Status:** open`, '- DB', `${indent}**Status:** investigating`];
+  const oldLines = [
+    ['indented Status lines', 'status: open', statusLines('  ')],
+    ['unindented Status lines', 'status: open', statusLines('')],
+    ['two Last Activity lines', 'status: unknown\nlast_activity: 2026-01-01',
+      ['- API outage', '  **Last Activity:** 2026-01-01', '- DB', '  **Last Activity:** 2026-02-02']],
+    ['two Total Phases lines', 'status: unknown\nprogress:\n  total_phases: 3',
+      ['- API outage', '  **Total Phases:** 3', '- DB', '  **Total Phases:** 4']],
+  ];
+  for (const [name, frontmatter, entries] of oldLines) {
+    for (const order of [['API', 'DB'], ['DB', 'API']]) {
+      test(`C: resolve-blocker over ${name}, ${order.join(' then ')} -> each removal is written`, (t) => {
+        const before = fm7458().replace('status: unknown', () => frontmatter)
+          + lines7458('# Project State', '', '### Blockers', '', ...entries);
+        const project = project7458(t, before);
+        for (const text of order) {
+          const result = cli7458(project, ['resolve-blocker', '--text', text]);
+          assert.strictEqual(result.exitCode, 0, result.stderr);
+          assert.ok(!project.read().includes(`- ${text}`), project.read());
+        }
+      });
+    }
+  }
+
+  // Each form of line the sync reads a progress key from, through each text an add command takes.
+  // Without `.planning/phases/` there is nothing on disk to count, so the body is read.
+  const uncounted = (t, content) => {
+    const project = project7458(t, content);
+    cleanup(path.join(project.dir, '.planning', 'phases'));
+    return project;
+  };
+  const progressForms = [
+    ['total_phases', '**Total Phases:** 77'],
+    ['total_phases', 'Total Phases: 77'],
+    ['total_phases', '| Total Phases | 77 |'],
+    ['total_phases', 'x\r**Total Phases:** 77'],
+    ['total_phases', '```\nTotal Phases: 77\n```'],
+    ['total_plans', '**Total Plans in Phase:** 77'],
+    ['percent', '**Progress:** 99%'],
+    ['percent', 'x\u2028**Progress:** 99%'],
+  ];
+  const progressCarriers = [
+    ['add-blocker --text', (line) => addArgs7458.blocker(`ops\n${line}`), '## Blockers'],
+    ['add-decision --summary', (line) => addArgs7458.decision(`x\n${line}`), '## Decisions'],
+    ['add-decision --rationale', (line) => [...addArgs7458.decision('x'), '--rationale', `y\n${line}`], '## Decisions'],
+  ];
+  for (const [index, [key, line]] of progressForms.entries()) {
+    const [carrier, args, section] = progressCarriers[index % progressCarriers.length];
+    test(`C: ${carrier} with ${JSON.stringify(line)} -> refused, frontmatter \`progress.${key}\``, (t) => {
+      const before = lines7458('# Project State', '', section, '', '- a');
+      const project = uncounted(t, before);
+      const result = cli7458(project, args(line));
+      assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+      assert.match(result.stderr, new RegExp(`frontmatter "progress\\.${key}"`));
+      assert.strictEqual(project.read(), before);
+    });
+  }
+
+  test('C: add-roadmap-evolution --after with a Progress line -> refused', (t) => {
+    const before = lines7458('# Project State', '', '## Accumulated Context', '', '### Roadmap Evolution', '', '- a');
+    const project = uncounted(t, before);
+    const result = cli7458(project, [...addArgs7458.evolution(), '--after', '2\u2028**Progress:** 99%']);
+    assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+    assert.match(result.stderr, /frontmatter "progress\.percent"/);
+  });
+
+  test('C: a Total Phases line in an entry, where the count comes from the disk today -> refused all the same', (t) => {
+    const project = project7458(t, settled7458('## Blockers', '', '- a'));
+    fs.mkdirSync(path.join(project.dir, '.planning', 'phases', '01-a'), { recursive: true });
+    const result = cli7458(project, addArgs7458.blocker('ops\n**Total Phases:** 77'));
+    assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+    assert.match(result.stderr, /frontmatter "progress\.total_phases"/);
+  });
+
+  test('C: a field line below the one the readers and writers take, in the same form -> written', (t) => {
+    const before = settled7458('**Total Phases:** 3', '', '## Blockers', '', '- a');
+    const { after } = ok7458(t, before, addArgs7458.blocker('ops\n**Total Phases:** 77'));
+    assert.ok(after.includes('**Total Phases:** 77'), after);
+  });
+
+  test('C: a Progress line already in the section, redrawn by the write -> still written', (t) => {
+    const project = uncounted(t, lines7458('# Project State', '', '## Blockers', '', '- a', '  **Progress:** 99%'));
+    const result = cli7458(project, addArgs7458.blocker('plain'));
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+  });
+
+  test('C: add beside entries that hold field lines, its own line feeding -> refused', (t) => {
+    const before = settled7458('## Blockers', '', '- a', '  **Last Activity:** 2026-01-01');
+    const project = project7458(t, before);
+    const result = cli7458(project, addArgs7458.blocker('x\n**Status:** done'));
+    assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+    assert.match(result.stderr, /frontmatter "status"/);
+  });
+
+  const executing = (...lines) => fm7458().replace('status: unknown', 'status: executing') + lines7458('# Project State', '', ...lines);
+
+  test('C: an entry line that repeats the current Status and would be the one read -> refused', (t) => {
+    const before = executing(...position, '## Blockers', '', '- a').replace('Status: unknown', 'Status: In progress');
+    const real = executing('## Current Position', '', 'Status: In progress', '', '## Blockers', '', '- a');
+    for (const doc of [real, before]) {
+      const project = project7458(t, doc);
+      const result = cli7458(project, addArgs7458.blocker('x\n**Status:** In progress'));
+      assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+      assert.match(result.stderr, /frontmatter "status"/);
+      assert.strictEqual(project.read(), doc);
+    }
+  });
+
+  test('C: the same entry line below the line that is read -> written', (t) => {
+    const before = executing('## Current Position', '', '**Status:** In progress', '', '## Blockers', '', '- a');
+    const { after } = ok7458(t, before, addArgs7458.blocker('x\n**Status:** In progress'));
+    assert.ok(after.includes('- x\n'), after);
+  });
+
+  test('C: resolve-blocker keeps an entry of 130000 lines', (t) => {
+    const before = settled7458('## Blockers', '', '- zzz one', '- keep') + ' b\n'.repeat(130000);
+    const { after } = ok7458(t, before, ['resolve-blocker', '--text', 'zzz one']);
+    assert.ok(!after.includes('zzz one') && after.includes('- keep\n b\n'), after.slice(0, 500));
+  });
+
+  test('C: resolve-blocker in a section whose fence is never closed writes no `None` into it', (t) => {
+    const { after } = ok7458(t, settled7458('## Blockers', '', '- a', '', '```', 'open'), ['resolve-blocker', '--text', 'a']);
+    assert.ok(!after.includes('- a') && !after.includes('None'), after);
+  });
+
+  // A comment and a block quote where a removed entry ends: what is indented under
+  // the entry goes with it, the rest stays whole.
+  const stateDocument = require('../gsd-core/bin/lib/state-document.cjs');
+  const fencedComment = ['<!--', '  ```', '  ```', '- hidden', '-->'];
+  for (const [name, under, left] of [
+    ['a comment with a fence in it', fencedComment, ['- a', '', ...fencedComment]],
+    ['an indented comment with a fence in it', fencedComment.map((l) => `  ${l}`), ['- a']],
+    ['an unclosed comment mark', ['<!--'], ['- a', '', '<!--']],
+    ['a one-line comment', ['<!-- x -->'], ['- a', '', '<!-- x -->']],
+    ['an indented one-line comment', ['  <!-- x -->'], ['- a']],
+    ['a block quote', ['> q'], ['- a', '', '> q']],
+    ['an indented block quote', ['  > q'], ['- a']],
+  ]) {
+    test(`C: resolve-blocker of an entry with ${name} directly under it`, (t) => {
+      const before = settled7458('## Blockers', '', '- a', '- foo', ...under, '- keep');
+      const { after } = ok7458(t, before, ['resolve-blocker', '--text', 'foo']);
+      assert.ok(after.includes(lines7458('## Blockers', '', ...left, '- keep')), after);
+      assert.ok(!JSON.stringify(stateDocument.readStateBlockers(after).entries).includes('hidden'), after);
+    });
+  }
+
+  for (const mark of ['> q', '<!--']) {
+    test(`C: an indented item under "${mark}" stays part of the entry that stays`, () => {
+      const before = lines7458('# P', '', '## Blockers', '', '- keep', mark, ' - foo');
+      const result = stateDocument.removeStateEntries(before,
+        { op: 'remove-entries', target: { kind: 'blockers' }, containing: 'foo' });
+      assert.strictEqual(result.content, before);
+    });
+  }
+
+  test('C (property): a removal keeps every line that is no part of a matching entry, comments whole', () => {
+    const attached = fc.constantFrom(
+      ['  more'], ['  > quoted'], ['  <!-- x -->'], ['  <!--', '  - hidden foo', '  -->'],
+      ['  <!--', '  ```', '  ```', '  -->'], ['  ```', '  <!-- no comment', '  ```'],
+    );
+    const between = fc.constantFrom(
+      [], ['> q'], ['<!-- x -->'], ['<!--', '- hidden foo', '-->'], fencedComment, ['```', '<!-- no comment', '```'],
+    );
+    const block = fc.record({ match: fc.boolean(), attached: fc.array(attached, { maxLength: 3 }), between });
+    const visible = (lines) => lines.filter((line) => line.trim() !== '' && line !== 'None');
+    fc.assert(fc.property(fc.array(block, { minLength: 1, maxLength: 6 }), fc.boolean(), (blocks, unclosed) => {
+      const entry = (b, i) => [`- ${b.match ? 'foo' : 'keep'} ${i}`, ...b.attached.flat()];
+      const tail = unclosed ? ['<!--'] : [];
+      const section = ['## Blockers', '', ...blocks.flatMap((b, i) => [...entry(b, i), ...b.between]), ...tail];
+      const expected = ['## Blockers', ...blocks.flatMap((b, i) => [...(b.match ? [] : entry(b, i)), ...b.between]), ...tail];
+      const result = stateDocument.removeStateEntries(lines7458('# P', '', ...section),
+        { op: 'remove-entries', target: { kind: 'blockers' }, containing: 'foo' });
+      assert.deepStrictEqual(visible(result.content.split('\n')), ['# P', ...expected]);
+    }), { numRuns: 500 });
+  });
+
+  // A pointer read elsewhere because a removed entry held the line is no move by the write.
+  const onPhase1 = (...entries) => fm7458().replace('status: unknown', 'status: unknown\ncurrent_phase: 1')
+    + lines7458('# Project State', '', '## Current Position', '', 'Phase: 1 of 3 (A)', '', '### Blockers/Concerns', '', ...entries);
+  for (const line of ['**Current Plan:** 2', '**Current Phase:** 2', '**Current Phase Name:** Zed']) {
+    test(`C: resolve-blocker of an entry that holds "${line}" -> written`, (t) => {
+      const { after } = ok7458(t, onPhase1('- api', `  ${line}`, '- db'), ['resolve-blocker', '--text', 'api']);
+      assert.ok(!after.includes('- api') && !after.includes(line) && after.includes('- db'), after);
+    });
+
+    test(`C: add-blocker of an entry that holds "${line}" -> refused`, (t) => {
+      const before = onPhase1('- db');
+      const project = project7458(t, before);
+      const result = cli7458(project, addArgs7458.blocker(`x\n${line}`));
+      assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+      assert.match(result.stderr, /subject_mismatch/);
+      assert.strictEqual(project.read(), before);
+    });
+
+    test(`C: add-blocker beside an entry that holds "${line}" -> written, the line kept`, (t) => {
+      const { after } = ok7458(t, onPhase1('- api', `  ${line}`), addArgs7458.blocker('ops'));
+      assert.ok(after.includes(`- api\n  ${line}\n`) && after.includes('- ops'), after);
+    });
+  }
+
+  // No command removes entries for a named phase, so the write is declared here.
+  const removeForPhase1 = (project, changes) => {
+    const section = { kind: 'blockers' };
+    const intent = stateTransitionMod.createStateWriteIntent(
+      stateTransitionMod.openStateTransaction({ snapshot: {}, resync: true }),
+      {
+        assertions: [{ field: 'Blockers', target: 'section', section, requirement: 'best-effort', labelled: true }],
+        subject: { kind: 'phase', ref: '1' },
+        syncRefresh: 'expected',
+      },
+    );
+    return stateLib.applyStateWriteIntent(
+      path.join(project.dir, '.planning', 'STATE.md'), intent, changes, resolveProjectContext(project.dir),
+    );
+  };
+
+  test('C: a phase subject removes an entry that holds another phase\'s pointer line -> written', (t) => {
+    const project = project7458(t, onPhase1('- api', '  **Current Phase:** 2', '- db'));
+    const result = removeForPhase1(project, [{ op: 'remove-entries', target: { kind: 'blockers' }, containing: 'api' }]);
+    assert.strictEqual(result.ok, true, JSON.stringify(result));
+    assert.ok(!project.read().includes('- api'), project.read());
+  });
+
+  test('C: a removal that also moves the pointer outside its section -> refused', (t) => {
+    const before = onPhase1('- api', '- db');
+    const project = project7458(t, before);
+    const result = removeForPhase1(project, (content) => content.replace('- api\n', '').replace('Phase: 1 of 3 (A)', 'Phase: 2 of 3 (B)'));
+    assert.ok(result.reasons.includes('subject_mismatch') && result.reasons.includes('out_of_scope'), JSON.stringify(result));
+    assert.strictEqual(project.read(), before);
+  });
+
+  test('C: an entry added after a `Progress:` line that stands under the last entry -> written', (t) => {
+    const project = uncounted(t, lines7458('# Project State', '', '## Decisions', '', '- d item 1', '**Progress:** 99%'));
+    const result = cli7458(project, ['add-decision', '--phase', '2', '--summary', 'new']);
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(project.read().includes('new'), project.read());
+  });
+
+  test('C: record-metric with no frontmatter and a Paused At line already in the section -> written', (t) => {
+    const before = lines7458('# Project State', '', '## Performance Metrics', '', 'Paused At: In progress', '**Paused At:** ');
+    const { after } = ok7458(t, before, addArgs7458.metric());
+    assert.ok(after.includes('| Phase 2 P1 |'), after);
+  });
+
+  for (const [command, run, args] of [
+    ['add-decision', 'cmdStateAddDecision', { summary: 'x', phase: null }],
+    ['add-roadmap-evolution', 'cmdStateAddRoadmapEvolution', { note: 'x', phase: null }],
+  ]) {
+    test(`C: ${command} without --phase writes about the milestone, not the phase it prints`, (t) => {
+      const project = project7458(t, settled7458(...position, '## Decisions', '', '- old'));
+      const create = t.mock.method(stateTransitionMod, 'createStateWriteIntent');
+      const stdout = captureFdSync(1, () => stateLib[run](resolveProjectContext(project.dir), args, false));
+      assert.match(stdout, /Phase 2/);
+      assert.strictEqual(create.mock.calls[0].arguments[1].subject.kind, 'milestone');
+    });
+  }
+
+  // C8 (two add-blocker at once) is held by tests/locking-bugs-1909-1916-1925-1927.test.cjs.
+});
+
+describe('#7458 C: a label is claimed by the position of its line', () => {
+  const carriers = [
+    ['--text', (text) => addArgs7458.blocker(text), ['## Blockers', '', '- a']],
+    ['--rationale', (text) => [...addArgs7458.decision('x'), '--rationale', text], ['## Decisions', '', '- a']],
+    ['--after', (text) => [...addArgs7458.evolution(), '--after', text],
+      ['## Accumulated Context', '', '### Roadmap Evolution', '', '- a']],
+  ];
+  const colonValues = [
+    ['Current Phase', 'current_phase'], ['Current Phase Name', 'current_phase_name'], ['Current Plan', 'current_plan'],
+    ['Status', 'status'], ['Last Activity', 'last_activity'], ['Stopped At', 'stopped_at'],
+    ['Total Phases', 'progress.total_phases'], ['Total Plans in Phase', 'progress.total_plans'],
+    ['Progress', 'progress.percent'],
+  ];
+  const refused = (t, before, args, key, region = 'frontmatter') => {
+    const project = project7458(t, before);
+    cleanup(path.join(project.dir, '.planning', 'phases'));
+    const result = cli7458(project, args);
+    assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+    assert.ok(result.stderr.includes(`${region} "${key}"`), result.stderr);
+    assert.strictEqual(project.read(), before);
+  };
+
+  for (const [index, [label, key]] of colonValues.entries()) {
+    const [carrier, args, section] = carriers[index % carriers.length];
+    test(`C: ${carrier} with a ${label} line whose value ends in a colon -> refused, ${key}`, (t) => {
+      refused(t, lines7458('# Project State', '', ...section), args(`x\n**${label}:** see below:`), key);
+    });
+  }
+
+  for (const value of ['None', 'task 2']) {
+    test(`C: add-blocker with a Status line while Paused At is ${value} -> refused, status`, (t) => {
+      const before = fm7458().replace('status: unknown', 'status: executing')
+        + lines7458('# Project State', '', '## Blockers', '', '- a', '', '## Session', '', `Paused At: ${value}`);
+      refused(t, before, addArgs7458.blocker('new one\n**Status:** investigating'), 'status');
+    });
+  }
+
+  test('C: a Status line with no value, which `state update Status` would fill -> refused', (t) => {
+    refused(t, settled7458('## Blockers', '', '- a'), addArgs7458.blocker('x\n**Status:**'), 'status');
+  });
+
+  // `--after` with a line break gives an entry of two lines, here `**Status:** x: n`.
+  const twoLines = [...addArgs7458.evolution(), '--after', '2\n**Status:** x'];
+  const evolution = ['## Accumulated Context', '', '### Roadmap Evolution', '', '- a'];
+
+  test('C: an added line directly below an identical one, which stays the one read -> written', (t) => {
+    const { after } = ok7458(t, settled7458(...evolution, '**Status:** x: n'), twoLines);
+    assert.strictEqual(after.split('**Status:** x: n').length, 3, after);
+  });
+
+  test('C: an added line above an identical one, which it takes over from -> refused, status', (t) => {
+    refused(t, settled7458(...evolution, '', '## Notes', '**Status:** x: n'), twoLines, 'status');
+  });
+
+  test('C: a bold Progress line while Current Position holds a plain one -> refused: the bar would be drawn on it', (t) => {
+    const before = fm7458().replace('progress:\n', 'progress:\n  percent: 0\n')
+      + lines7458('# Project State', '', '## Current Position', '', 'Progress: [░░░░░░░░░░] 0%', '', '## Blockers', '', '- a');
+    refused(t, before, addArgs7458.blocker('deploy\n  **Progress:** 12%'), 'progress.percent');
+  });
+
+  const finished = (t, body) => {
+    const project = project7458(t, lines7458('# Project State', '', ...body));
+    const phase = path.join(project.dir, '.planning', 'phases', '01-a');
+    fs.mkdirSync(phase, { recursive: true });
+    fs.writeFileSync(path.join(phase, '01-01-PLAN.md'), 'p');
+    fs.writeFileSync(path.join(phase, '01-01-SUMMARY.md'), 's');
+    fs.writeFileSync(path.join(phase, '01-VERIFICATION.md'), '---\nstatus: passed\n---\n');
+    fs.writeFileSync(path.join(project.dir, '.planning', 'ROADMAP.md'), lines7458('# Roadmap', '', '## Phases', '',
+      '- [x] **Phase 1: A**', '', '## Phase Details', '', '### Phase 1: A', '**Goal:** x'));
+    return project;
+  };
+  for (const [name, decisions, blockers] of [
+    ['a stale bar in Current Position', ['- d'], ['- deploy', '- b']],
+    ['a Progress line in the removed entry', ['- d'], ['- deploy', '  **Progress:** 12%', '- b']],
+    ['the bar moving from the removed entry to a Decisions entry', ['- d', '  **Progress:** 12%'],
+      ['- deploy', '  **Progress:** 12%', '- b']],
+    ['a Progress line in an entry that stays', ['- d'], ['- a', '  **Progress:** 12%', '- deploy']],
+  ]) {
+    test(`C: resolve-blocker after the plans are finished, ${name} -> written, the bar drawn by the sync`, (t) => {
+      const project = finished(t, ['## Current Position', '', 'Phase: 1 of 1 (A)', 'Progress: [░░░░░░░░░░] 0%', '',
+        '## Blockers', '', ...blockers, '', '## Decisions', '', ...decisions]);
+      const result = cli7458(project, ['resolve-blocker', '--text', 'deploy']);
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+      assert.ok(!project.read().includes('- deploy'), project.read());
+      assert.ok(project.read().includes('100%'), project.read());
+    });
+  }
+
+  const blockers = { op: 'remove-entries', target: { kind: 'blockers' }, containing: 'ship' };
+  for (const [name, entry, stays] of [
+    ['a mark that only a later comment would close', ['- ship it', '  <!-- draft note'],
+      ['#### Vendor', '', '- database down', '  <!-- since May -->', '- disk full']],
+    ['a mark whose only closing text is inside a fence', ['- ship', '  <!-- x'], ['~~~', '-->', 'y', '~~~', '- other']],
+  ]) {
+    test(`C: a removal under ${name} -> the entry ends at the mark, which stays`, () => {
+      const before = lines7458('## Blockers', '', ...entry, '', ...stays);
+      const { content } = stateDocument.removeStateEntries(before, blockers);
+      assert.deepStrictEqual(nonBlank7458(content), nonBlank7458(lines7458('## Blockers', entry[1], ...stays)));
+    });
+  }
+
+  const decisionWith = (text) => [...addArgs7458.decision('config'), '--rationale', text];
+  const fencedExample = (line) => `see\n\`\`\`yaml\n${line}\n\`\`\``;
+
+  for (const [label, key, filled] of [
+    ['Total Phases', 'progress.total_phases', 'Total Phases: 9'],
+    ['Status', 'status', 'Status: example'],
+    ['Progress', 'progress.percent', 'Progress: 40%'],
+  ]) {
+    test(`C: a fenced ${label} line with a value, which the reader takes -> refused, ${key}`, (t) => {
+      refused(t, settled7458('## Decisions', '', '- a'), decisionWith(fencedExample(filled)), key);
+    });
+  }
+
+  test('C: a fenced empty Total Phases line, which no command reads or writes -> written', (t) => {
+    const { after, project } = ok7458(t, settled7458('## Decisions', '', '- a'), decisionWith(fencedExample('Total Phases:')));
+    cli7458(project, ['update', 'Total Phases', 'XQX']);
+    assert.strictEqual(project.read(), after);
+  });
+
+  // Phase completion writes these two without masking fences.
+  for (const [label, key] of [['Status', 'status'], ['Progress', 'progress.percent']]) {
+    test(`C: a fenced empty ${label} line, which phase completion would fill -> refused, ${key}`, (t) => {
+      refused(t, settled7458('## Decisions', '', '- a'), decisionWith(fencedExample(`${label}:`)), key);
+    });
+  }
+
+  for (const [example, added, key] of [
+    ['Status: example', 'Status: y', 'status'],
+    ['Current Plan: 9', 'Current Plan: 2', 'current_plan'],
+    ['| Total Phases | 9 |', '| Total Phases | 3 |', 'progress.total_phases'],
+  ]) {
+    test(`C: ${added} below a fenced example -> refused: it is the line a command writes, ${key}`, (t) => {
+      const before = settled7458('## Notes', '', '```yaml', example, '```', '', '## Blockers', '', '- a');
+      refused(t, before, addArgs7458.blocker(`a\n${added}`), key);
+    });
+  }
+
+  const plan = ['## Current Position', '', 'Plan: 1 of 2', '', '## Blockers', '', '- a'];
+  for (const [added, name] of [
+    ['**Plan:** 2 of 2 in current phase', 'Plan'],
+    ['**Completed Phases:** 4', 'Completed Phases'],
+    ['State Head: 0123abc', 'State Head'],
+    ['**Current focus:** ship it', 'Current focus'],
+    ['**Milestone:** v2.0', 'milestone'],
+    ['Total plans completed: 7', 'Total plans completed'],
+  ]) {
+    test(`C: an added line "${added}", which a command reads or writes anywhere -> refused, ${name}`, (t) => {
+      const body = name === 'Plan' ? plan : ['## Blockers', '', '- a'];
+      refused(t, settled7458(...body), addArgs7458.blocker(`a\n${added}`), name, 'body field');
+    });
+  }
+
+  test('C: a bold Phase line beside the plain one of Current Position, read by body-wide readers -> refused', (t) => {
+    const before = settled7458('## Current Position', '', 'Phase: 2 of 5 (Api)', '', '## Blockers', '', '- a');
+    refused(t, before, addArgs7458.blocker('a\n**Phase:** 4 of 5'), 'current_phase');
+  });
+
+  test('C: a Paused At line outside the session section, read by body-wide readers -> refused, paused_at', (t) => {
+    const before = settled7458('## Blockers', '', '- a', '', '## Session', '', 'Stopped At: x');
+    refused(t, before, addArgs7458.blocker('a\n**Paused At:** task 2'), 'paused_at');
+  });
+
+  test('C: labels nobody reads -> written', (t) => {
+    const added = 'a\n**Decision:** keep\n**Reason:** cost\nOwner: me';
+    const { after } = ok7458(t, settled7458('## Blockers', '', '- a'), addArgs7458.blocker(added));
+    assert.ok(after.includes('**Decision:** keep\n**Reason:** cost\nOwner: me'), after);
+  });
+
+  test('C: the labels the sync reads and the listed labels with a key are one set', (t) => {
+    const stateLib = require('../gsd-core/bin/lib/state.cjs');
+    const synced = stateLib._STATE_BODY_LABELS.filter((entry) => entry.keys.length > 0);
+    const every = lines7458(...synced.map((entry) => `${entry.label}: v`));
+    for (const [name, value] of Object.entries(stateLib._readSyncBodyFields(every))) {
+      assert.notStrictEqual(value, null, `${name} is read from a label the list does not hold`);
+    }
+    for (const { label, keys } of synced) {
+      const read = stateLib._readSyncBodyFields(`${label}: v\n`);
+      assert.ok(Object.values(read).includes('v'), `${label} is listed with a key and the sync does not read it`);
+      refused(t, settled7458('## Blockers', '', '- a'), addArgs7458.blocker(`a\n**${label}:** v`), keys[0]);
+    }
+  });
+
+  for (const command of ['add-blocker', 'resolve-blocker']) {
+    test(`C: an old empty Progress line, which the sync draws a bar on -> ${command} is written`, (t) => {
+      const before = settled7458('## Current Position', '', 'Progress: 99%', '', '## Blockers', '',
+        '- e0', '  **Progress:**', '- e1');
+      const project = project7458(t, before);
+      cleanup(path.join(project.dir, '.planning', 'phases'));
+      const result = cli7458(project, [command, '--text', 'e1']);
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+    });
+  }
+
+  const stored = (value) => fm7458(`last_activity: ${value}`);
+  test('C: a last_activity the sync refreshes on disk is listed in `updated`', (t) => {
+    const before = stored('2025-12-12') + lines7458('# Project State', '', '## Current Position', '',
+      'Last Activity: 2026-01-01', '', '## Blockers', '', '- a');
+    const { json, after } = ok7458(t, before, addArgs7458.blocker('n'));
+    assert.strictEqual(frontmatterLib.extractFrontmatter(after).last_activity, '2026-01-01');
+    assert.ok(json.updated.includes('last_activity'), JSON.stringify(json.updated));
+  });
+
+  test('C: a last_activity that stays on disk is not listed in `updated`, though its body line went', (t) => {
+    const before = stored('2026-02-02') + lines7458('# Project State', '', '## Current Position', '',
+      'Last Activity: 2026-01-01', '', '## Blockers', '', '- gone', '  **Last Activity:** 2026-02-02', '- a');
+    const { json, after } = ok7458(t, before, ['resolve-blocker', '--text', 'gone']);
+    assert.strictEqual(frontmatterLib.extractFrontmatter(after).last_activity, '2026-02-02');
+    assert.ok(!json.updated.includes('last_activity'), JSON.stringify(json.updated));
+  });
+
+  test('P1 (property): an added text is refused with nothing written, or feeds no key and no later field write', (t) => {
+    const labels = ['Current Phase', 'Current Phase Name', 'Phase', 'Current Plan', 'Total Phases', 'Total Plans in Phase',
+      'Status', 'Progress', 'Last Activity', 'Last Activity Description', 'Stopped At', 'Paused At', 'Plan',
+      'Completed Phases', 'State Head'];
+    const forms = [(l, v) => `**${l}:** ${v}`, (l, v) => `${l}: ${v}`, (l, v) => `| ${l} | ${v} |`, (l, v) => `**${l}**: ${v}`,
+      (l, v) => `see **${l}:** ${v}`, (l, v) => `see ${l}: ${v}`];
+    const project = project7458(t, null);
+    const position = ['## Current Position', '', 'Phase: 2 of 5 (Api)', 'Status: In progress', 'Progress: [░░░░░░░░░░] 0%', ''];
+    const keys = (text) => text.replace(/\r\n/g, '\n').split('\n---\n')[0].replace(/^last_updated.*$/m, '');
+    const write = (before, text) => {
+      fs.writeFileSync(project.statePath, before);
+      return { ...cli7458(project, addArgs7458.blocker(text)), after: project.read() };
+    };
+    fc.assert(fc.property(
+      fc.boolean(), fc.boolean(), fc.constantFrom(null, 'open', ''), fc.constantFrom(...labels), fc.constantFrom(...forms),
+      fc.constantFrom('9', '12%', 'see below:', ':', '', 'None', 'task 2'), fc.constantFrom('\n', '\r', '\u2028'),
+      fc.boolean(), fc.boolean(), fc.boolean(),
+      (withPosition, withSession, older, label, form, value, separator, inFence, crlf, bare) => {
+        const text = settled7458(...(withPosition ? position : []), '## Blockers', '', '- a',
+          ...(older === null ? [] : [`  **${label}:** ${older}`]), '',
+          ...(withSession ? ['## Session', '', 'Stopped At: x', 'Paused At: None'] : []));
+        const before = crlf ? text.replace(/\n/g, '\r\n') : text;
+        // With and without the blank an empty value leaves after the colon.
+        const line = bare ? form(label, value).trimEnd() : form(label, value);
+        const added = write(before,`zz one${separator}${inFence ? `\`\`\`yaml\n${line}\n\`\`\`` : line}`);
+        if (added.exitCode !== 0) {
+          assert.strictEqual(added.after, before);
+          return;
+        }
+        const plain = write(before, 'zz one\nplain words').after;
+        assert.strictEqual(keys(added.after), keys(plain));
+        const read = (content) => {
+          fs.writeFileSync(project.statePath, content);
+          return [runGsdToolsCaptured(['init', 'progress'], project.dir, env7458),
+            runGsdToolsCaptured(['stats', 'json'], project.dir, env7458)]
+            .map((run) => JSON.parse(run.stdout)).map((out) => [out.paused_at, out.last_activity]);
+        };
+        assert.deepStrictEqual(read(added.after), read(plain));
+        // The whole entry: it ends at the next section.
+        const entry = (body) => body.slice(body.indexOf('- zz one')).replace(/\r\n/g, '\n').split('\n## ')[0].trimEnd();
+        for (const command of [['update', label, 'XQX'], ['record-session', '--stopped-at', 'new stop']]) {
+          fs.writeFileSync(project.statePath, added.after);
+          cli7458(project, command);
+          assert.deepStrictEqual(entry(project.read()), entry(added.after));
+        }
+      },
+    ), { seed: 7458, numRuns: 150 });
+  });
+
+  const readersOf = (t, content) => {
+    const project = project7458(t, content);
+    const run = (args) => JSON.parse(runGsdToolsCaptured(args, project.dir, env7458).stdout);
+    return { paused: run(['init', 'progress']).paused_at, activity: run(['stats', 'json']).last_activity };
+  };
+  const session = ['', '## Session', '', 'Stopped At: x'];
+
+  for (const [name, body, paused] of [
+    ['a mention in the middle of a line', ['## Blockers', '', '- **Paused At:** task 2', 'see **Paused At:** task 3'], null],
+    ['a mention above the real plain line', ['## Notes', 'see **Paused At:** task 2', ...session, 'Paused At: real'], 'real'],
+    ['an empty line above prose', [...session, '**Paused At:**', 'prose below'], null],
+    ['a line in a fence', ['```', '**Paused At:** example', '```'], null],
+    ['a real bold line in the session section', [...session, '**Paused At:** Phase 2'], 'Phase 2'],
+    ['a real bold line without a session section', ['**Paused At:** Phase 2'], 'Phase 2'],
+  ]) {
+    test(`C: init progress reads Paused At as the sync does: ${name}`, (t) => {
+      assert.strictEqual(readersOf(t, settled7458(...body)).paused, paused);
+    });
+  }
+
+  for (const [name, body, activity] of [
+    ['a mention in the middle of a line', ['## Blockers', '', '- see **Last Activity:** 2026-01-01'], null],
+    ['an empty line above prose', ['**Last Activity:**', 'prose below'], null],
+    ['a real bold line', ['**Last Activity:** 2026-01-01'], '2026-01-01'],
+    ['a real plain line with a description', ['Last activity: 2026-01-01 — done'], '2026-01-01 — done'],
+  ]) {
+    test(`C: stats reads the body Last Activity line as the sync does: ${name}`, (t) => {
+      assert.strictEqual(readersOf(t, settled7458(...body)).activity, activity);
+    });
+  }
+
+  const slips = addArgs7458.blocker('a\nMilestone: v2 slips a week');
+  test('C: a plain milestone line under a frontmatter milestone, which no reader takes -> written', (t) => {
+    ok7458(t, fm7458('milestone: v1.0') + lines7458('# Project State', '', '## Blockers', '', '- a'), slips);
+  });
+
+  test('C: a plain milestone line with no frontmatter milestone -> refused, body field milestone', (t) => {
+    refused(t, settled7458('## Blockers', '', '- a'), slips, 'milestone', 'body field');
+  });
+
+  for (const line of ['**Stopped At:**', 'Stopped at:', '| Stopped At | |']) {
+    test(`C: an empty "${line}" with no session section, which record-session would fill -> refused, stopped_at`, (t) => {
+      refused(t, settled7458('## Blockers', '', '- a'), addArgs7458.blocker(`a\n${line}`), 'stopped_at');
+    });
+  }
+
+  // The one gained key `updated` names: callers have it from `state patch` and the section commands alike.
+  test('C: `updated` lists a gsd_state_version the file gains', (t) => {
+    const before = fm7458().replace('gsd_state_version: "1.0"\n', '') + lines7458('# Project State', '', '## Blockers', '', '- a');
+    const { json, after } = ok7458(t, before, addArgs7458.blocker('n'));
+    assert.ok(after.includes('gsd_state_version'), after);
+    assert.deepStrictEqual(json.updated, ['Blockers', 'gsd_state_version']);
+  });
+
+  test('P2 (property): a removal keeps every visible line outside a matching entry and shows no hidden one', () => {
+    const sectionizer = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+    const visible = (text) => stateDocument.blankBlockComments(stateDocument.maskFencedLines(text).split('\n'),
+      new Map(sectionizer.tokenizeHeadings(text).map((h) => [h.line, h])));
+    const parts = ['- other keep', '  - keep child', 'keep text', '  keep indented', '', '#### keep heading', '```', '  ```',
+      '~~~', '<!--', '  <!--', '  <!-- draft', '-->', '  -->', '  <!-- c -->', '> keep quote'];
+    fc.assert(fc.property(
+      fc.array(fc.constantFrom(...parts), { maxLength: 5 }), fc.array(fc.constantFrom(...parts), { maxLength: 8 }),
+      (above, below) => {
+        const before = lines7458('## Blockers', '', ...above.map((l) => l.replace('keep', 'keep above')), '- foo ship',
+          ...below);
+        const { content, data } = stateDocument.removeStateEntries(before,
+          { op: 'remove-entries', target: { kind: 'blockers' }, containing: 'foo' });
+        if (!data.matched) return;
+        const shown = (text) => visible(text).filter((l) => l.includes('keep'));
+        // What stood above the entry, and every entry and heading, stays.
+        const after = shown(content);
+        for (const line of after) assert.ok(shown(before).includes(line), `${JSON.stringify(before)} ${line}`);
+        for (const line of shown(before).filter((l) => l.includes('keep above') || /^(- |####)/.test(l))) {
+          if (above.length > 0 || !line.startsWith(' ')) assert.ok(after.includes(line), `${JSON.stringify(before)} ${line}`);
+        }
+      },
+    ), { seed: 7458, numRuns: 2000 });
+  });
+
+  test('P3 (property): removing an entry that stood in the file is never refused', (t) => {
+    const field = fc.constantFrom('**Progress:** 12%', 'Progress: 40%', '**Status:** open', '**Total Phases:** 7',
+      '**Current Phase:** 4', '**Phase:** 9 of 9 (Evil)', '**Last Activity:** 2026-01-01', 'Stopped At: here',
+      '**Progress:**', 'Progress:', '**Status:**', 'Plan: 2 of 3', '**Completed Phases:** 1',
+      '```yaml\nTotal Phases:\n```', '```yaml\nStatus: example\n```');
+    const fields = fc.array(fc.tuple(fc.constantFrom('', '  '), field), { maxLength: 2 });
+    const done = finished(t, []);
+    const open = project7458(t, null);
+    cleanup(path.join(open.dir, '.planning', 'phases'));
+    fc.assert(fc.property(fields, fields, fields, fc.constantFrom(null, '[░░░░░░░░░░] 0%', '99%'), fc.boolean(), fc.boolean(),
+      (a, deploy, decisions, bar, finishedPlans, crlf) => {
+        const project = finishedPlans ? done : open;
+        const entry = (text, more) => [`- ${text}`, ...more.map(([indent, line]) => indent + line.replace(/\n/g, `\n${indent}`))];
+        const text = settled7458('## Current Position', '', 'Phase: 1 of 1 (A)',
+          ...(bar === null ? [] : [`Progress: ${bar}`]), '', '## Blockers', '', ...entry('a', a), ...entry('deploy', deploy),
+          '', '## Decisions', '', ...entry('d', decisions));
+        fs.writeFileSync(project.statePath, crlf ? text.replace(/\n/g, '\r\n') : text);
+        const result = cli7458(project, ['resolve-blocker', '--text', 'deploy']);
+        assert.strictEqual(result.exitCode, 0, `${result.stderr}\n${project.read()}`);
+      }), { seed: 7458, numRuns: 80 });
+  });
+});
+
+describe('#7458 D: same bytes and output as the old build', () => {
+  const stamp = '2026-12-24T12:00:00.000Z';
+  const head = ['# Project State', ''];
+  const metric = ['record-metric', '--phase', '2', '--plan', '1', '--duration', '5min', '--tasks', '3', '--files', '4'];
+  const row = '| Phase 2 P1 | 5min | 3 tasks | 4 files |';
+  const evolution = ['add-roadmap-evolution', '--phase', '2', '--note', 'Added a phase', '--action', 'added'];
+  const entry = '- Phase 2 added: Added a phase';
+  const stopped = ['record-session', '--stopped-at', 'Phase 2, Plan 2'];
+  const both = [...stopped, '--resume-file', '.planning/r.md'];
+  const resumeOnly = ['record-session', '--resume-file', '.planning/r.md'];
+  const fm = fm7458('stopped_at: Phase 2, Plan 2');
+  const recordedMetric = { recorded: true, phase: '2', plan: '1', duration: '5min' };
+  const added = { added: true, entry };
+  const decoy = ['## Notes', '', '### Roadmap Evolution', '', '- decoy'];
+  const real = ['## Accumulated Context', '', '### Roadmap Evolution', '', '- Phase 1 added: first'];
+  const byPhase = ['## Performance Metrics', '', '**By Phase:**', '', '| Phase | Plans | Total | Avg/Plan |',
+    '|-------|-------|-------|----------|', '| 1 | 1 | 3min | 3min |', '', '*Updated after each plan completion*'];
+  const rows = ['## Performance Metrics', '', ...METRIC_HEAD_7458, '| Phase 1 P1 | 3min | 2 tasks | 2 files |'];
+  const trend = ['', '**Recent Trend:**', '- Trend: Stable'];
+  const session = (last, at, resume) => [`Last session: ${last}`, `Stopped at: ${at}`, `Resume file: ${resume}`];
+  const bold = (last, at, resume) => [`**Last session:** ${last}`, `**Stopped at:** ${at}`, `**Resume file:** ${resume}`];
+  const templateResume = '[Path to .continue-here*.md if exists, otherwise "None"]';
+  const recorded = (updated, extra = {}) => ({ recorded: true, updated: [...updated, 'gsd_state_version'], ...extra });
+  const replaced = { replacedRecord: { 'Stopped At': 'before' } };
+  const all = ['Last session', 'Stopped At', 'Resume File'];
+
+  /** [name, args, body before, frontmatter after, body after, output] */
+  const goldens = [
+    ['record-metric, By-Phase table only', metric, [...byPhase, '', '## Deferred Items', '', 'Kept.'], FM7458,
+      [...byPhase, '**Per-Plan Metrics:**', '', ...METRIC_HEAD_7458, row, '', '## Deferred Items', '', 'Kept.'], recordedMetric],
+    ['record-metric, no section', metric, ['## Notes', '', 'Kept.'], FM7458,
+      ['## Notes', '', 'Kept.', '', '## Performance Metrics', '', ...METRIC_HEAD_7458, row], { ...recordedMetric, created: true }],
+    ['record-metric, rows present', metric, [...rows, ...trend], FM7458, [...rows, row, ...trend], recordedMetric],
+    ['evolution, same-named subsection before', evolution, [...decoy, '', ...real], FM7458, [...decoy, '', ...real, entry], added],
+    ['evolution, same-named subsection after', evolution, [...real, '', ...decoy], FM7458, [...real, entry, '', ...decoy], added],
+    ['add-blocker under `## Concerns`', ['add-blocker', '--text', 'Vendor down'], ['## Concerns', '', '- one', '', '## Notes', '', 'Kept.'],
+      FM7458, ['## Concerns', '', '- one', '- Vendor down', '', '## Notes', '', 'Kept.'], { added: true, blocker: 'Vendor down' }],
+    ['add-decision under `Decisions Made`', ['add-decision', '--phase', '2', '--summary', 'Use X'],
+      ['### Decisions Made', '', '- [Phase 1]: one', '', '## Notes', '', 'Kept.'], FM7458,
+      ['### Decisions Made', '', '- [Phase 1]: one', '- [Phase 2]: Use X', '', '## Notes', '', 'Kept.'],
+      { added: true, decision: '- [Phase 2]: Use X' }],
+    ['add-blocker under `### BLOCKERS`', ['add-blocker', '--text', 'Vendor down'],
+      ['## Accumulated Context', '', '### BLOCKERS', '', '- one', '', '### Pending Todos', '', 'Kept.'], FM7458,
+      ['## Accumulated Context', '', '### BLOCKERS', '', '- one', '- Vendor down', '', '### Pending Todos', '', 'Kept.'],
+      { added: true, blocker: 'Vendor down' }],
+    ['record-session, `## Session`', stopped, ['## Session', '', ...session('2026-01-01', 'before', 'notes.md')], fm,
+      ['## Session', '', ...session(stamp, 'Phase 2, Plan 2', 'notes.md')], recorded(['Last session', 'Stopped At'], replaced)],
+    ['record-session, `## Session Continuity`', both, ['## Session Continuity', '', ...bold('2026-01-01', 'before', 'None')], fm,
+      ['## Session Continuity', '', ...bold(stamp, 'Phase 2, Plan 2', '.planning/r.md')], recorded(all, replaced)],
+    ['record-session, no session section', both, ['## Notes', '', 'Kept.'], fm,
+      ['## Notes', '', 'Kept.', '', '## Session', '', ...bold(stamp, 'Phase 2, Plan 2', '.planning/r.md')], recorded(all, { created: true })],
+    ['record-session, wrapped value', both,
+      ['## Session', '', 'Last session: 2026-01-01', 'Stopped at: before', 'and more of it', 'Resume file: None'],
+      fm7458('stopped_at: before'),
+      ['## Session', '', `Last session: ${stamp}`, 'Stopped at: before', 'and more of it', 'Resume file: .planning/r.md'],
+      recorded(['Last session', 'Resume File'], {
+        skipped: [{ field: 'Stopped At', reason: 'wrapped_value', continuation: 'and more of it' }],
+      })],
+    ['record-session, template defaults', stopped,
+      ['## Session Continuity', '', ...session('[YYYY-MM-DD HH:MM]', '[Description of last completed action]', templateResume)], fm,
+      ['## Session Continuity', '', ...session(stamp, 'Phase 2, Plan 2', templateResume)], recorded(['Last session', 'Stopped At'])],
+    ['record-session, an archive section first', both,
+      ['## Archive', '', ...session('2025-01-01', 'long ago', 'old.md'), '', '## Session', '', ...session('2026-01-01', 'before', 'None')], fm,
+      ['## Archive', '', ...session('2025-01-01', 'long ago', 'old.md'), '', '## Session', '',
+        ...session(stamp, 'Phase 2, Plan 2', '.planning/r.md')], recorded(all, replaced)],
+    ['record-session, a body-wide `Stopped at`', stopped, ['## Notes', '', 'Stopped at: before'], fm,
+      ['## Notes', '', 'Stopped at: Phase 2, Plan 2', '', '## Session', '', ...bold(stamp, 'Phase 2, Plan 2', 'None')],
+      recorded(['Stopped At', 'Last session'], { created: true, ...replaced })],
+    ['record-session, resume file only', resumeOnly, ['## Session', '', ...session('2026-01-01', 'before', 'None')],
+      fm7458('stopped_at: before'), ['## Session', '', ...session(stamp, 'before', '.planning/r.md')],
+      recorded(['Last session', 'Resume File'])],
+  ];
+  for (const [name, args, before, frontmatter, after, output] of goldens) {
+    test(`D: ${name} -> the old build's bytes and output`, (t) => {
+      const result = ok7458(t, lines7458(...head, ...before), args);
+      assert.strictEqual(result.after, frontmatter + lines7458(...head, ...after));
+      // Only the new keys may be added: `updated` where there was none, `skipped` rows for the unchanged.
+      const { updated, skipped, ...rest } = result.json;
+      const kept = (skipped ?? []).filter((r) => r.reason !== 'unchanged');
+      const session7458 = args[0] === 'record-session';
+      assert.deepStrictEqual(
+        { ...rest, ...(session7458 ? { updated, ...(kept.length ? { skipped: kept } : {}) } : {}) }, output);
+    });
+  }
+
+  // A declared field the write left alone keeps its spelling; the check must not expect it rewritten.
+  const asWritten = [
+    ['two trailing spaces on a bold Status', [], ['**Status:** In progress  ', '**Stopped At:** plan 2'],
+      ['**Status:** In progress  ', '**Stopped At:** x']],
+    ['two trailing spaces in Current Position', ['current_phase: 3', 'current_phase_name: Api'],
+      ['## Current Position', '', 'Phase: 3 of 5 (Api)', 'Status: In progress  ', 'Stopped at: plan 2'],
+      ['## Current Position', '', 'Phase: 3 of 5 (Api)', 'Status: In progress  ', 'Stopped at: x']],
+    ['no space after `Status:`', [], ['Status:In progress', '**Stopped At:** plan 2'], ['Status:In progress', '**Stopped At:** x']],
+  ];
+  for (const [name, pointer, before, after] of asWritten) {
+    for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+      test(`D: record-session, ${name}, ${eolName} -> the old build's bytes`, (t) => {
+        const result = ok7458(t, lines7458(...head, ...before).replace(/\n/g, eol), ['record-session', '--stopped-at', 'x']);
+        const frontmatter = fm7458('stopped_at: x').replace('status: unknown', 'status: executing')
+          .replace('"1.0"\n', () => ['"1.0"', ...pointer, ''].join('\n'));
+        assert.strictEqual(result.after, frontmatter + lines7458(...head, ...after, '', '## Session', '', ...bold(stamp, 'x', 'None')));
+      });
+    }
+  }
+});
+
+describe('#7458 E: properties', () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const words = fc.array(
+    fc.constantFrom('None', 'none yet', 'No decisions yet', 'Nonetheless', 'none.', 'vendor', 'stays', 'of'),
+    { minLength: 1, maxLength: 4 },
+  ).map((parts) => parts.join(' '));
+  const prose = fc.array(
+    fc.tuple(fc.constantFrom('- ', 'Note: '), words).map(([lead, text]) => lead + text),
+    { minLength: 1, maxLength: 5 },
+  );
+
+  const table = fc.boolean().map((filled) => [...METRIC_HEAD_7458, ...(filled ? ['| Phase 1 P1 | 3min | 2 tasks | 2 files |'] : [])]);
+  const adders = {
+    ...SITES_7458,
+    'record-metric': { head: ['## Performance Metrics'], args: addArgs7458.metric(), entry: METRIC_ROW_7458 },
+  };
+  for (const [command, { head, args, entry }] of Object.entries(adders)) {
+    test(`E1 (property): ${command} over section text with "none" words -> old lines all there in order, only the entry new`, (t) => {
+      const project = project7458(t, null);
+      const isMetric = command === 'record-metric';
+      const notes = ['', '## Notes', '', 'kept none yet'];
+      fc.assert(fc.property(prose, table, (lines, rows) => {
+        const own = isMetric ? [...rows, '', ...lines] : lines;
+        fs.writeFileSync(project.statePath, settled7458(...head, '', ...own, ...notes));
+        assert.strictEqual(cli7458(project, args).exitCode, 0);
+        // A row goes after the table; a list entry goes at the section's end.
+        const expected = isMetric ? [...rows, entry, ...lines] : [...lines, entry];
+        assert.deepStrictEqual(nonBlank7458(project.read()), nonBlank7458(settled7458(...head, '', ...expected, ...notes)));
+      }), { seed: 7458, numRuns: 25 });
+    });
+  }
+
+  test('E2 (property): resolve-blocker -> removes exactly the entries whose first line holds the text, continuation included', (t) => {
+    const project = project7458(t, null);
+    const plain = fc.constantFrom('alpha', 'beta', 'gamma delta');
+    const entryArb = fc.record({
+      marker: fc.constantFrom('- ', '* ', '+ '),
+      hit: fc.boolean(),
+      text: plain,
+      tail: fc.array(fc.tuple(fc.constantFrom('  ', '  - '), plain).map(([a, b]) => a + b), { maxLength: 2 }),
+    }).map((e) => ({ hit: e.hit, lines: [`${e.marker}${e.hit ? 'Target ' : ''}${e.text}`, ...e.tail] }));
+    const after = ['', '## Notes', '', '- target elsewhere'];
+    fc.assert(fc.property(
+      fc.array(entryArb, { minLength: 1, maxLength: 4 }).filter((list) => list.some((e) => e.hit)),
+      (list) => {
+        const doc = (entries) => settled7458('## Blockers', '', 'Context stays.', '', ...entries, ...after);
+        fs.writeFileSync(project.statePath, doc(list.flatMap((e) => e.lines)));
+        assert.strictEqual(cli7458(project, ['resolve-blocker', '--text', 'target']).json.resolved, true);
+        const kept = list.filter((e) => !e.hit).flatMap((e) => e.lines);
+        assert.deepStrictEqual(nonBlank7458(project.read()), nonBlank7458(doc(kept.length ? kept : ['None'])));
+      },
+    ), { seed: 7458, numRuns: 40 });
+  });
+
+  test('E (property): resolve-blocker -> the readers list what they listed before, without the removed entry', () => {
+    const tail = fc.array(fc.constantFrom('  more', 'lazy words', '', '  - child', '  ```\nlog line\n  ```'), { maxLength: 4 });
+    const read = (content) => stateDocument.readStateBlockers(content).entries;
+    fc.assert(fc.property(fc.array(tail, { minLength: 1, maxLength: 4 }), fc.nat(3), (tails, pick) => {
+      const hit = pick % tails.length;
+      const before = lines7458('## Blockers', '', ...tails.flatMap((more, i) => [`- ${i === hit ? 'Target ' : ''}entry ${i}`, ...more]));
+      const { content } = stateDocument.removeStateEntries(before, { op: 'remove-entries', target: { kind: 'blockers' }, containing: 'target' });
+      assert.deepStrictEqual(read(content), read(before).filter((entry) => !entry.startsWith('Target')), content);
+    }), { seed: 7458, numRuns: 200 });
+  });
+
+  test('E3 (property): any following heading -> writer, verifier and reader name the same span', (t) => {
+    const project = project7458(t, null);
+    const sites = [
+      { command: addArgs7458.blocker('new'), name: ['Blockers', 'Concerns', 'BLOCKERS'], old: '- old', entry: '- new',
+        read: (body) => stateDocument.readStateBlockers(body), size: 2 },
+      { command: addArgs7458.decision('new'), name: ['Decisions', 'Decisions Made'], old: '- [Phase 1]: old', entry: '- [Phase 2]: new',
+        read: (body) => stateDocument.readStateDecisions(body), size: 2 },
+    ];
+    fc.assert(fc.property(
+      fc.constantFrom(...sites), fc.nat(2), fc.constantFrom(2, 3),
+      fc.array(fc.tuple(fc.integer({ min: 1, max: 4 }), fc.constantFrom('Other', 'Appendix', 'History')), { maxLength: 3 }),
+      (site, pick, level, following) => {
+        const open = ['#'.repeat(level) + ` ${site.name[pick % site.name.length]}`, '', site.old];
+        const rest = following.flatMap(([l, title], i) => ['', `${'#'.repeat(l)} ${title} ${i}`, '', 'prose']);
+        // The section ends at the first following heading of level 1-3; a level 4 child is inside it.
+        const end = following.findIndex(([l]) => l <= 3);
+        const inside = end < 0 ? rest : rest.slice(0, end * 4);
+        fs.writeFileSync(project.statePath, settled7458(...open, ...rest));
+        assert.strictEqual(cli7458(project, site.command).exitCode, 0);
+        assert.deepStrictEqual(
+          nonBlank7458(project.read()),
+          nonBlank7458(settled7458(...open, ...inside, site.entry, ...rest.slice(inside.length))),
+        );
+        const read = site.read(frontmatterLib.stripFrontmatter(project.read()));
+        const list = Array.isArray(read) ? read : read.entries;
+        assert.ok(JSON.stringify(list).includes('new'), JSON.stringify(read));
+      },
+    ), { seed: 7458, numRuns: 40 });
+  });
+});
+
+describe('#7458 F: a malformed declaration is a construction error', () => {
+  const INVALID = /^STATE_WRITE_INTENT_[A-Z_]+_INVALID$/;
+  const namedError = (err) => INVALID.test(err.code);
+  const doc = settled7458('## Accumulated Context', '', '### Blockers', '', '- old', '', '## Session', '', 'Stopped at: before');
+
+  /** Build and apply in one call: the error may come from either. */
+  function declare(statePath, ctx, { assertions = [], changes = [], extra = {} }) {
+    const prior = stateLib.captureStateWritePrior(doc, statePath, assertions);
+    const intent = stateTransitionMod.createStateWriteIntent(
+      stateTransitionMod.openStateTransaction({ ...prior, resync: true }),
+      { assertions, subject: { kind: 'milestone', ref: null }, ...extra },
+    );
+    return stateLib.applyStateWriteIntent(statePath, intent, changes, ctx);
+  }
+  /** Refused with a STATE.md path that cannot be locked or read, so the error came first. */
+  function assertRefusedUnread(t, declaration) {
+    const project = project7458(t, doc);
+    const nowhere = path.join(project.dir, 'absent', 'STATE.md');
+    assert.throws(() => declare(nowhere, resolveProjectContext(project.dir), declaration), namedError);
+    assert.strictEqual(fs.existsSync(path.dirname(nowhere)), false);
+  }
+  /** The well-formed twin is accepted and writes. */
+  function assertAccepted(t, declaration) {
+    const project = project7458(t, doc);
+    const result = declare(project.statePath, resolveProjectContext(project.dir), declaration);
+    assert.strictEqual(result.ok, true, JSON.stringify(result));
+    assert.strictEqual(result.written, true);
+  }
+  const append = (target, extra = {}) => ({
+    assertions: [{ field: 'Blockers', target: 'section', section: { kind: 'blockers' }, requirement: 'required' }],
+    changes: [{ op: 'append-entry', target, entry: '- new', ...extra }],
+  });
+
+  test('F: a change with an unknown target kind -> construction error; `blockers` is accepted', (t) => {
+    assertAccepted(t, append({ kind: 'blockers' }));
+    assertRefusedUnread(t, append({ kind: 'risks' }));
+  });
+
+  test('F: an assertion with an unknown target kind -> construction error', (t) => {
+    const good = append({ kind: 'blockers' });
+    assertAccepted(t, good);
+    assertRefusedUnread(t, {
+      changes: good.changes,
+      assertions: [{ field: 'Blockers', target: 'section', section: { kind: 'risks' }, requirement: 'required' }],
+    });
+  });
+
+  test('F: `within` that names no heading -> construction error; a heading name is accepted', (t) => {
+    const target = (within) => ({ heading: 'Roadmap Evolution', level: 3, within });
+    const declaration = (within) => ({
+      assertions: [{ field: 'Roadmap Evolution', target: 'section', section: target(within), requirement: 'required' }],
+      changes: [{ op: 'append-entry', target: target(within), entry: '- new', create: true }],
+    });
+    assertAccepted(t, declaration('Accumulated Context'));
+    for (const within of [5, {}, '']) assertRefusedUnread(t, declaration(within));
+  });
+
+  test('F: `prior: \'none\'` on a `set-field` change -> construction error', (t) => {
+    const declaration = (extra) => ({
+      assertions: [{ field: 'Stopped at', requirement: 'required', ...extra }],
+      changes: [{ op: 'set-field', field: 'Stopped at', value: 'after' }],
+    });
+    assertAccepted(t, declaration({}));
+    assertRefusedUnread(t, declaration({ prior: 'none' }));
+  });
+
+  test('F: an unknown `syncRefresh` value -> construction error; `expected` is accepted', (t) => {
+    const declaration = (syncRefresh) => ({
+      assertions: [{ field: 'Stopped at', requirement: 'required' }],
+      changes: [{ op: 'set-field', field: 'Stopped at', value: 'after' }],
+      extra: { syncRefresh },
+    });
+    assertAccepted(t, declaration('expected'));
+    for (const value of ['always', true]) assertRefusedUnread(t, declaration(value));
+  });
+});
+
+describe('#7455 state-snapshot reads progress_percent from the Progress line', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createFixture();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function percentOfSnapshot(content) {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
+    const result = runGsdTools(['state-snapshot'], tmpDir);
+    assert.ok(result.success, `state-snapshot failed: ${result.error}`);
+    return JSON.parse(result.output).progress_percent;
+  }
+  const doc = (...lines) => ['# Project State', '', ...lines, ''].join('\n');
+
+  test('the shipped template file reads as 0', () => {
+    const template = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
+    assert.strictEqual(percentOfSnapshot(template), 0);
+  });
+
+  for (const [line, percent] of [
+    ['Progress: [####] 40%', 40],
+    ['**Progress:** 45%', 45],
+    ['Progress: 45', 45],
+    ['Progress: blocked on vendor', null],
+  ]) {
+    test(`"${line}" reads as ${percent}`, () => {
+      assert.strictEqual(percentOfSnapshot(doc(line)), percent);
+    });
+  }
+
+  test('the body line is read, not progress.percent in the frontmatter', () => {
+    const content = ['---', 'progress:', '  percent: 50', '---', '', doc('Progress: [####] 40%')].join('\n');
+    assert.strictEqual(percentOfSnapshot(content), 40);
+  });
+
+  test('the body line is read as written beside a progress block without percent', () => {
+    const content = ['---', 'progress:', '  total_phases: 3', '---', '', doc('Progress: [######] 61%')].join('\n');
+    assert.strictEqual(percentOfSnapshot(content), 61);
+  });
+
+  test('a stated percent too long to be finite gives state json no percent', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    assert.strictEqual(percentOfSnapshot(doc(`Progress: ${'9'.repeat(400)}%`)), null);
+    const result = runGsdTools(['state', 'json'], tmpDir);
+    assert.ok(result.success, `state json failed: ${result.error}`);
+    assert.strictEqual(JSON.parse(result.output).progress?.percent, undefined);
+  });
+
+  // Decision (#7455): a named percent and a stale one look the same in the file, so on an
+  // incomplete scope no reader shows one.
+  test('state update Progress on an incomplete scope leaves no frontmatter percent for smart-entry', () => {
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-five');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, '05-01-PLAN.md'), '# Plan\n');
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, ['---', 'milestone: v1.0', 'progress:', '  total_phases: 18', '  completed_phases: 11',
+      '  total_plans: 150', '  completed_plans: 150', '  percent: 61', '---', '', doc('Progress: 61%')].join('\n'));
+    const update = runGsdTools(['state', 'update', 'Progress', '50%'], tmpDir);
+    assert.ok(update.success, `state update failed: ${update.error}`);
+    const content = fs.readFileSync(statePath, 'utf-8');
+    assert.match(content, /^Progress: 50%$/m);
+    assert.strictEqual(frontmatterLib.extractFrontmatter(content, statePath).progress.percent, undefined);
+    const { detectSignals } = require('../gsd-core/bin/lib/smart-entry.cjs');
+    assert.strictEqual(detectSignals(stubProjectContext(tmpDir)).progress, null);
+    const json = runGsdTools(['state', 'json'], tmpDir);
+    assert.ok(json.success, `state json failed: ${json.error}`);
+    assert.strictEqual(JSON.parse(json.output).progress?.percent, undefined);
+  });
+
+  test('state update Progress with a percent too long to be finite names none', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const stated = `${'9'.repeat(400)}%`;
+    const percentOnly = ['  percent: 61'];
+    const counters = ['  total_phases: 1', '  completed_phases: 0', '  total_plans: 1', '  completed_plans: 0', ...percentOnly];
+    const written = (block, value) => {
+      fs.writeFileSync(statePath, ['---', 'progress:', ...block, '---', '', doc('Progress: 61%')].join('\n'));
+      const update = runGsdTools(['state', 'update', 'Progress', value], tmpDir);
+      assert.ok(update.success, `state update failed: ${update.error}`);
+      const content = fs.readFileSync(statePath, 'utf-8');
+      return { content, progress: frontmatterLib.extractFrontmatter(content, statePath).progress };
+    };
+    // The stored percent stays and the body keeps the text, as for a value without a percent.
+    const nines = written(counters, stated);
+    assert.strictEqual(Number(nines.progress.percent), 61);
+    assert.ok(nines.content.includes(`\nProgress: ${stated}\n`), nines.content);
+    assert.deepStrictEqual(nines.progress, written(counters, 'blocked').progress);
+    assert.deepStrictEqual(written(percentOnly, stated).progress, written(percentOnly, 'blocked').progress);
+  });
+
+  test('state-snapshot and state json give one percent when the disk scan yields none', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    const snapshotPercent = percentOfSnapshot(doc('Progress: 80.5%'));
+    const result = runGsdTools(['state', 'json'], tmpDir);
+    assert.ok(result.success, `state json failed: ${result.error}`);
+    assert.strictEqual(JSON.parse(result.output).progress.percent, 81);
+    assert.strictEqual(snapshotPercent, 81);
+  });
+
+  test('the shipped template no longer states the old progress formula', () => {
+    const template = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
+    assert.ok(!template.includes('total plans across all phases'));
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #7459 (part G of epic #4629): `state patch`, `update`, `update-progress` and
+// the placeholder milestone name. Row numbers are those of the phase's behavior
+// table. KEEP expectations are the output of the CLI built from 95642d403, with
+// the clock pinned.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const env7459 = Object.freeze({ GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.parse('2026-12-24T12:00:00.000Z')) });
+const lines7459 = (...lines) => `${lines.join('\n')}\n`;
+const NAME7459 = 'Unattended Run Survivability';
+const BODY7459 = Object.freeze([
+  '# Project State', '', '## Current Position', '', 'Phase: 1 of 2 (One)', 'Plan: 1 of 3 in current phase',
+  'Status: Ready to execute', 'Last activity: 2026-01-01 — did a thing', '', 'Progress: [██░░░░░░░░] 17%', '',
+  '## Session', '', 'Last session: 2026-01-01T00:00:00.000Z', 'Stopped at: before', 'Resume file: None',
+]);
+const FM7459 = lines7459(
+  '---', 'gsd_state_version: "1.0"', 'milestone: v3.0.0', `milestone_name: ${NAME7459}`, 'current_phase: 1',
+  'current_phase_name: One', 'status: executing', 'stopped_at: before', 'last_updated: "2026-12-24T12:00:00.000Z"',
+  'last_activity: 2026-01-01', 'last_activity_desc: did a thing', 'progress:', '  total_phases: 2',
+  '  completed_phases: 0', '  total_plans: 3', '  completed_plans: 1', '  percent: 17', '---', '',
+);
+/** A file the sync has nothing left to add to: one phase of two, one of three plans summarized. */
+const settled7459 = (body = BODY7459) => FM7459 + lines7459(...body);
+const roadmap7459 = (...headings) => lines7459(
+  '# Roadmap', '', ...headings, '', '### Phase 1: One', '', '**Goal**: a', '', '### Phase 2: Two', '', '**Goal**: b',
+);
+const ROADMAP7459 = roadmap7459(`## v3.0.0 ${NAME7459}`);
+const UNSCOPED7459 = lines7459('# Roadmap', '', '## v4.0.0 Other', '', '### Phase 5: x');
+
+/** A project with three plans in phase 1, the first summarized. `plans: 0` leaves no phases folder. */
+function project7459(t, { state = settled7459(), roadmap = ROADMAP7459, plans = 3 } = {}) {
+  const dir = createTempProject('gsd-7459-');
+  t.after(() => cleanup(dir));
+  const planning = path.join(dir, '.planning');
+  const statePath = path.join(planning, 'STATE.md');
+  if (state !== null) fs.writeFileSync(statePath, state);
+  if (roadmap !== null) fs.writeFileSync(path.join(planning, 'ROADMAP.md'), roadmap);
+  const phase = path.join(planning, 'phases', '01-one');
+  if (plans > 0) fs.mkdirSync(phase, { recursive: true });
+  for (let i = 1; i <= plans; i += 1) fs.writeFileSync(path.join(phase, `01-0${i}-PLAN.md`), '# p\n');
+  if (plans > 0) fs.writeFileSync(path.join(phase, '01-01-SUMMARY.md'), '# s\n');
+  return {
+    dir,
+    statePath,
+    summarize: (n) => fs.writeFileSync(path.join(phase, `01-0${n}-SUMMARY.md`), '# s\n'),
+    read: () => fs.readFileSync(statePath, 'utf-8'),
+  };
+}
+
+/** One command at the pinned clock: exit code, parsed stdout (or null) and stderr. */
+function cli7459(project, args) {
+  const result = runGsdToolsCaptured(args, project.dir, env7459);
+  const out = result.stdout.trim();
+  return { exitCode: result.exitCode, stderr: result.stderr, json: out.startsWith('{') ? JSON.parse(out) : null };
+}
+
+/** `state <args>` over a fresh project, which must exit 0. */
+function run7459(t, args, options) {
+  const project = project7459(t, options);
+  const result = cli7459(project, ['state', ...args]);
+  assert.strictEqual(result.exitCode, 0, result.stderr);
+  return { ...result, project, after: project.read() };
+}
+
+/** `text` with each `[oldLine, newLine]` applied; a null new line removes the old one. */
+const edit7459 = (text, edits) => edits.reduce((out, [from, to]) => {
+  assert.ok(out.includes(`\n${from}\n`), `the fixture holds ${JSON.stringify(from)}`);
+  return out.replace(`\n${from}\n`, () => (to === null ? '\n' : `\n${to}\n`));
+}, text);
+
+const fmOf7459 = (content) => frontmatterLib.extractFrontmatter(content);
+
+/** Run `mutate` just before the `nth` time STATE.md's lock file is created. */
+function atLock7459(t, nth, mutate) {
+  const real = fs.openSync;
+  let seen = 0;
+  t.mock.method(fs, 'openSync', (file, ...rest) => {
+    if (String(file).endsWith('STATE.md.lock') && (seen += 1) === nth) mutate();
+    return real.call(fs, file, ...rest);
+  });
+}
+
+describe('#7459 row 1: a decorated placeholder heading leaves the stored milestone name', () => {
+  const heading = `v3.0.0 milestone (ACTIVE — ${NAME7459})`;
+  const state = () => readShippedStateTemplateBody([
+    ['gsd_state_version:', `milestone: v3.0.0\nmilestone_name: ${NAME7459}\ngsd_state_version:`],
+  ]);
+  const commands = [
+    ['patch', '--Status', 'Executing'],
+    ['update', 'Status', 'Executing'],
+    ['update-progress'],
+    ['record-session', '--stopped-at', 'x'],
+    ['session-resume', '--session', 's1'],
+    ['planned-phase', '--phase', '1', '--name', 'One', '--plans', '3'],
+    ['begin-phase', '--phase', '1', '--name', 'One', '--plans', '3'],
+    ['add-decision', '--phase', '1', '--summary', 'x'],
+    ['record-metric', '--phase', '1', '--plan', '1', '--duration', '5min'],
+    ['sync'],
+  ];
+  for (const [mark, prefix] of [['with 🚧', '## 🚧 '], ['without 🚧', '## ']]) {
+    for (const args of commands) {
+      test(`#7459 row 1: ${args[0]} on the shipped template, heading ${mark} -> name and version stay`, (t) => {
+        const { after, json } = run7459(t, args, { state: state(), roadmap: roadmap7459(prefix + heading) });
+        const fm = fmOf7459(after);
+        assert.deepStrictEqual([fm.milestone, fm.milestone_name], ['v3.0.0', NAME7459]);
+        const reported = JSON.stringify([json.updated, json.also_updated]);
+        assert.ok(!reported.includes('milestone_name'), reported);
+      });
+    }
+  }
+});
+
+// Rows 2 and 3, through the command. The name rule itself is tabled in roadmap-parser.test.cjs.
+describe('#7459 rows 2 and 3: `state update` over a heading in each form', () => {
+  const statusWords = ['ACTIVE', 'CURRENT', 'NEXT', 'PLANNED', 'IN PROGRESS', 'CLOSED', 'COMPLETE', 'SHIPPED'];
+  const slots = ['[Name]', '{Name}', '[Milestone Name]', '{Milestone Name}', '{{MILESTONE_NAME}}'];
+  const placeholders = [
+    'milestone', 'Milestone', 'MILESTONE', 'milestone.', '**milestone** (ACTIVE)', '_milestone_',
+    'milestone (a) [b] 🚧', 'milestone — ACTIVE', 'milestone (a (b) c)', 'milestone (Phases 20-22) — ACTIVE',
+    ...statusWords.map((word) => `milestone ${word}`),
+    ...slots, ...slots.map((slot) => `${slot} (In Progress)`), '**[Name]** (In Progress)',
+  ];
+  const real = [
+    'milestone-tracking', 'Milestones API', 'Milestone Tracking', 'milestone 3.0', 'Milestone: Payments',
+    'milestone — Payments', 'milestone (beta) rollout', '[Beta]', '[Payments](x.md)', '(Payments)',
+  ];
+  const nameAfter = (t, form) => {
+    const { after, json } = run7459(t, ['update', 'Status', 'Paused'], { roadmap: roadmap7459(`## v3.0.0 ${form}`) });
+    return { name: fmOf7459(after).milestone_name, reported: JSON.stringify(json.also_updated ?? []) };
+  };
+  for (const form of placeholders) {
+    test(`#7459 row 2: heading "${form}" -> the stored name stays`, (t) => {
+      const { name, reported } = nameAfter(t, form);
+      assert.strictEqual(name, NAME7459);
+      assert.ok(!reported.includes('milestone_name'), reported);
+    });
+  }
+  for (const form of real) {
+    test(`#7459 row 3: heading "${form}" -> the name is written`, (t) => {
+      assert.strictEqual(nameAfter(t, form).name, form);
+    });
+  }
+});
+
+describe('#7459 rows 4 to 6: no stored name, a stored placeholder, a switched name', () => {
+  const decorated = roadmap7459(`## v3.0.0 milestone (ACTIVE — ${NAME7459})`);
+  const noName = () => settled7459().replace(`milestone_name: ${NAME7459}\n`, '');
+
+  test('#7459 row 4: no stored name, placeholder heading -> no `milestone_name` key is written', (t) => {
+    const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: noName(), roadmap: decorated });
+    assert.strictEqual(fmOf7459(after).milestone, 'v3.0.0');
+    assert.ok(!('milestone_name' in fmOf7459(after)), after);
+  });
+
+  for (const command of [['init', 'progress'], ['progress', 'json']]) {
+    test(`#7459 row 4: ${command.join(' ')} -> the milestone name is null`, (t) => {
+      const { exitCode, json } = cli7459(project7459(t, { state: noName(), roadmap: decorated }), command);
+      assert.strictEqual(exitCode, 0);
+      assert.deepStrictEqual([json.milestone_version, json.milestone_name], ['v3.0.0', null]);
+    });
+  }
+
+  for (const stored of ['milestone', 'milestone (ACTIVE — old)']) {
+    test(`#7459 row 5: stored "${stored}", good heading -> healed`, (t) => {
+      const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: settled7459().replace(NAME7459, stored) });
+      assert.strictEqual(fmOf7459(after).milestone_name, NAME7459);
+    });
+  }
+
+  test('#7459 row 6: `milestone-switch --name`, then a write over a placeholder heading -> the name stays', (t) => {
+    const project = project7459(t, { roadmap: roadmap7459('## v4.0.0 milestone (NEXT)') });
+    assert.strictEqual(cli7459(project, ['state', 'milestone-switch', '--milestone', 'v4.0.0', '--name', 'Payments']).exitCode, 0);
+    assert.strictEqual(cli7459(project, ['state', 'update', 'Status', 'Planning']).exitCode, 0);
+    const fm = fmOf7459(project.read());
+    assert.deepStrictEqual([fm.milestone, fm.milestone_name], ['v4.0.0', 'Payments']);
+  });
+
+  test('#7459 row 4: `phases clear` over a placeholder heading -> the same archive folder name', (t) => {
+    const project = project7459(t, { roadmap: decorated });
+    assert.strictEqual(cli7459(project, ['phases', 'clear', '--confirm', '--force']).exitCode, 0);
+    assert.deepStrictEqual(fs.readdirSync(path.join(project.dir, '.planning', 'milestones')), ['v3.0.0-phases']);
+  });
+});
+
+describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', () => {
+  const ST = 'Status: Ready to execute';
+  const STOPPED = [['stopped_at: before'], ['Stopped at: before']];
+  const status = (fm, text) => [['status: executing', `status: ${fm}`], [ST, `Status: ${text}`]];
+  const PROGRESS = 'Progress: [██░░░░░░░░] 17%';
+  const patched = (...updated) => ({ updated, failed: [] });
+  const sessionUpdate = { updated: true, preserved: ['Status'], also_updated: ['Stopped At'] };
+  const positionUpdate = { updated: true, preserved: ['Status'], also_updated: ['Current Phase', 'Current Phase Name'] };
+  const plain = { updated: true, preserved: [] };
+  const notFound = (field) => `Field "${field}" not found in STATE.md`;
+  const derived = {
+    'progress.percent': 'Field "progress.percent" is a frontmatter key that is derived from a scan of .planning/phases/ and is not directly writable.',
+    milestone: 'Field "milestone" is a frontmatter key that is derived from ROADMAP.md and is not directly writable.',
+    last_updated: 'Field "last_updated" is a frontmatter key that is recomputed on every write and is not directly writable.',
+  };
+  const totals = () => settled7459([...BODY7459, '', 'Total Plans in Phase: 7', 'Total Phases: 9']);
+  const legacy = () => settled7459([...BODY7459, '', 'Current Plan: 1', 'Current Phase: 1', 'Current Phase Name: One']);
+  const custom = () => settled7459().replace('status: executing', 'status: executing\nrisk_level: low');
+  const noStatus = () => settled7459(BODY7459.filter((line) => line !== ST));
+  const measured = (percent, bar) => [
+    ['  total_plans: 3', '  total_plans: 0'], ['  percent: 17', `  percent: ${percent}`], [PROGRESS, `Progress: [${bar}] ${percent}%`],
+  ];
+  const scopeGone = [['  percent: 17', null], [PROGRESS, 'Progress: 50%']];
+  // With no heading to read the name from, the write keeps it and re-emits it after `progress`.
+  const nameLast = [
+    [`milestone_name: ${NAME7459}`, null], ['  completed_plans: 1', `  completed_plans: 1\nmilestone_name: ${NAME7459}`],
+  ];
+
+  const cases = [
+    ['7b', 'outer spaces', ['update', 'Stopped at', '  x  '],
+      [[STOPPED[0][0], 'stopped_at: x'], [STOPPED[1][0], 'Stopped at:   x  ']], sessionUpdate],
+    ['7b', 'an empty Status', ['patch', '--Status', ''], [[ST, 'Status: ']], patched('Status')],
+    ['7b', 'an empty session field', ['update', 'Stopped at', ''],
+      [['stopped_at: before', null], ['Stopped at: before', 'Stopped at: ']], sessionUpdate],
+    ['7b', 'an empty Plan', ['patch', '--Plan', ''], [['Plan: 1 of 3 in current phase', 'Plan: ']], patched('Plan')],
+    ['7b', '`$&`, `|`, `#` and `---` in a value', ['patch', '--Status', '$& a|b # c ---'],
+      status('"$& a|b # c ---"', '$& a|b # c ---'), patched('Status')],
+    ['7b', 'the value `---`', ['update', 'Status', '---'], status('---', '---'), plain],
+    ['7b', 'a value that looks like a heading', ['update', 'Status', '# H'], status('"# H"', '# H'), plain],
+    ['10', 'the value already there', ['patch', '--Status', 'Ready to execute', '--Plan', '1 of 3 in current phase'],
+      // #7459 row 10: the fixture's `status: executing` is not what the line says, so the key heals.
+      [['status: executing', 'status: planned']], patched('Status', 'Plan')],
+    ['10', 'the value already there, alone in `update`', ['update', 'Status', 'Ready to execute'],
+      [['status: executing', 'status: planned']], plain],
+    ['10', 'an unchanged value beside a change', ['patch', '--Status', 'Ready to execute', '--Plan', '2 of 3'],
+      [['status: executing', 'status: planned'], ['Plan: 1 of 3 in current phase', 'Plan: 2 of 3']], patched('Status', 'Plan')],
+    ['10', 'the value already there and its key already right -> no byte written', ['patch', '--Status', 'Ready to execute'],
+      [], patched('Status'), { state: settled7459().replace('status: executing', 'status: planned') }],
+    ['14', '`Last Activity` as a bare date', ['update', 'Last Activity', '2026-02-02'],
+      [['last_activity: 2026-01-01', 'last_activity: 2026-02-02'],
+        ['Last activity: 2026-01-01 — did a thing', 'Last activity: 2026-02-02 — did a thing']],
+      { updated: true, preserved: ['Status'], also_updated: ['last_activity'] }],
+    ['15', '`Phase`', ['update', 'Phase', '2 of 2 (Two)'],
+      [['current_phase: 1', 'current_phase: 2'], ['current_phase_name: One', 'current_phase_name: Two'],
+        ['Phase: 1 of 2 (One)', 'Phase: 2 of 2 (Two)']], positionUpdate],
+    ['15', 'an empty `Phase`', ['update', 'Phase', ''],
+      [['current_phase: 1', null], ['current_phase_name: One', null], ['Phase: 1 of 2 (One)', 'Phase: ']], positionUpdate],
+    ['15', '`Plan`', ['patch', '--Plan', '2 of 3'], [['Plan: 1 of 3 in current phase', 'Plan: 2 of 3']], patched('Plan')],
+    ['15', '`Current Plan`, `Current Phase`, `Current Phase Name`',
+      ['patch', '--Current Plan', '2', '--Current Phase', '2', '--Current Phase Name', 'Two'],
+      // #7459 row 15: the named `Current Phase Name` heals its key.
+      [['current_phase: 1', 'current_phase: 2'], ['current_phase_name: One', 'current_phase_name: Two\ncurrent_plan: 2'],
+        ['Current Plan: 1', 'Current Plan: 2'], ['Current Phase: 1', 'Current Phase: 2'],
+        ['Current Phase Name: One', 'Current Phase Name: Two']],
+      patched('Current Plan', 'Current Phase', 'Current Phase Name'), { state: legacy() }],
+    // The write re-emits a kept key that has no body source after `progress`.
+    ['16', 'a custom frontmatter key', ['patch', '--risk_level', 'high'],
+      [['risk_level: low', null], ['  percent: 17', '  percent: 17\nrisk_level: high']],
+      patched('risk_level'), { state: custom() }],
+    ['16', 'a frontmatter key without a body line', ['update', 'status', 'paused'], [['status: executing', 'status: paused']],
+      { updated: true, wrote: 'frontmatter', preserved: [] }, { state: noStatus() }],
+    ['8', 'an absent field alone, patch', ['patch', '--Current focus', 'x'], [],
+      { updated: [], failed: ['Current focus'], reasons: { 'Current focus': notFound('Current focus') } }],
+    ['8', 'an absent field alone, update', ['update', 'Current focus', 'x'], [],
+      { updated: false, reason: notFound('Current focus'), preserved: [] }],
+    ['8', 'an absent field beside a present one', ['patch', '--Current focus', 'x', '--Status', 'Executing'],
+      [[ST, 'Status: Executing']],
+      { updated: ['Status'], failed: ['Current focus'], reasons: { 'Current focus': notFound('Current focus') } }],
+    ['17', 'derived keys, patch', ['patch', '--progress.percent', '5', '--milestone', 'v9', '--last_updated', 'x'], [],
+      { updated: [], failed: Object.keys(derived), reasons: derived }],
+    ['17', 'a derived key, update', ['update', 'milestone', 'v9'], [],
+      { updated: false, reason: derived.milestone, preserved: [] }],
+    ['13', '`Total Plans in Phase`', ['update', 'Total Plans in Phase', '8'],
+      [['Total Plans in Phase: 7', 'Total Plans in Phase: 8']], { updated: true, preserved: ['Status'] }, { state: totals() }],
+    ['13', '`Total Phases`', ['patch', '--Total Phases', '8'], [['Total Phases: 9', 'Total Phases: 8']],
+      patched('Total Phases'), { state: totals() }],
+    ['12b', '`Progress` on an incomplete scope, update', ['update', 'Progress', '50%'], [...scopeGone, ...nameLast],
+      { updated: true, preserved: ['Status'] }, { roadmap: UNSCOPED7459 }],
+    ['12b', '`Progress` on an incomplete scope, patch', ['patch', '--Progress', '50%'], [...scopeGone, ...nameLast],
+      patched('Progress', 'progress.percent'), { roadmap: UNSCOPED7459 }],
+    ['26', 'unreadable frontmatter', ['patch', '--Status', 'Paused'], [[ST, 'Status: Paused']], patched('Status'),
+      { state: `---\nfoo: [unclosed\n---\n${lines7459(...BODY7459)}` }],
+    ['28', 'a body field and its derived key', ['patch', '--Stopped at', 'z', '--stopped_at', 'y'],
+      [['stopped_at: before', 'stopped_at: z'], ['Stopped at: before', 'Stopped at: z']],
+      {
+        updated: ['Stopped at', 'Stopped At'],
+        failed: ['stopped_at'],
+        reasons: {
+          stopped_at: 'Field "stopped_at" is a body-derived frontmatter key and is not directly writable. ' +
+            'Update its body source instead: state update "Stopped At" <value>.',
+        },
+      }],
+  ];
+  for (const [value, percent, bar] of [
+    ['50%', 50, '█████░░░░░'], ['999%', 100, '██████████'], ['-5%', 0, '░░░░░░░░░░'],
+    ['70-80%', 80, '████████░░'],
+  ]) {
+    cases.push(
+      ['12', `\`Progress\` "${value}" with nothing measured, update`, ['update', 'Progress', value], measured(percent, bar),
+        {
+          updated: true,
+          preserved: ['Status', 'progress.completed_plans'],
+          also_updated: ['progress.total_plans', 'progress.percent'],
+        }, { plans: 0 }],
+      ['12', `\`Progress\` "${value}" with nothing measured, patch`, ['patch', '--Progress', value], measured(percent, bar),
+        patched('Progress', 'progress.total_plans', 'progress.percent'), { plans: 0 }],
+    );
+  }
+
+  // #7459 row 12: words the file does not keep are not reported as written.
+  for (const args of [['update', 'Progress', 'words here'], ['patch', '--Progress', 'words here']]) {
+    test(`#7459 row 12: \`${args[0]}\` of \`Progress\` words with nothing measured -> the bytes of today, not \`updated\``, (t) => {
+      const { after, json } = run7459(t, args, { plans: 0 });
+      assert.strictEqual(after, edit7459(settled7459(), measured(0, '░░░░░░░░░░')));
+      const reason = args[0] === 'update' ? json.reason : json.reasons.Progress;
+      assert.match(reason, /is recounted from the phases and shows 0%, not the value given/);
+      assert.ok(args[0] === 'update' ? json.updated === false : !json.updated.includes('Progress'), JSON.stringify(json));
+    });
+  }
+
+  for (const [row, name, args, edits, output, options = {}] of cases) {
+    test(`#7459 row ${row}: ${name} -> the bytes and output of today`, (t) => {
+      const before = options.state ?? settled7459();
+      const { after, json } = run7459(t, args, { ...options, state: before });
+      assert.strictEqual(after, edit7459(before, edits));
+      assert.deepStrictEqual(json, output);
+    });
+  }
+
+  test('#7459 row 7b: an empty `Last Activity` -> written, exit 0', (t) => {
+    const { after, json } = run7459(t, ['patch', '--Last Activity', '']);
+    assert.strictEqual(after, edit7459(settled7459(), [
+      ['last_activity: 2026-01-01', null], ['  percent: 17', '  percent: 17\nlast_activity: 2026-01-01'],
+      ['last_activity_desc: did a thing', null], ['Last activity: 2026-01-01 — did a thing', 'Last activity: '],
+    ]));
+    assert.deepStrictEqual(json, patched('Last Activity', 'last_activity', 'Last Activity Description'));
+  });
+
+  test('#7459 row 7b: an empty `Progress` with nothing measured -> written, exit 0', (t) => {
+    const { after } = run7459(t, ['patch', '--Progress', ''], { plans: 0 });
+    assert.strictEqual(after, edit7459(settled7459(), measured(0, '░░░░░░░░░░')));
+  });
+
+  test('#7459 row 7b: an empty `Progress` with plans measured -> the file stays, exit 0', (t) => {
+    const { after, json } = run7459(t, ['patch', '--Progress', '']);
+    assert.strictEqual(after, settled7459());
+    assert.deepStrictEqual(json, {
+      updated: [],
+      failed: ['Progress'],
+      reasons: { Progress: 'Field "Progress" is recounted from the phases and shows 17%, not the value given.' },
+    });
+  });
+});
+
+describe('#7459 row 19: no .planning folder and no STATE.md decline without the lock', () => {
+  const reason = 'Field "Status" not found in STATE.md. It is the body source for frontmatter key "status" — ' +
+    'add the "Status:" line to the body, or update "status" directly to repair a document whose body source is missing.';
+  const commands = [
+    [['patch', '--Status', 'x'], { updated: [], failed: ['Status'], reasons: { Status: reason } }],
+    [['update', 'Status', 'x'], { updated: false, reason, preserved: [] }],
+  ];
+  for (const [args, output] of commands) {
+    test(`#7459 row 19: ${args[0]} with no STATE.md -> the decline, nothing created`, (t) => {
+      const project = project7459(t, { state: null });
+      assert.deepStrictEqual(cli7459(project, ['state', ...args]).json, output);
+      assert.strictEqual(fs.existsSync(project.statePath), false);
+    });
+
+    test(`#7459 row 19: ${args[0]} with no .planning folder -> the same decline, no lock file tried`, (t) => {
+      const project = project7459(t, { state: null, roadmap: null, plans: 0 });
+      cleanup(path.join(project.dir, '.planning'));
+      const real = fs.openSync;
+      const tried = [];
+      t.mock.method(fs, 'openSync', (file, ...rest) => {
+        if (!String(file).endsWith('.lock')) return real.call(fs, file, ...rest);
+        tried.push(file);
+        // A fatal errno ends the command at once instead of letting it retry for the lock budget.
+        throw Object.assign(new Error('EACCES: a lock file was tried'), { code: 'EACCES' });
+      });
+      const { exitCode, json, stderr } = cli7459(project, ['state', ...args]);
+      assert.deepStrictEqual(tried, []);
+      assert.strictEqual(exitCode, 0, stderr);
+      assert.deepStrictEqual(json, output);
+    });
+  }
+});
+
+describe('#7459 row 9: the line a field is written to', () => {
+  const at = BODY7459.indexOf('## Session');
+  const head = BODY7459.slice(0, at);
+  const session = BODY7459.slice(at);
+  const archive = ['## Archive', '', 'Stopped at: ancient'];
+  const twins = [
+    ['a bold twin in an entry', [...BODY7459, '', '## Decisions', '', '**Status:** old entry'],
+      [['status: executing', 'status: paused'], ['**Status:** old entry', '**Status:** Paused']]],
+    ['a twin in a comment above', BODY7459.flatMap((l) => (l === '## Current Position' ? ['<!--', 'Status: commented', '-->', '', l] : [l])),
+      [['status: executing', 'status: paused'], ['Status: commented', 'Status: Paused']]],
+  ];
+  for (const [name, body, edits] of twins) {
+    for (const args of [['update', 'Status', 'Paused'], ['patch', '--Status', 'Paused']]) {
+      test(`#7459 row 9a: ${args[0]} with ${name} -> today's line, verified, exit 0`, (t) => {
+        assert.strictEqual(run7459(t, args, { state: settled7459(body) }).after, edit7459(settled7459(body), edits));
+      });
+    }
+  }
+  const sessions = [
+    ['an archive section above', [...head, ...archive, '', ...session]],
+    ['an archive section below', [...head, ...session, '', ...archive]],
+    ['two session sections', [...head, ...session, '', '## Session Continuity', '', 'Stopped at: second']],
+    ['a bold line in a decision', [...head, '## Decisions', '', '**Stopped at:** a decision', '', ...session]],
+    ['a lookalike outside the session section', [...head, '## Notes', '', 'Stopped at: note', '', ...session]],
+  ];
+  for (const [name, body] of sessions) {
+    for (const args of [['update', 'Stopped at', 'after'], ['patch', '--Stopped at', 'after']]) {
+      test(`#7459 row 9b: ${args[0]} with ${name} -> the session line, exit 0`, (t) => {
+        assert.strictEqual(run7459(t, args, { state: settled7459(body) }).after,
+          edit7459(settled7459(body), [['stopped_at: before', 'stopped_at: after'], ['Stopped at: before', 'Stopped at: after']]));
+      });
+    }
+  }
+
+  const ST = 'Status: Ready to execute';
+  const both = [['update', 'Status', 'Paused'], ['patch', '--Status', 'Paused']];
+  for (const args of both) {
+    test(`#7459 row 9c: ${args[0]} with a fenced lookalike above -> the real line and the frontmatter agree`, (t) => {
+      const before = settled7459(BODY7459.flatMap((l) => (l === ST ? ['```', 'Status: fenced', '```', l] : [l])));
+      const { after } = run7459(t, args, { state: before });
+      assert.strictEqual(after, edit7459(before, [['status: executing', 'status: paused'], [ST, 'Status: Paused']]));
+    });
+
+    test(`#7459 row 9c: ${args[0]} below a fence that is never closed -> exit 1, nothing written, line named`, (t) => {
+      const before = settled7459(BODY7459.flatMap((l) => (l === '## Current Position' ? [l, '', '```', 'Status: fenced'] : [l])));
+      const project = project7459(t, { state: before });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.strictEqual(project.read(), before);
+      assert.match(stderr, /Status/);
+      assert.match(stderr, new RegExp(`line ${before.split('\n').indexOf('```') + 1}\\b`));
+    });
+
+    test(`#7459 row 9d: ${args[0]} on \`**Status**:\` -> body and key follow`, (t) => {
+      const before = settled7459(BODY7459.map((l) => (l === ST ? '**Status**: Ready to execute' : l)));
+      const { after } = run7459(t, args, { state: before });
+      assert.strictEqual(after, edit7459(before, [['status: executing', 'status: paused'], ['**Status**: Ready to execute', '**Status**: Paused']]));
+    });
+
+    test(`#7459 row 9d: ${args[0]} on \`**Status**:\` beside a \`Status:\` line -> exit 1, nothing written`, (t) => {
+      const before = settled7459(BODY7459.flatMap((l) => (l === ST ? ['**Status**: Ready to execute', l] : [l])));
+      const project = project7459(t, { state: before });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Status"/);
+      assert.strictEqual(project.read(), before);
+    });
+
+    test(`#7459 row 9d: ${args[0]} on a \`**Status**:\` decision entry, the position line plain -> exit 1, nothing written`, (t) => {
+      const before = settled7459([...BODY7459, '', '## Decisions', '', '**Status**: a decision']);
+      const project = project7459(t, { state: before });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Status"/);
+      assert.strictEqual(project.read(), before);
+    });
+  }
+});
+
+// `**Field**:` is a line the writer takes and the sync does not read: the field
+// command sets the fed keys itself where no other line answers for them.
+describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const bodyOf = (content) => content.slice(content.indexOf('\n---\n', 4) + 5);
+  const withoutPhaseLine = (line) => !line.startsWith('Phase:');
+  // [field, value before, value given, lines the fixture drops, another line for the key, keys set]
+  const FIELDS = [
+    ['Status', 'Ready to execute', 'Paused', (l) => !l.startsWith('Status:'), 'Status: Old', { status: 'paused' }],
+    ['Current Phase', '1', '2', withoutPhaseLine, 'Phase: 1 of 2 (One)', { current_phase: '2' }],
+    ['Current Plan', '1', '2', () => true, 'Current Plan: 9', { current_plan: '2' }],
+    // #7459 row 9d: a named name heals its key; the stored total stays over the ROADMAP's.
+    ['Current Phase Name', 'One', 'Uno', withoutPhaseLine, 'Current Phase Name: Old', { current_phase_name: 'Uno' }],
+    ['Last Activity', '2026-01-01 — did a thing', '2026-02-02 — new', (l) => !l.startsWith('Last activity:'),
+      'Last activity: 2025-01-01 — old', { last_activity: '2026-02-02', last_activity_desc: 'new' }],
+    ['Total Phases', '2', '3', () => true, 'Total Phases: 9', {}],
+  ];
+  const place = (body, ...lines) => {
+    const at = body.indexOf('## Current Position') + 2;
+    return [...body.slice(0, at), ...lines, ...body.slice(at)];
+  };
+
+  for (const [field, before, value, keep, other, keys] of FIELDS) {
+    const line = `**${field}**: ${before}`;
+    const base = BODY7459.filter(keep);
+    const written = [
+      ['a: a line the sync reads', place(base, `**${field}:** ${before}`), `**${field}:**`],
+      ['b: no other line', place(base, line), `**${field}**:`],
+      ['c: another line under another heading', [...place(base, line), '', '## Archive', '', other], `**${field}**:`],
+    ];
+    const conflicting = [
+      ['d: another line in Current Position', place(base, line, other)],
+      ['d: the written line outside Current Position', [...place(base, other), '', '## Decisions', '', line]],
+    ];
+    // A key the sync makes the same of either line is no conflict.
+    const same = Object.keys(keys).length === 0;
+    if (same) written.push(...conflicting.map(([name, body]) => [`${name}, the key unmoved`, body, `**${field}**:`]));
+    const refused = same ? [] : conflicting;
+    for (const args of [['update', field, value], ['patch', `--${field}`, value]]) {
+      for (const [name, body, label] of written) {
+        test(`#7459 row 9d, ${name}: ${args[0]} of \`${field}\` -> the line and its keys, exit 0`, (t) => {
+          const state = settled7459(body);
+          const { after } = run7459(t, args, { state });
+          assert.strictEqual(bodyOf(after), bodyOf(state).replace(`${label} ${before}\n`, () => `${label} ${value}\n`));
+          assert.deepStrictEqual({ ...fmOf7459(after) }, { ...fmOf7459(state), ...keys });
+        });
+      }
+      for (const [name, body] of refused) {
+        test(`#7459 row 9d, ${name}: ${args[0]} of \`${field}\` -> exit 1, nothing written`, (t) => {
+          const state = settled7459(body);
+          const project = project7459(t, { state });
+          const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+          assert.strictEqual(exitCode, 1, stderr);
+          assert.ok(stderr.includes(`did not land: "${field}"`), stderr);
+          assert.strictEqual(project.read(), state);
+        });
+      }
+    }
+  }
+
+  // Only the field's own key refuses: a line for its second key leaves the write
+  // to go on, and that key is what the sync makes of the file.
+  const described = () => {
+    const base = BODY7459.filter((l) => !l.startsWith('Last activity:'));
+    return place(base, '**Last Activity**: 2026-01-01 — did a thing', 'Last Activity Description: kept');
+  };
+  for (const [value, line] of [['2026-02-02 — new', '2026-02-02 — new'], ['2026-02-02', '2026-02-02 — did a thing']]) {
+    for (const args of [['update', 'Last Activity', value], ['patch', '--Last Activity', value]]) {
+      test(`#7459 row 9d: ${args[0]} of \`${value}\` beside a \`Last Activity Description:\` line -> written, exit 0`, (t) => {
+        const state = settled7459(described());
+        const { after } = run7459(t, args, { state });
+        assert.strictEqual(bodyOf(after), bodyOf(state).replace('2026-01-01 — did a thing\n', () => `${line}\n`));
+        // #7459 row 9d: the description's key heals from its own line.
+        assert.deepStrictEqual({ ...fmOf7459(after) }, { ...fmOf7459(state), last_activity: '2026-02-02', last_activity_desc: 'kept' });
+      });
+    }
+  }
+  for (const [name, field, body] of [
+    ['a `Last activity:` line beside the description', 'Last Activity',
+      () => place(described(), 'Last activity: 2025-01-01 — old')],
+    ['a second spelling of the description itself', 'Last Activity Description',
+      () => place(described(), '**Last Activity Description**: x')],
+  ]) {
+    for (const args of [['update', field, '2026-02-02'], ['patch', `--${field}`, '2026-02-02']]) {
+      test(`#7459 row 9d: ${args[0]} with ${name} in Current Position -> exit 1, nothing written`, (t) => {
+        const state = settled7459(body());
+        const project = project7459(t, { state });
+        const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+        assert.strictEqual(exitCode, 1, stderr);
+        assert.ok(stderr.includes(`did not land: "${field}"`), stderr);
+        assert.strictEqual(project.read(), state);
+      });
+    }
+  }
+
+  const ARCHIVE = ['## Archive', '', '**Current Phase**: 9', '**Current Plan**: 7', '**Total Plans in Phase**: 8', ''];
+  const body = [...BODY7459, '', '## Decisions', '', 'None yet.', ''];
+  for (const command of [['state', 'sync'], ['state', 'json'], ['state', 'validate'], ['state', 'advance-plan'],
+    ['state', 'add-decision', '--phase', '1', '--summary', 'x']]) {
+    test(`#7459 row 9d: \`**Field**:\` lines in an archive change nothing for \`${command[1]}\``, (t) => {
+      const run = (extra) => {
+        const project = project7459(t, { state: settled7459([...body, ...extra]) });
+        const result = cli7459(project, command);
+        // A write trims the blank lines at the end, so the archive is cut with the one above it.
+        const after = project.read().replace(/\n\n## Archive\n[\s\S]*$/, '\n').replace(/\n+$/, '\n');
+        return { exitCode: result.exitCode, json: result.json, after };
+      };
+      assert.deepStrictEqual(run(ARCHIVE), run([]));
+    });
+  }
+
+  // #7459: a key the value gives is what the command leaves over the file whose
+  // only line for the field is the plain one and whose frontmatter has no old
+  // key. A key the value says nothing about is what the plain spelling of the
+  // same command leaves over the same file, stored keys and all.
+  const givesKey = (field, value, before, key) => {
+    if (value === '') return false;
+    if (field === 'Phase') return key === 'current_phase' ? /^\d/.test(value) : value.includes('(');
+    // A bare date keeps the prose the line has.
+    return key !== 'last_activity_desc' || value.includes('—') || (/^\d{4}-\d{2}-\d{2}$/.test(value) && before.includes('—'));
+  };
+  // Lines without a name or a description, beside the frontmatter's own.
+  const BARE = { Phase: ['1', '1 — COMPLETE'], 'Last Activity': ['2026-01-01'] };
+  const befores = (field) => [FED[field][0], ...(BARE[field] ?? [])];
+  const FED = {
+    Status: ['Executing', ['Paused', 'Executing', 'a — b', '__proto__', 'constructor', 'toString'], ['status']],
+    Phase: ['1 of 2 (One)', ['2 of 2 (Two)', '2', '1 of 2 (One)', 'later', '', '1', '1 — COMPLETE'], ['current_phase', 'current_phase_name']],
+    'Current Phase': ['1', ['2', '1', ''], ['current_phase']],
+    // The empty values that keep a key have their own tests (row 7b).
+    'Current Phase Name': ['One', ['Two', 'One'], ['current_phase_name']],
+    'Current Plan': ['1', ['2', '1', ''], ['current_plan']],
+    'Total Phases': ['2', ['3', '2', 'abc', ''], []],
+    'Last Activity': ['2026-01-01 — did a thing',
+      ['2026-02-02 — new', '2026-02-02', 'shipped it', '2026-01-01 — did a thing', '2026-01-01'],
+      ['last_activity', 'last_activity_desc']],
+  };
+  const LABELS = { outer: (f) => `**${f}**:`, inner: (f) => `**${f}:**`, plain: (f) => `${f}:` };
+  // The line of a field that the fixture already holds under another spelling.
+  const HELD = { Status: /^Status:/, Phase: /^Phase:/, 'Current Phase': /^Phase:/, 'Current Phase Name': /^Phase:/, 'Last Activity': /^Last activity:/ };
+
+  const against = (t, { field, value, spelling, others, where, command, before = FED[field][0] }) => {
+    const [, , keys] = FED[field];
+    const base = BODY7459.filter((l) => !HELD[field]?.test(l));
+    const file = (s, extra) => {
+      const body = place(base, `${LABELS[s](field)} ${before}`, ...(where === 'same' ? extra : []));
+      return settled7459(where === 'archive' ? [...body, '', '## Archive', '', ...extra] : body);
+    };
+    const args = ['state', ...(command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value])];
+    const state = file(spelling, others.map(([s, v]) => `${LABELS[s](field)} ${v}`));
+    const project = project7459(t, { state });
+    const result = cli7459(project, args);
+    if (result.exitCode !== 0) return { refused: true, got: project.read(), want: state };
+    const given = keys.filter((key) => givesKey(field, value, before, key));
+    const unkeyed = given.reduce((text, key) => text.replace(new RegExp(`^${key}: .*\n`, 'm'), ''), file('plain', []));
+    const plain = project7459(t, { state: unkeyed });
+    cli7459(plain, args);
+    // The plain twin: the written line readable, plain where no bold line would be written instead.
+    const twin = project7459(t, { state: file(others.every(([s]) => s === 'plain') ? 'plain' : 'inner', others.map(([s, v]) => `${LABELS[s](field)} ${v}`)) });
+    if (given.length < keys.length) assert.strictEqual(cli7459(twin, args).exitCode, 0);
+    const fed = (content) => keys.map((key) => [key, fmOf7459(content)[key]]);
+    return {
+      refused: false, got: fed(project.read()),
+      want: keys.map((key) => [key, fmOf7459((given.includes(key) ? plain : twin).read())[key]]),
+    };
+  };
+
+  const commands = fc.constantFrom(...Object.keys(FED)).chain((field) => fc.record({
+    field: fc.constant(field),
+    before: fc.constantFrom(...befores(field)),
+    value: fc.constantFrom(...FED[field][1]),
+    spelling: fc.constantFrom('outer', 'inner', 'plain'),
+    others: fc.array(fc.tuple(fc.constantFrom('outer', 'inner', 'plain'), fc.constantFrom(FED[field][0], FED[field][1][0])), { maxLength: 1 }),
+    where: fc.constantFrom('same', 'archive'),
+    command: fc.constantFrom('update', 'patch'),
+  // A bold line is written before a plain one, so the first line is the one written.
+  })).filter((input) => input.spelling !== 'plain' || input.others.every(([s]) => s === 'plain'));
+
+  test('#7459 row 9d: a field command is refused, or leaves the keys of the plain line alone', (t) => {
+    fc.assert(fc.property(commands, (input) => {
+      const { got, want } = against(t, input);
+      assert.deepStrictEqual(got, want);
+    }), { numRuns: 120 });
+  });
+
+  // Values that begin and end in the characters markdown reads.
+  const marked = fc.tuple(fc.constantFrom('', '*', '**', '_', '`', '#', '|'), fc.constantFrom('', ':', ':**', ': ', '**', '`', ' |'));
+  test('#7459: a repeated field command changes no byte', (t) => {
+    fc.assert(fc.property(commands, marked, ({ field, before, value: given, spelling, others, where, command }, [head, tail]) => {
+      const value = `${head}${given}${tail}`;
+      const base = BODY7459.filter((l) => !HELD[field]?.test(l));
+      const extra = others.map(([s, v]) => `${LABELS[s](field)} ${v}`);
+      const body = place(base, `${LABELS[spelling](field)} ${before}`, ...(where === 'same' ? extra : []));
+      const state = settled7459(where === 'archive' ? [...body, '', '## Archive', '', ...extra] : body);
+      const args = ['state', ...(command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value])];
+      const project = project7459(t, { state });
+      cli7459(project, args);
+      const once = project.read();
+      cli7459(project, args);
+      assert.strictEqual(project.read(), once);
+    }), { numRuns: 120 });
+  });
+
+  // #7459 row 9d: a second key the written line says nothing about is what the
+  // plain spelling leaves; one it does say heals.
+  const LINE_OF = { Phase: /^Phase: .*$/m, 'Last activity': /^Last activity: .*$/m };
+  const second = (field, stored, edit = (s) => s) => (spelling) => edit(settled7459()
+    .replace(LINE_OF[field], () => `${LABELS[spelling](field)} ${stored}`));
+  const stored = (key, value) => (s) => s.replace(new RegExp(`^${key}: .*$`, 'm'), () => `${key}: ${value}`);
+  for (const [name, field, make, value, key, want] of [
+    ['a completed `Phase` written again', 'Phase', second('Phase', '1 — COMPLETE'), '1 — COMPLETE', 'current_phase_name', 'One'],
+    ['a bare `Phase` written again', 'Phase', second('Phase', '1'), '1', 'current_phase_name', 'One'],
+    ['a bare date written again', 'Last activity', second('Last activity', '2026-01-01'), '2026-01-01', 'last_activity_desc', 'did a thing'],
+    ['a bare date moved', 'Last activity', second('Last activity', '2026-01-01'), '2026-02-02', 'last_activity_desc', 'did a thing'],
+    ['a phase moved without a name', 'Phase', second('Phase', '1 of 2 (One)'), '2', 'current_phase_name', undefined],
+    ['a stale name the line contradicts', 'Phase', second('Phase', '1 of 2 (One)', stored('current_phase_name', 'Old')),
+      '1 of 2 (One)', 'current_phase_name', 'One'],
+    ['a stale description the line contradicts', 'Last activity',
+      second('Last activity', '2026-01-01 — did a thing', stored('last_activity_desc', 'old')),
+      '2026-01-01 — did a thing', 'last_activity_desc', 'did a thing'],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const command of ['update', 'patch']) {
+        test(`#7459 row 9d: ${command}, ${name} on \`${LABELS[spelling](field)}\` -> \`${key}\` ${want}, the repeat changes nothing`, (t) => {
+          const args = command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value];
+          const state = make(spelling);
+          const { after, json, project } = run7459(t, args, { state });
+          assert.strictEqual(fmOf7459(after)[key], want);
+          const label = key === 'current_phase_name' ? 'Current Phase Name' : 'Last Activity Description';
+          if (fmOf7459(state)[key] === want) assert.ok(![json.also_updated].flat().includes(label), JSON.stringify(json));
+          assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  // #7459: a healed own key takes the second key an ordinary change of it
+  // leaves: a phase name goes, a description stays beside a date.
+  const healed = (field, line, key, value) => (spelling) => stored(key, value)(second(field, line)(spelling));
+  for (const [name, field, make, line, want] of [
+    ['a wrong phase number', 'Phase', healed('Phase', '1', 'current_phase', '7'), '1',
+      { current_phase: '1', current_phase_name: undefined }],
+    ['a wrong date before a bare date', 'Last activity', healed('Last activity', '2026-01-01', 'last_activity', '2025-05-05'),
+      '2026-01-01', { last_activity: '2026-01-01', last_activity_desc: 'did a thing' }],
+    ['a wrong date before prose', 'Last activity', healed('Last activity', 'shipped it', 'last_activity', '2025-05-05'),
+      'shipped it', { last_activity: 'shipped it', last_activity_desc: 'did a thing' }],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const command of ['update', 'patch']) {
+        test(`#7459 row 9d: ${command} heals ${name} on \`${LABELS[spelling](field)}\`, and the repeat changes nothing`, (t) => {
+          const args = command === 'update' ? ['update', field, line] : ['patch', `--${field}`, line];
+          const { after, project } = run7459(t, args, { state: make(spelling) });
+          const fm = fmOf7459(after);
+          assert.deepStrictEqual(Object.fromEntries(Object.keys(want).map((k) => [k, fm[k] === undefined ? undefined : String(fm[k])])), want);
+          assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  // #7459: an empty date keeps the date and drops the description, as the plain
+  // spelling on origin/next does.
+  for (const spelling of Object.keys(LABELS)) {
+    for (const command of ['update', 'patch']) {
+      test(`#7459 row 7b: ${command} of an empty \`Last Activity\` on \`${LABELS[spelling]('Last activity')}\` -> date kept, description removed`, (t) => {
+        const args = command === 'update' ? ['update', 'Last Activity', ''] : ['patch', '--Last Activity', ''];
+        const state = second('Last activity', '2026-01-01 — did a thing')(spelling);
+        const fm = fmOf7459(run7459(t, args, { state }).after);
+        assert.deepStrictEqual([String(fm.last_activity), fm.last_activity_desc], ['2026-01-01', undefined]);
+      });
+    }
+  }
+
+  // #7459: two lines of one patch decide each key together.
+  const paired = (spelling) => settled7459(BODY7459.flatMap((l) => (l.startsWith('Phase:')
+    ? [`${LABELS[spelling]('Phase')} 1 of 2 (One)`, `${LABELS[spelling]('Current Phase Name')} One`] : [l])));
+  for (const [value, want] of [['2', undefined], ['2 of 2 (Two)', 'Two'], ['1', 'One'], ['1 of 2 (One)', 'One']]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const flags of [['--Phase', value, '--Current Phase Name', ''], ['--Current Phase Name', '', '--Phase', value]]) {
+        test(`#7459 row 9d: patch ${flags[0]} first, \`Phase\` \`${value}\` and an empty name on \`${LABELS[spelling]('Phase')}\` -> name ${want}, twice`, (t) => {
+          const { after, project } = run7459(t, ['patch', ...flags], { state: paired(spelling) });
+          assert.strictEqual(fmOf7459(after).current_phase_name, want);
+          assert.strictEqual(cli7459(project, ['state', 'patch', ...flags]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  // #7459: a line is emptied when the command gave an empty value, whatever a
+  // value given ends in.
+  // Only the lines of `spelled` take the spelling; all of them without it.
+  const filled = (spelling, without = [], spelled = null) => settled7459(place(BODY7459.filter((l) => !l.startsWith('Status:')),
+    'Status: Ready to execute', 'Current Phase: 1', 'Current Plan: 1', 'Last Activity Description: did a thing')
+    .flatMap((l) => (l.startsWith('Stopped at:') ? [l, 'Paused At: x'] : [l]))
+    .filter((l) => !without.some((field) => l.startsWith(`${field}:`)))
+    .map((l) => l.replace(/^(Phase|Status|Current Phase|Current Plan|Last activity|Last Activity Description|Stopped at|Paused At):/,
+      (line, field) => (spelled === null || spelled.some((s) => s.toLowerCase() === field.toLowerCase()) ? LABELS[spelling](field) : line))));
+  for (const [field, value, key, want] of [
+    ['Stopped at', 'step 3:', 'stopped_at', 'step 3:'],
+    ['Stopped at', 'x:**', 'stopped_at', 'x:**'],
+    ['Stopped at', 'y: ', 'stopped_at', 'y:'],
+    ['Stopped at', ':', 'stopped_at', ':'],
+    ['Status', 'Blocked on:', 'status', 'Blocked on:'],
+    ['Current Plan', '2:', 'current_plan', '2:'],
+    ['Current Phase', '2:', 'current_phase', '2:'],
+    ['Phase', '2 of 2 (Two):', 'current_phase_name', 'Two'],
+    ['Paused At', 'Task 3:', 'paused_at', 'Task 3:'],
+    ['Last Activity', '2026-05-05 -- waiting for:', 'last_activity', '2026-05-05'],
+    ['Last Activity Description', 'waiting for:', 'last_activity_desc', 'waiting for:'],
+  ]) {
+    // A line that answers over the written one is left out of the fixture.
+    const OUTRANKS = { 'Paused At': [], Phase: ['Current Phase', 'Paused At'] };
+    for (const spelling of Object.keys(LABELS)) {
+      for (const args of [['update', field, value], ['patch', `--${field}`, value, '--Resume File', '']]) {
+        test(`#7459: ${args[0]} of \`${field}\` to \`${value}\` on \`${LABELS[spelling](field)}\` -> \`${key}\` ${want}, twice`, (t) => {
+          const { after, project } = run7459(t, args, { state: filled(spelling, OUTRANKS[field] ?? ['Paused At']) });
+          assert.strictEqual(String(fmOf7459(after)[key]), want);
+          assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  for (const spelling of Object.keys(LABELS)) {
+    // #7459 row 9d: `01` and `1` are one phase; `2A` and `2.1` are not `2`.
+    for (const [was, line, want] of [['"01"', '1 — COMPLETE', 'One'], ['2', '2A — COMPLETE', undefined], ['2', '2.1 — COMPLETE', undefined], ['1', '01 — COMPLETE', 'One'],
+      // Only whole ids are one phase.
+      ['"70-80%"', '70 — COMPLETE', undefined], ['2', '2.0 — COMPLETE', undefined]]) {
+      test(`#7459 row 9d: \`Phase\` \`${line}\` again on \`${LABELS[spelling]('Phase')}\` over \`current_phase: ${was}\` -> name ${want}`, (t) => {
+        const state = stored('current_phase', was)(second('Phase', line)(spelling));
+        const { after, project } = run7459(t, ['update', 'Phase', line], { state });
+        assert.strictEqual(fmOf7459(after).current_phase_name, want);
+        assert.strictEqual(cli7459(project, ['state', 'update', 'Phase', line]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+
+    // #7459 row 9d: two written lines of one phase keep its name.
+    for (const value of ['1', '01']) {
+      test(`#7459 row 9d: patch of \`Phase\` and \`Current Phase\` \`${value}\` on \`${LABELS[spelling]('Phase')}\` -> name One, twice`, (t) => {
+        const args = ['patch', '--Phase', 'some text', '--Current Phase', value];
+        const { after, project } = run7459(t, args, { state: filled(spelling, ['Paused At']) });
+        assert.deepStrictEqual([String(fmOf7459(after).current_phase), fmOf7459(after).current_phase_name], [value, 'One']);
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+
+    // #7459: one patch that empties a line and writes another of the same key
+    // answers on the first run.
+    for (const [first, emptied, value, key, want] of [
+      ['Phase', 'Current Phase', '2', 'current_phase', '2'],
+      ['Last Activity', 'Last Activity Description', '2026-05-05 -- n', 'last_activity_desc', 'n'],
+    ]) {
+      for (const flags of [[`--${first}`, value, `--${emptied}`, ''], [`--${emptied}`, '', `--${first}`, value]]) {
+        test(`#7459: patch ${flags[0]} first, over \`${LABELS[spelling](first)}\` -> \`${key}\` ${want}, twice`, (t) => {
+          const { after, project } = run7459(t, ['patch', ...flags], { state: filled(spelling) });
+          assert.strictEqual(String(fmOf7459(after)[key]), want);
+          assert.strictEqual(cli7459(project, ['state', 'patch', ...flags]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  // #7459: every ordered pair of the fields that share keys, and every single
+  // write: exit 0 unless the written line and the line that answers over it give
+  // the number two values; a repeat changes nothing.
+  const SHARING = ['Phase', 'Current Phase', 'Current Phase Name', 'Last Activity', 'Last Activity Description', 'Status', 'Paused At'];
+  const VALUES = ['', 'some text', 'ends in:', '01', '*x:**', '2', '01 of 02 (One)', '2 of 2 (Two)', 'Not started'];
+  const every = (spelling, spelled) => filled(spelling, [], spelled)
+    .replace(/^.*Current Phase.* 1$/m, (line) => `${line}\n${spelled.includes('Current Phase Name') ? LABELS[spelling]('Current Phase Name') : 'Current Phase Name:'} One`);
+  // What each value says of the number as a `Phase` or a `Current Phase` line;
+  // the fixture's lines all say 1.
+  const AS_PHASE = { '01 of 02 (One)': '01', 2: '2', '2 of 2 (Two)': '2' };
+  const AS_CURRENT = { 'some text': 'some text', 'ends in:': 'ends in:', '*x:**': '*x:**', 2: '2', '01 of 02 (One)': '01 of 02 (One)', '2 of 2 (Two)': '2 of 2 (Two)', 'Not started': 'Not started' };
+  const conflicts = (spelling, writes) => {
+    const value = (field) => writes.find(([name]) => name === field)?.[1];
+    // `Current Phase` answers over `Phase`.
+    if (value('Current Phase') === undefined && AS_PHASE[value('Phase')] === '2') return true;
+    // `**Field**:` is read by none, so a line of another label answers over it.
+    if (spelling !== 'outer') return false;
+    if (value('Phase') === undefined && AS_CURRENT[value('Current Phase')] !== undefined) return true;
+    const differs = (given, line) => given !== undefined && given !== '' && given !== line;
+    return (value('Phase') === undefined && differs(value('Current Phase Name'), 'One'))
+      || (value('Last Activity') === undefined && differs(value('Last Activity Description'), 'did a thing'));
+  };
+  const settles = (t, writes) => {
+    const args = ['state', 'patch', ...writes.flatMap(([field, value]) => [`--${field}`, value])];
+    const fields = writes.map(([field]) => field);
+    const outcomes = Object.keys(LABELS).map((spelling) => {
+      const project = project7459(t, { state: every(spelling, fields) });
+      const before = project.read();
+      const { exitCode } = cli7459(project, args);
+      const once = project.read();
+      cli7459(project, args);
+      assert.strictEqual(project.read(), once);
+      const { last_updated: _when, ...keys } = fmOf7459(once);
+      return { spelling, exitCode, keys, untouched: once === before };
+    });
+    assert.deepStrictEqual(outcomes.map((o) => [o.spelling, o.exitCode]),
+      outcomes.map((o) => [o.spelling, conflicts(o.spelling, writes) ? 1 : 0]));
+    const [plain] = outcomes.filter((o) => o.spelling === 'plain');
+    for (const o of outcomes) {
+      assert.deepStrictEqual(o.exitCode === 0 ? o.keys : o.untouched, o.exitCode === 0 ? plain.keys : true);
+    }
+  };
+  const written = fc.constantFrom(...VALUES);
+  test('#7459: a patch of two sharing fields is refused only where the file would lie, alike in every spelling', (t) => {
+    fc.assert(fc.property(fc.shuffledSubarray(SHARING, { minLength: 2, maxLength: 2 }), fc.tuple(written, written),
+      (fields, values) => settles(t, fields.map((field, i) => [field, values[i]]))), { numRuns: 60 });
+  });
+  test('#7459: a single write is refused only where the file would lie, alike in every spelling', (t) => {
+    fc.assert(fc.property(fc.constantFrom(...SHARING, 'Current Plan', 'Stopped at'), written,
+      (field, value) => settles(t, [[field, value]])), { numRuns: 80 });
+  });
+
+  // #7459: a written line that gives no value, or the same phase, contradicts
+  // nothing beside the line that answers.
+  for (const spelling of Object.keys(LABELS)) {
+    for (const [field, value] of [['Phase', '01 of 02 (One)'], ['Phase', ''], ['Phase', 'Not started'], ['Current Phase', '01'], ['Current Phase', '']]) {
+      // An emptied `Current Phase` removes the key, as the plain spelling on
+      // origin/next does; its name stays with a number that did not change.
+      const phase = field === 'Current Phase' && value === '' ? undefined : 1;
+      test(`#7459: update \`${field}\` to \`${value}\` on \`${LABELS[spelling](field)}\` beside the other phase line -> exit 0, phase ${phase}, twice`, (t) => {
+        const args = ['update', field, value];
+        const { after, project } = run7459(t, args, { state: every(spelling, [field]) });
+        const fm = fmOf7459(after);
+        assert.deepStrictEqual([fm.current_phase === undefined ? undefined : Number(fm.current_phase), fm.current_phase_name], [phase, 'One']);
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+
+    // #7459: a line silent before and after changes no key.
+    test(`#7459: \`Phase\` \`Blocked\` to \`Waiting\` on \`${LABELS[spelling]('Phase')}\` -> phase 1 and its name stay, twice`, (t) => {
+      const args = ['update', 'Phase', 'Waiting'];
+      const { after, project } = run7459(t, args, { state: second('Phase', 'Blocked')(spelling) });
+      assert.deepStrictEqual([String(fmOf7459(after).current_phase), fmOf7459(after).current_phase_name], ['1', 'One']);
+      assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+      assert.strictEqual(project.read(), after);
+    });
+  }
+
+  for (const [name, first, field, line, key, want] of [
+    ['complete-phase',['complete-phase', '--phase', '1'], 'Phase', /^Phase: (.*)$/m, 'current_phase_name', 'One'],
+    ['sync', ['sync'], 'Last activity', /^Last activity: (.*)$/m, 'last_activity_desc', 'did a thing'],
+  ]) {
+    test(`#7459 row 9d: \`state ${name}\`, then its \`${field}\` line written again -> \`${key}\` stays, nothing changes`, (t) => {
+      const { project, after } = run7459(t, first);
+      assert.strictEqual(fmOf7459(after)[key], want);
+      const value = after.match(line)[1];
+      assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
+      assert.strictEqual(project.read(), after);
+    });
+  }
+
+  // #7459: `Paused At` feeds only its own key; the status is what the sync makes
+  // of the file.
+  const pausing = (spelling, ...status) => settled7459(place(BODY7459.filter((l) => !l.startsWith('Status:')), ...status)
+    .flatMap((l) => (l.startsWith('Stopped at:') ? [l, `${LABELS[spelling]('Paused At')} None`] : [l])));
+  for (const spelling of Object.keys(LABELS)) {
+    test(`#7459: \`Status\` and \`Paused At\` in turn over \`${LABELS[spelling]('Paused At')}\` -> the status stays`, (t) => {
+      const project = project7459(t, { state: pausing(spelling, 'Status: Executing') });
+      for (const [field, value] of [['Status', 'Executing'], ['Paused At', 'None']]) {
+        for (let run = 0; run < 2; run += 1) assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
+      }
+      const settledOnce = project.read();
+      for (const [field, value] of [['Status', 'Executing'], ['Paused At', 'None']]) {
+        cli7459(project, ['state', 'update', field, value]);
+      }
+      assert.strictEqual(fmOf7459(settledOnce).status, 'executing');
+      assert.strictEqual(project.read(), settledOnce);
+    });
+
+    test(`#7459: \`Paused At\` given twice over \`${LABELS[spelling]('Paused At')}\` with no \`Status\` line -> one status, no change on the repeat`, (t) => {
+      const project = project7459(t, { state: pausing(spelling) });
+      cli7459(project, ['state', 'update', 'Paused At', 'Phase 1']);
+      const once = project.read();
+      cli7459(project, ['state', 'update', 'Paused At', 'Phase 1']);
+      assert.strictEqual(project.read(), once);
+    });
+  }
+
+  for (const [field, value] of [['Phase', '2'], ['Last Activity', 'shipped it'], ['Current Phase', ''], ['Status', '__proto__']]) {
+    for (const command of ['update', 'patch']) {
+      test(`#7459 row 9d: ${command} of \`${field}\` to \`${value}\` on a \`**Field**:\` line -> as the plain line`, (t) => {
+        const { refused, got, want } = against(t, { field, value, command, spelling: 'outer', others: [], where: 'same' });
+        assert.strictEqual(refused, false);
+        assert.deepStrictEqual(got, want);
+      });
+    }
+  }
+
+  const spelled = (...lines) => place(BODY7459.filter((l) => !l.startsWith('Status:')), ...lines);
+  test('#7459 row 9d: two lines that say the value are no conflict -> exit 0, the key agrees', (t) => {
+    const state = settled7459(spelled('**Status**: Executing', 'Status: Executing'));
+    const { after } = run7459(t, ['update', 'Status', 'Executing'], { state });
+    assert.strictEqual(fmOf7459(after).status, 'executing');
+  });
+
+  test('#7459 row 9d: two lines that end up equal are no conflict -> exit 0, the key follows', (t) => {
+    const state = settled7459(spelled('**Status**: Executing', 'Status: Paused'));
+    const { after } = run7459(t, ['update', 'Status', 'Paused'], { state });
+    assert.strictEqual(fmOf7459(after).status, 'paused');
+  });
+
+  // A file whose `status` key an earlier version left behind its line.
+  const stale = (...lines) => settled7459(spelled(...lines));
+  for (const line of ['**Status**: Paused', '**Status:** Paused', 'Status: Paused']) {
+    for (const args of [['update', 'Status', 'Paused'], ['patch', '--Status', 'Paused'],
+      ['patch', '--Status', 'Paused', '--Current Plan', '2']]) {
+      test(`#7459 row 9d: \`${args.join(' ')}\` over \`${line}\` with a stale key -> the key follows, in its place`, (t) => {
+        const state = stale(line, 'Current Plan: 1');
+        const { after, project, json } = run7459(t, args, { state });
+        assert.strictEqual(fmOf7459(after).status, 'paused');
+        assert.deepStrictEqual(Object.keys(fmOf7459(after)).filter((k) => k in fmOf7459(state)), Object.keys(fmOf7459(state)));
+        assert.ok([json.updated, json.also_updated].flat().some((v) => v === true || v === 'Status'), JSON.stringify(json));
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(fmOf7459(project.read()).status, 'paused');
+      });
+    }
+  }
+
+  test('#7459 row 9d: an empty value on a `**Status**:` line -> the key stays, as on a plain line', (t) => {
+    const { after } = run7459(t, ['update', 'Status', ''], { state: settled7459(spelled('**Status**: Executing')) });
+    assert.strictEqual(fmOf7459(after).status, 'executing');
+  });
+
+  const phased = (...lines) => BODY7459.flatMap((l) => (l.startsWith('Phase:') ? lines : [l]));
+
+  // An empty value the sync derives nothing from: the key stays where the plain
+  // spelling keeps it (`Status`, `Current Phase Name`, the activity date), and
+  // goes where it removes it (the others).
+  for (const [field, line, key, kept] of [
+    ['Current Phase Name', 'Current Phase Name: One', 'current_phase_name', 'One'],
+    ['Last Activity', null, 'last_activity', '2026-01-01'],
+    ['Current Plan', 'Current Plan: 1', 'current_plan', undefined],
+    ['Stopped at', null, 'stopped_at', undefined],
+  ]) {
+    for (const args of [['update', field, ''], ['patch', `--${field}`, '']]) {
+      test(`#7459 row 7b: ${args[0]} of \`${field}\` with an empty value -> \`${key}\` ${kept === undefined ? 'removed' : 'kept'}`, (t) => {
+        const body = line === null ? BODY7459 : place(BODY7459, line);
+        const state = settled7459(body).replace('status: executing', 'status: executing\ncurrent_plan: 1');
+        const { after } = run7459(t, args, { state });
+        assert.strictEqual(fmOf7459(after)[key] === undefined ? undefined : String(fmOf7459(after)[key]), kept);
+      });
+    }
+  }
+
+  // #2567 guards against an older line elsewhere; a named write is the newer word.
+  for (const spelling of ['Last activity:', '**Last Activity**:']) {
+    test(`#7459: an older date written to \`${spelling}\` wins, and the next write and sync keep it`, (t) => {
+      const lines = BODY7459.map((l) => l.replace(/^Last activity:/, spelling));
+      const { project } = run7459(t, ['update', 'Last Activity', '2020-05-05 — back'], { state: settled7459(lines) });
+      cli7459(project, ['state', 'update', 'Current Plan', '2']);
+      assert.strictEqual(String(fmOf7459(project.read()).last_activity), '2020-05-05');
+      // `state sync` stamps its own day on the line; it brings no older answer back.
+      cli7459(project, ['state', 'sync']);
+      assert.notStrictEqual(String(fmOf7459(project.read()).last_activity), '2026-01-01');
+    });
+  }
+  for (const [name, lines] of [
+    ['a `Phase:` line beside it', ['Phase: 1 of 2 (One)', 'Current Phase Name: One']],
+    ['a `**Field**:` spelling and no `Phase:` line', ['**Current Phase Name**: One']],
+    ['no `Phase:` line', ['Current Phase Name: One']],
+  ]) {
+    for (const args of [['update', 'Current Phase Name', 'Two'], ['patch', '--Current Phase Name', 'Two']]) {
+      test(`#7459 row 9d: ${args[0]} of \`Current Phase Name\` with ${name} -> the key follows`, (t) => {
+        const { after } = run7459(t, args, { state: settled7459(phased(...lines)) });
+        assert.strictEqual(fmOf7459(after).current_phase_name, 'Two');
+      });
+    }
+  }
+
+  test('#7459 row 9d: a `Current Phase Name:` line in an archive answers nothing for a `**Phase**:` write', (t) => {
+    const state = settled7459([...phased('**Phase**: 1 of 2 (One)'), '', '## Archive', '', 'Current Phase Name: Zed']);
+    const { after } = run7459(t, ['update', 'Phase', '2 of 2 (Two)'], { state });
+    assert.strictEqual(fmOf7459(after).current_phase_name, 'Two');
+  });
+
+  test('#7459 row 9d: a key the command leaves at its value is not reported', (t) => {
+    const state = settled7459(phased('Current Phase: 2', '**Phase**: 1 of 2 (One)')).replace('current_phase: 1', 'current_phase: 2');
+    const { json, after } = run7459(t, ['update', 'Phase', '2 of 2 (Two)'], { state });
+    assert.deepStrictEqual(json.also_updated, ['Current Phase Name']);
+    assert.strictEqual(fmOf7459(after).current_phase_name, 'Two');
+  });
+
+  for (const [name, field, body] of [
+    ['a `**Phase:**` line in an archive, which the writer takes', 'Phase',
+      [...BODY7459, '', '## Archive', '', '**Phase:** 9 of 9 (Old)']],
+    ['a `Current Phase:` line above the `Phase:` line', 'Phase',
+      BODY7459.flatMap((l) => (l.startsWith('Phase:') ? ['Current Phase: 1', l] : [l]))],
+  ]) {
+    test(`#7459 row 9d: ${name} -> exit 1, nothing written`, (t) => {
+      const state = settled7459(body);
+      const project = project7459(t, { state });
+      const { exitCode, stderr } = cli7459(project, ['state', 'update', field, '2 of 2 (Two)']);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.ok(stderr.includes(`did not land: "${field}"`), stderr);
+      assert.strictEqual(project.read(), state);
+    });
+  }
+
+  // #7459: each key of a written line is what a line of the file says.
+  const current = (...lines) => (spelling, label) => {
+    const spell = (l) => (l.startsWith(`${label}:`) ? `${LABELS[spelling](label)}${l.slice(label.length + 1)}` : l);
+    return place(BODY7459.filter((l) => !/^(Phase|Last activity):/.test(l)), ...lines.map(spell));
+  };
+  const later = (body, ...lines) => [...body, '', '## Archive', '', ...lines];
+  for (const [name, stored, body, field, value, want] of [
+    ['a: an emptied `Current Phase` beside a `Phase` line', [], (s) => current('Current Phase: 1', 'Phase: 2 of 2 (Two)')(s, 'Current Phase'),
+      'Current Phase', '', { current_phase: 'undefined' }],
+    ['b: an emptied description beside prose', [['last_activity_desc', 'other']],
+      (s) => current('Last Activity: 2026-01-01 — did a thing', 'Last Activity Description: other')(s, 'Last Activity Description'),
+      'Last Activity Description', '', { last_activity_desc: 'undefined' }],
+    ['c: a silent `Phase` line beside a name', [], (s) => current('Phase: Blocked', 'Current Phase: 1', 'Current Phase Name: Two')(s, 'Phase'),
+      'Phase', 'Waiting', { current_phase: '1', current_phase_name: 'Two' }],
+    ['d: an empty `Current Phase` line above the written one', [], (s) => current('Current Phase: ', 'Phase: 1 of 2 (One)')(s, 'Phase'),
+      'Phase', '2 of 2 (Two)', { current_phase: '2', current_phase_name: 'Two' }],
+    ['e: one phase spelled two ways', [], (s) => current('Current Phase: 3', 'Phase: 3 of 4 (Tri)')(s, 'Phase'),
+      'Phase', '03 of 4 (Tri)', { current_phase: '3', current_phase_name: 'Tri' }],
+    ['f: an empty name line under another heading', [], (s) => later(current('Phase: 1 of 2 (One)')(s, 'Phase'), 'Current Phase Name: '),
+      'Phase', '1 of 2 (One)', { current_phase: '1', current_phase_name: 'One' }],
+    ['f: an empty description line under another heading', [],
+      (s) => later(current('Last activity: 2026-01-01 — did a thing')(s, 'Last activity'), 'Last Activity Description: '),
+      'Last activity', '2026-02-02', { last_activity: '2026-02-02', last_activity_desc: 'did a thing' }],
+    ['g: a silent `Phase` line beside a quoted one', [],
+      (s) => later(current('Current Phase: 2', 'Phase: 1 of 2 (One)')(s, 'Phase'), 'Phase: "q"'),
+      'Phase', 'Paused', { current_phase: '1' }],
+    ['h: an emptied `Status` beside an archived one', [],
+      (s) => later(BODY7459.map((l) => (l.startsWith('Status:') ? `${LABELS[s]('Status')} Executing` : l)), 'Status: Completed'),
+      'Status', '', { status: 'executing' }],
+    ['i: an emptied activity line beside an older archived one', [],
+      (s) => later(current('Last activity: 2026-01-01 — did a thing')(s, 'Last activity'), 'Last activity: 2025-01-01 — old'),
+      'Last activity', '', { last_activity: '2026-01-01', last_activity_desc: 'undefined' }],
+    ['j: an emptied name beside a `Phase` line without one', [],
+      (s) => current('Phase: 1', 'Current Phase Name: One')(s, 'Current Phase Name'),
+      'Current Phase Name', '', { current_phase: '1', current_phase_name: 'One' }],
+    ['l: an emptied `Current Phase` beside a `Phase` line and an archived number', [],
+      (s) => later(current('Current Phase: 1', 'Phase: 1 of 2 (One)')(s, 'Current Phase'), 'Current Phase: 5'),
+      'Current Phase', '', { current_phase: 'undefined' }],
+    ...[['beside an archived name', ['', '## Archive', '', 'Current Phase Name: Zed'], 'Zed'], ['with no name elsewhere', [], 'undefined']]
+      .map(([beside, extra, name]) => [`I: a \`Phase\` moved to a bare number ${beside}`, [],
+        (s) => [...BODY7459.map((l) => (l.startsWith('Phase:') ? `${LABELS[s]('Phase')} 1 of 2 (One)` : l)), ...extra],
+        'Phase', '2', { current_phase: '2', current_phase_name: name }]),
+    ['m: a `Phase` line made silent beside an archived number', [],
+      (s) => later(current('Current Phase: 1', 'Phase: 1 of 2 (One)')(s, 'Phase'), 'Current Phase: 5'),
+      'Phase', 'Waiting', { current_phase: '1' }],
+    ['n: an emptied name beside an archived one', [],
+      (s) => later(current('Current Phase Name: One', 'Phase: 1')(s, 'Current Phase Name'), 'Current Phase Name: Zed'),
+      'Current Phase Name', '', { current_phase_name: 'One' }],
+    ...['', '## Status'].flatMap((heading) => ['Not started', ''].map((value) => [
+      `o: the number and name above Current Position${heading && ` under \`${heading}\``}, \`Phase\` \`${value}\``, [],
+      (s) => ['# Project State', '', heading, '', '**Current Phase:** 1', '**Current Phase Name:** One', '',
+        '## Current Position', '', `${LABELS[s]('Phase')} 1 of 2 (One)`],
+      'Phase', value, { current_phase: '1', current_phase_name: 'One' }])),
+    ['p: no Current Position, the number under another heading', [],
+      (s) => ['# Project State', '', '## Position', '', `${LABELS[s]('Phase')} 1 of 2 (One)`, '', '## Now', '', 'Current Phase: 1'],
+      'Phase', '', { current_phase: '1', current_phase_name: 'One' }],
+    ['q: a `Phase` line made silent, the sync already on an archived number', [],
+      (s) => later(current('Phase: 1 of 2 (One)')(s, 'Phase'), 'Current Phase: 5'),
+      'Phase', 'Waiting', { current_phase: '1', current_phase_name: 'One' }],
+    ['r: an emptied number, another phase only under another heading', [],
+      (s) => later(current('Current Phase: 1')(s, 'Current Phase'), 'Phase: 2 of 2 (Two)'),
+      'Current Phase', '', { current_phase: 'undefined' }],
+    ['k: a `Phase` under an archive, Current Position blank, a new value', [],
+      (s) => ['# Project State', '', '## Current Position', '', '', '## Archive', '', `${LABELS[s]('Phase')} 1 of 2 (One)`],
+      'Phase', '2 of 2 (Two)', { current_phase: '2', current_phase_name: 'Two' }],
+    ['k: a `Phase` under an archive, Current Position blank, the value again', [],
+      (s) => ['# Project State', '', '## Current Position', '', '', '## Archive', '', `${LABELS[s]('Phase')} 1 of 2 (One)`],
+      'Phase', '1 of 2 (One)', { current_phase: '1', current_phase_name: 'One' }],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      test(`#7459 case ${name}, on \`${LABELS[spelling]('F')}\` -> the keys the file says, twice`, (t) => {
+        const state = stored.reduce((text, [key, was]) => text.replace(new RegExp(`^${key}: .*$`, 'm'), () => `${key}: ${was}`),
+          settled7459(body(spelling)));
+        const { after, project } = run7459(t, ['update', field, value], { state });
+        const fm = fmOf7459(after);
+        assert.deepStrictEqual(Object.fromEntries(Object.keys(want).map((k) => [k, String(fm[k])])), want);
+        assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+  }
+
+  // #7459: a write two lines contradict is refused, wherever the sections are
+  // and whatever the stored key already says.
+  for (const [name, stored, lines, value] of [
+    ['a section of the same text above Current Position', '5', (label) => [
+      '## Snapshot', '', `${label} 1 of 2 (One)`, '', '## Current Position', '', `${label} 1 of 2 (One)`, '',
+      '## Archive', '', 'Current Phase: 5'], '1 of 2 (One)'],
+    ['a stored key that is already the written value', '2',
+      (label) => ['## Current Position', '', 'Current Phase: 1', `${label} 1 of 2 (One)`], '2 of 2 (Two)'],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const command of ['update', 'patch']) {
+        test(`#7459: ${command} of \`${LABELS[spelling]('Phase')}\` with ${name} -> exit 1, nothing written`, (t) => {
+          const args = command === 'update' ? ['update', 'Phase', value] : ['patch', '--Phase', value];
+          const state = settled7459(['# Project State', '', ...lines(LABELS[spelling]('Phase'))])
+            .replace(/^current_phase: .*$/m, `current_phase: ${stored}`);
+          const project = project7459(t, { state });
+          const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+          assert.strictEqual(exitCode, 1, stderr);
+          assert.strictEqual(project.read(), state);
+        });
+      }
+    }
+  }
+
+  // #7459: two lines that make the key the same value are no conflict, whatever
+  // their texts; each owner says what a text makes of its key.
+  for (const [name, field, lines, value, key, want] of [
+    ['one status in two words', 'Status', ['**Status**: Ready', 'Status: Executing'], 'Executing Phase 1', 'status', 'executing'],
+    ['the text the line already has', 'Status', ['**Status**: In progress', 'Status: Executing'], 'In progress', 'status', 'executing'],
+  ]) {
+    for (const command of ['update', 'patch']) {
+      test(`#7459: ${command} of \`${field}\` over ${name} -> exit 0, twice`, (t) => {
+        const args = command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value];
+        const state = settled7459(['# Project State', '', '## Current Position', '', ...lines]);
+        const project = project7459(t, { state });
+        const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+        assert.strictEqual(exitCode, 0, stderr);
+        const once = project.read();
+        const fm = fmOf7459(once);
+        assert.strictEqual(String(fm[key]), want);
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(project.read(), once);
+      });
+    }
+  }
+
+  // #7459 table property: begin
+  // Structured lines and one decision table over them; nothing here asks the
+  // program's readers. What the shipped readers do, as far as it matters:
+  //
+  //   `**F:**`     read; the first in the document goes before any `F:` line
+  //   `F:`         read; the first in the document
+  //   `**F**:`     read by none, until the command writes it
+  //   empty value  gives nothing
+  //   `Phase:`     read from `## Current Position` only (`place` pos), else anywhere
+  //   number       `Current Phase:`, else the `Phase:` line's
+  //   name         `Current Phase Name:`, else the `Phase:` line's
+  //   description  `Last Activity Description:`, else the activity line's prose
+  //
+  // The writer takes the first `**F:**` or `**F**:` line, else the first `F:`,
+  // and keeps the prose of an activity line that is given a bare date.
+  const VOCAB = {
+    'Current Phase': { '': {}, 1: { current_phase: '1' }, 2: { current_phase: '2' }, '02': { current_phase: '02' } },
+    'Current Phase Name': { '': {}, One: { current_phase_name: 'One' }, Two: { current_phase_name: 'Two' } },
+    Phase: {
+      '': {}, Blocked: {}, 2: { current_phase: '2' },
+      '1 of 2 (One)': { current_phase: '1', current_phase_name: 'One' },
+      '2 of 2 (Two)': { current_phase: '2', current_phase_name: 'Two' },
+      '02 of 2 (Two)': { current_phase: '02', current_phase_name: 'Two' },
+      '01 of 2 (One)': { current_phase: '01', current_phase_name: 'One' },
+    },
+    'Last Activity': {
+      '': {},
+      '2026-01-01 — did a thing': { last_activity: '2026-01-01', last_activity_desc: 'did a thing' },
+      '2026-02-02': { last_activity: '2026-02-02' },
+      '2026-02-02 — new': { last_activity: '2026-02-02', last_activity_desc: 'new' },
+    },
+    'Last Activity Description': { '': {}, x: { last_activity_desc: 'x' }, y: { last_activity_desc: 'y' } },
+    'Current Plan': { '': {}, 1: { current_plan: '1' }, 2: { current_plan: '2' } },
+    // Several texts make one key.
+    Status: {
+      '': {}, Paused: { status: 'paused' }, Executing: { status: 'executing' },
+      'Executing Phase 1': { status: 'executing' }, 'In progress': { status: 'executing' },
+    },
+  };
+  const FAMILIES = [['Current Phase', 'Current Phase Name', 'Phase'], ['Last Activity', 'Last Activity Description'], ['Current Plan'], ['Status']];
+  const FEEDS = {
+    'Current Phase': ['current_phase'],
+    'Current Phase Name': ['current_phase_name'],
+    Phase: ['current_phase', 'current_phase_name'],
+    'Last Activity': ['last_activity', 'last_activity_desc'],
+    'Last Activity Description': ['last_activity_desc'],
+    'Current Plan': ['current_plan'],
+    Status: ['status'],
+  };
+  const STALE = {
+    current_phase: '7', current_phase_name: 'Old', current_plan: '7', status: 'verifying',
+    last_activity: '2025-01-01', last_activity_desc: 'old',
+  };
+  // What the table says of a key the written lines give nothing: the plain
+  // spelling's value, or, for a name no line gives, the name rule.
+  const TWIN = 'the plain spelling';
+  const NAME_RULE = 'gone with its number';
+  const meaning = (label, value) => {
+    if (value === undefined) return {};
+    if (label !== 'Last Activity') return VOCAB[label][value];
+    const [date, prose] = value.split(' — ');
+    return value === '' ? {} : { last_activity: date, ...(prose ? { last_activity_desc: prose } : {}) };
+  };
+  const gives = (lines, scoped) => {
+    const of = (label) => {
+      const read = lines.filter((l) => l.label === label && l.spelling !== 'outer' && l.value !== ''
+        && !(scoped && label === 'Phase' && l.place !== 'pos'));
+      return meaning(label, (read.find((l) => l.spelling === 'inner') ?? read[0])?.value);
+    };
+    const phase = of('Phase');
+    const activity = of('Last Activity');
+    return {
+      current_phase: of('Current Phase').current_phase ?? phase.current_phase,
+      current_phase_name: of('Current Phase Name').current_phase_name ?? phase.current_phase_name,
+      current_plan: of('Current Plan').current_plan,
+      status: of('Status').status,
+      last_activity: activity.last_activity,
+      last_activity_desc: of('Last Activity Description').last_activity_desc ?? activity.last_activity_desc,
+    };
+  };
+  const samePhase = (a, b) => a !== undefined && b !== undefined && Number(a) === Number(b);
+  const same = (key, a, b) => a === b || (key === 'current_phase' && samePhase(a, b));
+  const target = (lines, label) => {
+    const bold = lines.findIndex((l) => l.label === label && l.spelling !== 'plain');
+    return bold >= 0 ? bold : lines.findIndex((l) => l.label === label);
+  };
+  /** The keys of the written lines, and those two lines give two values. */
+  const decide = (lines, writes, section) => {
+    const at = writes.map((w) => target(lines, w.label));
+    const after = lines.map((line, i) => {
+      const write = writes[at.indexOf(i)];
+      if (write === undefined) return line;
+      const prose = line.label === 'Last Activity' && /^\d{4}-\d{2}-\d{2}$/.test(write.value) ? line.value.split(' — ')[1] : undefined;
+      return { ...line, value: prose ? `${write.value} — ${prose}` : write.value };
+    });
+    const written = (_line, i) => at.includes(i);
+    const readable = (line) => (line.spelling === 'outer' ? { ...line, spelling: 'inner' } : line);
+    const mine = after.filter(written).map(readable);
+    const rest = after.filter((line, i) => !written(line, i));
+    const said = gives(mine, false);
+    const other = gives(rest, section);
+    const position = section ? gives(rest.filter((l) => l.place === 'pos'), true) : {};
+    const actual = gives(after, section);
+    const sync = gives(after.map((line, i) => (written(line, i) ? readable(line) : line)), section);
+    const want = {};
+    const conflicts = [];
+    for (const key of new Set(writes.flatMap((w) => FEEDS[w.label]))) {
+      const second = !writes.some((w) => FEEDS[w.label][0] === key && w.value !== '')
+        && writes.some((w) => FEEDS[w.label].indexOf(key) > 0);
+      if (said[key] !== undefined) {
+        const alone = section && mine.some((l) => l.place === 'pos' && gives([l], false)[key] !== undefined)
+          && position[key] === undefined;
+        if (other[key] === undefined) want[key] = said[key];
+        else if (same(key, other[key], said[key])) want[key] = sync[key];
+        else if (actual[key] === said[key] || alone) want[key] = said[key];
+        else if (second) want[key] = sync[key];
+        else {
+          want[key] = said[key];
+          conflicts.push(key);
+        }
+      } else {
+        want[key] = key === 'current_phase_name' && sync[key] === undefined ? NAME_RULE : TWIN;
+      }
+    }
+    return { want, conflicts };
+  };
+  const lineOf = (labels) => fc.constantFrom(...labels).chain((label) => fc.record({
+    label: fc.constant(label),
+    spelling: fc.constantFrom('plain', 'inner', 'outer'),
+    place: fc.constantFrom('pos', 'pos', 'later', 'head'),
+    value: fc.constantFrom(...Object.keys(VOCAB[label])),
+    // An empty line may end in the blank that follows its label.
+    blank: fc.boolean(),
+  }));
+  const writeOf = (label) => fc.record({ label: fc.constant(label), value: fc.constantFrom(...Object.keys(VOCAB[label])) });
+  // `bare`: Current Position holds no line. `twin`: its text stands above it too.
+  const inDocument = (all, { bare, twin }) => {
+    const moved = bare ? all.map((l) => (l.place === 'pos' ? { ...l, place: 'later' } : l)) : all;
+    const [head, pos, later] = ['head', 'pos', 'later'].map((place) => moved.filter((l) => l.place === place));
+    return [...head, ...(twin ? pos.map((l) => ({ ...l, place: 'twin' })) : []), ...pos, ...later];
+  };
+  // `section`: the file has a Current Position. `status`: the header lines stand under `## Status`.
+  const layout = fc.record({
+    bare: fc.constantFrom(false, false, false, true), twin: fc.constantFrom(false, false, true),
+    section: fc.constantFrom(true, true, true, false), status: fc.boolean(),
+  });
+  const tables = fc.tuple(layout, ...FAMILIES.map((labels) => fc.array(lineOf(labels), { minLength: 1, maxLength: 3 })))
+    .chain(([shape, ...families]) => {
+      const lines = inDocument(families.flat(), shape);
+      const labels = [...new Set(lines.map((l) => l.label))];
+      return fc.record({
+        shape: fc.constant(shape),
+        lines: fc.constant(lines),
+        writes: fc.shuffledSubarray(labels, { minLength: 1, maxLength: 2 }).chain((picked) => fc.tuple(...picked.map(writeOf))),
+        right: fc.record(Object.fromEntries(Object.keys(STALE).map((key) => [key, fc.boolean()]))),
+        command: fc.constantFrom('update', 'patch'),
+      });
+    });
+  const followsTable = (t, { shape: { twin, section, status }, lines, writes, right, command }) => {
+    const read = gives(lines, section);
+    const stored = Object.fromEntries(Object.keys(STALE)
+      .map((key) => [key, right[key] ? read[key] : STALE[key]]).filter(([, value]) => value !== undefined));
+    const text = (l) => `${LABELS[l.spelling](l.label)}${l.value === '' && !l.blank ? '' : ' '}${l.value}`;
+    const file = (all) => {
+      const of = (place) => all.filter((l) => l.place === place).map(text);
+      return lines7459(
+        '---', 'gsd_state_version: "1.0"', 'milestone: v3.0.0', `milestone_name: ${NAME7459}`,
+        ...Object.entries(stored).map(([key, value]) => `${key}: "${value}"`), '---', '',
+        '# Project State', '', ...(status ? ['## Status', ''] : []), ...of('head'), '',
+        ...(twin ? ['## Snapshot', '', ...of('twin'), ''] : []),
+        section ? '## Current Position' : '## Position', '', ...of('pos'), '',
+        '## Archive', '', ...of('later'),
+      );
+    };
+    const state = file(lines);
+    const args = command === 'update' && writes.length === 1
+      ? ['state', 'update', writes[0].label, writes[0].value]
+      : ['state', 'patch', ...writes.flatMap((w) => [`--${w.label}`, w.value])];
+    const project = project7459(t, { state });
+    const { exitCode, stderr } = cli7459(project, args);
+    const once = project.read();
+    const { want, conflicts } = decide(lines, writes, section);
+    const note = `${JSON.stringify(args)} over\n${state}-> ${exitCode} ${stderr}\n${once}`;
+    if (conflicts.length > 0) assert.deepStrictEqual([exitCode, once === state], [1, true], note);
+    else assert.strictEqual(exitCode, 0, note);
+    // `status: unknown` is the sync's word for a file that gives none.
+    const read7459 = (content) => {
+      const fm = fmOf7459(content);
+      return Object.fromEntries(Object.keys(want).map((key) => [key,
+        fm[key] === undefined || (key === 'status' && fm[key] === 'unknown') ? undefined : String(fm[key])]));
+    };
+    if (exitCode === 0) {
+      const got = read7459(once);
+      // Two spellings of one phase are one value.
+      if (samePhase(got.current_phase, want.current_phase)) got.current_phase = want.current_phase;
+      const plain = Object.keys(want).filter((key) => want[key] === TWIN);
+      // The same project with its written lines in each spelling that leaves them the lines written.
+      const at = writes.map((w) => target(lines, w.label));
+      for (const spelling of plain.length === 0 ? [] : Object.keys(LABELS)) {
+        const respelled = lines.map((l, i) => (at.includes(i) ? { ...l, spelling } : l));
+        if (writes.some((w, j) => target(respelled, w.label) !== at[j])) continue;
+        const other = project7459(t, { state: file(respelled) });
+        const result = cli7459(other, args);
+        // A `**F**:` line is read by none, so a given value may still be refused there.
+        if (spelling === 'outer' && result.exitCode !== 0) continue;
+        assert.strictEqual(result.exitCode, 0, `${spelling}: ${result.stderr}\n${note}`);
+        const same7459 = read7459(other.read());
+        assert.deepStrictEqual(plain.map((key) => got[key]), plain.map((key) => same7459[key]), `${spelling}\n${note}`);
+      }
+      for (const key of plain) want[key] = got[key];
+      if (want.current_phase_name === NAME_RULE) {
+        const fm = fmOf7459(once);
+        const phase = fm.current_phase === undefined ? undefined : String(fm.current_phase);
+        const stays = phase === stored.current_phase || samePhase(phase, stored.current_phase);
+        want.current_phase_name = stays ? stored.current_phase_name : undefined;
+      }
+      assert.deepStrictEqual(got, want, note);
+    }
+    cli7459(project, args);
+    assert.strictEqual(project.read(), once, note);
+  };
+  // #7459 table property: end
+
+  test('#7459: every key of a written line is what the decision table makes of the lines, and a repeat changes nothing', (t) => {
+    fc.assert(fc.property(tables, (input) => followsTable(t, input)), { numRuns: 120 });
+  });
+});
+
+describe('#7459 row 11: `Progress` with phases measured', () => {
+  const stale = () => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? 'Progress: [░░░░░░░░░░] 0%' : l)));
+  const assertNames17 = (reason) => {
+    assert.ok(reason.includes('17'), reason);
+    assert.ok(!/not found/i.test(reason), reason);
+  };
+  for (const [name, state] of [['a right bar', settled7459], ['a stale bar', stale]]) {
+    test(`#7459 row 11: update Progress 50% over ${name} -> updated:false, the reason names the measured percent`, (t) => {
+      const { after, json } = run7459(t, ['update', 'Progress', '50%'], { state: state() });
+      assert.strictEqual(json.updated, false);
+      assertNames17(json.reason);
+      assert.match(after, /^Progress: \[██░░░░░░░░\] 17%$/m);
+    });
+
+    test(`#7459 row 11: patch Progress 50% over ${name} -> failed, the reason names the measured percent`, (t) => {
+      const { json } = run7459(t, ['patch', '--Progress', '50%'], { state: state() });
+      assert.deepStrictEqual([json.updated.includes('Progress'), json.failed], [false, ['Progress']]);
+      assertNames17(json.reasons.Progress);
+    });
+  }
+
+  test('#7459 row 11b: update Progress with the measured percent -> updated', (t) => {
+    assert.strictEqual(run7459(t, ['update', 'Progress', '17%']).json.updated, true);
+  });
+
+  test('#7459 row 11b: patch Progress with the measured percent -> updated', (t) => {
+    const { json } = run7459(t, ['patch', '--Progress', '17%']);
+    assert.deepStrictEqual([json.updated.includes('Progress'), json.failed], [true, []]);
+  });
+});
+
+describe('#7459 row 18: `preserved` names what the file holds', () => {
+  test('#7459 row 18: every preserved name is a body line or a frontmatter key, with its earlier value', (t) => {
+    const before = settled7459(BODY7459.slice(0, BODY7459.indexOf('## Session')))
+      .replace('current_phase_name: One', 'current_phase_name: Handset').replace('status: executing', 'status: paused');
+    const { after, json } = run7459(t, ['update', 'Plan', '2 of 3'], { state: before });
+    // A frontmatter key and a body line.
+    assert.deepStrictEqual(json.preserved, ['current_phase_name', 'Status']);
+    assert.strictEqual(fmOf7459(after).current_phase_name, 'Handset');
+    assert.strictEqual(stateDocument.stateExtractField(frontmatterLib.stripFrontmatter(after), 'Status'), 'Ready to execute');
+  });
+});
+
+describe('#7459 row 21: update-progress measures at the locked moment', () => {
+  const assert33 = (content) => assert.match(content, /^Progress: \[[█░]{10}\] 33%$/m);
+
+  test('#7459 row 21: a summary added just before the lock -> the percent counts it', (t) => {
+    const project = project7459(t);
+    atLock7459(t, 1, () => project.summarize(2));
+    const { exitCode, json } = cli7459(project, ['state', 'update-progress']);
+    assert.strictEqual(exitCode, 0);
+    assert.deepStrictEqual([json.percent, json.completed, json.total], [33, 2, 3]);
+    assert33(project.read());
+  });
+
+  test('#7459 row 21: after an earlier scan in the same process -> the percent counts the new summary', (t) => {
+    const project = project7459(t);
+    const ctx = require('../gsd-core/bin/lib/project-context.cjs').resolveProjectContext(project.dir);
+    const call = () => captureFdSync(1, () => stateLib.cmdStateUpdateProgress(ctx, false));
+    call();
+    project.summarize(2);
+    call();
+    assert33(project.read());
+  });
+});
+
+describe('#7459 row 22: update-progress declines and draws', () => {
+  const bar = 'Progress: [██░░░░░░░░] 17%';
+  const done = { updated: true, percent: 17, completed: 1, total: 3, bar: '[██░░░░░░░░] 17%' };
+  const declines = [
+    ['an unscoped milestone', { roadmap: UNSCOPED7459 }, {
+      updated: false,
+      hint: 'Cause: STATE.md names milestone "v3.0.0", but ROADMAP.md has no milestone heading for it. ' +
+        'Fix: add a heading for "v3.0.0" above its phases in ROADMAP.md, or correct the milestone field in STATE.md.',
+      reason: 'phase scope is unscoped, not complete',
+    }],
+    ['no ROADMAP.md', { roadmap: null }, { updated: false, reason: 'phase scope is unreadable, not complete' }],
+    ['zero plans', { plans: 0 }, {
+      updated: false, reason: 'no plans found in current-milestone phases — STATE.md left unchanged (milestone archived?)',
+    }],
+    ['no bar', { state: settled7459(BODY7459.filter((l) => l !== bar)) }, {
+      updated: false,
+      percent: 17,
+      completed: 1,
+      total: 3,
+      reason: 'no Progress: line found in STATE.md body to update (frontmatter progress data is unaffected)',
+    }],
+  ];
+  for (const [name, options, output] of declines) {
+    test(`#7459 row 22: ${name} -> the same text, exit 0, file untouched`, (t) => {
+      const { after, json } = run7459(t, ['update-progress'], options);
+      assert.deepStrictEqual(json, output);
+      assert.strictEqual(after, options.state ?? settled7459());
+    });
+  }
+
+  test('#7459 row 22b: a fenced `Progress:` above the real line -> the real line gets the bar', (t) => {
+    const empty = 'Progress: [░░░░░░░░░░] 0%';
+    const before = settled7459(BODY7459.flatMap((l) => (l === bar ? ['```', empty, '```', '', empty] : [l])));
+    const { after, json } = run7459(t, ['update-progress'], { state: before });
+    assert.strictEqual(after, before.replace(`\`\`\`\n\n${empty}\n`, () => `\`\`\`\n\n${bar}\n`));
+    assert.deepStrictEqual(json, done);
+  });
+
+  test('#7459 row 22c: text after the bar -> kept', (t) => {
+    const before = settled7459(BODY7459.map((l) => (l === bar ? 'Progress: [░░░░░░░░░░] 0% (1 of 3 plans)' : l)));
+    const { after, json } = run7459(t, ['update-progress'], { state: before });
+    assert.strictEqual(after, settled7459(BODY7459.map((l) => (l === bar ? `${bar} (1 of 3 plans)` : l))));
+    assert.deepStrictEqual(json, done);
+  });
+
+  test('#7459 row 22c: a bar that is already right -> updated:true', (t) => {
+    const { after, json } = run7459(t, ['update-progress']);
+    assert.strictEqual(after, settled7459());
+    assert.deepStrictEqual(json, done);
+  });
+});
+
+describe('#7459 rows 25 to 27: other sessions, line endings, workstreams, spellings', () => {
+  const ST = 'Status: Ready to execute';
+  const paused = [['status: executing', 'status: paused'], [ST, 'Status: Paused']];
+  const others = [
+    ['another field', 'Last activity: 2026-01-01 — did a thing', 'Last activity: 2026-03-03 — theirs'],
+    ['the same field', ST, 'Status: theirs'],
+  ];
+  for (const [name, from, to] of others) {
+    test(`#7459 row 25: another session changes ${name} before the lock -> the write works on that text`, (t) => {
+      const project = project7459(t);
+      atLock7459(t, 1, () => fs.writeFileSync(project.statePath, edit7459(project.read(), [[from, to]])));
+      assert.strictEqual(cli7459(project, ['state', 'update', 'Status', 'Paused']).exitCode, 0);
+      const after = project.read();
+      assert.match(after, /^Status: Paused$/m);
+      assert.strictEqual(fmOf7459(after).status, 'paused');
+      if (name === 'another field') assert.ok(after.includes(`\n${to}\n`), after);
+    });
+  }
+
+  test('#7459 row 26: a CRLF file -> today\'s bytes', (t) => {
+    const before = settled7459().replace(/\n/g, '\r\n');
+    const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: before });
+    assert.strictEqual(after, edit7459(settled7459(), paused));
+  });
+
+  test('#7459 row 26: no frontmatter -> the body written, the new keys reported', (t) => {
+    const { after, json } = run7459(t, ['update', 'Status', 'Paused'], { state: lines7459(...BODY7459) });
+    assert.strictEqual(frontmatterLib.stripFrontmatter(after).replace(/^\n+/, ''),
+      lines7459(...BODY7459.map((l) => (l === ST ? 'Status: Paused' : l))));
+    assert.deepStrictEqual(json, { updated: true, preserved: [], also_updated: ['gsd_state_version', 'milestone', 'milestone_name'] });
+  });
+
+  test('#7459 row 26: --ws -> the workstream file is written, the root file is not', (t) => {
+    const project = project7459(t);
+    const ws = path.join(project.dir, '.planning', 'workstreams', 'w1');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'STATE.md'), settled7459());
+    fs.writeFileSync(path.join(ws, 'ROADMAP.md'), ROADMAP7459);
+    assert.strictEqual(cli7459(project, ['state', 'update', 'Status', 'Paused', '--ws', 'w1']).exitCode, 0);
+    const written = fs.readFileSync(path.join(ws, 'STATE.md'), 'utf-8');
+    assert.match(written, /^Status: Paused$/m);
+    assert.strictEqual(fmOf7459(written).status, 'paused');
+    assert.strictEqual(project.read(), settled7459());
+  });
+
+  const pairs = [
+    ['Status', 'STATUS', []], ['Plan', 'plan', []], ['Stopped at', 'Stopped At', []],
+    ['Phase', 'phase', ['Current Phase', 'Current Phase Name']],
+    ['Last Activity', 'last activity', ['last_activity', 'Last Activity Description']],
+  ];
+  for (const [a, b, extra] of pairs) {
+    for (const [first, second] of [[a, b], [b, a]]) {
+      test(`#7459 row 27: patch --${first} then --${second} -> the last value, both updated`, (t) => {
+        const { after, json } = run7459(t, ['patch', `--${first}`, 'X1', `--${second}`, 'X2']);
+        assert.deepStrictEqual(json, { updated: [first, second, ...extra], failed: [] });
+        assert.ok(after.includes(': X2\n'), after);
+        assert.ok(!after.includes('X1'), after);
+      });
+    }
+  }
+
+  test('#7459 row 27: patch Progress in two spellings, plans measured -> both failed, the file stays', (t) => {
+    const { after, json } = run7459(t, ['patch', '--Progress', 'X1', '--progress', 'X2']);
+    assert.deepStrictEqual([json.updated, json.failed], [[], ['Progress', 'progress']]);
+    assert.strictEqual(after, settled7459());
+  });
+});
+
+describe('#7459 row promise-1: a write whose field does not reach the file is refused', () => {
+  // The stub stands where the sync's result leaves the process: nothing earlier can be replaced from outside.
+  // The write has happened by then; row 9c's never-closed fence is the control for "nothing written".
+  test('#7459 row promise-1 (T17): a field dropped on the way to the file -> exit 1, never `updated`', (t) => {
+    const project = project7459(t);
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.platformWriteSync;
+    t.mock.method(projection, 'platformWriteSync', (file, content, options) => real(
+      file, String(file).endsWith('STATE.md') ? content.replace('Status: Paused', 'Status: Ready to execute') : content, options,
+    ));
+    const { exitCode, stderr } = cli7459(project, ['state', 'patch', '--Status', 'Paused', '--Plan', '2 of 3']);
+    assert.strictEqual(exitCode, 1, stderr);
+    assert.match(stderr, /state patch refused/);
+  });
+
+  /**
+   * The write's own sync also makes `change`. The first two texts normalized
+   * that differ from the file are the write's: what the command changed, then
+   * what the sync made of it. What the sync alone makes of the file comes later
+   * and is left as it is.
+   */
+  const strayKey = (t, change) => {
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.normalizeContent;
+    let seen = 0;
+    t.mock.method(projection, 'normalizeContent', (file, content, options) => {
+      const stray = String(file).endsWith('STATE.md') && content !== options?.prior && (seen += 1) <= 2;
+      return real(file, stray ? change(content) : content, options);
+    });
+  };
+  const otherMilestone = (content) => content.replace('milestone: v3.0.0', 'milestone: v9.0.0');
+  const otherRisk = (content) => content.replace('risk_level: low', 'risk_level: high');
+  const custom = () => settled7459().replace('status: executing', 'status: executing\nrisk_level: low');
+  const staleBar = () => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? 'Progress: [░░░░░░░░░░] 0%' : l)));
+  const strays = [
+    ['patch', ['patch', '--Status', 'Paused'], otherMilestone, 'milestone', settled7459],
+    ['update', ['update', 'Status', 'Paused'], otherRisk, 'risk_level', custom],
+    ['update-progress', ['update-progress'], otherMilestone, 'milestone', staleBar],
+  ];
+  for (const [name, args, change, key, fixture] of strays) {
+    test(`#7459 row promise-1: ${name} with a sync that changes \`${key}\` -> exit 1 names it, file untouched`, (t) => {
+      const project = project7459(t, { state: fixture() });
+      strayKey(t, change);
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /outside the declared scope: frontmatter /);
+      assert.ok(stderr.includes(key), stderr);
+      assert.strictEqual(project.read(), fixture());
+    });
+  }
+
+  /**
+   * Of the texts normalized that differ from the file, the second is the one the
+   * check reads as the text to be saved. `sync` is applied to it and to what the
+   * sync makes of the file alone, `stray` to it only.
+   */
+  const strayBody = (t, stray, sync = (c) => c) => {
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.normalizeContent;
+    let seen = 0;
+    t.mock.method(projection, 'normalizeContent', (file, content, options) => {
+      if (!String(file).endsWith('STATE.md')) return real(file, content, options);
+      // Where the sync leaves the file as it is, its text alone is the file's own.
+      if (content === options?.prior) return real(file, seen >= 2 ? sync(content) : content, options);
+      seen += 1;
+      return real(file, seen === 2 ? stray(sync(content)) : content, options);
+    });
+  };
+  const LAST = 'Last session: 2026-01-01T00:00:00.000Z';
+  const adds = (c) => (c.includes('Synced: yes') ? c : c.replace('Resume file: None', 'Resume file: None\nSynced: yes'));
+  const bodyStrays = [
+    ['another line changed', (c) => c.replace('Plan: 1 of 3', 'Plan: 9 of 9'), 'Current Position', 'Session'],
+    ['a line added', (c) => c.replace('Stopped at: before\nResume', 'Stopped at: before\nExtra: line\nResume'), 'Session', 'Current Position'],
+    ['a line dropped', (c) => c.replace(`${LAST}\n`, ''), 'Session', 'Current Position'],
+    ['two lines swapped', (c) => c.replace(`${LAST}\nStopped at: before`, `Stopped at: before\n${LAST}`), 'Session', 'Current Position'],
+    ['a line overwritten by a copy of another', (c) => c.replace('Resume file: None', 'Stopped at: before'), 'Session', 'Current Position'],
+    ['a line duplicated', (c) => c.replace('Plan: 1 of 3 in current phase', '$&\n$&'), 'Current Position', 'Session'],
+    ['the Progress line replaced by a text that marks it', (c) => c.replace(/^Progress: .*$/m, '\u0000Progress'), 'Current Position', 'Session'],
+  ];
+  for (const [what, stray, named, untouched] of bodyStrays) {
+    for (const [how, sync] of [['', undefined], [' beside a line the sync adds', adds]]) {
+      test(`#7459 row promise-1: ${what}${how} -> exit 1 names \`${named}\`, file untouched`, (t) => {
+        const project = project7459(t);
+        strayBody(t, stray, sync);
+        const { exitCode, stderr } = cli7459(project, ['state', 'patch', '--Status', 'Paused']);
+        assert.strictEqual(exitCode, 1, stderr);
+        assert.ok(stderr.includes(`section "${named}"`), stderr);
+        assert.ok(!stderr.includes(`section "${untouched}"`), stderr);
+        assert.strictEqual(project.read(), settled7459());
+      });
+    }
+  }
+
+  test('#7459 row promise-1: a line the sync adds by itself -> written', (t) => {
+    const project = project7459(t);
+    strayBody(t, (c) => c, adds);
+    const { exitCode, stderr } = cli7459(project, ['state', 'patch', '--Status', 'Paused']);
+    assert.strictEqual(exitCode, 0, stderr);
+  });
+
+  test('#7459 row promise-1: a stored placeholder the sync heals by itself -> written', (t) => {
+    const { after } = run7459(t, ['patch', '--Status', 'Paused'], { state: settled7459().replace(NAME7459, 'milestone') });
+    assert.deepStrictEqual([fmOf7459(after).milestone_name, fmOf7459(after).status], [NAME7459, 'paused']);
+  });
+
+  test('#7459 row promise-1: `Status` and `Phase` carry the keys they feed -> written', (t) => {
+    const { after } = run7459(t, ['patch', '--Status', 'Paused', '--Phase', '2 of 2 (Two)']);
+    const fm = fmOf7459(after);
+    assert.deepStrictEqual([fm.status, String(fm.current_phase), fm.current_phase_name], ['paused', '2', 'Two']);
+  });
+
+  test('#7459 row promise-1: `Total Phases` recounts stale progress counters -> written', (t) => {
+    const state = settled7459([...BODY7459, '', 'Total Phases: 9']).replace('  total_plans: 3', '  total_plans: 9');
+    const { after, json } = run7459(t, ['patch', '--Total Phases', '8'], { state });
+    assert.strictEqual(Number(fmOf7459(after).progress.total_plans), 3);
+    assert.ok(json.updated.includes('Total Phases'), JSON.stringify(json));
+  });
+});
+
+describe('#7459 row P: properties', () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const word = fc.constantFrom('alpha', 'bravo', 'kilo7', 'q|r', '$&', '#x', 'zulu');
+  const value = fc.array(word, { minLength: 1, maxLength: 3 }).map((words) => words.join(' '));
+  const ST = 'Status: Ready to execute';
+  const at = BODY7459.indexOf('## Session');
+  const position = BODY7459.slice(0, at);
+  const session = BODY7459.slice(at);
+  const body = fc.record({
+    sessionFirst: fc.boolean(),
+    bold: fc.boolean(),
+    archive: fc.boolean(),
+    fence: fc.boolean(),
+  }).map(({ sessionFirst, bold, archive, fence }) => {
+    const current = position.flatMap((l) => (fence && l === ST ? ['```', 'Status: fenced', '```', l] : [l]));
+    const [title, blank, ...rest] = current;
+    const sections = sessionFirst ? [...session, '', ...rest] : [...rest, ...session, ''];
+    const out = [
+      title, blank, ...sections,
+      ...(bold ? ['## Decisions', '', '**Status:** entry', ''] : []),
+      ...(archive ? ['## Archive', '', 'Stopped at: ancient'] : []),
+    ];
+    // A write ends the file with one newline, so the fixture does too.
+    while (out.at(-1) === '') out.pop();
+    return out;
+  });
+  const field = fc.constantFrom(['Status', 'status'], ['Stopped at', 'stopped_at'], ['Plan', null]);
+
+  test('#7459 row P1: one field written -> one body line changes, and its key follows', (t) => {
+    const project = project7459(t);
+    fc.assert(fc.property(body, field, value, (lines, [name, key], text) => {
+      const before = settled7459(lines);
+      fs.writeFileSync(project.statePath, before);
+      const { exitCode, stderr } = cli7459(project, ['state', 'update', name, text]);
+      assert.strictEqual(exitCode, 0, stderr);
+      const after = project.read();
+      const old = frontmatterLib.stripFrontmatter(before).split('\n');
+      const now = frontmatterLib.stripFrontmatter(after).split('\n');
+      assert.strictEqual(now.length, old.length, after);
+      const changed = now.filter((line, i) => line !== old[i]);
+      assert.strictEqual(changed.length, 1, after);
+      assert.ok(changed[0].endsWith(` ${text}`) && changed[0].includes(`${name}:`), changed[0]);
+      if (key !== null) assert.strictEqual(fmOf7459(after)[key], text, after);
+    }), { seed: 7459, numRuns: 60 });
+  });
+
+  const named = fc.uniqueArray(
+    fc.constantFrom('Status', 'Plan', 'Phase', 'Stopped at', 'Current focus', 'Progress', 'milestone', 'risk_level'),
+    { minLength: 1, maxLength: 4 },
+  );
+
+  test('#7459 row P2: `updated`, `failed` and `skipped` are disjoint and hold every named field', (t) => {
+    const project = project7459(t);
+    fc.assert(fc.property(named, value, (names, text) => {
+      fs.writeFileSync(project.statePath, settled7459());
+      const { exitCode, json } = cli7459(project, ['state', 'patch', ...names.flatMap((n) => [`--${n}`, text])]);
+      assert.strictEqual(exitCode, 0);
+      const lists = [json.updated, json.failed, (json.skipped ?? []).map((row) => row.field)];
+      for (const name of names) assert.strictEqual(lists.filter((list) => list.includes(name)).length, 1, `${name}: ${JSON.stringify(json)}`);
+    }), { seed: 7459, numRuns: 40 });
+  });
+
+  test('#7459 row P4: the same write twice -> the second changes nothing', (t) => {
+    const project = project7459(t);
+    fc.assert(fc.property(body, field, value, (lines, [name], text) => {
+      fs.writeFileSync(project.statePath, settled7459(lines));
+      assert.strictEqual(cli7459(project, ['state', 'update', name, text]).exitCode, 0);
+      const first = project.read();
+      assert.strictEqual(cli7459(project, ['state', 'update', name, text]).exitCode, 0);
+      assert.strictEqual(project.read(), first);
+    }), { seed: 7459, numRuns: 40 });
+  });
+});
+
+describe('#7459 rows 9d and 27: the body check accepts what the writer wrote, wherever it stands', () => {
+  const totals = () => settled7459([...BODY7459, '', 'Total Phases: 3'])
+    .replace('  completed_phases: 0', '  completed_phases: 1');
+  for (const [name, args] of [
+    ['update', ['update', 'Total Phases', '4']],
+    ['patch', ['patch', '--Total Phases', '4', '--Status', 'Planning']],
+  ]) {
+    test(`#7459 row 9d: \`${name}\` of a total with completed phases and no phases folder -> written`, (t) => {
+      const { after } = run7459(t, args, { state: totals(), plans: 0 });
+      assert.match(after, /^Total Phases: 4$/m);
+    });
+  }
+
+  test('#7459 row 9d: an indented twin above the session line -> the session line is written', (t) => {
+    const state = settled7459(BODY7459.map((l) => (l === 'Resume file: None' ? '  Resume file: a.md\nResume file: None' : l)));
+    const { after, json } = run7459(t, ['update', 'Resume file', 'x'], { state });
+    assert.strictEqual(json.updated, true, JSON.stringify(json));
+    assert.match(after, /^ {2}Resume file: a\.md\nResume file: x$/m);
+  });
+
+  for (const args of [['update', 'Current Position', 'x'], ['patch', '--Current Position', 'x']]) {
+    test(`#7459 row 9d: \`${args[0]}\` of a body line named like a section -> the line is written`, (t) => {
+      const state = settled7459(BODY7459.map((l) => (l === 'Plan: 1 of 3 in current phase' ? `${l}\nCurrent Position: old` : l)));
+      const { after } = run7459(t, args, { state });
+      assert.match(after, /^Current Position: x$/m);
+    });
+  }
+
+  test('#7459 row P1: an ordinary write whose value readers find is never refused', (t) => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    const projects = { true: project7459(t), false: project7459(t, { plans: 0 }) };
+    const document = fc.record({
+      phases: fc.boolean(),
+      completed: fc.constantFrom(0, 1),
+      header: fc.boolean(),
+      heading: fc.constantFrom('## Session', '## Session Continuity'),
+      twin: fc.constantFrom(null, '  ', ''),
+      twinLabel: fc.constantFrom('Resume file', 'Last session'),
+      totals: fc.boolean(),
+      named: fc.boolean(),
+    });
+    const target = fc.constantFrom(
+      ['Total Phases', '4'], ['Total Plans in Phase', '5'], ['Resume file', 'x.md'], ['Status', 'Paused'],
+      ['Current Position', 'there'], ['Plan', '2 of 3'], ['total phases', '6'], ['Total Phases', 'many'],
+    );
+    fc.assert(fc.property(document, target, fc.constantFrom('update', 'patch'), (d, [field, text], verb) => {
+      const lines = [
+        ...(d.header ? ['# Project State', ''] : []),
+        '## Current Position', '', 'Phase: 1 of 2 (One)', 'Plan: 1 of 3 in current phase', 'Status: Ready to execute',
+        ...(d.named ? ['Current Position: old'] : []),
+        ...(d.totals ? ['Total Phases: 3', 'Total Plans in Phase: 2'] : []),
+        '', 'Progress: [███░░░░░░░] 33%', '',
+        d.heading, '',
+        ...(d.twin === null ? [] : [`${d.twin}${d.twinLabel}: a`]),
+        'Last session: 2026-01-01T00:00:00.000Z', 'Stopped at: before', 'Resume file: None',
+      ];
+      const label = field.toLowerCase();
+      const present = lines.some((l) => l.toLowerCase().startsWith(`${label}:`));
+      fc.pre(present);
+      const project = projects[d.phases];
+      fs.writeFileSync(project.statePath, settled7459(lines).replace('  completed_phases: 0', `  completed_phases: ${d.completed}`));
+      const args = verb === 'update' ? ['update', field, text] : ['patch', `--${field}`, text];
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 0, `${args.join(' ')}: ${stderr}`);
+      assert.ok(project.read().split('\n').some((l) => l.toLowerCase() === `${label}: ${text}`.toLowerCase()), project.read());
+      assert.doesNotMatch(project.read(), /NaN/);
+    }), { seed: 7459, numRuns: 120 });
+  });
+});
+
+describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
+  const bar = (label, percent) => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? `${label} [██░░░░░░░░] 17%` : l)))
+    .replace('  percent: 17', `  percent: ${percent}`);
+
+  for (const args of [['update', 'Progress', '50%'], ['patch', '--Progress', '50%']]) {
+    test(`#7459 row 9d: \`${args[0]}\` of a line with the colon outside the bold -> exit 1, nothing written`, (t) => {
+      const project = project7459(t, { state: bar('**Progress**:', 17) });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Progress"/);
+      assert.strictEqual(project.read(), bar('**Progress**:', 17));
+    });
+  }
+
+  test('#7459 row 9d: `**Progress**:` beside a `Progress:` line -> exit 1, nothing written', (t) => {
+    const state = bar('Progress:', 17).replace('Progress: [', '**Progress**: 17%\nProgress: [');
+    const project = project7459(t, { state });
+    const { exitCode, stderr } = cli7459(project, ['state', 'update', 'Progress', '50%']);
+    assert.strictEqual(exitCode, 1, stderr);
+    assert.match(stderr, /did not land: "Progress"/);
+    assert.strictEqual(project.read(), state);
+  });
+
+  test('#7459 row 22: words over a counted bar with nothing measured -> not `updated`, the percent named', (t) => {
+    const state = bar('Progress:', 33).replace('  completed_phases: 0', '  completed_phases: 1').replace('  total_plans: 3', '  total_plans: 0');
+    const roadmap = `${ROADMAP7459}\n\n### Phase 3: Three\n\n**Goal**: c\n`;
+    const project = project7459(t, { state, roadmap, plans: 0 });
+    fs.mkdirSync(path.join(project.dir, '.planning', 'phases'), { recursive: true });
+    const { exitCode, stderr, json } = cli7459(project, ['state', 'update', 'Progress', 'words']);
+    assert.strictEqual(exitCode, 0, stderr);
+    assert.match(project.read(), /^Progress: \[███░░░░░░░\] 33%$/m);
+    assert.strictEqual(json.updated, false, JSON.stringify(json));
+    assert.match(json.reason, /is recounted from the phases and shows 33%, not the value given/);
+  });
+
+  for (const args of [['update', 'Progress', ''], ['patch', '--Progress', '']]) {
+    test(`#7459 row 9d: \`${args[0]}\` of an empty value onto a line with the colon outside the bold -> exit 1, nothing written`, (t) => {
+      const project = project7459(t, { state: bar('**Progress**:', 17) });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Progress"/);
+      assert.strictEqual(project.read(), bar('**Progress**:', 17));
+    });
+  }
+
+  // Each state, and the value each value name stands for.
+  const states = {
+    'plans on disk': {},
+    'an empty phases folder': { plans: 0 },
+    'no phases folder, stored counts': { plans: 0, noFolder: true },
+    'an incomplete scope': { roadmap: UNSCOPED7459 },
+    'no frontmatter': { state: lines7459(...BODY7459), plans: 0, noFolder: true },
+  };
+  const values = { 'the stored percent': '17%', 'another percent': '50%', 'a clamped percent': '999%', words: 'words', empty: '' };
+  const NAMED = { '17%': 17, '50%': 50, '999%': 100, words: undefined, '': undefined };
+  const judged = (t, { noFolder, ...options }, args) => {
+    const project = project7459(t, options);
+    if (noFolder) cleanup(path.join(project.dir, '.planning', 'phases'));
+    const { exitCode, stderr, json } = cli7459(project, ['state', ...args]);
+    assert.strictEqual(exitCode, 0, stderr);
+    const content = project.read();
+    const line = /^Progress: ?(.*)$/m.exec(content)[1].trim();
+    const stored = fmOf7459(content).progress?.percent;
+    return { json, content, line, percent: stored === undefined ? undefined : Number(stored) };
+  };
+
+  for (const [stateName, options] of Object.entries(states)) {
+    for (const [valueName, value] of Object.entries(values)) {
+      for (const args of [['update', 'Progress', value], ['patch', '--Progress', value]]) {
+        test(`#7459 row 11: \`${args[0]}\`, ${valueName}, ${stateName} -> \`updated\` says what the file holds`, (t) => {
+          const { json, content, line, percent } = judged(t, options, args);
+          const named = NAMED[value];
+          const differs = named !== undefined && percent !== undefined && named !== percent;
+          const landed = (named !== undefined && named === percent) || (line === value && !differs);
+          const updated = args[0] === 'update' ? json.updated : json.updated.includes('Progress');
+          assert.strictEqual(updated, landed, `${JSON.stringify(json)}\n${content}`);
+          const reason = args[0] === 'update' ? json.reason : json.reasons?.Progress;
+          assert.strictEqual(
+            reason?.includes(`is recounted from the phases and shows ${percent}%, not the value given`) ?? false,
+            !landed && percent !== undefined,
+            reason,
+          );
+        });
+      }
+    }
+  }
+
+  test('#7459 row 11: words with no phases folder stand in the file -> `updated`', (t) => {
+    const { json, line, percent } = judged(t, states['no phases folder, stored counts'], ['update', 'Progress', 'words']);
+    assert.deepStrictEqual([json.updated, line, percent], [true, 'words', 17]);
+  });
+
+  for (const [name, args] of [['update', ['update', 'progress', '40%']], ['patch', ['patch', '--progress', '40%']]]) {
+    test(`#7459 row 22: \`${name} progress\` in lower case recounts, and names the percent just measured`, (t) => {
+      const project = project7459(t, { state: bar('Progress:', 12) });
+      project.summarize(2);
+      const { json, exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 0, stderr);
+      // Two of three plans and no phase of two complete: the sync measures 33, not the stored 12.
+      assert.match(json.reason ?? json.reasons.progress, /is recounted from the phases and shows 33%, not the value given/);
+      assert.strictEqual(Number(fmOf7459(project.read()).progress.percent), 33);
+    });
+  }
+});
+
+describe('#7459 rows 17, 18 and 27: what a field command takes and reports', () => {
+  const noStatusLine = () => settled7459(BODY7459.filter((l) => !l.startsWith('Status:') && !l.startsWith('Stopped at:')));
+  for (const field of ['status', 'stopped_at']) {
+    test(`#7459 row 17: an empty value for \`${field}\` without a body line -> declined, the key kept`, (t) => {
+      const { json, after } = run7459(t, ['update', field, ''], { state: noStatusLine() });
+      assert.strictEqual(json.updated, false, JSON.stringify(json));
+      assert.match(json.reason, /body-derived/);
+      assert.strictEqual(fmOf7459(after)[field], fmOf7459(noStatusLine())[field]);
+    });
+  }
+
+  const placeholder = roadmap7459('## v3.0.0 milestone (ACTIVE — X)');
+  for (const stored of ['milestone (ACTIVE — X)', 'Milestone (Payments rewrite)', NAME7459]) {
+    test(`#7459 row 5: stored \`${stored}\` under a placeholder heading -> kept`, (t) => {
+      const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: settled7459().replace(NAME7459, stored), roadmap: placeholder });
+      assert.strictEqual(fmOf7459(after).milestone_name, stored);
+    });
+  }
+
+  test('#7459 row 5: a stored placeholder under a heading with a real name -> healed', (t) => {
+    const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: settled7459().replace(NAME7459, 'milestone (ACTIVE — X)') });
+    assert.strictEqual(fmOf7459(after).milestone_name, NAME7459);
+  });
+
+  test('#7459 row 6: a name given to milestone-switch that looks like a placeholder survives the next write', (t) => {
+    const project = project7459(t, { roadmap: roadmap7459('## v3.0.0') });
+    const name = 'Milestone (Payments rewrite)';
+    assert.strictEqual(cli7459(project, ['state', 'milestone-switch', '--milestone', 'v3.0.0', '--name', name]).exitCode, 0);
+    assert.strictEqual(cli7459(project, ['state', 'update', 'Status', 'Paused']).exitCode, 0);
+    assert.strictEqual(fmOf7459(project.read()).milestone_name, name);
+  });
+
+  for (const [field, line] of [['Resume file', 'Resume file'], ['Plan', 'Plan']]) {
+    test(`#7459 row 27: an empty value for the line \`${field}\` through \`patch\` -> \`updated\``, (t) => {
+      const { json, after } = run7459(t, ['patch', `--${field}`, '']);
+      assert.deepStrictEqual([json.updated.includes(field), json.failed], [true, []], JSON.stringify(json));
+      assert.match(after, new RegExp(`^${line}: *$`, 'm'));
+    });
+  }
+
+  test('#7459 row 13: a total that is no number gives no count', (t) => {
+    const state = settled7459([...BODY7459, '', 'Total Phases: 3']);
+    for (const name of ['Total Phases', 'total phases']) {
+      // No phases folder: nothing is scanned, so only the stored total is left.
+      const project = project7459(t, { state, plans: 0 });
+      cleanup(path.join(project.dir, '.planning', 'phases'));
+      assert.strictEqual(cli7459(project, ['state', 'update', name, 'many']).exitCode, 0);
+      assert.doesNotMatch(project.read(), /NaN/);
+      assert.strictEqual(Number(fmOf7459(project.read()).progress.total_phases), 2);
+    }
+  });
+
+  test('#7459 row 27: two spellings, the first value padded -> the line is written, both `updated`', (t) => {
+    const { after, json } = run7459(t, ['patch', '--plan', '  x  ', '--Plan', '100%']);
+    assert.match(after, /^Plan: +100%$/m);
+    assert.deepStrictEqual(json.failed, [], JSON.stringify(json));
+  });
+
+  test('#7459 row 27: a field nothing holds the value of is not `updated`', (t) => {
+    const { json } = run7459(t, ['patch', '--Phase', '2 of 2 (Two)', '--Current Phase', '1']);
+    assert.ok(json.updated.includes('Phase') && !json.updated.includes('Current Phase'), JSON.stringify(json));
+    assert.ok(json.failed.includes('Current Phase'), JSON.stringify(json));
+    assert.ok(json.reasons['Current Phase']);
+  });
+
+  for (const args of [['patch', '--__proto__', 'x'], ['patch', '{"__proto__":"x"}'], ['update', '__proto__', 'x']]) {
+    test(`#7459 row 18: \`${args.join(' ')}\` -> refused by the name validation, file untouched`, (t) => {
+      const project = project7459(t);
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /Invalid field name/);
+      assert.strictEqual(project.read(), settled7459());
+    });
+  }
 });

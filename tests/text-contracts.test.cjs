@@ -434,8 +434,8 @@ describe('the run itself fails closed', () => {
 
   test('the shipped contracts load, with unique ids, and their number is the pinned minimum', () => {
     const ids = textContracts.loadContracts().map((c) => c.id);
-    // Single contracts with a test file of their own: executor-state-sections (#6388) in tests/text-contracts.executor-state-sections.test.cjs.
-    const EXERCISED_ELSEWHERE = ['executor-state-sections'];
+    // Single contracts with a test file of their own: executor-state-sections (#6388) in tests/text-contracts.executor-state-sections.test.cjs, fixer-read-before-write (#7304) in tests/text-contracts.fixer-read-before-write.test.cjs, agents-read-before-write (#7305) in tests/text-contracts.agents-read-before-write.test.cjs, inline-run-end (#7387) in tests/text-contracts.inline-run-end.test.cjs.
+    const EXERCISED_ELSEWHERE = ['executor-state-sections', 'fixer-read-before-write', 'agents-read-before-write', 'inline-run-end'];
     // The earlier contracts are exercised here; the batch 8 ones (#6566) in tests/text-contracts.batch8.test.cjs, the batch 9 ones (#6573) in tests/text-contracts.batch9.test.cjs, the batch 10 ones (#6577) in tests/text-contracts.batch10.test.cjs, the batch 11 ones (#6583) in tests/text-contracts.batch11.test.cjs, the batch 12 ones (#6654) in tests/text-contracts.batch12.test.cjs, the batch 13 ones (#6797) in tests/text-contracts.batch13.test.cjs and the batch 14 ones (#6814) in tests/text-contracts.batch14.test.cjs.
     assert.deepEqual([...ids].sort(), [...SHIPPED, ...require('./helpers/text-contracts-batch8-ids.cjs'), ...require('./helpers/text-contracts-batch9-ids.cjs'), ...require('./helpers/text-contracts-batch10-ids.cjs'), ...require('./helpers/text-contracts-batch11-ids.cjs'), ...require('./helpers/text-contracts-batch12-ids.cjs'), ...require('./helpers/text-contracts-batch13-ids.cjs'), ...require('./helpers/text-contracts-batch14-ids.cjs'), ...EXERCISED_ELSEWHERE].sort());
     assert.equal(new Set(ids).size, ids.length);
@@ -557,6 +557,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'gsd-core/workflows/autonomous/steps/converge-fail-fast.md', 'gsd-core/workflows/autonomous/steps/converge-dispatch-bg.md',
     'gsd-core/workflows/autonomous/steps/converge-dispatch-inline.md', 'gsd-core/workflows/autonomous/steps/converge-loop.md',
     'gsd-core/workflows/autonomous/steps/gap-closure.md',
+    'gsd-core/workflows/autonomous/steps/final-completion.md', 'gsd-core/workflows/autonomous/steps/audit-routing.md',
     'gsd-core/references/autonomous-smart-discuss.md',
     'gsd-core/workflows/plan-phase.md', 'gsd-core/workflows/plan-phase/steps/auto-advance-check.md',
     'gsd-core/workflows/discuss-phase.md', 'gsd-core/workflows/discuss-phase/modes/chain.md',
@@ -700,6 +701,14 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       (text) => text.split('autonomous-smart-discuss.md').join('the-extracted-file'), 'autonomous-decomposition', /must reference autonomous-smart-discuss\.md/],
     ['CONTEXT.md gone from the smart-discuss reference (#2196)', 'gsd-core/references/autonomous-smart-discuss.md',
       (text) => text.split('CONTEXT.md').join('the context file'), 'autonomous-decomposition', /instructions for writing CONTEXT\.md/],
+    ['the workflow no longer reads the final completion step (#7387)', 'gsd-core/workflows/autonomous.md',
+      (text) => text.split('autonomous/steps/final-completion.md').join('the-moved-file'), 'autonomous-decomposition', /must read the final completion step/],
+    ['the completion banner gone from the final completion step (#7387)', 'gsd-core/workflows/autonomous/steps/final-completion.md',
+      (text) => text.split('GSD ► AUTONOMOUS ▸ COMPLETE').join('Done'), 'autonomous-decomposition', /must carry the completion banner/],
+    ['the workflow no longer reads the audit routing step (#7387)', 'gsd-core/workflows/autonomous.md',
+      (text) => text.split('autonomous/steps/audit-routing.md').join('the-moved-file'), 'autonomous-decomposition', /must read the audit routing step/],
+    ['the missing-status route gone from the audit routing step (#7387)', 'gsd-core/workflows/autonomous/steps/audit-routing.md',
+      (text) => text.split('Audit did not produce results').join('No results'), 'autonomous-decomposition', /must send a missing audit status to handle_blocker/],
     ['--interactive gone from the command argument-hint (#1413)', 'commands/gsd/autonomous.md',
       (text) => text.replace('[--interactive] ', ''), 'autonomous-interactive', /argument-hint should include --interactive/],
     ['a sibling **If branch opened straight after the INTERACTIVE marker, so the Skill call falls outside it (#1413)', 'gsd-core/workflows/autonomous.md',

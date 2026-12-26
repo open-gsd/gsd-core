@@ -56,6 +56,11 @@ const ROWS = [
     stateProgress: '[█████░░░░░] 50%', percentWithheld: true },
   { name: 'S9: custom naming, a custom id bullet counts', config: { phase_naming: 'custom' }, roadmap: build(['- [ ] **Phase 3: Alpha**', '- [ ] **Phase AUTH-1: Auth**', '- [ ] **Phase 4: Beta**', ...tail(['3', 'AUTH-1', '4'])]), analyze: 3 },
   { name: 'S9b: custom naming, a digit-free custom id bullet counts', config: { phase_naming: 'custom' }, roadmap: build(['- [ ] **Phase 3: A**', '- [ ] **Phase SETUP: Setup**', '- [ ] **Phase 4: B**', ...tail(['3', 'SETUP', '4'])]), analyze: 3 },
+  // #7265: `roadmap analyze` skips fenced examples and lists a table row id once, as `state` does.
+  { name: 'A02: fenced checklist example beside bullets', roadmap: build([...bold(['3', '4']), '', '```markdown', '- [ ] **Phase 9: Example**', '```', ...tail(['3', '4'])]), analyze: 2 },
+  { name: 'A07: named table duplicate row ids', roadmap: build(['| Phase | Name | Status |', '|---|---|---|', '| 3 | A | Planned |', '| 3 | A | Planned |', '| 4 | B | Planned |', ...tail(['3', '4'])]), analyze: 2 },
+  { name: 'A07b: named table row ids 3 and 03', roadmap: build(['| Phase | Name | Status |', '|---|---|---|', '| 3 | A | Planned |', '| 03 | A | Planned |', '| 4 | B | Planned |', ...tail(['3', '4'])]), analyze: 2 },
+  { name: 'A19: fenced heading example above bullets', roadmap: build(['```markdown', '### Phase 9: Example', '```', '', ...bold(['3', '4']), ...tail(['3', '4'])]), analyze: 2 },
 ];
 
 // Rows where state and `roadmap analyze` deliberately differ, each with the reason.
@@ -86,32 +91,13 @@ const PINNED_DIFFERENCES = [
     state: 1,
     analyze: 0,
   },
-  // The three analyze-side miscounts below are tracked by open-gsd/gsd-core#7265 (the analyze
-  // fix); until it lands `state` keeps the fence-aware, deduplicated reading and the pair is pinned.
-  // The parity test fails if either side drifts, so the fix to #7265 must update these rows.
   {
-    // analyze counts a fenced `- [ ] **Phase 9**` example as a declaration; state skips fenced code.
-    name: 'A02: fenced checklist example beside bullets (#7265)',
-    roadmap: build([...bold(['3', '4']), '', '```markdown', '- [ ] **Phase 9: Example**', '```', ...tail(['3', '4'])]),
-    state: 2,
-    analyze: 3,
-    issue: '#7265',
-  },
-  {
-    // analyze counts a duplicate named-table row id twice; state counts each id once.
-    name: 'A07: named table duplicate row ids (#7265)',
-    roadmap: build(['| Phase | Name | Status |', '|---|---|---|', '| 3 | A | Planned |', '| 3 | A | Planned |', '| 4 | B | Planned |', ...tail(['3', '4'])]),
-    state: 2,
-    analyze: 3,
-    issue: '#7265',
-  },
-  {
-    // analyze reads a fenced `### Phase 9` example as a heading, which suppresses its bullet synthesis; state skips fenced code.
-    name: 'A19: fenced heading example above bullets (#7265)',
-    roadmap: build(['```markdown', '### Phase 9: Example', '```', '', ...bold(['3', '4']), ...tail(['3', '4'])]),
-    state: 2,
-    analyze: 1,
-    issue: '#7265',
+    // #7265: analyze counts the phases below a fence that is never closed; state drops the text after
+    // the opening line, so its total is the one on-disk dir.
+    name: 'F1: bullets and headings below a fence that is never closed',
+    roadmap: build(['```', '', '- [ ] **Phase 3: A**', '- [ ] **Phase 4: B**', '', '### Phase 3: A', '**Goal**: g', '', '### Phase 4: B', '**Goal**: g', '']),
+    state: 1,
+    analyze: 2,
   },
 ];
 

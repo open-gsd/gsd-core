@@ -872,6 +872,26 @@ describe('withPlanningLock clock seam', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.lock')), 'lock must be released even when fn() throws');
   });
 
+  // #7517: the message carries a path, and a folder name can carry a terminal escape.
+  test('the timeout message escapes control characters in the lock path', () => {
+    // A bidirectional override: a name every file system takes, and one a terminal must not see verbatim.
+    const dir = path.join(tmpDir, 'esc\u202edir');
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.planning', '.lock'), JSON.stringify({ pid: 9191, cwd: dir, acquired: new Date().toISOString() }));
+    require('../gsd-core/bin/lib/planning-workspace.cjs')._setLockProbes({ isPidAlive: () => true });
+    let nowValue = 0;
+    const clock = { now: () => nowValue, sleep(ms) { nowValue += ms + 11000; } };
+
+    try {
+      assert.throws(
+        () => withPlanningLock(stubProjectContext(dir), () => {}, clock),
+        (err) => !err.message.includes('\u202e') && err.message.includes('esc\\u202edir') && !err.message.includes('withPlanningLock'),
+      );
+    } finally {
+      require('../gsd-core/bin/lib/planning-workspace.cjs')._resetLockProbes();
+    }
+  });
+
   test('timeout fires (sleep seam exercised) when a LIVE holder is contended past lockTimeout', () => {
     // Audit M1 rewrite: the prior version asserted the now-REMOVED force-steal
     // fallback (timeout → unconditional unlink + re-acquire). That fallback robbed

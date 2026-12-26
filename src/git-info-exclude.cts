@@ -21,25 +21,43 @@ function escapeGitignore(s: string): string {
 }
 
 /**
- * Exclude `<dir>/<filename>` from git via the repo-local `info/exclude`.
- * `dir` must already exist (it is the spawn cwd).
+ * Whether git ignores `<dir>/<filename>`, by every rule it reads: a later pattern can take back what
+ * `excludeFromGit` wrote, and an entry left behind can hide a path it was not written for (#7521).
+ * False when git cannot answer.
  */
-export function excludeFromGit(dir: string, filename: string): void {
+export function isIgnoredByGit(dir: string, filename: string): boolean {
   try {
-    // gitignore cannot express a newline in a pattern, and git's line output could not be split.
-    if (/[\r\n]/.test(dir)) return;
+    return execGit(['check-ignore', '-q', '--', filename], { cwd: dir }).exitCode === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Exclude `<dir>/<filename>` from git via the repo-local `info/exclude`.
+ * `dir` must already exist (it is the spawn cwd). Returns whether the entry is in place.
+ */
+export function excludeFromGit(dir: string, filename: string): boolean {
+  try {
+    // gitignore cannot express a line break in a pattern (what follows it would be a second pattern),
+    // and git's line output could not be split.
+    if (/[\r\n]/.test(dir) || /[\r\n]/.test(filename)) return false;
     // The prefix goes last: stdout is trimmed, and a non-empty prefix ends in `/`, so only an
     // empty prefix (dir is the git root) loses its line; a leading space survives.
     const revParse = execGit(['rev-parse', '--git-path', 'info/exclude', '--show-prefix'], { cwd: dir });
     const [excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
-    if (revParse.exitCode !== 0 || !excludeRel) return;
+    if (revParse.exitCode !== 0 || !excludeRel) return false;
     const exclude = path.resolve(dir, excludeRel);
-    const entry = `/${escapeGitignore(prefix)}${escapeGitignore(filename)}`;
+    // git drops a trailing space unless it is escaped.
+    const name = escapeGitignore(filename).replace(/ +$/, (spaces) => '\\ '.repeat(spaces.length));
+    const entry = `/${escapeGitignore(prefix)}${name}`;
     const existing = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
-    if (splitLines(existing).includes(entry)) return;
+    if (splitLines(existing).includes(entry)) return true;
     fs.mkdirSync(path.dirname(exclude), { recursive: true });
     fs.appendFileSync(exclude, (existing && !existing.endsWith('\n') ? '\n' : '') + entry + '\n');
+    return true;
   } catch {
     // advisory: see the module header.
+    return false;
   }
 }

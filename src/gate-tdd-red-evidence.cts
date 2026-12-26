@@ -35,6 +35,7 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { readTextEvidence, evidenceFound, evidenceFromError } from './gate-evidence.cjs';
 import type { Evidence } from './gate-evidence.cjs';
 import { classifyRedEvidence, buildRedEvidenceRecord } from './tdd-red-evidence.cjs';
@@ -67,7 +68,9 @@ export function evaluateTddRedEvidence(input: {
   requireProjectContext(input.ctx, 'evaluateTddRedEvidence');
   const ctx = input.ctx;
   const projectDir = ctx.projectRoot;
-  const recordPath = typeof input.args[0] === 'string' ? input.args[0] : '';
+  const argv = readGateArgs('tdd-red-evidence', input.args);
+  if ('failure' in argv) return argv;
+  const recordPath = argv.words[0] ?? '';
   if (!recordPath) {
     return gateUsageFailure(
       GATE_FAILURE_CODE.SDK_MISSING_ARG,

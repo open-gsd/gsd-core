@@ -85,14 +85,14 @@ For each file to be created or modified:
 
 For each classified file, search the codebase for the closest existing file that serves the same role and data flow pattern:
 
-```bash
+```text
 # Find files by role patterns
 Glob("**/controllers/**/*.{ts,js,py,go,rs}")
 Glob("**/services/**/*.{ts,js,py,go,rs}")
 Glob("**/components/**/*.{ts,tsx,jsx}")
 ```
 
-```bash
+```text
 # Search for specific patterns
 Grep("class.*Controller", type: "ts")
 Grep("export.*function.*handler", type: "ts")

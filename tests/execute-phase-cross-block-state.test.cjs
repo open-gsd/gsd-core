@@ -187,10 +187,10 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
    * environment by a caller: the fence must assign it, not read it from the caller. `links` maps a
    * path under `.planning/` to the directory it is a symlink to, also relative to `.planning/`. `rewrite`
    * ({ pick, as }) passes the real CLI's answer for one `--pick` field through a REWRITES entry.
-   * `failingSearch` makes every per-directory `find ... -name` report its hits and then exit 1.
+   * `find` is refused in every run: the fence lists with the shell alone (#7473).
    * Every run seeds a regression-files list first; the result's `stale` says whether it survived.
    */
-  function runGate({ dirs, phase, args = phase, inScope = phase, project = '', subdir = '', strict = false, substitute = true, links = {}, rewrite = null, failingSearch = false }) {
+  function runGate({ dirs, phase, args = phase, inScope = phase, project = '', subdir = '', strict = false, substitute = true, links = {}, rewrite = null }) {
     const proj = createTempGitProject('gsd-6813-');
     try {
       for (const rel of dirs) {
@@ -219,7 +219,7 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
       const script = [
         strict ? 'set -eu' : '',
         run,
-        failingSearch ? 'find() { command find "$@" || return; case " $* " in *" -name "*) return 1;; esac; }' : '',
+        'find() { echo "find is refused in this shell" >&2; return 126; }',
         discoveryFence(phase, args, substitute),
         `printf '%s\\n' ${MARK} "$PRIOR_VERIFICATIONS"`,
       ].join('\n');
@@ -331,16 +331,16 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
     });
   }
 
-  test('under set -eu, a failed search of the last listed phase does not decide the fence\'s status', () => {
-    // The current phase is archived, so every active entry is searched and the last iteration is always a
-    // failing search: without the guard its status would become the fence's.
-    const dirs = ['milestones/v1.0-phases/03-old', 'phases/04-next', 'phases/05-ui'];
-    const { res, kept } = runGate({ dirs, phase: '3', strict: true, failingSearch: true });
+  test('under set -eu, an excluded last entry does not decide the fence\'s status', () => {
+    // The current phase sorts last, so the last iteration of the listing lists nothing: its status must not
+    // become the fence's.
+    const dirs = ['phases/04-next', 'phases/05-ui', 'phases/06-current'];
+    const { res, kept } = runGate({ dirs, phase: '6', strict: true });
     assertSeamExit(assert, res, 0, 'only the lookups may fail the discovery fence');
     assert.deepEqual(kept, ['04-next/04-VERIFICATION.md', '05-ui/05-VERIFICATION.md']);
   });
 
-  // next's single recursive find never split names, so this row holds there; it pins the NUL-separated walk.
+  // A name is never split into words or lines on the way into the list.
   test('a newline in a prior phase\'s directory name does not drop that phase (control)', {
     skip: process.platform === 'win32' ? 'Windows file names cannot hold a newline' : false,
   }, () => {
