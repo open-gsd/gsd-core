@@ -326,6 +326,16 @@ function unlistablePlansAdvice(phaseDir: string): string {
     + '(removing it drops any plans it was meant to hold). Then retry.';
 }
 
+/**
+ * #7521: whether `file`, a `/`-separated path inside a phase folder at any depth, is named as a summary,
+ * for a guard that must not delete a record of finished work: a `.md` name with "summary" in it, in any
+ * case. A plan whose slug says "summary" is named so too. What the scan counts as a plan or as a finished
+ * one is not decided here.
+ */
+function isNamedAsSummary(file: string): boolean {
+  return /summary.*\.md$/is.test(file.slice(file.lastIndexOf('/') + 1));
+}
+
 // CJS callers do: const scanPhasePlans = require('./plan-scan.cjs')
 // and also destructure named exports — support both call styles.
 // Using export = with extra properties attached.
@@ -340,4 +350,5 @@ export = Object.assign(scanPhasePlans, {
   isRootSummaryFile,
   isNestedSummaryFile,
   isCanonicalPlanFile,
+  isNamedAsSummary,
 });

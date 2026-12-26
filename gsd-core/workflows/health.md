@@ -219,7 +219,7 @@ Report final status.
 | E002 | error | PROJECT.md not found | No |
 | E003 | error | ROADMAP.md not found | No |
 | E004 | error | STATE.md not found | No |
-| E005 | error | config.json parse error | No |
+| E005 | error | config.json parse error, or not a JSON object | No |
 | E010 | error | CWD resolves to the user's home directory — health check would target the wrong .planning/ | No |
 | W001 | warning | PROJECT.md missing required section | No |
 | W002 | warning | STATE.md references invalid phase | No |
@@ -253,6 +253,7 @@ Report final status.
 | W031 | warning | STATE.md is more than 3x its 100-line target | No |
 | W032 | warning | The gsd-core Claude Code plugin is enabled but no statusline feeds the context monitor, so context warnings are inactive | No |
 | W033 | warning | A project skill has no frontmatter description or a SKILL.md over 500 lines, so project-skills discovery reads it in full | No |
+| W034 | warning | An earlier `phase remove` did not finish | No |
 | I001 | info | Plan without a completion record: no SUMMARY, or `status: blocked` (may be in progress) | No |
 | I010 | info | Resolved CWD reported alongside the E010 home-directory guard | No |
 

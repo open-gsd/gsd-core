@@ -122,7 +122,8 @@ describe('withPlanningLock surfaces mkdir failure fast (epic #1879 / F16, #1884)
     let writeAttempts = 0;
     const realWriteFileSync = fs.writeFileSync;
     t.mock.method(fs, 'writeFileSync', (p, data, opts) => {
-      if (typeof p === 'string' && p.endsWith(path.join('.planning', '.lock')) && writeAttempts === 0) {
+      // #7517: the body is written beside the lock first, so the lock's write is the one whose name starts `.lock`.
+      if (typeof p === 'string' && p.includes(path.join('.planning', '.lock')) && writeAttempts === 0) {
         writeAttempts++;
         const err = new Error('ENOENT: transient overlay-fs race, open \'' + p + '\'');
         err.code = 'ENOENT';

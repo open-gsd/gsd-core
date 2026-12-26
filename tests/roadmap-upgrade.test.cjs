@@ -1,11 +1,11 @@
 'use strict';
 
-const { test, describe, mock } = require('node:test');
+const { test, describe, mock, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 
 const { computeMigrationPlan, applyMigration, rewriteRoadmapLines } = require('../gsd-core/bin/lib/roadmap-upgrade.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -50,6 +50,26 @@ function snapshotPlanning(dir) {
   };
 }
 
+/**
+ * Makes the step 4 config.json read fail with EISDIR, after the renames and rewrites. A folder that is there from the
+ * start is refused before them (#7517), so the folder appears right after the apply's first open of the file.
+ */
+function configBecomesDirectory(configPath) {
+  const realOpen = fs.openSync;
+  let done = false;
+  mock.method(fs, 'openSync', function (file, ...rest) {
+    if (done || String(file) !== configPath) return realOpen.call(this, file, ...rest);
+    done = true;
+    try {
+      return realOpen.call(this, file, ...rest);
+    } finally {
+      fs.mkdirSync(configPath);
+    }
+  });
+}
+
+afterEach(() => mock.restoreAll());
+
 describe('roadmap upgrade rollback (#1542)', () => {
   test('a mid-migration failure restores .planning even when it is gitignored', (t) => {
     const dir = makeGitignoredPlanningProject();
@@ -92,7 +112,7 @@ describe('roadmap upgrade rollback (#1542)', () => {
     const planning = path.join(dir, '.planning');
     const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.phases.length >= 1, 'precondition: the migration renames a phase directory');
-    fs.mkdirSync(path.join(planning, 'config.json'));
+    configBecomesDirectory(path.join(planning, 'config.json'));
 
     const renamedPhase = plan.phases[0];
     const oldPath = path.join(planning, 'phases', renamedPhase.oldDir);
@@ -124,7 +144,7 @@ describe('roadmap upgrade rollback (#1542)', () => {
     const planning = path.join(dir, '.planning');
     const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.phases.length >= 1, 'precondition: the migration renames a phase directory');
-    fs.mkdirSync(path.join(planning, 'config.json'));
+    configBecomesDirectory(path.join(planning, 'config.json'));
 
     const renamedPhase = plan.phases[0];
     const oldPath = path.join(planning, 'phases', renamedPhase.oldDir);
@@ -160,7 +180,7 @@ describe('roadmap upgrade rollback (#1542)', () => {
     const planning = path.join(dir, '.planning');
     const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.phases.length >= 1, 'precondition: the migration renames a phase directory');
-    fs.mkdirSync(path.join(planning, 'config.json'));
+    configBecomesDirectory(path.join(planning, 'config.json'));
 
     // Another writer recreates the old phase directory, with a file in it, after the forward
     // rename and before the rollback (armed on the failing config.json step), so the reverse
@@ -197,7 +217,7 @@ describe('roadmap upgrade rollback (#1542)', () => {
     t.after(() => cleanup(dir));
     const planning = path.join(dir, '.planning');
     fs.writeFileSync(path.join(planning, 'phases', '01-foo', '01-01-PLAN.md'), 'content at plan time\n');
-    fs.mkdirSync(path.join(planning, 'config.json'));
+    configBecomesDirectory(path.join(planning, 'config.json'));
     // A plan with one directory rename and a depends_on rewrite inside it; the directory's reverse fails.
     const plan = {
       alreadyMigrated: false,
@@ -226,7 +246,7 @@ describe('roadmap upgrade rollback (#1542)', () => {
   function renamedAndRewrittenPlan(dir) {
     const planning = path.join(dir, '.planning');
     fs.writeFileSync(path.join(planning, 'phases', '01-foo', '01-01-PLAN.md'), 'content at plan time\n');
-    fs.mkdirSync(path.join(planning, 'config.json'));
+    configBecomesDirectory(path.join(planning, 'config.json'));
     return {
       alreadyMigrated: false,
       phases: [{ oldId: '1', newId: '1-01', oldDir: '01-foo', newDir: '1-01-foo',
@@ -542,7 +562,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     fs.writeFileSync(state, original);
     const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.crossRefEdits.some((edit) => edit.file === 'STATE.md'), 'precondition: STATE.md has planned edits');
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
 
     const writesOntoState = [];
     const record = (destination) => {
@@ -575,7 +595,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     const state = path.join(dir, '.planning', 'STATE.md');
     fs.writeFileSync(state, '# Project State\n\n**Current Phase:** Phase 2: Bar\n');
     const plan = computeMigrationPlan(stubProjectContext(dir));
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
 
     // The forward rewrite takes the lock first; the restore's acquisition fails
     // with an errno acquireStateLock does not retry.
@@ -607,7 +627,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     const original = '# Project State\n\n**Current Phase:** Phase 2: Bar\n';
     fs.writeFileSync(state, original);
     const plan = computeMigrationPlan(stubProjectContext(dir));
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
 
     // At the unlink that releases the restore's lock (STATE.md holds its original bytes again), a
     // writer queued on the lock takes it, appends a line and releases it.
@@ -645,7 +665,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     fs.writeFileSync(state, '# Project State\n\n**Current Phase:** Phase 2: Bar\n');
     const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.crossRefEdits.some((edit) => edit.file === 'STATE.md'), 'precondition: STATE.md has planned edits');
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
 
     // The other writer lands while the migration is at its next step (the config.json
     // read that fails), after the forward STATE.md write and its read-back: the first
@@ -688,7 +708,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     fs.writeFileSync(state, '# Project State\n\n**Current Phase:** Phase 2: Bar\n');
     const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.crossRefEdits.some((edit) => edit.file === 'STATE.md'), 'precondition: STATE.md has planned edits');
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
 
     const otherWriter = '# Project State\n\n**Current Phase:** Phase 9: Gap writer\n';
     let releases = 0;
@@ -716,7 +736,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     const state = path.join(dir, '.planning', 'STATE.md');
     fs.writeFileSync(state, '# Project State\n\n**Current Phase:** Phase 2: Bar\n');
     const plan = computeMigrationPlan(stubProjectContext(dir));
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
 
     let published = false;
     let failedReads = 0;
@@ -750,7 +770,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     t.after(() => cleanup(dir));
     const roadmap = path.join(dir, '.planning', 'ROADMAP.md');
     const plan = computeMigrationPlan(stubProjectContext(dir));
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
 
     // The rollback restores a snapshot as a Buffer; the forward rewrite writes a string.
     let refused = 0;
@@ -828,7 +848,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     const state = path.join(dir, '.planning', 'STATE.md');
     fs.writeFileSync(state, '# Project State\n\n**Current Phase:** Phase 2: Bar\n');
     const plan = computeMigrationPlan(stubProjectContext(dir));
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
     const original = fs.readFileSync(state, 'utf8');
 
     const opens = [];
@@ -856,7 +876,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     const state = path.join(dir, '.planning', 'STATE.md');
     fs.writeFileSync(state, '# Project State\n\n**Current Phase:** Phase 2: Bar\n');
     const plan = computeMigrationPlan(stubProjectContext(dir));
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
     const original = fs.readFileSync(state, 'utf8');
     armAfterStateWrite(dir, original, () => { fs.unlinkSync(state); });
     t.after(() => mock.restoreAll());
@@ -874,7 +894,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     fs.writeFileSync(state, '# Project State\n\n**Current Phase:** Phase 2: Bar\n');
     const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.crossRefEdits.some((edit) => edit.file === 'STATE.md'), 'precondition: STATE.md has planned edits');
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
     const original = fs.readFileSync(state, 'utf8');
 
     let readsToFail = 0;
@@ -911,7 +931,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     fs.writeFileSync(state, '# Project State\n\n**Current Phase:** Phase 2: Bar\n');
     const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.crossRefEdits.some((edit) => edit.file === 'STATE.md'), 'precondition: STATE.md has planned edits');
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
     const original = fs.readFileSync(state, 'utf8');
     const otherWriter = '# Project State\n\n**Current Phase:** Phase 9: Other writer\n';
 
@@ -1042,7 +1062,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     assert.notDeepEqual(Buffer.from(original.toString('utf8'), 'utf8'), original, 'precondition: the bytes do not survive a UTF-8 round-trip');
     const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.crossRefEdits.some((edit) => edit.file === 'STATE.md'), 'precondition: STATE.md has planned edits');
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json'));
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json'));
 
     assert.throws(() => applyMigration(stubProjectContext(dir), plan,{ dryRun: false }), /^Error: Migration failed and rolled back: config\.json cannot be updated/);
     assert.ok(fs.readFileSync(state).equals(original), 'STATE.md restored to the snapshot bytes exactly');
@@ -1100,7 +1120,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     fs.writeFileSync(state, original);
     const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.crossRefEdits.some((edit) => edit.file === 'STATE.md'), 'precondition: STATE.md has planned edits');
-    fs.mkdirSync(path.join(dir, '.planning', 'config.json')); // a later step fails, so the rollback runs
+    configBecomesDirectory(path.join(dir, '.planning', 'config.json')); // a later step fails, so the rollback runs
 
     // The other writer appends its note just before this migration's first lock
     // open: it held the lock and released it while the migration was waiting.
@@ -1322,4 +1342,298 @@ describe('roadmap-upgrade clean-tree failure reports its cause (#5048)', () => {
     const thrown = statusFailureThrows(t, { status: 2, stdout: '', stderr: '', signal: null, error: null });
     assert.match(thrown.message, /^git status failed: git exited 2$/);
   });
+});
+
+// #7517: a config.json the migration cannot read as an object was replaced by one holding only the convention.
+describe('roadmap upgrade with a config.json it cannot use (#7517)', () => {
+  const CONVENTIONS = ['milestone-prefixed', 'bracket'];
+  const BROKEN = [
+    ['broken by a trailing comma', '{"project_code":"GSD",}\n'],
+    ['cut off', '{"project_code":'],
+    ['empty', ''],
+    ['preceded by a BOM', '\uFEFF{"project_code":"GSD"}\n'],
+    ['a JSON array', '["GSD"]\n'],
+    ['a JSON string', '"GSD"\n'],
+    ['JSON null', 'null\n'],
+    ['a JSON number', '7\n'],
+    // latin1 keeps \xff as one byte, which is not valid UTF-8: the stamp would write it back as U+FFFD.
+    ['not valid UTF-8', Buffer.from('{"project_code":"GSD","note":"\xff"}\n', 'latin1')],
+  ];
+  const VALID = '{"project_code":"GSD","model_profile":"quality","my_own_key":{"a":[1,2]}}\n';
+  const CANNOT_UPDATE = /config\.json cannot be updated: .*config\.json/;
+  const FOLDER = Symbol('a folder');
+  // #5759: not read at all, so the refusal names the code instead of the text.
+  const UNUSABLE_FILES = [
+    ['a folder', FOLDER, /config\.json cannot be updated: it is not a regular file within the size limit \(EISDIR\)/],
+    ['over the size limit', `{"note":"${'x'.repeat(1024 * 1024)}"}\n`, /config\.json cannot be updated: it is not a regular file within the size limit \(EFBIG\)/],
+  ];
+  const CONVERTED_HEADING = { 'milestone-prefixed': '### Phase 1-01: Alpha', bracket: '### [GSD.01] 01: Alpha' };
+
+  /** A committed project with one phase under `heading`. `config` null means no config.json. */
+  function project(t, config, heading = '### Phase 1: Alpha') {
+    const dir = createTempDir('gsd-7517-');
+    t.after(() => cleanup(dir));
+    const planning = path.join(dir, '.planning');
+    fs.mkdirSync(path.join(planning, 'phases', '01-alpha'), { recursive: true });
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), `# Roadmap\n\n## v1.0: First\n\n${heading}\n`);
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '---\nmilestone: v1.0\n---\n# State\n');
+    fs.writeFileSync(path.join(planning, 'phases', '01-alpha', '01-01-PLAN.md'), '# Plan\n');
+    if (config === FOLDER) fs.mkdirSync(path.join(planning, 'config.json'));
+    else if (config !== null) fs.writeFileSync(path.join(planning, 'config.json'), config);
+    makeGitignoredPlanningRepo(dir);
+    return { dir, planning, configPath: path.join(planning, 'config.json') };
+  }
+
+  /** Every folder and file under `root`, files with their bytes. */
+  function tree(root, rel = '') {
+    return fs.readdirSync(path.join(root, rel), { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .flatMap((entry) => {
+        const child = path.join(rel, entry.name);
+        return entry.isDirectory()
+          ? [[child, null], ...tree(root, child)]
+          : [[child, fs.readFileSync(path.join(root, child)).toString('base64')]];
+      });
+  }
+
+  const upgrade = (dir, convention, ...rest) =>
+    runGsdTools(['roadmap', 'upgrade', '--convention', convention, ...rest], dir);
+
+  function failOpenOfConfig(t) {
+    const realOpen = fs.openSync;
+    const openMock = mock.method(fs, 'openSync', function (file, ...rest) {
+      if (String(file).endsWith(path.join('.planning', 'config.json'))) {
+        throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+      }
+      return realOpen.call(this, file, ...rest);
+    });
+    t.after(() => openMock.mock.restore());
+    return openMock;
+  }
+
+  for (const convention of CONVENTIONS) {
+    for (const [label, text] of BROKEN) {
+      for (const [mode, args] of [['--apply', ['--apply']], ['a dry run', []]]) {
+        test(`${convention}: ${mode} refuses a config.json that is ${label}`, (t) => {
+          const { dir, planning } = project(t, text);
+          const before = tree(planning);
+
+          const result = upgrade(dir, convention, ...args);
+
+          assert.equal(result.success, false, result.output);
+          assert.match(result.error, CANNOT_UPDATE);
+          assert.deepEqual(tree(planning), before);
+        });
+      }
+    }
+
+    for (const [label, config, refusal] of UNUSABLE_FILES) {
+      for (const [mode, args] of [['--apply', ['--apply']], ['a dry run', []]]) {
+        test(`${convention}: ${mode} refuses a config.json that is ${label}`, (t) => {
+          const { dir, planning } = project(t, config);
+          const before = tree(planning);
+
+          const result = upgrade(dir, convention, ...args);
+
+          assert.equal(result.success, false, result.output);
+          assert.match(result.error, refusal);
+          assert.deepEqual(tree(planning), before);
+        });
+
+        test(`${convention}: ${mode} on a converted project still refuses a config.json that is ${label}`, (t) => {
+          const { dir, planning } = project(t, config, CONVERTED_HEADING[convention]);
+          const before = tree(planning);
+
+          const result = upgrade(dir, convention, ...args);
+
+          assert.equal(result.success, false, result.output);
+          assert.match(result.error, refusal);
+          assert.deepEqual(tree(planning), before);
+        });
+      }
+    }
+
+    test(`${convention}: refuses a config.json that cannot be read`, (t) => {
+      const { dir, planning } = project(t, VALID);
+      const before = tree(planning);
+
+      for (const args of [[], ['--apply']]) {
+        const openMock = failOpenOfConfig(t);
+        const result = upgrade(dir, convention, ...args);
+        openMock.mock.restore();
+
+        assert.equal(result.success, false, result.output);
+        assert.match(result.error, CANNOT_UPDATE);
+        assert.match(result.error, /EACCES/);
+        assert.deepEqual(tree(planning), before);
+      }
+    });
+
+    test(`${convention}: --apply keeps every key of a valid config.json`, (t) => {
+      const { dir, configPath } = project(t, VALID);
+
+      const result = upgrade(dir, convention, '--apply');
+
+      assert.equal(result.success, true, result.error);
+      assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { ...JSON.parse(VALID), phase_id_convention: convention });
+    });
+  }
+
+  test('a missing config.json migrates and is created', (t) => {
+    const { dir, configPath } = project(t, null);
+
+    const result = upgrade(dir, 'milestone-prefixed', '--apply');
+
+    assert.equal(result.success, true, result.error);
+    assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { phase_id_convention: 'milestone-prefixed' });
+  });
+
+  test('applyMigration refuses before the first rename when config.json broke after the plan was made', (t) => {
+    const { dir, planning, configPath } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    fs.writeFileSync(configPath, '{');
+    const before = tree(planning);
+
+    assert.throws(
+      () => applyMigration(stubProjectContext(dir), plan, { dryRun: false }),
+      (err) => err.message.startsWith('config.json cannot be updated: ') && err.message.includes(configPath),
+    );
+    assert.deepEqual(tree(planning), before);
+  });
+
+  test('applyMigration refuses before the first rename when config.json cannot be read', (t) => {
+    const { dir, planning } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const before = tree(planning);
+    const openMock = failOpenOfConfig(t);
+
+    assert.throws(() => applyMigration(stubProjectContext(dir), plan, { dryRun: false }), /^Error: config\.json cannot be updated: .*EACCES/);
+    openMock.mock.restore();
+    assert.deepEqual(tree(planning), before);
+  });
+
+  // A killed command leaves its lock files in `.planning/`, where git lists them.
+  test('files a killed process left beside the lock do not make the tree dirty', (t) => {
+    const { dir, planning } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const planningWorkspace = require('../gsd-core/bin/lib/planning-workspace.cjs');
+    planningWorkspace._setLockProbes({ isPidAlive: () => false });
+    t.after(() => planningWorkspace._resetLockProbes());
+    const left = [`.lock.new-4242-${'a'.repeat(16)}`, '.lock.stale-4242-1700000000000-0'];
+    for (const file of left) fs.writeFileSync(path.join(planning, file), '');
+
+    applyMigration(stubProjectContext(dir), plan, { dryRun: false });
+
+    assert.deepEqual(left.filter((file) => fs.existsSync(path.join(planning, file))), []);
+  });
+
+  /** Runs `write` once, right after the migration's first phase-directory rename. */
+  function afterFirstRename(t, write) {
+    const realRename = fs.renameSync;
+    let done = false;
+    const renameMock = mock.method(fs, 'renameSync', function (from, to, ...rest) {
+      const result = realRename.call(this, from, to, ...rest);
+      if (!done && path.basename(String(from)) === '01-alpha') {
+        done = true;
+        write();
+      }
+      return result;
+    });
+    t.after(() => renameMock.mock.restore());
+  }
+
+  test('a key saved while the migration runs is kept', (t) => {
+    const { dir, configPath } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    afterFirstRename(t, () => fs.writeFileSync(configPath, '{"saved_meanwhile":true}\n'));
+
+    applyMigration(stubProjectContext(dir), plan, { dryRun: false });
+
+    assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { saved_meanwhile: true, phase_id_convention: 'milestone-prefixed' });
+  });
+
+  test('a config.json broken while the migration runs rolls the migration back and is left as found', (t) => {
+    const { dir, planning, configPath } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const before = tree(planning);
+    afterFirstRename(t, () => fs.writeFileSync(configPath, '{'));
+
+    assert.throws(
+      () => applyMigration(stubProjectContext(dir), plan, { dryRun: false }),
+      /^Error: Migration failed and rolled back: config\.json cannot be updated: /,
+    );
+    assert.equal(fs.readFileSync(configPath, 'utf8'), '{');
+    assert.deepEqual(tree(planning).filter(([file]) => file !== 'config.json'), before.filter(([file]) => file !== 'config.json'));
+  });
+
+  test('config.json is read and written while the planning lock is held, which config-set takes', (t) => {
+    const { dir, planning, configPath } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const lockPath = path.join(planning, '.lock');
+    const seen = [];
+    const realOpen = fs.openSync;
+    const realWrite = fs.writeFileSync;
+    mock.method(fs, 'openSync', function (file, ...rest) {
+      if (String(file) === configPath) seen.push(['read', fs.existsSync(lockPath)]);
+      return realOpen.call(this, file, ...rest);
+    });
+    mock.method(fs, 'writeFileSync', function (file, ...rest) {
+      if (String(file) === configPath) seen.push(['write', fs.existsSync(lockPath)]);
+      return realWrite.call(this, file, ...rest);
+    });
+
+    applyMigration(stubProjectContext(dir), plan, { dryRun: false });
+    mock.restoreAll();
+
+    assert.deepEqual(seen.slice(seen.findIndex(([kind]) => kind === 'write') - 1), [['read', true], ['write', true]]);
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+
+  test('a planning lock that cannot be taken rolls the migration back before config.json is written', (t) => {
+    const { dir, planning } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const before = tree(planning);
+    const lockPath = path.join(planning, '.lock');
+    const realWrite = fs.writeFileSync;
+    // #7517: the lock is taken once before the first change, then again for the stamp; its body is written beside it
+    // first. The first take succeeds here, the stamp's fails.
+    let takes = 0;
+    mock.method(fs, 'writeFileSync', function (file, ...rest) {
+      if (String(file).startsWith(lockPath) && ++takes > 1) {
+        throw Object.assign(new Error('ENOSPC: no space left on device, open'), { code: 'ENOSPC' });
+      }
+      return realWrite.call(this, file, ...rest);
+    });
+
+    assert.throws(
+      () => applyMigration(stubProjectContext(dir), plan, { dryRun: false }),
+      /^Error: Migration failed and rolled back: Could not create the lock .*\(ENOSPC\)/,
+    );
+    mock.restoreAll();
+    assert.deepEqual(tree(planning), before);
+  });
+
+  for (const name of ['ROADMAP.md', 'config.json']) {
+    test(`a ${name} that cannot be read for its snapshot is not written, and the rollback leaves it in place`, (t) => {
+      const { dir, planning } = project(t, VALID);
+      const plan = computeMigrationPlan(stubProjectContext(dir));
+      const before = tree(planning);
+      const target = path.join(planning, name);
+      const realRead = fs.readFileSync;
+      // The snapshot is the one read of the file that asks for its bytes (no encoding).
+      mock.method(fs, 'readFileSync', function (file, ...rest) {
+        if (String(file) === target && rest[0] === undefined) {
+          throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+        }
+        return realRead.call(this, file, ...rest);
+      });
+
+      assert.throws(
+        () => applyMigration(stubProjectContext(dir), plan, { dryRun: false }),
+        (err) => err.message === `Migration failed and rolled back: ${name} could not be read (EACCES), so it is not rewritten`,
+      );
+      mock.restoreAll();
+      assert.deepEqual(tree(planning), before);
+    });
+  }
 });

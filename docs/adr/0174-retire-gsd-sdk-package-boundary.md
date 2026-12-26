@@ -79,7 +79,9 @@ type Result<T> =
   | { ok: false; kind: 'UnknownCommand'; command: string }
   | { ok: false; kind: 'InvalidArgs'; arg: string; reason: string; exitReason?: string }
   | { ok: false; kind: 'HandlerRefusal'; reason: string }
-  | { ok: false; kind: 'HandlerFailure'; message: string; cause?: Error };
+  | { ok: false; kind: 'HandlerFailure'; message: string; cause?: Error }
+  | { ok: false; kind: 'VerificationStatusInvalid'; message: string; reason: string; file: string } // #5118
+  | { ok: false; kind: 'LockUnavailable'; message: string; reason: string };                        // #7517
 ```
 
 > **Drift note (amendment #1642, 2026-06-23):** the original §5 text specified a different planned shape — `'Unknown'` / `'BadArgs'` / `'ValidationFailed'` / `'NotImplemented'` / `'HandlerFailed'`. The SDK retirement migration kept the ADR-0012 names (`UnknownCommand` / `InvalidArgs` / `HandlerFailure`) and never added the planned `ValidationFailed` or `NotImplemented` variants; `HandlerRefusal` was added during implementation but never back-filled into this ADR. This amendment reconciles the ADR to the as-built code so the contract documented here matches what consumers actually depend on. The drift was caught during architecture review (parent #1641).
@@ -91,6 +93,8 @@ makeUnknownCommand(command: string) → Readonly<UnknownCommandResult>
 makeInvalidArgs(arg: string, reason: string, exitReason?: string) → Readonly<InvalidArgsResult>
 makeHandlerRefusal(reason: string) → Readonly<HandlerRefusalResult>
 makeHandlerFailure(message: string, cause?: unknown) → HandlerFailureResult
+makeVerificationStatusInvalid(message: string, reason: string, file: string) → Readonly<VerificationStatusInvalidResult>
+makeLockUnavailable(message: string) → Readonly<LockUnavailableResult>
 ```
 
 **The `exitReason?` field on `InvalidArgs`** (added by this amendment) carries an `ERROR_REASON` enum value (e.g. `ERROR_REASON.USAGE`) separately from the existing `reason` explanation text. This lets routers that today call `error(msg, ERROR_REASON.USAGE)` directly — bypassing the Hub — preserve `ERROR_REASON` granularity when they migrate to returning `makeInvalidArgs(...)` Results through the Hub. The field is optional and additive; existing callers are unaffected.

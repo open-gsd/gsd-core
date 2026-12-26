@@ -137,6 +137,7 @@ tests/gate-ui-plan.unit.test.cjs	baseline (#6551)
 tests/gate-ui-safety.unit.test.cjs	baseline (#6551)
 tests/gate-verify-command-paths.unit.test.cjs	baseline (#6551)
 tests/gate-verify-failure-directions.unit.test.cjs	baseline (#6551)
+tests/gen-install-manifest.test.cjs	#6052: joins the tier: symlinked plugin directories are real macOS signal for the realpath containment
 tests/git-base-branch.test.cjs	baseline (#6551)
 tests/git-head-tree.test.cjs	baseline (#6551)
 tests/git-layout-parity.process.test.cjs	baseline (#6551)
@@ -367,6 +368,7 @@ tests/verification-status.test.cjs	baseline (#6551)
 tests/verify-command-grounding.test.cjs	baseline (#6551)
 tests/verify-lifecycle-writes-e2e.test.cjs	#7233: joins the tier: runs the verifier and execute-phase shell fences as shipped, in bash against the real CLI and git
 tests/verify.test.cjs	baseline (#6551)
+tests/watched-git.test.cjs	#7318: joins the tier: counts real folders behind symlinks, and folders swapped for links during the walk, under macOS's symlinked tmpdir
 tests/windows-powershell-hook-runner.test.cjs	baseline (#6551)
 tests/windsurf-hooks-bridge.test.cjs	baseline (#6551)
 tests/workflow-fragments.test.cjs	baseline (#6551)

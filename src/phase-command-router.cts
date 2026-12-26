@@ -51,7 +51,7 @@ interface PhaseHandlers {
     raw: boolean,
     allocation?: 'nested' | 'sibling',
   ) => void;
-  cmdPhaseRemove: (ctx: unknown, phaseNum: string, opts: { force: boolean }, raw: boolean) => void;
+  cmdPhaseRemove: (ctx: unknown, phaseNum: string, opts: { force: boolean; startedAt?: number }, raw: boolean) => void;
   cmdPhaseComplete: (ctx: unknown, phaseNum: string | undefined, raw: boolean) => void;
   cmdPhaseUatPassed: (ctx: unknown, phaseNum: string | undefined, raw: boolean, opts?: { policy?: { requireVerification?: boolean; uatOnly?: boolean } }) => void;
   cmdPhaseListPlans: (ctx: unknown, phaseNum: string | undefined, raw: boolean) => void;
@@ -65,11 +65,13 @@ interface RoutePhaseCommandOptions {
   error: (message: string, reason?: string) => void;
   /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
   ctx?: unknown;
+  /** When the command started, in ms since the epoch (#7521). */
+  commandStartedAt?: number;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routePhaseCommand({ phase, args, cwd, raw, error, ctx }: RoutePhaseCommandOptions): void {
+function routePhaseCommand({ phase, args, cwd, raw, error, ctx, commandStartedAt }: RoutePhaseCommandOptions): void {
   // ── Unsupported subcommands ─────────────────────────────────────────────────
   // Resolved before dispatch so the error message stays deterministic.
   const UNSUPPORTED: Record<string, string> = {
@@ -198,7 +200,8 @@ function routePhaseCommand({ phase, args, cwd, raw, error, ctx }: RoutePhaseComm
         if (parsed.words.length !== 1) {
           return makeInvalidArgs('<phase-number>', 'phase remove accepts exactly one phase number');
         }
-        phase.cmdPhaseRemove(ctx, parsed.words[0], { force: parsed.flags['force'] === true }, raw);
+        const startedAt = commandStartedAt === undefined ? {} : { startedAt: commandStartedAt };
+        phase.cmdPhaseRemove(ctx, parsed.words[0], { force: parsed.flags['force'] === true, ...startedAt }, raw);
         return { ok: true as const, data: null };
       },
       complete: (_ctx: Record<string, unknown>) => {
@@ -276,8 +279,8 @@ function routePhaseCommand({ phase, args, cwd, raw, error, ctx }: RoutePhaseComm
       error(result.reason);
       return;
     }
-    if (result.kind === ERROR_KINDS.VerificationStatusInvalid) {
-      // #5118: typed reason survives to the CLI surface
+    if (result.kind === ERROR_KINDS.VerificationStatusInvalid || result.kind === ERROR_KINDS.LockUnavailable) {
+      // #5118, #7517: typed reason survives to the CLI surface
       error(result.message, result.reason);
       return;
     }

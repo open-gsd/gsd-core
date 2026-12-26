@@ -28,10 +28,10 @@ import { resolveGsdHome } from './runtime-homes.cjs';
 import installerMigrations = require('./installer-migrations.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7417: config-file-read exports through `export =`
 import configFileRead = require('./config-file-read.cjs');
-const { jsonErrorMessage } = configFileRead;
+const { jsonErrorMessage, configShapeError, printablePath, readFailureReason } = configFileRead;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir, resolveEnvWorkstream, withPlanningLock } = planningWorkspace;
+const { planningDir, resolveEnvWorkstream, withConfigFileLock } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import modelProfiles = require('./model-profiles.cjs');
 const { VALID_PROFILES, getAgentToModelMapForProfile, formatAgentToModelMapAsTable } = modelProfiles;
@@ -50,7 +50,7 @@ import modelResolver = require('./model-resolver.cjs');
 const { hasNativeModelAliases } = modelResolver;
 import { resolveActiveRuntime, resolveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
-import { migrateOnDisk, granularityForDepth } from './configuration.cjs';
+import { migrateOnDisk, normalizeLegacyKeys, granularityForDepth } from './configuration.cjs';
 import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-timeout.cjs';
 // #3760: the ADR-1411 out-of-band diagnostic. It lives here rather than inside
 // `migrateOnDisk` because `configuration.cjs` must stay loadable from an install
@@ -820,7 +820,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
   const checkedChoices = validateConfigChoices(ctx, userChoices, { verb: 'config-new-project', keepNull: false });
 
   // Idempotent: don't overwrite existing config
-  if (fs.existsSync(configPath)) {
+  if (configExists(configPath)) {
     output({ created: false, reason: 'already_exists' }, raw, 'exists');
     return;
   }
@@ -842,10 +842,19 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     error('Failed to create .planning directory: ' + (err as Error).message);
   }
 
-  try {
-    platformWriteSync(configPath, JSON.stringify(config, null, 2));
-  } catch (err) {
-    error('Failed to write config.json: ' + (err as Error).message);
+  // #7517: checked again under the file's lock, so a config another command made meanwhile is not replaced.
+  const written = withConfigFileLock(configPath, () => {
+    if (configExists(configPath)) return false;
+    try {
+      platformWriteSync(configPath, JSON.stringify(config, null, 2));
+    } catch (err) {
+      error('Failed to write config.json: ' + (err as Error).message);
+    }
+    return true;
+  });
+  if (!written) {
+    output({ created: false, reason: 'already_exists' }, raw, 'exists');
+    return;
   }
   // The user defaults rewrite follows the config it was planned for: a
   // creation that fails before here leaves the defaults file as it was.
@@ -1243,19 +1252,26 @@ function ensureConfigFile(ctx: ProjectContext): { created: boolean; reason?: str
     error('Failed to create .planning directory: ' + (err as Error).message);
   }
 
-  // Check if config already exists
-  if (fs.existsSync(configPath)) {
+  // #7517: looked at without the lock first, so a command with nothing to write needs none.
+  if (configExists(configPath)) {
     return { created: false, reason: 'already_exists' };
   }
+  // Checked again and written under the file's lock.
+  return withConfigFileLock(configPath, () => {
+    // Check if config already exists
+    if (configExists(configPath)) {
+      return { created: false, reason: 'already_exists' };
+    }
 
-  const config = buildNewProjectConfig({}, ctx.projectRoot);
+    const config = buildNewProjectConfig({}, ctx.projectRoot);
 
-  try {
-    platformWriteSync(configPath, JSON.stringify(config, null, 2));
-    return { created: true, path: '.planning/config.json' };
-  } catch (err) {
-    error('Failed to create config.json: ' + (err as Error).message);
-  }
+    try {
+      platformWriteSync(configPath, JSON.stringify(config, null, 2));
+      return { created: true, path: '.planning/config.json' };
+    } catch (err) {
+      error('Failed to create config.json: ' + (err as Error).message);
+    }
+  });
 }
 
 /**
@@ -1371,6 +1387,27 @@ function _unsetNestedValue(
  * the happy path. But note that `error()` will still `exit(1)` out of the process.
  */
 /**
+ * #7517: refuse a config.json that could not be read or parsed. A read error's own message repeats the path unescaped,
+ * so it is named by its path, escaped, and its code. `name` prefixes a parse error's text.
+ */
+function failConfigRead(configPath: string, err: unknown, name = ''): void {
+  const unread = readFailureReason(err);
+  const why = unread === null ? `${name}${jsonErrorMessage(err, 'file')}` : `${printablePath(configPath)}: ${unread}`;
+  error(`Failed to read config.json: ${why}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+}
+
+/** #7517: whether there is a config.json. A link to nothing is refused: a write through it would create its target. */
+function configExists(configPath: string): boolean {
+  if (fs.existsSync(configPath)) return true;
+  try {
+    configFileRead.readConfigFileForWrite(configPath);
+  } catch (err) {
+    failConfigRead(configPath, err);
+  }
+  return false;
+}
+
+/**
  * Loads `.planning/config.json` as a plain object, or `{}` if the file does
  * not exist. A parse failure calls `error()` (process-exiting) rather than
  * throwing, matching every caller's existing behavior.
@@ -1382,25 +1419,31 @@ function _unsetNestedValue(
  * pattern: independently-guessed copies of the same logic can silently
  * drift apart).
  */
-function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
-  const configPath = planningWorkspace.projectConfigPath(ctx);
+function loadConfigJson(ctx: ProjectContext, namedPath?: string): Record<string, unknown> {
+  const configPath = namedPath ?? planningWorkspace.projectConfigPath(ctx);
+  // A caller that passes its own path (migrate-config, which may target a workstream's file) has it named.
+  const name = namedPath === undefined ? '' : `${printablePath(namedPath)}: `;
   let config: Record<string, unknown> = {};
   try {
-    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized file throws.
-    const raw = configLoader.readConfigFileBounded(configPath);
+    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized file throws, and so does one that is
+    // not valid UTF-8 (#7517).
+    const raw = configFileRead.readConfigFileForWrite(configPath);
     if (raw !== null) {
       config = JSON.parse(raw) as Record<string, unknown>;
     }
   } catch (err) {
-    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
+    failConfigRead(configPath, err, name);
   }
+  // #7517: after the try, so the refusal is not caught and reported twice.
+  const shapeError = configShapeError(config);
+  if (shapeError !== null) error(`Failed to read config.json: ${name}${shapeError}`, ERROR_REASON.CONFIG_PARSE_FAILED);
   return config;
 }
 
 function unsetConfigValue(ctx: ProjectContext, keyPath: string): UnsetConfigValueResult {
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
-  return withPlanningLock(ctx, () => {
+  return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 
     const { previousValue, existed } = _unsetNestedValue(config, keyPath);
@@ -1445,7 +1488,7 @@ function setConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unkno
   requireProjectContext(ctx, 'setConfigValue');
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
-  return withPlanningLock(ctx, () => {
+  return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 
     if (isNoopFlagClear(config, keyPath, parsedValue)) {
@@ -1514,7 +1557,7 @@ function setConfigValues(
 
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
-  return withPlanningLock(ctx, () => {
+  return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 
     const results: SetConfigValueResult[] = [];
@@ -2136,12 +2179,11 @@ function cmdConfigGetAll(ctx: ProjectContext, _raw: boolean, workstreamContext: 
     config = JSON.parse(rawConfig!);
   } catch (err) {
     if (err instanceof ExitError) throw err;
-    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
+    failConfigRead(configPath, err);
   }
   // A bare string or array has no key names to mask by, so it is never printed.
-  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
-    error('Failed to read config.json: the file does not hold a JSON object', ERROR_REASON.CONFIG_PARSE_FAILED);
-  }
+  const shapeError = configShapeError(config);
+  if (shapeError !== null) error(`Failed to read config.json: ${shapeError}`, ERROR_REASON.CONFIG_PARSE_FAILED);
   const masked = maskConfigSecrets(config as Record<string, unknown>);
   // Always the JSON itself: a large payload would become an `@file:` path (io.cts), which the
   // workflows that print this do not follow.
@@ -2283,7 +2325,8 @@ function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: Wo
  * implicitly via another command.
  *
  * Output: JSON object with { migrated, normalizations, wrote } or a human-readable
- * summary when --raw is set. Exits 0 in all cases (including no-op).
+ * summary when --raw is set. Exits 0 on a migration, a refusal and a no-op (a missing file included); a config.json
+ * that cannot be read, does not parse or does not hold a JSON object is a `config_parse_failed` error (#7517).
  *
  * Note: migrateOnDisk() is synchronous; the original CJS used async for
  * forward-compatibility but no await is needed. Dropped async per ADR-457 policy
@@ -2296,7 +2339,46 @@ function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
   // configPathOverride note).
   const scopedConfigPath = planningWorkspace.projectConfigPath(ctx, ws || undefined);
-  const report = migrateOnDisk(ctx, scopedConfigPath);
+  // #7517: migrateOnDisk would write U+FFFD over bytes that are not UTF-8, so those are refused before it. Every other
+  // unusable file is left to the read after it.
+  const readForMigration = (): string | null => {
+    try {
+      return configFileRead.readConfigFileForWrite(scopedConfigPath);
+    } catch (err) {
+      if ((err as Error).message === configFileRead.NOT_UTF8) {
+        error(`Failed to read config.json: ${printablePath(scopedConfigPath)}: ${configFileRead.NOT_UTF8}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+      }
+      return null;
+    }
+  };
+  const migrate = (): ReturnType<typeof migrateOnDisk> => {
+    readForMigration();
+    const result = migrateOnDisk(ctx, scopedConfigPath);
+    // #7517: migrateOnDisk reports a file it cannot use as nothing to migrate; this read refuses it. Not before the
+    // migration: that one reads past a leading BOM and writes the file without it, which repairs it.
+    if (!result.migrated) loadConfigJson(ctx, scopedConfigPath);
+    return result;
+  };
+  // #7517: looked at without the lock first. With no legacy key to move there is nothing to write, so no lock is taken,
+  // no folder is made and nothing is written: the file is only checked, as another writer may hold it by now. Otherwise
+  // it is read again and written under its lock.
+  const look = (): ReturnType<typeof normalizeLegacyKeys> | null => {
+    const text = readForMigration();
+    if (text === null) return null;
+    try {
+      return normalizeLegacyKeys(JSON.parse(text.trim()) as Record<string, unknown>);
+    } catch {
+      return null;
+    }
+  };
+  const seen = look();
+  let report: ReturnType<typeof migrateOnDisk>;
+  if (seen !== null && seen.normalizations.length > 0) {
+    report = withConfigFileLock(scopedConfigPath, migrate);
+  } else {
+    loadConfigJson(ctx, scopedConfigPath);
+    report = { migrated: false, normalizations: [], wrote: null, skipped: seen?.skipped ?? [] };
+  }
 
   // #3760: deduplicated on (path, reason), so a repeated invocation stays quiet.
   if (report.skipped.length > 0) {
