@@ -23,7 +23,7 @@ const {
   rewriteLegacyManagedNodeHookCommands,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const {
-  gsdHookCallFile, gsdHookCallPath, gsdHookWorks, gsdScriptPlace, isGsdHookName, SHIPPED_HOOK_FILES,
+  gsdHookCallFile, gsdHookCallPath, gsdHookWorks, gsdScriptPlace, installHookFile, isGsdHookName, SHIPPED_HOOK_FILES,
 } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const { cleanupOrphanedHooks } = require('../bin/install.js');
 
@@ -198,6 +198,60 @@ describe('registersHook: what counts as a registration (#7540)', () => {
       assert.strictEqual(registersHook(hook, stem, 'C:/u/.claude', false), expected);
     });
   }
+});
+
+describe('a hook path that reaches the install folder through a link (#7539, #976)', () => {
+  const FILE = 'gsd-check-update.js';
+  // `real/.claude/hooks`, `elsewhere/hooks`, and a link to each of the two folders (a junction on Windows).
+  const tree = (t) => {
+    const root = createTempDir('gsd-7539-link-');
+    t.after(() => cleanup(root));
+    const base = fs.realpathSync(root);
+    for (const hooks of [['real', '.claude', 'hooks'], ['elsewhere', 'hooks']]) {
+      fs.mkdirSync(path.join(base, ...hooks), { recursive: true });
+      fs.writeFileSync(path.join(base, ...hooks, FILE), '');
+    }
+    fs.symlinkSync(path.join(base, 'real'), path.join(base, 'link'), 'junction');
+    fs.symlinkSync(path.join(base, 'elsewhere'), path.join(base, 'linked-elsewhere'), 'junction');
+    return (...parts) => path.join(base, ...parts);
+  };
+
+  for (const [name, installDir, script, expected] of [
+    ['install folder by its real path, hook by the link', ['real', '.claude'], ['link', '.claude', 'hooks', FILE], FILE],
+    ['install folder by the link, hook by the real path', ['link', '.claude'], ['real', '.claude', 'hooks', FILE], FILE],
+    ['another folder, through a link', ['real', '.claude'], ['linked-elsewhere', 'hooks', FILE], null],
+    ['another folder, install folder by the link', ['link', '.claude'], ['elsewhere', 'hooks', FILE], null],
+    ['below the hooks folder, through a link', ['real', '.claude'], ['link', '.claude', 'hooks', 'old', FILE], null],
+  ]) {
+    test(name, (t) => {
+      const at = tree(t);
+      const dir = at(...installDir);
+      const hook = { command: '/opt/launcher', args: [at(...script)] };
+      assert.strictEqual(installHookFile(at(...script), dir, { isGlobal: true }), expected, name);
+      assert.strictEqual(registersHook(hook, 'gsd-check-update', dir, true), expected !== null, name);
+    });
+  }
+
+  test('a second install keeps an args entry spelled through a link as the only one (#976)', (t) => {
+    const root = createTempDir('gsd-7539-link-');
+    t.after(() => cleanup(root));
+    const real = fs.realpathSync(root);
+    const link = path.join(real, 'link');
+    fs.symlinkSync(real, link, 'junction');
+    const run = () => runMinimalInstall({ runtime: 'claude', scope: 'global', root: real, extraArgs: ['--no-sdk'] });
+    run();
+    const file = path.join(real, '.claude', 'settings.json');
+    const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const entry = { type: 'command', command: '/opt/launcher', args: [path.join(link, '.claude', 'hooks', FILE)] };
+    settings.hooks.SessionStart = [{ hooks: [entry] }];
+    fs.writeFileSync(file, JSON.stringify(settings, null, 2));
+
+    run();
+
+    const found = JSON.parse(fs.readFileSync(file, 'utf8')).hooks.SessionStart.flatMap((g) => g.hooks)
+      .filter((h) => [h.command, ...(h.args || [])].some((text) => text.includes(FILE)));
+    assert.deepStrictEqual(found, [entry]);
+  });
 });
 
 // Real installs and uninstalls, as a user runs them.
