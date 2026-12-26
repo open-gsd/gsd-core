@@ -1548,11 +1548,13 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
     }
   }
 
+  // `-z` reads names as they are, and the message reaches the console and an agent's context.
+  const named = (paths: string[]): string => paths.map(neutralizeName).join(', ');
   const clauses: string[] = [];
-  if (staged.length > 0) clauses.push(`staged changes in the primary checkout: ${staged.join(', ')}`);
-  if (unmerged.length > 0) clauses.push(`unmerged paths in the primary checkout: ${unmerged.join(', ')}`);
-  if (unstaged.length > 0) clauses.push(`unstaged changes on paths the branch changes: ${unstaged.join(', ')}`);
-  if (untracked.length > 0) clauses.push(`untracked files at paths the branch adds: ${untracked.join(', ')}`);
+  if (staged.length > 0) clauses.push(`staged changes in the primary checkout: ${named(staged)}`);
+  if (unmerged.length > 0) clauses.push(`unmerged paths in the primary checkout: ${named(unmerged)}`);
+  if (unstaged.length > 0) clauses.push(`unstaged changes on paths the branch changes: ${named(unstaged)}`);
+  if (untracked.length > 0) clauses.push(`untracked files at paths the branch adds: ${named(untracked)}`);
   if (clauses.length === 0) return null;
   return `merge not attempted: git would refuse it over the primary checkout's uncommitted state (checked before git ran; the primary was not touched) — ${clauses.join('; ')}`;
 }
@@ -1927,7 +1929,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         entry.declared_deletions,
       );
       if (undeclaredDeletions.length > 0) {
-        blockEntry(result, 'branch_contains_deletions', undeclaredDeletions.join('\n'));
+        blockEntry(result, 'branch_contains_deletions', undeclaredDeletions.map(neutralizeName).join('\n'));
         continue; // #2852: isolate
       }
     }
@@ -2030,7 +2032,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         worktreeAbsent = true;
         noteAcceptedAbsent(result, entry);
       } else if (work.lines.length > 0) {
-        blockEntry(result, 'worktree_dirty', work.lines.join('\n'));
+        blockEntry(result, 'worktree_dirty', work.lines.map(neutralizeName).join('\n'));
         continue; // #2852: isolate
       }
     }
