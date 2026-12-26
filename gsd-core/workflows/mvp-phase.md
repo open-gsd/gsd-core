@@ -43,7 +43,7 @@ PHASE_GOAL=$(echo "$PHASE_INFO" | jq -r '.goal')
 PHASE_MODE=$(echo "$PHASE_INFO" | jq -r '.mode // ""')
 ANALYZE=$(gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$ANALYZE" == @file:* ]]; then ANALYZE=$(cat "${ANALYZE#@file:}"); fi
-DISK_STATUS=$(echo "$ANALYZE" | jq -r --arg p "$PHASE" '.phases[] | select((.phase_number|tostring)==$p) | .disk_status' | head -1)
+DISK_STATUS=$(echo "$ANALYZE" | jq -r --arg p "$PHASE" 'def n:sub("^0+(?=[0-9])";"");.phases[]|select(((.number//.phase_number|tostring|n))==($p|n))|.disk_status' | head -1)
 # ADR-3180 §7.4 (issue #3186, disk-strict, #2957): DISK_STATUS alone decides
 # completion — a ROADMAP checkbox carries no machine authority and is never
 # ORed in here. `roadmap.analyze`'s `disk_status` already routes through the
