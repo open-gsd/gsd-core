@@ -329,7 +329,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     });
   }
 
-  test('#338 move: a second spelling of a GSD hook is a second hook, and both stay', (t) => {
+  test('#338 move: a local call under a narrower matcher does not stand in for the shared one, and both stay', (t) => {
     const root = installedTree(t);
     const update = gsdCommand(root, 'gsd-check-update.js');
     const other = `node "${path.join(root, '.claude', 'hooks', 'gsd-check-update.js')}"`;
@@ -610,7 +610,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
 
   for (const { name, spelled, expected } of [
     { name: 'the installed command', spelled: (root, installed) => installed, expected: 1 },
-    { name: 'another spelling', spelled: (root) => `node "${path.join(root, '.claude', 'hooks', 'gsd-context-monitor.js')}"`, expected: 2 },
+    { name: 'another spelling', spelled: (root) => `node "${path.join(root, '.claude', 'hooks', 'gsd-context-monitor.js')}"`, expected: 1 },
   ]) {
     test(`a context monitor without a matcher, ${name}, put back twice stays at ${expected}`, (t) => {
       const root = installedTree(t);

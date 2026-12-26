@@ -26,9 +26,9 @@ const {
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const {
   gsdHookCallFile, gsdHookCallPath, gsdHookWorks, gsdScriptPlace, hookScriptFile, installHookFile, isGsdHookName,
-  SHIPPED_HOOK_FILES,
+  SHIPPED_HOOK_FILES, comparedByScript,
 } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
-const { cleanupOrphanedHooks } = require('../bin/install.js');
+const { cleanupOrphanedHooks, mergeSharedGsdHooks } = require('../bin/install.js');
 
 const CHAIN = String.raw`"$(for n in "/usr/local/bin/node" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${'${n#/}'}" != "$n" ] || [ "${'${n#?:}'}" != "$n" ]; } && printf '%s' "$n" && break; done)"`;
 const PS_HEAD = String.raw`& ((@('C:/node/node.exe') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) `;
@@ -692,6 +692,130 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
         .filter(({ hook }) => hook.command.includes('gsd-write-guard.js'));
       assert.strictEqual(guards.length, left, JSON.stringify(guards));
     });
+  }
+
+  // #7539: one call may stand in for another of the same script only with the same timeout, or with a number at or above
+  // the row's own. A row without a timeout of its own (the update check) has only the first.
+  const GUARD = 'gsd-write-guard.js';
+  const UPDATE = 'gsd-check-update.js';
+  const ofFile = (settings, file) => hooksOf(settings).filter(({ hook }) => hook.command.includes(file)).map(({ hook }) => hook);
+  const timeouts = (settings, file) => ofFile(settings, file).map((h) => (h.timeout === undefined ? 'none' : h.timeout));
+  const secondSpelling = (configDir, file, extra = {}) =>
+    hookOf(`${file.endsWith('.sh') ? 'bash' : 'node'} "${slashed(configDir)}/hooks/${file}"`, extra);
+  const hookIn = (settings, file) => hooksOf(settings).find(({ hook }) => hook.command.includes(file)).hook;
+
+  for (const [name, value] of [['1 s', () => 1], ['the string "x"', () => 'x'], ['the row budget of a guard', (budget) => budget]]) {
+    test(`an update check with a timeout of ${name} does not replace the untimed one`, (t) => {
+      const { run } = tables(t);
+      const installed = run({}).settings;
+      const extra = value(hookIn(installed, GUARD).timeout);
+      installed.hooks.SessionStart.push({ hooks: [{ ...hookIn(installed, UPDATE), timeout: extra }] });
+      assert.deepStrictEqual(timeouts(run(installed.hooks).settings, UPDATE), ['none', extra]);
+    });
+  }
+
+  for (const [name, value, stays] of [
+    ['1 s', () => 1, false], ['-1', () => -1, false], ['one under the row budget', (b) => b - 1, false],
+    ['the row budget', (b) => b, true], ['one over the row budget', (b) => b + 1, true],
+    ['the string "x"', () => 'x', false], ['the string "NaN"', () => 'NaN', false],
+    ['the string of the row budget', (b) => String(b), false], ['null', () => null, false],
+  ]) {
+    test(`an untimed second spelling beside the guard with a timeout of ${name}`, (t) => {
+      const { configDir, run } = tables(t);
+      const installed = run({}).settings;
+      const own = hookIn(installed, GUARD);
+      own.timeout = value(own.timeout);
+      installed.hooks.PreToolUse.push({ matcher: 'Write', hooks: [secondSpelling(configDir, GUARD)] });
+      assert.deepStrictEqual(timeouts(run(installed.hooks).settings, GUARD), stays ? [own.timeout] : [own.timeout, 'none']);
+    });
+  }
+
+  for (const [name, before] of [['after', false], ['before', true]]) {
+    test(`a second spelling of every row ${name} GSD's own call leaves GSD's call alone`, (t) => {
+      const { configDir, own, run } = tables(t);
+      const installed = run({}).settings;
+      const clean = structuredClone(installed);
+      for (const { event, matcher, hook } of hooksOf(clean)) {
+        const file = SETTINGS_JSON_HOOK_ROWS.find((row) => hook.command.includes(row.file)).file;
+        const group = { ...(matcher === undefined ? {} : { matcher }), hooks: [secondSpelling(configDir, file)] };
+        installed.hooks[event][before ? 'unshift' : 'push'](group);
+      }
+      const after = run(installed.hooks).settings;
+      assert.deepStrictEqual(hooksOf(after), hooksOf(clean));
+      assert.ok(ofFile(after, UPDATE).every((h) => h.command === own(UPDATE)));
+      assert.deepStrictEqual(run(after.hooks).settings, after);
+    });
+  }
+
+  test('of two second spellings and no call in this install\'s spelling, the first stays', (t) => {
+    const { configDir, run } = tables(t);
+    const first = secondSpelling(configDir, 'gsd-context-monitor.js');
+    const second = hookOf(`node '${slashed(configDir)}/hooks/gsd-context-monitor.js'`);
+    const { settings } = run({ Stop: [{ hooks: [first, second] }] });
+    assert.deepStrictEqual(settings.hooks.Stop, [{ hooks: [first] }]);
+  });
+
+  for (const [name, other] of [
+    ['has an `if`', (c, own) => ({ ...own, if: 'Write(*.md)' })],
+    ['is async', (c, own) => ({ ...own, async: true })],
+    ['holds a key of the user', (c, own) => ({ ...own, note: 'mine' })],
+    ['has another type', (c, own) => ({ ...own, type: 'prompt' })],
+    ['is in the args form', (c) => ({ type: 'command', command: 'node', args: [path.join(c, 'hooks', GUARD)] })],
+    ['does not run the script', (c) => hookOf(`bash "${slashed(c)}/hooks/${GUARD}"`)],
+    ['only names the script', (c) => hookOf(`wc -l "${slashed(c)}/hooks/${GUARD}"`)],
+    ['is in another folder', (c) => hookOf(`node "${otherScript(path.dirname(c), GUARD)}"`)],
+  ]) {
+    test(`a call that ${name} stays beside GSD's own`, (t) => {
+      const { configDir, run } = tables(t);
+      const installed = run({}).settings;
+      const hook = other(configDir, hookIn(installed, GUARD));
+      installed.hooks.PreToolUse.push({ matcher: 'Write', hooks: [hook] });
+      const after = run(installed.hooks).settings;
+      assert.strictEqual(after.hooks.PreToolUse.filter((g) => g.matcher === 'Write').flatMap((g) => g.hooks).length, 2);
+    });
+  }
+
+  // #338: what the move leaves in the local file, and then the install over it, twice.
+  const moveAndInstall = ({ configDir, run }, shared, local) => {
+    mergeSharedGsdHooks(shared, local, () => true, (h) => comparedByScript(h, configDir, true));
+    const after = run(local).settings;
+    assert.deepStrictEqual(run(after.hooks).settings, after, 'a second install changes nothing');
+    return after;
+  };
+  const SPELLINGS = [['the same', (c, own) => ({ ...own })], ['another', (c, own, file) => secondSpelling(c, file)]];
+  // [shared timeout, local timeout, what stays of the guard, what stays of the update check]
+  const MOVES = (budget) => [
+    ['none', 0.001, [0.001, 'none'], [0.001, 'none']],
+    ['none', null, [null, 'none'], [null, 'none']],
+    ['none', -1, [-1, 'none'], [-1, 'none']],
+    ['none', budget, [budget], [budget, 'none']],
+    ['none', budget + 1, [budget + 1], [budget + 1, 'none']],
+    ['none', 'none', ['none'], ['none']],
+    [600, 0.001, [0.001, 600], [0.001, 600]],
+    [600, null, [null, 600], [null, 600]],
+    [600, 'x', ['x', 600], ['x', 600]],
+    [600, -1, [-1, 600], [-1, 600]],
+    [600, budget, [budget], [budget, 600]],
+    [600, budget + 1, [budget + 1], [budget + 1, 600]],
+    [600, 'none', [600], ['none', 600]],
+    [600, 600, [600], [600]],
+  ];
+  for (const [file, event, matcher, column] of [[GUARD, 'PreToolUse', 'Write', 2], [UPDATE, 'SessionStart', undefined, 3]]) {
+    for (const [spelling, spelled] of SPELLINGS) {
+      test(`#338 move of ${file}, ${spelling} spelling: a shared call goes only when the local one may stand in`, (t) => {
+        const made = tables(t);
+        const own = { type: 'command', command: made.own(file) };
+        const group = (hook, timeout) => ({ [event]: [{ ...(matcher ? { matcher } : {}),
+          hooks: [timeout === 'none' ? hook : { ...hook, timeout }] }] });
+        const budget = hookIn(made.run({}).settings, GUARD).timeout;
+        for (const row of MOVES(budget)) {
+          const [shared, local] = row;
+          const after = moveAndInstall(made,
+            group(spelled(made.configDir, own, file), shared), group(own, local));
+          assert.deepStrictEqual(timeouts(after, file), row[column], `shared ${shared}, local ${local}`);
+        }
+      });
+    }
   }
 
   test('an args entry does not keep a guard row', (t) => {
