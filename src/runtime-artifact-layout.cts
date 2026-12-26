@@ -757,6 +757,11 @@ function convertedAgentsKind(
           const antigravityConverter = rawConverter as unknown as (content: string, isGlobal: boolean, configDir?: string) => string;
           converter = (content) => antigravityConverter(content, isGlobalScope(scope), configDir);
         }
+        if (converterName === 'convertClaudeAgentToCodexAgent') {
+          // #6053: a local Codex agent names its own payload, at the prefix of this install.
+          const codexConverter = rawConverter as unknown as (content: string, isGlobal: boolean, meta?: { pathPrefix?: string }) => string;
+          converter = (content, _isGlobal, meta) => codexConverter(content, isGlobalScope(scope), meta);
+        }
         if (converterName === 'convertClaudeAgentToTraeAgent') {
           // #5715: the Trae agent converter needs the prefix the path-rewrite step
           // already emitted, so it can leave it alone.

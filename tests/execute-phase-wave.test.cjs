@@ -1443,6 +1443,7 @@ function runFence(proj, phaseDir, testExit, wavePlanIds = '01-01 01-02') {
   const requirementsPath = path.join(proj, '.planning', 'REQUIREMENTS.md');
   const script = [
     `gsd_run() { node '${POST_WAVE_TOOLS}' "$@"; }`,
+    "GSD_WS=''", // the assignment the fence's guard asks for; no workstream here
     `jq() { node -e '${JQ_STUB.replace(/'/g, "'\\''")}' -- "$@"; }`,
     `TEST_EXIT=${testExit} PHASE_DIR='${phaseDir}' PHASE_NUMBER=1 N=1`,
     fenceOf().split('{requirements_path}').join(requirementsPath).split('{completed_plan_ids}').join(wavePlanIds),
@@ -1563,7 +1564,8 @@ const BEFORE = '2026-03-10T09:00:00Z';
 /** The fence as the orchestrator runs it: `{plan_padded}` substituted, the orchestrator's own variables set. */
 function runProbe(proj, { dispatchTs = DISPATCH, plan = '01', phase = '08', gsdRun = null, fence = probeFence() } = {}) {
   const run = gsdRun ?? `gsd_run() { node '${STALL_TOOLS}' "$@"; }`;
-  const script = [run, `DISPATCH_TS='${dispatchTs}' PHASE_NUMBER='${phase}'`, fence.split('{plan_padded}').join(plan), 'printf "%s" "$LAST_PLAN_COMMIT"'].join('\n');
+  // GSD_WS: the assignment the fence's guard asks for; no workstream here.
+  const script = [run, `GSD_WS='' DISPATCH_TS='${dispatchTs}' PHASE_NUMBER='${phase}'`, fence.split('{plan_padded}').join(plan), 'printf "%s" "$LAST_PLAN_COMMIT"'].join('\n');
   const r = spawnStall('bash', ['-c', script], { cwd: proj, encoding: 'utf8', timeout: STALL_TIMEOUT_MS });
   assert.equal(r.status, 0, `the probe must run clean: ${r.stderr}`);
   return r.stdout.trim();

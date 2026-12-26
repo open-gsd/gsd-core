@@ -1,17 +1,19 @@
 @~/.claude/gsd-core/references/response-language-directive.md
 
 <purpose>
-Orchestrate parallel codebase mapper agents to analyze codebase and produce structured documents in .planning/codebase/
+Orchestrate parallel codebase mapper agents to analyze codebase and produce structured documents in the codebase map folder (`{codebase_dir}`, from init).
 
 Each agent has fresh context, explores a specific focus area, and **writes documents directly**. The orchestrator only receives confirmation + line counts, then writes a summary.
 
-Output: .planning/codebase/ folder with 7 structured documents about the codebase state.
+Output: {codebase_dir}/ folder with 7 structured documents about the codebase state.
 </purpose>
 
 <available_agent_types>
 Valid GSD subagent types (use exact names — do not fall back to 'general-purpose'):
 - gsd-codebase-mapper — Maps project structure and dependencies
 </available_agent_types>
+
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 <philosophy>
 **Why dedicated mapper agents:**
@@ -88,17 +90,20 @@ Extract from init JSON: `mapper_model`, `commit_docs`, `codebase_dir`, `existing
 </step>
 
 <step name="check_existing">
-Check if .planning/codebase/ already exists using `has_maps` from init context.
+`{codebase_dir}` is init's `codebase_dir`, an absolute path (without a workstream it ends in `.planning/codebase`). Each block below that uses `CODEBASE_DIR` sets it to that value, single-quoted (`'` as `'\''`). If the value is empty, stop: create, delete and commit nothing.
+
+Check if `{codebase_dir}/` already exists using `has_maps` from init context.
 
 If `codebase_dir_exists` is true:
 ```bash
-ls -la .planning/codebase/
+CODEBASE_DIR='{codebase_dir}'
+ls -la "${CODEBASE_DIR:?}"
 ```
 
 **If exists:**
 
 ```
-.planning/codebase/ already exists with these documents:
+{codebase_dir}/ already exists with these documents:
 [List files found]
 
 What's next?
@@ -109,7 +114,16 @@ What's next?
 
 Wait for user response.
 
-If "Refresh": Delete .planning/codebase/, continue to create_structure
+If "Refresh": delete the folder with this block, then continue to create_structure:
+
+```bash
+CODEBASE_DIR='{codebase_dir}'
+case "${CODEBASE_DIR:?}" in
+  */codebase|*\\codebase) rm -rf -- "$CODEBASE_DIR" ;;
+  *) echo "ERROR: $CODEBASE_DIR is not a codebase map folder; nothing deleted" >&2; exit 1 ;;
+esac
+```
+
 If "Update": Ask which documents to update, then record the selection for the
 stamp step below and continue to spawn_agents (filtered):
 
@@ -130,10 +144,11 @@ Continue to create_structure.
 </step>
 
 <step name="create_structure">
-Create .planning/codebase/ directory:
+Create the `{codebase_dir}/` directory:
 
 ```bash
-mkdir -p .planning/codebase
+CODEBASE_DIR='{codebase_dir}'
+mkdir -p "${CODEBASE_DIR:?}"
 ```
 
 **Expected output files:**
@@ -163,11 +178,11 @@ Spawn 4 parallel gsd-codebase-mapper agents.
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `: "${GSD_WS?}"; gsd_run query resolve-dispatch-type --requested <role> --raw ${GSD_WS:+--ws=${GSD_WS##* }}`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`mapper_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`mapper_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 Use Agent tool with `subagent_type="gsd-codebase-mapper"`, `model="{mapper_model}"`, and `run_in_background=true` for parallel execution.
 
@@ -197,6 +212,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
 Explore thoroughly. Write documents directly using templates. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
+<workstream>GSD_WS=\"{GSD_WS}\"</workstream>
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -223,6 +239,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
 Explore thoroughly. Write documents directly using templates. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
+<workstream>GSD_WS=\"{GSD_WS}\"</workstream>
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -249,6 +266,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
 Explore thoroughly. Write documents directly using templates. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
+<workstream>GSD_WS=\"{GSD_WS}\"</workstream>
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -274,6 +292,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
 Explore thoroughly. Write document directly using template. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
+<workstream>GSD_WS=\"{GSD_WS}\"</workstream>
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -304,8 +323,8 @@ Each output file contains that agent's completion confirmation. Parse the confir
 
 **Focus:** {focus}
 **Documents written:**
-- `.planning/codebase/{DOC1}.md` ({N} lines)
-- `.planning/codebase/{DOC2}.md` ({N} lines)
+- `{codebase_dir}/{DOC1}.md` ({N} lines)
+- `{codebase_dir}/{DOC2}.md` ({N} lines)
 
 Ready for orchestrator summary.
 ```
@@ -330,22 +349,22 @@ Perform all 4 mapping passes sequentially:
 
 **Pass 1: Tech Focus**
 - Explore package.json/Cargo.toml/go.mod/requirements.txt, config files, dependency trees
-- Write `.planning/codebase/STACK.md` — Languages, runtime, frameworks, dependencies, configuration
-- Write `.planning/codebase/INTEGRATIONS.md` — External APIs, databases, auth providers, webhooks
+- Write `{codebase_dir}/STACK.md` — Languages, runtime, frameworks, dependencies, configuration
+- Write `{codebase_dir}/INTEGRATIONS.md` — External APIs, databases, auth providers, webhooks
 
 **Pass 2: Architecture Focus**
 - Explore directory structure, entry points, module boundaries, data flow
-- Write `.planning/codebase/ARCHITECTURE.md` — Pattern, layers, data flow, abstractions, entry points
-- Write `.planning/codebase/STRUCTURE.md` — Directory layout, key locations, naming conventions
+- Write `{codebase_dir}/ARCHITECTURE.md` — Pattern, layers, data flow, abstractions, entry points
+- Write `{codebase_dir}/STRUCTURE.md` — Directory layout, key locations, naming conventions
 
 **Pass 3: Quality Focus**
 - Explore code style, error handling patterns, test files, CI config
-- Write `.planning/codebase/CONVENTIONS.md` — Code style, naming, patterns, error handling
-- Write `.planning/codebase/TESTING.md` — Framework, structure, mocking, coverage
+- Write `{codebase_dir}/CONVENTIONS.md` — Code style, naming, patterns, error handling
+- Write `{codebase_dir}/TESTING.md` — Framework, structure, mocking, coverage
 
 **Pass 4: Concerns Focus**
 - Explore TODOs, known issues, fragile areas, security patterns
-- Write `.planning/codebase/CONCERNS.md` — Tech debt, bugs, security, performance, fragile areas
+- Write `{codebase_dir}/CONCERNS.md` — Tech debt, bugs, security, performance, fragile areas
 
 Use the same document templates as the `gsd-codebase-mapper` agent. Include actual file paths formatted with backticks.
 
@@ -356,8 +375,9 @@ Continue to verify_output.
 Verify all documents created successfully:
 
 ```bash
-ls -la .planning/codebase/
-wc -l .planning/codebase/*.md
+CODEBASE_DIR='{codebase_dir}'
+ls -la "${CODEBASE_DIR:?}"
+wc -l "${CODEBASE_DIR:?}"/*.md
 ```
 
 **Verification checklist:**
@@ -373,14 +393,26 @@ Continue to stamp_codebase_map.
 Stamp the drift baseline into every document that was just written:
 
 ```bash
-gsd_run stamp-codebase-map ${UPDATED_DOCS:+--files} ${UPDATED_DOCS:+"$UPDATED_DOCS"}
+: "${GSD_WS?}"
+CODEBASE_DIR='{codebase_dir}'
+WRITTEN=""
+for doc in $(echo "${UPDATED_DOCS:-STACK.md,INTEGRATIONS.md,ARCHITECTURE.md,STRUCTURE.md,CONVENTIONS.md,TESTING.md,CONCERNS.md}" | tr ',' ' '); do
+  if [ -e "${CODEBASE_DIR:?}/$doc" ]; then WRITTEN="${WRITTEN:+$WRITTEN,}$doc"
+  else echo "Not stamped, not found: $doc" >&2; fi
+done
+[ -n "$WRITTEN" ] || { echo "ERROR: $CODEBASE_DIR holds none of the documents this run was to write; nothing stamped" >&2; exit 1; }
+gsd_run stamp-codebase-map --files "$WRITTEN" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
+If the block stops with that error, the mapping failed: report it and end the
+workflow. Without the check the stamp would fall back to the project's map and
+mark it as current. Name each `Not stamped` document in the report.
+
 This writes `last_mapped_commit: <HEAD sha>` and `last_mapped_at: <date>` into
-the YAML frontmatter of each `.planning/codebase/*.md` that exists. It runs on
-every mapping run, incremental (`--paths`) and full alike. `--files` narrows it
-to the documents an Update run actually refreshed; `--paths` needs no narrowing
-because all seven are regenerated, just scoped in content.
+the YAML frontmatter of each `{codebase_dir}/*.md` that exists. It runs on
+every mapping run, incremental (`--paths`) and full alike. `--files` always names
+the documents this run was to write that are in `{codebase_dir}`: an Update run's
+selection, else every one of the seven that is there.
 
 **Why this is a shell step and not an instruction to the mapper.** The stamp is
 the only machine-readable freshness marker: the `verify codebase-drift` gate
@@ -410,7 +442,8 @@ Run secret pattern detection:
 
 ```bash
 # Check for common API key patterns in generated docs
-grep -E '(sk-[a-zA-Z0-9]{20,}|sk_live_[a-zA-Z0-9]+|sk_test_[a-zA-Z0-9]+|ghp_[a-zA-Z0-9]{36}|gho_[a-zA-Z0-9]{36}|glpat-[a-zA-Z0-9_-]+|AKIA[A-Z0-9]{16}|xox[baprs]-[a-zA-Z0-9-]+|-----BEGIN.*PRIVATE KEY|eyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.)' .planning/codebase/*.md 2>/dev/null && SECRETS_FOUND=true || SECRETS_FOUND=false
+CODEBASE_DIR='{codebase_dir}'
+grep -E '(sk-[a-zA-Z0-9]{20,}|sk_live_[a-zA-Z0-9]+|sk_test_[a-zA-Z0-9]+|ghp_[a-zA-Z0-9]{36}|gho_[a-zA-Z0-9]{36}|glpat-[a-zA-Z0-9_-]+|AKIA[A-Z0-9]{16}|xox[baprs]-[a-zA-Z0-9-]+|-----BEGIN.*PRIVATE KEY|eyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.)' "${CODEBASE_DIR:?}"/*.md 2>/dev/null && SECRETS_FOUND=true || SECRETS_FOUND=false
 ```
 
 **If SECRETS_FOUND=true:**
@@ -442,7 +475,9 @@ Continue to commit_codebase_map.
 Commit the codebase map:
 
 ```bash
-gsd_run query commit "docs: map existing codebase" --files .planning/codebase/*.md
+: "${GSD_WS?}"
+CODEBASE_DIR='{codebase_dir}'
+gsd_run query commit "docs: map existing codebase" --files "${CODEBASE_DIR:?}"/*.md ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Continue to refresh_instruction_file.
@@ -496,9 +531,10 @@ Otherwise ask: "[INSTRUCTION_FILE] still has placeholder text for: [STALE_SECTIO
 If yes:
 
 ```bash
+: "${GSD_WS?}"
 INSTRUCTION_FILE="<instruction file>"
-gsd_run query generate-claude-md --auto --output "$INSTRUCTION_FILE"
-gsd_run query commit "docs: refresh project instruction file" --files "$INSTRUCTION_FILE"
+gsd_run query generate-claude-md --auto --output "$INSTRUCTION_FILE" ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query commit "docs: refresh project instruction file" --files "$INSTRUCTION_FILE" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 If the commit command did not commit (`commit_docs` off, ignored file, nothing to commit), tell the user its result.
@@ -511,7 +547,8 @@ Present completion summary and next steps.
 
 **Get line counts:**
 ```bash
-wc -l .planning/codebase/*.md
+CODEBASE_DIR='{codebase_dir}'
+wc -l "${CODEBASE_DIR:?}"/*.md
 ```
 
 **Output format:**
@@ -519,7 +556,7 @@ wc -l .planning/codebase/*.md
 ```
 Codebase mapping complete.
 
-Created .planning/codebase/:
+Created {codebase_dir}/:
 - STACK.md ([N] lines) - Technologies and dependencies
 - ARCHITECTURE.md ([N] lines) - System design and patterns
 - STRUCTURE.md ([N] lines) - Directory layout and organization
@@ -542,7 +579,7 @@ Created .planning/codebase/:
 
 **Also available:**
 - Re-run mapping: `/gsd:map-codebase`
-- Review specific file: `cat .planning/codebase/STACK.md`
+- Review specific file: `cat {codebase_dir}/STACK.md`
 - Edit any document before proceeding
 
 ---
@@ -554,7 +591,7 @@ End workflow.
 </process>
 
 <success_criteria>
-- .planning/codebase/ directory created
+- {codebase_dir}/ directory created
 - If Agent tool available: 4 parallel gsd-codebase-mapper agents spawned with run_in_background=true
 - If Agent tool NOT available: 4 sequential mapping passes performed inline (never using browser_subagent)
 - All 7 codebase documents exist

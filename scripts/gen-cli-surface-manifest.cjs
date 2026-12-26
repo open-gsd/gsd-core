@@ -140,6 +140,8 @@ function buildVerbEntry(verb, spec, aliases) {
     positionals: spec.positionals,
     flags: flagKinds(spec),
     required: sorted(spec.requiredFlags),
+    // Every input a call must pass: each group is met by any one member (`<n>` positionals, or a flag).
+    needs: [...sorted(spec.requiredFlags).map((flag) => [flag]), ...(spec.needs ?? []).map((group) => [...group])],
     workstreamScoped: !!spec.workstreamScoped,
   };
   if (spec.freePositionals) entry.freePositionals = true;
@@ -160,8 +162,8 @@ function buildVerbEntry(verb, spec, aliases) {
   if ((spec.ignoredFlags ?? []).length > 0) entry.ignored = sorted(spec.ignoredFlags);
   if (spec.passthroughAfter) entry.passthroughAfter = spec.passthroughAfter;
   if (spec.thirdParty) entry.thirdParty = true;
-  // Flags the handler itself refuses to run without, so not in `required` (the parser does not check them).
-  if ((spec.handlerRequiredFlags ?? []).length > 0) entry.requiredByHandler = sorted(spec.handlerRequiredFlags);
+  // Flags a shipped call must pass although the CLI accepts their absence.
+  if ((spec.callSiteFlags ?? []).length > 0) entry.callSiteFlags = [...spec.callSiteFlags];
   // Any `--name` is a field of the caller's own.
   if (spec.openFields) entry.openFields = true;
   return entry;

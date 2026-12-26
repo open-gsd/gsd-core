@@ -17,7 +17,7 @@ Open `src/cli-surface.cts` and find the command's entry in `CLI_SURFACE`. The ke
 | may also be written `--name=value` | `eqFlags`, as well as `valueFlags` |
 | may be passed several times | `repeatableFlags`, as well as `valueFlags` |
 | may be passed only once | `singleFlags`, as well as `valueFlags` (not with `repeatableFlags`) |
-| is refused by the handler, in words of its own, when it is missing | `handlerRequiredFlags`, not `requiredFlags`: the manifest lists it as `requiredByHandler` and the parser ignores it |
+| is refused by the handler, in words of its own, when it is missing | the `NEEDS` table, not `requiredFlags`: see [Declare what a call must pass](#declare-what-a-call-must-pass) |
 | takes several words up to the next flag | `listFlags` or `multiwordFlags` (see [the flag kinds](../CLI-TOOLS.md#command-flags-and-the-cli-surface-manifest)) |
 | must have a value on every occurrence, not only the one that is read | `everyValueFlags`, as well as `valueFlags` and `nonEmptyFlags` |
 
@@ -37,6 +37,12 @@ A repeated flag normally keeps its first occurrence and ignores the rest. `singl
 A `repeatableFlags` flag surfaces every value, so a handler can also take the last one. Add it to `emptyValueFlags` to keep a literal empty value, and to `bareEmptyFlags` to see an occurrence without a value as `''`.
 
 List a flag in `requiredFlags` only when the command cannot run without it. A requirement that depends on other flags, such as "exactly one of `--phase` and `--plan`", stays a check in the handler.
+
+### Declare what a call must pass
+
+If the handler refuses a call for a missing input, add the command to the `NEEDS` table in `src/cli-surface.cts`. An entry is a list of groups, and a call passes at least one member of each: a flag name, or `<N>` for at least N positional words. `[['<1>', 'phase']]` means a phase as a word or as `--phase`. Do not repeat `requiredFlags` there. The lint reads these groups; the parser does not.
+
+If the command reads the active workstream, add it to the workstream-scoped list in the same file.
 
 ## 2. Read it in the router
 

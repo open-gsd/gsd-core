@@ -373,7 +373,7 @@ function runMergeWave(interpreter, drop = () => ({})) {
   try {
     const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
     const env = isolatedEnv({ home: dir, override: {
-      TOOLS: tools, TMPDIR: dir,
+      TOOLS: tools, TMPDIR: dir, GSD_WS: '',
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
       GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
     } });
@@ -520,7 +520,7 @@ function runBatchInit(interpreter, { file = null, workstream = '', relative = fa
     const env = isolatedEnv({ home: dir, override: {
       TOOLS: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'),
       quick_dir: relative ? path.relative(repo, quickDir) : quickDir,
-      LIST: path.join(dir, 'list'),
+      LIST: path.join(dir, 'list'), GSD_WS: workstream ? `--ws ${workstream}` : '',
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
       GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
       ...(presetPath ? { TASK_FILE: presetPath } : {}),
@@ -584,7 +584,7 @@ describe('quick-batch workflow: batch-init.md takes a task file from the project
         const source = batchInitFence('$(mktemp');
         const made = [1, 2].map(() => {
           const res = runHook('-c', [source], {
-            interpreter, cwd: dir, env: isolatedEnv({ home: dir, override: { quick_dir: path.join(dir, 'quick') } }),
+            interpreter, cwd: dir, env: isolatedEnv({ home: dir, override: { quick_dir: path.join(dir, 'quick'), GSD_WS: '' } }),
           });
           assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
           const printed = /^\w+=(.+)$/m.exec(res.stdout);

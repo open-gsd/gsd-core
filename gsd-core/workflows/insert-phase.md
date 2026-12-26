@@ -223,7 +223,7 @@ Phase insertion is complete when:
 - [ ] `gsd_run query phase.insert` executed successfully
 - [ ] Phase directory created
 - [ ] Roadmap updated with new phase entry (includes "(INSERTED)" marker)
-- [ ] `gsd_run query state.add-roadmap-evolution ...` returned `{ added: true }` or `{ added: false, reason: "duplicate" }`
+- [ ] `: "${GSD_WS?}"; gsd_run query state.add-roadmap-evolution ... ${GSD_WS:+--ws=${GSD_WS##* }}` returned `{ added: true }` or `{ added: false, reason: "duplicate" }`
 - [ ] `gsd_run query state.patch` returned matched next-phase pointer field(s)
 - [ ] ROADMAP.md and STATE.md were read back: checklist, Progress table and execution order include the phase, the STATE.md values are the ones passed, and the following phase's `Depends on` was reviewed
 - [ ] User informed of next steps and dependency implications

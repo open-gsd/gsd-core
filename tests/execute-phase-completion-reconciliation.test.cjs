@@ -289,6 +289,7 @@ describe('#7474: the recorded deletion list is the one from before the dispatch'
       'esac; }',
     ].join('\n');
     const env = isolatedEnv({ home: dir, override: {
+      GSD_WS: '', // the assignment the blocks' guard asks for; no workstream here
       WAVE_WORKTREE_MANIFEST: path.join(dir, 'wave.json'),
       PLANS: JSON.stringify([{ id: '05-02', files_modified: [], files_deleted: deleted }]),
     } });
@@ -334,7 +335,7 @@ describe('#7474: the recorded deletion list is the one from before the dispatch'
     t.after(() => cleanup(dir));
     const block = extractFencedBashBlockContaining(readFileNormalized(WORKFLOW_PATH), DISPATCH)
       .replaceAll('{phase_number}', '05').replaceAll('{GSD_WS}', '').replaceAll('{wave_plan_ids}', "'05-09'");
-    const env = isolatedEnv({ home: dir, override: { WAVE_WORKTREE_MANIFEST: path.join(dir, 'wave.json') } });
+    const env = isolatedEnv({ home: dir, override: { GSD_WS: '', WAVE_WORKTREE_MANIFEST: path.join(dir, 'wave.json') } });
     const r = runHook('-c', [`gsd_run() { echo '[]'; }\n${block}`], { interpreter: 'bash', cwd: dir, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
     assert.equal(r.exitCode, 1, r.stdout);
     assert.ok(!fs.existsSync(path.join(dir, 'wave.json.05-09.deletions')));
@@ -369,7 +370,7 @@ describe('#7474: the recorded deletion list is the one from before the dispatch'
     ].join('\n');
     fs.mkdirSync(path.join(dir, '.claude', 'worktrees'), { recursive: true });
     const env = isolatedEnv({ home: dir, override: {
-      WAVE_WORKTREE_MANIFEST: path.join(dir, 'wave.json'), ORCH_ROOT: dir, EXPECTED_BASE: 'base', EXECUTOR_PROMPT: 'go',
+      GSD_WS: '', WAVE_WORKTREE_MANIFEST: path.join(dir, 'wave.json'), ORCH_ROOT: dir, EXPECTED_BASE: 'base', EXECUTOR_PROMPT: 'go',
       PLANS: JSON.stringify(plans),
     } });
     const r = runHook('-c', [`${stub}\n${block}`], { interpreter: 'bash', cwd: dir, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
@@ -435,7 +436,7 @@ describe('#7474: the verdict on a dead worker is read from its own worktree', {
     const phase = path.join(root, '.planning', 'phases', '05-x');
     fs.mkdirSync(phase, { recursive: true });
     fs.writeFileSync(path.join(phase, '05-02-PLAN.md'), '---\nphase: 05-x\nplan: 02\n---\n');
-    const env = isolatedEnv({ home: root, override: { AGENT_ID: agentId } });
+    const env = isolatedEnv({ home: root, override: { AGENT_ID: agentId, GSD_WS: '' } });
     bash(root, 'git add -A && git commit -qm "docs: plan" && git worktree add -q .claude/worktrees/agent-x -b worktree-agent-x', env);
     const worktree = path.join(root, '.claude', 'worktrees', 'agent-x');
     if (summary !== null) {

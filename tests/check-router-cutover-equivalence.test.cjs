@@ -51,6 +51,9 @@
  * The `tdd-review-checkpoint-red-only` and `tdd-review-checkpoint-mixed-violation`
  * goldens were re-captured for #5274: the `Expected commit pattern:` hint now ends
  * `or fix(<plan>): ...`. Verdicts, stderr and exit codes are unchanged.
+ *
+ * The `codebase-drift` goldens that compare stdout were re-captured for #6053: every answer that looked for the
+ * codebase map names the folder in `codebase_dir`. Verdicts, stderr and exit codes are unchanged.
  */
 
 const { describe, test, after } = require('node:test');
