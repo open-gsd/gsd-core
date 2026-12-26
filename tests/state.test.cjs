@@ -31671,6 +31671,17 @@ describe('#7460 row 12: Status', () => {
       assert.strictEqual(statusLine7460(after), expected);
     });
   }
+
+  for (const [status, expected] of [['Executing Phase 1', 'Executing Phase 1'], ['Ready to execute', 'In progress']]) {
+    test(`#7460 row 12: moved back with \`${status}\` -> Status \`${expected}\``, (t) => {
+      const project = project7460(t, { state: doc7460({ plan: '3 of 5', status }), phases: { '01-one': plans7460('doooo') } });
+      const first = cli7460(project);
+      assert.strictEqual(first.json.reason, 'position_corrected', JSON.stringify(first.json));
+      assert.strictEqual(planLine7460(first.after), '2 of 5');
+      assert.strictEqual(statusLine7460(first.after), expected);
+      assert.strictEqual(cli7460(project).after, first.after);
+    });
+  }
 });
 
 describe('#7460 row 13: a position that cannot be read (#4093)', () => {

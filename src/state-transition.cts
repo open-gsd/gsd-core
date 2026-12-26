@@ -2537,14 +2537,14 @@ function advancePlanCore(
 
   // #7130: a finished plan means the phase is executing. #6168: unless a finished plan moved the
   // position forward, a `Status` that already means executing is left as written.
-  const movedByFinish = corrected && !claimsLast;
+  const movedForward = !claimsLast && current > previous;
   const summarized = disk.total - disk.openPlans.length;
   const status = disk.state === 'all_done'
     ? 'Phase complete — ready for verification'
     : summarized > 0 ? 'In progress' : null;
   if (status !== null) {
     write(placesFor('Status'), 'Status', (raw) => (
-      (disk.state === 'position' && !movedByFinish && normalizeStateStatus(raw, null) === 'executing')
+      (disk.state === 'position' && !movedForward && normalizeStateStatus(raw, null) === 'executing')
         || !isStateTemplateDefault('Status', raw)
         ? null : status
     ));
@@ -2554,7 +2554,7 @@ function advancePlanCore(
     write(placesFor('Last Activity'), 'Last Activity', (raw) => (isStateTemplateDefault('Last Activity', raw) ? today : null));
   }
 
-  const advanced = disk.state === 'position' && !claimsLast && current > previous;
+  const advanced = disk.state === 'position' && movedForward;
   let reason: string | null = null;
   if (disk.state === 'all_done') reason = 'last_plan';
   else if (claimsLast) reason = 'plans_outstanding';
