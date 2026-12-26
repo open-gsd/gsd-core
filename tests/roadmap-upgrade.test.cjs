@@ -1512,6 +1512,21 @@ describe('roadmap upgrade with a config.json it cannot use (#7517)', () => {
     assert.deepEqual(tree(planning), before);
   });
 
+  // A killed command leaves its lock files in `.planning/`, where git lists them.
+  test('files a killed process left beside the lock do not make the tree dirty', (t) => {
+    const { dir, planning } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const planningWorkspace = require('../gsd-core/bin/lib/planning-workspace.cjs');
+    planningWorkspace._setLockProbes({ isPidAlive: () => false });
+    t.after(() => planningWorkspace._resetLockProbes());
+    const left = [`.lock.new-4242-${'a'.repeat(16)}`, '.lock.stale-4242-1700000000000-0'];
+    for (const file of left) fs.writeFileSync(path.join(planning, file), '');
+
+    applyMigration(stubProjectContext(dir), plan, { dryRun: false });
+
+    assert.deepEqual(left.filter((file) => fs.existsSync(path.join(planning, file))), []);
+  });
+
   /** Runs `write` once, right after the migration's first phase-directory rename. */
   function afterFirstRename(t, write) {
     const realRename = fs.renameSync;

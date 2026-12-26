@@ -6743,6 +6743,170 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
 
       assert.equal(migrated.mock.callCount(), 0);
     });
+
+    // ── Taking over a dead lock: one process at a time, decided by a guard file named after that lock. ──
+
+    const DEAD = 4242;
+    const HEX = 'a'.repeat(16);
+    const deadLock = (pid = DEAD, token = HEX) => JSON.stringify({ pid, cwd: 'elsewhere', token });
+    const lockNames = (planning) => fs.readdirSync(planning).filter((name) => name.startsWith('.lock')).sort();
+
+    test('a second process does not take over a lock another is taking over', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, [process.pid]);
+      fs.writeFileSync(lockPath, deadLock());
+      const second = [];
+      let entered = false;
+      planningWorkspace._setPlanningLockTestHooks({
+        beforeRename: () => {
+          if (entered) return;
+          entered = true;
+          second.push(tryWithConfigFileLock(configPath, () => {}), fs.readFileSync(lockPath, 'utf8'));
+        },
+      });
+
+      assert.equal(withConfigFileLock(configPath, () => 'ran', clockAfter(lockPath, 1)), 'ran');
+
+      assert.deepEqual(second, [false, deadLock()]);
+      assert.deepEqual(lockNames(planning), []);
+    });
+
+    for (const [name, links] of [['with links', true], ['without links', false]]) {
+      test(`a stealer that died holding the first guard is passed over, ${name}`, (t) => {
+        const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+        probe(t, [process.pid]);
+        if (!links) noLinks(t);
+        fs.writeFileSync(lockPath, deadLock());
+        fs.writeFileSync(`${lockPath}.steal-${HEX}-1`, deadLock(1111, 'b'.repeat(16)));
+        const during = [];
+        planningWorkspace._setPlanningLockTestHooks({ beforeRename: () => during.push(lockNames(planning)) });
+
+        assert.equal(withConfigFileLock(configPath, () => 'ran', clockAfter(lockPath, 1)), 'ran');
+
+        assert.deepEqual(during, [['.lock', `.lock.steal-${HEX}-1`, `.lock.steal-${HEX}-2`]]);
+        assert.deepEqual(lockNames(planning), []);
+      });
+    }
+
+    for (const [age, taken] of [[59999, false], [60000, false], [60001, true]]) {
+      test(`a live stealer's guard ${age} ms old ${taken ? 'is passed over' : 'is respected'}`, (t) => {
+        const { configPath, lockPath } = lockProject(t, '{}\n');
+        probe(t, [9191]);
+        const guard = `${lockPath}.steal-${HEX}-1`;
+        fs.writeFileSync(lockPath, deadLock());
+        fs.writeFileSync(guard, deadLock(9191, 'b'.repeat(16)));
+        fs.utimesSync(guard, EPOCH / 1000, EPOCH / 1000);
+        let now = EPOCH + age;
+        const clock = { now: () => now, sleep: () => { now += 11000; } };
+        const run = () => withConfigFileLock(configPath, () => 'ran', clock);
+
+        if (taken) assert.equal(run(), 'ran');
+        else assert.throws(run, /holds the lock/);
+
+        assert.equal(fs.existsSync(lockPath), !taken);
+      });
+    }
+
+    test('a stealer that comes after the lock was replaced leaves the new one and no guard', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, [9191]);
+      fs.writeFileSync(lockPath, deadLock());
+      planningWorkspace._setPlanningLockTestHooks({
+        beforeSteal: () => fs.writeFileSync(lockPath, bodyOf(9191)),
+      });
+
+      assert.throws(() => withConfigFileLock(configPath, () => assert.fail('ran'), clockAfter(lockPath, 1)), /holds the lock/);
+
+      assert.equal(fs.readFileSync(lockPath, 'utf8'), bodyOf(9191));
+      assert.deepEqual(lockNames(planning), ['.lock']);
+    });
+
+    test('a token that is no hex string does not reach the guard\'s file name', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, []);
+      fs.writeFileSync(lockPath, deadLock(DEAD, '../escape'));
+      const guards = [];
+      planningWorkspace._setPlanningLockTestHooks({
+        beforeRename: () => guards.push(...lockNames(planning).filter((name) => name !== '.lock')),
+      });
+
+      assert.equal(withConfigFileLock(configPath, () => 'ran', clockAfter(lockPath, 1)), 'ran');
+
+      assert.equal(guards.length, 1);
+      assert.match(guards[0], /^\.lock\.steal-\d+\.\d+\.\d+-1$/);
+    });
+
+    test('a guard that cannot be made is reported as the lock that cannot be taken', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, []);
+      fs.writeFileSync(lockPath, deadLock());
+      intercept(t, 'writeFileSync', (real, file, ...rest) => {
+        if (String(file).includes('.lock.steal-')) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+        return real(file, ...rest);
+      });
+
+      assert.throws(
+        () => withConfigFileLock(configPath, () => assert.fail('ran'), recordingClock()),
+        /Could not create the lock .*ENOSPC/,
+      );
+      assert.equal(fs.readFileSync(lockPath, 'utf8'), deadLock());
+    });
+
+    // ── What killed processes leave beside the lock is removed by the next holder. ──
+
+    for (const [name, run] of [['withConfigFileLock', withConfigFileLock], ['tryWithConfigFileLock', tryWithConfigFileLock]]) {
+      test(`${name} removes the files of dead processes and keeps everything else`, (t) => {
+        const { planning, configPath } = lockProject(t, '{}\n');
+        probe(t, [9191]);
+        const token = 'c'.repeat(16);
+        const left = [
+          `.lock.new-${DEAD}-${token}`,
+          `.lock.stale-${DEAD}-1700000000000-0`,
+          `.lock.steal-${token}-1`,
+          '.lock.steal-12.34.56-2',
+          `.lock.steal-${token}-1.new-${DEAD}-${token}`,
+        ];
+        const kept = [
+          `.lock.new-9191-${token}`,
+          '.lock.stale-9191-1700000000000-0',
+          `.lock.new-${DEAD}-notes`,
+          `.lock.stale-${DEAD}`,
+          `.lock.steal-mine-1`,
+          '.lock.bak',
+        ];
+        for (const file of [...left, ...kept]) fs.writeFileSync(path.join(planning, file), '');
+        const folder = `.lock.new-${DEAD}-${'d'.repeat(16)}`;
+        fs.mkdirSync(path.join(planning, folder));
+
+        let inside;
+        run(configPath, () => { inside = lockNames(planning); });
+
+        assert.deepEqual(inside, ['.lock', folder, ...kept].sort());
+      });
+    }
+
+    test('the guard of the lock now held is kept', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      let guard;
+      intercept(t, 'linkSync', (real, from, to) => {
+        if (to === lockPath) {
+          guard = `.lock.steal-${JSON.parse(fs.readFileSync(from, 'utf8')).token}-1`;
+          fs.writeFileSync(path.join(planning, guard), '');
+        }
+        return real(from, to);
+      });
+
+      withConfigFileLock(configPath, () => {});
+
+      assert.deepEqual(lockNames(planning), [guard]);
+    });
+
+    test('a folder that cannot be listed does not fail the lock', (t) => {
+      const { configPath } = lockProject(t, '{}\n');
+      intercept(t, 'readdirSync', () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); });
+
+      assert.equal(withConfigFileLock(configPath, () => 'ran'), 'ran');
+    });
   });
 
   // A leftover lock with no live holder is taken over and then released, so it is gone only if the writer took it.
