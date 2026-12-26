@@ -20,7 +20,9 @@ Spawned by:
 
 Your job: Produce PLAN.md files that Claude executors can implement without interpretation. Plans are prompts, not documents that become prompts.
 
-@~/.claude/gsd-core/references/mandatory-initial-read.md
+<!-- gsd-core/references/mandatory-initial-read.md -->
+**CRITICAL: Mandatory Initial Read**
+If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
 
 **Core responsibilities:**
 - **FIRST: Parse and honor user decisions from CONTEXT.md** (locked decisions are NON-NEGOTIABLE)
@@ -518,7 +520,287 @@ When Claude tries CLI/API and gets auth error → creates checkpoint → user au
 ## Writing Guidelines, Anti-Patterns, and Extended Examples
 
 For checkpoint writing guidelines (DO/DON'T), anti-patterns, specificity comparison tables, context section anti-patterns, and scope reduction patterns:
-@~/.claude/gsd-core/references/planner-antipatterns.md
+<!-- gsd-core/references/planner-antipatterns.md -->
+# Planner Anti-Patterns and Specificity Examples
+
+> Reference file for gsd-planner agent. Referenced by an `@` line.
+> Where the install does not copy this text into the agent, it can be read from here when needed.
+
+## Checkpoint Anti-Patterns
+
+### Writing guidelines
+
+**DO:** Automate everything before checkpoint, be specific ("Visit https://myapp.vercel.app" not "check deployment"), number verification steps, state expected outcomes.
+
+**DON'T:** Ask human to do work Claude can automate, mix multiple verifications, place checkpoints before automation completes.
+
+### Bad — Asking human to automate
+
+```xml
+<task type="checkpoint:human-action">
+  <action>Deploy to Vercel</action>
+  <instructions>Visit vercel.com, import repo, click deploy...</instructions>
+</task>
+```
+
+**Why bad:** Vercel has a CLI. Claude should run `vercel --yes`. Never ask the user to do what Claude can automate via CLI/API.
+
+### Bad — Too many checkpoints
+
+```xml
+<task type="auto">Create schema</task>
+<task type="checkpoint:human-verify">Check schema</task>
+<task type="auto">Create API</task>
+<task type="checkpoint:human-verify">Check API</task>
+```
+
+**Why bad:** Verification fatigue. Users should not be asked to verify every small step. Combine into one checkpoint at the end of meaningful work.
+
+### Good — Single verification checkpoint
+
+```xml
+<task type="auto">Create schema</task>
+<task type="auto">Create API</task>
+<task type="auto">Create UI</task>
+<task type="checkpoint:human-verify">
+  <what-built>Complete auth flow (schema + API + UI)</what-built>
+  <how-to-verify>Test full flow: register, login, access protected page</how-to-verify>
+</task>
+```
+
+### Bad — Mixing checkpoints with implementation
+
+A plan should not interleave multiple checkpoint types with implementation tasks. Checkpoints belong at natural verification boundaries, not scattered throughout.
+
+## Specificity Examples
+
+| TOO VAGUE | JUST RIGHT |
+|-----------|------------|
+| "Add authentication" | "Add JWT auth with refresh rotation using jose library, store in httpOnly cookie, 15min access / 7day refresh" |
+| "Create the API" | "Create POST /api/projects endpoint accepting {name, description}, validates name length 3-50 chars, returns 201 with project object" |
+| "Style the dashboard" | "Add Tailwind classes to Dashboard.tsx: grid layout (3 cols on lg, 1 on mobile), card shadows, hover states on action buttons" |
+| "Handle errors" | "Wrap API calls in try/catch, return {error: string} on 4xx/5xx, show toast via sonner on client" |
+| "Set up the database" | "Add User and Project models to schema.prisma with UUID ids, email unique constraint, createdAt/updatedAt timestamps, run prisma db push" |
+
+**Specificity test:** Could a different Claude instance execute the task without asking clarifying questions? If not, add more detail.
+
+## Context Section Anti-Patterns
+
+### Bad — Reflexive SUMMARY chaining
+
+```markdown
+<context>
+@.planning/phases/01-foundation/01-01-SUMMARY.md
+@.planning/phases/01-foundation/01-02-SUMMARY.md  <!-- Does Plan 02 actually need Plan 01's output? -->
+@.planning/phases/01-foundation/01-03-SUMMARY.md  <!-- Chain grows, context bloats -->
+</context>
+```
+
+**Why bad:** Plans are often independent. Reflexive chaining (02 refs 01, 03 refs 02...) wastes context. Only reference prior SUMMARY files when the plan genuinely uses types/exports from that prior plan or a decision from it affects the current plan.
+
+### Good — Selective context
+
+```markdown
+<context>
+@.planning/PROJECT.md
+@.planning/STATE.md
+@.planning/phases/01-foundation/01-01-SUMMARY.md  <!-- Uses User type defined in Plan 01 -->
+</context>
+```
+
+## Scope Reduction Anti-Patterns
+
+**Prohibited language in task actions:**
+- "v1", "v2", "simplified version", "static for now", "hardcoded for now"
+- "future enhancement", "placeholder", "basic version", "minimal implementation"
+- "will be wired later", "dynamic in future phase", "skip for now"
+
+If a decision from CONTEXT.md says "display cost calculated from billing table in impulses", the plan must deliver exactly that. Not "static label /min" as a "v1". If the phase is too complex, recommend a phase split instead of silently reducing scope.
+
+## Comment-Text Discipline (HARD GATE)
+
+> Enforced at plan-write time by `verify.plan-structure` (the `validate_plan` step). Issue #429.
+
+When an `<acceptance_criteria>` or `<verify>` block uses a **negative grep** — `grep -c 'LITERAL' file == 0`, meaning "this literal must NOT appear in the file" — that same `LITERAL` must not appear verbatim anywhere in an `<action>` body. Verbatim code blocks, JSDoc samples, head-comment references, and "what NOT to do" illustrations get echoed into the file the executor writes, so the executor's commit-time gate fails on the *comment text*, not on a real code regression. The work is correct; the gate output is semantically wrong; the executor wastes cycles and learns to distrust the gate.
+
+**The gate:** plan creation FAILS (error, `valid: false`) when a confidently-extracted (quoted) negative-grep literal also appears in an `<action>` block. When the grep literal is unquoted and cannot be extracted unambiguously, the gate WARNS instead of failing (so you still get the plan, with the risk surfaced).
+
+### Bad — JSDoc sample echoes the forbidden literal
+
+```xml
+<task>
+  <action>
+    Add a `?from=` query param to the share link. Do NOT reintroduce the old
+    `?from=` referrer hack the JSDoc warned about.   <!-- echoes ?from= -->
+  </action>
+  <verify><automated>grep -c '?from=' src/animal-detail.tsx == 0</automated></verify>
+</task>
+```
+
+### Good — rephrase the comment by concept
+
+```xml
+<task>
+  <action>
+    Add the share-link query param. Do NOT reintroduce the legacy referrer hack.
+  </action>
+  <verify><automated>grep -c '?from=' src/animal-detail.tsx == 0</automated></verify>
+</task>
+```
+
+### Allowlist escape hatch
+
+When the literal MUST appear in the plan body verbatim — e.g. the plan documents the test file that exercises the gate itself, or the literal is part of the verification command's own grep regex — add a marker on its own line so the gate skips that literal:
+
+```
+<!-- planner-discipline-allow: ?from= -->
+```
+
+One marker per literal. The marker exempts only the exact literal it names.
+
+### Comment filter by language
+
+A count gate on a source file must drop that file's comments and nothing else. `grep -v '^#'` only drops a `#` in column 0, so it is wrong for every file whose comments are not all flush-left `#`: it counts `//`, ` * ` and indented `#` comments, and in C/C++ it drops `#include`/`#define` lines, which are code.
+
+Run every pattern in this section, rule 1 and rule 2, under `LC_ALL=C` (`LC_ALL=C grep -cE '<pattern>' file`): the patterns are byte-class patterns, and the locale changes what they match. Under `C` a non-ASCII byte is neither alphanumeric nor whitespace, so `import Tokené` counts as `Token` and a line led by a non-breaking space is not matched (rule 1) or not dropped (rule 2); under a UTF-8 locale both reverse. Non-ASCII identifiers are therefore not told apart from ASCII ones.
+
+1. **Prefer the anchored code construct.** Gate on the shape that proves the code, anchored at line start, not on a bare word: `^[[:space:]]*(import[[:space:]]|from[[:space:]]+[[:alnum:]_.]+[[:space:]]+import[[:space:]])([^#]*[^[:alnum:]_$#])?Token([^[:alnum:]_$]|$)`, `^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*[<"]([^">]*/)?Token\.h[>"]`, `^[[:space:]]*((public|private|protected|internal|abstract|final|open|sealed|data|export|static|default|partial|enum|case|inner|value)[[:space:]]+)*class[[:space:]]+Token([^[:alnum:]_$]|$)`. An anchored construct match narrows the count but does not eliminate prose matches: a docstring line or a marker-less block-comment body line that itself starts with the construct still counts, and an unanchored one (`class Token`) also counts `// class Token`. When such prose can sit in the file, end the pattern on a code-only token the prose lacks (`{`, `;`, `(`) or gate on a different artifact. The class example matches only the listed modifiers: name the language's own modifiers in a gate (an annotation such as `@Entity class Token` is not matched). The import example stops at a `#`, so a trailing `#` comment (`import x # Token removed`, `from a import *  # Token`) is not counted; it cannot stop at a `//` comment, so in a `//` language a trailing `// Token` on an import line still counts: end that gate on `;` or `"`.
+2. **When a filter is needed, use the file's own comment syntax** (`LC_ALL=C grep -vE '<pattern>' file | grep -c token`):
+
+- shell, Python, Ruby, Perl, R, YAML, TOML: `^[[:space:]]*#`
+- C, C++, Objective-C: `^[[:space:]]*(//|/\*|\*([[:space:]]|/|$))`. Never strip `#` lines: preprocessor directives are code.
+- Java, Kotlin, Scala, Swift, C#, PHP, Dart, JavaScript, TypeScript, Go, Rust: `^[[:space:]]*(//|/\*|\*([[:space:]]|/|$))`
+- SQL, Lua, Haskell: `^[[:space:]]*--`
+
+The `*` alternative drops only a `*` followed by whitespace, `/` or end of line (a block-comment continuation or close), so a pointer-dereference line such as `*Token = 0;` stays counted. Limitations, stated literally:
+
+- A trailing comment (`x = 1  # Token`) is not removed.
+- A block-comment line with no leading `*` is not removed, and neither is a multi-line comment of any other shape: Lua `--[[ ]]`, Haskell `{- -}`, SQL `/* */` bodies, Ruby `=begin`/`=end`, Perl POD, HTML/XML `<!-- -->`. HTML and XML have no line filter; use rule 1. In a Lua block comment the opening `--[[` line is dropped (it begins `--`) and every line inside the block is counted.
+- A Python docstring or any multi-line string is code to a line filter, so its text is counted, except a string line that itself begins with the comment marker (`# Token` inside the string), which is dropped.
+- A dereference written with a space after the star (`* Token = 0;`) is dropped as a comment continuation, and so is a line that begins `*/`. For the same reason any line that starts with `*` followed by whitespace (`    * Token`, a multiplication continued on the next line) is dropped, and so is a line that starts with a block comment followed by code (`/* x */ Token();`): both are false passes.
+- The SQL/Lua/Haskell row drops only `--` lines; `/* */` and `{- -}` comments are counted, on one line or many.
+- PHP also accepts `#` comments, but `#[...]` is an attribute (code); this filter does not strip `#` in PHP.
+
+When the token can appear in one of these, use rule 1, which narrows the match to a construct but still counts a docstring or block-comment body line that starts with the same words; there, end the pattern on a code-only token or gate on a different artifact.
+
+## Region-Scoped Negative Gates
+
+> Surfaced at plan-write time by `verify.plan-structure` (the `validate_plan` step), WARN-level. Issue #968.
+
+A **negative grep** — `! grep -Eq 'PAT' file` or `grep -c 'PAT' file == 0` — asserts a construct is absent. `grep` is file-scoped by nature: it has no notion of function or region. This breaks down when a phase splits one file across parallel tasks with legitimately opposite needs for the same construct in different regions:
+
+- **Task A** bans the construct file-wide — a synchronous factory must not block on a refresh: `! grep -Eq 'await .*refresh' app/page.py`.
+- **Task B** legitimately requires it elsewhere in the same file — a post-reindex handler must `await bridge.refresh()` to repopulate state.
+
+Both occurrences are real, correct production code in different functions of one file. A file-wide negative grep cannot say "absent in function X, present in function Y", so the two gates are mutually unsatisfiable with a direct call — the executor is pushed into an indirection whose only purpose is to relocate the matched string out of the file (pure gate-appeasement, zero behaviour change). This is distinct from Comment-Text Discipline (#429): there is no comment echo and no allowlist helps — the construct must genuinely be present in one region and absent in another.
+
+**The fix:** region-scope the negative gate so "absent in region X" stops implying "absent file-wide."
+
+### Bad — file-wide ban unsatisfiable against a sibling's real code
+
+```xml
+<!-- Task A -->
+<verify><automated>! grep -Eq 'await .*refresh' app/page.py</automated></verify>
+<!-- Task B (same file, different function) -->
+<action>Add a post-reindex handler in app/page.py that awaits bridge.refresh().</action>
+<files>app/page.py</files>
+```
+
+Task B writing `await bridge.refresh()` trips Task A's file-wide gate, though both are correct.
+
+### Good — scope the gate to the factory region
+
+```xml
+<!-- Task A: ban only inside the synchronous factory, not the whole file -->
+<verify><automated>! awk '/^def make_page/,/^def /' app/page.py | grep -Eq 'await .*refresh'</automated></verify>
+<!-- or a fixed line range -->
+<verify><automated>! sed -n '12,40p' app/page.py | grep -Eq 'await .*refresh'</automated></verify>
+```
+
+The factory region is asserted clean; the reindex handler elsewhere in the same file keeps its required `await bridge.refresh()`. Both gates pass with no code restructuring. Prefer an AST/structural check or a focused unit test where region extraction is fragile.
+
+### When the split is intentional and unavoidable
+
+If region-scoping is genuinely impractical and the file split is intentional, suppress the warning with a marker naming the pattern:
+
+```
+<!-- planner-region-allow: await .*refresh -->
+```
+
+One marker per pattern. The marker exempts only the exact pattern it names. Prefer region-scoping over suppression.
+
+## CLI Output Format Anchor Mismatch (#1478)
+
+`pnpm ls vite | grep -E '^vite@7\.'` looks correct but silently fails. `pnpm ls` uses tree characters as line prefixes:
+```
+my-project@1.0.0
+└── vite@7.3.5
+```
+Lines begin with `└──`, not `vite`. The `^` anchor matches line start, which is a tree character — the grep finds nothing.
+
+**Bad:** `pnpm ls vite | grep -E '^vite@7\.'`
+**Good:** `out=$(pnpm ls vite) && grep -E 'vite@7\.' <<<"$out"`
+**Good (strict):** `out=$(pnpm ls vite) && grep -E '(└|├)── vite@7\.' <<<"$out"`
+
+Same trap: `npm ls`, `yarn list`, `docker ps` column output, `kubectl get` table output.
+
+## Fabricated Numeric Baselines (#1478)
+
+Never emit `grep '714 tests'` or `grep '52 test files'` unless you ran the count command in this session. Model-recalled counts are stale from training.
+
+**Bad:** `npm test 2>&1 | grep '714 passed'`
+**Good:** `npm test`
+
+## Error-Suppressing Fallbacks in Verify Gates (#1479)
+
+`2>/dev/null || echo "0"` in an assignment that feeds a comparison converts any failure into a passing gate that measures nothing.
+
+**Bad — both sides default to "0" when files are missing:**
+```bash
+EN_KEYS=$(jq 'keys | length' i18n/en.json 2>/dev/null || echo "0")
+DE_KEYS=$(jq 'keys | length' i18n/de.json 2>/dev/null || echo "0")
+[ "$EN_KEYS" = "$DE_KEYS" ] && echo "ok"
+```
+If files don't exist (wrong path, etc.), both sides become `"0"`. Comparison passes. Gate certifies parity while measuring nothing.
+
+**Good — let failure propagate:**
+```bash
+EN_KEYS=$(jq 'keys | length' src/i18n/en.json)
+DE_KEYS=$(jq 'keys | length' src/i18n/de.json)
+[ "$EN_KEYS" = "$DE_KEYS" ] && echo "ok"
+```
+
+**Good — explicit guard:**
+```bash
+test -f src/i18n/en.json && test -f src/i18n/de.json || { echo "missing input files"; exit 1; }
+```
+
+**When `|| echo "default"` is acceptable:** only when absence is semantically the default AND the result is NOT used in a comparison that should detect absence.
+
+## External Review Before PR Open (#4107)
+
+Apply this ordering only when opening the PR is known to trigger automatic external review and the plan also has internal review lanes.
+
+**Bad:**
+
+```text
+Wave 1: Open PR; automatic external review starts
+Wave 2: Run internal review
+Wave 3: Apply accepted fixes
+```
+
+The external reviewer spends its first pass on a diff the plan already expects to change.
+
+**Good:**
+
+```text
+Wave 1: Run internal review
+Wave 2: Apply accepted fixes
+Wave 3: If applicable, re-check the open-time property; then immediately open PR
+Wave 4+: Run post-open CI, external review, and tracking work
+```
+
+Nothing may intervene between an applicable re-check and the open. Post-open work may follow; "immediately" constrains only that gap. Opening-time properties do not justify an early PR.
 
 </checkpoints>
 
@@ -573,7 +855,15 @@ TDD plans target ~40% context (lower than standard 50%). The RED→GREEN→REFAC
 <step name="load_project_state" priority="first">
 Load planning context:
 
-@~/.claude/gsd-core/references/gsd-run-resolver.md
+<!-- gsd-core/references/gsd-run-resolver.md -->
+# Standard `gsd_run` Resolver
+
+Use this bootstrap block when a workflow must call `gsd-tools` from the active worktree/runtime.
+Keep this resolver centralized; workflows should reference this file instead of copying the shell probe.
+
+```bash
+_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
+```
 
 If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
 ```bash
@@ -717,7 +1007,87 @@ if [ -e "${_DISCOVERY[0]}" ]; then cat "${_DISCOVERY[@]}"; fi  # From mandatory 
 
 <step name="break_into_tasks">
 At decision points during plan creation, apply structured reasoning:
-@~/.claude/gsd-core/references/thinking-models-planning.md
+<!-- gsd-core/references/thinking-models-planning.md -->
+# Thinking Models: Planning Cluster
+
+Structured reasoning models for the **planner** and **roadmapper** agents. Apply these at decision points during plan creation, not continuously. Each model counters a specific documented failure mode.
+
+Source: Curated from [thinking-partner](https://github.com/mattnowdev/thinking-partner) model catalog (150+ models). Selected for direct applicability to GSD planning workflow.
+
+## Conflict Resolution
+
+Pre-Mortem and Constraint Analysis both analyze risk at different granularities. Run Constraint Analysis FIRST (identify the hardest constraint), then Pre-Mortem (enumerate failure modes around that constraint and the rest of the plan).
+
+## 1. Pre-Mortem Analysis
+
+**Counters:** Optimistic plan decomposition that ignores failure modes.
+
+Before finalizing this plan, assume it has already failed. List the 3 most likely reasons for failure -- missing dependency, wrong decomposition, underestimated complexity -- and add mitigation steps or acceptance criteria that would catch each failure early.
+
+## 2. MECE Decomposition
+
+**Counters:** Overlapping tasks (merge conflicts) or gapped tasks (missing requirements).
+
+Verify this task breakdown is MECE at the REQUIREMENT level: (1) list every requirement from the phase goal, (2) confirm each maps to exactly one task's `<done>`, (3) if two tasks modify the same file, confirm they modify DIFFERENT sections or serve DIFFERENT requirements, (4) flag any requirement not covered by any task.
+
+## 3. Constraint Analysis
+
+**Counters:** Deferring the hardest constraint to the last task, causing late-stage failures.
+
+Identify the single hardest constraint in this phase -- the one thing that, if it doesn't work, makes everything else irrelevant. Schedule that constraint as Task 1 or 2, not last. If the constraint involves an external API or unfamiliar library, add a spike/proof-of-concept task before the main implementation.
+
+## 4. Reversibility Test
+
+**Counters:** Over-analyzing cheap decisions, under-analyzing costly ones.
+
+For each significant decision in this plan, ask what undoing it would cost three phases from now, and rate it `reversible` (local and cheap to change), `costly` (undo touches many call sites or needs a coordinated change), or `one-way` (undo requires a migration, breaks a published contract, or is impossible). Spend analysis time proportional to the rating. Record the rating and a one-line rationale on the task that implements the decision, via `<reversibility>`; a `one-way` rating also earns a `checkpoint:decision` before that task. When unsure, rate it `reversible` — rating everything `one-way` is checkpoint fatigue, not diligence.
+
+This is the reasoning step that produces the rating. The taxonomy itself, the emission rules, and the anti-patterns live in @~/.claude/gsd-core/references/planner-reversibility.md — do not maintain a second classification here.
+
+## 5. Occam's Razor
+
+**Counters:** Plans that prescribe avoidable dependencies, abstractions, files, or speculative flexibility before execution begins.
+
+This check complements the planner's RESEARCH.md `dont_hand_roll` guidance and the plan checker's Dimension 12 (Pattern Compliance): those sources identify capabilities and established patterns, while this check orders otherwise sufficient implementation choices. The executor applies the related check later in `thinking-models-execution.md`, after the plan has already selected an approach.
+
+After preserving locked user decisions and complete requirement coverage, choose the first option that is demonstrably sufficient for the task's `<done>` condition:
+
+1. Existing project behavior, helper, or established pattern
+2. Standard-library capability
+3. Native platform capability
+4. Already-installed dependency
+5. Minimum new implementation
+
+This ordering is a sufficiency check, not permission to make the task smaller. It must never reduce requested scope or override locked user decisions, requirement coverage, security, validation, accessibility, error handling, or verification. The planner uses it when choosing implementation actions; the plan checker flags a new abstraction or dependency only when a higher rung is demonstrably sufficient.
+
+## 6. Curse of Knowledge Counter
+
+**Counters:** Plan-to-executor ambiguity from compressed instructions.
+
+For each `<action>` step, re-read it as if you have NEVER seen this codebase. Is every noun unambiguous (which file? which function? which endpoint?)? Is every verb specific (add WHERE? modify HOW?)? If a step could be interpreted two ways, rewrite it. Include file paths, function names, and expected behavior in every action step.
+
+## 7. Base Rate Neglect Counter
+
+**Counters:** Planners ignoring low-confidence research caveats.
+
+Before finalizing the plan, read ALL `[NEEDS DECISION]` items and LOW-confidence recommendations from SUMMARY.md. For each: either (a) create a `checkpoint:decision` task to resolve it, or (b) document why the risk is acceptable in the plan's deviation notes. LOW-confidence items that are silently accepted become undocumented technical debt.
+
+## Gap Closure Mode: Root-Cause Check
+
+**Applies only when:** Planner enters gap closure mode (triggered by `gaps_found` in VERIFICATION.md).
+
+Before writing the fix plan, apply a single "why" round: Why did this gap occur? Was it a plan deficiency (wrong task), an execution miss (correct task, wrong implementation), or a changed assumption (environment/dependency shift)? The fix plan must target the root cause category, not just the symptom.
+
+---
+
+## When NOT to Think
+
+Skip structured reasoning models when the situation does not benefit from them:
+
+- **Single-task plans** -- If the phase has one clear requirement and one obvious task, do not run Pre-Mortem or MECE analysis. Write the task directly.
+- **Well-researched phases** -- If RESEARCH.md has HIGH-confidence recommendations for every decision and no `[NEEDS DECISION]` items, skip Base Rate Neglect Counter. The research already resolved uncertainty.
+- **Revision iterations** -- When revising a plan based on checker feedback, focus on fixing the flagged issues. Do not re-run the full model suite on every revision pass -- apply only the model relevant to the specific issue (e.g., MECE if the checker found a coverage gap).
+- **Boilerplate plans** -- Configuration changes, version bumps, documentation updates. These do not have failure modes worth pre-mortem analysis.
 
 Decompose phase into tasks. **Think dependencies first, not sequence.**
 

@@ -1,0 +1,237 @@
+/**
+ * State IO seam (ADR-1239 Phase C-1, AC4 / #1680).
+ *
+ * Abstracts `.planning/` + config IO behind the negotiated `stateIO` axis
+ * (host-integration.cts):
+ *
+ *   - `filesystem`           — most hosts: reads/writes under `.planning/` +
+ *                              `configHome`. TODAY's behavior. Delegates to fs.
+ *   - `sandboxed-storage`    — VS Code web (no arbitrary FS). Seam: a
+ *                              host-supplied backend; fail-closed until Phase 5.
+ *   - `session-log-append`   — pi (JSONL session log). Seam: host-supplied
+ *                              backend; fail-closed until Phase 5.
+ *
+ * `filesystem` is the default and reproduces today's IO byte-for-behavior
+ * (planning-workspace.cts keeps routing its fs ops; this seam is the
+ * abstraction a non-filesystem host swaps in). `configHome` write-confinement
+ * (ADR-1239 Phase B / #1679) applies to the filesystem path. One exception (#5120,
+ * ADR-4629 guard roster "No raw STATE.md write outside the seam"): a write
+ * whose destination is named `STATE.md` holds the STATE.md lock and goes
+ * through the write seam (`platformWriteSync`), so a host writing through MCP
+ * `gsd_write_state` cannot interleave with another STATE.md writer (the
+ * #500/#905/#1230 lost-update family). The seam writes LF line endings and
+ * one trailing newline, and normalizes spacing where the write changed the
+ * document (#5165; a new file is normalized whole), so those bytes are the
+ * seam's, not the caller's. An existing STATE.md that is not a regular file
+ * with a single name is refused with ENXIO. A path whose
+ * directory is missing or is not a directory fails with ENOENT or ENOTDIR, and
+ * a path ending in a separator with EISDIR, before any lock is attempted.
+ * ADR-3408 Amendment 4 places this write in section 8.3.
+ * The first such write also loads state.cjs, which registers its process exit
+ * handler for held locks. Every other destination is still written exactly
+ * as given.
+ *
+ * Minimal seam: the host-backend protocol is fixed when a real non-filesystem
+ * host lands (Phase 5 / #1682).
+ */
+'use strict';
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.createStateIO = createStateIO;
+const node_fs_1 = __importDefault(require("node:fs"));
+const node_path_1 = __importDefault(require("node:path"));
+const security_cjs_1 = require("./security.cjs");
+/**
+ * #5120: a STATE.md destination is written under the STATE.md lock, through the
+ * write seam (ADR-3408 Amendment 4; see the module header). `statePath` is the
+ * confined STATE.md location (its final component unresolved), `requested` the
+ * caller's spelling, and `name` how errors refer to it: an MCP client is never
+ * shown a resolved absolute path (#6146). `confineAgain` is the confinement of
+ * `requested`, run once more under the lock.
+ */
+function writeStateMdThroughSeam(statePath, requested, name, content, confineAgain) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: loaded on first STATE.md write (see above)
+    const { withStateLock } = require('./state.cjs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: loaded on first STATE.md write (see above)
+    const { platformWriteSync } = require('./shell-command-projection.cjs');
+    refuseUnwritableStateMdPath(statePath, requested, name);
+    // A symlink is refused before the lock too, so no lock file is made beside a link.
+    if (node_fs_1.default.lstatSync(statePath, { throwIfNoEntry: false })?.isSymbolicLink())
+        refuseNonRegularStateMd(statePath, name);
+    const parentDir = node_path_1.default.dirname(node_path_1.default.basename(requested) === 'STATE.md' ? requested : statePath);
+    const before = parentIdentity(parentDir);
+    withStateLock(statePath, () => {
+        // The re-check covers the write, not the lock file, which is created O_EXCL and removed at once.
+        refuseMovedStateMdParent(parentDir, before, name, confineAgain);
+        refuseNonRegularStateMd(statePath, name);
+        platformWriteSync(statePath, content);
+    });
+}
+/** Which directory `dir` is now: its real path, device and inode. */
+function parentIdentity(dir) {
+    const real = node_fs_1.default.realpathSync(dir);
+    const { dev, ino } = node_fs_1.default.statSync(real, { bigint: true });
+    return JSON.stringify([real, String(dev), String(ino)]);
+}
+/**
+ * #5120: the lock wait can be long, and STATE.md's directory can be replaced
+ * meanwhile, by a link out of the root among others. Refuse unless confinement
+ * still holds and the parent is the directory that was checked before the wait.
+ */
+function refuseMovedStateMdParent(dir, before, name, confineAgain) {
+    let code = 'ESTALE';
+    try {
+        confineAgain();
+        if (parentIdentity(dir) === before)
+            return;
+    }
+    catch (err) {
+        code = err.code ?? code;
+    }
+    throw Object.assign(new Error(`${code}: cannot write ${name}: its directory was replaced or left the root while the STATE.md lock was awaited`), { code });
+}
+/**
+ * #5120: an existing STATE.md that is not a regular file with a single name is
+ * refused with ENXIO. The seam writes by rename, which would replace a symlink
+ * with a private file, or detach one name of a hard link, and leave the shared
+ * file with its old bytes. lstat opens nothing, so a FIFO cannot block here.
+ * Called under the STATE.md lock, so no lock-respecting writer acts in between.
+ */
+function refuseNonRegularStateMd(filePath, name) {
+    let st;
+    try {
+        st = node_fs_1.default.lstatSync(filePath);
+    }
+    catch (err) {
+        const code = err.code;
+        if (code === 'ENOENT')
+            return; // a new STATE.md: the seam creates it
+        throw err;
+    }
+    if (st.isFile() && st.nlink <= 1)
+        return;
+    const kind = st.isFile() ? `a hard link with ${st.nlink} names`
+        : st.isSymbolicLink() ? 'a symlink'
+            : st.isFIFO() ? 'a FIFO'
+                : st.isCharacterDevice() || st.isBlockDevice() ? 'a device'
+                    : st.isSocket() ? 'a socket'
+                        : st.isDirectory() ? 'a directory'
+                            : 'a special file';
+    throw Object.assign(new Error(`ENXIO: cannot write ${name}: STATE.md is not a regular file (it is ${kind}); refusing, so nothing is written through or over it`), { code: 'ENXIO' });
+}
+/**
+ * #5120: a path ending in a separator, or whose parent is missing or is not a
+ * directory, fails before the lock. The lock file sits beside STATE.md, so
+ * acquireStateLock would otherwise retry ENOENT for its whole 30-second budget.
+ * The separator is read from `requested`: confinement strips it.
+ */
+function refuseUnwritableStateMdPath(statePath, requested, name) {
+    if (/[\\/]$/.test(requested)) {
+        throw Object.assign(new Error(`EISDIR: cannot write ${name}: a path ending in a separator names a directory, not STATE.md`), { code: 'EISDIR' });
+    }
+    const st = node_fs_1.default.statSync(node_path_1.default.dirname(statePath)); // ENOENT / ENOTDIR propagate
+    if (!st.isDirectory()) {
+        throw Object.assign(new Error(`ENOTDIR: cannot write ${name}: its parent is not a directory`), { code: 'ENOTDIR' });
+    }
+}
+/** The root as confinement resolved it (a root that does not exist resolves lexically). */
+function resolveRoot(root) {
+    try {
+        return node_fs_1.default.realpathSync(node_path_1.default.resolve(root));
+    }
+    catch {
+        return node_path_1.default.resolve(root);
+    }
+}
+/**
+ * Lock, lstat and seam errors carry absolute paths. Replace the root in them with
+ * its basename and keep `code`: as configured, as resolved before the lock wait
+ * (`resolvedBefore`, the spelling the STATE.md path was built from), and as it
+ * resolves now, because a linked root can be retargeted during the wait (#5120).
+ */
+function withoutRootPath(err, root, resolvedBefore) {
+    const { message, code } = err;
+    const base = node_path_1.default.basename(root);
+    let text = String(message);
+    // Longest first, so a spelling that contains another is replaced whole.
+    const spellings = [resolvedBefore, resolveRoot(root), node_path_1.default.resolve(root)].sort((a, b) => b.length - a.length);
+    for (const absolute of spellings) {
+        text = text.split(absolute).join(base);
+    }
+    return Object.assign(new Error(text), code === undefined ? {} : { code });
+}
+function createStateIO({ io }, options = {}) {
+    if (io !== 'filesystem' && io !== 'sandboxed-storage' && io !== 'session-log-append') {
+        throw new TypeError(`createStateIO: io must be 'filesystem' | 'sandboxed-storage' | 'session-log-append' (got ${JSON.stringify(io)})`);
+    }
+    if (io === 'filesystem') {
+        // fs delegation confined to `root` (#6146): fail closed without one.
+        const root = options.root;
+        if (typeof root !== 'string' || root === '') {
+            throw new TypeError("createStateIO: io 'filesystem' requires a non-empty options.root");
+        }
+        // Absolute paths only: a relative path would otherwise resolve silently
+        // against `root`, while the MCP dispatch resolves it against the cwd.
+        const confine = (path) => {
+            if (!node_path_1.default.isAbsolute(path)) {
+                throw new TypeError(`state path must be absolute (got ${JSON.stringify(path)})`);
+            }
+            try {
+                return (0, security_cjs_1.assertWithinRoot)(path, root, 'state path', security_cjs_1.PathAcceptance.AbsoluteInsideRoot);
+            }
+            catch {
+                // Fixed text: the helper's message carries the resolved escaping path and the
+                // real root, an existence/realpath oracle for an untrusted MCP client.
+                throw new Error(`state path must be inside ${node_path_1.default.basename(root)}/`);
+            }
+        };
+        return Object.freeze({
+            io: 'filesystem',
+            read(path) { return node_fs_1.default.readFileSync(confine(path), 'utf-8'); },
+            write(path, content) {
+                const target = confine(path);
+                // Case-sensitive, like the rest of the STATE.md write path: the engine
+                // only ever names it path.join(planningDir, 'STATE.md'), and both the
+                // drift lint and the test-time guard match that name exactly. On a
+                // case-insensitive filesystem `state.md` reaches the file without the lock.
+                if (node_path_1.default.basename(path) !== 'STATE.md' && node_path_1.default.basename(target) !== 'STATE.md') {
+                    node_fs_1.default.writeFileSync(target, content, 'utf-8');
+                    return;
+                }
+                // The STATE.md location itself: confinement resolves a symlink, and the lock and
+                // the regular-file check belong to the name, not to what a link points at.
+                let statePath = target;
+                if (node_path_1.default.basename(path) === 'STATE.md') {
+                    try {
+                        statePath = node_path_1.default.join(node_fs_1.default.realpathSync(node_path_1.default.dirname(path)), 'STATE.md');
+                    }
+                    catch { /* the parent cannot be resolved; refused below from `target` */ }
+                }
+                const resolvedRoot = resolveRoot(root);
+                const relative = node_path_1.default.relative(resolvedRoot, statePath).split(node_path_1.default.sep);
+                const name = relative[0] === '..' ? 'STATE.md' : [node_path_1.default.basename(root), ...relative].join('/');
+                try {
+                    writeStateMdThroughSeam(statePath, path, name, content, () => { confine(path); });
+                }
+                catch (err) {
+                    throw withoutRootPath(err, root, resolvedRoot);
+                }
+            },
+        });
+    }
+    // sandboxed-storage / session-log-append: host backend, fail-closed until bound.
+    const backend = options.backend;
+    const unbound = () => {
+        throw new Error(`${io} stateIO: no host backend bound — non-filesystem state requires a backend (Phase 5 wires the concrete host).`);
+    };
+    if (!backend || typeof backend.read !== 'function' || typeof backend.write !== 'function') {
+        return Object.freeze({ io, read: unbound, write: unbound });
+    }
+    return Object.freeze({
+        io,
+        read(path) { return backend.read(path); },
+        write(path, content) { backend.write(path, content); },
+    });
+}
