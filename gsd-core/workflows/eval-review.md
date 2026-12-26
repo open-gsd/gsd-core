@@ -22,7 +22,7 @@ RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "
 _GSD_TXT=$(echo "$GSD_ARGS" | tr -d '\r' | sed -E 's/--ws[[:space:]]+("[^"]*"|'\''[^'\'']*'\''|[A-Za-z0-9._-]+)/ /g')
 PHASE_ARG=$(echo "$_GSD_TXT" | awk 'NF{print $1; exit}')
 if [ "$(echo "$_GSD_TXT" | wc -w)" -gt 1 ]; then echo "Extra text after the phase argument was ignored."; fi
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
@@ -37,7 +37,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 AUDITOR_MODEL=$(gsd_run query resolve-model gsd-eval-auditor --pick model 2>/dev/null || true)
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 AGENT_SKILLS_AUDITOR=$(gsd_run query agent-skills gsd-eval-auditor ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 

@@ -125,7 +125,7 @@ DISCUSS_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--discuss([[:space:]]|$) ]
 RESEARCH_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--research([[:space:]]|$) ]]; then RESEARCH_PARAM="--research"; fi
 VALIDATE_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--validate([[:space:]]|$) ]]; then VALIDATE_PARAM="--validate"; fi
 FULL_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--full([[:space:]]|$) ]]; then FULL_PARAM="--full"; fi
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 RESUME_SLUG=""; if [[ "$GSD_ARGS" =~ ^resume[[:space:]]+([^[:space:]]*) ]]; then RESUME_SLUG="${BASH_REMATCH[1]}"; [[ "$RESUME_SLUG" =~ ^[a-z0-9][a-z0-9-]{0,59}$ ]] || { echo "Invalid session slug." >&2; exit 1; }; DESCRIPTION="$RESUME_SLUG"; fi # #6530: /gsd:quick resume <slug>
 INIT=$(gsd_run query init.quick ${GSD_WS:+--ws=${GSD_WS##* }} ${RESUME_SLUG:+--resume} "${RESUME_SLUG:-$DESCRIPTION}" $DISCUSS_PARAM $RESEARCH_PARAM $VALIDATE_PARAM $FULL_PARAM)
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
@@ -316,7 +316,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 
@@ -612,7 +612,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 EXECUTE_POST_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 

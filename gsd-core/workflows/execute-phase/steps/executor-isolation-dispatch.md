@@ -212,7 +212,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 # #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 _TDD_APPLICABLE_RAW=$(gsd_run query phase.tdd-applicable "{phase_dir}/{plan_file}" --pick applicable ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
 _TDD_APPLICABLE_RC=$?
 if [ $_TDD_APPLICABLE_RC -ne 0 ] || { [ "$_TDD_APPLICABLE_RAW" != "true" ] && [ "$_TDD_APPLICABLE_RAW" != "false" ]; }; then

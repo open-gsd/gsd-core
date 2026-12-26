@@ -2028,9 +2028,11 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   // trailing `.*` consumes it, as it consumes anything after a bare name. (A backreference to the opening
   // quote is not an option: the macOS sed mishandles one against an optional empty group.)
   const WS_NAME = '[A-Za-z0-9][A-Za-z0-9._-]*';
-  const CANONICAL_PARSE = String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?(${WS_NAME}).*/--ws \1/p' | head -1)`;
+  // #7527: accept both `--ws <name>` and `--ws=<name>`, matching the CLI.
+  const CANONICAL_PARSE = String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?(${WS_NAME}).*/--ws \2/p' | head -1)`;
   // #6968: insert-phase.md feeds the same parse with printf, since zsh's echo rewrites backslashes.
-  const PARSE_START_RE = /^GSD_WS=\$\((?:echo|printf '%s\\n') " \$GSD_ARGS"/;
+  // #7454: leading indentation is trimmed before matching so indented copies are compared too.
+  const PARSE_START_RE = /^\s*GSD_WS=\$\((?:echo|printf '%s\\n') " \$GSD_ARGS"/;
   // The single-token call-site expansion: `--ws=<name>` or nothing. One token
   // is what makes it safe under zsh, which does not word-split `$GSD_WS`.
   const { FLAG_EXPANSION, unforwardedCalls: unforwardedIn } = require('./helpers/gsd-run-calls.cjs');
@@ -2128,18 +2130,19 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     const noFlag = text.replace(` ${FLAG_EXPANSION}`, '');
     assert.notStrictEqual(noFlag, text, 'mutation 1 must change the file');
     assert.strictEqual(unforwardedCalls(noFlag).length, 1);
-    const noParse = splitLines(text).filter((l) => !l.startsWith('GSD_WS=')).join('\n');
+    const noParse = splitLines(text).filter((l) => !l.trimStart().startsWith('GSD_WS=')).join('\n');
     assert.notStrictEqual(noParse, text, 'mutation 2 must change the file');
     assert.ok(unforwardedCalls(noParse).length >= 4, 'every call in a fence with no GSD_WS assignment is reported');
   });
 
   test('every workflow parses --ws with the byte-identical canonical line (no divergent copies)', () => {
     const variants = new Map();
-    for (const file of corpus) {
+    const parseCorpus = listMarkdown(WORKFLOWS_DIR).concat(listMarkdown(path.join(REPO_ROOT, 'gsd-core', 'references')));
+    for (const file of parseCorpus) {
       for (const line of splitLines(fs.readFileSync(file, 'utf-8'))) {
-        if (PARSE_START_RE.test(line)) {
+        if (PARSE_START_RE.test(line.trimStart())) {
           // A trailing ` # ...` note is allowed (Read-loaded files, and disjointness from their spine).
-          const key = line.replace(/ # .*$/, '').replace(PARSE_START_RE, 'GSD_WS=$$(echo " $$GSD_ARGS"');
+          const key = line.trimStart().replace(/ # .*$/, '').replace(PARSE_START_RE, 'GSD_WS=$$(echo " $$GSD_ARGS"');
           variants.set(key, (variants.get(key) || []).concat(path.relative(REPO_ROOT, file)));
         }
       }
@@ -2170,19 +2173,23 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     const { validateWorkstreamName } = require('../gsd-core/bin/lib/workstream-name-policy.cjs');
     for (const name of ['a', 'ws-a', 'backend_api', 'v1.2', 'A9']) {
       assert.ok(validateWorkstreamName(name), `${name} is valid under the policy`);
-      const r = runShellScript('bash', `${CANONICAL_PARSE}\nprintf '%s' "$GSD_WS"`, {
-        env: { ...process.env, GSD_ARGS: `1 --ws ${name}` },
-      });
-      assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
-      assert.strictEqual(r.stdout, `--ws ${name}`);
+      for (const flag of [`--ws ${name}`, `--ws=${name}`]) {
+        const r = runShellScript('bash', `${CANONICAL_PARSE}\nprintf '%s' "$GSD_WS"`, {
+          env: { ...process.env, GSD_ARGS: `1 ${flag}` },
+        });
+        assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
+        assert.strictEqual(r.stdout, `--ws ${name}`, flag);
+      }
     }
     for (const name of ['-x', '.x', '_x']) {
       assert.ok(!validateWorkstreamName(name), `${name} is invalid under the policy`);
-      const r = runShellScript('bash', `${CANONICAL_PARSE}\nprintf '%s' "$GSD_WS"`, {
-        env: { ...process.env, GSD_ARGS: `1 --ws ${name}` },
-      });
-      assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
-      assert.strictEqual(r.stdout, '', `${name} must not be captured`);
+      for (const flag of [`--ws ${name}`, `--ws=${name}`]) {
+        const r = runShellScript('bash', `${CANONICAL_PARSE}\nprintf '%s' "$GSD_WS"`, {
+          env: { ...process.env, GSD_ARGS: `1 ${flag}` },
+        });
+        assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
+        assert.strictEqual(r.stdout, '', `${flag} must not be captured`);
+      }
     }
   });
 
@@ -2204,6 +2211,33 @@ describe('regressions: workflows forward the started workstream to agent-skills 
         assert.strictEqual(expand('2 --ws backend-api'), '1|--ws=backend-api');
         assert.strictEqual(expand('--ws  ws_a.1   --auto 3'), '1|--ws=ws_a.1');
         assert.strictEqual(expand('2 --skip-research --ws ws-a'), '1|--ws=ws-a');
+      });
+
+      test('[regression #7527] --ws=<name> selects the same workstream as --ws <name>', () => {
+        assert.strictEqual(expand('2 --ws=backend-api'), '1|--ws=backend-api');
+        assert.strictEqual(expand('--ws=ws_a.1   --auto 3'), '1|--ws=ws_a.1');
+        assert.strictEqual(expand('15.2 --ws=ws-a x'), expand('15.2 --ws ws-a x'));
+      });
+
+      test('[#7527] every GSD_WS parse copy yields --ws alpha for both spellings', (t) => {
+        if (!shells.includes(sh)) return t.skip(`no usable ${sh} on this platform`);
+        const lines = [];
+        for (const file of listMarkdown(WORKFLOWS_DIR).concat(listMarkdown(path.join(REPO_ROOT, 'gsd-core', 'references')))) {
+          for (const line of splitLines(fs.readFileSync(file, 'utf-8'))) {
+            if (/^\s*GSD_WS=\$\((?:echo|printf '%s\\n') " \$(?:GSD_ARGS|ARGUMENTS)"/.test(line)) {
+              lines.push({ file: path.relative(REPO_ROOT, file), line: line.trim() });
+            }
+          }
+        }
+        assert.ok(lines.length >= 100, `expected the parse copies across workflows and references, saw ${lines.length}`);
+        const script = lines.map(({ file, line }) => [
+          `GSD_ARGS='1 --ws alpha'; ARGUMENTS='1 --ws alpha'; ${line}`,
+          `[ "$GSD_WS" = '--ws alpha' ] || { echo "${file}: --ws alpha -> $GSD_WS"; exit 1; }`,
+          `GSD_ARGS='1 --ws=alpha'; ARGUMENTS='1 --ws=alpha'; ${line}`,
+          `[ "$GSD_WS" = '--ws alpha' ] || { echo "${file}: --ws=alpha -> $GSD_WS"; exit 1; }`,
+        ].join('\n')).join('\n');
+        const r = runShellScript(sh, script, { env: { ...process.env } });
+        assertSeamExit(assert, r, 0, `${sh} parse copies failed: ${r.stderr || r.stdout}`);
       });
 
       test('[regression #6218] a quoted --ws value selects the same workstream as the unquoted one', () => {
