@@ -734,7 +734,7 @@ describe('#5681: a symlinked defaults store', () => {
     fs.symlinkSync(target, path.join(dir, '.planning', 'config.json'));
 
     for (const args of [['config-set', 'workflow.research', 'false'], ['config-new-project']]) {
-      const result = runGsdTools(args, dir, { HOME: dir, USERPROFILE: dir });
+      const result = runGsdTools(args, dir, isolatedEnv({ home: dir }));
       assert.strictEqual(result.success, false, `${args[0]}: ${result.output}`);
     }
     assert.ok(!fs.existsSync(target), 'nothing is written at the missing target');
