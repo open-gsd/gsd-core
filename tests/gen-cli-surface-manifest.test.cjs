@@ -79,11 +79,13 @@ describe('gen-cli-surface-manifest.cjs --check / --write', () => {
     }
   });
 
-  test('T-M6: the flags a handler checks itself, and open fields, have keys of their own', () => {
+  test('T-M6: declared inputs, call-site flags and open fields have keys of their own', () => {
     const manifest = JSON.parse(fs.readFileSync(COMMITTED, 'utf8'));
     for (const entry of manifest.verbs) {
       const spec = specFor(entry.verb);
-      assert.deepEqual(entry.requiredByHandler ?? [], [...(spec.handlerRequiredFlags ?? [])].sort(), entry.verb);
+      const required = [...(spec.requiredFlags ?? [])].sort().map((flag) => [flag]);
+      assert.deepEqual(entry.needs, [...required, ...(spec.needs ?? [])], entry.verb);
+      assert.deepEqual(entry.callSiteFlags ?? [], [...(spec.callSiteFlags ?? [])], entry.verb);
       assert.equal(entry.openFields ?? false, spec.openFields ?? false, entry.verb);
     }
     assert.equal(Object.hasOwn(manifest, 'undeclared'), false);

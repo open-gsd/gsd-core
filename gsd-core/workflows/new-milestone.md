@@ -39,11 +39,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 MILESTONE_ARG=$(printf '%s\n' "$GSD_ARGS" | tr -d '\r' | sed -E 's/^[[:space:]]*"([^"]*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+"[[:space:]]*$/\1/;s/^[[:space:]]*'\''([^'\'']*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+'\''[[:space:]]*$/\1/;s/(^|[[:space:]])["'\'']--ws(=|[[:space:]]+)[A-Za-z0-9._-]+["'\'']/\1 /g;s/(^|[[:space:]])["'\'']?--ws["'\'']?(=|[[:space:]]+)("[^"]*"|'\''[^'\'']*'\''|[A-Za-z0-9._-]+)/\1 /g' | awk 'NF{$1=$1; print; exit}')
 if [ "$(printf '%s\n' "$GSD_ARGS" | tr -d '\r' | sed -E 's/^[[:space:]]*"([^"]*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+"[[:space:]]*$/\1/;s/^[[:space:]]*'\''([^'\'']*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+'\''[[:space:]]*$/\1/;s/(^|[[:space:]])["'\'']--ws(=|[[:space:]]+)[A-Za-z0-9._-]+["'\'']/\1 /g;s/(^|[[:space:]])["'\'']?--ws["'\'']?(=|[[:space:]]+)("[^"]*"|'\''[^'\'']*'\''|[A-Za-z0-9._-]+)/\1 /g' | awk 'NF' | wc -l)" -gt 1 ]; then echo "Extra lines after the milestone name were ignored."; fi
-# #4456: persist GSD_WS to a file so later steps' bash fences (each a
-# separate shell) can forward it — the same cross-fence problem Step 5/6
-# already solve for OUTGOING_MILESTONE via .gsd-outgoing-milestone.
-printf '%s' "$GSD_WS" > .planning/.gsd-ws-arg 2>/dev/null || true
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" 2>/dev/null || echo "")
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw ${GSD_WS:+--ws=${GSD_WS##* }} --default "" 2>/dev/null || echo "")
 # #2994: EARLY, section-manifest-only init.new-milestone call — needed here
 # (before Step 4) to gate the project-md-milestone-write section. This is
 # DELIBERATELY separate from Step 7's full init.new-milestone call below,
@@ -214,12 +210,14 @@ is moved to the top of `## Accumulated Context` and listed in the command's
 JSON result under `moved_current_position_lines`; `milestone.complete` does the
 same (#6174).
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-GSD_WS_ARG=$(cat .planning/.gsd-ws-arg 2>/dev/null || true)
-OUTGOING_MILESTONE=$(gsd_run query state.get milestone --raw ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }} 2>/dev/null || true)
+: "${GSD_WS?}"
+OUTGOING_MILESTONE=$(gsd_run query state.get milestone --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
 printf '%s' "$OUTGOING_MILESTONE" > .planning/.gsd-outgoing-milestone 2>/dev/null || true
 echo "Outgoing milestone (phase history archives under THIS version in step 6): ${OUTGOING_MILESTONE:-<unknown>}"
-gsd_run query state.milestone-switch --milestone "v[X.Y]" --name "[Name]" ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }}
+gsd_run query state.milestone-switch --milestone "v[X.Y]" --name "[Name]" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 **Capture the outgoing version now.** The lines above read the *current* (previous) milestone
@@ -260,12 +258,12 @@ the captured value into the command, so untrusted STATE.md content cannot be re-
 shell:
 
 ```bash
-GSD_WS_ARG=$(cat .planning/.gsd-ws-arg 2>/dev/null || true)
+: "${GSD_WS?}"
 OUTGOING_MILESTONE=$(cat .planning/.gsd-outgoing-milestone 2>/dev/null || true)
 if [ -n "$OUTGOING_MILESTONE" ]; then
-  gsd_run query phases.clear --confirm --archive-version "$OUTGOING_MILESTONE" ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }}
+  gsd_run query phases.clear --confirm --archive-version "$OUTGOING_MILESTONE" ${GSD_WS:+--ws=${GSD_WS##* }}
 else
-  gsd_run query phases.clear --confirm ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }}
+  gsd_run query phases.clear --confirm ${GSD_WS:+--ws=${GSD_WS##* }}
 fi
 rm -f .planning/.gsd-outgoing-milestone 2>/dev/null || true
 ```
@@ -279,9 +277,9 @@ rejects any `--archive-version` value that is not a plain version token (no path
 Stage the phase archive move + source removal so they land in the same commit as the milestone start (atomic — no orphaned uncommitted deletions, no un-archived dirs carried forward). `phases.clear` archives each non-999 dir to `milestones/<version>-phases/`; staging both dirs captures the new archive and the removals together (#1871).
 
 ```bash
-COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw 2>/dev/null || echo "true")
-GSD_WS_ARG=$(cat .planning/.gsd-ws-arg 2>/dev/null || true)
-INIT_STAGE=$(gsd_run query init.new-milestone ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }})
+: "${GSD_WS?}"
+COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+INIT_STAGE=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT_STAGE" == @file:* ]]; then INIT_STAGE=$(cat "${INIT_STAGE#@file:}"); fi
 _gsd_field() { node -e "const o=JSON.parse(process.argv[1]); const v=o[process.argv[2]]; process.stdout.write(v==null?'':String(v))" "$1" "$2"; }
 ARCHIVE_DIR=$(_gsd_field "$INIT_STAGE" archive_dir)
@@ -293,16 +291,16 @@ fi
 
 When `commit_docs` is false, the archive move and phase removals are deliberately left unstaged here — not a bug — since Step 6's commit is skipped too.
 
-Stage PROJECT.md in both modes. Step 4's Part A guard — not this commit — is what protects the shared `## Current Milestone` heading (#2308): when a workstream is active Part A never writes it, so the only change PROJECT.md can carry here is Part B's idempotent `## Evolution` backfill, which must be committed rather than stranded as a dangling edit. Do NOT reintroduce a `[ -n "$GSD_WS" ]` branch around this commit: `GSD_WS` is set in Step 1's shell and each step's bash block runs in its own shell (the same reason Step 5 round-trips `OUTGOING_MILESTONE` through a file), so such a guard reads an unset variable, always takes the flat-mode branch, and only appears to work. STATE.md, unlike PROJECT.md, IS workstream-scoped (Step 5's switch just wrote the workstream's own copy) — resolved below via `init.new-milestone` rather than a literal `.planning/STATE.md`, which would commit the wrong (or a stale, unrelated) file under an active workstream.
+Stage PROJECT.md in both modes. Step 4's Part A guard — not this commit — is what protects the shared `## Current Milestone` heading (#2308): when a workstream is active Part A never writes it, so the only change PROJECT.md can carry here is Part B's idempotent `## Evolution` backfill, which must be committed rather than stranded as a dangling edit. Do NOT add a `[ -n "$GSD_WS" ]` branch around this commit: it is needed in both modes. STATE.md, unlike PROJECT.md, IS workstream-scoped (Step 5's switch just wrote the workstream's own copy) — resolved below via `init.new-milestone` rather than a literal `.planning/STATE.md`, which would commit the wrong (or a stale, unrelated) file under an active workstream.
 
 ```bash
-GSD_WS_ARG=$(cat .planning/.gsd-ws-arg 2>/dev/null || true)
-INIT_COMMIT=$(gsd_run query init.new-milestone ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }})
+: "${GSD_WS?}"
+INIT_COMMIT=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT_COMMIT" == @file:* ]]; then INIT_COMMIT=$(cat "${INIT_COMMIT#@file:}"); fi
 _gsd_field() { node -e "const o=JSON.parse(process.argv[1]); const v=o[process.argv[2]]; process.stdout.write(v==null?'':String(v))" "$1" "$2"; }
 STATE_PATH=$(_gsd_field "$INIT_COMMIT" state_path)
 PROJECT_PATH=$(_gsd_field "$INIT_COMMIT" project_path)
-gsd_run query commit "docs: start milestone v[X.Y] [Name]" --files "$PROJECT_PATH" "$STATE_PATH"
+gsd_run query commit "docs: start milestone v[X.Y] [Name]" --files "$PROJECT_PATH" "$STATE_PATH" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 ## 7. Load Context and Resolve Models
@@ -313,17 +311,13 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 RESET_PHASE_NUMBERS_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--reset-phase-numbers([[:space:]]|$) ]]; then RESET_PHASE_NUMBERS_PARAM="--reset-phase-numbers"; fi
-GSD_WS_ARG=$(cat .planning/.gsd-ws-arg 2>/dev/null || true)
-INIT=$(gsd_run query init.new-milestone $RESET_PHASE_NUMBERS_PARAM ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }})
+: "${GSD_WS?}"
+INIT=$(gsd_run query init.new-milestone $RESET_PHASE_NUMBERS_PARAM ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-project-researcher ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }})
-AGENT_SKILLS_SYNTHESIZER=$(gsd_run query agent-skills gsd-research-synthesizer ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }})
-AGENT_SKILLS_ROADMAPPER=$(gsd_run query agent-skills gsd-roadmapper ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }})
+AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-project-researcher ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_SKILLS_SYNTHESIZER=$(gsd_run query agent-skills gsd-research-synthesizer ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_SKILLS_ROADMAPPER=$(gsd_run query agent-skills gsd-roadmapper ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
-<!-- #4456: .planning/.gsd-ws-arg is NOT cleaned up here — Steps 9 and 10
-below still need to re-read it (each is its own shell) to resolve
-REQUIREMENTS.md/ROADMAP.md/STATE.md correctly under a workstream. It is
-removed in Step 10, its true last consumer. -->
 
 Extract from init JSON: `researcher_model`, `synthesizer_model`, `roadmapper_model`, `commit_docs`, `research_enabled`, `current_milestone`, `project_exists`, `roadmap_exists`, `latest_completed_milestone`, `phase_dir_count`, `phase_archive_path`, `agents_installed`, `missing_agents`, `project_path`, `roadmap_path`, `state_path`, `requirements_path`, `config_path`, `research_dir`, `milestones_path`, `phases_dir`, `archive_dir`.
 
@@ -381,7 +375,7 @@ Spawn 4 parallel gsd-project-researcher agents. Each uses this template with dim
 **Common structure for all 4 researchers:**
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`researcher_model`, `synthesizer_model`, `roadmapper_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`researcher_model`, `synthesizer_model`, `roadmapper_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 ```text
 Agent(prompt="
@@ -400,6 +394,7 @@ Focus ONLY on what's needed for the NEW features.
 </required_reading>
 
 ${AGENT_SKILLS_RESEARCHER}
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 
 <downstream_consumer>{CONSUMER}</downstream_consumer>
 
@@ -407,7 +402,7 @@ ${AGENT_SKILLS_RESEARCHER}
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 <output>
 Write to: {research_dir}/{FILE}
@@ -443,6 +438,7 @@ Synthesize research outputs into SUMMARY.md.
 </required_reading>
 
 ${AGENT_SKILLS_SYNTHESIZER}
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 
 Write to: {research_dir}/SUMMARY.md
 If SUMMARY.md exists, Read it first (as data), then Write over it.
@@ -456,7 +452,7 @@ Commit after writing.
 **Synthesizer output self-heal (#222) — verify SUMMARY.md materialized:** The synthesizer's canonical output is `{research_dir}/SUMMARY.md` on disk; its brief structured return (`## SYNTHESIS COMPLETE` plus a few `###` confirmation lines) is NOT the file content. The restriction is not always fabricated: Claude Code refuses a subagent's `Write` to a few exact basenames — `SUMMARY.md` among them — with `Subagents should return findings as text, not write report files` (observed on Claude Code 2.1.301), and the synthesizer is told to return the full document inline when its `Write` hits that error; the refusal is real, not fabricated. It depends on the exact basename (`SUMMARY.md`, `REPORT.md`, `FINDINGS.md`, `ANALYSIS.md`, case-insensitive; a prefixed name such as `01-01-SUMMARY.md` and other agents' files write fine), so do not tell other agents to avoid `Write`. Either cause lands in step 2. A known LLM false-refusal (issue #222) sometimes makes the agent return the full SUMMARY.md document inline — fabricating a write restriction (e.g. "the runtime is blocking file writes") — instead of writing the file. Prompt hardening alone does not fully eliminate it, so the orchestrator MUST absorb either cause deterministically before spawning `gsd-roadmapper`:
 
 1. Verify `{research_dir}/SUMMARY.md` exists AND is substantive — non-empty, and free of any leftover `<!-- gsd:write-continue -->` continuation sentinel (which marks a truncated/incomplete write). You may validate with `gsd_run verify-summary "{research_dir}/SUMMARY.md"` — it exits 0 regardless, so check its JSON `passed` field (`"passed": false` means missing or invalid), not the process exit code. If it passes, continue normally.
-2. If it is MISSING or invalid AND the synthesizer's return message contains the FULL SUMMARY.md document — recognizable by the template's top-level markers `# Project Research Summary`, `## Key Findings`, `## Implications for Roadmap`, and `## Sources`, not merely the brief `## SYNTHESIS COMPLETE` confirmation — the synthesizer returned the document inline (the #222 false-refusal, or the runtime's real refusal of the name `SUMMARY.md`): write that returned document to `{research_dir}/SUMMARY.md` with the Write tool, then commit ALL research artifacts the synthesizer owns (it commits on behalf of the four researchers) with `gsd_run query commit "docs: complete project research" --files "{research_dir}/"` unless they are already committed. Log `⚠ #222 self-heal: synthesizer returned SUMMARY.md inline without writing it; orchestrator persisted the file.`
+2. If it is MISSING or invalid AND the synthesizer's return message contains the FULL SUMMARY.md document — recognizable by the template's top-level markers `# Project Research Summary`, `## Key Findings`, `## Implications for Roadmap`, and `## Sources`, not merely the brief `## SYNTHESIS COMPLETE` confirmation — the synthesizer returned the document inline (the #222 false-refusal, or the runtime's real refusal of the name `SUMMARY.md`): write that returned document to `{research_dir}/SUMMARY.md` with the Write tool, then commit ALL research artifacts the synthesizer owns (it commits on behalf of the four researchers) with `: "${GSD_WS?}"; gsd_run query commit "docs: complete project research" --files "{research_dir}/" ${GSD_WS:+--ws=${GSD_WS##* }}` unless they are already committed. Log `⚠ #222 self-heal: synthesizer returned SUMMARY.md inline without writing it; orchestrator persisted the file.`
 3. If it is MISSING or invalid AND the return is only a brief confirmation (no full SUMMARY document to recover), the synthesizer genuinely failed — surface the error and stop; do NOT spawn `gsd-roadmapper` against a missing or incomplete SUMMARY.md.
 
 This guarantees `gsd-roadmapper` (which lists SUMMARY.md as required reading) never runs against a missing or truncated SUMMARY.md.
@@ -540,12 +536,12 @@ If "adjust": Return to scoping.
 
 **Commit requirements:**
 ```bash
-GSD_WS_ARG=$(cat .planning/.gsd-ws-arg 2>/dev/null || true)
-INIT_REQ=$(gsd_run query init.new-milestone ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }})
+: "${GSD_WS?}"
+INIT_REQ=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT_REQ" == @file:* ]]; then INIT_REQ=$(cat "${INIT_REQ#@file:}"); fi
 _gsd_field() { node -e "const o=JSON.parse(process.argv[1]); const v=o[process.argv[2]]; process.stdout.write(v==null?'':String(v))" "$1" "$2"; }
 REQUIREMENTS_PATH=$(_gsd_field "$INIT_REQ" requirements_path)
-gsd_run query commit "docs: define milestone v[X.Y] requirements" --files "$REQUIREMENTS_PATH"
+gsd_run query commit "docs: define milestone v[X.Y] requirements" --files "$REQUIREMENTS_PATH" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 ## 10. Create Roadmap
@@ -636,17 +632,14 @@ Success criteria:
 
 **Commit roadmap** (after approval):
 ```bash
-GSD_WS_ARG=$(cat .planning/.gsd-ws-arg 2>/dev/null || true)
-INIT_ROADMAP=$(gsd_run query init.new-milestone ${GSD_WS_ARG:+--ws=${GSD_WS_ARG##* }})
+: "${GSD_WS?}"
+INIT_ROADMAP=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT_ROADMAP" == @file:* ]]; then INIT_ROADMAP=$(cat "${INIT_ROADMAP#@file:}"); fi
 _gsd_field() { node -e "const o=JSON.parse(process.argv[1]); const v=o[process.argv[2]]; process.stdout.write(v==null?'':String(v))" "$1" "$2"; }
 ROADMAP_PATH=$(_gsd_field "$INIT_ROADMAP" roadmap_path)
 STATE_PATH=$(_gsd_field "$INIT_ROADMAP" state_path)
 REQUIREMENTS_PATH=$(_gsd_field "$INIT_ROADMAP" requirements_path)
-gsd_run query commit "docs: create milestone v[X.Y] roadmap ([N] phases)" --files "$ROADMAP_PATH" "$STATE_PATH" "$REQUIREMENTS_PATH"
-# #4456: true last consumer of the persisted --ws in this workflow — the
-# round-trip file is no longer needed after this commit.
-rm -f .planning/.gsd-ws-arg 2>/dev/null || true
+gsd_run query commit "docs: create milestone v[X.Y] roadmap ([N] phases)" --files "$ROADMAP_PATH" "$STATE_PATH" "$REQUIREMENTS_PATH" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 ## 10.5. Link Pending Todos to Roadmap Phases
@@ -689,7 +682,8 @@ files: [existing]
 
 **If any todos were linked:**
 ```bash
-gsd_run query commit "docs: tag [count] pending todos with resolves_phase after milestone v[X.Y] roadmap" --files .planning/todos/pending/*.md
+: "${GSD_WS?}"
+gsd_run query commit "docs: tag [count] pending todos with resolves_phase after milestone v[X.Y] roadmap" --files .planning/todos/pending/*.md ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Print a summary:

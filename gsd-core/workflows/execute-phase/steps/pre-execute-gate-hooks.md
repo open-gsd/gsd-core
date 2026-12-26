@@ -2,7 +2,9 @@
 
 The whole execute:pre dispatch, extracted from the host's `discover_and_group_plans` step (#5848; the host file carries a frozen pre-phase-6 byte ceiling, #1168, so dispatch lives here). The host reaches this step once, after plan discovery and before STATE.md records the phase start. For gates it mirrors `wave-post-gate-hooks.md`. The difference is what a block stops: here it stops the whole phase before any plan is dispatched and before STATE.md records the phase start.
 
-From the caller: `PHASE_NUMBER`, `PHASE_DIR`. Write their values into each block that reads them.
+From the caller: `PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`. Write their values into each block that reads them, each single-quoted (`'` as `'\''`); when the IDs are null, set `PHASE_REQ_IDS=''`.
+
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -18,9 +20,9 @@ EXECUTE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:pre ${GSD_WS:+--ws=${
 
 Read `activeHooks` in-context. When it is empty, return to the host step silently.
 
-**Contribution dispatch:** inject every `kind == "contribution"` fragment per @gsd-core/references/loop-hook-dispatch.md (skip when none).
+**Contribution dispatch:** inject every `kind == "contribution"` fragment per @~/.claude/gsd-core/references/loop-hook-dispatch.md (skip when none).
 
-**Step dispatch:** dispatch every `kind == "step"` hook per @gsd-core/references/loop-hook-dispatch.md. A step never blocks. ⚠ Validate `ref.command` in-context before any shell use.
+**Step dispatch:** dispatch every `kind == "step"` hook per @~/.claude/gsd-core/references/loop-hook-dispatch.md. A step never blocks. ⚠ Validate `ref.command` in-context before any shell use.
 
 ## Gate evaluation
 
@@ -35,11 +37,12 @@ When `check.query` is set (a named-query gate):
 GATE_RESULT=$(gsd_run check "${hook.check.query}" "${PHASE_NUMBER}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
-When `check.predicate` is set (a predicate gate), pass every phase value this step holds (`phase_dir` and `phase_number` from the init bundle):
+When `check.predicate` is set (a predicate gate), pass every phase value this step holds (`phase_dir`, `phase_number` and `phase_req_ids` from the init bundle):
 
 ```bash
 # same shell as the block above: gsd_run is already defined by its preamble
-GATE_RESULT=$(gsd_run check predicate --predicate '<predicate JSON>' --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
+: "${GSD_WS?}"
+GATE_RESULT=$(gsd_run check predicate --predicate '<predicate JSON>' --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
 **Step 1 — did the CHECK COMMAND itself succeed?**

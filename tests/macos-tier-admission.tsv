@@ -54,6 +54,7 @@ tests/claude-md-path.test.cjs	baseline (#6551)
 tests/claude-md.test.cjs	baseline (#6551)
 tests/claude-orchestration-4747.test.cjs	baseline (#6551)
 tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compares real git status paths with the primary checkout's files, so path case and separators are real OS signal
+tests/cli-declared-inputs.test.cjs	#6053: joins the tier: runs the real gsd-tools in git projects and compares output by realpath, which differs on macOS temp directories
 tests/cli-parity.process.test.cjs	baseline (#6551)
 tests/cli-surface-host-router-locks.test.cjs	#6088: joins the tier: its cases run the CLI against projects under the resolved temp directory, which on macOS is a /var to /private/var link
 tests/cli-surface-last-verbs.test.cjs	#6090: joins the tier: runs the CLI against git projects with worktrees under the resolved temp directory, which on macOS is a /var to /private/var link
