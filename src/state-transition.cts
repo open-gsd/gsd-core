@@ -2279,10 +2279,11 @@ function mutateCurrentPositionFirstTime(
 function respellStatePhase(body: string, id: string, read: StatePhaseReadContext | undefined, updated: string[]): string {
   // The value with `id` in place of the other spelling; null where there is none.
   const respelled = (value: string | null): string | null => {
-    const old = statePhaseId(value, read, id);
-    return value === null || old === null || old === id || unpaddedPhaseId(old) !== unpaddedPhaseId(id)
-      ? null
-      : value.replace(old, () => id);
+    const found = statePhaseId(value, read, id);
+    if (value === null || found === null) return null;
+    // As written: a prefix the reading leaves out is still another text.
+    const old = numberedIdAsWritten(value, read) ?? found;
+    return old === id ? null : value.replace(old, () => id);
   };
   const take = (field: string, next: string | null, text: string): string => {
     if (next === null) return text;
