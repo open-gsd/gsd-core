@@ -3169,3 +3169,62 @@ describe('#4869: audit-open does not report the debug knowledge base as a sessio
     assert.deepStrictEqual(openDebugSlugs(), { count: 0, slugs: [] });
   });
 });
+
+// ─── #7542: empty or bare updated: falls back to date: instead of {} ─────
+
+describe('#7542: audit-open updated field falls back to date for empty or missing updated', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  let tmpDir;
+
+  beforeEach(() => { tmpDir = createTempProject('gsd-7542-'); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  function writeArtifact(subdir, name, frontmatterLines, body) {
+    const dir = path.join(tmpDir, '.planning', subdir);
+    fs.mkdirSync(dir, { recursive: true });
+    const content = ['---', ...frontmatterLines, '---', body, ''].join('\n');
+    fs.writeFileSync(path.join(dir, name), content, 'utf-8');
+  }
+
+  function runAuditOpenJson() {
+    const result = runGsdTools(['audit-open', '--json'], tmpDir);
+    assert.ok(result.success, `audit-open must succeed. stderr: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+
+  for (const [label, subdir, key, statusLine, body] of [
+    ['debug sessions', 'debug', 'debug_sessions', 'status: investigating', '# d'],
+    ['threads', 'threads', 'threads', 'status: open', '# Thread: t'],
+  ]) {
+    test(`${label}: bare updated: line falls back to date:`, () => {
+      writeArtifact(subdir, 'bare.md', [statusLine, 'updated:', 'date: 2026-01-02'], body);
+      const item = runAuditOpenJson().items[key].find((entry) => entry.slug === 'bare');
+      assert.ok(item, `${label} item must be listed`);
+      assert.strictEqual(item.updated, '2026-01-02');
+    });
+
+    test(`${label}: empty or whitespace updated: falls back to date:`, () => {
+      writeArtifact(subdir, 'empty.md', [statusLine, 'updated: ""', 'date: 2026-01-03'], body);
+      writeArtifact(subdir, 'blank.md', [statusLine, 'updated: "   "', 'date: 2026-01-04'], body);
+      const items = runAuditOpenJson().items[key];
+      assert.strictEqual(items.find((entry) => entry.slug === 'empty')?.updated, '2026-01-03');
+      assert.strictEqual(items.find((entry) => entry.slug === 'blank')?.updated, '2026-01-04');
+    });
+
+    test(`${label}: missing updated: uses date:, bare date: yields empty string`, () => {
+      writeArtifact(subdir, 'missing.md', [statusLine, 'date: 2026-01-05'], body);
+      writeArtifact(subdir, 'both-bare.md', [statusLine, 'updated:', 'date:'], body);
+      const items = runAuditOpenJson().items[key];
+      assert.strictEqual(items.find((entry) => entry.slug === 'missing')?.updated, '2026-01-05');
+      assert.strictEqual(items.find((entry) => entry.slug === 'both-bare')?.updated, '');
+    });
+
+    test(`${label}: filled updated: wins over date:`, () => {
+      writeArtifact(subdir, 'filled.md', [statusLine, 'updated: 2026-02-10', 'date: 2026-01-02'], body);
+      const item = runAuditOpenJson().items[key].find((entry) => entry.slug === 'filled');
+      assert.ok(item, `${label} item must be listed`);
+      assert.strictEqual(item.updated, '2026-02-10');
+    });
+  }
+});
