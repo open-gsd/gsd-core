@@ -1207,6 +1207,7 @@ const FILE_NAME_RE = /[./$~]|^(?:[A-Z][a-z]+file|[A-Z]{2,})$/;
 /** A shell comment or a `[HEAD=… EXPECT…]` baseline (#4309): what follows is not an argument. */
 const ARGUMENTS_END_RE = /^(?:#|\[HEAD=)/;
 const REVERSED_COMPARISON_RE = /\d["']?\s+(?:=\s+["']?\$\(|(?:[=!]=|-(?:eq|ne|gt|ge|lt|le))\s+["']?(?:\$\(|\u0060))\s*$/;
+// eslint-disable-next-line local/named-args-spec-from-registry -- #7276: the arguments of a grep in a plan, not of a gsd-tools verb
 const GREP_LONG_WITH_VALUE: ReadonlySet<string> = new Set([
   '--regexp', '--file', '--include', '--exclude', '--exclude-dir', '--exclude-from', '--max-count',
   '--after-context', '--before-context', '--context', '--binary-files', '--directories', '--devices', '--label',
@@ -1228,6 +1229,7 @@ function matchAt(re: RegExp, line: string, at: number): string {
   return re.exec(line)?.[0] ?? '';
 }
 
+/* eslint-disable local/named-args-spec-from-registry -- #7276: the arguments of a grep in a plan, not of a gsd-tools verb */
 function readGrepArguments(line: string, start: number): GrepArguments {
   const args: GrepArguments = { end: start, count: false, recursive: false, noFilename: false, files: [], compared: false };
   let patternSeen = false;
@@ -1270,6 +1272,7 @@ function readGrepArguments(line: string, start: number): GrepArguments {
     }
   }
 }
+/* eslint-enable local/named-args-spec-from-registry */
 
 /**
  * Whether a line compares the raw output of `grep -c` with a number although
