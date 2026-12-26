@@ -2628,6 +2628,44 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
       assertCalls(install, session(command, { shell: 'powershell' }), 'win32', 'gsd-check-update.js', 2);
     }
   });
+
+  // A token out of its quotes is shell syntax: a rewrite takes only plain path characters out of them.
+  test('a rewrite leaves a path with shell syntax in it inside its quotes', (t) => {
+    const { configDir } = shared(t, 'plain', { isGlobal: false });
+    const ps = buildPowerShellLocalHookCommand({ ...hostOf('win32'), localPrefix: '"$CLAUDE_PROJECT_DIR"/.claude',
+      hookFile: 'gsd-check-update.js' });
+    const odd = '/;echo>MARK;/../.claude';
+    for (const command of [
+      `"node" "\\"$CLAUDE_PROJECT_DIR\\"${odd}/hooks/gsd-check-update.js"`,
+      `bash "\\"$CLAUDE_PROJECT_DIR\\"${odd}/hooks/gsd-session-state.sh"`,
+      ps.replace('/.claude/hooks/', `${odd}/hooks/`),
+    ]) {
+      const settings = session(command);
+      rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...hostOf('linux'), installDir: configDir, isGlobal: false });
+      assert.strictEqual(commandsOf(settings)[0], command);
+    }
+  });
+
+  test('a rewrite writes an unquoted variable path quoted', (t) => {
+    const { configDir } = shared(t, 'plain', { isGlobal: false });
+    const settings = session('node $CLAUDE_PROJECT_DIR/.claude/hooks/gsd-check-update.js');
+    rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...hostOf('linux'), installDir: configDir, isGlobal: false });
+    assert.strictEqual(commandsOf(settings)[0], `${CHAIN} "$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-check-update.js`);
+  });
+
+  test('a `.sh` call in a form GSD once wrote ends as one call', (t) => {
+    const bash = '"C:/Program Files/Git/bin/bash.exe" "$HOME/.claude/hooks/gsd-session-state.sh"';
+    for (const command of [bash, `& ${bash}`]) {
+      assertCalls(shared(t, `p${command.length}`).install, session(command), 'linux', 'gsd-session-state.sh', 1);
+    }
+    for (const platform of ['linux', 'win32']) {
+      const { configDir, install } = shared(t, `a b ${platform}`);
+      const command = `bash ${configDir.replace(/\\/g, '/')}/hooks/gsd-session-state.sh`;
+      const settings = install(session(command), platform);
+      assert.strictEqual(callsOf(settings, 'gsd-session-state.sh').length, 1, JSON.stringify(commandsOf(settings)));
+      assert.ok(!commandsOf(settings).includes(command));
+    }
+  });
 });
 
 describe('the installer migration\'s list of bundled hook files (#7539, #3628)', () => {
