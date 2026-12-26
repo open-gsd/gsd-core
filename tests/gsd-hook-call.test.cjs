@@ -818,6 +818,26 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
     }
   }
 
+  // The older, narrower matcher of a row is widened on reinstall: an entry that already stands there replaces it only
+  // under the same rule.
+  for (const [name, held, narrow, stays] of [
+    ['0.001 s', () => 0.001, (b) => b, (b) => [0.001, b]],
+    ['the string "x"', () => 'x', (b) => b, (b) => ['x', b]],
+    ['null', () => null, (b) => b, (b) => [null, b]],
+    ['the row budget', (b) => b, (b) => b, (b) => [b]],
+    ['the row budget, the narrower one with 600 s', (b) => b, () => 600, (b) => [b]],
+  ]) {
+    test(`a guard under an older matcher beside one with a timeout of ${name}`, (t) => {
+      const { run } = tables(t);
+      const installed = run({}).settings;
+      const own = hookIn(installed, 'gsd-prompt-guard.js');
+      const budget = own.timeout;
+      own.timeout = held(budget);
+      installed.hooks.PreToolUse.push({ matcher: 'Edit', hooks: [{ ...own, timeout: narrow(budget) }] });
+      assert.deepStrictEqual(timeouts(run(installed.hooks).settings, 'gsd-prompt-guard.js'), stays(budget));
+    });
+  }
+
   test('an args entry does not keep a guard row', (t) => {
     const { configDir, run } = tables(t);
     const { settings } = run(guardGroup([
