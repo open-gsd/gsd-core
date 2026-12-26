@@ -453,22 +453,25 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
 - **The keys follow the written line.** The writer takes `**Field**: value`, with the colon outside the bold, and the
   readers do not, so a write reported success while the frontmatter kept the old value. The readers stay as they are:
   ADR-3180 §7.7 rejects widening `stateExtractField`, and a wider reader took the lines of archive sections. The line
-  keeps its spelling (#6922). Instead `state update` and `state patch` compare, for any spelling, the keys the
-  sync makes of the changed file with those it makes of a copy in which the written line is readable, the only
-  source of the field's own key, and without the stored keys of that field. So a key that an earlier write left
-  outdated counts as different, also when the line already had the given text. Equal: nothing more to do. Different:
-  the command sets or removes the keys. It refuses only where the file would contradict itself: the written line and
-  a line that wins over it give the own key two values, for example `Phase: 2` below `Current Phase: 1`. Two spellings
-  of one phase id (`01`, `1`) are one value. A written line that gives no value contradicts no line of another label, and
-  the key stays with that line; it does contradict a second line of its own label that still holds a value. A written
-  line in Current Position goes before a line under another heading; the next `state sync` then takes the other line
-  again, as before. `**Progress**:` is always refused, because the sync counts and draws that field itself.
-- **Second keys.** A line can feed a second key: `Phase` the phase's name, `Last Activity` its description. When a
-  `Phase` line changes the phase key, the name is what the lines of the changed file say, or it is removed; while the
-  phase stays, a silent or empty line keeps the stored name. `Current Phase` feeds only the number. A silent
-  `Last Activity` line leaves the description as the plain spelling of the command does. `Paused At` feeds only
-  `paused_at`: the status stays what the sync makes of the file. A line that gave its own key no value before and gives
-  none now, such as `Phase: Blocked` changed to `Phase: Waiting`, changes no key.
+  keeps its spelling (#6922). Instead `state update` and `state patch` decide, for any spelling and for each key of a
+  written line, where its value comes from:
+
+  | The written line gives the key | Another line gives it | The key becomes |
+  |---|---|---|
+  | yes | no, or the same value | what the lines say |
+  | yes | another value | what the written line says, if the sync reads that line first or only it stands in Current Position; otherwise the write is refused |
+  | no | yes | what the other line says, also when it has the same label |
+  | no | no, and the written line gave it before | nothing: the key is removed; `status`, `last_activity` and `progress.total_phases` stay |
+  | no | no, and it did not give it before | the stored value stays |
+
+  A line without a value gives nothing. Two spellings of one whole phase id (`01`, `1`) are the same value. The command
+  runs the sync on the changed file and on a copy without the stored keys and without the lines that the written one
+  goes before, and sets the keys that differ. So a key that an earlier write left outdated is corrected, also when the
+  line already had the given text. When only the written line stands in Current Position, the next `state sync` takes
+  the other line again, as before. `**Progress**:` is always refused, because the sync counts and draws that field itself.
+- **Second keys.** `Phase` also feeds the phase's name, `Last Activity` its description. They never cause a refusal: where
+  another line gives a different one, the sync's reading stands. A name that no line gives goes when the phase changes and
+  stays when it does not. `Current Phase` feeds only the number, `Paused At` only `paused_at`.
 - **Closed fences hide fields.** The frontmatter readers take no field from a line in a closed code fence, as the field
   writers already did.
 - **A placeholder is not a name.** `getMilestoneInfo` gives `name: null` for a ROADMAP heading that only holds the
