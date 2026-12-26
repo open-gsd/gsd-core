@@ -1239,7 +1239,7 @@ reference its own list. The surface is enumerated once in
 
 ### Naming a command (ADR-4909 D5)
 
-Write a command as `/gsd:<command>` in shipped content and hooks. The installer rewrites it to the form the runtime registers (`/gsd-`, `$gsd-` or `/skill:gsd-`). Runtime code under `src/` formats a command when it runs, with `formatGsdSlash`, and data holds the authoring token; the ESLint rule `local/no-literal-command-form` rejects a literal there, in `gsd-core/bin`, `bin/` and `hooks/`. `scripts/lint-install-rewrite.cjs`, part of `npm run lint:generated-sync`, installs every runtime and reports the file, line, found form and expected form. It needs `npm run build:lib` first and builds the hooks itself.
+Write a command as `/gsd:<command>` in shipped content and hooks. The installer rewrites it to the form the runtime registers (`/gsd-`, `$gsd-` or `/skill:gsd-`). Runtime code under `src/` formats a command when it runs, with `formatGsdSlash`, and data holds the authoring token; the ESLint rule `local/no-literal-command-form` rejects a literal there, in `gsd-core/bin`, `bin/` and `hooks/`. `scripts/lint-install-rewrite.cjs`, run by `npm run lint:installs` (part of `npm run lint:ci`), installs every runtime and reports the file, line, found form and expected form. It needs `npm run build:lib` first and builds the hooks itself.
 
 ### Editing shipped content (gsd-core/workflows, references, templates, contexts, agents/, commands/gsd/)
 
