@@ -2526,37 +2526,48 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
     }
   });
 
-  // [host, scope, script, the builder's command for it, with a node path of the test's choice]
-  function todays(configDir, execPath) {
+  /** A file standing for Git Bash, which a win32 builder asks for by GSD_BASH_PATH; returns the runner it writes. */
+  function stubBash(t) {
+    const bash = path.join(sandbox(t), 'Git', 'bin', 'bash.exe').replace(/\\/g, '/');
+    write(bash, '');
+    const before = process.env.GSD_BASH_PATH;
+    process.env.GSD_BASH_PATH = bash;
+    t.after(() => {
+      if (before === undefined) delete process.env.GSD_BASH_PATH;
+      else process.env.GSD_BASH_PATH = before;
+    });
+    return JSON.stringify(bash);
+  }
+
+  // [host, scope, script, the builder's command for it with a node path of the test's choice, runtime]
+  function todays(configDir, execPath, gitBash) {
     const local = '"$CLAUDE_PROJECT_DIR"/.claude';
     const out = [];
-    for (const platform of ['linux', 'win32']) {
-      const opts = { ...hostOf(platform), execPath };
+    for (const [platform, runtime] of [['linux', 'claude'], ['win32', 'claude'], ['win32', 'qwen']]) {
+      const opts = { ...hostOf(platform), runtime, execPath };
       for (const file of ['gsd-check-update.js', 'gsd-session-state.sh']) {
         const sh = file.endsWith('.sh');
-        const omitted = sh && platform === 'win32';
-        // Off win32 the builder names Git Bash for a win32 target, which this machine may not have.
-        if (!omitted && sh && platform === 'win32') continue;
-        out.push([platform, true, file, buildHookCommand(configDir, file, opts)]);
-        out.push([platform, true, file, buildHookCommand(configDir, file, { ...opts, portableHooks: true })]);
-        out.push([platform, false, file, buildHookCommand(configDir, file, opts)]);
+        const bashRunner = platform === 'win32' ? gitBash : 'bash';
+        out.push([platform, true, file, buildHookCommand(configDir, file, opts), runtime]);
+        out.push([platform, true, file, buildHookCommand(configDir, file, { ...opts, portableHooks: true }), runtime]);
+        out.push([platform, false, file, buildHookCommand(configDir, file, opts), runtime]);
         out.push([platform, false, file, sh
-          ? buildLocalShellHookCommand({ localPrefix: local, hookFile: file, bashRunner: 'bash', runtime: 'claude', platform })
-          : buildLocalJsHookCommand({ ...opts, localPrefix: local, hookFile: file, runnerToken: buildNodeRunnerChainToken(opts) })]);
+          ? buildLocalShellHookCommand({ localPrefix: local, hookFile: file, bashRunner, runtime, platform })
+          : buildLocalJsHookCommand({ ...opts, localPrefix: local, hookFile: file, runnerToken: buildNodeRunnerChainToken(opts) }), runtime]);
       }
     }
     out.push(['win32', true, 'gsd-statusline.js',
-      buildHookCommand(configDir, 'gsd-statusline.js', { ...hostOf('win32'), execPath, statusLine: true })]);
+      buildHookCommand(configDir, 'gsd-statusline.js', { ...hostOf('win32'), execPath, statusLine: true }), 'claude']);
     return out.filter(([, , , command]) => command !== null);
   }
 
   test('a call stands in when it is today\'s command, whatever node path is baked into it, and only then', (t) => {
     const { configDir } = shared(t, 'plain');
-    const asked = todays(configDir, '/opt/node-old/bin/node');
+    const asked = todays(configDir, '/opt/node-old/bin/node', stubBash(t));
     assert.ok(asked.length > 12);
-    for (const [platform, isGlobal, file, command] of asked) {
-      const stands = standsInFor(configDir, isGlobal, { ...hostOf(platform), execPath: '/opt/node-new/bin/node' });
-      const where = `${platform}, ${isGlobal ? 'global' : 'local'}: ${command}`;
+    for (const [platform, isGlobal, file, command, runtime] of asked) {
+      const stands = standsInFor(configDir, isGlobal, { ...hostOf(platform), runtime, execPath: '/opt/node-new/bin/node' });
+      const where = `${runtime} ${platform}, ${isGlobal ? 'global' : 'local'}: ${command}`;
       const shell = command.startsWith('& ') ? 'powershell' : undefined;
       assert.strictEqual(stands({ command, ...(shell && { shell }) }), true, where);
       assert.strictEqual(stands({ command }), true, `${where}, no key`);
@@ -2664,6 +2675,58 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
       const { install } = shared(t, String(isGlobal), { isGlobal });
       assertCalls(install, session(command, { shell: 'powershell' }), 'win32', 'gsd-check-update.js', 2);
     }
+  });
+
+  for (const runtime of ['qwen', 'augment', 'codebuddy', 'hermes']) {
+    test(`win32, ${runtime}: a \`.sh\` call of this install gets the bash runner written today`, (t) => {
+      const { configDir } = shared(t, 'plain');
+      stubBash(t);
+      const dir = configDir.replace(/\\/g, '/');
+      const host = { ...hostOf('win32'), runtime };
+      for (const [isGlobal, script] of [[true, `"${dir}/hooks/gsd-session-state.sh"`],
+        [false, '"$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-session-state.sh']]) {
+        const stands = standsInFor(configDir, isGlobal, host);
+        for (const runner of ['bash', '"C:/Moved/Git/bin/bash.exe"']) {
+          const settings = session(`${runner} ${script}`);
+          rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...host, installDir: configDir, isGlobal });
+          const [hook] = callsOf(settings, 'gsd-session-state.sh');
+          assert.strictEqual(stands(hook), true, hook.command);
+        }
+        for (const runner of ['sh', 'zsh']) {
+          const settings = session(`${runner} ${script}`);
+          rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...host, installDir: configDir, isGlobal });
+          assert.ok(commandsOf(settings)[0].startsWith(`${runner} `), commandsOf(settings)[0]);
+        }
+      }
+    });
+  }
+
+  // The reading of an unquoted path with spaces must stay linear: this many spaces never finished when it was not.
+  test('a `.sh` call with a very long run of spaces is read and written with one', (t) => {
+    const { configDir } = shared(t, 'plain');
+    const dir = configDir.replace(/\\/g, '/');
+    const settings = session(`bash${' '.repeat(50000)}"${dir}/hooks/gsd-session-state.sh"`);
+    rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...hostOf('linux'), installDir: configDir, isGlobal: true });
+    assert.strictEqual(commandsOf(settings)[0], `bash "${dir}/hooks/gsd-session-state.sh"`);
+  });
+
+  test('a chain of the user\'s own, and a script of the user\'s behind GSD\'s chain, stay byte for byte', (t) => {
+    const script = '"$HOME/.claude/hooks/gsd-check-update.js"';
+    const theirs = [
+      `"$(for n in "$HOME/.nvm/node" /usr/bin/node; do [ -x "$n" ] && echo "$n" && break; done)" ${script}`,
+      `"$(for n in a b; do team-audit "$n"; break; done)" ${script}`,
+      '"$(for n in a; do break; done)"; team-audit "$(for m in b; do break; done)" "$HOME/.claude/hooks/my-hook.js"',
+      `${CHAIN} "$HOME/.claude/hooks/my-hook.js"`,
+      `${CHAIN} "$HOME/.claude/hooks/gsd-mine.js"`,
+    ];
+    theirs.forEach((command, i) => {
+      const { configDir, install } = shared(t, `theirs${i}`);
+      for (const file of ['my-hook.js', 'gsd-mine.js']) write(path.join(configDir, 'hooks', file), '');
+      const entry = { type: 'command', command, shell: 'bash' };
+      const settings = install({ hooks: { Stop: [{ hooks: [{ ...entry }] }] }, statusLine: { ...entry } }, 'linux');
+      assert.deepStrictEqual(settings.hooks.Stop[0].hooks[0], entry);
+      assert.deepStrictEqual(settings.statusLine, entry);
+    });
   });
 
   // A token out of its quotes is shell syntax: a rewrite takes only plain path characters out of them.
