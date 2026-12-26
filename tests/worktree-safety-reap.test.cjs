@@ -1310,7 +1310,7 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
 
   // `.git` of a linked worktree is a file naming its git directory. Git runs what that repository configures.
   for (const [label, gitdir] of [
-    ['another repository', (f) => {
+    ['another repository', () => {
       const other = path.join(tmpBase, 'other');
       fs.mkdirSync(other);
       git(['init', '-q'], other);
