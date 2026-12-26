@@ -999,10 +999,11 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
         settings.hooks.PreToolUse = [structuredClone(kept)];
         const { command: written, shell } = installed.hooks[0];
         // #3981: the installer raises the old budget of a blocking guard, which `present` has, to the current one.
+        // A call that is not this install's (the other installation here has no file) keeps its own (#7539).
         const raised = { ...present, timeout: installed.hooks[0].timeout };
         const expected = form.own
           ? [{ matcher: installed.matcher, hooks: [{ ...raised, command: written, ...(shell && { shell }) }] }]
-          : [{ ...kept, hooks: [raised, installed.hooks[0]] }];
+          : [{ ...kept, hooks: [present, installed.hooks[0]] }];
 
         for (const round of [1, 2, 3]) {
           registerGlobal(targetDir, settings, { platform: 'win32', runtime });

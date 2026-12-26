@@ -107,7 +107,7 @@ describe('workflow-guard hook registration (#1767)', () => {
       localCmd,
       localShellCmd: localCmd,
     }));
-    return { settings, apply };
+    return { settings, apply, targetDir };
   }
 
   const workflowGuardEntries = (settings) =>
@@ -134,9 +134,10 @@ describe('workflow-guard hook registration (#1767)', () => {
     assert.equal(workflowGuardEntries(fresh.settings)[0].matcher, WORKFLOW_GUARD_MATCHER,
       'workflow guard must be registered for Bash so worktree-agent git safety checks can run');
 
-    const old = registerWorkflowGuard(t, {
-      hooks: { PreToolUse: [{ matcher: 'Write|Edit', hooks: [{ type: 'command', command: `node /x/hooks/${WORKFLOW_GUARD}` }] }] },
-    });
+    const old = registerWorkflowGuard(t);
+    // The entry an older install wrote: it names the script this install stages (a call with no file stays, #7539).
+    const command = `node ${path.join(old.targetDir, 'hooks', WORKFLOW_GUARD)}`;
+    old.settings.hooks = { PreToolUse: [{ matcher: 'Write|Edit', hooks: [{ type: 'command', command }] }] };
     old.apply();
     const entries = workflowGuardEntries(old.settings);
     assert.equal(entries.length, 1);
