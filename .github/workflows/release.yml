@@ -58,6 +58,12 @@ jobs:
           IS_HOTFIX="false"
           IS_MAJOR="false"
           BASE_TAG=""
+          # #7650: grep matches line by line, so refuse other characters (a newline
+          # included) before it, and keep them out of GITHUB_OUTPUT and the log.
+          if [[ "$VERSION" == *[!0-9.]* ]]; then
+            echo "::error::Version '${VERSION//[!0-9.]/?}' is invalid. Use X.Y.0 (minor/major) or X.Y.Z with Z>0 (hotfix), no leading zeros."
+            exit 1
+          fi
           if echo "$VERSION" | grep -qE '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.0$'; then
             # Minor or major release (X.Y.0)
             BRANCH="release/${VERSION}"
@@ -119,7 +125,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
@@ -344,11 +349,18 @@ jobs:
             echo "- Apply additional manual fixes if needed, then run \`finalize\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # #7650: release-gate needs a Tests run for the hotfix head, and a push made
-      # with GITHUB_TOKEN triggers no workflow. The branch is already pushed, so a
-      # failed dispatch warns instead of failing the job.
+  # #7650: release-gate needs a Tests run for the hotfix head, and a push made
+  # with GITHUB_TOKEN triggers no workflow. The branch is already pushed, so a
+  # failed dispatch warns instead of failing the job.
+  # Its own job, so that actions: write is never held while npm runs.
+  start-hotfix-tests:
+    needs: [validate-version, create]
+    if: inputs.action == 'create' && needs.validate-version.outputs.is_hotfix == 'true' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
       - name: Start a Tests run for the hotfix branch
-        if: needs.validate-version.outputs.is_hotfix == 'true' && !inputs.dry_run
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ needs.validate-version.outputs.branch }}
@@ -385,7 +397,7 @@ jobs:
         env:
           BRANCH: ${{ needs.validate-version.outputs.branch }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release-verdict.cjs --head "origin/$BRANCH"
+        run: node scripts/release-verdict.cjs --head "refs/remotes/origin/$BRANCH"
 
   install-smoke-rc:
     needs: [validate-version, release-gate]
@@ -527,7 +539,7 @@ jobs:
           else
             git tag "v${PRE_VERSION}"
           fi
-          git push origin "$BRANCH" --tags
+          git push --atomic origin "$BRANCH" --tags
 
       - name: Publish to npm (next)
         if: ${{ !inputs.dry_run }}
@@ -749,7 +761,7 @@ jobs:
           else
             git tag "v${VERSION}"
           fi
-          git push origin "$BRANCH" --tags
+          git push --atomic origin "$BRANCH" --tags
 
       - name: Publish to npm (latest)
         if: ${{ !inputs.dry_run }}

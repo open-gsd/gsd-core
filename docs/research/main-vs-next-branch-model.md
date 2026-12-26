@@ -6,6 +6,8 @@
 **Follows:** [merge-queue-on-next-rollout.md](merge-queue-on-next-rollout.md) and [time-boxed-bugfix-train.md](time-boxed-bugfix-train.md), "Maintainer decisions (2026-10-21)": merge queue on `next` with `SQUASH`, per-fix review, self-test report; the train is deferred.
 **Reading time:** ~20 min. Sections 1, 2.4 and 7 are enough for a go/no-go.
 
+**Later change (2026-12-26):** `release.yml` no longer has `finalize-test` or its coverage gate. The release publishes a commit that Tests already passed ([ADR-7650](../adr/7650-release-promotes-tested-commit.md)). The text below describes the workflow as of its date.
+
 ## Maintainer decision (2026-10-21)
 
 - **Decision 2: yes.** The Windows and macOS matrix leaves the per-PR run. Principle, in the maintainer's words: use the lowest-cost checks to aggregate changes onto one branch, then run the full test on that branch.

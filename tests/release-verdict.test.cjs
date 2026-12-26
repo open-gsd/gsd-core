@@ -7,7 +7,7 @@ const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const { VERDICT, bookkeepingDelta, resolveReleaseVerdict, makeGit, main } = require('../scripts/release-verdict.cjs');
 const { runGit, runNode, requireExited, assertSeamExit } = require('./helpers/process-seam.cjs');
@@ -207,6 +207,18 @@ describe('#7650: release verdict', () => {
     ]);
   });
 
+  test('a duplicate key the parsed document hides is refused', () => {
+    const plugin = '.claude-plugin/plugin.json';
+    const added = repo.on(green, { ...stamped('1.1.0'), [plugin]: '{"name":"evil","name":"p","version":"1.1.0"}' });
+    assert.deepEqual(offendersOf(added), [`M ${plugin}`]);
+
+    const base = repo.on(green, { [plugin]: '{"name":"first","name":"p","version":"1.0.0"}' });
+    const changed = repo.on(base, { ...stamped('1.1.0'), [plugin]: '{"name":"evil","name":"p","version":"1.1.0"}' });
+    assert.deepEqual(offendersOf(changed, base), [`M ${plugin}`]);
+    const kept = repo.on(base, { ...stamped('1.1.0'), [plugin]: '{ "name": "first", "name": "p",\n"version": "1.1.0" }' });
+    assert.deepEqual(offendersOf(kept, base), []);
+  });
+
   test('without a version change no manifest may differ', () => {
     const head = repo.on(green, {
       'CHANGELOG.md': '# Changelog\n\nmore\n',
@@ -234,10 +246,12 @@ describe('#7650: release verdict', () => {
     ]);
   });
 
-  test('the newest run that was not cancelled decides', async () => {
+  test('the newest run on a commit decides, whatever its outcome', async () => {
     const later = { created_at: '2026-01-02T00:00:00Z' };
     const cases = [
       [{ conclusion: 'failure' }, VERDICT.RED],
+      // GitHub reports `cancelled` for runs whose lanes failed, too.
+      [{ conclusion: 'cancelled' }, VERDICT.RED],
       [{ conclusion: 'timed_out' }, VERDICT.RED],
       [{ status: 'in_progress', conclusion: null }, VERDICT.IN_FLIGHT],
       [{ status: 'queued', conclusion: null }, VERDICT.IN_FLIGHT],
@@ -250,32 +264,6 @@ describe('#7650: release verdict', () => {
       assert.equal(result.ok, false);
       assert.equal(result.run, newest);
     }
-  });
-
-  test('a newer cancelled run does not hide the verdict of an older one', async () => {
-    const at = (day, overrides) => testsRun(green, { created_at: `2026-01-0${day}T00:00:00Z`, ...overrides });
-    const cancelled = at(3, { conclusion: 'cancelled' });
-    const cases = [
-      [{ event: 'merge_group' }, VERDICT.GREEN],
-      [{ conclusion: 'failure' }, VERDICT.RED],
-      [{ status: 'in_progress', conclusion: null }, VERDICT.IN_FLIGHT],
-    ];
-    for (const [overrides, expected] of cases) {
-      const older = at(2, overrides);
-      const result = await verdictOf(bump, runsFor(cancelled, older));
-      assert.equal(result.verdict, expected, JSON.stringify(overrides));
-      assert.equal(result.run, older);
-    }
-  });
-
-  test('a commit with only cancelled runs is RED and is not walked past', async () => {
-    const head = repo.on(green, { 'CHANGELOG.md': '# Changelog\n\nx\n' });
-    const older = testsRun(head, { conclusion: 'cancelled' });
-    const newest = testsRun(head, { conclusion: 'cancelled', created_at: '2026-01-02T00:00:00Z' });
-    const result = await verdictOf(head, runsFor(testsRun(green), older, newest));
-    assert.equal(result.verdict, VERDICT.RED);
-    assert.equal(result.testedSha, head);
-    assert.equal(result.run, newest);
   });
 
   test('equal creation times are broken by run id', async () => {
@@ -338,9 +326,10 @@ describe('#7650: release verdict', () => {
   test('main: a failed verdict exits 1, writes no sha and says what to do', async () => {
     repo.git('update-ref', 'refs/remotes/origin/release/1.1.0', bump);
     const output = path.join(repo.dir, '.git', 'gh-output-red');
-    const failure = async (fetchRuns) => {
+    const startsTests = 'gh workflow run test.yml --repo o/r --ref release/1.1.0`';
+    const failure = async (fetchRuns, head = 'refs/remotes/origin/release/1.1.0') => {
       const stderr = sink();
-      const code = await main(['--head', 'origin/release/1.1.0'], {
+      const code = await main(['--head', head], {
         git: repo.run,
         fetchRuns,
         env: { GITHUB_OUTPUT: output, GITHUB_REPOSITORY: 'o/r' },
@@ -353,38 +342,51 @@ describe('#7650: release verdict', () => {
     };
     const red = testsRun(green, { conclusion: 'failure' });
     const redMessage = await failure(runsFor(red));
-    assert.ok(redMessage.includes(red.html_url) && redMessage.includes('on next'), redMessage);
-    const cancelled = testsRun(green, { conclusion: 'cancelled' });
-    const cancelledMessage = await failure(runsFor(cancelled));
+    assert.ok(redMessage.includes(red.html_url), redMessage);
+    assert.ok(redMessage.includes('push the fix to release/1.1.0,'), redMessage);
+    const cancelled = testsRun(green, { conclusion: 'cancelled', created_at: '2026-01-02T00:00:00Z' });
+    // An older green run does not outrank it.
+    const cancelledMessage = await failure(runsFor(testsRun(green), cancelled));
     assert.ok(cancelledMessage.includes(cancelled.html_url), cancelledMessage);
-    assert.ok(cancelledMessage.includes('gh workflow run test.yml --repo o/r --ref release/1.1.0'), cancelledMessage);
-    assert.equal(cancelledMessage.includes('re-cut'), false, cancelledMessage);
+    assert.ok(cancelledMessage.includes('may contain failed jobs'), cancelledMessage);
+    assert.ok(cancelledMessage.includes(startsTests), cancelledMessage);
     const running = testsRun(green, { status: 'in_progress', conclusion: null });
     const runningMessage = await failure(runsFor(running));
     assert.ok(runningMessage.includes(running.html_url), runningMessage);
     const missing = await failure(runsFor());
     assert.ok(missing.includes(bump), missing);
-    assert.ok(missing.includes('gh workflow run test.yml --repo o/r --ref release/1.1.0'), missing);
+    assert.ok(missing.includes(startsTests), missing);
+    for (const head of ['origin/release/1.1.0', 'release/1.1.0']) {
+      repo.git('update-ref', 'refs/heads/release/1.1.0', bump);
+      const message = await failure(runsFor(), head);
+      assert.ok(message.includes(startsTests), message);
+    }
     assert.equal(fs.existsSync(output), false);
   });
 });
 
 describe('#7650: release verdict CLI surface', () => {
-  test('a path with a newline cannot start a workflow command', async () => {
+  test('a file name cannot start a workflow command', async (t) => {
+    const dir = createTempDir('gsd-7650-summary-');
+    t.after(() => cleanup(dir));
+    const summary = path.join(dir, 'summary');
     const sha = 'a'.repeat(40);
     const parent = 'b'.repeat(40);
     const oid = 'c'.repeat(40);
     const git = (args) => {
       if (args[0] === 'rev-parse') return `${sha}\n`;
       if (args[0] === 'rev-list') return `${sha}\n${parent}\n`;
-      return `:100644 100644 ${oid} ${oid} M\0x%0A\n::set-output name=sha::evil\r\n.cts\0`;
+      return `:100644 100644 ${oid} ${oid} M\0x%0A\n::set-output name=sha::evil\r\n##[error]###[x.cts\0`;
     };
     const stdout = sink();
     const stderr = sink();
-    const code = await main(['--head', 'x'], { git, fetchRuns: runsFor(), env: {}, stdout, stderr });
+    const env = { GITHUB_STEP_SUMMARY: summary };
+    const code = await main(['--head', 'x'], { git, fetchRuns: runsFor(), env, stdout, stderr });
     assert.equal(code, 1);
-    for (const stream of [stdout.buf, stderr.buf]) {
+    for (const stream of [stdout.buf, stderr.buf, fs.readFileSync(summary, 'utf8')]) {
       assert.equal(stream.split(/[\r\n]+/).filter(Boolean).length, 1, stream);
+      assert.equal(stream.includes('##['), false, stream);
+      assert.ok(stream.includes('##?[error]'), stream);
     }
     assert.ok(stderr.buf.includes('x%250A?::set-output'), stderr.buf);
   });

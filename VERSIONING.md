@@ -110,8 +110,8 @@ The gate does not wait. When it stops the release, its message says why:
 
 | Message says | What to do |
 |---|---|
-| The `Tests` run failed | Fix the cause on `next`, then re-cut the branch |
-| Every `Tests` run on the commit was cancelled | Find out what cancelled it, then start a `Tests` run on the release branch and dispatch the release again when it is green |
+| The `Tests` run failed | Fix the cause and push the fix to the release branch, which starts a `Tests` run. Trigger the action again when it is green. The fix also needs a PR to `next` |
+| The `Tests` run was cancelled | Find out why, because it can contain failed jobs. Then start a `Tests` run on the release branch with the command in the message, and trigger the action again when it is green |
 | The `Tests` run is still going | Trigger the action again when the run is green |
 | No `Tests` run covers this commit | Start one with the command in the message, then trigger the action again when it is green |
 

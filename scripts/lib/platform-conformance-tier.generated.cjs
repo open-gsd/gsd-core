@@ -10,6 +10,7 @@ module.exports = {
   "tests/6906-antigravity-resolved-config-dir.test.cjs",
   "tests/7111-complete-milestone-quick-root.test.cjs",
   "tests/add-remove-phase-workstream.test.cjs",
+  "tests/adr-218-release-version-validation.test.cjs",
   "tests/adr-612-bracket-phase-remove.test.cjs",
   "tests/adr-612-bracket-write-path.test.cjs",
   "tests/adr-index-gate.test.cjs",

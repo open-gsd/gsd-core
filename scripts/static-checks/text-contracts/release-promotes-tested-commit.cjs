@@ -4,8 +4,9 @@
 // parsed YAML: no job runs the suite; release-gate runs scripts/release-verdict.cjs, exposes its sha and cannot fail
 // softly; the install smoke, rc and finalize sit behind it and use that sha; rc and finalize refuse a moved branch and
 // an incomplete version stamp before they publish; no job or step carries timeout-minutes, which could cancel between
-// npm publish and the GitHub Release; and create starts a Tests run for a hotfix branch. A missing job is one finding
-// that skips the checks which depend on it.
+// npm publish and the GitHub Release; and start-hotfix-tests starts a Tests run for a hotfix branch, holding actions:
+// write apart from create and from every job that runs npm. A missing job is one finding that skips the checks which
+// depend on it.
 
 const { loadLib } = require('./lib/load-lib.cjs');
 
@@ -14,10 +15,24 @@ const GATE = 'release-gate';
 const GATE_SHA = '${{ needs.release-gate.outputs.sha }}';
 const SMOKE_JOBS = ['install-smoke-rc', 'install-smoke-finalize'];
 const PUBLISH_JOBS = ['rc', 'finalize'];
-const VERDICT_SCRIPT = 'node scripts/release-verdict.cjs';
+const DISPATCH_JOB = 'start-hotfix-tests';
+const VERDICT_SCRIPT = 'scripts/release-verdict.cjs';
+// The whole line, so that `!`, `|| true` or a bare `origin/` head (which a tag of that name shadows) does not pass.
+const VERDICT_LINE = /^node scripts\/release-verdict\.cjs --head "refs\/remotes\/origin\/\$\{?BRANCH\}?"$/;
 const STAMP_CHECK = 'node scripts/sync-manifest-versions.cjs --check';
 const DISPATCH = 'gh workflow run test.yml';
-const SUITE_COMMANDS = ['run-tests.cjs', 'npm test', 'npm run test'];
+// Where a shell command starts: a line start, an operator or a keyword, then any VAR=value prefixes.
+const AT_COMMAND = String.raw`(?:^|[;&|({!]|\b(?:if|while|then|do|else|time|exec)\s)\s*(?:[A-Za-z_]\w*=\S*\s+)*`;
+const command = (body) => new RegExp(AT_COMMAND + body);
+const SUITE_COMMANDS = [
+  ['run-tests.cjs', /run-tests\.cjs/],
+  ['npm test', command(String.raw`npm\s+(?:-\S+\s+)*(?:test|tst|t)(?![\w-])`)],
+  ['npm run test', command(String.raw`npm\s+(?:-\S+\s+)*(?:run|run-script)\s+(?:-\S+\s+)*test`)],
+  ['node --test', command(String.raw`node(?:\s+-\S+)*\s+--test(?![\w-])`)],
+  ['c8', command(String.raw`(?:(?:npx|npm\s+exec)\s+(?:-\S+\s+)*)?(?:\S*/)?c8(?:@\S+)?(?![^\s;&|)])`)],
+];
+const RUNS_NPM = command(String.raw`(?:npm|npx)(?![^\s;&|)])`);
+const DISPATCH_CONDITIONS = ["inputs.action == 'create'", "needs.validate-version.outputs.is_hotfix == 'true'", '!inputs.dry_run'];
 const STATUS_FUNCTIONS = ['always(', 'failure(', 'cancelled('];
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -35,8 +50,8 @@ function suiteRuns(jobs) {
     if (!isObject(job)) continue;
     if (isObject(job.strategy) && isObject(job.strategy.matrix) && job.strategy.matrix.shard !== undefined) return `job ${name} declares a shard matrix`;
     if (String(job.uses || '').includes('/test.yml')) return `job ${name} calls test.yml`;
-    for (const command of SUITE_COMMANDS) {
-      if (stepsOf(job).some((step) => runs(step, command))) return `job ${name} runs '${command}'`;
+    for (const [label, pattern] of SUITE_COMMANDS) {
+      if (stepsOf(job).some((step) => commandsOf(step).some((line) => pattern.test(line)))) return `job ${name} runs '${label}'`;
     }
   }
   return true;
@@ -57,6 +72,9 @@ function checkGate(doc, job) {
   doc
     .satisfies(() => needsOf(job).includes('validate-version') || `needs is ${JSON.stringify(job.needs)}`, `${GATE} must need validate-version`)
     .satisfies(() => verdict !== undefined || 'no step runs it', `${GATE} must run scripts/release-verdict.cjs`)
+    .satisfies(() => verdict === undefined || (verdict.if === undefined && commandsOf(verdict).some((line) => VERDICT_LINE.test(line)))
+      || `the step runs ${JSON.stringify(commandsOf(verdict))}`,
+    `${GATE} must run the verdict unconditionally with --head "refs/remotes/origin/$BRANCH"`)
     .satisfies(() => (isObject(job.permissions) && job.permissions.actions === 'read') || `permissions is ${JSON.stringify(job.permissions)}`,
       `${GATE} must hold actions: read to see the Tests runs`)
     .satisfies(() => !isSoft(job) || 'the job is continue-on-error', `${GATE} must not be continue-on-error: a refused release head would still publish`)
@@ -75,11 +93,24 @@ function checkBehindGate(doc, name, job) {
       `${name} must not use a status function in if, which would run it after a failed ${GATE}`);
 }
 
+// The if block opened by `[ "$(git rev-parse HEAD)" != "$NAME" ]` (either operand order) must reach `exit 1`: an
+// equality test, a negation or an exit outside that block does not count.
+function exitsOnMismatch(lines, name) {
+  const head = String.raw`"\$\(git rev-parse HEAD\)"`;
+  const sha = String.raw`"\$\{?${name}\}?"`;
+  const test = String.raw`(?:${head} != ${sha}|${sha} != ${head})`;
+  const opening = new RegExp(String.raw`^if (?:\[ ${test} \]|\[\[ ${test} \]\]); then$`);
+  const at = lines.findIndex((line) => opening.test(line));
+  if (at === -1) return false;
+  const body = lines.slice(at + 1);
+  const end = body.findIndex((line) => /^(?:fi|else|elif)\b/.test(line));
+  return end !== -1 && body.slice(0, end).includes('exit 1');
+}
+
 // The compare is the first command of the job, reads the gate's sha from env and exits non-zero on a mismatch.
 function comparesGatedCommit(step) {
   if (step === undefined || step.if !== undefined || isSoft(step) || !isObject(step.env)) return false;
-  const names = Object.keys(step.env).filter((key) => step.env[key] === GATE_SHA);
-  return runs(step, 'git rev-parse HEAD') && runs(step, 'exit 1') && names.some((key) => runs(step, `"$${key}"`));
+  return Object.keys(step.env).some((key) => step.env[key] === GATE_SHA && /^\w+$/.test(key) && exitsOnMismatch(commandsOf(step), key));
 }
 
 function checkPublishJob(doc, name, job) {
@@ -96,17 +127,43 @@ function checkPublishJob(doc, name, job) {
     `${name} must run '${STAMP_CHECK}' after the version bump and before publishing`);
 }
 
-function checkCreate(doc, job) {
-  const step = stepsOf(job).find((candidate) => runs(candidate, DISPATCH));
+const grantsActionsWrite = (permissions) => permissions === 'write-all' || (isObject(permissions) && permissions.actions === 'write');
+
+// create and every job that runs npm (and so third-party install scripts) must not be able to start workflows.
+function checkWriteScope(doc, workflow) {
+  doc.satisfies(() => {
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      if (!isObject(job) || !grantsActionsWrite(job.permissions === undefined ? workflow.permissions : job.permissions)) continue;
+      if (name === 'create' || stepsOf(job).some((step) => commandsOf(step).some((line) => RUNS_NPM.test(line)))) return `job ${name} holds it`;
+    }
+    return true;
+  }, 'create, and any job that runs npm, must not hold actions: write');
+}
+
+// The conjuncts of an `&&` condition, in any order; anything else (a negation, an `||`) is not in the list.
+function sameConjuncts(condition, expected) {
+  const found = condition.trim().replace(/^\$\{\{(.*)\}\}$/s, '$1').split('&&').map((part) => part.trim());
+  return found.length === expected.length && expected.every((part) => found.includes(part));
+}
+
+function checkDispatch(doc, job) {
+  const steps = stepsOf(job);
+  const step = steps.find((candidate) => runs(candidate, DISPATCH));
+  const permissions = isObject(job.permissions) ? Object.entries(job.permissions) : [];
   doc
-    .satisfies(() => (isObject(job.permissions) && job.permissions.actions === 'write') || `permissions is ${JSON.stringify(job.permissions)}`,
-      'create must hold actions: write to start a Tests run')
-    .satisfies(() => step !== undefined || 'no such step', `create must run '${DISPATCH}' for a hotfix branch`);
+    .satisfies(() => ['validate-version', 'create'].every((name) => needsOf(job).includes(name)) || `needs is ${JSON.stringify(job.needs)}`,
+      `${DISPATCH_JOB} must need validate-version and create, so that the branch is pushed first`)
+    .satisfies(() => sameConjuncts(conditionOf(job), DISPATCH_CONDITIONS) || `if: ${conditionOf(job)}`,
+      `${DISPATCH_JOB} must run only for a create of a hotfix that is not a dry run`)
+    .satisfies(() => (permissions.length === 1 && permissions[0][0] === 'actions' && permissions[0][1] === 'write')
+      || `permissions is ${JSON.stringify(job.permissions)}`, `${DISPATCH_JOB} must hold actions: write and nothing else`)
+    .satisfies(() => !steps.some((candidate) => candidate.uses !== undefined || commandsOf(candidate).some((line) => RUNS_NPM.test(line)))
+      || 'it uses an action or runs npm', `${DISPATCH_JOB} must not check out or run npm`)
+    .satisfies(() => step !== undefined || 'no such step', `${DISPATCH_JOB} must run '${DISPATCH}' for a hotfix branch`);
   if (step === undefined) return;
   doc
-    .satisfies(() => runs(step, '--ref "$BRANCH"') || 'the step does not pass it', 'the dispatch must target the hotfix branch')
-    .satisfies(() => (conditionOf(step).includes("is_hotfix == 'true'") && conditionOf(step).includes('!inputs.dry_run')) || `if: ${conditionOf(step)}`,
-      'the dispatch must be gated on a hotfix that is not a dry run');
+    .satisfies(() => step.if === undefined || `if: ${step.if}`, 'the dispatch step must not be conditional')
+    .satisfies(() => runs(step, '--ref "$BRANCH"') || 'the step does not pass it', 'the dispatch must target the hotfix branch');
 }
 
 module.exports = {
@@ -119,7 +176,7 @@ module.exports = {
       return;
     }
     const doc = ctx.doc(WORKFLOW);
-    let jobs = null;
+    let parsed = null;
     doc.satisfies((text) => {
       let workflow;
       try {
@@ -128,10 +185,11 @@ module.exports = {
         return `release.yml is not valid YAML: ${err.message}`;
       }
       if (!isObject(workflow) || !isObject(workflow.jobs)) return 'release.yml is not a workflow with a jobs mapping';
-      jobs = workflow.jobs;
+      parsed = workflow;
       return true;
     }, 'release.yml must be a workflow with a jobs mapping');
-    if (jobs === null) return;
+    if (parsed === null) return;
+    const { jobs } = parsed;
 
     doc
       .satisfies(() => suiteRuns(jobs), 'no release job may run the unit suite: the release promotes a commit with a green Tests run')
@@ -157,7 +215,9 @@ module.exports = {
       checkBehindGate(doc, name, job);
       checkPublishJob(doc, name, job);
     }
-    const create = found('create');
-    if (create !== null) checkCreate(doc, create);
+    found('create');
+    checkWriteScope(doc, parsed);
+    const dispatch = found(DISPATCH_JOB);
+    if (dispatch !== null) checkDispatch(doc, dispatch);
   },
 };

@@ -39,7 +39,10 @@ const stepRunning = (job, part) => job.steps.find((step) => String(step.run || '
 const without = (job, part) => { job.steps = job.steps.filter((step) => !String(step.run || '').includes(part)); };
 const guardOf = (job) => stepRunning(job, 'git rev-parse HEAD');
 const stampOf = (job) => stepRunning(job, 'sync-manifest-versions.cjs --check');
-const dispatchOf = (jobs) => stepRunning(jobs.create, 'gh workflow run test.yml');
+const dispatchOf = (jobs) => stepRunning(jobs['start-hotfix-tests'], 'gh workflow run test.yml');
+const verdictOf = (jobs) => stepRunning(jobs['release-gate'], 'release-verdict.cjs');
+const rewrite = (step, from, to) => { assert.ok(step.run.includes(from), from); step.run = step.run.replace(from, to); };
+const COMPARE = '"$(git rev-parse HEAD)" != "$GATE_SHA"';
 
 // [title, edit of the parsed jobs, the finding it must produce]
 const BROKEN = [
@@ -83,11 +86,40 @@ const BROKEN = [
       [`${name} checks the stamp before the version bump`, (jobs) => { const step = stampOf(jobs[name]); without(jobs[name], 'sync-manifest-versions.cjs --check'); jobs[name].steps.splice(2, 0, step); }, stamp],
     ];
   }),
-  ['create loses actions: write', (jobs) => { delete jobs.create.permissions.actions; }, /create must hold actions: write/],
-  ['create no longer starts a Tests run', (jobs) => without(jobs.create, 'gh workflow run test.yml'), /create must run 'gh workflow run test\.yml'/],
+  ...['node --test', 'node --max-old-space-size=6144 --test tests/a.test.cjs', 'npm t', 'npm run-script test', 'npx c8 node a.cjs', 'npx --yes c8 report', 'c8 report', 'CI=1 npm test', 'npm ci && npm --silent t']
+    .map((line) => [`a step runs ${line}`, (jobs) => jobs.rc.steps.push({ run: line }), /job rc runs '/]),
+  ['the verdict head is a bare origin/ name', (jobs) => rewrite(verdictOf(jobs), 'refs/remotes/origin/', 'origin/'), /with --head "refs\/remotes\/origin/],
+  ['the verdict is negated', (jobs) => rewrite(verdictOf(jobs), 'node scripts', '! node scripts'), /with --head "refs\/remotes\/origin/],
+  ['the verdict exit is swallowed', (jobs) => { verdictOf(jobs).run += ' || true'; }, /with --head "refs\/remotes\/origin/],
+  ['the verdict step is conditional', (jobs) => { verdictOf(jobs).if = '${{ !inputs.dry_run }}'; }, /with --head "refs\/remotes\/origin/],
+  ...['rc', 'finalize'].flatMap((name) => {
+    const compare = new RegExp(`${name} must compare HEAD`);
+    return [
+      [`${name} flips the HEAD compare to equality`, (jobs) => rewrite(guardOf(jobs[name]), '!=', '='), compare],
+      [`${name} negates the HEAD compare`, (jobs) => rewrite(guardOf(jobs[name]), 'if [', 'if ! ['), compare],
+      [`${name} exits only when the commits match`, (jobs) => rewrite(guardOf(jobs[name]), 'exit 1', 'true\nelse\n  exit 1'), compare],
+      [`${name} exits outside the compare`, (jobs) => { rewrite(guardOf(jobs[name]), 'exit 1', 'true'); guardOf(jobs[name]).run += 'exit 1\n'; }, compare],
+    ];
+  }),
+  ['the dispatch job is gone', (jobs) => { delete jobs['start-hotfix-tests']; }, /expected a start-hotfix-tests job/],
+  ['create holds actions: write', (jobs) => { jobs.create.permissions.actions = 'write'; }, /must not hold actions: write \(job create holds it\)/],
+  ['a job that runs npm holds actions: write', (jobs) => { jobs.rc.permissions.actions = 'write'; }, /must not hold actions: write \(job rc holds it\)/],
+  ['a job that runs npm holds write-all', (jobs) => { jobs.finalize.permissions = 'write-all'; }, /must not hold actions: write \(job finalize holds it\)/],
+  ['the dispatch job loses actions: write', (jobs) => { delete jobs['start-hotfix-tests'].permissions.actions; }, /must hold actions: write and nothing else/],
+  ['the dispatch job holds a second permission', (jobs) => { jobs['start-hotfix-tests'].permissions.contents = 'write'; }, /must hold actions: write and nothing else/],
+  ['the dispatch job does not wait for create', (jobs) => { jobs['start-hotfix-tests'].needs = ['validate-version']; }, /must need validate-version and create/],
+  ['the dispatch job checks out', (jobs) => { jobs['start-hotfix-tests'].steps.unshift({ uses: 'actions/checkout@v6' }); }, /must not check out or run npm/],
+  ['the dispatch job runs npm', (jobs) => { jobs['start-hotfix-tests'].steps.push({ run: 'npm ci' }); }, /must not check out or run npm/],
+  ['the dispatch job no longer starts a Tests run', (jobs) => without(jobs['start-hotfix-tests'], 'gh workflow run test.yml'), /must run 'gh workflow run test\.yml'/],
+  ['the dispatch step is conditional', (jobs) => { dispatchOf(jobs).if = 'false'; }, /must not be conditional/],
   ['the dispatch targets the default branch', (jobs) => { const step = dispatchOf(jobs); step.run = step.run.replaceAll('--ref "$BRANCH"', ''); }, /must target the hotfix branch/],
-  ['the dispatch ignores dry_run', (jobs) => { dispatchOf(jobs).if = "needs.validate-version.outputs.is_hotfix == 'true'"; }, /gated on a hotfix that is not a dry run/],
-  ['the dispatch runs for every create', (jobs) => { dispatchOf(jobs).if = '!inputs.dry_run'; }, /gated on a hotfix that is not a dry run/],
+  ...[
+    ["inputs.action == 'create' && needs.validate-version.outputs.is_hotfix == 'true'", 'ignores dry_run'],
+    ["inputs.action == 'create' && !inputs.dry_run", 'runs for every create'],
+    ["inputs.action == 'create' && needs.validate-version.outputs.is_hotfix != 'true' && !inputs.dry_run", 'runs for every release but a hotfix'],
+    ["inputs.action == 'create' && needs.validate-version.outputs.is_hotfix == 'true' && !!inputs.dry_run", 'runs only on a dry run'],
+    ["inputs.action == 'create' && needs.validate-version.outputs.is_hotfix == 'true' || !inputs.dry_run", 'runs on either condition'],
+  ].map(([condition, title]) => [`the dispatch ${title}`, (jobs) => { jobs['start-hotfix-tests'].if = condition; }, /only for a create of a hotfix that is not a dry run/]),
 ];
 
 // Equivalent spellings that must stay clean.
@@ -97,6 +129,12 @@ const EQUIVALENT = [
   ['the install smoke needs only the gate, as a string', (jobs) => { jobs['install-smoke-rc'].needs = 'release-gate'; }],
   ['continue-on-error: false on the gate', (jobs) => { jobs['release-gate']['continue-on-error'] = false; }],
   ['a comment line in a step names npm test', (jobs) => jobs.rc.steps.push({ run: '# npm test runs in test.yml\ntrue' })],
+  ...['npm tag ls', 'npm token list', 'npm trust list', 'npm run typecheck', 'node scripts/a.cjs --test', 'node --test-reporter-check.cjs', 'echo c8 report', 'npx c8-check']
+    .map((line) => [`a step runs ${line}`, (jobs) => jobs.rc.steps.push({ run: line })]),
+  ['the verdict head is braced', (jobs) => rewrite(verdictOf(jobs), '$BRANCH', '${BRANCH}')],
+  ['the HEAD compare has its operands swapped in [[ ]]', (jobs) => rewrite(guardOf(jobs.rc), `[ ${COMPARE} ]`, '[[ "${GATE_SHA}" != "$(git rev-parse HEAD)" ]]')],
+  ['the dispatch condition is wrapped and reordered', (jobs) => { jobs['start-hotfix-tests'].if = "${{ !inputs.dry_run && inputs.action == 'create' && needs.validate-version.outputs.is_hotfix == 'true' }}"; }],
+  ['a job that runs no npm holds actions: write', (jobs) => { jobs['extra-dispatch'] = { needs: 'validate-version', permissions: { actions: 'write' }, steps: [{ run: 'echo npm' }] }; }],
 ];
 
 describe('release-promotes-tested-commit contract (#7650)', () => {

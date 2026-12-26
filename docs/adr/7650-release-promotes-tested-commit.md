@@ -32,15 +32,15 @@ It starts at the release head and follows first parents. Before it looks at an a
 
 | Verdict | Meaning | Release |
 |---|---|---|
-| `GREEN` | The deciding run on that commit succeeded | Continues |
-| `RED` | The deciding run ended any other way, or every run on the commit was cancelled | Stops and links the run |
-| `IN_FLIGHT` | The deciding run has not finished | Stops and links the run |
+| `GREEN` | The newest run on that commit succeeded | Continues |
+| `RED` | The newest run ended any other way, cancelled included | Stops and links the run |
+| `IN_FLIGHT` | The newest run has not finished | Stops and links the run |
 | `NO_EVIDENCE` | The walk reached a real change, or the start of history, with no run found | Stops, names the change and gives the command that starts a run |
 | `UNREADABLE` | git or the GitHub API failed | Stops |
 
 Only `push`, `merge_group` and `workflow_dispatch` runs count. A `pull_request` run tests a merge ref and may run a reduced matrix.
 
-The deciding run is the newest one on the commit that was not cancelled. A cancelled run says nothing about the commit, and `next` has commits whose merge-queue run passed and whose later push run was cancelled (for example 706cef8fb4). When every run on the commit was cancelled the gate stops there; it does not look further back.
+A cancelled run stops the release even when an older run on the same commit passed. GitHub reports `cancelled` for a whole run whose lanes failed (run 33826707493 has three failed shards), so ignoring it could hide a failure. `next` does have commits whose merge-queue run passed and whose later push run was cancelled (for example 706cef8fb4). The operator then finds out why, and starts a Tests run on the release branch. That run is on the release head itself, so it decides.
 
 ### 2. What counts as bookkeeping
 
@@ -55,11 +55,11 @@ It reads the state once and decides. If a run is still going, the operator dispa
 
 ### 4. Nothing slips in after the gate
 
-`rc` and `finalize` check out the branch, because they push to it. Their next step fails if the branch no longer points at the commit the gate approved. After stamping the version they run `sync-manifest-versions.cjs --check`, which catches a manifest the stamp missed. The install smoke test still runs on the release commit, and the dependency integrity check still runs before publishing.
+`rc` and `finalize` check out the branch, because they push to it. Their next step fails if the branch no longer points at the commit the gate approved. The branch and its tags are pushed atomically, so a branch refused at that point leaves no tags behind. After stamping the version they run `sync-manifest-versions.cjs --check`, which catches a manifest the stamp missed. The install smoke test still runs on the release commit, and the dependency integrity check still runs before publishing.
 
 ### 5. Hotfixes
 
-A hotfix is a new combination of commits, so it needs its own Tests run. A push made with `GITHUB_TOKEN` does not start workflows, so `create` starts the run itself. A person's push to `release/**` or `hotfix/**` starts one through the existing `push` trigger.
+A hotfix is a new combination of commits, so it needs its own Tests run. A push made with `GITHUB_TOKEN` does not start workflows, so a separate job starts the run after `create`. It alone holds the permission to start workflows, and it installs no packages. A person's push to `release/**` or `hotfix/**` starts one through the existing `push` trigger.
 
 ### 6. No job cap in `release.yml`
 
@@ -69,8 +69,12 @@ The remaining jobs do not grow with the suite. A cap that fires between `npm pub
 
 - **Gained:** the time a release takes no longer depends on the number of tests. The evidence is stronger, because it includes the Windows and macOS lanes. `next` CI is the only test pipeline to maintain.
 - **Cost:** a release cannot be cut from a commit whose Tests run is red or missing. The operator fixes `next`, or waits for the run.
-- **Cost:** a dependency advisory published after the Tests run is caught by the integrity step in `rc` and `finalize`, not by a test.
+- **Cost:** a dependency advisory published after the Tests run no longer stops a release. The integrity step in `rc` and `finalize` compares the lockfile with the declared ranges and looks up no advisories. The old release suite did look them up, but only failed on one that its baseline commit did not have.
 - **Risk:** a test that behaves differently at the new version string is no longer run at that version before publishing. The stamp check and the install smoke test cover the version-dependent surfaces known today: the manifests, the packed tarball and the installed CLI.
+
+- **Limit:** the gate stops mistakes, not a person with write access. They can edit `release.yml`, `test.yml` or the gate on a branch and dispatch from it, or run Tests again until a flaky failure passes. They could do the same when the release ran the suite. Protection against that belongs in the rules of the `npm-publish` environment and of `release/**`, which are repository settings.
+- **Limit:** any edit to `CHANGELOG.md` counts as bookkeeping, so its text reaches the GitHub Release without a test.
+- **Limit:** GitHub's "Re-run failed jobs" keeps the gate's first answer. A Tests run that turned red in between is not seen; a new dispatch reads the state again.
 
 ## Alternatives considered
 

@@ -5,10 +5,10 @@
  * release-verdict.cjs (#7650): may this release head be published without
  * running the tests again?
  *
- * GREEN means: walking first-parent from the head, on the first commit that has
- * a Tests run the newest one that was not cancelled succeeded, and that commit
- * differs from the head only by release bookkeeping (the exact version stamp, a
- * CHANGELOG.md edit, deleted changeset fragments). Everything else fails the
+ * GREEN means: walking first-parent from the head, the newest Tests run on the
+ * first commit that has one succeeded, and that commit differs from the head
+ * only by release bookkeeping (the exact version stamp, a CHANGELOG.md edit,
+ * deleted changeset fragments). Everything else fails the
  * gate, including anything unreadable. It reads the release ref only as git
  * data, never polls or waits, and needs nothing from `npm ci`.
  *
@@ -58,9 +58,12 @@ const JSON_STAMPS = new Map([
   ...VERSIONED_MANIFESTS.map((entry) => [entry.path, [entry.versionKey]]),
 ]);
 
-/** Make untrusted text safe to print on a workflow log line. */
+/**
+ * Make untrusted text safe to print on a workflow log line. `##[` is the
+ * runner's legacy command syntax and is honoured anywhere in a line.
+ */
 function sanitize(text) {
-  return String(text).replace(/[\p{Cc}\u2028\u2029]/gu, '?');
+  return String(text).replace(/[\p{Cc}\u2028\u2029]/gu, '?').replace(/##\[/g, '##?[');
 }
 
 /** `::error::` data: one line, with `%` escaped so `%0A` stays literal. */
@@ -111,6 +114,22 @@ function packageVersion(rev, git) {
   return typeof version === 'string' && VERSION_RE.test(version) ? version : null;
 }
 
+// Strings, punctuation and literals; whitespace is skipped. Only for documents
+// JSON.parse has already accepted.
+const JSON_TOKEN_RE = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]:,]|[^\s{}[\]:,"]+/g;
+
+/**
+ * The text itself may differ only in whitespace and in `from` strings becoming
+ * `to`. A parsed comparison alone would not see an earlier duplicate key.
+ */
+function isTokenStamp(baseBlob, headBlob, from, to) {
+  const base = String(baseBlob).match(JSON_TOKEN_RE) ?? [];
+  const head = String(headBlob).match(JSON_TOKEN_RE) ?? [];
+  const [before, after] = [JSON.stringify(from), JSON.stringify(to)];
+  return base.length === head.length
+    && base.every((token, i) => token === head[i] || (token === before && head[i] === after));
+}
+
 /** True when the head document is the base document with only the stamp applied. */
 function isJsonStamp(baseBlob, headBlob, keys, from, to) {
   const base = parseJson(baseBlob);
@@ -120,9 +139,9 @@ function isJsonStamp(baseBlob, headBlob, keys, from, to) {
     if (getByPath(base.value, key) !== from) return false;
     setByPath(base.value, key, to);
   }
-  // The string comparison also refuses reordered keys: order is meaningful in
-  // package.json `exports` conditions. Whitespace is still free.
-  return isDeepStrictEqual(base.value, head.value) && JSON.stringify(base.value) === JSON.stringify(head.value);
+  // The parsed check pins where the version changed; the token check also
+  // refuses reordered keys, which matter in package.json `exports` conditions.
+  return isDeepStrictEqual(base.value, head.value) && isTokenStamp(baseBlob, headBlob, from, to);
 }
 
 /** The generated registry is compared as bytes (latin1 round-trips them all). */
@@ -190,17 +209,14 @@ function isRun(run) {
     && typeof run.created_at === 'string' && !Number.isNaN(Date.parse(run.created_at));
 }
 
-/** The run that decides `sha`, or null when it has none. Throws if unsure. */
-function decidingRun(payload, sha) {
+/** The newest run that counts as evidence for `sha`, or null. Throws if unsure. */
+function newestEvidence(payload, sha) {
   const runs = payload?.workflow_runs;
   if (!Array.isArray(runs) || !runs.every(isRun)) throw new Error('malformed workflow runs payload');
-  const usable = runs
+  const [newest] = runs
     .filter((run) => run.head_sha === sha && EVIDENCE_EVENTS.has(run.event))
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
-  // A cancelled run is no verdict on the commit, so an older run that has one
-  // decides. With nothing but cancelled runs the newest stands, and is RED.
-  const deciding = usable.find((run) => run.conclusion !== 'cancelled') ?? usable[0];
-  if (deciding) return deciding;
+  if (newest) return newest;
   // A truncated page with nothing usable cannot show that no usable run exists.
   if (payload.total_count > runs.length) throw new Error(`too many workflow runs for ${sha} to read in one page`);
   return null;
@@ -238,7 +254,7 @@ async function resolveReleaseVerdict({ head, git, fetchRuns }) {
             + `${shown}${more > 0 ? ` (and ${more} more)` : ''}`);
         }
       }
-      const run = decidingRun(await fetchRuns(sha), sha);
+      const run = newestEvidence(await fetchRuns(sha), sha);
       if (!run) continue;
       const verdict = judge(run);
       return result(verdict,
@@ -272,15 +288,17 @@ function makeFetchRuns({ repo, token, apiBase }) {
 /** What the operator should do about a failed verdict. */
 function remedy(outcome, { head, repo }) {
   const url = outcome.run?.html_url ?? '(unknown run URL)';
-  const startTests = `\`gh workflow run ${TESTS_WORKFLOW_FILE} --repo ${repo || '<owner/repo>'} --ref ${head.replace(/^origin\//, '')}\``;
+  const branch = head.replace(/^(?:refs\/remotes\/)?origin\//, '');
+  const startTests = `\`gh workflow run ${TESTS_WORKFLOW_FILE} --repo ${repo || '<owner/repo>'} --ref ${branch}\``;
   switch (outcome.verdict) {
     case VERDICT.RED:
       if (outcome.run?.conclusion === 'cancelled') {
-        return `the Tests run was cancelled, so there is no verdict on the commit: ${url} (${outcome.reason}). `
-          + `Find out what cancelled it, then start a full Tests run with ${startTests}, `
+        return `the Tests run was cancelled: ${url} (${outcome.reason}). It may contain failed jobs. `
+          + `Find out why, then start a full Tests run on ${branch} with ${startTests}, `
           + 'and dispatch the release again when it is green.';
       }
-      return `the Tests run is red: ${url} (${outcome.reason}). Fix it on next and re-cut the release branch.`;
+      return `the Tests run is red: ${url} (${outcome.reason}). Fix the cause and push the fix to ${branch}, `
+        + 'which starts a Tests run, then dispatch the release again when that is green.';
     case VERDICT.IN_FLIGHT:
       return `the Tests run is still in flight: ${url} (${outcome.reason}). Dispatch the release again when it is green.`;
     case VERDICT.NO_EVIDENCE:
@@ -310,9 +328,9 @@ async function main(argv = process.argv.slice(2), {
     }),
   });
   const { ok, verdict, headSha, testedSha, run, reason } = outcome;
-  stdout.write(`${JSON.stringify({
+  stdout.write(`${sanitize(JSON.stringify({
     ok, verdict, headSha, testedSha, runId: run?.id ?? null, runUrl: run?.html_url ?? null, reason,
-  })}\n`);
+  }))}\n`);
 
   if (env.GITHUB_STEP_SUMMARY) {
     try {
