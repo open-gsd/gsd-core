@@ -90,7 +90,7 @@ module.exports = {
         return command === undefined || (!command.includes('2>/dev/null') && !command.includes('|| true'));
       }, 'stderr and the exit status must stay visible so a failure is not read as "nothing configured"')
       .has(/agent type/i, 'the bootstrap must tell the agent to use the type stated in its own file')
-      .has('gsd-run-resolver.md', 'the bootstrap must point at the shared resolver reference')
+      .has('gsd-run-resolver.md', 'the bootstrap must name the shared resolver reference, so an agent knows not to source it')
       .lacks(/your own init already defines/i, 'gsd_run is not defined by every agent init')
       .satisfies((text) => (text.includes('non-Claude') && asciiLower(text).includes('persona')) || `missing ${text.includes('non-Claude') ? 'persona' : 'non-Claude'}`,
         'the bootstrap must state that a non-Claude runtime returns the agent persona without --skills-only')

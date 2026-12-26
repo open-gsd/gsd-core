@@ -8499,6 +8499,15 @@ describe('#4377: --relative-includes emits project-relative @ includes for a loc
           .split(`${absRoot}/.claude/`).join('.claude/')
           .split(`${absRoot}/.claude`).join('.claude');
       }
+      // (3) the launcher `source` (#6905): a shell resolves a relative path against its cwd, so the
+      //     relative install finds its project first, here or in the main checkout.
+      normalized = normalized
+        .split('source ".claude/gsd-core/workflows/_runtime-launcher.snippet.sh"')
+        .join('_gsd_d="$(git rev-parse --show-toplevel 2>/dev/null || { '
+          + 'until [ -f ".claude/gsd-core/workflows/_runtime-launcher.snippet.sh" ] || [ "$PWD" = / ]; do cd ..; done; pwd; })/.claude"; '
+          + '[ -f "$_gsd_d/gsd-core/workflows/_runtime-launcher.snippet.sh" ] '
+          + `|| _gsd_d="$(git worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')/.claude"; `
+          + 'RUNTIME_DIR="${RUNTIME_DIR:-$_gsd_d}" source "$_gsd_d/gsd-core/workflows/_runtime-launcher.snippet.sh"');
       // #5637: each install stamps its own random heredoc terminator; fold it back to the canonical token.
       const { foldInstallNonce } = require('./helpers/install-shared.cjs');
       if (foldInstallNonce(normalized) !== foldInstallNonce(rel.get(name))) mismatched.push({ name, normalized, actual: rel.get(name) });

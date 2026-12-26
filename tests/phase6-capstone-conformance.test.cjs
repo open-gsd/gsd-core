@@ -239,7 +239,9 @@ describe('ADR-857 Phase 6 capstone conformance (#1139)', () => {
     // #6451: the execute-phase.md ceiling was raised from 93600 to accommodate the --force-mvp-gate parse_args
     // entry — its footprint legitimately raises the host-loop ceiling, same rationale as #1298/#3771.
     const { lfByteCount } = require('../scripts/workflow-size.cjs');
-    const PRE_PHASE6 = { 'plan-phase.md': 98300, 'execute-phase.md': 93700 };
+    // #6905: raised from 93700 for the resolver include's never-source guard line — subagents sourced the .md and
+    // hung; the guard has to sit beside the include, so it legitimately raises the host-loop ceiling, as in #6451.
+    const PRE_PHASE6 = { 'plan-phase.md': 98300, 'execute-phase.md': 93850 };
     const notShrunk = [];
     for (const [file, frozen] of Object.entries(PRE_PHASE6)) {
       const now = lfByteCount(path.join(ROOT, 'gsd-core', 'workflows', file));

@@ -73,7 +73,7 @@ The gate order is load-bearing: **partial-planning and fast-map-completeness are
 ## Open questions
 
 - Should codebase-map completeness be sourced from a single shared predicate (owned by the map module) rather than re-encoded here, so the two cannot drift?
-- The `/gsd:onboard` workflow sources its `gsd_run` bootstrap from a shared `references/gsd-run-resolver.md` snippet rather than inlining it. If that delegation pattern is adopted by other workflows, it likely deserves its own short ADR — noting it here so the precedent is visible rather than silently established.
+- The `/gsd:onboard` workflow points at its `gsd_run` bootstrap in the shared `references/gsd-run-resolver.md` reference rather than inlining it (that Markdown is never sourced; agents source the shipped `workflows/_runtime-launcher.snippet.sh`, #6905). If that delegation pattern is adopted by other workflows, it likely deserves its own short ADR — noting it here so the precedent is visible rather than silently established.
 
 ## References
 

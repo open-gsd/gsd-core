@@ -18,6 +18,7 @@ If the prompt contains a `<required_reading>` block, you MUST use the `Read` too
 </inputs>
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
+Prefix each Bash call that runs `gsd_run` with `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
 ```bash

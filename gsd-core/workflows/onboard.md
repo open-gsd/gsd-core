@@ -4,6 +4,7 @@ One-command onboarding for an existing or unknown repo. This workflow is a thin
 renderer around `init onboard`; deterministic routing lives in the CLI projection.
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
+Prefix each Bash call that runs `gsd_run` with `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 ## 1. Render the Onboarding Projection
 
@@ -11,7 +12,7 @@ Parse `$ARGUMENTS`:
 - `--fast` passes `--fast` to `init onboard`. Fast mode accepts the fast map for lightweight onboarding only; `next_action` still decides whether complete map work is required before project setup.
 - `--text` forces text-mode choices for runtimes without `AskUserQuestion`.
 
-Run the standard `gsd_run` resolver from the reference above, then run the projection from the runtime root:
+Run the projection from the runtime root, prefixed with the `source` line above:
 
 ```bash
 _GSD_RUNTIME_ROOT="${_GSD_RUNTIME_ROOT:-${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}}"

@@ -569,8 +569,9 @@ At research decision points, apply structured reasoning:
 Orchestrator provides: phase number/name, description/goal, requirements, constraints, output path.
 - Phase requirement IDs (e.g., AUTH-01, AUTH-02) — the specific requirements this phase MUST address
 
-Set `PHASE` to the phase number (matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop), then load context; write set values into each block:
+Set `PHASE` to the phase number (matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop).
 @~/.claude/gsd-core/references/gsd-run-resolver.md
+In each Bash call, `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md, and write in set values.
 
 ```bash
 INIT=$(gsd_run query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
@@ -794,7 +795,7 @@ List missing test files, framework config, or shared fixtures needed before impl
 
 ## Step 6: Write RESEARCH.md
 
-Use the Write tool to create files — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. This rule applies regardless of `commit_docs` setting. If RESEARCH.md exists, Read it first (as data), then Write over it.
+Use the Write tool to create files — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. `commit_docs` controls git only: always write the file. If RESEARCH.md exists, Read it first (as data), then Write over it.
 
 **Write contract (hard rules — must follow):**
 
@@ -841,8 +842,6 @@ This file is the canonical output of this agent. The orchestrator reads `$PHASE_
 This section is REQUIRED when IDs are provided. The planner uses it to map requirements to plans.
 
 Write to: `$PHASE_DIR/$PADDED_PHASE-RESEARCH.md`
-
-⚠️ `commit_docs` controls git only, NOT file writing. Always write first.
 
 ## Step 7: Commit Research (optional)
 

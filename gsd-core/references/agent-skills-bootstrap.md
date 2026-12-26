@@ -30,8 +30,9 @@ In your mandatory init step — right after `mandatory-initial-read.md` / the
    defined when it runs. Substitute your type for `<your-agent-type>`:
 
    ```bash
-   # 1. Launcher: paste the bash block from gsd-run-resolver.md here unless gsd_run
-   #    is already defined in this shell (@~/.claude/gsd-core/references/gsd-run-resolver.md).
+   # 1. Launcher: defines gsd_run (re-sourcing is harmless). Source the shipped
+   #    snippet, never gsd-run-resolver.md:
+   source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"
    # 2. Query:
    _AGENT_SKILLS=$(gsd_run query agent-skills <your-agent-type> --skills-only)
    ```

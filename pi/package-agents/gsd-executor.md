@@ -36,9 +36,8 @@ Before executing, discover project context:
 <execution_flow>
 
 <step name="load_project_state" priority="first">
-Load execution context:
-
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
+In each Bash call, `source "__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).
 Set `PHASE` to the prompt's phase number, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Write the values this file sets into each block that reads them.

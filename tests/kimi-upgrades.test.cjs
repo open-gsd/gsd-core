@@ -958,16 +958,19 @@ describe('#6979 — Kimi Code skills name the Kimi Code install root', () => {
       assert.ok(prosePaths > 0, 'at least one prose path must name the install root');
       assert.ok(skills.get('gsd-help').includes(`Follow ${include}/gsd-core/workflows/help.md`), skills.get('gsd-help'));
 
-      // Outside shell and JavaScript fences, `$HOME` stays only in a `${VAR:-…}` default.
+      // Outside shell and JavaScript fences, `$HOME` stays only in a `${VAR:-…}` default and in the
+      // resolver guard's inline `source "…"` command (#6905), which a shell expands.
       // In a fence or not, no file quotes a `~/` path to the root: a shell leaves it literal.
       if (!outsideHome) {
         const homeRoot = `$HOME/${customName || '.kimi-code'}`;
+        const guard = `source "${homeRoot}/gsd-core/workflows/_runtime-launcher.snippet.sh"`;
         const literalTilde = ['"', "'", '='].map((lead) => `${lead}~/${customName || '.kimi-code'}`);
         for (const [file, text, allLines] of proseOfTree(configDir)) {
           allLines.forEach((line, i) => {
             assert.ok(!literalTilde.some((bad) => line.includes(bad)), `${file}:${i + 1}: ${line}`);
           });
           for (let at = text.indexOf(homeRoot); at !== -1; at = text.indexOf(homeRoot, at + 1)) {
+            if (text.startsWith(guard, at - 'source "'.length)) continue;
             assert.equal(text.slice(at - 2, at), ':-', `${file}: ${text.slice(at - 80, at + 80)}`);
           }
         }

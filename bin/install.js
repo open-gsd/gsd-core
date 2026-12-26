@@ -19,6 +19,7 @@ const {
   projectCodexHookTomlCommand,
   shellHookOmitsBashRunner,
   buildLocalShellHookCommand,
+  execGit,
 } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
 // Bidirectional GSD slash-command namespace transformer (#3583).
@@ -436,6 +437,7 @@ const {
   SHARED_HOOKS_DIR_DEFAULT,
   resolveSharedHooksDirName,
   planSpecTree,
+  LAUNCHER_SNIPPET_NAME,
   planHooksBundle,
   planHooksLib,
   planCommonJsMarker,
@@ -973,7 +975,7 @@ function preflightInstallSymlinkDestinations(runtime, configDir, scope, installM
   }
 }
 
-function prepareCodexAgentConfigContent(source, sourcePath, targetDir) {
+function prepareCodexAgentConfigContent(source, sourcePath, targetDir, isGlobal) {
   let content = composeWorkflow(source, { sourcePath });
   const codexGsdPath = `${path.resolve(targetDir, 'gsd-core').replace(/\\/g, '/')}/`;
   // Replace full .claude/gsd-core prefix so path resolves to the Codex
@@ -981,6 +983,11 @@ function prepareCodexAgentConfigContent(source, sourcePath, targetDir) {
   // #5715: one pass, function replacement: a string replacement would expand `$&` in a
   // config dir, and a second pass would rescan the path the first emitted.
   content = content.replace(/(?:~|\$HOME)\/\.claude\/gsd-core\//g, () => codexGsdPath);
+  if (!isGlobal) {
+    // #6905: rewriteInstalledIncludes runs before these files exist, so hand the launcher this install here.
+    const runtimeDir = escapeDoubleQuoted(path.resolve(targetDir).replace(/\\/g, '/'));
+    content = content.replace(/\bsource "[^"]*\/_runtime-launcher\.snippet\.sh"/g, (guard) => `RUNTIME_DIR="\${RUNTIME_DIR:-${runtimeDir}}" ${guard}`);
+  }
   // Route TOML emit through the same full Claude→Codex conversion pipeline
   // used on the `.md` emit path (#2639). Covers: slash-command rewrites,
   // $ARGUMENTS → {{GSD_ARGS}}, /clear removal, anchored and bare .claude/
@@ -7989,7 +7996,7 @@ function takeBackUnfinishedDefaults(unfinished) {
   for (const { takeBack } of unfinished.splice(0).reverse()) takeBack();
 }
 
-function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-sandbox') {
+function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-sandbox', isGlobal = true) {
   // ADR-1239 Phase B write-confinement: every Codex config write stays under targetDir.
   const configPath = assertDestWithinConfigHome(targetDir, 'config.toml');
   const agentsTomlDir = assertDestWithinConfigHome(targetDir, 'agents');
@@ -8076,7 +8083,7 @@ function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-san
     // Found by the exhaustive per-runtime emission sweep in
     // tests/agent-fragments-emission.install.test.cjs, not by call-graph
     // analysis, which is why that guard is behavioral rather than structural.
-    const content = prepareCodexAgentConfigContent(source, agentTomlSourcePath, targetDir);
+    const content = prepareCodexAgentConfigContent(source, agentTomlSourcePath, targetDir, isGlobal);
     const { frontmatter } = extractFrontmatterAndBody(content);
     // #3897 security review F1 (blocker, post-merge): this loop used to key
     // the sandbox/hold decision off ONLY the filename stem while the emitted
@@ -8905,7 +8912,9 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
     const entry = { name: path.basename(srcPath) };
     const dispatch = RUNTIME_CONTENT_DISPATCH[runtime] || {};
     const ctx = { isCommand, isGlobal, dirName, pathPrefix, entryName: entry.name, runtime };
-    if (entry.name.endsWith('.md')) {
+    // #6905: the launcher snippet is the sourceable twin of the block in gsd-run-resolver.md, so
+    // it takes the same rewrite; copied as-is it could not find most non-Claude installs.
+    if (entry.name.endsWith('.md') || entry.name === LAUNCHER_SNIPPET_NAME) {
       // Replace ~/.claude/ and $HOME/.claude/ and ./.claude/ with runtime-appropriate paths
       // Skip generic replacement for Copilot/Antigravity — their converters handle all paths
       let content = source;
@@ -11588,10 +11597,21 @@ function resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots) {
   return path.join(rootDir, relPath);
 }
 
+/** `dir` relative to the top of its git repository (`packages/app/`); '' at the top or outside git. */
+function gitPrefixOf(dir) {
+  const r = execGit(['rev-parse', '--show-prefix'], { cwd: dir, timeout: 10_000 });
+  return r.exitCode === 0 ? r.stdout.replace(/\r?\n$/, '') : '';
+}
+
+/** Escape text for use inside a double-quoted shell string. */
+function escapeDoubleQuoted(text) {
+  return text.replace(/["$`\\]/g, '\\$&');
+}
+
 /**
- * The two content rewrites install() runs on manifest-listed files AFTER the first writeManifest
- * (#5954): the Codex `@~/.claude/gsd-core/` include rewrite (#4667) and the Copilot / Antigravity /
- * Kimi include retarget (#5123, global installs only). Applied to `relPaths` under `rootDir` (the
+ * The content rewrites install() runs on manifest-listed files AFTER the first writeManifest (#5954):
+ * the Codex `@~/.claude/gsd-core/` include rewrite (#4667), the Copilot / Antigravity / Kimi include
+ * retarget (#5123, global only), the launcher anchor (#6905, local only). `relPaths` is under `rootDir` (the
  * install dir, or the staging dir populatePristineDir builds baselines in, so a regenerated baseline
  * has the bytes the manifest records). `installRoot` is the real install dir the retarget prefix is
  * computed for. Returns true when any file changed. The Codex rewrite targets the config dir in use
@@ -11653,6 +11673,37 @@ function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, instal
           rewrittenAny = true;
         } catch (_rewriteWriteErr) {
           continue; // never fail the install over the rewrite; the scan still warns
+        }
+      }
+    }
+  }
+  if (!isGlobal) {
+    // #6905: Copilot, Antigravity and --relative-includes emit a project-relative path, which a shell
+    // resolves against its cwd. The guard finds the project from any directory below it, in this
+    // checkout or, when a linked worktree has no copy, the main one (ADR-4908 section 5). Outside git
+    // it searches upward; an absolute path would break the --relative-includes promise (#4377). RUNTIME_DIR hands the launcher that same install, which it
+    // could not find itself when nested in a repository or in a directory it does not probe.
+    const project = escapeDoubleQuoted(`/${gitPrefixOf(path.dirname(installRoot))}`.replace(/\/$/, ''));
+    for (const relPath of textTargets) {
+      const anchorPath = path.join(rootDir, relPath);
+      let anchorContent;
+      try {
+        anchorContent = fs.readFileSync(anchorPath, 'utf8');
+      } catch (_anchorReadErr) {
+        continue; // inaccessible or missing — never fail the install over this pass
+      }
+      const anchored = anchorContent.replace(
+        /\bsource "(?:\.\/)?(\.[\w-]+)(\/gsd-core\/workflows\/_runtime-launcher\.snippet\.sh)"/g,
+        (_match, dir, snippet) => `_gsd_d="$(git rev-parse --show-toplevel 2>/dev/null || { until [ -f "${dir}${snippet}" ] || [ "$PWD" = / ]; do cd ..; done; pwd; })${project}/${dir}"; `
+          + `[ -f "$_gsd_d${snippet}" ] || _gsd_d="$(git worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')${project}/${dir}"; `
+          + `RUNTIME_DIR="\${RUNTIME_DIR:-$_gsd_d}" source "$_gsd_d${snippet}"`,
+      );
+      if (anchored !== anchorContent) {
+        try {
+          fs.writeFileSync(anchorPath, anchored);
+          rewrittenAny = true;
+        } catch (_anchorWriteErr) {
+          continue;
         }
       }
     }
@@ -14065,8 +14116,10 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // Never fail an install over a reporting concern — see comment above.
   }
 
-  // Verify no leaked .claude paths in non-Claude runtimes (manifest-scoped)
-  if (!hostBehaviorsFor(runtime).ownsClaudePaths) {
+  // Verify no leaked .claude paths in non-Claude runtimes (manifest-scoped). A local Claude install
+  // enters only for rewriteInstalledIncludes' launcher anchor (#6905); its .claude paths are its own.
+  const ownsClaudePaths = hostBehaviorsFor(runtime).ownsClaudePaths;
+  if (!ownsClaudePaths || !isGlobal) {
     const leakedPaths = [];
     // Only scan files that were written by this install (manifest-tracked).
     // Scanning the entire targetDir can match user-authored content that
@@ -14109,7 +14162,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       if (_includesRewritten) {
         writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId });
       }
-      leakedPaths.push(...collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime, isGlobal }));
+      if (!ownsClaudePaths) leakedPaths.push(...collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime, isGlobal }));
     }
     if (leakedPaths.length > 0) {
       const totalLeaks = leakedPaths.reduce((sum, l) => sum + l.count, 0);
@@ -14334,7 +14387,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     if (_codexAgentRolesEnabled()) {
       try {
         // Generate Codex config.toml and per-agent .toml files.
-        agentCount = installCodexConfig(targetDir, agentsSrc, plan.sandboxTier);
+        agentCount = installCodexConfig(targetDir, agentsSrc, plan.sandboxTier, isGlobal);
       } catch (e) {
         restoreCodexSnapshot();
         throw e;

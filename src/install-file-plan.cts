@@ -204,6 +204,9 @@ const SCRIPT_CONVERTING_RUNTIMES: ReadonlySet<string> = new Set([
   'antigravity', 'cline', 'copilot', 'cursor', 'hermes', 'qwen', 'trae', 'windsurf',
 ]);
 
+/** #6905: a shell file the installer path-rewrites like a .md file, so agents can source it. */
+const LAUNCHER_SNIPPET_NAME = '_runtime-launcher.snippet.sh';
+
 /**
  * A content tree (`gsd-core/`, command bodies) mirrored under `destDir`. `dirs` lists every
  * sub-directory, so an empty source directory is still created. Without `runtime`, scripts
@@ -231,6 +234,7 @@ function planSpecTree(
     if (!fs.existsSync(source)) continue;
     const script = entry.name.endsWith('.cjs') || entry.name.endsWith('.js');
     const rewritten = entry.name.endsWith('.md')
+      || entry.name === LAUNCHER_SNIPPET_NAME
       || (script && (opts.runtime === undefined || SCRIPT_CONVERTING_RUNTIMES.has(opts.runtime)));
     files.push({
       section,
@@ -1278,6 +1282,7 @@ export = {
   SHARED_HOOKS_DIR_DEFAULT,
   resolveSharedHooksDirName,
   planSpecTree,
+  LAUNCHER_SNIPPET_NAME,
   planHooksBundle,
   planHooksLib,
   planCommonJsMarker,

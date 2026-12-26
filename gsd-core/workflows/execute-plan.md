@@ -39,11 +39,10 @@ Valid GSD subagent types (use exact names — do not fall back to 'general-purpo
 <process>
 
 <step name="init_context" priority="first">
-Load execution context (paths only to minimize orchestrator context):
-
 @~/.claude/gsd-core/references/gsd-run-resolver.md
+In each Bash call, `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
-Set `PHASE` to the phase number you were given (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Shell variables do not survive between blocks: write their values into each block that reads them.
+Set `PHASE` to the phase number you were given (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Write the values this file sets into each block that reads them.
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true

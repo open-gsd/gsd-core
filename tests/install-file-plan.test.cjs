@@ -528,6 +528,23 @@ describe('#7472 the plan says which scripts are rewritten', () => {
     });
   }
 
+  // #6905: agents source this file, so a verbatim copy points them at the wrong install.
+  test('the launcher snippet is planned as spec-tree for every runtime, other shell files are not', (t) => {
+    const { planSpecTree } = load();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6905-'));
+    t.after(() => cleanup(dir));
+    fs.writeFileSync(path.join(dir, '_runtime-launcher.snippet.sh'), 'x\n');
+    fs.writeFileSync(path.join(dir, 'other.sh'), 'x\n');
+    for (const runtime of ['claude', 'copilot', 'codex']) {
+      const { files } = planSpecTree(dir, path.join(dir, 'out'), 'payload', { runtime });
+      assert.deepEqual(
+        Object.fromEntries(files.map((f) => [path.basename(f.source), f.transform])),
+        { '_runtime-launcher.snippet.sh': 'spec-tree', 'other.sh': 'none' },
+        runtime,
+      );
+    }
+  });
+
   test('the runtimes the plan names are the ones the installer has a script converter for', (t) => {
     const { SCRIPT_CONVERTING_RUNTIMES } = load();
     const saved = process.env.GSD_TEST_MODE;

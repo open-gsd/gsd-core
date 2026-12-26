@@ -718,19 +718,19 @@ Issue examples (pattern not referenced, shared pattern missing): `plan-checker-e
 
 ## Step 1: Load Context
 
-Load phase operation context:
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
+In each Bash call, `source "__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md, and write in set values.
 
 If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
-Set `PHASE_ARG` to the phase number (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Put set values in each block.
+Set `PHASE_ARG` to the phase number (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop).
 ```bash
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Extract from init JSON: `phase_dir` as `PHASE_DIR`, `phase_number`, `has_plans`, `plan_count`.
+Parse INIT: `phase_dir` as `PHASE_DIR`, `phase_number`.
 
-Orchestrator provides CONTEXT.md content in the verification prompt. If provided, parse for locked decisions, discretion areas, deferred ideas.
+If the verification prompt includes CONTEXT.md, parse it for locked decisions, discretion areas, deferred ideas.
 
 ```bash
 # #2962: nullglob in both shells (zsh aborts on an unmatched glob).
