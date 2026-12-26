@@ -79,7 +79,7 @@ function asVerificationStatusError(err: unknown): (Error & { reason: string; fil
  * like the owner above.
  */
 function asLockUnavailableError(err: unknown): Error | null {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7517: lazy, like the owner above
   const { LockUnavailableError } = require('./planning-workspace.cjs') as typeof import('./planning-workspace.cjs');
   return err instanceof LockUnavailableError ? err : null;
 }
@@ -256,7 +256,7 @@ function makeVerificationStatusInvalid(message: string, reason: string, file: st
 }
 
 function makeLockUnavailable(message: string): Readonly<LockUnavailableResult> {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7517: lazy, as above
   const { ERROR_REASON } = require('./io.cjs') as typeof import('./io.cjs');
   return Object.freeze({ ok: false as const, kind: ERROR_KINDS.LockUnavailable, message, reason: ERROR_REASON.LOCK_UNAVAILABLE });
 }
