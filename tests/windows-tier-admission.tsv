@@ -423,6 +423,8 @@ tests/verify-lifecycle-writes-e2e.test.cjs	baseline (#6551)
 tests/verify-work-auto-transition.test.cjs	baseline (#6551)
 tests/verify.test.cjs	baseline (#6551)
 tests/vscode-browser-no-node-api.test.cjs	baseline (#6551)
+tests/watched-git.process.test.cjs	#7318: joins the tier: runs the removal monitor as real processes against a real git worktree; process kills, inherited pipes and removing watched folders differ per OS
+tests/watched-git.test.cjs	#7318: joins the tier: counts real folders behind symlinks and junctions, and folders swapped or removed during the walk, which behave differently on Windows
 tests/windows-powershell-hook-runner.test.cjs	baseline (#6551)
 tests/windsurf-hooks-bridge.test.cjs	baseline (#6551)
 tests/workflow-audit-milestone-status.process.test.cjs	#6812: runs the shipped audit-milestone step 2 blocks under a real `bash` (runHook interpreter), the signal the tier exists for

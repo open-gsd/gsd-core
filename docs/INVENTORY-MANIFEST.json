@@ -675,6 +675,7 @@
       "verify-command-grounding.cjs",
       "verify-command-router.cjs",
       "verify.cjs",
+      "watched-git.cjs",
       "workflow-fragments.cjs",
       "workstream-inventory-builder.cjs",
       "workstream-inventory.cjs",

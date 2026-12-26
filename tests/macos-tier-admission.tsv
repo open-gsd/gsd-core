@@ -369,6 +369,7 @@ tests/verification-status.test.cjs	baseline (#6551)
 tests/verify-command-grounding.test.cjs	baseline (#6551)
 tests/verify-lifecycle-writes-e2e.test.cjs	#7233: joins the tier: runs the verifier and execute-phase shell fences as shipped, in bash against the real CLI and git
 tests/verify.test.cjs	baseline (#6551)
+tests/watched-git.test.cjs	#7318: joins the tier: counts real folders behind symlinks, and folders swapped for links during the walk, under macOS's symlinked tmpdir
 tests/windows-powershell-hook-runner.test.cjs	baseline (#6551)
 tests/windsurf-hooks-bridge.test.cjs	baseline (#6551)
 tests/workflow-fragments.test.cjs	baseline (#6551)
