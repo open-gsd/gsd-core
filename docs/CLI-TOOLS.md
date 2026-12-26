@@ -137,8 +137,12 @@ node gsd-tools.cjs state get [section]
 # Batch update multiple fields
 node gsd-tools.cjs state patch --field1 val1 --field2 val2
 
-# Increment plan counter
+# Set the plan position from the phase's plan files
 node gsd-tools.cjs state advance-plan
+# The current plan is the first plan, in file-name order, that has no completion record
+# (no SUMMARY, or one with `status: blocked`). `N of M` is its place among the plans that
+# are not superseded, and their number. A position or total in STATE.md that says otherwise
+# is corrected in the header and in Current Position. The phase is the one STATE.md names.
 # When no labeled plan position can be parsed (e.g. ## Current Position drifted
 # to pure narrative prose), declines with reason "plan_position_unreadable" plus
 # the disk-derived counts and the exact labeled lines to re-insert; STATE.md is
@@ -146,6 +150,7 @@ node gsd-tools.cjs state advance-plan
 # It does not move past the plan the position names when that plan's SUMMARY says
 # `status: blocked`: `advanced: false`, reason "plan_blocked", exit 0, STATE.md
 # unchanged. Run the plan again, or retire it with `status: superseded`.
+# See "`state advance-plan`: what it reports" below.
 
 # Record execution metrics
 node gsd-tools.cjs state record-metric --phase N --plan M --duration Xmin [--tasks N] [--files N]
@@ -215,6 +220,26 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 `progress.percent` counts every phase of the milestone equally: a finished phase counts 1, an open phase counts its summarized plans divided by its plans, and the value stays at 99 or below until every phase is finished. A phase is finished when it is complete, or when it got more work after completion and its own verification report still says `passed`. A finished phase never loses its credit, so the value can stay at 100 while such a phase is open again; `state sync` then shows 99, because it recounts `completed_phases`. The stored completed count gives no credit when a phase folder or a counted ROADMAP mark exists; only without both does it decide. `state sync`, every command that rebuilds the frontmatter, `state update-progress` and `phase complete` use this one rule. The stored count of completed phases never falls on ordinary writes, but `state sync` recounts it from the disk and the ROADMAP, so `state sync` can lower the value. The exception on other writes: on a write that names one of the progress fields above, a stored completed count above the total just measured is replaced by the measured count, where that total is above 0. Any other write keeps the stored count, which then gives the percent no credit. A phase folder that cannot be listed leaves the stored counts and percent as they are, and `phase complete` names it in `warnings`. When the milestone's phases are all in its archive and the ROADMAP declares none, every write except `state sync` keeps the stored totals, counts and percent. A phase counts as completed when the disk or the ROADMAP marks it complete, once per phase and never more than the declared total; it adds no plan fraction of its own. A ROADMAP mark counts only for a phase that this milestone declares or has a folder for, so a shipped milestone's rows do not count; the declaration is a phase heading or a phase table with a `Name` column; a checklist bullet declares a phase only where the milestone has neither phase headings nor a phase table. A phase with more than one row naming it counts only when all of them are Complete; a plan row such as `1-01` never decides about its phase, neither alone nor beside other rows. `state update-progress` reports the `percent`, `completed`, `total` and `bar` that STATE.md holds after the write. Naming `Progress`, `Total Plans in Phase` or `Total Phases` with `state update` or `state patch` takes the totals from the disk scan and never lowers a completed counter. A percent given with `Progress` is held to 0-100, counts only when the body has that field, and stands only when the scan sees no phase folder, until the next command that composes the percent again; naming another field never writes the percent of the body line. A scan that finds no plan files takes `progress.total_plans` to 0. Except with `state sync`, the stored total stays when the milestone's phases are in its archive, when there is no phases folder, or when the phase counts are withheld. `progress.total_plans` comes from the disk scan or the stored value, never from the body line `Total Plans in Phase` or from `state planned-phase --plans`. `state update` lists under `preserved` the fields that kept their earlier value although the write derived another one, and under `also_updated` (present only when not empty) the other fields the write changed.
 
 `state patch` lists the fields it wrote under `updated` and those it did not under `failed`; when `failed` is not empty, `reasons` maps each failed field to why (for example a body-derived frontmatter key such as `stopped_at` names the body field to patch instead, #6506).
+
+**`state advance-plan`: what it reports (#7460).** The output names `previous_plan` (what STATE.md said), `current_plan` and `total_plans` (what the plan files say), and `previous_total` when the total was different. `advanced` is `true` only when the position moved forward. Otherwise `reason` says why, with exit code 0:
+
+| `reason` | Meaning | STATE.md |
+|---|---|---|
+| `last_plan` | every plan has a completion record | the last position, `Status: Phase complete — ready for verification` |
+| `plans_outstanding` | STATE.md claimed the last plan, but `outstanding_plans` are open | position corrected |
+| `position_corrected` | the position was ahead of the files, or only the total was wrong | position corrected |
+| `position_unchanged` | the position is right already, no plan was finished since | not written, unless `Status` was outdated or a line was empty |
+| `plan_blocked` | the current plan ended blocked | not written |
+| `no_plans` | the phase has no folder or no plan files | not written |
+| `no_phase` | STATE.md names no phase | not written |
+| `ambiguous_phase_directory` | more than one folder matches the phase; `phase_candidates` lists them | not written |
+| `plan_scan_incomplete` | `phases/`, the folder or its `plans/` cannot be listed | not written |
+| `plan_position_unreadable` | no line holds a plan position; `suggested` has the lines to insert | not written |
+| `ambiguous_position_phase` | Current Position has more than one `Phase:` line | not written |
+
+The command reads the position above the first `##` heading and in Current Position, and elsewhere only when neither place has a line for the current plan. A total that stands only elsewhere makes the position readable, nothing more. The command writes one line per label in each of these two places. For `Current Plan` with its total, `Status` and `Last Activity` it also writes the line of STATE.md that is read first for that label, when that line stands above Current Position or neither place has the field. A `Plan:` line elsewhere is left alone. A file without a Current Position section is read as a whole. `Status` is replaced only when it is empty or holds one of the standard texts; your own text stays, and `Paused` stays until a finished plan moves the position forward (with `plans_outstanding` it stays too).
+
+After each call that found a position, the command compares the frontmatter with these lines and with the position. When `current_plan`, `status` or `last_activity` says something else, for example because a line in another section is read first, the output lists the key in `skipped`, as `{ "field": "status", "reason": "frontmatter_differs" }`, with a warning on stderr. An empty or unknown `Status`, or a `Last Activity` line without a date, is not compared. If the result cannot be read back from STATE.md, the command exits 1 and leaves the file unchanged.
 
 **Field commands: what they check and report (#7459).** `state update`, `state patch` and `state update-progress` read the file again before they save it, and report from what it holds.
 

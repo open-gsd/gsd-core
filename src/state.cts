@@ -129,7 +129,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, lookupPhaseInDir, lookupPhaseInMilestone } = phaseLocatorMod;
+const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, lookupPhaseInDir, lookupPhasesInMilestone } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateTransitionMod = require('./state-transition.cjs');
 // #3873 (ADR-3473 §8.8): FRONTMATTER_KEY_TO_BODY_LABEL below is now a
@@ -206,6 +206,7 @@ const { getFieldClassification, getFrontmatterBodySource, frontmatterKeyForBodyF
 const { FIELD_CLASSIFICATION } = stateTransitionMod;
 type StateTransitionIntent = stateTransitionMod.StateTransitionIntent;
 type StateTransitionDeps = stateTransitionMod.StateTransitionDeps;
+type StateTransitionResult = stateTransitionMod.StateTransitionResult;
 type PhaseInventoryRecord = stateTransitionMod.PhaseInventoryRecord;
 type PhaseInventoryResult = stateTransitionMod.PhaseInventoryResult;
 // ADR-3473 §8.6: the state transaction type (see openStateTransaction /
@@ -1662,50 +1663,6 @@ function stateReplaceFieldWithFallback(content: string, primary: string, fallbac
 }
 
 /**
- * #4067: disk-derived plan-completion answer for advance-plan's phase-complete
- * guard.
- *
- * `advancePlanCore` decides "phase complete" purely from STATE.md's scalar plan
- * counter (`currentPlan >= totalPlans`). That counter cannot represent
- * wave-parallel execution — a stale counter carried over from the prior phase
- * (the reported trigger: `Plan: 7 of 7` surviving into a 10-plan phase) or a
- * counter raced by N concurrent executors both let the phase-complete branch
- * fire while sibling plans are mid-flight. This helper answers the completion
- * question from disk instead, exactly the way `state update-progress`
- * recalculates it: every plan in the Current Position phase's directory has a
- * SUMMARY.md.
- *
- * Single-derivation discipline: plan/summary counting is owned by
- * `scanPhasePlans` (src/plan-scan.cts, ADR-3180 §7.5) — this helper consumes
- * it, never re-derives. It deliberately does NOT consult `isPhaseComplete`
- * (§7.4): that owner answers the *verification* question (passing
- * `*-VERIFICATION.md`), a different question from "are all plans executed?".
- * Blocked summaries (#3345) are filtered from the pairing set with the same
- * shared predicate `scanPhasePlans` uses, so the named outstanding list can
- * never disagree with the count-based decision.
- *
- * FAIL-OPEN contract: returns `null` when the disk answer is UNAVAILABLE — no
- * readable phases dir, no directory matching the position phase, or a scan
- * whose scope is not COMPLETE (the scan may be blind to plans it knows exist).
- * `null` means "the caller must fall back to the counter-derived decision",
- * NOT "plans are outstanding"; worlds the seam cannot see (STATE.md with no
- * Current Position `Phase:` line, milestone-archived layouts) keep today's
- * behavior rather than being newly refused.
- *
- * Returns `{ dir, outstanding, planCount, summaryCount }` where `outstanding`
- * is empty when every plan on disk is summarized (vacuously so for a zero-plan
- * phase — #3168's zero-plan-phase posture). `planCount`/`summaryCount` are the
- * countable disk facts behind `outstanding` (live plan files; summaries after
- * the #3345 blocked filter) — #4093's recovery decline reports them to a
- * caller whose STATE.md has lost its labeled plan position, so the suggested
- * repair values are computed from the SAME set `outstanding` was, and can
- * never disagree with a count-based decision either.
- */
-type PhaseDiskAnswer = {
-  dir: string; positions: string[]; outstanding: string[]; blocked: string[]; planCount: number; summaryCount: number;
-};
-
-/**
  * The list a STATE.md `Plan: N of M` counts: the phase's live plans in file-name order, N being a
  * position in it and not a number out of a file name. `firstPlanToRun` writes N from it and
  * advance-plan reads N back.
@@ -1714,39 +1671,35 @@ function positionPlans(livePlanFiles: readonly string[]): string[] {
   return [...livePlanFiles].sort();
 }
 
-function scanOutstanding(phasesDir: string, dir: string, onUnlistable?: (dir: string) => void): PhaseDiskAnswer | null {
-  const phaseDirPath = path.join(phasesDir, dir);
-  const scan = scanPhasePlans(phaseDirPath);
-  if (scan.scope !== SCOPE.COMPLETE) {
-    onUnlistable?.(dir);
-    return null;
-  }
-  // Blocked summaries (#3345) are left out by the same rule scanPhasePlans counts
-  // with, so the named outstanding list can never disagree with a count-based decision.
-  const { completionSummaries, incompletePlans: outstanding, blockedPlans: blocked } = scanPhasePlans.planCompletion(
-    phaseDirPath, scan.planFiles, scan.summaryFiles,
-  );
-  return {
-    dir, positions: positionPlans(scan.planFiles), outstanding, blocked,
-    planCount: scan.planFiles.length, summaryCount: completionSummaries.length,
-  };
-}
+/**
+ * #7460: where a phase folder stands, from its plan files. `ordinal` is the first plan without a
+ * completion record, else the last; `total` is the number of live plans, 0 where every plan is
+ * retired. `unreadable`: the folder or its `plans/` cannot be listed, so the other fields cover
+ * only what was.
+ */
+type PhasePlanPosition = {
+  state: 'position' | 'all_done' | 'no_plans' | 'unreadable';
+  ordinal: number;
+  total: number;
+  planName: string | null;
+  openPlans: string[];
+  blocked: string[];
+};
 
-function unsummarizedPlansForPositionPhase(
-  ctx: ProjectContext,
-  positionPhase: string,
-  onUnlistable?: (dir: string) => void,
-): PhaseDiskAnswer | null {
-  const phasesDir = planningPaths(ctx).phases;
-  // The current-milestone window comes first so an archived milestone's stale
-  // `01-*` directory cannot shadow the live one (#3185).
-  const convention = resolvePhaseIdConvention(ctx);
-  const lookup = resolvePhaseDirectoryLookup(ctx, positionPhase);
-  const dir = lookupPhaseInMilestone(ctx, phasesDir, lookup, {
-    directoryContext: phaseDirectoryOptions(ctx),
-    phaseIdConvention: convention,
-  });
-  return dir === null ? null : scanOutstanding(phasesDir, dir, onUnlistable);
+/**
+ * The one position rule, for `advance-plan` and `begin-phase`. Completion is `planCompletion`'s:
+ * a `status: blocked` SUMMARY is no completion record (#3345, #7392).
+ */
+function phasePlanPosition(phaseDirPath: string): PhasePlanPosition {
+  const scan = scanPhasePlans(phaseDirPath);
+  const { incompletePlans, blockedPlans } = scanPhasePlans.planCompletion(phaseDirPath, scan.planFiles, scan.summaryFiles);
+  const positions = positionPlans(scan.planFiles);
+  const openPlans = positionPlans(incompletePlans);
+  const ordinal = openPlans.length === 0 ? positions.length : positions.indexOf(openPlans[0]) + 1;
+  let state: PhasePlanPosition['state'] = openPlans.length === 0 ? 'all_done' : 'position';
+  if (scan.scope !== SCOPE.COMPLETE) state = 'unreadable';
+  else if (scan.allPlanFiles.length === 0) state = 'no_plans';
+  return { state, ordinal, total: positions.length, planName: positions[ordinal - 1] ?? null, openPlans, blocked: blockedPlans };
 }
 
 /**
@@ -1775,281 +1728,191 @@ function readPositionPhase(ctx: ProjectContext, content: string, executingOnly =
   return current !== null && phaseIdMod.comparePhaseNum(current, id, directoryContext) !== 0 ? null : id;
 }
 
+/**
+ * #7460: the `advance-plan` change, under the STATE.md lock: the phase the document names
+ * (`Phase:` line, else `Current Phase`, else `current_phase`), its folder and plan files as they
+ * are now, and the transition that writes what they say. `data` carries the milestone claim
+ * conflict, and for a document whose position cannot be read, the folder's facts.
+ */
+function advancePlanUnderLock(content: string, statePath: string, ctx: ProjectContext): StateTransitionResult {
+  _diskScanCache.clear();
+  const body = stripFrontmatter(content);
+  const directoryContext = phaseDirectoryOptions(ctx);
+  const convention = resolvePhaseIdConvention(ctx);
+  const positionPhase = readPositionPhase(ctx, content);
+  // #3311: the milestone claim is consulted inside the lock, so the position read and the claim
+  // read cannot interleave with another session's Current Position write.
+  const conflict = positionPhase === null
+    ? null : milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, directoryContext);
+  if (conflict) milestoneLockMod.warnMilestoneConflict(conflict, 'state.advance-plan');
+  const idOf = (value: unknown): string | null => (typeof value === 'string' || typeof value === 'number'
+    ? parseProsePhaseField(String(value), convention, directoryContext).phase : null);
+  const phase = positionPhase
+    ?? idOf(stateExtractField(body, 'Current Phase'))
+    ?? idOf(extractFrontmatter(content, statePath)['current_phase']);
+
+  const declined = (reason: string, facts: Record<string, unknown> = {}): stateTransitionMod.AdvancePlanDisk => (
+    { state: 'declined', data: { reason, ...facts } });
+  let found: (PhasePlanPosition & { dir: string }) | null = null;
+  let disk: stateTransitionMod.AdvancePlanDisk;
+  if (phase === null) {
+    disk = declined('no_phase');
+  } else {
+    const phasesDir = planningPaths(ctx).phases;
+    // The current-milestone window comes first so an archived milestone's stale
+    // `01-*` directory cannot shadow the live one (#3185).
+    const dirs = lookupPhasesInMilestone(ctx, phasesDir, resolvePhaseDirectoryLookup(ctx, phase), {
+      directoryContext, phaseIdConvention: convention,
+    });
+    if (dirs.length === 0) {
+      // No match in a `phases/` that could not be listed says nothing about the plans.
+      disk = declined(listMilestonePhaseDirs(phasesDir).scope === SCOPE.COMPLETE ? 'no_plans' : 'plan_scan_incomplete');
+    } else if (dirs.length > 1) {
+      disk = declined('ambiguous_phase_directory', { phase_candidates: dirs });
+    } else {
+      const [dir] = dirs;
+      const at = phasePlanPosition(path.join(phasesDir, dir));
+      if (at.state === 'unreadable') {
+        disk = declined('plan_scan_incomplete', { phase_dir: dir });
+      } else {
+        found = { ...at, dir };
+        disk = at.state === 'no_plans' ? declined('no_plans', { phase_dir: dir }) : { ...at, state: at.state, dir };
+      }
+    }
+  }
+
+  const result = transitionCore(content, { kind: 'advancePlan', disk }, { clock: realClock, sourcePath: statePath });
+  return {
+    ...result,
+    data: {
+      ...result.data,
+      milestone_conflict: conflict,
+      ...(result.data?.['error'] && found !== null ? { disk: found } : {}),
+    },
+  };
+}
+
+/** The fields `advance-plan` may write; the lines it did write are reported by the change. */
+const ADVANCE_PLAN_FIELDS = Object.freeze(['Current Plan', 'Total Plans in Phase', 'Plan', 'Status', 'Last Activity']);
+
+/**
+ * ADR-4629 §8.4: the keys of `answered` whose value in the frontmatter the file ends with is none
+ * of the values the command says. A key the frontmatter does not hold, or one the command says
+ * nothing comparable about (an empty or unknown status, a date line without a date), is not named.
+ */
+function frontmatterDiffering(statePath: string, answered: Array<{ key: string; values: string[] }>): string[] {
+  if (answered.length === 0) return [];
+  const fm = extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, string | number | undefined>;
+  const said = (key: string, value: string): string | null => {
+    if (key === 'current_plan') return String(Number.parseInt(value, 10));
+    if (key === 'last_activity') return leadingCalendarDate(value);
+    const status = value.trim() === '' ? 'unknown' : normalizeStateStatus(value, null);
+    return status === 'unknown' ? null : status;
+  };
+  return answered.filter(({ key, values }) => {
+    const own: Array<string | null> = values.map((value) => said(key, value)).filter((value) => value !== null);
+    return fm[key] !== undefined && own.length > 0 && !own.includes(said(key, String(fm[key])));
+  }).map(({ key }) => key);
+}
+
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateAdvancePlan');
   const statePath = planningPaths(ctx).state;
   if (!fs.existsSync(statePath)) { output({ error: 'STATE.md not found' }, raw, undefined); return; }
 
-  // ADR-1769 Phase 2: dispatches to the STATE.md Transition Module. The
-  // ~80-line RMW callback that used to live here (plan parsing, advance vs
-  // phase-complete branching, template-default-aware field replacement,
-  // Current Position section mutation) is now the pure `advancePlanCore`
-  // function in src/state-transition.cts.
-  const intent: StateTransitionIntent = { kind: 'advancePlan' };
-  const deps: StateTransitionDeps = {
-    clock: realClock,
-    sourcePath: statePath,
-  };
-
-  let resultData: Record<string, unknown> | undefined;
-  let precomputedUpdated: string[] = [];
-  const divergedFields: string[] = [];
-  // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
-  // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
   const preWriteState: StatePreWriteSnapshot = {};
-  // #3311: the milestone (phase + session) claim is consulted INSIDE the
-  // STATE.md lock, so the position read and the claim read cannot interleave
-  // with another session's Current Position write.
-  let milestoneConflict: milestoneLockMod.MilestoneConflict | null = null;
-  // #4067: set when the disk-derived guard declines the phase-complete branch —
-  // named here so the post-lock output path can report it without re-deriving.
-  // Holder (not a bare let) so TypeScript's closure-unaware narrowing cannot
-  // collapse the post-lock read to `never` — the callback assigns it.
-  const outstandingRef: { value: PhaseDiskAnswer | null } = { value: null };
-  // #7392: set when the plan the position names ended with a blocked SUMMARY, so the position stays.
-  const blockedRef: { value: { dir: string; plans: string[] } | null } = { value: null };
-  // #7392: set when the phase-complete branch meets a plan directory that cannot be listed.
-  const unlistableRef: { value: string | null } = { value: null };
-  // #4093: the position phase token the callback resolved (Current Position
-  // `Phase:` line first, frontmatter `current_phase` as fallback), carried out
-  // so the generic parse-failure decline can derive recovery facts from disk
-  // without re-reading STATE.md outside the lock. Same holder idiom as above.
-  const positionPhaseRef: { value: string | null } = { value: null };
-  const wrote = readModifyWriteStateMd(statePath, (content) => {
-    // advance-plan has no phase argument of its own — the phase it advances is
-    // whatever ## Current Position names. Compare that against the milestone
-    // claim: a mismatch means another session moved the single-slot position
-    // away from the claimed phase (the #3311 flip) and must be surfaced, not
-    // silently absorbed.
-    const positionPhase = readPositionPhase(ctx, content);
-    // #4093: a Current Position section with ZERO labeled fields has no
-    // `Phase:` line either; frontmatter `current_phase` is the documented
-    // survivor of body drift (the reporter's document still carried it, and
-    // `buildStateFrontmatter` re-derives it from the body only when the body
-    // HAS the line). It feeds the recovery DECLINE only — never a write.
-    let fmPhase: string | null = null;
-    if (positionPhase === null) {
-      const fmToken = extractFrontmatter(content, statePath)['current_phase'];
-      fmPhase = typeof fmToken === 'string' && fmToken.trim() !== '' ? fmToken.trim() : null;
-    }
-    positionPhaseRef.value = positionPhase ?? fmPhase;
-    if (positionPhase !== null) {
-      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, phaseDirectoryOptions(ctx));
-      if (milestoneConflict) {
-        milestoneLockMod.warnMilestoneConflict(milestoneConflict, 'state.advance-plan');
-      }
-    }
-    const result = transitionCore(content, intent, deps);
-    // #4067: the transform's phase-complete branch is decided by STATE.md's
-    // scalar plan counter, which can neither carry a stale value across phases
-    // nor represent wave-parallel execution. Before letting that branch write
-    // "Phase complete — ready for verification", re-decide from disk (the same
-    // source state.update-progress recalculates from): every plan in the
-    // position phase's directory must have a SUMMARY.md. A non-empty
-    // outstanding list declines the ENTIRE write — STATE.md is returned
-    // byte-identical, so the decline is idempotent and safe for any number of
-    // concurrent callers (the disk answer is re-read under the STATE.md lock
-    // each call; the counter stays display-only). `null` (disk answer
-    // unavailable) fails open to the counter-derived decision, so every
-    // world this seam cannot see keeps today's behavior. A directory that
-    // cannot be listed declines instead: it may hold open plans (#7392).
-    if (
-      result.data?.['advanced'] === false
-      && result.data?.['reason'] === 'last_plan'
-      && positionPhase !== null
-    ) {
-      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase, (dir) => { unlistableRef.value = dir; });
-      if (unlistableRef.value !== null) {
-        resultData = result.data;
-        precomputedUpdated = [];
-        return content;
-      }
-      if (diskAnswer !== null && diskAnswer.outstanding.length > 0) {
-        outstandingRef.value = diskAnswer;
-        resultData = result.data;
-        precomputedUpdated = [];
-        return content;
-      }
-    }
-    // #7392: a plan that ran and ended `status: blocked` has no completion record, so the position does
-    // not move past it. A plan with no SUMMARY at all advances as before (wave-parallel execution).
-    if (result.data?.['advanced'] === true && positionPhase !== null) {
-      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase);
-      const current = diskAnswer?.positions[Number(result.data['previous_plan']) - 1];
-      if (diskAnswer && current !== undefined && diskAnswer.blocked.includes(current)) {
-        blockedRef.value = { dir: diskAnswer.dir, plans: [current] };
-        resultData = result.data;
-        precomputedUpdated = [];
-        return content;
-      }
-    }
-    resultData = result.data;
-    precomputedUpdated = result.updated;
-    return result.content;
-  }, ctx, { divergedFields, preWriteState });
+  const result = writeStateDeclared('advance-plan', ctx, statePath, {
+    assertions: ADVANCE_PLAN_FIELDS.map((field) => ({ field, requirement: 'required', prior: 'none' })),
+    subject: stateSectionSubject(statePath),
+    changes: [{ op: 'advance-plan' }],
+    expected: 'transition',
+  }, { preWriteState });
+  const report: Record<string, unknown> = { ...result.data };
+  const found = report['disk'] as (PhasePlanPosition & { dir: string }) | undefined;
+  const milestoneConflict = report['milestone_conflict'] ?? null;
+  const bodyUpdated = (report['body_updated'] ?? []) as string[];
+  const answered = (report['answered'] ?? []) as Array<{ key: string; values: string[] }>;
+  for (const key of ['places', 'disk', 'milestone_conflict', 'body_updated', 'answered']) delete report[key];
 
-  // #7392: the folder a refusal names is the one this command read; a workstream has its own `phases/`.
-  const shownPhaseDir = (dir: string): string =>
-    path.relative(ctx.projectRoot, path.join(planningPaths(ctx).phases, dir)).split(path.sep).join('/');
-
-  const unlistableDir = unlistableRef.value;
-  if (unlistableDir !== null) {
-    declineNoOp(
-      raw,
-      'advanced',
-      'plan_scan_incomplete',
-      `state advance-plan skipped — phase-complete declined: ${scanPhasePlans.unlistablePlansAdvice(shownPhaseDir(unlistableDir))} STATE.md was left unchanged.`,
-      { advanced: false, phase_dir: unlistableDir, milestone_conflict: milestoneConflict },
-    );
-    return;
-  }
-
-  const planBlocked = blockedRef.value;
-  if (planBlocked !== null) {
-    declineNoOp(
-      raw,
-      'advanced',
-      'plan_blocked',
-      `state advance-plan skipped — the current plan ended blocked: ${planBlocked.plans.map(scanPhasePlans.printableName).join(', ')} in ${scanPhasePlans.printableName(shownPhaseDir(planBlocked.dir))} has a SUMMARY with status: blocked. STATE.md was left unchanged; run the plan again, or retire it with \`status: superseded\` frontmatter.`,
-      {
-        advanced: false,
-        phase_dir: planBlocked.dir,
-        outstanding_plans: planBlocked.plans,
-        milestone_conflict: milestoneConflict,
-      },
-    );
-    return;
-  }
-
-  // #4067 decline path: plans remain unexecuted on disk. Shaped like the
-  // existing `last_plan` decline (advanced:false + machine-readable reason,
-  // exit 0) rather than a hard error — the caller did nothing wrong and
-  // STATE.md needs no repair; the remaining plans' executors will re-run this
-  // command, and the final one finds a fully-summarized phase and completes it.
-  const plansOutstanding = outstandingRef.value;
-  if (plansOutstanding !== null) {
-    declineNoOp(
-      raw,
-      'advanced',
-      'plans_outstanding',
-      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in ${scanPhasePlans.printableName(shownPhaseDir(plansOutstanding.dir))} have no completion record (no SUMMARY.md, or one with status: blocked) (${plansOutstanding.outstanding.map(scanPhasePlans.printableName).join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary, or retire a dropped plan with \`status: superseded\` frontmatter.`,
-      {
-        advanced: false,
-        phase_dir: plansOutstanding.dir,
-        outstanding_plans: plansOutstanding.outstanding,
-        milestone_conflict: milestoneConflict,
-      },
-    );
-    return;
-  }
-
-  // `!resultData` is a type guard, not a second failure mode: the callback
-  // above assigns it unconditionally and only runs once STATE.md is known to
-  // exist (the missing-file case returns "STATE.md not found" earlier), and
-  // every `advancePlanCore` return path sets `data`. So the message below is
-  // the one a caller can actually receive.
-  if (!resultData || resultData['error']) {
+  if (report['error']) {
     // #3807: a multi-`Phase:` Current Position section carries its own cause
     // and its own remedy (name the candidates; the caller resolves them).
-    if (resultData && resultData['reason'] === 'ambiguous_position_phase') {
+    if (report['reason'] === 'ambiguous_position_phase') {
       output({
         error: 'Current Position section contains more than one Phase: entry — refusing to silently advance the first. Resolve the section to a single current entry and re-run.',
-        reason: resultData['reason'],
-        phase_candidates: resultData['phase_candidates'],
+        reason: report['reason'],
+        phase_candidates: report['phase_candidates'],
       }, raw, undefined);
       return;
     }
-    // #3791 review round 6 (B1): the document carries both plan-position
-    // spellings with DIFFERENT numbers. Same posture as the case above — name
-    // the candidates and let the caller resolve them. Advancing either one
-    // would write a number into the other that nothing derived for it.
-    if (resultData && resultData['reason'] === 'ambiguous_plan_position') {
-      output({
-        error: 'STATE.md carries two plan positions with different numbers — refusing to advance either. Resolve them to a single current plan and re-run.',
-        reason: resultData['reason'],
-        plan_candidates: resultData['plan_candidates'],
-      }, raw, undefined);
-      return;
-    }
-    // #4093: the generic terminus — no accepted labeled plan-position shape
-    // parsed anywhere in the document (the reporter's case: ## Current
-    // Position drifted to pure narrative prose with zero labeled fields).
-    // Every OTHER refusal above carries a machine-readable reason and the
-    // evidence to act on; this one stranded the caller at a bare sentence
-    // with no recovery path. Give it the same posture: a `reason` the caller
-    // can branch on, plus — when the position phase can be resolved and its
-    // directory scanned — the disk-derived facts and the exact labeled lines
-    // to re-insert. Nothing is WRITTEN: STATE.md is returned byte-identical
-    // (the callback already returned the original content for this path),
-    // so the decline is idempotent and no repair is guessed into the file —
-    // the caller (human or agent) applies the suggested lines and re-runs.
-    // Disk is the recovery source per #4067's posture; the values below are
-    // computed from the SAME `scanOutstanding` counts the plans_outstanding
-    // guard uses, so the two declines can never disagree about a phase.
-    const positionToken = positionPhaseRef.value;
-    const diskFacts = positionToken !== null
-      ? unsummarizedPlansForPositionPhase(ctx, positionToken)
-      : null;
-    if (diskFacts === null) {
-      // No resolvable phase (no Phase: line, no current_phase frontmatter, or
-      // no matching phase directory / incomplete scan): keep today's shape
-      // error, plus the reason so callers can tell this refusal from the
-      // ambiguous_* ones without string-matching the sentence.
-      output({ error: advancePlanShapeError(), reason: 'plan_position_unreadable' }, raw, undefined);
-      return;
-    }
-    const planCount = diskFacts.planCount;
-    const summarized = diskFacts.summaryCount;
-    // A summarized count below the plan count means the next plan to execute
-    // is summarized+1; an equal count means the phase is done on disk and the
-    // position line should say so (current = total; the next advance-plan run
-    // takes the #4067-guarded phase-complete branch from it). Zero plan files
-    // means disk has no opinion — suggest nothing rather than `1 of 0`.
-    const payload: Record<string, unknown> = {
-      error: advancePlanShapeError(),
-      reason: 'plan_position_unreadable',
-      phase_dir: diskFacts.dir,
-      disk: { plan_count: planCount, summarized_count: summarized },
-    };
-    if (planCount > 0) {
-      const current = summarized < planCount ? summarized + 1 : planCount;
-      payload['suggested'] = {
-        current_plan: current,
-        total_plans: planCount,
-        lines: [`Current Plan: ${current}`, `Total Plans in Phase: ${planCount}`],
-      };
-      payload['error'] =
-        `${advancePlanShapeError()} Disk for phase ${diskFacts.dir}: ${summarized} of ${planCount} plan(s) summarized. ` +
-        `Re-insert a labeled plan position at the top of ## Current Position (e.g. Current Plan: ${current} with Total Plans in Phase: ${planCount}), then re-run.`;
+    // #4093: no accepted labeled plan position. Name the reason and, where the phase's folder
+    // was read, the facts and the exact lines to re-insert. Nothing is written.
+    const payload: Record<string, unknown> = { error: advancePlanShapeError(), reason: 'plan_position_unreadable' };
+    if (found !== undefined) {
+      const summarized = found.total - found.openPlans.length;
+      payload['phase_dir'] = found.dir;
+      payload['disk'] = { plan_count: found.total, summarized_count: summarized };
+      if (found.total > 0) {
+        payload['suggested'] = {
+          current_plan: found.ordinal,
+          total_plans: found.total,
+          lines: [`Current Plan: ${found.ordinal}`, `Total Plans in Phase: ${found.total}`],
+        };
+        payload['error'] =
+          `${advancePlanShapeError()} Disk for phase ${found.dir}: ${summarized} of ${found.total} plan(s) summarized. ` +
+          `Re-insert a labeled plan position at the top of ## Current Position (e.g. Current Plan: ${found.ordinal} with Total Plans in Phase: ${found.total}), then re-run.`;
+      }
     }
     output(payload, raw, undefined);
     return;
   }
 
-  // ADR-3408 §8.4 (D4): reconcile `advancePlanCore`'s own success list against
-  // the bytes actually persisted — this command previously reported none of
-  // its per-field writes at all (`updated` never left `advancePlanCore`).
-  // Generalizes fix(#3351) (closes #3351's direction) and folds in any field
-  // preservation restored that this transform never touched (#3345's
-  // direction).
-  const updated = reconcileReportedFields(statePath, preWriteState, precomputedUpdated, divergedFields);
-
-  if (resultData['advanced'] === false) {
-    output({ ...resultData, updated, milestone_conflict: milestoneConflict }, raw, 'false');
-  } else {
-    output({ ...resultData, updated, milestone_conflict: milestoneConflict }, raw, 'true');
+  // The body lines written, as the change reports them, and the frontmatter keys the write changed.
+  const updated = result.written
+    ? [...new Set([...bodyUpdated, ...reconcileReportedFields(statePath, preWriteState, [], [])])]
+    : [];
+  const differing = frontmatterDiffering(statePath, answered);
+  if (differing.length > 0) {
+    report['skipped'] = differing.map((field) => ({ field, reason: 'frontmatter_differs' }));
+    process.stderr.write(`[gsd-tools] WARNING: state advance-plan: the frontmatter key(s) ${differing.join(', ')} do not match STATE.md's own lines.\n`);
   }
-  // #3227 (design doc §40 row 26 / "Not-corruption" rule): a refreshed
-  // state.json `updated_at` must always mean something on disk actually
-  // moved, in EITHER branch above — so gate on `wrote`
-  // (readModifyWriteStateMd's own return value) rather than assuming both
-  // branches are unconditional mutations. They are not: re-running
-  // advance-plan on a phase already parked in its post-advance state (e.g.
-  // two same-day calls once a phase is "ready for verification") reproduces
-  // byte-identical content, the #948 no-op guard skips the write, and
-  // `resultData`/`updated` still populate normally from the transform's OWN
-  // (unwritten) output — so those are not safe publish signals here either.
-  if (wrote) publishStateContract(ctx);
+  const reason = report['reason'];
+  const skipped = 'state advance-plan skipped —';
+  const phaseDir = report['phase_dir'] as string | undefined;
+  // #7392: the folder a message names is the one this command read; a workstream has its own `phases/`.
+  // With no `phase_dir` it is `phases/` itself that could not be listed.
+  const folder = (): string =>
+    path.relative(ctx.projectRoot, path.join(planningPaths(ctx).phases, phaseDir ?? '')).split(path.sep).join('/');
+  const shownDir = (): string => scanPhasePlans.printableName(folder());
+  const named = (key: string): string => (report[key] as string[]).map(scanPhasePlans.printableName).join(', ');
+  const kept = 'STATE.md was left unchanged';
+  let disclosure: string | null = null;
+  if (reason === 'no_plans') {
+    disclosure = `${skipped} the phase has no plan files to take a position from. ${kept}.`;
+  } else if (reason === 'no_phase') {
+    disclosure = `${skipped} STATE.md names no phase (no \`Phase:\` line, \`Current Phase\` field or \`current_phase\` key). ${kept}.`;
+  } else if (reason === 'ambiguous_phase_directory') {
+    disclosure = `${skipped} more than one folder matches the phase (${named('phase_candidates')}). ${kept}.`;
+  } else if (reason === 'plan_scan_incomplete') {
+    disclosure = `${skipped} ${scanPhasePlans.unlistablePlansAdvice(folder())} ${kept}.`;
+  } else if (reason === 'plan_blocked') {
+    disclosure = `${skipped} the current plan ended blocked: ${named('outstanding_plans')} in ${shownDir()} has a SUMMARY with status: blocked. ${kept}; run the plan again, or retire it with \`status: superseded\` frontmatter.`;
+  } else if (reason === 'plans_outstanding') {
+    const state = result.written ? `STATE.md now names plan ${String(report['current_plan'])} of ${String(report['total_plans'])}` : kept;
+    disclosure = `${skipped} phase-complete declined: ${(report['outstanding_plans'] as string[]).length} plan(s) in ${shownDir()} have no completion record (no SUMMARY.md, or one with status: blocked) (${named('outstanding_plans')}). ${state}; re-run once every plan has executed and written its summary, or retire a dropped plan with \`status: superseded\` frontmatter.`;
+  }
+
+  if (disclosure === null) {
+    output({ ...report, updated, milestone_conflict: milestoneConflict }, raw, report['advanced'] === true ? 'true' : 'false');
+  } else {
+    declineNoOp(raw, 'advanced', reason as string, disclosure, {
+      ...report,
+      ...(reason === 'plans_outstanding' ? { updated } : {}),
+      milestone_conflict: milestoneConflict,
+    });
+  }
+  // #3227: a refreshed state.json `updated_at` means something on disk moved.
+  if (result.written) publishStateContract(ctx);
 }
 
 function cmdStateRecordMetric(ctx: ProjectContext, options: StateRecordMetricOptions, raw: boolean): void {
@@ -6451,9 +6314,10 @@ type StateDeclaredChange =
     }
   | StateSectionOperation
   | { readonly op: 'set-session-fields'; readonly now: string; readonly stoppedAt?: string | null; readonly resumeFile?: string | null }
-  // #7459: both work out their change from the locked text.
+  // #7459: these work out their change from the locked text; #7460: `advance-plan` also from the plan files.
   | { readonly op: 'refresh-progress-line' }
-  | { readonly op: 'clear-paused-status' };
+  | { readonly op: 'clear-paused-status' }
+  | { readonly op: 'advance-plan' };
 
 /** One thing a write was asked for and left alone. */
 type StateSkippedRow = { field: string; reason: string; continuation?: string };
@@ -6740,9 +6604,10 @@ function findStatePointerMoveMismatch(
 
 /** What the transition changes say about the pointer: a write by kind, and the phases they name. */
 function stateTransitionPointers(changes: ReadonlyArray<StateDeclaredChange>): { write: boolean; phases: string[] } {
-  const rows = changes.flatMap((change) => (
-    change.op === 'transition' ? [stateTransitionMod.stateTransitionPointer(change.transition)] : []
-  ));
+  const rows = changes.flatMap((change) => {
+    if (change.op === 'advance-plan') return [stateTransitionMod.stateTransitionPointer({ kind: 'advancePlan' })];
+    return change.op === 'transition' ? [stateTransitionMod.stateTransitionPointer(change.transition)] : [];
+  });
   return { write: rows.some((row) => row.write), phases: rows.flatMap((row) => row.phase ?? []) };
 }
 
@@ -6753,6 +6618,7 @@ function declaredChangeTargets(changes: ReadonlyArray<StateDeclaredChange>): str
     if (change.op === 'set-session-fields') return ['Session'];
     if (change.op === 'refresh-progress-line') return ['Progress'];
     if (change.op === 'clear-paused-status') return ['status'];
+    if (change.op === 'advance-plan') return ['Current Plan'];
     if (change.op === 'append-entry' || change.op === 'remove-entries' || change.op === 'insert-table-row') {
       return [stateSectionName(change.target)];
     }
@@ -6950,6 +6816,7 @@ function assertStateDeclaredChanges(changes: ReadonlyArray<StateDeclaredChange>)
     'set-session-fields': ['now'],
     'refresh-progress-line': [],
     'clear-paused-status': [],
+    'advance-plan': [],
   };
   for (const change of changes) {
     const record = (typeof change === 'object' && change !== null ? change : {}) as unknown as Record<string, unknown>;
@@ -7121,6 +6988,17 @@ function resolveExpectedAssertions(
   preBody: string,
   changedBody: string,
 ): stateTransitionMod.StateFieldAssertion[] {
+  // #7460: `advance-plan` reports each line it wrote. A line the field reader reads has to
+  // hold its value afterwards; another line of the same field is held by the line check.
+  if (change.op === 'advance-plan') {
+    const places = (data['places'] ?? []) as Array<{ field: string; value: string }>;
+    return assertions.flatMap((a) => {
+      const read = readAssertedTarget({}, changedBody, a, true)?.trim();
+      return places.filter((p) => p.field.toLowerCase() === a.field.toLowerCase()).map(({ value }) => ({
+        ...a, value, place: true as const, requirement: value.trim() === read ? 'required' as const : 'best-effort' as const,
+      }));
+    });
+  }
   const written = new Map<string, string>();
   let requested: Record<string, string> = {};
   if (change.op === 'transition' && change.transition.kind === 'patch') {
@@ -7162,12 +7040,12 @@ function resolveExpectedAssertions(
 function assertExpectedChange(changes: ReadonlyArray<StateDeclaredChange> | ((content: string) => string)): void {
   const [change, ...rest] = typeof changes === 'function' ? [] : changes;
   const reports = change !== undefined && rest.length === 0 && (change.op === 'refresh-progress-line'
-    || change.op === 'clear-paused-status'
+    || change.op === 'clear-paused-status' || change.op === 'advance-plan'
     || (change.op === 'transition' && (change.transition.kind === 'patch' || change.transition.kind === 'update')));
   if (reports) return;
   const err = new Error(
-    'applyStateWriteIntent: expected "transition" needs one patch, update, refresh-progress-line or ' +
-    'clear-paused-status change (ADR-4629 §8.6).',
+    'applyStateWriteIntent: expected "transition" needs one patch, update, refresh-progress-line, ' +
+    'clear-paused-status or advance-plan change (ADR-4629 §8.6).',
   ) as Error & { code: string };
   err.code = 'STATE_WRITE_INTENT_CHANGE_INVALID';
   throw err;
@@ -7201,6 +7079,11 @@ function applyStateDeclaredChanges(
         ? refreshProgressLine(next, statePath, ctx)
         : clearPausedStatus(next, statePath);
       next = result.content;
+      data = { ...data, ...result.data };
+    } else if (change.op === 'advance-plan') {
+      const result = advancePlanUnderLock(next, statePath, ctx);
+      next = result.content;
+      updated.push(...result.updated);
       data = { ...data, ...result.data };
     } else if (change.op === 'set-field') {
       next = transitionCore(next, { kind: 'update', field: change.field, value: change.value }, deps).content;
@@ -7551,6 +7434,25 @@ function stateSectionScopeUnits(units: Map<string, StateBodyUnit>, sectionTarget
   return covered;
 }
 
+/** A field line compared without the form of its bold label and the run of blanks after it. */
+function stateSpacedLine(line: string): string {
+  return readableBoldLabels(line).replace(/(:\*{0,2})[ \t]+/, '$1 ').trimEnd();
+}
+
+/**
+ * #7460: whether `after` is what the field writer makes of `before` with one of the lines the
+ * operation reports as written. That report is then used up.
+ */
+function stateTakePlace(before: string, after: string, places: stateTransitionMod.StateFieldAssertion[]): boolean {
+  const at = places.findIndex(({ field, value = '' }) => {
+    const next = stateReplaceField(before, field, value);
+    return next !== null && stateSpacedLine(next) === stateSpacedLine(after);
+  });
+  if (at === -1) return false;
+  places.splice(at, 1);
+  return true;
+}
+
 /**
  * #7459: whether `after` is what the field writer makes of the line `before`
  * with the written values. A field writes one line, so one already `spent` on
@@ -7565,8 +7467,7 @@ function stateIsWrittenLine(
 ): boolean {
   // Two spellings of one name write one line twice, and the writer keeps the first
   // write's spacing after the label.
-  const spaced = (line: string): string => readableBoldLabels(line).replace(/(:\*{0,2})[ \t]+/, '$1 ').trimEnd();
-  const same = (a: string, b: string): boolean => spaced(a) === spaced(b);
+  const same = (a: string, b: string): boolean => stateSpacedLine(a) === stateSpacedLine(b);
   let candidate = before;
   const used: string[] = [];
   for (const { field, value = '' } of written) {
@@ -7642,9 +7543,13 @@ function stateUnboundedLines(
   };
 
   const spent = new Set<string>();
+  // #7460: reported lines account for one line each, also two of one field (header and section).
+  const places = written.filter((a) => a.place);
+  const named = written.filter((a) => !a.place);
   for (let i = 0; i < Math.max(pre.length, changed.length); i++) {
     if (pre[i]?.text === changed[i]?.text) continue;
-    if (pre.length === changed.length && stateIsWrittenLine(pre[i].text, changed[i].text, written, spent)) continue;
+    if (pre.length === changed.length && (stateTakePlace(pre[i].text, changed[i].text, places)
+      || stateIsWrittenLine(pre[i].text, changed[i].text, named, spent))) continue;
     if (changed[i] !== undefined) add(changedBody, changed[i].at);
     else add(preBody, pre[i].at);
   }
@@ -8619,10 +8524,9 @@ function cmdStateJson(ctx: ProjectContext, raw: boolean): void {
 function firstPlanToRun(ctx: ProjectContext, phaseNumber: string | number): number | null {
   const located = phaseLocatorMod.findPhaseInternal(ctx, String(phaseNumber), undefined, phaseDirectoryOptions(ctx));
   if (!located || !located.found) return null;
-  const { plans, incomplete_plans: incomplete } = located;
-  if (incomplete.length === 0 || incomplete.length === plans.length) return null;
-  const index = positionPlans(plans).indexOf(positionPlans(incomplete)[0]);
-  return index === -1 ? null : index + 1;
+  // A folder that lists only in part still answers with what was listed.
+  const { ordinal, total, openPlans } = phasePlanPosition(path.resolve(ctx.projectRoot, located.directory));
+  return openPlans.length === 0 || openPlans.length === total ? null : ordinal;
 }
 
 /**
@@ -11051,6 +10955,7 @@ export = {
   cmdStatePatch,
   cmdStateUpdate,
   cmdStateAdvancePlan,
+  phasePlanPosition,
   cmdStateRecordMetric,
   cmdStateUpdateProgress,
   cmdStateAddDecision,

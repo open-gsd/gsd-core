@@ -489,6 +489,34 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   is dropped only when it is the bare word `milestone`: `Milestone (Payments rewrite)` may be a name someone chose. So
   a placeholder that an earlier write stored stays until the ROADMAP heading has a real name.
 
+**Amendment 7 (2026-12-26) — `advance-plan` takes its position from the plan files (#7460, #3830).** The command
+added one to the number in STATE.md, so a wrong number stayed wrong. The owner decided on 2026-12-24: correct the text
+from disk, name the old and the new position, and refuse when no plan files are readable.
+
+- **One position rule.** `phasePlanPosition` gives the first live plan without a completion record, its place among the
+  live plans in file-name order, and their number. `advance-plan` and `begin-phase` use it, and it agrees with the
+  `open_plans` of `phase-plan-index`. A blocked plan is open (#7392), a superseded one is not counted.
+- **Read under the lock.** The declared change `advance-plan` clears the scan cache and reads the phase, its folder and
+  the plan files on the locked text. The pure core gets the result; without it, it throws. It never counts.
+- **Every line it writes is declared.** The change reports each line with its value. One field may stand twice, in a
+  header and in Current Position, so an assertion can account for one line alone (`place`, set by the executor).
+- **Two spellings with different numbers are both corrected.** The refusal of #3791 (`ambiguous_plan_position`) existed
+  because nothing could say which number was right. The files can. The same holds for two totals.
+- **Reversed.** Without a readable folder the phase was completed (#4067); now nothing is written. A plan without a
+  SUMMARY was passed over (kept by #7392); now the position stays on it, in whatever order the plans finish.
+- **Which lines.** With a Current Position section, the position is read above the first level-2 heading and in that
+  section, elsewhere only when neither has a line for the current plan. A total found only elsewhere makes the position
+  readable and claims nothing. Those two places are written. For `Current Plan`, its total, `Status` and
+  `Last Activity`, so is the line the field reader takes, when it stands above the section (#397) or neither place
+  answers for the field; `Plan` never elsewhere. Without that section it is the whole body, as before.
+  Where the field reader and the field writer take different lines of one place, both are corrected.
+- **`Status`** follows the files: complete when every plan is done, `In progress` once one is. A `Status` that means
+  executing or paused stays when no finished plan moved the position. Text of the user's own always stays.
+- **A frontmatter that says something else.** The field reader (#2177, ADR-3180 §7.7) can take a line of another
+  section, or miss a spelling, and the frontmatter follows it. The write stands. Each call that found a
+  position compares the frontmatter it ends with to its position and lines, and lists a key that differs in `skipped`
+  (§8.4) as `frontmatter_differs`, with a warning. It names no cause.
+
 ## Citation notes (symbol anchors, for the child issues)
 
 - #4551: `src/state.cts:1711`, scoped to the Blockers `sectionSpan.body` slice — unanchored **within** the
