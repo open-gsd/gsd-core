@@ -276,8 +276,8 @@ function routePhaseCommand({ phase, args, cwd, raw, error, ctx }: RoutePhaseComm
       error(result.reason);
       return;
     }
-    if (result.kind === ERROR_KINDS.VerificationStatusInvalid) {
-      // #5118: typed reason survives to the CLI surface
+    if (result.kind === ERROR_KINDS.VerificationStatusInvalid || result.kind === ERROR_KINDS.LockUnavailable) {
+      // #5118, #7517: typed reason survives to the CLI surface
       error(result.message, result.reason);
       return;
     }
