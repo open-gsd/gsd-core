@@ -23,6 +23,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const fc = require('fast-check');
 
 // Each spawn runs a bash that pipes through grep/awk: a shell fan-out, not a single short probe. A fixed
 // 5 s bound returned '' on a loaded macOS runner (the push run on next at 60176b8ab8 went red on
@@ -685,5 +686,74 @@ describe('#4748 — phase-argument-parsing.md\'s legacy normalizer pads a letter
     const r = normalize('AUTH-101');
     assert.equal(r.status, 0);
     assert.equal(r.stdout, 'AUTH-101');
+  });
+});
+
+describe('#7421 — execute-plan.md derives PHASE and PLAN separately and records the real plan file', () => {
+  const text = fs.readFileSync(EXECUTE_PLAN, 'utf8');
+  const lines = splitLines(text);
+  const start = lines.findIndex((l) => l.includes('PLAN_FILE=$(basename "$PLAN_PATH")'));
+  assert.ok(start >= 0, 'the PLAN_FILE assignment is missing from execute-plan.md');
+  const end = lines.findIndex((l) => l.includes('PLAN=${PLAN_ID##*-}'));
+  assert.ok(end > start, 'the PHASE/PLAN derivation block is missing from execute-plan.md');
+  const block = lines.slice(start, end + 1).join('\n');
+
+  function derive(planPath, phaseNumber) {
+    const out = execFileSync('bash', [], {
+      input: `${block}\nprintf '%s\\n%s\\n' "$PHASE" "$PLAN"\n`,
+      encoding: 'utf8',
+      timeout: TIMEOUT,
+      env: { ...process.env, PLAN_PATH: planPath, PHASE_NUMBER: phaseNumber },
+    });
+    const [phase, plan] = out.split('\n');
+    return { phase, plan };
+  }
+
+  for (const [planPath, phase, plan] of [
+    ['/x/.planning/phases/06-alpha/06-01-PLAN.md', '06', '01'],
+    ['/x/.planning/phases/36.14-hotfix/36.14-02-PLAN.md', '36.14', '02'],
+    ['/x/.planning/phases/23.1.2-deep/23.1.2-01-PLAN.md', '23.1.2', '01'],
+    ['/x/.planning/phases/12A-api/12A-03-PLAN.md', '12A', '03'],
+    ['07-api/07-01-PLAN.md', '07', '01'],
+    ['/x/.planning/phases/12a-api/12a-01-PLAN.md', '12a', '01'],
+    ['/x/.planning/phases/02-01-core/02-01-03-PLAN.md', '02-01', '03'],
+    ['/x/.planning/phases/02-01-core/02-01-02-03-PLAN.md', '02-01-02', '03'],
+    ['/x/.planning/phases/07-2fa-login/07-01-2fa-login-PLAN.md', '07', '01'],
+  ]) {
+    test(`${planPath} derives PHASE=${phase} and PLAN=${plan}`, () => {
+      assert.deepEqual(derive(planPath, phase), { phase, plan });
+    });
+  }
+
+  test('a phase directory with its own digit groups does not change the result', () => {
+    assert.deepEqual(derive('/x/.planning/phases/07-2fa-login/07-01-PLAN.md', '07'), {
+      phase: '07',
+      plan: '01',
+    });
+  });
+
+  // fast-check property (CLAUDE.md RULESET.TESTS.property-based-testing): for any
+  // generated phase id and plan number, `<phase>-<plan>-PLAN.md` derives back the
+  // same two values.
+  test('property: a generated <phase>-<plan>-PLAN.md derives its own phase and plan', () => {
+    const phaseArb = fc
+      .tuple(
+        fc.integer({ min: 1, max: 99 }),
+        fc.constantFrom('', 'A', 'a'),
+        fc.array(fc.integer({ min: 0, max: 9 }), { maxLength: 2 })
+      )
+      .map(([n, letter, dots]) => `${String(n).padStart(2, '0')}${letter}${dots.map((d) => `.${d}`).join('')}`);
+    const cases = fc
+      .sample(fc.tuple(phaseArb, fc.integer({ min: 1, max: 99 })), 25)
+      .map(([phase, plan]) => ({ phase, plan: String(plan).padStart(2, '0') }));
+    for (const { phase, plan } of cases) {
+      assert.deepEqual(derive(`/x/.planning/phases/${phase}-area/${phase}-${plan}-PLAN.md`, phase), { phase, plan });
+    }
+  });
+
+  test('the session record names the real plan file, not a rebuilt name', () => {
+    const stoppedAt = lines.slice(end).filter((l) => l.includes('--stopped-at'));
+    assert.equal(stoppedAt.length, 1, 'expected exactly one --stopped-at line after the derivation block');
+    assert.match(stoppedAt[0], /"Completed \$\{PLAN_FILE\}"/);
   });
 });

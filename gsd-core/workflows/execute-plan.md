@@ -74,8 +74,9 @@ Take the first PLAN in INIT `incomplete_plans` (no matching SUMMARY, or one with
 Set `PLAN_PATH` to its file, `{phase_dir}/…-PLAN.md`.
 
 ```bash
+PLAN_FILE=$(basename "$PLAN_PATH")
 # Id: the phase number's dash groups plus one (05-02-404-page is 05-02).
-PLAN_ID=$(printf '%s' "${PLAN_PATH##*/}" | sed 's/-PLAN\.md$//' | awk -F- -v p="$PHASE_NUMBER" 'index($0,p"-")!=1{sub(/^[A-Za-z_][A-Za-z0-9_]*-/,"")} {n=split(p,a,"-")} n && $(n+1)~/^[0-9]/ {s=$1; for(i=2;i<=n+1;i++) s=s "-" $i; print s}')
+PLAN_ID=$(printf '%s' "${PLAN_FILE%-PLAN.md}" | awk -F- -v p="$PHASE_NUMBER" 'index($0,p"-")!=1{sub(/^[A-Za-z_][A-Za-z0-9_]*-/,"")} {n=split(p,a,"-")} n && $(n+1)~/^[0-9]/ {s=$1; for(i=2;i<=n+1;i++) s=s "-" $i; print s}')
 PHASE=${PLAN_ID%-*}
 PLAN=${PLAN_ID##*-}
 # prints mode, then gates.execute_next_plan
@@ -500,7 +501,7 @@ Write `Blocked at` for `Completed` when this plan's SUMMARY says `status: blocke
 
 ```bash
 gsd_run query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
-  --stopped-at "Completed ${PHASE}-${PLAN}-PLAN.md" \
+  --stopped-at "Completed ${PLAN_FILE}" \
   --resume-file "None"
 ```
 
