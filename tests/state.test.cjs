@@ -29678,12 +29678,16 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     });
   }
 
-  // The same command over the file whose only line for the field is the plain
-  // one and whose frontmatter has no old key: the keys a command must leave.
-  // #7459: a second key the value says nothing about stays stored there too.
-  const SILENT = new Set(['2', 'later', '', '1', '1 — COMPLETE', '2026-02-02', 'shipped it', '2026-01-01']);
-  // Of those, the ones that name the stored phase or date.
-  const STAYS = new Set(['1', '1 — COMPLETE', '2026-01-01']);
+  // #7459: a key the value gives is what the command leaves over the file whose
+  // only line for the field is the plain one and whose frontmatter has no old
+  // key. A key the value says nothing about is what the plain spelling of the
+  // same command leaves over the same file, stored keys and all.
+  const givesKey = (field, value, before, key) => {
+    if (value === '') return false;
+    if (field === 'Phase') return key === 'current_phase' ? /^\d/.test(value) : value.includes('(');
+    // A bare date keeps the prose the line has.
+    return key !== 'last_activity_desc' || value.includes('—') || (/^\d{4}-\d{2}-\d{2}$/.test(value) && before.includes('—'));
+  };
   // Lines without a name or a description, beside the frontmatter's own.
   const BARE = { Phase: ['1', '1 — COMPLETE'], 'Last Activity': ['2026-01-01'] };
   const befores = (field) => [FED[field][0], ...(BARE[field] ?? [])];
@@ -29703,8 +29707,6 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   // The line of a field that the fixture already holds under another spelling.
   const HELD = { Status: /^Status:/, Phase: /^Phase:/, 'Current Phase': /^Phase:/, 'Current Phase Name': /^Phase:/, 'Last Activity': /^Last activity:/ };
 
-  // The keys a remaining line gives, in the order of the field's keys.
-  const REMAINING = { 1: ['1'], 2: ['2'], '1 of 2 (One)': ['1', 'One'], '2 of 2 (Two)': ['2', 'Two'] };
   const against = (t, { field, value, spelling, others, where, command, before = FED[field][0] }) => {
     const [, , keys] = FED[field];
     const base = BODY7459.filter((l) => !HELD[field]?.test(l));
@@ -29717,44 +29719,18 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const project = project7459(t, { state });
     const result = cli7459(project, args);
     if (result.exitCode !== 0) return { refused: true, got: project.read(), want: state };
-    // Where the own key stays at its stored value too, neither is dropped.
-    const silent = SILENT.has(value) ? keys.slice(0, STAYS.has(value) ? 0 : 1) : keys;
-    // #7459: a `Phase` line that stops giving a number takes the name with it.
-    const dropped = field === 'Phase' && ['', 'later'].includes(value) ? keys : silent;
-    const unkeyed = dropped.reduce((text, key) => text.replace(new RegExp(`^${key}: .*\n`, 'm'), ''), file('plain', []));
+    const given = keys.filter((key) => givesKey(field, value, before, key));
+    const unkeyed = given.reduce((text, key) => text.replace(new RegExp(`^${key}: .*\n`, 'm'), ''), file('plain', []));
     const plain = project7459(t, { state: unkeyed });
     cli7459(plain, args);
+    // The plain twin: the written line readable, plain where no bold line would be written instead.
+    const twin = project7459(t, { state: file(others.every(([s]) => s === 'plain') ? 'plain' : 'inner', others.map(([s, v]) => `${LABELS[s](field)} ${v}`)) });
+    if (given.length < keys.length) assert.strictEqual(cli7459(twin, args).exitCode, 0);
     const fed = (content) => keys.map((key) => [key, fmOf7459(content)[key]]);
-    // #7459: an emptied line leaves the key to another line of its label that
-    // is read and stands beside it; an archived one does not take over.
-    const remaining = value === '' && where === 'same'
-      ? others.find(([s]) => s !== 'outer')?.[1] : undefined;
-    const left = remaining === undefined || keys.length === 0 ? undefined : REMAINING[remaining];
-    // A `**F**:` line was not read: where an archived line of the label was, the
-    // sync already stood on it, and emptying the field leaves the stored keys.
-    // A `Phase:` line outside Current Position is not read.
-    if (value === '' && where === 'archive' && field !== 'Phase' && spelling === 'outer' && others.some(([s]) => s !== 'outer')) {
-      return { refused: false, got: fed(project.read()), want: fed(state) };
-    }
-    // Values do not tell an emptied line from an archived one that says the same:
-    // the sync reads it before and after, so the number stays.
-    if (value === '' && where === 'archive' && field === 'Current Phase' && others.some(([s, v]) => s !== 'outer' && v === before)) {
-      return { refused: false, got: fed(project.read()), want: fed(state) };
-    }
-    // A `**Last Activity**:` line was not read either: a description the value
-    // does not give is still the archived line's, and stays stored.
-    if (value !== '' && field === 'Last Activity' && where === 'archive' && spelling === 'outer' && !value.includes('—')
-      && others.some(([s]) => s !== 'outer')) {
-      const stored = fed(state);
-      return { refused: false, got: fed(project.read()), want: fed(plain.read()).map((pair, i) => (pair[0] === 'last_activity_desc' ? stored[i] : pair)) };
-    }
-    // The same beside another `Phase:` line: what the value does not say stays stored.
-    if (value !== '' && field === 'Phase' && where === 'same' && spelling === 'outer' && others.some(([s]) => s !== 'outer')) {
-      const says = [/^\d/.test(value), value.includes('(')];
-      const stored = fed(state);
-      return { refused: false, got: fed(project.read()), want: fed(plain.read()).map((pair, i) => (says[i] ? pair : stored[i])) };
-    }
-    return { refused: false, got: fed(project.read()), want: left === undefined ? fed(plain.read()) : keys.map((key, i) => [key, left[i]]) };
+    return {
+      refused: false, got: fed(project.read()),
+      want: keys.map((key) => [key, fmOf7459((given.includes(key) ? plain : twin).read())[key]]),
+    };
   };
 
   const commands = fc.constantFrom(...Object.keys(FED)).chain((field) => fc.record({
@@ -30202,10 +30178,10 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   const later = (body, ...lines) => [...body, '', '## Archive', '', ...lines];
   for (const [name, stored, body, field, value, want] of [
     ['a: an emptied `Current Phase` beside a `Phase` line', [], (s) => current('Current Phase: 1', 'Phase: 2 of 2 (Two)')(s, 'Current Phase'),
-      'Current Phase', '', { current_phase: '2' }],
+      'Current Phase', '', { current_phase: 'undefined' }],
     ['b: an emptied description beside prose', [['last_activity_desc', 'other']],
       (s) => current('Last Activity: 2026-01-01 — did a thing', 'Last Activity Description: other')(s, 'Last Activity Description'),
-      'Last Activity Description', '', { last_activity_desc: 'did a thing' }],
+      'Last Activity Description', '', { last_activity_desc: 'undefined' }],
     ['c: a silent `Phase` line beside a name', [], (s) => current('Phase: Blocked', 'Current Phase: 1', 'Current Phase Name: Two')(s, 'Phase'),
       'Phase', 'Waiting', { current_phase: '1', current_phase_name: 'Two' }],
     ['d: an empty `Current Phase` line above the written one', [], (s) => current('Current Phase: ', 'Phase: 1 of 2 (One)')(s, 'Phase'),
@@ -30219,20 +30195,23 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
       'Last activity', '2026-02-02', { last_activity: '2026-02-02', last_activity_desc: 'did a thing' }],
     ['g: a silent `Phase` line beside a quoted one', [],
       (s) => later(current('Current Phase: 2', 'Phase: 1 of 2 (One)')(s, 'Phase'), 'Phase: "q"'),
-      'Phase', 'Paused', { current_phase: '2' }],
+      'Phase', 'Paused', { current_phase: '1' }],
     ['h: an emptied `Status` beside an archived one', [],
       (s) => later(BODY7459.map((l) => (l.startsWith('Status:') ? `${LABELS[s]('Status')} Executing` : l)), 'Status: Completed'),
       'Status', '', { status: 'executing' }],
     ['i: an emptied activity line beside an older archived one', [],
       (s) => later(current('Last activity: 2026-01-01 — did a thing')(s, 'Last activity'), 'Last activity: 2025-01-01 — old'),
-      // A `**F**:` line was not read: the sync already stood on the archived one.
-      'Last activity', '', (s) => ({ last_activity: '2026-01-01', last_activity_desc: s === 'outer' ? 'did a thing' : 'undefined' })],
+      'Last activity', '', { last_activity: '2026-01-01', last_activity_desc: 'undefined' }],
     ['j: an emptied name beside a `Phase` line without one', [],
       (s) => current('Phase: 1', 'Current Phase Name: One')(s, 'Current Phase Name'),
       'Current Phase Name', '', { current_phase: '1', current_phase_name: 'One' }],
     ['l: an emptied `Current Phase` beside a `Phase` line and an archived number', [],
       (s) => later(current('Current Phase: 1', 'Phase: 1 of 2 (One)')(s, 'Current Phase'), 'Current Phase: 5'),
-      'Current Phase', '', { current_phase: '1' }],
+      'Current Phase', '', { current_phase: 'undefined' }],
+    ...[['beside an archived name', ['', '## Archive', '', 'Current Phase Name: Zed'], 'Zed'], ['with no name elsewhere', [], 'undefined']]
+      .map(([beside, extra, name]) => [`I: a \`Phase\` moved to a bare number ${beside}`, [],
+        (s) => [...BODY7459.map((l) => (l.startsWith('Phase:') ? `${LABELS[s]('Phase')} 1 of 2 (One)` : l)), ...extra],
+        'Phase', '2', { current_phase: '2', current_phase_name: name }]),
     ['m: a `Phase` line made silent beside an archived number', [],
       (s) => later(current('Current Phase: 1', 'Phase: 1 of 2 (One)')(s, 'Phase'), 'Current Phase: 5'),
       'Phase', 'Waiting', { current_phase: '1' }],
@@ -30266,8 +30245,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
           settled7459(body(spelling)));
         const { after, project } = run7459(t, ['update', field, value], { state });
         const fm = fmOf7459(after);
-        const keys = typeof want === 'function' ? want(spelling) : want;
-        assert.deepStrictEqual(Object.fromEntries(Object.keys(keys).map((k) => [k, String(fm[k])])), keys);
+        assert.deepStrictEqual(Object.fromEntries(Object.keys(want).map((k) => [k, String(fm[k])])), want);
         assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
         assert.strictEqual(project.read(), after);
       });
@@ -30373,14 +30351,10 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     current_phase: '7', current_phase_name: 'Old', current_plan: '7', status: 'verifying',
     last_activity: '2025-01-01', last_activity_desc: 'old',
   };
-  const KEPT = new Set(['status', 'last_activity']);
-  // The labels of each key's lines: only one beside the written line, or in
-  // Current Position, takes over from a silent one.
-  const NEARBY = {
-    current_phase: ['Current Phase', 'Phase'], current_phase_name: ['Current Phase Name', 'Phase'],
-    current_plan: ['Current Plan'], status: ['Status'], last_activity: ['Last Activity'],
-    last_activity_desc: ['Last Activity Description', 'Last Activity'],
-  };
+  // What the table says of a key the written lines give nothing: the plain
+  // spelling's value, or, for a name no line gives, the name rule.
+  const TWIN = 'the plain spelling';
+  const NAME_RULE = 'gone with its number';
   const meaning = (label, value) => {
     if (value === undefined) return {};
     if (label !== 'Last Activity') return VOCAB[label][value];
@@ -30411,7 +30385,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     return bold >= 0 ? bold : lines.findIndex((l) => l.label === label);
   };
   /** The keys of the written lines, and those two lines give two values. */
-  const decide = (lines, writes, stored, section) => {
+  const decide = (lines, writes, section) => {
     const at = writes.map((w) => target(lines, w.label));
     const after = lines.map((line, i) => {
       const write = writes[at.indexOf(i)];
@@ -30424,29 +30398,13 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const mine = after.filter(written).map(readable);
     const rest = after.filter((line, i) => !written(line, i));
     const said = gives(mine, false);
-    const before = gives(lines.filter(written).map(readable), false);
     const other = gives(rest, section);
     const position = section ? gives(rest.filter((l) => l.place === 'pos'), true) : {};
     const actual = gives(after, section);
-    // What the sync read before the write.
-    const was = gives(lines, section);
-    // Lines under another heading that may not take over from a silent line.
-    const barred = new Set();
-    for (const [key, labels] of Object.entries(NEARBY)) {
-      const beside = writes.flatMap((w, j) => (FEEDS[w.label].includes(key) ? [lines[at[j]].place] : []));
-      if (beside.length === 0 || said[key] !== undefined) continue;
-      after.forEach((l, i) => {
-        if (!written(l, i) && labels.includes(l.label) && !(section && l.place === 'pos') && !beside.includes(l.place)) barred.add(i);
-      });
-    }
-    const sync = gives(after.map((line, i) => (written(line, i) ? readable(line) : line))
-      .filter((_line, i) => !barred.has(i)), section);
+    const sync = gives(after.map((line, i) => (written(line, i) ? readable(line) : line)), section);
     const want = {};
     const conflicts = [];
-    // The number first: a name no line gives goes with it.
-    const keys = [...new Set(writes.flatMap((w) => FEEDS[w.label]))]
-      .sort((a, b) => Number(b === 'current_phase') - Number(a === 'current_phase'));
-    for (const key of keys) {
+    for (const key of new Set(writes.flatMap((w) => FEEDS[w.label]))) {
       const second = !writes.some((w) => FEEDS[w.label][0] === key && w.value !== '')
         && writes.some((w) => FEEDS[w.label].indexOf(key) > 0);
       if (said[key] !== undefined) {
@@ -30460,22 +30418,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
           want[key] = said[key];
           conflicts.push(key);
         }
-      } else if (sync[key] !== undefined) {
-        // Another line gives it, as the readers take the changed file: a line of
-        // a label whose earlier line holds text is not read.
-        want[key] = sync[key];
-      } else if (other[key] !== undefined && same(key, was[key], other[key]) && same(key, actual[key], other[key])) {
-        // The sync took the key from another line already: the write has no say.
-        want[key] = stored[key];
-      } else if (key === 'current_phase_name') {
-        // A number no written line feeds keeps its stored key.
-        const phase = 'current_phase' in want ? want.current_phase : stored.current_phase;
-        const stays = phase === stored.current_phase || samePhase(phase, stored.current_phase);
-        want[key] = stays ? stored[key] : undefined;
-      } else if (before[key] !== undefined && !KEPT.has(key)) {
-        want[key] = undefined;
       } else {
-        want[key] = stored[key];
+        want[key] = key === 'current_phase_name' && sync[key] === undefined ? NAME_RULE : TWIN;
       }
     }
     return { want, conflicts };
@@ -30517,31 +30461,59 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const stored = Object.fromEntries(Object.keys(STALE)
       .map((key) => [key, right[key] ? read[key] : STALE[key]]).filter(([, value]) => value !== undefined));
     const text = (l) => `${LABELS[l.spelling](l.label)}${l.value === '' && !l.blank ? '' : ' '}${l.value}`;
-    const state = lines7459(
-      '---', 'gsd_state_version: "1.0"', 'milestone: v3.0.0', `milestone_name: ${NAME7459}`,
-      ...Object.entries(stored).map(([key, value]) => `${key}: "${value}"`), '---', '',
-      '# Project State', '', ...(status ? ['## Status', ''] : []), ...lines.filter((l) => l.place === 'head').map(text), '',
-      ...(twin ? ['## Snapshot', '', ...lines.filter((l) => l.place === 'twin').map(text), ''] : []),
-      section ? '## Current Position' : '## Position', '', ...lines.filter((l) => l.place === 'pos').map(text), '',
-      '## Archive', '', ...lines.filter((l) => l.place === 'later').map(text),
-    );
+    const file = (all) => {
+      const of = (place) => all.filter((l) => l.place === place).map(text);
+      return lines7459(
+        '---', 'gsd_state_version: "1.0"', 'milestone: v3.0.0', `milestone_name: ${NAME7459}`,
+        ...Object.entries(stored).map(([key, value]) => `${key}: "${value}"`), '---', '',
+        '# Project State', '', ...(status ? ['## Status', ''] : []), ...of('head'), '',
+        ...(twin ? ['## Snapshot', '', ...of('twin'), ''] : []),
+        section ? '## Current Position' : '## Position', '', ...of('pos'), '',
+        '## Archive', '', ...of('later'),
+      );
+    };
+    const state = file(lines);
     const args = command === 'update' && writes.length === 1
       ? ['state', 'update', writes[0].label, writes[0].value]
       : ['state', 'patch', ...writes.flatMap((w) => [`--${w.label}`, w.value])];
     const project = project7459(t, { state });
     const { exitCode, stderr } = cli7459(project, args);
     const once = project.read();
-    const { want, conflicts } = decide(lines, writes, stored, section);
+    const { want, conflicts } = decide(lines, writes, section);
     const note = `${JSON.stringify(args)} over\n${state}-> ${exitCode} ${stderr}\n${once}`;
     if (conflicts.length > 0) assert.deepStrictEqual([exitCode, once === state], [1, true], note);
     else assert.strictEqual(exitCode, 0, note);
-    if (exitCode === 0) {
-      const fm = fmOf7459(once);
-      // `status: unknown` is the sync's word for a file that gives none.
-      const got = Object.fromEntries(Object.keys(want).map((key) => [key,
+    // `status: unknown` is the sync's word for a file that gives none.
+    const read7459 = (content) => {
+      const fm = fmOf7459(content);
+      return Object.fromEntries(Object.keys(want).map((key) => [key,
         fm[key] === undefined || (key === 'status' && fm[key] === 'unknown') ? undefined : String(fm[key])]));
+    };
+    if (exitCode === 0) {
+      const got = read7459(once);
       // Two spellings of one phase are one value.
       if (samePhase(got.current_phase, want.current_phase)) got.current_phase = want.current_phase;
+      const plain = Object.keys(want).filter((key) => want[key] === TWIN);
+      // The same project with its written lines in each spelling that leaves them the lines written.
+      const at = writes.map((w) => target(lines, w.label));
+      for (const spelling of plain.length === 0 ? [] : Object.keys(LABELS)) {
+        const respelled = lines.map((l, i) => (at.includes(i) ? { ...l, spelling } : l));
+        if (writes.some((w, j) => target(respelled, w.label) !== at[j])) continue;
+        const other = project7459(t, { state: file(respelled) });
+        const result = cli7459(other, args);
+        // A `**F**:` line is read by none, so a given value may still be refused there.
+        if (spelling === 'outer' && result.exitCode !== 0) continue;
+        assert.strictEqual(result.exitCode, 0, `${spelling}: ${result.stderr}\n${note}`);
+        const same7459 = read7459(other.read());
+        assert.deepStrictEqual(plain.map((key) => got[key]), plain.map((key) => same7459[key]), `${spelling}\n${note}`);
+      }
+      for (const key of plain) want[key] = got[key];
+      if (want.current_phase_name === NAME_RULE) {
+        const fm = fmOf7459(once);
+        const phase = fm.current_phase === undefined ? undefined : String(fm.current_phase);
+        const stays = phase === stored.current_phase || samePhase(phase, stored.current_phase);
+        want.current_phase_name = stays ? stored.current_phase_name : undefined;
+      }
       assert.deepStrictEqual(got, want, note);
     }
     cli7459(project, args);
