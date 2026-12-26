@@ -74,6 +74,11 @@ kind, not gates alone. Each hook is data-driven — resolved from the capability
 registry, not hardcoded here.
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 VERIFY_PRE_HOOKS_JSON=$(gsd_run loop render-hooks verify:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 PHASE_DIR=$(printf '%s' "$INIT" | jq -r '.phase_dir // empty')
 PHASE_NUMBER=$(printf '%s' "$INIT" | jq -r '.phase_number // empty')
@@ -125,10 +130,13 @@ point the user at producing COVERAGE.md before re-running verification.
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-(find "${PLANNING_ROOT}/phases" -name "*-UAT.md" -type f 2>/dev/null || true)
+(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
+for f in "${PLANNING_ROOT}"/phases/*-UAT.md "${PLANNING_ROOT}"/phases/*/*-UAT.md; do if [ -f "$f" ] && [ ! -L "$f" ]; then echo "$f"; fi; done || true)
 ```
 
-**If active sessions exist AND no $ARGUMENTS provided:**
+A phase argument is what `$ARGUMENTS` holds apart from `--ws <name>`.
+
+**If active sessions exist AND no phase argument:**
 
 Read each file's frontmatter (status, phase) and Current Test section.
 
@@ -150,22 +158,18 @@ Wait for user response.
 - If user replies with number (1, 2) → Load that file, go to `resume_from_file`
 - If user replies with phase number → Treat as new session, go to `create_uat_file`
 
-**If active sessions exist AND $ARGUMENTS provided:**
+**If a phase argument is given:**
 
-Check if session exists for that phase. If yes, offer to resume or restart.
+Check if an active session exists for that phase. If yes, offer to resume or restart.
 If no, continue to `create_uat_file`.
 
-**If no active sessions AND no $ARGUMENTS:**
+**If no active sessions AND no phase argument:**
 
 ```
 No active UAT sessions.
 
 Provide a phase number to start testing (e.g., /gsd:verify-work 4)
 ```
-
-**If no active sessions AND $ARGUMENTS provided:**
-
-Continue to `create_uat_file`.
 </step>
 
 <!-- gsd:section id="automated-ui-verification" when="state:ui-phase-active" -->
@@ -227,20 +231,20 @@ If `section_manifest` is `null` or `"mvp-uat-framing"` is in its `included` list
 
 When `MVP_MODE=false` (mode is null, absent, or the phase has no `**Mode:**` line in ROADMAP.md), fall back to the standard UAT generation path — no behavioral change.
 
-**Coverage-aware deterministic classification (#1602).** Before deriving checkpoints from prose, classify each SUMMARY's structured `coverage:` block. For each `*-SUMMARY.md`:
+**Coverage-aware deterministic classification (#1602).** Before deriving checkpoints from prose, classify each `*-SUMMARY.md`'s structured `coverage:` block:
 
 ```bash
 COVERAGE=$(gsd_run query uat.classify-coverage --summary "$SUMMARY_FILE")
 ```
 
-Read the JSON result (`mode`, `total`, `all_auto_covered`, `auto_passed[]`, `present[]`, `errors[]`):
+Read the JSON (`mode`, `total`, `all_auto_covered`, `auto_passed[]`, `present[]`, `errors[]`, `missing_block`):
 
-- **`mode: legacy`** (no `coverage:` block, OR a malformed block that could not be parsed) → **fall through** to the prose-based extraction below. Do NOT auto-pass anything. If `errors[]` is non-empty (a `malformed_block`), note the broken coverage block to the user before proceeding so the SUMMARY can be fixed.
+- **`mode: legacy`** (no `coverage:` block, OR an unparseable malformed block) → **fall through** to prose extraction below. Do NOT auto-pass anything. If `errors[]` is non-empty (a `malformed_block`), tell the user the coverage block is broken before proceeding so the SUMMARY can be fixed. If `missing_block` is `true`, tell the user `summary_file` lacks its coverage block.
 - **`mode: coverage`** →
-  - Each `auto_passed[]` entry is recorded in UAT.md as `result: pass`, `source: automated` (see `create_uat_file`) — **do not present it as a checkpoint.** It is deterministically covered by the passing tests in its `verification` refs.
-  - Each `present[]` entry becomes a human UAT checkpoint: use its `description` as the test and carry its `rationale` into the checkpoint context. The `reason` (`human_judgment` / `no_verification` / `verification_not_passing` / `validation_failed`) explains why a human is needed.
+  - Each `auto_passed[]` entry is recorded in UAT.md as `result: pass`, `source: automated` (see `create_uat_file`) — **not a checkpoint.** Passing tests in its `verification` refs cover it.
+  - Each `present[]` entry becomes a human UAT checkpoint: use its `description` as the test and carry its `rationale` into the checkpoint context. The `reason` (`human_judgment` / `no_verification` / `verification_not_passing` / `validation_failed`) says why a human is needed.
   - If `all_auto_covered` is `true` (every entry auto-passed, including the `coverage: []` case) → do NOT generate zero checkpoints; present a **single confirmation summary** listing the auto-covered deliverables with their covering tests and ask the user to confirm.
-  - Surface any `errors[]` to the user (malformed coverage block) but still treat their entries as human checkpoints — **never drop a deliverable** (fail-safe).
+  - Surface any `errors[]` to the user (malformed coverage block) but treat their entries as human checkpoints — **never drop a deliverable** (fail-safe).
 
 The cold-start smoke test injection below still applies in `coverage` mode.
 
@@ -471,7 +475,7 @@ Append to UAT.md `## Deferred Follow-Ups` (create the section if absent):
   deferred_at: {today}
 ```
 
-Do NOT append to `## Gaps` — deferred follow-ups are not blocking gaps. Continue to the next test.
+Do NOT append to `## Gaps`. Continue to the next test.
 
 **If response is anything else:**
 - Treat as issue description
@@ -514,7 +518,7 @@ If no more tests → Go to `complete_session`
 </step>
 
 <step name="reconcile_gaps">
-**Reconcile diagnosed gaps against completed gap-closure plans (#1921):** when verify-work resumes after `/gsd:execute-phase --gaps-only`, UAT `## Gaps` entries still read `status: failed` though their fix plans executed, and would be re-diagnosed as fresh blockers. For each `status: failed` gap with a `*-PLAN.md` whose `gap_ids` names it AND a matching `*-SUMMARY.md`, mark it `resolved` (with `resolved_by`/`resolved_at`) in place; otherwise leave it `failed`. Resolved gaps are never re-diagnosed or re-planned; a later regression gets a fresh `gap_id`, not a reopened old one.
+**Reconcile diagnosed gaps against completed gap-closure plans (#1921):** when verify-work resumes after `/gsd:execute-phase --gaps-only`, UAT `## Gaps` entries still read `status: failed` though their fix plans executed, and would be re-diagnosed as fresh blockers. For each `status: failed` gap with a `*-PLAN.md` whose `gap_ids` names it AND has a completion record (elaboration § 1), mark it `resolved` (with `resolved_by`/`resolved_at`) in place; otherwise leave it `failed`. Resolved gaps are never re-diagnosed or re-planned; a later regression gets a fresh `gap_id`, not a reopened old one.
 
 Exact YAML shape and the announcement line: `gsd-core/workflows/verify-work/detail/elaboration.md` § 1.
 </step>
@@ -549,7 +553,7 @@ gsd_run query uat.complete-session "$uat_path" --message "test({phase_num}): com
 
 `changed: false` → announce that the session was already complete and nothing was written or committed. `changed: true` → the UAT file (frontmatter `status`, `updated`, `## Current Test`) was written and committed in one step.
 
-**If the UAT file has a non-empty `## Deferred Follow-Ups` section,** those items are currently visible only inside this phase's `*-UAT.md` — offer to promote them to the roadmap backlog so they stay visible at the project level (#4546; reuses `next.md`'s `prior_phase_completeness` entry mechanism):
+**If the UAT file has a non-empty `## Deferred Follow-Ups` section,** those items are currently visible only inside this phase's `*-UAT.md` — offer to promote them to the roadmap backlog (#4546; reuses `next.md`'s `prior_phase_completeness` entry mechanism):
 
 ```
 Deferred follow-ups recorded: {N}
@@ -562,11 +566,11 @@ They currently live only in {phase_num}-UAT.md. Promote them to the ROADMAP.md b
 Choice [K]:
 ```
 
-(TEXT_MODE: present this as a plain-text numbered list per the text-mode convention and wait for the typed choice.)
+(TEXT_MODE: present this as a plain-text numbered list per the text-mode convention and wait for the choice.)
 
 **If the user chooses [P]:**
 1. Compute the next backlog number: `{backlog_number}` = the smallest positive integer not already used by an existing `### Phase 999.{n}` heading in the scoped ROADMAP.md (`${PLANNING_ROOT}/ROADMAP.md`) — scan the headings; numbering may be non-contiguous. If that ROADMAP.md does not exist, create it containing only a `## Backlog` section and use `1`.
-2. Append to that `## Backlog` section one backlog entry per deferred follow-up (each with its own `999.{backlog_number}` heading, incrementing per entry), with `test`/`idea`/`deferred_at` verbatim from the section's YAML and `{idea}` flattened to a single line (newlines → spaces — a multi-line response would corrupt the single-line entry; this mirrors `next.md`'s use of a slug for the same reason):
+2. Append to that `## Backlog` section one backlog entry per deferred follow-up (each with its own `999.{backlog_number}` heading, incrementing per entry), with `test`/`idea`/`deferred_at` verbatim from the section's YAML and `{idea}` flattened to a single line (newlines → spaces; a multi-line response would corrupt the entry):
 
 ```markdown
 ### Phase 999.{backlog_number}: Follow-up — Phase {phase_num} deferred UAT follow-up: Test {test} (BACKLOG)
@@ -606,24 +610,28 @@ Present summary:
 **If issues > 0:** (reads `unresolved_issues` from "Count results" above, #4983 — not the raw
 `issues` count) Proceed to `diagnose_issues`
 
-**If issues == 0:** (again `unresolved_issues == 0` — including when the raw `issues` count is
-nonzero but every one is a verified gap resolution, #4983)
+**If issues == 0:** (again `unresolved_issues == 0`, not the raw `issues` count, #4983)
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 VERIFY_POST_HOOKS_JSON=$(gsd_run loop render-hooks verify:post ${GSD_WS:+--ws=${GSD_WS##* }} --after-fingerprint "$PHASE_DIR" --raw)
 SECURITY_FILE=$(ls "${PHASE_DIR}"/*-SECURITY.md 2>/dev/null | head -1)
 ```
 
 **Contribution dispatch:** inject every `kind == "contribution"` fragment from `VERIFY_POST_HOOKS_JSON` per @gsd-core/references/loop-hook-dispatch.md (skip when none), before the steps below.
 
-**Generic step dispatch:** dispatch every `kind == "step"` hook from `VERIFY_POST_HOOKS_JSON` per @gsd-core/references/loop-hook-dispatch.md (skip silently when none). Each step is advisory and best-effort — honor `onError` and continue. The secure-phase handling below is an additional specialization of one such hook, not a replacement for the generic dispatch. `--after-fingerprint "$PHASE_DIR"` (#5105) moves a step whose declared artifact already exists in `$PHASE_DIR` into `skippedHooks` instead of `activeHooks` — execute-phase already dispatched it before its own fingerprint (`execute-phase.md:1202`), so this re-dispatch is a no-op for that step and is not repeated here.
+**Generic step dispatch:** dispatch every `kind == "step"` hook in `activeHooks` of `VERIFY_POST_HOOKS_JSON` per @gsd-core/references/loop-hook-dispatch.md (skip silently when none). Each step is advisory and best-effort — honor `onError` and continue. The secure-phase handling below is an additional specialization of one such hook, not a replacement for the generic dispatch. `--after-fingerprint "$PHASE_DIR"` (#5105) moves a step whose declared artifact already exists in `$PHASE_DIR` into `skippedHooks` instead of `activeHooks` (execute-phase dispatched it before its own fingerprint); it is not dispatched again.
 
-Resolve whether the secure-phase step hook is enabled: an entry with `kind == "step"` and `ref.skill == "secure-phase"` present in `activeHooks` OR `skippedHooks` of `VERIFY_POST_HOOKS_JSON` both count as enabled. `--after-fingerprint` moves this hook into `skippedHooks` once its declared artifact (`SECURITY.md`) already exists in `$PHASE_DIR` (#5105) — the hook is still enabled, only its re-dispatch is skipped. Each `skippedHooks` entry carries `capId`, `kind`, and `ref.skill` for exactly this resolution.
+Resolve whether the secure-phase step hook is enabled: an entry with `kind == "step"` and `ref.skill == "secure-phase"` present in `activeHooks` OR `skippedHooks` of `VERIFY_POST_HOOKS_JSON` both count as enabled: a hook skipped because `SECURITY.md` exists is still enabled.
 
 If the secure-phase step hook is enabled AND `SECURITY_FILE` is empty, dispatch the registry-provided skill stem:
 
 ```
-Skill(skill="gsd-${ref.skill}", args="{phase}")
+Skill(skill="gsd-${ref.skill}", args="{phase}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 After the skill returns, refresh `SECURITY_FILE`:
@@ -719,8 +727,7 @@ NEXT_COMMAND=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.next_command')
 Otherwise, check the shared UAT-plus-verification completion predicate before transition:
 
 ```bash
-# #5170: exit 0 and exit 1 are VERDICTS (1 = not passed) — read the JSON either way. Any other status,
-# or exit 1 with nothing on stdout (an error()), means the command could not run: abort.
+# #5170: exit codes as in the --uat-only precheck above.
 PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification) && PHASE_COMPLETE_EXIT=0 || PHASE_COMPLETE_EXIT=$?
 if [ "$PHASE_COMPLETE_EXIT" -gt 1 ] || { [ "$PHASE_COMPLETE_EXIT" -eq 1 ] && [ -z "$PHASE_COMPLETE" ]; }; then echo "phase uat-passed could not run (exit $PHASE_COMPLETE_EXIT) — see the error above." >&2; exit 1; fi
 PHASE_COMPLETE_PASSED=$(printf '%s' "$PHASE_COMPLETE" | jq -r '.passed' 2>/dev/null || echo "false")

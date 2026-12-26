@@ -772,6 +772,7 @@ Step complete when `EXTERNAL_EVIDENCE_BLOCK` is set (evidence block or empty str
 Pass archive, id seed (#6699):
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
+[ ! -L "$REVIEW_PATH" ] || { echo "Error: $REVIEW_PATH is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
 gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; exit 1; }
 ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw) || ID_SEED=""
 echo "id_seed: ${ID_SEED}"
@@ -823,27 +824,22 @@ if [ -n "$FALLOW_JSON_PATH" ] && [ -f "$FALLOW_JSON_PATH" ]; then
   " 2>/dev/null && FALLOW_EMBED_PATH="$FALLOW_NORMALIZED_PATH" || FALLOW_EMBED_PATH="$FALLOW_JSON_PATH"
   FALLOW_JSON_SIZE=$(wc -c < "$FALLOW_EMBED_PATH" | tr -d '[:space:]')
   if [ "$FALLOW_JSON_SIZE" -le "$MAX_FINDINGS_SIZE" ]; then
-    # Escape any literal closing tag before embedding; the closing tag literal is escaped to prevent prompt-structure breakage if a fallow finding's file path or message contains the sequence.
-    SAFE_FALLOW_JSON=$(sed 's#</structural_findings>#<\/structural_findings>#g' "$FALLOW_EMBED_PATH")
-    STRUCTURAL_FINDINGS_BLOCK=$(printf '<structural_findings>\n%s\n</structural_findings>\n' "$SAFE_FALLOW_JSON")
+    # Escape closing tags, in any case, with blanks or non-ASCII around the slash. LC_ALL=C accepts non-UTF-8 bytes.
+    # The backslash comes from printf: Git Bash started by Node halves a doubled one.
+    BACKSLASH=$(printf '\134')
+    if SAFE_FALLOW_JSON=$(LC_ALL=C sed -E "s#<([^[:alnum:][:punct:]]*)/([^[:alnum:][:punct:]]*structural_findings)#<\1${BACKSLASH}${BACKSLASH}/\2#gI" "$FALLOW_EMBED_PATH"); then
+      STRUCTURAL_FINDINGS_BLOCK=$(printf '<structural_findings>\n%s\n</structural_findings>\n' "$SAFE_FALLOW_JSON")
+    else
+      echo "Warning: skipping structural findings embed (the report could not be escaped)."
+    fi
   else
     echo "Warning: skipping structural findings embed (${FALLOW_JSON_SIZE} bytes > ${MAX_FINDINGS_SIZE} bytes). Re-run with narrower scope/profile if needed."
   fi
 fi
 ```
 
-Gather the capability review rules addressed to this reviewer (#4790): active `contribution` hooks with `into: code-reviewer`,
-read from the loop point the review step is registered at (`workflow.code_review_point`, default `execute:post`). This is
-advisory by construction: any failure leaves the prompt without them and never blocks the review. The fragments are handed over once,
-below, beside — never instead of — `${AGENT_SKILLS_REVIEWER}`:
-```bash
-REVIEWER_POINT=$(gsd_run query config-get workflow.code_review_point --raw 2>/dev/null) || REVIEWER_POINT="execute:post"
-case "$REVIEWER_POINT" in execute:post|execute:wave:post) ;; *) REVIEWER_POINT="execute:post" ;; esac
-REVIEWER_HOOKS_JSON=$(gsd_run loop render-hooks "${REVIEWER_POINT}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEWER_HOOKS_JSON=""
-if [[ "$REVIEWER_HOOKS_JSON" == @file:* ]]; then REVIEWER_HOOKS_JSON=$(cat "${REVIEWER_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
-# A literal closing tag inside a fragment is escaped so third-party text cannot end the block early.
-REVIEWER_CONTRIBUTIONS=$(printf '%s' "$REVIEWER_HOOKS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=(JSON.parse(s).activeHooks||[]).filter(x=>x&&x.kind==="contribution"&&x.into==="code-reviewer"&&x.fragment&&typeof x.fragment.inline==="string"&&x.fragment.inline!=="").map(x=>x.fragment.inline.split("</capability_review_rules>").join("<"+String.fromCharCode(92)+"/capability_review_rules>"));if(h.length)process.stdout.write("<capability_review_rules>\n"+h.join("\n\n")+"\n</capability_review_rules>")}catch(e){}})' 2>/dev/null || true)
-```
+Gather the capability review rules addressed to this reviewer (#4790):
+read and execute `gsd-core/workflows/code-review/steps/reviewer-rules.md`. It sets `REVIEWER_CONTRIBUTIONS`, handed over once, below.
 
 Spawn the gsd-code-reviewer agent:
 

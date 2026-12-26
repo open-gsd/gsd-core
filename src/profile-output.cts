@@ -22,7 +22,7 @@ const { output, error } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
-import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir, normalizeContent, markdownWritePrior } from './shell-command-projection.cjs';
+import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir, normalizeContent, markdownWritePrior, isSpecialWriteTarget } from './shell-command-projection.cjs';
 import { getGlobalSkillDir, getGlobalConfigDir } from './runtime-homes.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveRuntimeNameFromCandidates, getProjectInstructionFile } from './runtime-name-policy.cjs';
@@ -30,6 +30,8 @@ import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import frontmatterModule from './frontmatter.cjs';
 const { rawFrontmatterField } = frontmatterModule;
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- install-profiles is an `export =` module (#6331)
+import installProfiles = require('./install-profiles.cjs');
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -280,17 +282,25 @@ const CLAUDE_INSTRUCTIONS: Record<string, Record<string, string>> = {
 function buildClaudeMdFallbacks(runtime: unknown): Record<string, string> {
   return {
     project: `Project not yet initialized. Run ${String(formatGsdSlash('new-project', runtime))} to set up.`,
-    stack: 'Technology stack not yet documented. Will populate after codebase mapping or first phase.',
-    conventions: 'Conventions not yet established. Will populate as patterns emerge during development.',
+    stack: 'Technology stack not yet documented.',
+    conventions: 'Conventions not yet established.',
     architecture: 'Architecture not yet mapped. Follow existing patterns found in the codebase.',
     skills: 'No project skills found. Add skills to any of: `.claude/skills/`, `.agents/skills/`, `.cursor/skills/`, `.github/skills/`, or `.codex/skills/` with a `SKILL.md` index file.',
   };
 }
 
+// #7107: fallback texts written by earlier versions; `--auto` still treats them as unedited.
+const LEGACY_FALLBACKS: Record<string, string> = {
+  stack: 'Technology stack not yet documented. Will populate after codebase mapping or first phase.',
+  conventions: 'Conventions not yet established. Will populate as patterns emerge during development.',
+};
+
 // Directories where project skills may live (checked in order)
 const SKILL_SEARCH_DIRS = ['.claude/skills', '.agents/skills', '.cursor/skills', '.github/skills', '.codex/skills'];
 
-function buildClaudeMdWorkflowEnforcement(runtime: unknown): string {
+// #7219: `markerNotice: false` gives the body written just before the notice was added; `--auto` still treats it as unedited.
+function buildClaudeMdWorkflowEnforcement(runtime: unknown, markerNotice = true): string {
+  const notice = ['', 'The text between the `GSD:` start and end marker comments in this file is generated and gets replaced, so project text goes outside them.'];
   return [
     'Before using Edit, Write, or other file-changing tools, start work through a GSD command so planning artifacts and execution context stay in sync.',
     '',
@@ -301,6 +311,7 @@ function buildClaudeMdWorkflowEnforcement(runtime: unknown): string {
     `- \`${String(formatGsdSlash('execute-phase', runtime))}\` for planned phase work`,
     '',
     'Do not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.',
+    ...(markerNotice ? notice : []),
   ].join('\n');
 }
 
@@ -1062,6 +1073,20 @@ function cmdGenerateDevPreferences(ctx: ProjectContext, options: CmdGenerateDevP
   platformEnsureDir(path.dirname(outputPath));
   platformWriteSync(outputPath, template, { allowSpecialTarget: Boolean(options.output) });
 
+  // #7472: the file in the user's own dir is now the user's text, so a capability
+  // marker an older install left there no longer describes it. rmSync removes a
+  // linked marker as a link; its target is not touched.
+  const skillDirOfOutput = path.dirname(outputPath);
+  if (path.basename(outputPath) === 'SKILL.md' && installProfiles.isUserOwnedSkillDir(path.basename(skillDirOfOutput))) {
+    const marker = path.join(skillDirOfOutput, installProfiles.CAPABILITY_SKILL_MARKER);
+    try {
+      fs.rmSync(marker, { force: true });
+    } catch (err) {
+      // Best effort: the preferences are already written.
+      process.stderr.write(`[gsd] Warning: could not remove ${marker} (${(err as NodeJS.ErrnoException).code})\n`);
+    }
+  }
+
   const result = {
     command_path: outputPath,
     command_name: formatGsdSlash('dev-preferences', resolveRuntime(cwd)),
@@ -1201,7 +1226,10 @@ function cmdGenerateClaudeProfile(ctx: ProjectContext, options: CmdGenerateClaud
   // Only a path the user typed after --output may be a device or pipe (/dev/stdout); the
   // global and config-derived targets keep refusing special files (#5759).
   const userChosenTarget = !options.global && Boolean(options.output);
-  let existingContent = safeReadFile(targetPath);
+  // A special target is never read (#7129): a FIFO or /dev/stdout would block or fail.
+  const special = isSpecialWriteTarget(targetPath);
+  if (special && !userChosenTarget) error(`ENXIO: ${targetPath} is not a regular file — refusing`);
+  let existingContent = special ? null : safeReadFile(targetPath);
   if (existingContent !== null) {
     const startMarker = '<!-- GSD:profile-start -->';
     const endMarker = '<!-- GSD:profile-end -->';
@@ -1326,7 +1354,10 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
     return buildSection(name, gen.source, `${heading}\n\n${gen.content}`);
   }
 
-  let existingContent = safeReadFile(outputPath);
+  // A special target is never read, before or after the write (#7129).
+  const special = isSpecialWriteTarget(outputPath);
+  if (special && !options.output) error(`ENXIO: ${outputPath} is not a regular file — refusing`);
+  let existingContent = special ? null : safeReadFile(outputPath);
   let action: string;
 
   if (existingContent === null) {
@@ -1386,6 +1417,9 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
           const references = fallbackText === undefined || `${heading}\n\n${fallbackText}` === expectedBody
             ? [expectedBody]
             : [expectedBody, `${heading}\n\n${fallbackText}`];
+          if (LEGACY_FALLBACKS[name]) references.push(`${heading}\n\n${LEGACY_FALLBACKS[name]}`);
+          // #7219: the workflow body written just before the marker notice was added; older bodies still read as edited.
+          if (name === 'workflow') references.push(`${heading}\n\n${buildClaudeMdWorkflowEnforcement(resolveRuntime(cwd), false)}`);
           const disposition = classifyAutoSection(
             fileContent, existingContent, outputPath, name, references, `<!-- GSD:${name}-start source:${gen.source} -->`, writePrior,
           );
@@ -1415,7 +1449,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
     platformWriteSync(outputPath, fileContent, { allowSpecialTarget: Boolean(options.output) });
   }
 
-  const finalContent = safeReadFile(outputPath);
+  const finalContent = special ? existingContent : safeReadFile(outputPath);
   let profileStatus: string;
   if (finalContent && finalContent.indexOf('<!-- GSD:profile-start') !== -1) {
     if (action === 'created' || existingContent.indexOf('<!-- GSD:profile-start') === -1) {

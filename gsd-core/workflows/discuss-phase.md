@@ -35,8 +35,6 @@ this file under the discuss-phase byte budget (32000 bytes, #717; mirrors the ag
 | in `write_context` step | `workflows/discuss-phase/templates/context.md` |
 | in `git_commit` step | `workflows/discuss-phase/templates/discussion-log.md` |
 | writing checkpoints | `workflows/discuss-phase/templates/checkpoint.json` |
-
-Do not Read mode files unless the corresponding flag/condition is set.
 </progressive_disclosure>
 
 <downstream_awareness>
@@ -212,6 +210,8 @@ ls ${phase_dir}/*-CONTEXT.md 2>/dev/null || true
 
 **If doesn't exist:**
 
+If `ls ${phase_dir}/*-CONTEXT-DRAFT.md` lists a draft, first follow **Draft** in `$HOME/.claude/gsd-core/references/decision-format-check.md`.
+
 Check for an interrupted discussion checkpoint:
 ```bash
 ls ${phase_dir}/*-DISCUSS-CHECKPOINT.json 2>/dev/null || true
@@ -250,7 +250,7 @@ Read at most **3** prior CONTEXT.md files (most recent 3 phases before current).
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-(find "${PLANNING_ROOT}/phases" -name "*-CONTEXT.md" 2>/dev/null || true) | sort -r
+(shopt -s dotglob||setopt cshnullglob globdots;ls -d "$PLANNING_ROOT"/phases{,/*}/*-CONTEXT.md /dev/null/x||:) 2>/dev/null|sort -r
 ```
 
 For each CONTEXT.md read: extract `<decisions>` (locked preferences), `<specifics>` (particular references), and patterns (e.g., "user prefers minimal UI", "user rejected single-key shortcuts").
@@ -267,7 +267,7 @@ If findings skills exist, read SKILL.md and reference files; extract validated p
 
 If raw spikes/sketches exist but no findings skill, note: `⚠ Unpackaged spikes/sketches detected — run /gsd:spike --wrap-up or /gsd:sketch --wrap-up to make findings available.`
 
-Build internal `<prior_decisions>` with sections for Project-Level (from PROJECT.md / REQUIREMENTS.md), From Prior Phases (per-phase decisions), and From Spike/Sketch Findings (validated patterns, landmines, design decisions).
+Build internal `<prior_decisions>` with sections for Project-Level (from PROJECT.md / REQUIREMENTS.md), From Prior Phases, and From Spike/Sketch Findings (patterns, landmines, design decisions).
 
 **Usage downstream:** `analyze_phase` skips already-decided gray areas; `present_gray_areas` annotates options ("You chose X in Phase 5"); `discuss_areas` pre-fills or flags conflicts.
 
@@ -301,6 +301,11 @@ Read `@~/.claude/gsd-core/references/scout-codebase.md` — it contains the phas
 
 <step name="dispatch_discuss_pre_hooks">
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 DISCUSS_PRE_HOOKS_JSON=$(gsd_run loop render-hooks discuss:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 Apply each entry in `activeHooks` per @~/.claude/gsd-core/references/loop-hook-dispatch.md. Empty list → continue to `analyze_phase`.
@@ -415,11 +420,16 @@ The template documents variable substitutions and conditional sections. Substitu
 - Do NOT duplicate requirements text from SPEC.md into `<decisions>` — agents read SPEC.md directly.
 - The `<decisions>` section contains only implementation decisions from this discussion.
 
-Write the file.
+Write the file. Then, before any hook or commit, read `$HOME/.claude/gsd-core/references/decision-format-check.md` and follow it.
 </step>
 
 <step name="dispatch_discuss_post_hooks">
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 DISCUSS_POST_HOOKS_JSON=$(gsd_run loop render-hooks discuss:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 Apply each entry in `activeHooks` per @~/.claude/gsd-core/references/loop-hook-dispatch.md. Empty list → continue to `confirm_creation`.
@@ -507,22 +517,22 @@ Otherwise, end here — `confirm_creation` already ran; do not route back to it.
 <success_criteria>
 - Phase validated against roadmap
 - Prior context loaded (PROJECT.md, REQUIREMENTS.md, STATE.md, prior CONTEXT.md files)
-- Already-decided questions not re-asked (carried forward from prior phases)
+- Already-decided questions not re-asked
 - Codebase scouted for reusable assets, patterns, and integration points
 - Gray areas identified with code and prior-decision annotations
 - User selected which areas to discuss (or `--all`/`--auto` auto-selected)
 - Each selected area explored under the active mode's rules until satisfied
 - Scope creep redirected to deferred ideas
 - CONTEXT.md captures actual decisions, not vague vision
-- CONTEXT.md includes canonical_refs section with full file paths to every spec/ADR/doc downstream agents need (MANDATORY)
+- CONTEXT.md includes canonical_refs with the full path of every spec/ADR/doc needed (MANDATORY)
 - CONTEXT.md includes code_context section with reusable assets and patterns
 - Deferred ideas preserved for future phases
 - STATE.md updated with session info
 - User knows next steps
-- Checkpoint file written after each area completes (incremental save)
+- Checkpoint file written after each area completes
 - Interrupted sessions can be resumed from checkpoint
 - Checkpoint file cleaned up after successful CONTEXT.md write
 - `--chain` triggers interactive discuss followed by auto plan+execute (no auto-answering)
 - `--chain` and `--auto` both persist chain flag and auto-advance to plan-phase
-- Per-mode bodies, templates, and advisor flow are lazy-loaded — parent stays under the workflow size budget enforced by `tests/workflow-size-budget.test.cjs`
+- Parent stays under the size budget (`tests/workflow-size-budget.test.cjs`)
 </success_criteria>

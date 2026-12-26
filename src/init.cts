@@ -55,7 +55,7 @@ import { readRecordedPlanTotal } from './state-transition.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveReportedRuntime } from './host-runtime-detection.cjs';
 import { advisorNoticeFor } from './session-advisor.cjs';
-import { tryWithinRoot, loadTrustedGlobalRoots, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, loadTrustedGlobalRoots, sanitizeForPrompt, PathAcceptance } from './security.cjs';
 import { getGlobalSkillDir, getGlobalSkillDisplayPath, getGlobalSkillsBase, getGlobalConfigDir } from './runtime-homes.cjs';
 import { resolveRuntimeNameFromCandidates, UnknownRuntimeError } from './runtime-name-policy.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
@@ -94,6 +94,8 @@ const { gitWorktreeInfoInternal } = gitBaseBranch;
 import { makeResolution } from './resolution.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- onboard-projection.cjs is an export= CommonJS module
 import onboardProjection = require('./onboard-projection.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cjs is an export= CommonJS module
+import cliSurface = require('./cli-surface.cjs');
 const {
   REQUIRED_CODEBASE_MAP_FILES,
   buildOnboardProjection,
@@ -103,7 +105,8 @@ const {
 } = onboardProjection;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- verify-command-grounding.cjs is an export= CommonJS module
 import verifyCommandGrounding = require('./verify-command-grounding.cjs');
-const { harvestPriorVerifyCommands } = verifyCommandGrounding;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7291: task-content-resolution.cjs is an export= CommonJS module
+import taskContentResolution = require('./task-content-resolution.cjs');
 
 const { output, error, ERROR_REASON, formatDiagnosticToken } = io;
 const { loadConfig, loadConfigResolved } = configLoader;
@@ -163,7 +166,8 @@ const {
   worktreesOptedOut,
 } = planningWorkspace;
 
-const { extractFrontmatter, frontmatterBlock } = frontmatterMod;
+const { extractFrontmatter, frontmatterBlock, stripFrontmatter } = frontmatterMod;
+import { sessionFieldScope, stateExtractField } from './state-document.cjs';
 const { isPhaseComplete, resolveVerificationFile, resolveUatFile, VERIFICATION_STATUS, VerificationStatusError } = verificationMod;
 type VerificationStatus = verificationMod.VerificationStatus;
 type VerificationStatusResult = verificationMod.VerificationStatusResult;
@@ -1093,8 +1097,8 @@ function cmdInitExecutePhase(
     threat_id_duplicate_count: threatIdDuplicates.length,
 
     // #2830: the halt-aware view, forwarded from the shared computation in
-    // phase-locator. Additive — `incomplete_plans`/`incomplete_count` above keep
-    // their exact name, type and semantics. Without this passthrough the shared
+    // phase-locator. Additive — `incomplete_plans`/`incomplete_count` above list
+    // the plans with no completion record, halted or not. Without this passthrough the shared
     // truth is computed and then dropped at this consumer, which is the path the
     // issue reports as regressed.
     halted_plans: phaseInfo?.['halted_plans'] || [],
@@ -1436,22 +1440,36 @@ function cmdInitPlanPhase(
   // lower context windows it re-invented (and mis-resolved) the command. The
   // harvest already degrades to `{commands: [], readError}` rather than
   // throwing; the try/catch is defense-in-depth so init never breaks on this.
+  // #7291: `prior_verify_commands_read_error` carries why the list may miss commands.
   let priorVerifyCommands: unknown[] = [];
+  let priorVerifyReadError: string | null = null;
   try {
     // #2401 review fix: harvestPriorVerifyCommands accepts a phase-id token
     // (string) directly, so a decimal phase like '2.1' is no longer silently
     // dropped by `Number('2.1')` producing a value the old `number`-only
     // parameter mishandled for lettered/decimal tokens.
-    if (phaseNumberPlan !== null) {
-      priorVerifyCommands = harvestPriorVerifyCommands({
+    if (options['skip-prior-verify-commands']) {
+      // Never null here: an empty list with no error would read as "there are none".
+      priorVerifyReadError = 'the prior verify commands were not read: --skip-prior-verify-commands left them out';
+    } else if (phaseNumberPlan !== null) {
+      const harvest = verifyCommandGrounding.harvestPriorVerifyCommands({
         planningDir: planningPaths(ctx).phases,
         beforePhase: phaseNumberPlan,
-      }).commands;
+        tracker: taskContentResolution.createTrackerResolver(ctx),
+      });
+      priorVerifyCommands = harvest.commands;
+      priorVerifyReadError = harvest.readError;
     }
-  } catch {
+  } catch (err) {
     priorVerifyCommands = [];
+    priorVerifyReadError = err instanceof Error ? err.message : String(err);
   }
   result['prior_verify_commands'] = priorVerifyCommands;
+  // The planner prompt holds this text in a tagged block. Every part of it (tracker output, names, fs and
+  // registry messages) passes here, so none can close that block.
+  result['prior_verify_commands_read_error'] = priorVerifyReadError === null
+    ? null
+    : sanitizeForPrompt(priorVerifyReadError).replace(/</g, '＜').replace(/>/g, '＞');
 
   addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
@@ -1867,6 +1885,10 @@ function cmdInitIngestDocs(ctx: ProjectContext, raw: boolean): void {
     roadmap_path: toPosixPath(path.join(planningDir(ctx), 'ROADMAP.md')),
     state_path: toPosixPath(path.join(planningDir(ctx), 'STATE.md')),
     intel_dir: toPosixPath(path.join(planningDir(ctx), 'intel')),
+    // #6696: same field, same construction as cmdInitMapCodebase and the
+    // onboard projection, so the ingest-mode gsd-roadmapper spawn reads the
+    // codebase-map directory from INIT instead of deriving it from intel_dir.
+    codebase_dir: toPosixPath(path.join(planningDir(ctx), 'codebase')),
     conflicts_path: toPosixPath(path.join(planningDir(ctx), 'INGEST-CONFLICTS.md')),
     commit_docs: flagOrFalse(config, 'commit_docs'),
   };
@@ -2293,18 +2315,10 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
 
   const result: Record<string, unknown> = {
     commit_docs: flagOrFalse(config, 'commit_docs'),
-    brave_search:
-      typeof config.brave_search === 'string'
-        ? maskIfSecret('brave_search', config.brave_search)
-        : config.brave_search,
-    firecrawl:
-      typeof config.firecrawl === 'string'
-        ? maskIfSecret('firecrawl', config.firecrawl)
-        : config.firecrawl,
-    exa_search:
-      typeof config.exa_search === 'string'
-        ? maskIfSecret('exa_search', config.exa_search)
-        : config.exa_search,
+    // The loader passes on the stored value of any type, or `false`; booleans stay booleans.
+    brave_search: maskIfSecret('brave_search', config.brave_search as Parameters<typeof maskIfSecret>[1]),
+    firecrawl: maskIfSecret('firecrawl', config.firecrawl as Parameters<typeof maskIfSecret>[1]),
+    exa_search: maskIfSecret('exa_search', config.exa_search as Parameters<typeof maskIfSecret>[1]),
 
     phase_found: !!phaseInfo,
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase.
@@ -4028,8 +4042,8 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   let pausedAt: string | null = null;
   const state = platformReadSync(path.join(planningDir(ctx), 'STATE.md'));
   if (state !== null) {
-    const pauseMatch = state.match(/\*\*Paused At:\*\*\s*(.+)/);
-    if (pauseMatch) pausedAt = pauseMatch[1].trim();
+    // Read as the sync reads it, so a mention in other text is not a pause.
+    pausedAt = stateExtractField(sessionFieldScope(stripFrontmatter(state)), 'Paused At') || null;
   }
 
   // #2994: the CURRENT phase's number, used both to expose `phase_mvp_mode`
@@ -4923,13 +4937,12 @@ function buildSkillManifest(ctx: ProjectContext, skillsDir: string | null = null
 
 function cmdSkillManifest(ctx: ProjectContext, args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdSkillManifest');
-  const skillsDirIdx = args.indexOf('--skills-dir');
-  const skillsDir =
-    skillsDirIdx >= 0 && args[skillsDirIdx + 1] ? args[skillsDirIdx + 1] : null;
+  const { flags } = cliSurface.readVerbArgs(args, 'skill-manifest', error, 1);
+  const skillsDir = (flags['skills-dir'] as string | null) || null;
 
   const manifest = buildSkillManifest(ctx, skillsDir);
 
-  if (args.includes('--write')) {
+  if (flags.write) {
     // #3964: write beside the project's own artifacts (planningDir is
     // project- and workstream-aware), not the flat root.
     const planDir = planningDir(ctx);

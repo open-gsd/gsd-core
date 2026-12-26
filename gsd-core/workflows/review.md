@@ -318,6 +318,11 @@ a lane declaring `promptChannel: none` is unaffected. The fragments count toward
 and the prompt is byte-identical. This is advisory by construction: any failure leaves the prompt without the block and
 never blocks the review.
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 RUN_DIR="{run_dir}"   # from gather_context
 REVIEW_HOOKS_JSON=$(gsd_run loop render-hooks review:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEW_HOOKS_JSON=""
 if [[ "$REVIEW_HOOKS_JSON" == @file:* ]]; then REVIEW_HOOKS_JSON=$(cat "${REVIEW_HOOKS_JSON#@file:}" 2>/dev/null || true); fi

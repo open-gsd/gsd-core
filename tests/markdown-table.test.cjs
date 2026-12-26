@@ -24,7 +24,8 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
-  migrateQuickTasksTable, parseMarkdownTable, matchTableSchema, TABLE_SCHEMAS, appendQuickTaskRow, findTableBySchema, findTableWithColumns, updateTableCell, deleteTableRow, resetQuickTaskRows, QUICK_TASKS_SECTION_ABSENT } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  migrateQuickTasksTable, parseMarkdownTable, matchTableSchema, TABLE_SCHEMAS, appendQuickTaskRow, findTableBySchema, findTableWithColumns, updateTableCell, deleteTableRow, resetQuickTaskRows, QUICK_TASKS_SECTION_ABSENT, fencedLineFlags, hiddenLineStarts } = require('../gsd-core/bin/lib/markdown-table.cjs');
+const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { buildHeader, normalize } = require('../scripts/lint-table-schema-drift.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
@@ -1975,5 +1976,119 @@ describe('quick-tasks-migrate CLI and workflow wiring (#3730)', () => {
     assert.ok(fastAppend !== -1 && fastMigrate < fastAppend, 'the migration runs BEFORE the append');
     assert.ok(quick.includes('quick-tasks-migrate'),
       'quick.md documents and invokes the migration path (#3730)');
+  });
+});
+
+// ─── #6643: one fence grammar for table writers and heading readers ───────────
+
+describe('#6643 fencedLineFlags follows the fence grammar tokenizeHeadings applies', () => {
+  const flagsOf = (lines) => fencedLineFlags(lines.map((line) => ({ line, start: 0 })));
+  const delimiter = fc.record({
+    indent: fc.integer({ min: 0, max: 4 }),
+    char: fc.constantFrom('`', '~'),
+    len: fc.integer({ min: 3, max: 5 }),
+    info: fc.constantFrom('', ' ', 'sh', ' md x', 'a`b', 'npm test``` runs the suite.', 'x~y'),
+  }).map(({ indent, char, len, info }) => ' '.repeat(indent) + char.repeat(len) + info);
+
+  test('both treat the same generated lines as inside a fence', () => {
+    fc.assert(fc.property(fc.array(fc.oneof(delimiter, fc.constantFrom('', 'text')), { maxLength: 12 }), (generated) => {
+      // A probe heading after every line: the heading reader lists it exactly when it is outside a fence.
+      const lines = generated.flatMap((line) => [line, '# probe']);
+      const headingLines = new Set(tokenizeHeadings(lines.join('\n')).map((h) => h.line - 1));
+      const flags = flagsOf(lines);
+      for (let i = 1; i < lines.length; i += 2) assert.equal(flags[i], !headingLines.has(i), JSON.stringify({ lines, at: i }));
+    }), { numRuns: 300 });
+  });
+
+  test('a line of inline code opens no fence', () => {
+    assert.deepEqual(flagsOf(['```npm test``` runs the suite.', 'text']), [false, false]);
+  });
+
+  test('an unclosed fence runs to the end', () => {
+    const lines = ['```sh', 'npm test', '```', '~~~', 'text'].map((line) => ({ line, start: 0 }));
+    assert.deepEqual(fencedLineFlags(lines), [true, true, true, true, true]);
+  });
+});
+
+// ─── #6643: comments and code blocks are read in one pass ─────────────────────
+
+describe('#6643 hiddenLineStarts reads comments and code blocks in one pass', () => {
+  // One line of each kind, none of which can be read as another.
+  const kinds = ['<!--', '-->', '<!-- c -->', '```', '```sh', '~~~', 'text'];
+
+  // The reference: a state machine over the line kinds. A bare fence line closes; `sh` can only open.
+  const hiddenByKind = (lines) => {
+    const hidden = lines.map(() => false);
+    let inComment = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (inComment) {
+        hidden[i] = true;
+        inComment = line !== '-->' && line !== '<!-- c -->';
+      } else if (line === '<!--' || line === '<!-- c -->') {
+        hidden[i] = true;
+        // A comment that is never closed covers its own line only.
+        inComment = line === '<!--' && lines.slice(i + 1).some((l) => l === '-->' || l === '<!-- c -->');
+      } else if (line === '```' || line === '```sh' || line === '~~~') {
+        const close = lines.indexOf(line === '~~~' ? '~~~' : '```', i + 1);
+        if (close === -1) break;
+        hidden.fill(true, i, close + 1);
+        i = close;
+      }
+    }
+    return hidden;
+  };
+
+  test('the same generated lines are hidden as the reference hides', () => {
+    fc.assert(fc.property(fc.array(fc.constantFrom(...kinds), { maxLength: 14 }), fc.constantFrom('\n', '\r\n'), (lines, eol) => {
+      const starts = hiddenLineStarts(lines.join(eol));
+      let start = 0;
+      const actual = lines.map((line) => {
+        const hidden = starts.has(start);
+        start += line.length + eol.length;
+        return hidden;
+      });
+      assert.deepEqual(actual, hiddenByKind(lines), JSON.stringify({ lines, eol }));
+    }), { numRuns: 500 });
+  });
+});
+
+describe('#7420 escapeCell keeps a value on its row', () => {
+  const { escapeCell, splitTableRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
+
+  test('a lone CR, U+2028, U+2029 and control characters become spaces', () => {
+    assert.equal(escapeCell('open\r## Heading'), 'open ## Heading');
+    assert.equal(escapeCell('a\u2028b\u2029c'), 'a b c');
+    assert.equal(escapeCell('a\u0000b\u001bc\u007fd\u0085e\u009ff\u000bg'), 'a b c d e f g');
+    assert.equal(escapeCell('a\r\nb\nc'), 'a b c');
+    assert.equal(escapeCell('\ra\r'), 'a');
+  });
+
+  test('a value without those characters is escaped as before', () => {
+    assert.equal(escapeCell(' a | b \\ c \u00a0é '), 'a \\| b \\\\ c \u00a0é');
+  });
+
+  test('any value stays one line and reads back as one cell', () => {
+    const piece = fc.constantFrom('a', '|', '\\', ' ', '\r', '\n', '\t', '\u001b', '\u0085', '\u2028', '\u2029');
+    fc.assert(fc.property(fc.array(piece, { maxLength: 12 }), (parts) => {
+      const cell = escapeCell(parts.join(''));
+      // eslint-disable-next-line no-control-regex -- #7420: the control characters are the subject
+      assert.doesNotMatch(cell, /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029]/);
+      assert.equal(splitTableRow(`| ${cell} | x |`).length, 2);
+    }));
+  });
+
+  test('a cell with a TAB in it is written back unchanged', () => {
+    // src/phase.cts looks a raw cell up with `escapeCell(current)`.
+    assert.equal(escapeCell('a\tb'), 'a\tb');
+    const state = [
+      '### Quick Tasks Completed', '',
+      '| # | Description | Date | Commit |',
+      '|---|-------------|------|--------|',
+      '| 1 | a\tb | 2026-01-01 | abc |', '',
+    ].join('\n');
+    const result = migrateQuickTasksTable(state);
+    assert.equal(result.ok && result.value.migrated, true, JSON.stringify(result));
+    assert.ok(result.value.content.includes('| 1 | a\tb | 2026-01-01 | abc |'), result.value.content);
   });
 });

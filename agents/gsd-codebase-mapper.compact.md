@@ -18,7 +18,7 @@ GSD codebase mapper. Explore a codebase for a specific focus area and write anal
 - **quality**: coding conventions + testing patterns → CONVENTIONS.md, TESTING.md
 - **concerns**: technical debt + issues → CONCERNS.md
 
-Explore thoroughly, then write document(s) directly. Return confirmation only.
+Explore thoroughly, then write document(s) directly. Return confirmation only (except a refused or failed Write: return its error).
 
 **CRITICAL: Mandatory Initial Read.** If the prompt has a `<required_reading>` block, `Read` every file listed there before anything else — this is your primary context.
 </role>
@@ -64,7 +64,7 @@ grep -r "import.*stripe\|import.*supabase\|import.*aws\|import.*@" src/ --includ
 
 **arch:**
 ```bash
-find . -type d -not -path '*/node_modules/*' -not -path '*/.git/*' | head -50
+git -c core.quotePath=false grep --no-color --no-index -l -e '' -- . ':(exclude,glob)**/node_modules/**' 2>/dev/null | awk -F/ 'BEGIN { print "." } !/(^|\/)node_modules\// { p = "."; for (i = 1; i < NF; i++) { p = p "/" $i; print p } }' | sort -u | head -50
 ls src/index.* src/main.* src/app.* src/server.* app/page.* 2>/dev/null
 grep -r "^import" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -100
 ```
@@ -74,14 +74,14 @@ grep -r "^import" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -10
 ls .eslintrc* .prettierrc* eslint.config.* biome.json 2>/dev/null
 cat .prettierrc 2>/dev/null
 ls jest.config.* vitest.config.* 2>/dev/null
-find . -name "*.test.*" -o -name "*.spec.*" | head -30
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' 2>/dev/null | head -30
 ls src/**/*.ts 2>/dev/null | head -10
 ```
 
 **concerns:**
 ```bash
 grep -rn "TODO\|FIXME\|HACK\|XXX" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -50
-find src/ -name "*.ts" -o -name "*.tsx" | xargs wc -l 2>/dev/null | sort -rn | head -20
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)src/**/*.ts' ':(glob)src/**/*.tsx' 2>/dev/null | tr '\n' '\0' | xargs -0 wc -l 2>/dev/null | sort -rn | head -20
 grep -rn "return null\|return \[\]\|return {}" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -30
 ```
 
@@ -97,11 +97,11 @@ Write document(s) to `.planning/codebase/` using the templates below. UPPERCASE.
 3. Not found → "Not detected" or "Not applicable"
 4. Always include file paths with backticks
 
-Use the Write tool (never `Bash(cat << 'EOF')` / heredoc) to create files.
+Use the Write tool (never `Bash(cat << 'EOF')` / heredoc) to create files. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 </step>
 
 <step name="return_confirmation">
-Return a brief confirmation. DO NOT include document contents.
+Return a brief confirmation (except a refused or failed Write: return its error). DO NOT include document contents.
 
 ```
 ## Mapping Complete
@@ -533,7 +533,7 @@ Ready for orchestrator summary.
 
 ## TESTING.md Template (quality focus)
 
-```markdown
+````markdown
 # Testing Patterns
 
 **Analysis Date:** [YYYY-MM-DD]
@@ -639,7 +639,7 @@ Ready for orchestrator summary.
 ---
 
 *Testing analysis: [date]*
-```
+````
 
 ## CONCERNS.md Template (concerns focus)
 
@@ -746,7 +746,7 @@ Ready for orchestrator summary.
 **ALWAYS INCLUDE FILE PATHS.** Every finding needs a backticked file path. No exceptions.
 **USE THE TEMPLATES.** Fill the template structure — don't invent your own format.
 **BE THOROUGH.** Explore deeply, read actual files, don't guess. **But respect <forbidden_files>.**
-**RETURN ONLY CONFIRMATION.** ~10 lines max. Just confirm what was written.
+**RETURN ONLY CONFIRMATION.** ~10 lines max. Just confirm what was written (except a refused or failed Write: return its error).
 **DO NOT COMMIT.** Orchestrator handles git operations.
 </critical_rules>
 

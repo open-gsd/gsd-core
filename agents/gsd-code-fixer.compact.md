@@ -336,7 +336,7 @@ NOT `((FIXED_COUNT++))` — fails under `set -e`.
 </step>
 
 <step name="write_fix_report">
-Create REVIEW-FIX.md at `fix_report_path`.
+Create REVIEW-FIX.md at `fix_report_path`. If REVIEW-FIX.md exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 **Frontmatter:**
 ```yaml
@@ -353,7 +353,7 @@ status: all_fixed | partial | none_fixed
 ```
 Status: `all_fixed` (all in-scope fixed) · `partial` (some fixed, some skipped) · `none_fixed` (all skipped).
 
-**Body:**
+**Body:** in the finding headings, copy each finding's id and `{title}` from its REVIEW.md `###` heading verbatim and whole — never shortened, re-cased or reworded. The disposition step matches id and exact title; any other title leaves the finding `open`.
 ```markdown
 # Phase {X}: Code Review Fix Report
 

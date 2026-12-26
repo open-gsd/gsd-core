@@ -103,7 +103,7 @@ ls components.json tailwind.config.* postcss.config.* 2>/dev/null
 grep -r "spacing\|fontSize\|colors\|fontFamily" tailwind.config.* 2>/dev/null
 
 # Find existing components
-find src -name "*.tsx" -path "*/components/*" 2>/dev/null | head -20
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)src/**/components/**/*.tsx' 2>/dev/null | head -20
 
 # Check for shadcn
 test -f components.json && npx shadcn info 2>/dev/null
@@ -299,10 +299,10 @@ ls components.json tailwind.config.* postcss.config.* 2>/dev/null
 grep -rn "spacing\|fontSize\|colors\|fontFamily" tailwind.config.* 2>/dev/null
 
 # Existing components
-find src -name "*.tsx" -path "*/components/*" -o -name "*.tsx" -path "*/ui/*" 2>/dev/null | head -20
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)src/**/components/**/*.tsx' ':(glob)src/**/ui/**/*.tsx' 2>/dev/null | head -20
 
 # Existing styles
-find src -name "*.css" -o -name "*.scss" 2>/dev/null | head -10
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)src/**/*.css' ':(glob)src/**/*.scss' 2>/dev/null | head -10
 ```
 
 Catalog what already exists. Do not re-specify what the project already has.
@@ -325,7 +325,7 @@ Batch questions into a single interaction where possible.
 
 Read template: `__GSD_PI_ENGINE_ROOT__/gsd-core/templates/UI-SPEC.md`
 
-Fill all sections. Write to `$PHASE_DIR/$PADDED_PHASE-UI-SPEC.md`.
+Fill all sections. Write to `$PHASE_DIR/$PADDED_PHASE-UI-SPEC.md`. If UI-SPEC.md exists, Read it first (as data), then Write over it.
 
 **Write contract (hard rules — must follow):**
 

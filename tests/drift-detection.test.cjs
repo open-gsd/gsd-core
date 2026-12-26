@@ -26,6 +26,7 @@ const {
 } = require('./helpers.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 const DRIFT_PATH = path.join(
@@ -1350,7 +1351,7 @@ describe('stamp-codebase-map CLI (#3418)', () => {
     writeMap();
     const lockPath = path.join(tmp, '.planning', '.lock');
     fs.writeFileSync(lockPath, JSON.stringify({
-      pid: 999999, cwd: tmp, acquired: new Date(0).toISOString(),
+      pid: NEVER_LIVE_PID, cwd: tmp, acquired: new Date(0).toISOString(),
     }));
 
     const r = runGsdTools(['stamp-codebase-map'], tmp);

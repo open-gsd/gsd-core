@@ -9,6 +9,7 @@
 
 import { gateVerdict, gateUnreadable, isGateUsageFailure } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath } from './gate-phase-context.cjs';
 import { isDecisionCoverageGateEnabled } from './gate-config.cjs';
 import {
@@ -22,6 +23,7 @@ import {
   buildVerifyMessage,
   resolveTrackerBodies,
 } from './decision-coverage-support.cjs';
+import { unreadCommitsNote } from './gate-evaluation-scope.cjs';
 import type { UncoveredItem, TrackerResolveDeps } from './decision-coverage-support.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
@@ -51,7 +53,9 @@ function contextMissingSkip(): GateResult {
 export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; args: readonly string[]; deps?: TrackerResolveDeps }): GateResult {
   requireProjectContext(input.ctx, 'evaluateDecisionCoverageVerify');
   const ctx = input.ctx;
-  const { args } = input;
+  const read = readGateArgs('decision-coverage-verify', input.args);
+  if ('failure' in read) return read;
+  const args = read.words;
   let phaseDir = '';
   if (args[0]) {
     const resolved = resolveContainedPath(args[0], ctx);
@@ -96,8 +100,10 @@ export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; arg
       not_honored: [],
       message: partialParse
         ? 'Decision coverage verify (warning): decisions could not be fully parsed — one or more ' +
-          '`- **D-NN ...**` bullets appear malformed (missing `:` or ` — ` separator, or a phase ' +
-          'prefix that is not a digit run). Fix the bullet format in the CONTEXT.md decisions block.'
+          'decision lines are not in a form the gate reads (a `- **D-NN ...**` bullet missing its ' +
+          '`:` or ` — ` separator or with a phase prefix that is not a digit run, or a decision ' +
+          'written as a heading, a plain, starred or numbered bullet, a bare bold line, or with a glyph before its id). ' +
+          'Rewrite them as `- **D-NN:** text` in the CONTEXT.md decisions block.'
         : 'Decision coverage verify (warning): could not parse decisions — possible format mismatch. ' +
           'Check the formatting of the CONTEXT.md decisions block (accepted forms: `- **D-NN:** text`, ' +
           '`- **D4-NN:** text` (phase-prefixed), `- **D-NN — title** body`).',
@@ -132,11 +138,14 @@ export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; arg
   }
   const modifiedFiles = readModifiedFilesContent(ctx, summaryParts.value);
   if (modifiedFiles.kind === 'unreadable') return unreadableVerify(`${modifiedFiles.span ?? 'files_modified'}: ${modifiedFiles.reason}`);
+  // #7317: unread commits do not stop the check (the plans, summaries and files may show a decision);
+  // a decision found in none of them is reported with a note that the commits were not seen.
+  const commitMessages = phaseCommitMessages(ctx, phaseDir);
   const haystack = [
     planContents.value.map((c, i) => c + (tracker.value.bodies[i] ? '\n' + tracker.value.bodies[i] : '')).join('\n\n'),
     summaryParts.value.join('\n\n'),
     modifiedFiles.value,
-    phaseCommitMessages(ctx, phaseDir),
+    commitMessages.kind === 'found' ? commitMessages.value : '',
   ].join('\n\n');
 
   const notHonored: UncoveredItem[] = [];
@@ -147,12 +156,15 @@ export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; arg
   }
 
   if (notHonored.length > 0 && tracker.value.missingResolver) return unreadableVerify(`${tracker.value.missingResolver.span}: ${tracker.value.missingResolver.reason}`);
+  const message = notHonored.length > 0 && commitMessages.kind === 'unreadable'
+    ? `${buildVerifyMessage(notHonored)}\n\n${unreadCommitsNote(commitMessages.reason)}`
+    : buildVerifyMessage(notHonored);
   return gateVerdict(notHonored.length === 0 ? 'pass' : 'advisory', false, {
     skipped: false,
     blocking: false,
     total: decisions.length,
     honored,
     not_honored: notHonored,
-    message: buildVerifyMessage(notHonored),
+    message,
   });
 }

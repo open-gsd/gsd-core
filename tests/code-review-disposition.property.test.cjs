@@ -13,10 +13,8 @@
  * handful of points — id ordering, severity mix, hand-edited source cells with
  * escaped AND bare pipes, carried rows from a review that no longer reports them.
  *
- * Four properties, all over the SHIPPED script (extracted from the step file
- * and executed), never over a model of it. The header said "two" while three
- * were running — the vocabulary property arrived without it, so the count is
- * now stated per property rather than in a lump:
+ * Seven properties, all over the SHIPPED script (extracted from the step file
+ * and executed), never over a model of it:
  *
  *   idempotency — running the gate twice leaves the ledger byte-identical and
  *                 the second run reports `unchanged`.
@@ -32,6 +30,13 @@
  *                 the same finding, so a lossy round-trip does not corrupt a
  *                 title — it DESTROYS a human's recorded triage, silently. The
  *                 property asserts the consequence, not the JSON.
+ *   severity    — a carried row keeps the severity its review section gave it.
+ *   tail        — any text after the legend is written back byte for byte and is
+ *                 never read (#7394).
+ *   places      — notes in every place of a real ledger: no earlier finding
+ *                 leaves the count unnamed, no written line is lost or doubled,
+ *                 the second run writes nothing, and review-history reads the
+ *                 same open ids (#7394).
  *
  * Every arbitrary here is built at module scope, not in a `describe` body —
  * the fast-check v4 trap that cancels a whole block.
@@ -49,6 +54,33 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { computeOpenFindings } = require('../gsd-core/bin/lib/review-history.cjs');
+
+// #7394: whatever a person writes after the legend is theirs. The fragments are the ledger's own
+// grammar (rows, fences, legend and frontmatter lines), so the tail is the input most likely to be
+// read back as ledger data or rewritten.
+const TAIL = fc.array(fc.constantFrom(
+  'a', ' ', '\t', '\n', '\r\n', '|', '#', 'é', '## Operator notes', '---', 'findings:',
+  '  - id: CR-01', '    severity: info', 'titles: json', 'recorded: x', '```', '~~~',
+  '| CR-01 | critical | deferred | quoted |', '| Finding | Severity | Disposition | Source |',
+  '|---|---|', 'Dispositions: `open`', 'Set `deferred` by hand', 'Re-running the gate keeps'
+), { maxLength: 30 }).map((a) => a.join(''));
+
+// A note block for each place of a ledger: above the frontmatter, above the title, above the table,
+// above the legend and below it. `<legend>` stands for the generated legend, quoted.
+// allow-adhoc-markdown: the ledger-row shape a note line is sorted by
+const ROW_LINE =/^\| (?:CR|BL|WR|IN)-\d+ \| \w+ \| \w+ \| [^|]* \|$/;
+const BLOCK = fc.option(fc.constantFrom(
+  'plain note', '```\n| CR-01 | critical | fixed | fenced |\n| BL-07 | critical | open | noted |\n```',
+  '| Finding | Severity | Disposition | Source |\n|---|---|---|---|', '| name | b |\n|---|---|\n| c | d |',
+  '| loose | pipe |', '---', '# Phase 01: Code Review Disposition', '<legend>', '```\nunclosed', '```inline code```',
+  '| CR-01 | critical | deferred | quoted |', '| BL-07 | critical | open | noted |',
+  'findings:\n  - id: CR-01\n    severity: info',
+  '| Finding | Severity | Disposition | Source |\n|---|---|---|---|\n| CR-01 | critical | fixed | old |',
+  '| Finding | Severity | Disposition | Source |\n|---|---|---|---|\n| CR-01 | critical | fixed | old |\n\n<legend>',
+  '```\n<legend>\n```', '```', '---\nphase: 01\nrecorded: z\n---'
+), { nil: null });
+const PLACED = fc.tuple(BLOCK, BLOCK, BLOCK, BLOCK, BLOCK);
 
 const ROOT = path.join(__dirname, '..');
 const DISPOSITION_STEP_PATH = path.join(
@@ -417,6 +449,103 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
         // fixed point, so the unchanged-run check is not defeated by the new field.
         const third = runOnce(dir, '01');
         assert.ok(third.unchanged, 'the third run must report unchanged');
+      } finally {
+        cleanup(dir);
+      }
+    }), RUNS);
+  });
+
+  test('any text after the legend survives any change of findings, byte for byte', () => {
+    fc.assert(fc.property(FINDINGS, TAIL, (findings, tail) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-prop-'));
+      try {
+        fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewFor(findings));
+        const first = runOnce(dir, '01');
+        fs.writeFileSync(path.join(dir, '01-REVIEW-DISPOSITION.md'), first.ledger + tail);
+        const same = runOnce(dir, '01');
+        assert.ok(same.unchanged, 'the same findings leave the file alone');
+        assert.strictEqual(same.ledger, first.ledger + tail);
+        fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewFor([...findings, { id: 'CR-100', title: 'new' }]));
+        const changed = runOnce(dir, '01');
+        assert.ok(changed.ledger.endsWith(tail), 'the text survives a new finding');
+        assert.match(changed.ledger, new RegExp('^total: ' + (findings.length + 1) + '$', 'm'), 'nothing in the text became a row');
+      } finally {
+        cleanup(dir);
+      }
+    }), RUNS);
+  });
+
+  test('notes in every place of a ledger lose no finding and no line', () => {
+    fc.assert(fc.property(PLACED, fc.boolean(), (placed, crlf) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-places-'));
+      const put = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+      const lf = (text) => text.replace(/\r\n/g, '\n');
+      // Without the generated frontmatter, the one block that names a review.
+      const lines = (text) => lf(text).replace(/^---\r?\nphase: \S+\r?\nreview: [\s\S]*?\r?\n---[ \t]*\r?\n/m, '').split('\n');
+      const times = (list, line) => list.filter((l) => l === line).length;
+      // A frontmatter quoted between the real one and the title is the one next to the title, so it is taken for it.
+      const taken = placed[1] !== null && placed[1].startsWith('---\nphase:');
+      // The frontmatter this run generated: from its `titles: json` to the fence that closes it.
+      const generated = (text) => {
+        const all = lf(text).split('\n');
+        const from = taken ? all.lastIndexOf('titles: json') : all.indexOf('titles: json');
+        return all.slice(from, all.indexOf('---', from));
+      };
+      // id -> disposition, as the generated frontmatter states it.
+      const dispositions = (text) => new Map(generated(text).flatMap((l, i, fm) => (l.startsWith('  - id: ')
+        ? [[l.slice('  - id: '.length), fm[i + 2].slice('    disposition: '.length)]] : [])));
+      try {
+        put('01-REVIEW.md', reviewFor([{ id: 'CR-01', title: 'a' }, { id: 'WR-02', title: 'b' }]));
+        const base = runOnce(dir, '01').ledger;
+        const legendAt = base.indexOf('Dispositions:');
+        const cuts = [0, 0, base.indexOf('# Phase'), base.indexOf('| Finding'), legendAt, base.length];
+        const notes = placed.map((block) => (block === null ? '' : block.replace('<legend>', () => base.slice(legendAt).trimEnd()) + '\n\n'));
+        let doc = '';
+        for (let i = 0; i < 5; i++) doc += base.slice(cuts[i], cuts[i + 1]) + notes[i];
+        const prior = crlf ? doc.replace(/\n/g, '\r\n') : doc;
+
+        put('01-REVIEW.md', reviewFor([]));
+        put('01-REVIEW-DISPOSITION.md', prior);
+        const history = computeOpenFindings(dir, { scope: 'all' });
+        const carried = runOnce(dir, '01');
+        const openIds = [...dispositions(carried.ledger)].filter(([, d]) => d === 'open').map(([id]) => id);
+        assert.deepStrictEqual(history.findings.map((f) => f.id).sort(), openIds.sort(), 'the two readers agree');
+
+        put('01-REVIEW.md', reviewFor([{ id: 'CR-01', title: 'a' }, { id: 'WR-02', title: 'b' }, { id: 'IN-03', title: 'c' }]));
+        put('01-REVIEW-DISPOSITION.md', prior);
+        const out = runOnce(dir, '01');
+        const table = dispositions(out.ledger);
+        for (const id of ['CR-01', 'WR-02']) assert.ok(table.has(id) || out.stdout.includes(id), id + ' left the count without a word');
+        // Every ledger-shaped row of the old file: the table says what the row says, or the console names the id.
+        for (const l of lf(prior).split('\n').filter((line) => ROW_LINE.test(line))) {
+          const [, id, , disposition] = l.split('|').map((cell) => cell.trim());
+          assert.ok(table.get(id) === disposition || out.stdout.includes(id), l + ' was passed over without a word');
+        }
+        const before = lines(prior), after = lines(out.ledger);
+        // A quoted table header can be taken for the table, which regenerates its two lines. No legend line is lost, but
+        // one can be added: a legend that stays as text beside the generated one.
+        const headerLines = ['| Finding | Severity | Disposition | Source |', '|---|---|---|---|'];
+        const legendLines = base.slice(legendAt).trimEnd().split('\n');
+        // Where the real frontmatter is not the one read, the old block stays as text.
+        const oldBlockStays = after.some((l) => l.startsWith('review: '));
+        notes.forEach((note, place) => {
+          const fenced = note.startsWith('```\n|');
+          for (const line of note.split('\n')) {
+            const row = ROW_LINE.test(line);
+            if (line.trim() === '') continue;
+            // A row outside a fence between the title and the legend is a ledger row and moves into the table.
+            if (row && !fenced && (place === 2 || place === 3)) continue;
+            if (headerLines.includes(line)) continue;
+            if (place === 1 && taken) continue;
+            if (legendLines.includes(line)) assert.ok(times(after, line) >= times(before, line), 'lost: ' + line);
+            else if (row || oldBlockStays) assert.ok(times(after, line) >= 1, 'lost: ' + line);
+            else assert.strictEqual(times(after, line), times(before, line), 'lost or doubled: ' + line);
+          }
+        });
+        for (const run of ['second', 'third']) {
+          const again = runOnce(dir, '01');
+          assert.ok(again.unchanged && again.ledger === out.ledger, 'the ' + run + ' run writes nothing');
+        }
       } finally {
         cleanup(dir);
       }

@@ -53,91 +53,34 @@ const COMMANDS_DIR = path.join(__dirname, '..', 'commands', 'gsd');
 const WORKFLOWS_DIR = path.join(__dirname, '..', 'gsd-core', 'workflows');
 
 /**
- * Parse top-level (non-nested, non-escaped) Skill() invocations from a workflow .md file.
+ * Parse the non-escaped Skill() invocations of a workflow .md file.
  *
  * Returns an array of structured objects: [{ skill, args }]
  *  - `skill` is the value of the `skill="..."` keyword argument
  *  - `args` is the value of the `args="..."` keyword argument (or null if absent)
  *
- * Skips occurrences inside escaped string contexts like
- *   prompt="... Skill(skill=\"x\", args=\"y\") ..."
- * by walking the file character-by-character and tracking whether we are inside
- * a double-quoted string. Escaped quotes (\") are treated as literal content.
+ * Each `Skill(` is read on its own, so a double quote elsewhere in the document (prose, shell code)
+ * does not matter, and an unclosed or escaped call cannot hide the calls after it. An escaped nested
+ * call, prompt="... Skill(skill=\"x\", args=\"y\") ...", is skipped: parseSkillCallBody wants a plain
+ * `"` after `skill=` and returns null.
  *
  * This avoids regex/.includes() text-matching: callers receive a structured list
  * and assert against fields and tokenized args.
  */
 function parseWorkflowSkillInvocations(content) {
   const invocations = [];
-  let i = 0;
-  let inString = false;
-
-  while (i < content.length) {
-    const ch = content[i];
-
-    if (inString) {
-      if (ch === '\\' && i + 1 < content.length) {
-        // Skip escape sequence (e.g. \" or \\)
-        i += 2;
-        continue;
-      }
-      if (ch === '"') {
-        inString = false;
-      }
-      i += 1;
-      continue;
-    }
-
-    if (ch === '"') {
-      inString = true;
-      i += 1;
-      continue;
-    }
-
-    // Look for top-level "Skill(" at this position
-    if (content.startsWith('Skill(', i)) {
-      const callStart = i + 'Skill('.length;
-      // Find the matching close paren, respecting strings/escapes inside the call
-      let j = callStart;
-      let depth = 1;
-      let innerInString = false;
-      while (j < content.length && depth > 0) {
-        const c = content[j];
-        if (innerInString) {
-          if (c === '\\' && j + 1 < content.length) {
-            j += 2;
-            continue;
-          }
-          if (c === '"') innerInString = false;
-          j += 1;
-          continue;
-        }
-        if (c === '"') {
-          innerInString = true;
-        } else if (c === '(') {
-          depth += 1;
-        } else if (c === ')') {
-          depth -= 1;
-          if (depth === 0) break;
-        }
-        j += 1;
-      }
-      const callBody = content.slice(callStart, j);
-      const parsed = parseSkillCallBody(callBody);
-      if (parsed) invocations.push(parsed);
-      i = j + 1;
-      continue;
-    }
-
-    i += 1;
+  const opener = 'Skill(';
+  for (let i = content.indexOf(opener); i !== -1; i = content.indexOf(opener, i + opener.length)) {
+    const parsed = parseSkillCallBody(content.slice(i + opener.length));
+    if (parsed) invocations.push(parsed);
   }
-
   return invocations;
 }
 
 /**
- * Parse the body of a Skill(...) call into { skill, args }.
- * Body looks like: skill="name", args="value" (args optional).
+ * Parse the text that follows `Skill(` into { skill, args }.
+ * It looks like: skill="name", args="value") (args optional); reading stops at the first thing that is
+ * not key="value", such as the closing paren.
  * Returns null if no skill keyword is found.
  */
 function parseSkillCallBody(body) {
@@ -186,6 +129,18 @@ function parseSkillCallBody(body) {
   if (!('skill' in kwargs)) return null;
   return { skill: kwargs.skill, args: 'args' in kwargs ? kwargs.args : null };
 }
+
+describe('parseWorkflowSkillInvocations', () => {
+  test('an odd double quote in a shell block before a Skill() call does not hide it', () => {
+    const doc = ['```bash', "X=$(sed -E 's/\"//')", '```', 'Skill(skill="gsd-x", args="--fix")'].join('\n');
+    assert.deepStrictEqual(parseWorkflowSkillInvocations(doc), [{ skill: 'gsd-x', args: '--fix' }]);
+  });
+
+  test('an escaped nested call is not reported, and the call after it is', () => {
+    const doc = ['Agent(prompt="Run: Skill(skill=\\"gsd-y\\", args=\\"1\\")")', 'Skill(skill="gsd-x")'].join('\n');
+    assert.deepStrictEqual(parseWorkflowSkillInvocations(doc), [{ skill: 'gsd-x', args: null }]);
+  });
+});
 
 // Plugin directory resolution (cross-platform safe)
 const PLUGIN_WORKFLOWS_DIR = process.env.GSD_PLUGIN_ROOT || path.join(os.homedir(), '.claude', 'gsd-core', 'workflows');
@@ -1165,8 +1120,9 @@ describe('CR-INTEGRATION: workflow integration points', () => {
 
     assert.ok(stepContent.includes('ref.skill == "code-review"'),
       'step 5.75 must carve out ref.skill == "code-review" from the generic step-dispatch contract');
-    assert.ok(/Skill\(skill="gsd-code-review",\s*args="\$\{PHASE_NUMBER\}"\)/.test(stepContent),
-      'step 5.75 must dispatch code-review with an explicit args="${PHASE_NUMBER}", matching code_review_gate\'s invocation — the bare generic Skill(skill="gsd-<ref.skill>") form has no phase argument and code-review.md requires one');
+    // #7110: the phase comes first; the workstream follows it and expands to nothing without --ws.
+    assert.ok(/Skill\(skill="gsd-code-review",\s*args="\$\{PHASE_NUMBER\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)/.test(stepContent),
+      'step 5.75 must dispatch code-review with an explicit args="${PHASE_NUMBER}${GSD_WS:+ ${GSD_WS}}", matching code_review_gate\'s invocation — the bare generic Skill(skill="gsd-<ref.skill>") form has no phase argument and code-review.md requires one');
   });
 
   test('execute-phase.md does NOT contain ls.*REVIEW.md.*head pattern', { skip: !PLUGIN_AVAILABLE ? 'Plugin dir not installed' : false }, () => {
@@ -1268,7 +1224,9 @@ describe('CR-INTEGRATION: workflow integration points', () => {
       return tokens.has('--fix');
     });
     assert.ok(fixInvocation, 'autonomous.md missing Skill(skill="gsd-code-review", args="... --fix ...") invocation');
-    const argTokens = new Set((fixInvocation.args ?? '').split(/\s+/).filter(Boolean));
+    // #7110: the workstream suffix is glued to the last flag and expands to nothing without --ws.
+    const literal = (fixInvocation.args ?? '').replace('${GSD_WS:+ ${GSD_WS}}', '');
+    const argTokens = new Set(literal.split(/\s+/).filter(Boolean));
     assert.ok(argTokens.has('--auto'),
       `autonomous.md gsd-code-review-fix args missing --auto flag; got args="${fixInvocation.args}"`);
   });

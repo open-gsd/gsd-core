@@ -259,7 +259,7 @@ API 密钥字段接受字符串值（密钥本身）。也可以设置为哨兵�
 | `workflow.ai_integration_phase` | boolean | `true` | 启用 `/gsd-ai-integration-phase` 命令。为 `false` 时，命令以配置门禁消息退出 |
 | `workflow.auto_prune_state` | boolean | `false` | 为 `true` 时，在阶段边界自动清理 STATE.md 中的过期条目，而非提示确认 |
 | `workflow.pattern_mapper` | boolean | `true` | 在研究和规划之间运行 `gsd-pattern-mapper` agent，将新文件映射到现有代码库类似物 |
-| `workflow.subagent_timeout` | number | `600` | 单个 subagent 调用的超时秒数。对于长时间运行的研究或执行阶段可适当增加 |
+| `workflow.subagent_timeout` | number | `300000` | 并行 subagent 任务（例如代码库映射）的超时毫秒数。对于大型代码库或较慢的模型可适当增加。默认值：300000（5 分钟） |
 | `executor.stall_detect_interval_minutes` | number | `5` | 执行器 agent 活跃时，执行器停滞检测的间隔分钟数。执行阶段编排器以此频率检查最近的提交，避免无限等待静默的 agent。 |
 | `executor.stall_threshold_minutes` | number | `10` | 执行器完成或预期分支提交活动缺失超过此分钟数后，执行阶段为可能停滞的执行器提供恢复选项。 |
 | `planner.stall_detection_enabled` | boolean | `true` | 控制标准规划器、分块大纲/逐计划规划器、计划检查器和修订规划器的有界停滞检测。运行 `gsd config-set planner.stall_detection_enabled false` 可跳过 watchdog 轮询，改用运行时原生完成机制等待每个 agent。**警告：** `false` 会放弃运行时丢失完成回传时的有界恢复；届时可能需要中断并使用现有文件系统回退。规划器执行和结果处理不会被跳过。 |

@@ -33,7 +33,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('node:child_process');
 const { readFileNormalized, readWorkflowCombined, createTempDir, cleanup } = require('./helpers.cjs');
-const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runHook, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('fast-check');
 
@@ -55,7 +55,8 @@ const COMMAND_PATH = path.join(__dirname, '..', 'commands', 'gsd', 'plan-review-
 const WORKFLOW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'plan-review-convergence.md');
 const CONFIG_DOC_PATH = path.join(__dirname, '..', 'docs', 'CONFIGURATION.md');
 const PLAN_PHASE_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'plan-phase.md');
-const PLANNER_REVIEWS_PATH = path.join(__dirname, '..', 'gsd-core', 'references', 'planner-reviews.md');
+const RECORD_PLANNING_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'plan-phase', 'steps', 'record-planning.md');
+const PLANNER_REVIEWS_PATH =path.join(__dirname, '..', 'gsd-core', 'references', 'planner-reviews.md');
 const PLAN_CHECKER_PATH = path.join(__dirname, '..', 'agents', 'gsd-plan-checker.md');
 const WORKFLOW_REVIEW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'review.md');
 
@@ -2853,12 +2854,17 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
   });
 
   test('plan-phase step 13b records the live count it reads, not an unassigned or pre-planning variable', (t) => {
-    const lines = splitWorkflowLines(fs.readFileSync(PLAN_PHASE_PATH, 'utf8'));
-    const head = lines.findIndex((line) => line.startsWith('## 13b. Record Planning Completion in STATE.md'));
+    // plan-phase.md § 13b reads this step file, which holds 13b and 13c: take section 13b only.
+    const all = splitWorkflowLines(fs.readFileSync(RECORD_PLANNING_PATH, 'utf8'));
+    const head = all.findIndex((line) => line.startsWith('## 13b. Record Planning Completion in STATE.md'));
     assert.ok(head >= 0, 'step 13b exists');
-    const open = lines.findIndex((line, i) => i > head && line === '```bash');
+    const next = all.findIndex((line, i) => i > head && line.startsWith('## '));
+    const lines = all.slice(head, next === -1 ? all.length : next);
+    const open = lines.indexOf('```bash');
     const close = lines.findIndex((line, i) => i > open && line === '```');
-    const fence = lines.slice(open + 1, close).join('\n');
+    assert.ok(open > 0 && close > open, 'step 13b carries its bash fence');
+    // Without the CLI bootstrap line, which would replace the gsd_run stub below.
+    const fence = lines.slice(open + 1, close).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
     const project = phaseProject(t, [['08-01-PLAN.md', null], ['08-02-PLAN.md', 'superseded'], ['08-03-PLAN.md', null]]);
     // #6257: the fence assigns its own phase number from the runtime placeholder and reads the curated name from the
     // ROADMAP and the live count from find-phase, so nothing is preset here: an unassigned variable would be an error.
@@ -2872,9 +2878,42 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
     assert.equal(out, 'STATE:state.planned-phase --phase 08 --name Demo --plans 2');
   });
 
-  test('the initial planning check keeps the physical count', () => {
-    const text = fs.readFileSync(WORKFLOW_PATH, 'utf8');
-    assert.ok(text.includes("PLAN_COUNT=$(gsd_run query find-phase \"${PHASE}\" | jq -r '.plan_count_all // 0')"), 'the planner-produced-nothing check stays physical (#3218)');
+  function initialCountFence() {
+    const lines = splitWorkflowLines(fs.readFileSync(WORKFLOW_PATH, 'utf8'));
+    const at = lines.findIndex((line) => line.startsWith('PLAN_COUNT=$(gsd_run'));
+    assert.ok(at >= 0, 'the initial planning check must assign PLAN_COUNT');
+    const open = lines.lastIndexOf('```bash', at);
+    const close = lines.indexOf('```', at);
+    assert.ok(open >= 0 && close > at, 'the initial planning check must carry its bash fence');
+    return lines.slice(open + 1, close).join('\n');
+  }
+
+  // #3218: "did initial planning write files" counts the superseded plans too; #7291: in the named workstream.
+  test('the initial planning check keeps the physical count', (t) => {
+    // Root: physical 2, live 1. Workstream foo: physical 3, live 2.
+    const project = phaseProject(t, [['08-01-PLAN.md', null], ['08-02-PLAN.md', 'superseded']]);
+    const workstream = path.join(project, '.planning', 'workstreams', 'foo');
+    const dir = path.join(workstream, 'phases', '08-demo');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(workstream, 'STATE.md'), '# State\n');
+    for (const [plan, status] of [['01', ''], ['02', 'status: superseded\n'], ['03', '']]) {
+      fs.writeFileSync(path.join(dir, `08-${plan}-PLAN.md`), `---\nphase: 08-demo\nplan: ${plan}\n${status}---\n# plan\n`);
+    }
+    const run = (args) => {
+      const script = [
+        'gsd_run() { printf "%s\\n" "$*" >>calls.log; node "$GSD_TOOLS_PATH" "$@"; }',
+        JQ_SHIM,
+        "PHASE='08'",
+        initialCountFence().replace('$ARGUMENTS', () => args),
+        'printf "%s" "$PLAN_COUNT"',
+      ].join('\n');
+      fs.writeFileSync(path.join(project, 'calls.log'), '');
+      const res = requireExited(runHook('-c', [script], { interpreter: 'bash', cwd: project, env: { ...process.env, GSD_TOOLS_PATH } }), 'initial PLAN_COUNT fence');
+      assert.equal(res.exitCode, 0, res.stderr);
+      return { count: res.stdout, calls: splitWorkflowLines(fs.readFileSync(path.join(project, 'calls.log'), 'utf8')).filter((line) => line !== '') };
+    };
+    assert.deepEqual(run('08'), { count: '2', calls: ['query find-phase 08'] });
+    assert.deepEqual(run('08 --ws foo'), { count: '3', calls: ['query find-phase --ws=foo 08'] });
   });
 });
 

@@ -21,7 +21,9 @@ import stateMod = require('./state.cjs');
 import modelProfilesMod = require('./model-profiles.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module
 import coreUtilsMod = require('./core-utils.cjs');
-const { findOrphanSummaries, findUnsummarizedPlans } = coreUtilsMod;
+const { findOrphanSummaries } = coreUtilsMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module (#7392)
+import planScanMod = require('./plan-scan.cjs');
 import { execGit, execArgvQuarantined, platformReadSync as safeReadFile } from './shell-command-projection.cjs';
 import { readOnlyGitEnv } from './read-only-git-env.cjs';
 import { tryWithinRoot } from './security.cjs';
@@ -63,7 +65,7 @@ import { realClock } from './clock.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { planningDir, withPlanningLock } = planningWorkspace;
-const { extractFrontmatter, parseMustHavesBlock } = frontmatterMod;
+const { extractFrontmatter, parseMustHavesBlock, PLAN_REQUIRED_FIELDS } = frontmatterMod;
 const { readStateHeadFreshness } = stateMod;
 
 /**
@@ -1806,8 +1808,7 @@ function cmdVerifyPlanStructure(ctx: ProjectContext, filePath: string, raw: bool
   // #4927: a plan the write tool reported as written but that ends mid-payload.
   errors.push(...scanPlanTruncation(content));
 
-  const required = ['phase', 'plan', 'type', 'wave', 'depends_on', 'files_modified', 'autonomous', 'must_haves'];
-  for (const field of required) {
+  for (const field of PLAN_REQUIRED_FIELDS) {
     if (fm[field] === undefined) errors.push(`Missing required frontmatter field: ${field}`);
   }
 
@@ -1984,7 +1985,7 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
 
   // #3183 (lint-plan-count-drift / ADR-3180 Decision 2): source plans/
   // summaries and their pairing from the single owner (scanPhasePlans +
-  // findUnsummarizedPlans/findOrphanSummaries) instead of a bespoke
+  // planCompletion/findOrphanSummaries) instead of a bespoke
   // root-only `-PLAN.md`/`-SUMMARY.md` filter and exact-suffix-stem
   // Set-diff. The prior pairing missed bare PLAN.md/SUMMARY.md, nested
   // (#3139 layout) plans, and any of the canonical pairing's other
@@ -2000,14 +2001,23 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
   }
   const { planFiles, summaryFiles } = scan.value;
 
-  const incompletePlans = findUnsummarizedPlans(planFiles, summaryFiles);
-  if (incompletePlans.length > 0) {
-    errors.push(`Plans without summaries: ${incompletePlans.join(', ')}`);
+  // #7392: a `status: blocked` SUMMARY is not a completion record; the error says which it is.
+  const { incompletePlans, blockedPlans } = planScanMod.planCompletion(phaseDir, planFiles, summaryFiles);
+  const blocked = new Set(blockedPlans);
+  const unsummarized = incompletePlans.filter((plan) => !blocked.has(plan));
+  if (unsummarized.length > 0) {
+    errors.push(`Plans without summaries: ${unsummarized.map(planScanMod.printableName).join(', ')}`);
+  }
+  if (blockedPlans.length > 0) {
+    errors.push(
+      `Plans not complete, their SUMMARY says status: blocked: ${blockedPlans.map(planScanMod.printableName).join(', ')}. ` +
+        'Run each plan again, or retire it with `status: superseded` in its PLAN frontmatter.',
+    );
   }
 
   const orphanSummaries = findOrphanSummaries(planFiles, summaryFiles);
   if (orphanSummaries.length > 0) {
-    warnings.push(`Summaries without plans: ${orphanSummaries.join(', ')}`);
+    warnings.push(`Summaries without plans: ${orphanSummaries.map(planScanMod.printableName).join(', ')}`);
   }
 
   emitVerbVerdict(
@@ -2015,6 +2025,7 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
       complete: errors.length === 0,
       phase: phaseInfo['phase_number'],
       plan_count: planFiles.length,
+      // Every SUMMARY file the scan lists, blocked ones included: not a count of completed plans.
       summary_count: summaryFiles.length,
       incomplete_plans: incompletePlans,
       orphan_summaries: orphanSummaries,
