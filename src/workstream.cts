@@ -442,7 +442,9 @@ function cmdWorkstreamComplete(ctx: ProjectContext, name: string | null | undefi
 
 function cmdWorkstreamSet(ctx: ProjectContext, name: string | null | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdWorkstreamSet');
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: --clear stands in the name slot; the registry declares it
   if (!name || name === '--clear') {
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: --clear stands in the name slot; the registry declares it
     if (name !== '--clear') {
       error('Workstream name required. Usage: workstream set <name> (or workstream set --clear to unset)');
     }

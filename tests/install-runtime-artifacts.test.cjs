@@ -7567,7 +7567,7 @@ describe('Gap 1 (end-to-end CLI): installed capability install uses the real hos
       delete env.GSD_TEST_MODE;
       const res = spawnSync(
         process.execPath,
-        [installedTools, 'capability', 'install', src, '--scope', 'global', '--yes', '--json'],
+        [installedTools, 'capability', 'install', src, '--scope', 'global', '--yes'],
         { cwd, env, encoding: 'utf8', timeout: CAPABILITY_INSTALL_TIMEOUT_MS },
       );
       const combined = `${res.stdout || ''}\n${res.stderr || ''}`;

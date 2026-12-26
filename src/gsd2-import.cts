@@ -34,6 +34,8 @@ import ioMod = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
 import frontmatterMod = require('./frontmatter.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cjs is an export= CommonJS module
+import cliSurface = require('./cli-surface.cjs');
 const { output } = ioMod;
 const { transliterateForSlug } = coreUtilsMod;
 const { stripFrontmatter } = frontmatterMod;
@@ -544,13 +546,11 @@ function writePlanningDir(artifacts: Map<string, string>, planningRoot: string):
 function cmdFromGsd2(args: string[], ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdFromGsd2');
   const cwd = ctx.projectRoot;
-  const force = args.includes('--force');
-  const dryRun = args.includes('--dry-run');
+  const { flags } = cliSurface.readVerbArgs(['from-gsd2', ...args], 'from-gsd2', ioMod.error, 1);
+  const force = flags.force as boolean;
+  const dryRun = flags['dry-run'] as boolean;
 
-  const pathIdx = args.indexOf('--path');
-  const projectDir = pathIdx >= 0 && args[pathIdx + 1]
-    ? path.resolve(cwd, args[pathIdx + 1])
-    : cwd;
+  const projectDir = flags.path ? path.resolve(cwd, flags.path as string) : cwd;
 
   const gsdDir = findGsd2Root(projectDir);
   if (!gsdDir) {
