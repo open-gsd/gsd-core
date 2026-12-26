@@ -1479,9 +1479,12 @@ describe('a gsd-* file of the user or of a plugin is not GSD\'s (#7539)', () => 
   test('a registration of a removed GSD hook is still taken out', (t) => {
     const root = sandbox(t);
     const dead = `node "${slashed(root)}/.claude/hooks/gsd-intel-index.js"`;
-    fs.mkdirSync(path.join(root, '.claude', 'hooks'), { recursive: true });
+    // Installed first: an unknown file in hooks/ of a folder with no manifest stops the installer's migration.
+    install(root, 'claude');
     fs.writeFileSync(path.join(root, '.claude', 'hooks', 'gsd-intel-index.js'), '// removed\n');
-    writeJson(claudeSettings(root), { hooks: { Stop: [{ hooks: [{ type: 'command', command: dead }] }] } });
+    const settings = readJson(claudeSettings(root));
+    (settings.hooks.Stop ??= []).push({ hooks: [{ type: 'command', command: dead }] });
+    writeJson(claudeSettings(root), settings);
     install(root, 'claude');
     assert.ok(!commandsOf(readJson(claudeSettings(root))).includes(dead));
   });
@@ -1497,5 +1500,57 @@ describe('a gsd-* file of the user or of a plugin is not GSD\'s (#7539)', () => 
     assert.deepStrictEqual([...new Set([...files, ...scripts, ...registered])].filter((file) => !isGsdHookName(file)), []);
     assert.deepStrictEqual(SHIPPED_HOOK_FILES.filter((file) => file.endsWith('.cmd') === false && !files.includes(file)), []);
     assert.strictEqual(isGsdHookName('gsd-mine.js'), false);
+  });
+});
+
+describe('the retired shell update check is taken out of a settings file (#7539)', () => {
+  for (const [name, exists] of [['is there', true], ['is missing', false]]) {
+    test(`gsd-check-update.sh, the script ${name}: a reinstall removes the entry`, (t) => {
+      const root = sandbox(t);
+      install(root, 'claude');
+      const file = path.join(root, '.claude', 'hooks', 'gsd-check-update.sh');
+      if (exists) fs.writeFileSync(file, '# retired\n');
+      const command = `bash "${slashed(file)}"`;
+      const settings = readJson(claudeSettings(root));
+      (settings.hooks.SessionStart ??= []).push({ hooks: [{ type: 'command', command }] });
+      writeJson(claudeSettings(root), settings);
+      install(root, 'claude');
+      assert.ok(!commandsOf(readJson(claudeSettings(root))).includes(command));
+    });
+  }
+});
+
+// An old installer wrote `<config>/get-shit-done/hooks/gsd-update-check.js` into Codex's config.toml. // gsd-allow-legacy-name
+describe('the old Codex update check below the config folder is GSD\'s (#7539)', () => {
+  for (const [action, args] of [['reinstall', []], ['uninstall', ['--uninstall']]]) {
+    for (const [name, inside, exists] of [
+      ['there, below the config folder', true, true],
+      ['missing, below the config folder', true, false],
+      ['there, outside the config folder', false, true],
+    ]) {
+      test(`${action}, the script ${name}: the section ${inside ? 'is removed' : 'stays'}`, (t) => {
+        const root = sandbox(t);
+        install(root, 'codex');
+        const base = inside ? path.join(root, '.codex') : path.join(root, 'else');
+        const script = path.join(base, 'get-shit-done', 'hooks', 'gsd-update-check.js'); // gsd-allow-legacy-name
+        if (exists) {
+          fs.mkdirSync(path.dirname(script), { recursive: true });
+          fs.writeFileSync(script, '//\n');
+        }
+        const config = path.join(root, '.codex', 'config.toml');
+        fs.appendFileSync(config, `\n[[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = 'node "${slashed(script)}"'\n`);
+        install(root, 'codex', args);
+        const left = fs.existsSync(config) ? fs.readFileSync(config, 'utf8') : '';
+        assert.strictEqual(left.includes(slashed(script)), !inside);
+      });
+    }
+  }
+});
+
+describe('the installer migration\'s list of bundled hook files (#7539, #3628)', () => {
+  test('is the list of shipped hooks without the Windows shims the installer generates', () => {
+    const { BUNDLED_GSD_HOOK_FILES } = require('../gsd-core/bin/lib/installer-migration-report.cjs');
+    assert.deepStrictEqual([...BUNDLED_GSD_HOOK_FILES].sort(),
+      SHIPPED_HOOK_FILES.filter((file) => !file.endsWith('.cmd')).map((file) => `hooks/${file}`).sort());
   });
 });
