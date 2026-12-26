@@ -304,3 +304,13 @@ Default to **major** if unclear. User can correct if needed.
 
 **Never ask "how severe is this?"** - just infer and move on.
 </severity_inference>
+
+## § 6 — canonicalizing the report after human UAT (#4663)
+
+The `--uat-only` form skips the verification-status blockers, because the report still reads
+`human_needed` at this point and the full predicate could never pass here. `passed` means at least
+one UAT check passed, with no row pending, blocked, failed, or skipped without a reason.
+
+## § 7 — complete_session's secure-phase step hook (#5105)
+
+The secure-phase handling specializes one `kind == "step"` hook of the generic step dispatch; it does not replace that dispatch. Each `skippedHooks` entry carries `capId`, `kind`, and `ref.skill`, so enablement resolves from either list. A skipped step stays enabled; only its re-dispatch is skipped (#5105).

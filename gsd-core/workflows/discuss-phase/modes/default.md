@@ -126,6 +126,9 @@ After each area is resolved (user says "Next area"), immediately write a checkpo
 
 **Checkpoint file:** `${phase_dir}/${padded_phase}-DISCUSS-CHECKPOINT.json`
 
+The checkpoint is structured state, not the canonical CONTEXT.md (`write_context`
+produces the canonical output).
+
 Schema: read `workflows/discuss-phase/templates/checkpoint.json` for the
 canonical structure — copy it and substitute the live values.
 

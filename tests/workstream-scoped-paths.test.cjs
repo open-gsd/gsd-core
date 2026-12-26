@@ -810,7 +810,7 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
     ['verify-phase-goal.md', 'gsd-${ref.skill}', '7'],
     ['verify-work.md', 'gsd-${ref.skill}', '{phase}'],
     ['auto-advance-dispatch.md', 'gsd-plan-phase', '7 --auto'],
-    ['loop-hook-dispatch.md', 'gsd-${ref.skill}', ''],
+    ['loop-hook-dispatch.md', 'gsd-${ref.skill}', '<phase argument>'],
   ];
 
   test('other workflows: without --ws every Skill() call passes what it passed before', () => {

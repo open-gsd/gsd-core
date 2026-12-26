@@ -3,7 +3,7 @@
  *
  * ADR-857 rollout phase 2d: extracted from core.cts (issue #881).
  * Owns active-phase discovery against the `.planning/phases/` tree
- * (`searchPhaseInDir`, `findPhaseInternal`) and archived-phase-dir
+ * (`searchPhaseInDir`, `resolvePhase`, `findPhaseInternal`) and archived-phase-dir
  * enumeration (`getArchivedPhaseDirs`), matching phase ids/tokens against
  * the filesystem. Also owns the silent naming projection and shared writer
  * tail (preflight, containment, directory creation, identity markers).
@@ -13,7 +13,8 @@
  * Dependencies:
  *   - node:fs / node:path (stdlib)
  *   - ./phase-id.cjs       (phaseDirectoryContext, customPhaseQuery, customPhaseDirectoryParts,
- *                           normalizePhaseName, matchPhaseDirs, phaseNumberForMatch)
+ *                           normalizePhaseName, matchPhaseDirs, phaseNumberForMatch,
+ *                           isForeignPrefixedPhaseQuery)
  *   - ./phase-id-display.cjs (milestone numeric canonicalization)
  *   - ./core-utils.cjs     (readSubdirectories, getPhaseFileStats, extractCanonicalPlanId, toPosixPath)
  *   - ./planning-workspace.cjs (planningDir, resolvePhaseIdConvention)

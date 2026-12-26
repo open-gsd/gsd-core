@@ -637,8 +637,9 @@ describe('CLI_SURFACE registry', () => {
     assert.ok(Object.isFrozen(CLI_SURFACE), 'CLI_SURFACE must be frozen');
   });
 
-  test('T-G5: agent-skills is workstream scoped', () => {
+  test('T-G5: agent-skills and loop.render-hooks are workstream scoped', () => {
     assert.equal(CLI_SURFACE['agent-skills'].workstreamScoped, true);
+    assert.equal(CLI_SURFACE['loop.render-hooks'].workstreamScoped, true);
   });
 });
 

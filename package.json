@@ -37,6 +37,7 @@
     "!scripts/lint-evaluation-scope-drift.allowlist.json",
     "!scripts/lint-gate-evidence-drift.cjs",
     "!scripts/lint-gate-positive-control.cjs",
+    "!scripts/static-checks/render-hooks-phase-sites.cjs",
     "!scripts/export-docs-site.cjs",
     "!scripts/export-docs-site.config.json",
     "!scripts/export-docs-site-page.cjs",

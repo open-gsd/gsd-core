@@ -53,7 +53,7 @@ This step is `onError: skip` at `discuss:post` / `plan:post` / `verify:post` -- 
 
 ## Step 2 -- Resolve target
 
-1. **Artifact.** Take the artifact from the `<arguments>` block; `--ws <name>` is never the artifact. If none is given (empty, or only `--ws <name>`), infer from the loop point: `discuss:post` → `CONTEXT.md`, `plan:post` → `PLAN.md`, `verify:post` → `SUMMARY.md`.
+1. **Artifact and phase.** Read the `<arguments>` block. Only `CONTEXT.md`, `PLAN.md` or `SUMMARY.md` is an artifact. Any other token is the phase: file that phase's artifact. `--ws <name>` is neither. If no artifact is given, infer from the loop point: `discuss:post` → `CONTEXT.md`, `plan:post` → `PLAN.md`, `verify:post` → `SUMMARY.md`.
 2. **Room.** Map artifact → room:
    - `CONTEXT.md` → `decisions`
    - `PLAN.md` → `planning`

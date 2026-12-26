@@ -12,7 +12,7 @@ Open `src/cli-surface.cts` and find the command's entry in `CLI_SURFACE`. The ke
 | is a switch | `booleanFlags` |
 | is a switch callers already pass that changes nothing | `ignoredFlags`: the command accepts it and does not list it as accepted; after the subcommand, outside the value slot of a value flag, it is dropped before the command reads its arguments. For `--json`, the commands that ignored it before their flags were declared are one closed list at the end of `src/cli-surface.cts`; do not add a new command to it |
 | must be given | `requiredFlags`, as well as `valueFlags` |
-| must have a value whenever it is passed | `nonEmptyFlags`, as well as `valueFlags` (`emptyValueFlags` / `emptyEqFlags` let a literal empty `''` / `--name=` through) |
+| must have a value whenever it is passed | `nonEmptyFlags`, as well as `valueFlags` (`emptyValueFlags` / `emptyEqFlags` let a literal empty `''` / `--name=` through; `emptyEqFlags` alone, without `nonEmptyFlags`, reads `--name=` as `''` and never refuses the flag) |
 | takes text that may itself start with `--` | `verbatimFlags`, as well as `valueFlags` (not with `eqFlags`, `optionalValueFlags`, `singleFlags` or `repeatableFlags`): the next token is the value, whatever it starts with |
 | may also be written `--name=value` | `eqFlags`, as well as `valueFlags` |
 | may be passed several times | `repeatableFlags`, as well as `valueFlags` |

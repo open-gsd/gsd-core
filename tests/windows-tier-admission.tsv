@@ -225,6 +225,7 @@ tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
 tests/live-config-guard.test.cjs	checks which OpenCode folder the guard watches, a path rule that differs by OS (#7019)
 tests/lockfile-cve-audit.test.cjs	baseline (#6551)
 tests/locking-bugs-1909-1916-1925-1927.test.cjs	baseline (#6551)
+tests/loop-render-hooks.test.cjs	#4030: joins the tier: case-variant --phase-dir, the filesystem there ignores case
 tests/map-codebase-instruction-refresh.test.cjs	#7107: runs the shipped map-codebase refresh fences under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/mcp-catalog.test.cjs	baseline (#6551)
 tests/mempalace-capture-headless-invocation.test.cjs	baseline (#6551)
@@ -325,6 +326,7 @@ tests/reapply-verify-hunks.test.cjs	baseline (#6551)
 tests/release-ancestry.test.cjs	baseline (#6551)
 tests/release-backmerge-invariants.test.cjs	baseline (#6551)
 tests/release-notes-real-os-5922.test.cjs	baseline (#6551)
+tests/render-hooks-phase-bind.process.test.cjs	#4030: joins the tier: shipped phase-bind fences under a real `bash`
 tests/render-hooks-workstream-6925.test.cjs	#6925: joins the tier: it runs every shipped shell block that calls `loop render-hooks` under bash with a stub gsd_run, the heredoc and sed parse of --ws and the `${GSD_WS:+--ws=${GSD_WS##* }}` expansion a real Windows Git Bash lane proves
 tests/repo-layout.test.cjs	baseline (#6551)
 tests/require-fs-op-fallback.rule.test.cjs	baseline (#6551)
