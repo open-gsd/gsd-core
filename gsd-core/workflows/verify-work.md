@@ -725,7 +725,7 @@ Run phase artifact scan to surface any open items before marking phase verified:
 gsd_run query audit-open --json
 ```
 
-Then read and execute `gsd-core/workflows/verify-work/steps/artifact-check-report.md`.
+Then read and execute `gsd-core/workflows/verify-work/steps/artifact-check-report.md`: lists open items, asks to proceed.
 </step>
 
 <step name="diagnose_issues">
