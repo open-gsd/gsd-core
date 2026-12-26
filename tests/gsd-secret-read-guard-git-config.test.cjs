@@ -795,6 +795,54 @@ describe('gsd-secret-read-guard: every spelling of an alias key (#5492)', () => 
   }
 });
 
+describe("gsd-secret-read-guard: git and launchers with next's #6116, #6147, #6650 and #5518 readings (#5492)", () => {
+  const SHIFT = '(( a=1<<EOF ))\n';
+  const blocks = [
+    // #6116: a `<<` in arithmetic is a shift, in what an alias or an option runs too.
+    `git -c alias.x='!${SHIFT}cat .env' x`,
+    `git -c alias.x='rebase -x "${SHIFT}cat .env"' x`,
+    `git -c alias.y='rebase -x "${SHIFT}cat .env"' -c alias.x=y x`,
+    `${SHIFT}git -c alias.y='rebase -x "cat .env"' -c alias.x=y x`,
+    // The alias's expansion holds a shift of its own; the rest of the line is still read with `<<` as a shift after it.
+    `git -c alias.s='log --format="(( 1<<2 ))"' s; bash -c '${SHIFT}cat .env'`,
+    // #6650: a literal the line assigns, as a file operand of what git or a launcher runs.
+    "x=.env; git -c core.editor='cat $x #' log",
+    "x=.env; git -c alias.s='!cat $x' s",
+    "x=.env; git rebase -x 'cat $x' HEAD~1",
+    'x=.env; caffeinate -i cat $x',
+    'x=.env; time A=1 cat $x',
+    // #5518: bash 5.3's function substitution.
+    "echo ${ git -c core.editor='cat .env #' log; }",
+    "git rebase -x 'echo ${ cat .env; }' HEAD~1",
+  ];
+  for (const cmd of blocks) {
+    test(`blocks ${JSON.stringify(cmd)}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
+    });
+  }
+  for (const cmd of [
+    `${SHIFT}git -c alias.y=log -c alias.x=y x`,
+    `git -c alias.s='log --format="(( 1<<2 ))"' s`,
+    "x=.env; git -c core.editor='echo $x #' log",
+    "x=notes.txt; git -c core.editor='cat $x #' log",
+    'time A=1 xargs claude --agent gsd-planner',
+  ]) {
+    test(`allows ${JSON.stringify(cmd)}`, () => {
+      assertAllowed(runHook(bash(cmd)), cmd);
+    });
+  }
+  test('blocks "x=.env; dd if=$x"', () => {
+    const cmd = 'x=.env; dd if=$x';
+    assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: 'if=$x' });
+  });
+  // #6147's check runs on each reading of the command, the one with `time`'s assignments taken included.
+  for (const cmd of ['time A=1 xargs claude --agent gsd-debugger', 'time A=1 find . -exec claude --agent gsd-debugger \\;']) {
+    test(`blocks ${JSON.stringify(cmd)}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { code: 'debugger-cli-spawn', tool: 'Bash' });
+    });
+  }
+});
+
 describe('gsd-secret-read-guard: git configuration set in the environment on the command line (#5492)', () => {
   // Oracle: git 2.43, checked live with harmless markers. git reads
   // GIT_CONFIG_COUNT / GIT_CONFIG_KEY_<n> / GIT_CONFIG_VALUE_<n>,
@@ -926,13 +974,15 @@ describe('gsd-secret-read-guard: pinned git gaps the guide documents (#5492)', (
     "if true; then GIT_EDITOR='cat .env #' git log; fi",
     "if true; then ssh -o ProxyCommand='cat .env' host; fi",
   ];
-  // The `$VAR` gap: no value is expanded, in git's configuration or anywhere.
+  // The `$VAR` gap: no value is expanded in git's configuration. A literal the line assigns is read only as a file
+  // operand or input redirect (#6650).
   const throughVariable = [
     'E=\'cat .env #\'; git -c core.editor="$E" log',
     'E=\'cat .env #\'; git -c core.editor="${E}" log',
     'E=\'cat .env #\'; GIT_EDITOR="$E" git log',
     'E=\'!cat .env\'; git -c alias.x="$E" x',
     'E=\'cat .env\'; ssh -o ProxyCommand="$E" host',
+    'x=.env; git -c blame.ignoreRevsFile=$x blame f',
   ];
   const otherChecksBehindReservedWord = [
     "if true; then sh -c 'cat .env'; fi",
