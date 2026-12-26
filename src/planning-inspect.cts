@@ -1016,7 +1016,7 @@ function buildPlanRows(
 
 /**
  * #7392: every plan with no completion record, by the shared rule (`scanPhasePlans`, then
- * `isSummaryFileBlocked`), over every directory under `phases/`, not only this milestone's rows,
+ * `classifySummaryFile`), over every directory under `phases/`, not only this milestone's rows,
  * for `/gsd:resume-work`. A directory that could not be read, or that is a link, is named in
  * `unread_dirs`, so an empty `files` is never a non-answer on its own. `report` is the same two
  * lists as lines for a shell (`--pick` would comma-join an array).

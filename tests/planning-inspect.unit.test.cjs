@@ -1352,7 +1352,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     );
   });
 
-  test('a SUMMARY only the halt read pairs, when unreadable, gets its own summary_unreadable', (t) => {
+  test('#7520: an unreadable SUMMARY only the halt read pairs leaves the plan incomplete and reads halted false', (t) => {
     const cwd = mkCwd();
     t.after(() => cleanup(cwd));
     const dir = buildHaltPhase(cwd);
@@ -1361,9 +1361,12 @@ describe('planning-inspect — halted plans (#5823)', () => {
 
     const result = buildPlanningInspect(resolveProjectContext(cwd));
     assert.deepStrictEqual(haltRows(result.phases[0]), [['01-06-scaffolding', false, false, []]]);
+    assert.strictEqual(result.phases[0].summary_count, 0, 'an unreadable SUMMARY is not a completion record');
+    assert.deepStrictEqual(result.incomplete_plans.files.map((f) => path.basename(f)), ['01-06-scaffolding-PLAN.md']);
     assert.deepStrictEqual(
       diagnosticRows(result, cwd).filter(([code]) => code === INSPECT_DIAGNOSTIC.SUMMARY_UNREADABLE),
-      [['summary_unreadable', '01-06-SUMMARY.md', 'Summary file could not be read; whether this plan halted is unknown.']],
+      [],
+      'no completion record means no halt read, so no summary_unreadable from it',
     );
   });
 
@@ -1511,7 +1514,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     assert.deepStrictEqual(byId.get('01-02').blocked_by, ['a-01-01']);
   });
 
-  test('a SUMMARY two plans halt-pair with, when unreadable, is named once', (t) => {
+  test('#7520: an unreadable SUMMARY two plans halt-pair with leaves both incomplete, and the halt read does not run', (t) => {
     const cwd = mkCwd();
     t.after(() => cleanup(cwd));
     const dir = buildHaltPhase(cwd);
@@ -1520,9 +1523,18 @@ describe('planning-inspect — halted plans (#5823)', () => {
     fs.mkdirSync(path.join(dir, '01-06-SUMMARY.md'), { recursive: true });
 
     const result = buildPlanningInspect(resolveProjectContext(cwd));
+    assert.deepStrictEqual(haltRows(result.phases[0]), [
+      ['01-06-alpha', false, false, []],
+      ['01-06-beta', false, false, []],
+    ]);
+    assert.strictEqual(result.phases[0].summary_count, 0);
+    assert.deepStrictEqual(
+      result.incomplete_plans.files.map((f) => path.basename(f)),
+      ['01-06-alpha-PLAN.md', '01-06-beta-PLAN.md'],
+    );
     assert.deepStrictEqual(
       diagnosticRows(result, cwd).filter(([code]) => code === INSPECT_DIAGNOSTIC.SUMMARY_UNREADABLE),
-      [['summary_unreadable', '01-06-SUMMARY.md', 'Summary file could not be read; whether this plan halted is unknown.']],
+      [],
     );
   });
 

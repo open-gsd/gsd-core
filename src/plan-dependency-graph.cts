@@ -181,16 +181,32 @@ function readSummaryFrontmatterPrefix(summaryPath: string): string | null {
 }
 
 /**
+ * #7520: what a SUMMARY file is worth as a plan's completion record, in one
+ * read: 'completion' (a readable regular file whose frontmatter does not
+ * declare `status: blocked` — a readable SUMMARY with no `status` key counts,
+ * and `status: halted` stays counted per #2830), 'blocked' (readable, `status:
+ * blocked`, #3345), or 'unreadable' (could not be opened or read, or is not a
+ * regular file: missing, no read permission, dangling symlink, directory, FIFO
+ * or device, #5789). Before #7520 an unreadable SUMMARY kept its
+ * filename-existence meaning (fail-open, #3345); it is not a completion record
+ * now — a plan whose SUMMARY cannot be read is not finished.
+ */
+function classifySummaryFile(summaryPath: string): 'completion' | 'blocked' | 'unreadable' {
+  const content = readSummaryFrontmatterPrefix(summaryPath);
+  if (content === null) return 'unreadable';
+  if (content.length === 0) return 'completion';
+  return isBlockedStatus(extractFrontmatter(content, summaryPath)['status']) ? 'blocked' : 'completion';
+}
+
+/**
  * #3345: read a SUMMARY file's frontmatter `status` (bounded-prefix read) and
  * report whether it declares `status: blocked`. Returns false — never throws —
- * on a missing/unreadable/malformed/non-regular SUMMARY, so an unreadable file
- * degrades to the pre-#3345 filename-existence behaviour rather than breaking
- * any caller. Fail-open by design, mirroring `isPlanSuperseded`'s posture.
+ * on a missing/unreadable/malformed/non-regular SUMMARY: its status is not
+ * `blocked`. Whether the file counts as a completion record at all is
+ * `classifySummaryFile`'s answer (#7520), not this predicate's.
  *
- * Callers: plan-scan.cts only for completion: `scanPhasePlans` (count side) and
- * `planCompletion` (#7392), which every reader that lists or gates on the plans
- * without a completion record goes through, so the counts and the lists cannot
- * re-diverge. milestone.cts's `cmdRequirementsReadyIds` (#7319) calls it too.
+ * Callers: milestone.cts's `cmdRequirementsReadyIds` (#7319); the #5789 parity
+ * tests pin it against `isSummaryFileHalted`.
  */
 function isSummaryFileBlocked(summaryPath: string): boolean {
   const content = readSummaryFrontmatterPrefix(summaryPath);
@@ -375,5 +391,8 @@ export = {
   // and the read side (phase-plan-index) so the two cannot diverge.
   isBlockedStatus,
   isSummaryFileBlocked,
+  // #7520: completion-record classifier (readable and not `status: blocked`),
+  // the one answer every completion reader goes through.
+  classifySummaryFile,
   isSummaryFileCompleted,
 };

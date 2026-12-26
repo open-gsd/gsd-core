@@ -20,7 +20,7 @@ import planningScopeMod = require('./planning-scope.cjs');
 const { SCOPE } = planningScopeMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
-const { isSummaryFileBlocked } = planDependencyGraphMod;
+const { classifySummaryFile } = planDependencyGraphMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7392: CommonJS import of the shared escape set
 import ioMod = require('./io.cjs');
 const { INVISIBLE_OR_BIDI_RE, escapeInvisible } = ioMod;
@@ -225,18 +225,15 @@ function scanPhasePlans(phaseDir: string): PhaseScanResult {
   // 30-GAPCLOSURE-SUMMARY.md) must not inflate summary_count or flip a phase to
   // Complete when plans are still missing summaries. summaryFiles (the array)
   // still holds every summary on disk for callers that read/list them.
-  //
-  // #3345: a SUMMARY whose frontmatter declares `status: blocked` is a failure
-  // record, not a completion record — it is dropped from the COUNTABLE pairing
-  // set before matching. The bounded-prefix status read is the SHARED predicate
-  // (plan-dependency-graph.cjs's isSummaryFileBlocked) that phase.cts's read
-  // path also filters through, so the count and the `incomplete` list cannot
-  // diverge. Fail-open: a SUMMARY with no `status` key, or one that cannot be read,
-  // keeps its pre-#3345 filename-existence meaning — untouched projects are
-  // byte-for-behaviour identical. `status: halted` stays counted (#2830: a
-  // designed stop still writes a completion record).
+
+  // #3345/#7520: classifySummaryFile (plan-dependency-graph.cjs) decides what a SUMMARY is
+  // worth, the same answer phase.cts's read path gets: `status: blocked` is a failure record
+  // (#3345); one that cannot be read (missing, no read permission, dangling link, directory,
+  // FIFO, device) is not a completion record either (#7520, reversing the #3345 fail-open
+  // rule for unreadable files). A readable SUMMARY with no `status` key counts, and
+  // `status: halted` stays counted (#2830: a designed stop still writes a completion record).
   const countableSummaryFiles = summaryFiles.filter(
-    (f) => !isSummaryFileBlocked(join(phaseDir, f)),
+    (f) => classifySummaryFile(join(phaseDir, f)) === 'completion',
   );
   const summaryCount = countMatchedSummaries(planFiles, countableSummaryFiles);
 
@@ -288,24 +285,38 @@ function scheduledPlanFiles(scan: PhaseScanResult, includeSuperseded = false): s
 
 /**
  * #7392: which of `planFiles` have no completion record, for every reader that lists or gates on
- * them. A SUMMARY that declares `status: blocked` is not a completion record; `status: halted` is.
- * Each SUMMARY is read once per call. `blockedPlans` are the incomplete plans whose SUMMARY is the
- * blocked one, so a message can say that and not "no SUMMARY".
+ * them. `classifySummaryFile` (#7520) says what each SUMMARY is: a readable one that does not
+ * declare `status: blocked` is a completion record (`status: halted` is); a readable `status: blocked`
+ * one is a failure record; one that cannot be read is neither. `blockedPlans` are the incomplete
+ * plans whose SUMMARY is the blocked one, `unreadablePlans` those whose SUMMARY cannot be read, so a
+ * message can say which and not "no SUMMARY". Each SUMMARY is read once per call.
  */
 function planCompletion(
   phaseDir: string,
   planFiles: string[],
   summaryFiles: string[],
-): { completionSummaries: string[]; incompletePlans: string[]; blockedPlans: string[] } {
+): {
+  completionSummaries: string[];
+  incompletePlans: string[];
+  blockedPlans: string[];
+  unreadablePlans: string[];
+  unreadableSummaries: string[];
+} {
   const completionSummaries: string[] = [];
   const blockedSummaries: string[] = [];
+  const unreadableSummaries: string[] = [];
   for (const file of summaryFiles) {
-    (isSummaryFileBlocked(join(phaseDir, file)) ? blockedSummaries : completionSummaries).push(file);
+    const kind = classifySummaryFile(join(phaseDir, file));
+    if (kind === 'blocked') blockedSummaries.push(file);
+    else if (kind === 'unreadable') unreadableSummaries.push(file);
+    else completionSummaries.push(file);
   }
   const incompletePlans = findUnsummarizedPlans(planFiles, completionSummaries);
   const withoutSummary = new Set(findUnsummarizedPlans(incompletePlans, blockedSummaries));
   const blockedPlans = incompletePlans.filter((plan) => !withoutSummary.has(plan));
-  return { completionSummaries, incompletePlans, blockedPlans };
+  const withoutReadableSummary = new Set(findUnsummarizedPlans(incompletePlans, unreadableSummaries));
+  const unreadablePlans = incompletePlans.filter((plan) => !withoutReadableSummary.has(plan));
+  return { completionSummaries, incompletePlans, blockedPlans, unreadablePlans, unreadableSummaries };
 }
 
 /**

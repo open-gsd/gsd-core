@@ -1172,13 +1172,15 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // extractCanonicalPlanId, which only ever handled the root-canonical
   // `-PLAN.md`/`-SUMMARY.md` naming form.
   //
-  // #3345/#7392: planCompletion owns the rule, so a SUMMARY declaring
-  // `status: blocked` reads as NO completion record here — has_summary false,
-  // the plan lands in `incomplete` — exactly matching the count side. Fail-open
-  // on a SUMMARY with no status key / unreadable file (filename fallback);
-  // `status: halted` stays summarized (#2830 designed stop). summaryFileByPlanId
-  // below still indexes EVERY summary on disk because the halted lookup is a
-  // file resolution for reading status, not a completion pairing.
+  // #3345/#7392/#7520: planCompletion owns the rule, so a SUMMARY declaring
+  // `status: blocked` or one that cannot be read (missing, no read permission,
+  // dangling link, directory, ...) reads as NO completion record here —
+  // has_summary false, the plan lands in `incomplete` — exactly matching the
+  // count side. A readable SUMMARY with no status key counts (filename
+  // fallback); `status: halted` stays summarized (#2830 designed stop).
+  // summaryFileByPlanId below still indexes EVERY summary on disk because the
+  // halted lookup is a file resolution for reading status, not a completion
+  // pairing.
   //
   // Paired over every live plan, the set `phase complete` gates on, so `completion` also sees a loosely
   // named plan (a bare `PLAN.md` beside no canonical one) that this index does not schedule.
@@ -7252,7 +7254,12 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
     );
   }
-  const { incompletePlans: unsummarizedPlans, blockedPlans } = planScanMod.planCompletion(
+  const {
+    incompletePlans: unsummarizedPlans,
+    blockedPlans,
+    unreadablePlans,
+    unreadableSummaries,
+  } = planScanMod.planCompletion(
     phaseFullDir,
     coverageScan.planFiles,
     coverageScan.summaryFiles,
@@ -7262,12 +7269,18 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     // regardless of --json-errors. Path traversal sequences are not a
     // code-execution vector here (printed only, never reopened from the message).
     const blocked = new Set(blockedPlans);
+    const unreadable = new Set(unreadablePlans);
     const listed = unsummarizedPlans
       .slice(0, 20)
-      .map((plan) => `${planScanMod.printableName(plan)}${blocked.has(plan) ? ' (status: blocked)' : ''}`)
+      .map((plan) => `${planScanMod.printableName(plan)}${blocked.has(plan) ? ' (status: blocked)' : unreadable.has(plan) ? ' (SUMMARY unreadable)' : ''}`)
       .join(', ');
     const rerunNote = blocked.size > 0
       ? ' Run a blocked plan again.'
+      : '';
+    // #7520: an unreadable SUMMARY is not a completion record; name the file and the remedy.
+    const unreadableMore = unreadableSummaries.length > 20 ? ` (and ${unreadableSummaries.length - 20} more)` : '';
+    const unreadableNote = unreadable.size > 0
+      ? ` Unreadable SUMMARY: ${unreadableSummaries.slice(0, 20).map(planScanMod.printableName).join(', ')}${unreadableMore}. Restore read access ${unreadableSummaries.length === 1 ? 'to it' : 'to them'}, or remove ${unreadableSummaries.length === 1 ? 'it' : 'them'}.`
       : '';
     const more = unsummarizedPlans.length > 20 ? ` (and ${unsummarizedPlans.length - 20} more)` : '';
     // Audit surface (#2648 review M1): name how many plans were excluded as
@@ -7282,9 +7295,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       ? ` ${supersededCount} plan(s) excluded as status: superseded (retired).`
       : '';
     error(
-      `Phase ${phaseNum} cannot be completed: ${unsummarizedPlans.length} plan(s) have no completion record (no *-SUMMARY.md, or one with \`status: blocked\`): ${listed}${more}.` +
+      `Phase ${phaseNum} cannot be completed: ${unsummarizedPlans.length} plan(s) have no completion record (no *-SUMMARY.md, or one with \`status: blocked\` or that cannot be read): ${listed}${more}.` +
         supersededNote +
         rerunNote +
+        unreadableNote +
         ` Execute the plans and write their summaries, or retire a plan with machine-readable \`status: superseded\` frontmatter (#2349) if it was deliberately dropped — a retired plan is excluded from this gate. ` +
         `Completing a phase with unexecuted plans is what lost an entire promised deliverable silently (#2648).`,
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,

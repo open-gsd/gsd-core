@@ -103,8 +103,8 @@ interface PhaseSearchResult {
   plans: string[];
   summaries: string[];
   /**
-   * Plan filenames with no completion record: no matching SUMMARY, or one whose `status` is `blocked`
-   * (#7392). A `halted` SUMMARY is a completion record (#2830).
+   * Plan filenames with no completion record: no matching SUMMARY, one whose `status` is `blocked`
+   * or one that cannot be read (#7392, #7520). A `halted` SUMMARY is a completion record (#2830).
    */
   incomplete_plans: string[];
   has_research: boolean;

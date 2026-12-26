@@ -71,7 +71,7 @@ import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans } = planScanMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-dependency-graph.cjs is an export= CommonJS module (#7319)
 import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
-const { isSummaryFileBlocked, isSummaryFileHalted } = planDependencyGraphMod;
+const { classifySummaryFile, isSummaryFileHalted } = planDependencyGraphMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
 import phaseLocatorMod = require('./phase-locator.cjs');
 const { phaseDirectoryOptions, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
@@ -455,11 +455,11 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
     return;
   }
   const siblingPlanFiles = phaseScan.planFiles.filter((f) => f !== currentRelative);
-  // #7319: a `blocked` or `halted` SUMMARY does not finish a plan here. Canonical
-  // pairing via countMatchedSummaries (root+nested, all three naming forms).
+  // #7319: a `blocked` or `halted` SUMMARY does not finish a plan here. #7520: nor does one that
+  // cannot be read. Canonical pairing via countMatchedSummaries (root+nested, all three naming forms).
   const finishedSummaries = phaseScan.summaryFiles.filter((f) => {
     const summaryPath = path.join(phaseDir, f);
-    return !isSummaryFileBlocked(summaryPath) && !isSummaryFileHalted(summaryPath);
+    return classifySummaryFile(summaryPath) === 'completion' && !isSummaryFileHalted(summaryPath);
   });
   const isFinished = (planFile: string): boolean => countMatchedSummaries([planFile], finishedSummaries) > 0;
   // The executor writes its SUMMARY before it asks; without one, the asking plan holds nothing.

@@ -2294,7 +2294,7 @@ describe('#7392: a blocked plan stays incomplete', () => {
     const result = runGsdToolsCaptured(['state', 'advance-plan'], tmpDir);
     assert.strictEqual(result.exitCode, 0, result.stderr);
     assert.match(result.stdout, /plans_outstanding/);
-    assert.match(result.stderr, /no completion record \(no SUMMARY\.md, or one with status: blocked\) \(01-02-PLAN\.md\)/);
+    assert.match(result.stderr, /no completion record \(no SUMMARY\.md, or one with status: blocked or that cannot be read\) \(01-02-PLAN\.md\)/);
     assert.match(result.stderr, /status: superseded/);
   });
 
@@ -2467,6 +2467,139 @@ describe('#7392: a blocked plan stays incomplete', () => {
     assert.match(roadmap, /\*\*Plans:\*\* 2\/2 plans complete/);
     assert.match(roadmap, /\| 1\. Demo \| 2\/2 \|/);
     assert.doesNotMatch(roadmap, /3\/2/);
+  });
+});
+
+// #7520: an unreadable SUMMARY (a directory, a dangling link, a file that cannot be opened) is not
+// a completion record. Every completion reader reports the plan as incomplete, and `phase complete`
+// names the SUMMARY file and the remedy. The directory-in-file-position case is unreadable on every
+// platform without chmod; the dangling-link case is skipped where the OS refuses file symlinks.
+describe('#7520: an unreadable SUMMARY is not a completion record', () => {
+  let tmpDir;
+  afterEach(() => { if (tmpDir) { cleanup(tmpDir); tmpDir = null; } });
+
+  const writePlan = (dir, name, frontmatter) =>
+    fs.writeFileSync(path.join(dir, name), ['---', ...frontmatter, '---', ''].join('\n'));
+  const writeSummary = (dir, name, status) =>
+    fs.writeFileSync(path.join(dir, name), `---\nstatus: ${status}\n---\n`);
+
+  // 01-01 complete, 01-02 SUMMARY is a directory (unreadable), 01-03 no SUMMARY; verification passed.
+  function fixture() {
+    tmpDir = createTempProject('gsd-7520-');
+    const planning = path.join(tmpDir, '.planning');
+    const phaseDir = path.join(planning, 'phases', '01-demo');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), [
+      '# Roadmap', '',
+      '- [ ] **Phase 1: Demo**', '',
+      '## Phase Details', '',
+      '### Phase 1: Demo',
+      '**Goal**: demo',
+      '**Plans:** 3 plans', '',
+      'Plans:',
+      '- [ ] 01-01-PLAN.md',
+      '- [ ] 01-02-PLAN.md',
+      '- [ ] 01-03-PLAN.md', '',
+      '## Progress', '',
+      '| Phase | Plans Complete | Status | Completed |',
+      '|-------|----------------|--------|-----------|',
+      '| 1. Demo | 0/3 | Not started | - |', '',
+    ].join('\n'));
+    fs.writeFileSync(
+      path.join(planning, 'STATE.md'),
+      '---\nstatus: executing\n---\n\n# Project State\n\n## Current Position\n\nPhase: 1\nPlan: 1 of 3\nStatus: Executing\nLast activity: 2026-01-01\n',
+    );
+    ['01', '02', '03'].forEach((n, i) => {
+      writePlan(phaseDir, `01-${n}-PLAN.md`, [
+        `wave: ${i + 1}`, 'objective: demo', 'autonomous: true',
+        ...(i === 0 ? [] : ['depends_on:', `  - 01-0${i}`]),
+      ]);
+    });
+    writeSummary(phaseDir, '01-01-SUMMARY.md', 'complete');
+    fs.mkdirSync(path.join(phaseDir, '01-02-SUMMARY.md'));
+    fs.writeFileSync(path.join(phaseDir, '01-VERIFICATION.md'), '---\nstatus: passed\n---\n');
+    return phaseDir;
+  }
+
+  function query(args) {
+    const result = runGsdTools(args, tmpDir);
+    assert.ok(result.success, `${args.join(' ')} should succeed: ${result.error}`);
+    return result.output;
+  }
+  const files = (...ids) => ids.map((id) => `${id}-PLAN.md`);
+  const init = () => JSON.parse(query(['init', 'execute-phase', '1']));
+  const planIndex = () => JSON.parse(query(['phase-plan-index', '1', '--json']));
+  const phaseComplete = () => runGsdTools(['--json-errors', 'phase', 'complete', '1'], tmpDir);
+  function verifyCompleteness() {
+    const result = runGsdTools(['verify', 'phase-completeness', '1'], tmpDir);
+    assert.ok(result.exitCode === 0 || result.exitCode === 1, `no verdict: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+  const inspectIncomplete = () => query(['planning', 'inspect', '--pick', 'incomplete_plans.files'])
+    .trim().split(',').filter(Boolean).map((f) => path.basename(f));
+
+  test('phase complete refuses naming the unreadable SUMMARY file and the remedy, and writes nothing', () => {
+    fixture();
+    const before = [
+      fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8'),
+      fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8'),
+    ];
+    const result = phaseComplete();
+    assert.strictEqual(result.success, false, 'an unreadable SUMMARY is not a completion record');
+    const error = JSON.parse(result.error);
+    assert.strictEqual(error.reason, 'phase_plan_coverage_incomplete');
+    assert.match(error.message, /2 plan\(s\) have no completion record/);
+    assert.match(error.message, /01-02-PLAN\.md \(SUMMARY unreadable\)/);
+    assert.match(error.message, /Unreadable SUMMARY: 01-02-SUMMARY\.md\. Restore read access to it, or remove it\./);
+    assert.match(error.message, /status: superseded/);
+    assert.deepEqual([
+      fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8'),
+      fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8'),
+    ], before);
+  });
+
+  test('every completion reader agrees the unreadable SUMMARY leaves its plan incomplete', () => {
+    fixture();
+    const expected = files('01-02', '01-03');
+    assert.deepEqual(planIndex().incomplete, ['01-02', '01-03'], 'phase-plan-index');
+    assert.strictEqual(planIndex().completion, 'incomplete');
+    assert.deepEqual(init().incomplete_plans, expected, 'init execute-phase');
+    assert.deepEqual(inspectIncomplete(), expected, 'planning inspect');
+    assert.deepEqual(verifyCompleteness().incomplete_plans, expected, 'verify phase-completeness');
+    assert.match(verifyCompleteness().errors.join('\n'), /01-02-SUMMARY\.md/);
+    assert.match(verifyCompleteness().errors.join('\n'), /Restore read access to it, or remove it/);
+    assert.strictEqual(JSON.parse(query(['roadmap', 'update-plan-progress', '1'])).complete, false, 'roadmap update-plan-progress');
+    assert.strictEqual(phaseComplete().success, false, 'phase complete');
+  });
+
+  test('a readable SUMMARY with no status key still counts everywhere', () => {
+    const phaseDir = fixture();
+    fs.rmdirSync(path.join(phaseDir, '01-02-SUMMARY.md'));
+    fs.writeFileSync(path.join(phaseDir, '01-02-SUMMARY.md'), '# Summary\n');
+    writeSummary(phaseDir, '01-03-SUMMARY.md', 'halted');
+    fs.writeFileSync(path.join(phaseDir, '01-VERIFICATION.md'), '---\nstatus: passed\n---\n');
+    assert.deepEqual(planIndex().incomplete, [], 'phase-plan-index');
+    assert.deepEqual(init().incomplete_plans, [], 'init execute-phase');
+    assert.strictEqual(JSON.parse(query(['roadmap', 'update-plan-progress', '1'])).complete, true, 'roadmap update-plan-progress');
+    const result = phaseComplete();
+    assert.ok(result.success, result.error);
+  });
+
+  test('a dangling SUMMARY link is unreadable too: phase complete names it and phase-plan-index agrees', (t) => {
+    const phaseDir = fixture();
+    fs.rmdirSync(path.join(phaseDir, '01-02-SUMMARY.md'));
+    try {
+      fs.symlinkSync(path.join(phaseDir, 'missing-summary-target.md'), path.join(phaseDir, '01-02-SUMMARY.md'));
+    } catch {
+      return t.skip('file symlinks are not available to this user');
+    }
+    const gate = phaseComplete();
+    assert.strictEqual(gate.success, false);
+    const error = JSON.parse(gate.error);
+    assert.match(error.message, /01-02-PLAN\.md \(SUMMARY unreadable\)/);
+    assert.match(error.message, /Unreadable SUMMARY: 01-02-SUMMARY\.md\. Restore read access to it, or remove it\./);
+    assert.deepEqual(planIndex().incomplete, ['01-02', '01-03']);
+    return undefined;
   });
 });
 
