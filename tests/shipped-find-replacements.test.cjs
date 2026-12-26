@@ -285,7 +285,7 @@ function runAll(shell, cwd, bodies, refuseFind, env = {}) {
   const [first, ...rest] = result.stdout.split('\n');
   assert.match(first, /^@@PWD ./, `${shell}: the first line names the folder; exit ${result.exitCode}\n${result.stderr}`);
   const here = `${first.slice('@@PWD '.length).trimEnd()}/`;
-  for (const line of rest.map((text) => text.replaceAll(here, ''))) {
+  for (const line of rest.map((text) => text.replaceAll(here, '<here>/'))) {
     if (line.startsWith('@@')) out.set(id = line.slice(2), []);
     else if (line.trim() && id) out.get(id).push(line.trim().replace(/^\.\//, '').replace(/\/{2,}/g, '/').replace(/^(\d+)\s+(?:\.\/)?/, '$1 '));
   }
@@ -344,7 +344,7 @@ describe('#7473: shipped snippets list, without find, what their find call liste
     fs.symlinkSync(real, link, 'dir');
     const list = (cwd) => runAll('bash', cwd, [['list', 'echo "$PLANNING_ROOT/a b.md"; echo "2 $PWD/c.md"']], true, { PWD: cwd }).out.get('list');
     assert.deepEqual(list(link), list(real));
-    assert.deepEqual(list(real), ['.planning/a b.md', '2 c.md']);
+    assert.deepEqual(list(real), ['2 <here>/c.md', '<here>/.planning/a b.md'], 'an absolute path stays apart from a relative one');
   });
 
   /** A temp tree holding `files`, a git repository, removed when the test ends. */
