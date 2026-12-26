@@ -348,7 +348,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: Foundation\n- [ ] w\n');
     git(tmpDir, 'add', '-A');
     git(tmpDir, 'commit', '-q', '-m', 'phase');
-    const script = `set -u\ngsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${beginPhaseFence()}`;
+    const script = `set -u\nGSD_WS=\ngsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${beginPhaseFence()}`;
     const run = requireExited(runHook('-s', [], { interpreter: 'bash', input: script, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH }) }), 'begin-phase fence');
     assert.strictEqual(run.exitCode, 0, run.stderr);
     assert.ok(!isTracked(tmpDir), 'the index no longer holds state.json');
