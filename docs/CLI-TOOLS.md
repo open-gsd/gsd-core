@@ -444,9 +444,10 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
 - a later phase folder that the removal would renumber is a link (also with
   `--force`): move the folder it points to into its place, or remove the link by
   hand, then retry;
-- the phase is neither in `ROADMAP.md` nor a folder (also with `--force`);
-- `ROADMAP.md` or `.planning/phases` was modified at or after the command
-  started (also with `--force`); see below;
+- no folder and no `ROADMAP.md` entry that the command can remove is found for
+  the phase (also with `--force`); a table row left for it is removed by hand;
+- `ROADMAP.md` or `.planning/phases` was modified after the command started, or
+  carries a time in the future (also with `--force`); see below;
 - without `--force`, the phase folder or any folder below it holds a summary, or
   `plans` is a file or a link that leads nowhere. For this check a summary is
   any `.md` name with "summary" in it, in any case, so a plan whose slug says
@@ -478,29 +479,35 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
 
 What the refusal over an unfinished removal, and `W034`, say. Before the first
 rename, `phase remove` writes `.planning/.removing-record.json`: the phase's
-number and title, its folder, the planned folder renames, and hashes of
-`ROADMAP.md` and `STATE.md` as they were. Just before `ROADMAP.md` is written it
+number and title, the planned folder renames, and a hash of `ROADMAP.md` as it
+was. Just before `ROADMAP.md` is written it
 adds the hash of the new text, and after `STATE.md` it marks the removal as
 written. A record is read only when it is a regular file of at most 1 MiB and
 every folder name in it is one plain path segment with no control character.
 
-The text is facts, then the same closing sentences in every case. It gives no
+The text is facts, then fixed closing sentences. It gives no
 steps to undo or repeat the removal. Each fact is given only when it is known:
 
 - which phase was being removed (quoted and cut short);
 - whether `ROADMAP.md` is the text from before, the text the removal wrote,
   neither, or whether that cannot be told (no readable record, an unreadable
-  `ROADMAP.md`, or a record marked written while the old text is there);
+  `ROADMAP.md`, or a record marked written while the old text is there). A
+  removal that does not change `ROADMAP.md`, because it has no entry there, says
+  that once it is marked written;
 - the folders that carry new numbers now, as now (was old), at most five and a
   count of the rest;
-- that `.removing-ROADMAP.md` holds the `ROADMAP.md` from before;
+- that `.removing-ROADMAP.md` holds the `ROADMAP.md` from before, or is a changed
+  copy when its text is not the recorded one (with no readable record, only that
+  it is the copy);
 - where each set-aside folder is, that it may hold the only copy of the phase's
   files, and, when it is a link, that it is a link. The folder is not read.
 
 The closing sentences are: "Do not run `phase remove` again yet: a number may
 name another phase now. Compare the folders in phases/ and the count in STATE.md
 with ROADMAP.md and make them agree. Look into the set-aside folder and move out
-what you need before you delete it. Then delete what is named."
+what you need before you delete it. Then delete the `.removing-` entries in
+.planning/ and .planning/phases/, and nothing else." The sentence about the
+set-aside folder is left out when there is none.
 
 Order of a `phase remove` (every convention):
 
@@ -540,13 +547,31 @@ Order of a `phase remove` (every convention):
    record too), and `phase remove` refuses while it is there.
 
 Under the lock, `phase remove` refuses, changing nothing, when `ROADMAP.md` or
-the `.planning/phases` folder was modified at or after the start of its own
-process: another command changed the phases after this one was started, so a
-number may name another phase than it did. Check `ROADMAP.md`, then run it again
-if the phase is still to be removed. This covers a second `phase remove` that
-waits for the lock. A command started after the first one is complete is a new
-request: it is run against the numbers as they are then, so
-`phase remove 5 && phase remove 4` removes both.
+the `.planning/phases` folder was modified after the command started: another
+command changed the phases after this one was started, so a number may name
+another phase than it did. Check `ROADMAP.md`, then run it again if the phase is
+still to be removed. The start is that of the `gsd-tools` process, or, for a
+caller in a running process, the moment of the call; a change in the same
+millisecond counts as before it. As its last change under the locks, a removal
+gives `.planning/phases` (without that folder, `ROADMAP.md`) the time of then, so
+a command started before the first one released the lock is refused. A command
+started later is a new request: it is run against the numbers as they are then,
+so `phase remove 5 && phase remove 4` removes both.
+
+Where this can miss, or refuse more:
+
+- A process counts as started a short while after it was spawned, so a second
+  command spawned less than about 50 ms before the first one ends counts as
+  started after it.
+- A file system that keeps coarse file times (1 to 2 s) can miss a change.
+- A file time on a whole second is compared with the start cut to that second,
+  so on such a file system two commands in a row can be refused; run the second
+  one again.
+- A removal that cannot set the time (another user owns the folder) succeeds all
+  the same, and a command started in its last moments is not refused.
+- A time in the future, from another machine's clock for example, is refused
+  with the file and its time: check that no other command is running, then save
+  the file again (for the folder, create a file in it and delete it).
 
 One more limit is accepted: once the folder has its `.removed-` name the removal is
 complete, even if the command is killed before it reports, so running the same

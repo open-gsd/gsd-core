@@ -3999,6 +3999,8 @@ function underCallersPlanningLock<T>(rewrite: () => T): T {
 
 interface PhaseRemoveOptions {
   force?: boolean;
+  /** When the command started, in ms since the epoch; the moment of the call where none is given (#7521). */
+  startedAt?: number;
 }
 
 /**
@@ -5896,14 +5898,60 @@ function removeRemovalFiles(ctx: ProjectContext, targetPhase: string, copy: stri
 }
 
 /**
- * #7521: whether ROADMAP.md or the phases/ folder was modified at or after the start of this process. A
- * command started after another one is complete is a new request.
+ * #7521: why ROADMAP.md or the phases/ folder keeps a command that started at `startedAt` from removing a
+ * phase, null when both are older. A command started after another one is complete is a new request. A
+ * file time on a whole second may come from a file system that keeps no finer one, so the start is then
+ * taken to that second as well.
  */
-function changedSinceStart(planning: string, clock: { now(): number } = Date): boolean {
-  const started = clock.now() - process.uptime() * 1000;
-  return ['ROADMAP.md', 'phases'].some(
-    (name) => (fs.statSync(path.join(planning, name), { throwIfNoEntry: false })?.mtimeMs ?? -Infinity) >= started,
-  );
+function changedSinceStart(ctx: ProjectContext, planning: string, startedAt: number): string | null {
+  const times = ['ROADMAP.md', 'phases'].flatMap((name) => {
+    const file = path.join(planning, name);
+    const stats = fs.statSync(file, { throwIfNoEntry: false });
+    return stats === undefined ? [] : [{ name, file, time: stats.mtimeMs }];
+  });
+  const future = times.find(({ time }) => Math.floor(time) > Date.now());
+  if (future) {
+    const again = future.name === 'phases' ? 'create a file in it and delete it' : 'save the file again';
+    return `${shownPath(ctx, future.file)} was modified at ${new Date(future.time).toISOString()}, which is in the future, `
+      + 'so it cannot be told whether another command changed the phases after this one was started. Nothing was changed. '
+      + `A clock may differ: check that no other command is running, then ${again}.`;
+  }
+  const changed = times.some(({ time }) => (time % 1000 === 0
+    ? time >= Math.floor(startedAt / 1000) * 1000
+    : Math.floor(time) > startedAt));
+  return changed
+    ? 'another command changed the phases after this one was started. Nothing was changed. '
+      + 'Check ROADMAP.md, then run it again if the phase is still to be removed.'
+    : null;
+}
+
+/**
+ * #7521: the last change a removal makes under its locks: the phases/ folder, or ROADMAP.md where there is
+ * none, is given the time of now, so a command started before this refuses. A time that cannot be set
+ * does not fail a removal that is done.
+ */
+function stampRemoval(planning: string): void {
+  const now = Date.now();
+  // A whole second would be read as a coarse file time.
+  const stamp = new Date(now % 1000 === 0 ? now - 1 : now);
+  for (const name of ['phases', 'ROADMAP.md']) {
+    try {
+      fs.utimesSync(path.join(planning, name), stamp, stamp);
+      return;
+    } catch (err) {
+      if (codeOf(err) !== 'ENOENT') return;
+    }
+  }
+}
+
+/** Which file `file` under `dir` is and how it was last written, so a rewritten one is told apart (#7521). */
+function removalFileInstance(dir: string, file: string): string {
+  try {
+    const { dev, ino, size, mtimeNs } = fs.lstatSync(path.join(dir, file), { bigint: true });
+    return `${file}\0${dev}:${ino}:${size}:${mtimeNs}`;
+  } catch {
+    return `${file}\0`;
+  }
 }
 
 /** What a message says about a copy that stayed. */
@@ -5963,7 +6011,7 @@ function summaryFilesAtRisk(phaseDir: string): SummaryFilesAtRisk {
   return {
     files,
     uncounted: files.filter((file) => !counted.includes(file)),
-    instances: files.map((file) => phaseLocatorMod.removalFileInstance(phaseDir, file)),
+    instances: files.map((file) => removalFileInstance(phaseDir, file)),
   };
 }
 
@@ -6035,6 +6083,7 @@ function cmdPhaseRemove(
   options: PhaseRemoveOptions,
   raw: boolean,
 ): void {
+  const startedAt = options.startedAt ?? Date.now();
   requireProjectContext(ctx, 'cmdPhaseRemove');
   if (!targetPhase) error('phase number required for phase remove');
 
@@ -6057,7 +6106,11 @@ function cmdPhaseRemove(
   const statePath = path.join(planning, 'STATE.md');
   let removal: PhaseRemoval | null = null;
   try {
-    removal = withPlanningLock(ctx, () => withStateLock(statePath, () => removePhaseFromPlanning(ctx, targetPhase, options, raw)));
+    removal = withPlanningLock(ctx, () => withStateLock(statePath, () => {
+      const done = removePhaseFromPlanning(ctx, targetPhase, { ...options, startedAt }, raw);
+      if (done !== null) stampRemoval(planning);
+      return done;
+    }));
   } catch (err) {
     // Only taking the STATE.md lock can run out of a lock budget here. A planning lock that cannot be taken
     // says why itself, as under `phase add`.
@@ -6139,7 +6192,7 @@ function deleteSetAsideFolder(
 function removePhaseFromPlanning(
   ctx: ProjectContext,
   targetPhase: string,
-  options: PhaseRemoveOptions,
+  options: PhaseRemoveOptions & { startedAt: number },
   raw: boolean,
 ): PhaseRemoval | null {
   const planning = planningDir(ctx);
@@ -6191,12 +6244,8 @@ function removePhaseFromPlanning(
     error(`Cannot remove phase ${targetPhase}: ${shown(phasesDir)} is a link that leads nowhere. Nothing was changed. Repair it, then retry.`);
   }
   // #7521: the same number may name another phase than it did when this command was typed.
-  if (changedSinceStart(planning)) {
-    error(
-      `Phase ${targetPhase}: another command changed the phases after this one was started. Nothing was changed. `
-      + 'Check ROADMAP.md, then run it again if the phase is still to be removed.',
-    );
-  }
+  const changed = changedSinceStart(ctx, planning, options.startedAt);
+  if (changed !== null) error(`Phase ${targetPhase}: ${changed}`);
   const removeConvention = resolvePhaseIdConvention(ctx);
   const removeContext = removeConvention === 'bracket'
     ? bracketWriteContext(ctx, loadConfig(ctx))
@@ -6600,7 +6649,10 @@ function removePhaseFromPlanning(
   // The bracket convention has refused this above.
   if (!removeContext && targetDir === null && roadmapParserMod.getRoadmapPhaseInternal(ctx, targetPhase) === null
     && !updateRoadmapAfterPhaseRemoval(roadmapPath, targetPhase, isDecimal, parseInt(normalized, 10), ctx, false, stableIds, [], null).updated) {
-    error(`Phase ${targetPhase} is not in ROADMAP.md and has no folder. Nothing was changed.`);
+    error(
+      `Phase ${targetPhase}: no folder and no ROADMAP.md entry that this command can remove was found. Nothing was changed. `
+      + 'If a row for it is in a table there, remove the row by hand.',
+    );
   }
 
   // #7521: whatever the delete, the renames or the rewrites would fail on is refused before the first of them.
@@ -6661,10 +6713,8 @@ function removePhaseFromPlanning(
     version: 1,
     phase: removeContext ? renderPhaseId(bracketPhaseId(removeContext, removedInt, removedSubphase)) : targetPhase,
     title: removeContext ? bracketTitle : roadmapParserMod.getRoadmapPhaseInternal(ctx, roadmapId)?.phase_name ?? null,
-    folder: targetDir,
     renames: toRenumber.map(({ from, to }) => [from, to]),
     before: phaseLocatorMod.removalHash(roadmapBefore),
-    state: phaseLocatorMod.removalFileHash(statePath),
   };
   const mode = fs.statSync(roadmapPath).mode & 0o777;
   const saveRecord = (): void => platformRestoreFileSync(recordPath, phaseLocatorMod.removalRecordBytes(record), { mode });
@@ -6885,8 +6935,9 @@ function removePhaseFromPlanning(
     ));
   }
 
-  // #7521: everything is written, and the record says so: with no ROADMAP.md entry nothing else shows it
-  // for certain. A record that cannot be rewritten does not undo a removal that is complete.
+  // #7521: ROADMAP.md and STATE.md are written, and the record says so: a later refusal needs that where
+  // ROADMAP.md reads the same before and after. A record that cannot be rewritten does not undo a removal
+  // that is complete.
   record.stage = 'written';
   try { saveRecord(); } catch { /* it is deleted below */ }
 

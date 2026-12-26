@@ -1523,15 +1523,11 @@ interface RemovalRecord {
   /** The phase as the command was asked for it, and its title, null when ROADMAP.md has none. */
   phase: string;
   title: string | null;
-  /** The folder of the removed phase, null when it has none. */
-  folder: string | null;
   /** The folder renames, old and new name, in the order they are made. */
   renames: [string, string][];
   /** ROADMAP.md before, and the text to be written, from just before that write. */
   before: string;
   after?: string;
-  /** STATE.md before, null when there was none. */
-  state: string | null;
   /** Set once ROADMAP.md and STATE.md are written. */
   stage?: 'written';
 }
@@ -1550,7 +1546,6 @@ function removalFileHash(file: string): string | null {
 /** #7521: the record in `planning`, null unless it is a readable one of this shape. Its paths are only printed. */
 function readRemovalRecord(planning: string): RemovalRecord | null {
   const text = (value: unknown): boolean => typeof value === 'string';
-  const textOrNull = (value: unknown): boolean => value === null || text(value);
   // A folder name is one plain path segment with no control character, no longer than a file system takes.
   const segment = (value: unknown): boolean => typeof value === 'string' && value.length <= 255
     && !/[/\\\p{Cc}]/u.test(value) && !['', '.', '..'].includes(value);
@@ -1559,9 +1554,8 @@ function readRemovalRecord(planning: string): RemovalRecord | null {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.size > 2 ** 20) return null;
     const record = JSON.parse(fs.readFileSync(file, 'utf-8')) as RemovalRecord;
-    const valid = record.version === 1 && text(record.phase) && textOrNull(record.title)
-      && (record.folder === null || segment(record.folder))
-      && text(record.before) && (record.after === undefined || text(record.after)) && textOrNull(record.state)
+    const valid = record.version === 1 && text(record.phase) && (record.title === null || text(record.title))
+      && text(record.before) && (record.after === undefined || text(record.after))
       && (record.stage === undefined || record.stage === 'written')
       && Array.isArray(record.renames)
       && record.renames.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(segment));
@@ -1585,17 +1579,8 @@ function renamesMade(planning: string, { renames }: RemovalRecord): [string, str
   const folders = new Set(names);
   let made = renames.length;
   while (made > 0 && !(folders.has(renames[made - 1][1]) && !folders.has(renames[made - 1][0]))) made -= 1;
-  return renames.slice(0, made).reverse();
-}
-
-/** #7521: which file `file` under `dir` is and how it was last written, so a rewritten one is told apart. */
-function removalFileInstance(dir: string, file: string): string {
-  try {
-    const { dev, ino, size, mtimeNs } = fs.lstatSync(path.join(dir, file), { bigint: true });
-    return `${file}\0${dev}:${ino}:${size}:${mtimeNs}`;
-  } catch {
-    return `${file}\0`;
-  }
+  // A folder moved or deleted by hand since is not one to name.
+  return renames.slice(0, made).reverse().filter(([, now]) => folders.has(now));
 }
 
 const UNTOLD_REWRITE = 'It cannot be told whether that removal rewrote ROADMAP.md';
@@ -1605,13 +1590,22 @@ function removalRoadmapFact(planning: string, { before, after, stage }: RemovalR
   const current = removalFileHash(path.join(planning, 'ROADMAP.md'));
   if (current === null) return `${UNTOLD_REWRITE}, because ROADMAP.md cannot be read.`;
   if (current === before) {
-    return stage === 'written' && after !== before
-      ? `${UNTOLD_REWRITE}: its record says it was written, and it is the text from before.`
-      : 'ROADMAP.md is the text from before that removal.';
+    if (stage !== 'written') return 'ROADMAP.md is the text from before that removal.';
+    return after === before
+      ? 'That removal does not change ROADMAP.md.'
+      : `${UNTOLD_REWRITE}: its record says it was written, and it is the text from before.`;
   }
   return current === after
     ? 'ROADMAP.md is the text that removal wrote.'
     : 'ROADMAP.md is neither the text from before that removal nor the text it wrote.';
+}
+
+/** #7521: what the ROADMAP.md copy of a removal holds, as far as the record tells. */
+function removalCopyFact(planning: string, record: RemovalRecord | null): string {
+  if (record === null) return 'is the copy that removal made of ROADMAP.md.';
+  const held = removalFileHash(path.join(planning, UNFINISHED_REMOVAL_ROADMAP));
+  if (held === null) return 'is the copy that removal made of ROADMAP.md, and it cannot be read.';
+  return held === record.before ? 'holds the ROADMAP.md from before.' : 'is a changed copy of ROADMAP.md.';
 }
 
 /**
@@ -1635,7 +1629,7 @@ function unfinishedRemovalAdvice(planning: string, names: string[]): string {
     }
   }
   const copy = names.find((name) => path.posix.basename(name) === UNFINISHED_REMOVAL_ROADMAP);
-  if (copy !== undefined) facts.push(`${quotedLeftover(copy)} holds the ROADMAP.md from before.`);
+  if (copy !== undefined) facts.push(`${quotedLeftover(copy)} ${removalCopyFact(planning, record)}`);
   // Temporary files and the link an undo makes start with the names of the two files.
   const asides = names.filter((name) => ![UNFINISHED_REMOVAL_ROADMAP, UNFINISHED_REMOVAL_RECORD]
     .some((file) => path.posix.basename(name).startsWith(file)));
@@ -1653,8 +1647,9 @@ function unfinishedRemovalAdvice(planning: string, names: string[]): string {
     ...facts,
     'Do not run `phase remove` again yet: a number may name another phase now.',
     'Compare the folders in phases/ and the count in STATE.md with ROADMAP.md and make them agree.',
-    'Look into the set-aside folder and move out what you need before you delete it.',
-    'Then delete what is named.',
+    ...(asides.length > 0 ? ['Look into the set-aside folder and move out what you need before you delete it.'] : []),
+    // Names only the leftovers: the facts above quote live phase folders too.
+    `Then delete the \`${UNFINISHED_REMOVAL_PREFIX}\` entries in .planning/ and .planning/phases/, and nothing else.`,
   ].join(' ');
 }
 
@@ -1664,8 +1659,6 @@ export = {
   UNFINISHED_REMOVAL_RECORD,
   unfinishedRemovalList,
   removalHash,
-  removalFileHash,
-  removalFileInstance,
   removalRecordBytes: (record: RemovalRecord): Buffer => Buffer.from(JSON.stringify(record)),
   unfinishedRemovalAdvice,
   createPhaseDirectories,
