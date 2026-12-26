@@ -12336,10 +12336,10 @@ describe('T6 section-splice characterization — begin-phase', () => {
     try {
       fs.writeFileSync(path.join(d, '.planning', 'STATE.md'), STATE_NO_CURRENT_POS);
       const result = runGsdTools(['state', 'begin-phase', '--phase', '1', '--name', 'Setup'], d);
-      assert.ok(result.success, `Command failed: ${result.error}`);
-      const output = JSON.parse(result.output);
-      // Expect phase and phase_name in the response even if fields weren't updated
-      assert.strictEqual(output.phase, '1', 'phase must be reported in response');
+      // #7461 row 6: no line can name the phase, so the write is refused and the message says which to add.
+      assert.strictEqual(result.success, false);
+      assert.match(result.error, /state begin-phase refused[\s\S]*\bPhase:/);
+      assert.strictEqual(fs.readFileSync(path.join(d, '.planning', 'STATE.md'), 'utf-8'), STATE_NO_CURRENT_POS);
     } finally {
       cleanup(d);
     }

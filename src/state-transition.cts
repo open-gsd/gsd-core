@@ -16,7 +16,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { stateReplaceField, stateExtractField, stateFieldRead, stateFieldWriteTarget, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, stateCurrentPositionSection, isStateTemplateDefault, leadingCalendarDate } from './state-document.cjs';
+import { stateReplaceField, stateExtractField, stateFieldRead, stateFieldWriteTarget, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, stateCurrentPositionSection, isCurrentPositionHeading, isStateTemplateDefault, leadingCalendarDate } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
 import { isStateSectionTarget, type StateSectionTarget } from './state-document.cjs';
@@ -1821,17 +1821,18 @@ function beginPhaseCore(
     }
   };
 
-  // #3127 idempotency guard: if Status already contains "Executing Phase N" for
-  // the current phase number, this is a resume (e.g. --wave N continue). Skip
-  // the first-time-only fields so mid-flight state (Current Plan, Total Plans,
-  // Current Phase Name, Last Activity Description) is preserved.
+  // #3127 idempotency guard: `Status` says "Executing Phase N" for this phase and
+  // no pointer spelling names another one, so this is a resume (e.g. --wave N
+  // continue). Skip the first-time-only fields so mid-flight state (Current Plan,
+  // Total Plans, Current Phase Name, Last Activity Description) is preserved.
   // Extract from body (not full content) so the YAML `status:` key cannot
   // shadow the body Status field (#1255).
   const currentStatus = stateExtractField(body, 'Status') || '';
   const isAlreadyExecuting = new RegExp(
-    `Executing Phase\\s+${escapeRegex(String(intent.phaseNumber))}\\b`,
+    // `3` is not the `3` of `3.1` or `30`.
+    `Executing Phase\\s+${escapeRegex(String(intent.phaseNumber))}(?![A-Za-z0-9]|[.-][A-Za-z0-9])`,
     'i',
-  ).test(currentStatus);
+  ).test(currentStatus) && !pointerNamesAnotherPhase(content, body, intent.phaseNumber, deps.sourcePath);
 
   // Status update (applies on both first-time and resume — Status is always refreshed).
   tryField('Status', `Executing Phase ${intent.phaseNumber}`);
@@ -1914,15 +1915,16 @@ type FrontmatterValue = string | string[] | Record<string, unknown>;
 type Frontmatter = Record<string, FrontmatterValue>;
 
 /**
- * Find the `## Current Position` section, return its `{start, end}` byte
- * offsets in `body` (end is exclusive — first byte of the next section or
- * body.length). Returns `null` when the section is absent.
+ * Find the Current Position section by the readers' heading rule
+ * (`isCurrentPositionHeading`), return its `{start, end}` byte offsets in `body`.
+ * It ends at any heading of level 2 or deeper (end is exclusive). Returns `null`
+ * when the section is absent.
  *
  * ADR-1372 T6: tokenizeHeadings-based locator (fence-aware).
  */
 export function locateCurrentPosition(body: string): { start: number; end: number } | null {
   const hs = tokenizeHeadings(body);
-  const idx = hs.findIndex(h => h.level === 2 && /^current\s+position$/i.test(h.text));
+  const idx = hs.findIndex(isCurrentPositionHeading);
   if (idx === -1) return null;
   const h = hs[idx];
   const lines = body.split('\n');
@@ -1981,6 +1983,21 @@ function executingPhaseOtherThan(body: string, planned: string | number): string
   const id = phaseIdMod.parsePhaseFromProse(line).phase;
   const plannedId = phaseIdMod.parsePhaseFromProse(String(planned)).phase ?? String(planned);
   return id === null || samePhaseToken(id, plannedId) ? null : id;
+}
+
+/** Whether `current_phase`, `Current Phase` or the Current Position `Phase` line names a phase other than `phase`. */
+function pointerNamesAnotherPhase(content: string, body: string, phase: string | number, sourcePath?: string): boolean {
+  const idOf = (value: unknown): string | null => (typeof value === 'string' || typeof value === 'number'
+    ? parsePhaseFromProse(String(value)).phase : null);
+  const own = idOf(phase) ?? String(phase);
+  return [
+    extractFrontmatter(content, sourcePath)['current_phase'],
+    stateExtractField(body, 'Current Phase'),
+    stateExtractField(sliceCurrentPositionSection(body) ?? '', 'Phase'),
+  ].some((value) => {
+    const id = idOf(value);
+    return id !== null && !samePhaseToken(id, own);
+  });
 }
 
 /** #6509: a value interpolated into the `Also planned:` line stays one plain, `;`-free line. */
@@ -2124,12 +2141,12 @@ function mutateCurrentPositionResume(
   const fenceMask = maskFences(body.slice(span.start, span.end));
   let sectionBody = fenceMask.masked;
 
-  const resumeActivity = `Last activity: ${today} — Phase ${intent.phaseNumber} execution resumed (wave continue)`;
+  const resumeActivity = `${today} — Phase ${intent.phaseNumber} execution resumed (wave continue)`;
   if (/^Last activity:/im.test(sectionBody)) {
-    sectionBody = sectionBody.replace(/^Last activity:.*$/im, resumeActivity);
+    sectionBody = sectionBody.replace(/^Last activity:.*$/im, `Last activity: ${resumeActivity}`);
     updated.push('Last activity (resume)');
   } else {
-    // Pipe-table format fallback (#1255).
+    // Bold or pipe-table format fallback (#1255): the value carries no label.
     const replaced =
       stateReplaceField(sectionBody, 'Last Activity', resumeActivity) ??
       stateReplaceField(sectionBody, 'Last activity', resumeActivity);
@@ -3007,7 +3024,7 @@ function plannedPhaseCore(
   }
 
   // #1255: body-field replacements operate on body only.
-  const { existingFm, body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
+  const { body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
   let body = initialBody;
 
   // #6509: another phase is executing, so the planning record must not displace it. The executing phase's Phase /
@@ -3029,6 +3046,20 @@ function plannedPhaseCore(
   if (statusAfter !== null && statusAfter !== body) {
     body = statusAfter;
     updated.push('Status');
+  }
+
+  // The header spellings of the pointer move with the `Phase:` line.
+  const numbered = stateReplaceField(body, 'Current Phase', String(intent.phaseNumber));
+  if (numbered !== null && numbered !== body) {
+    body = numbered;
+    updated.push('Current Phase');
+  }
+  if (intent.phaseName !== null) {
+    const named = stateReplaceField(body, 'Current Phase Name', intent.phaseName);
+    if (named !== null && named !== body) {
+      body = named;
+      updated.push('Current Phase Name');
+    }
   }
 
   // Total Plans in Phase — system-derived; always replaced when a count is given.
@@ -3070,18 +3101,11 @@ function plannedPhaseCore(
   // Phase is system-derived, always replaced (Knuth invariant does not apply);
   // Status / Last activity stay template-aware.
   const beforePos = body;
-  // #5369: with no --name the label reuses the curated frontmatter name (when it is a real one), so the
-  // body line and the frontmatter agree on it (the #3834 reassert keeps that name in frontmatter). A
-  // status fragment a pre-fix write left there is never copied back into the name slot.
-  const curatedName = existingFm['current_phase_name'];
-  const labelName = intent.phaseName
-    ?? (typeof curatedName === 'string' && curatedName.trim() !== '' && !phaseIdMod.isPlannedPhaseStatusPhrase(curatedName)
-      ? curatedName.trim()
-      : null);
+  // The label carries the name the caller settled for this phase number, or none.
   body = mutateCurrentPositionForAdvance(
     body,
     {
-      phase: `${intent.phaseNumber}${labelName ? ` (${labelName})` : ''} — READY TO EXECUTE`,
+      phase: `${intent.phaseNumber}${intent.phaseName ? ` (${intent.phaseName})` : ''} — READY TO EXECUTE`,
       status: plannedStatus,
       lastActivity: `${today} — Phase ${intent.phaseNumber} planning complete`,
     },

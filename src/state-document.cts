@@ -1031,11 +1031,14 @@ export function stateCurrentPositionSlice(body: string): string | null {
   return stateCurrentPositionSection(body)?.body ?? null;
 }
 
+/** A heading that opens Current Position, for the readers and the writers alike: the first one wins. */
+export function isCurrentPositionHeading(h: HeadingToken): boolean {
+  return (h.level === 2 || h.level === 3) && h.text.trim().toLowerCase() === 'current position';
+}
+
 /** The Current Position section with its place in `body`. */
 export function stateCurrentPositionSection(body: string): ReturnType<typeof collectSection> {
-  const isCurrentPosition = (h: HeadingToken): boolean =>
-    (h.level === 2 || h.level === 3) && h.text.trim().toLowerCase() === 'current position';
-  return collectSection(body, isCurrentPosition, { levelBounded: true });
+  return collectSection(body, isCurrentPositionHeading, { levelBounded: true });
 }
 
 /**

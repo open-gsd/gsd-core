@@ -145,6 +145,9 @@ import { resolveProjectContext, requireProjectContext, type ProjectContext } fro
 // it introduces no cycle on this path.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import milestoneLockMod = require('./milestone-lock.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import roadmapMod = require('./roadmap.cjs');
+const { lookupRoadmapPhase } = roadmapMod;
 const { transitionCore, StatePlansNoLineError, applyStatePreservation, sliceCurrentPositionSection, stateReplaceProgressPercent, formatProgressMachineSegment } = stateTransitionMod;
 
 function replaceStateBodyField(
@@ -171,25 +174,9 @@ function replaceCurrentPositionFieldValue(
   value: string,
 ): string {
   const { body, reassemble } = stateTransitionMod.beginFrontmatterReassembly(content, statePath);
-  const headings = tokenizeHeadings(body);
-  const index = headings.findIndex((heading) =>
-    heading.level === 2 && /^current\s+position$/i.test(heading.text),
-  );
-  if (index === -1) return content;
-
-  const heading = headings[index];
-  const lines = body.split('\n');
-  const headingLine = lines[heading.line - 1] ?? '';
-  const start = heading.offset + headingLine.length + 1;
-  let end = body.length;
-  for (let next = index + 1; next < headings.length; next++) {
-    if (headings[next].level < 2) continue;
-    end = headings[next].offset;
-    if (end > 0 && body[end - 1] === '\n') end -= 1;
-    if (end > 0 && body[end - 1] === '\r') end -= 1;
-    end = Math.max(start, end);
-    break;
-  }
+  const span = stateTransitionMod.locateCurrentPosition(body);
+  if (span === null) return content;
+  const { start, end } = span;
 
   const section = body.slice(start, end);
   if (stateExtractField(section, field) !== expected) return content;
@@ -223,6 +210,7 @@ import {
   shouldPreserveExistingProgress,
   stateExtractField,
   stateFieldRead,
+  fieldContinuationEnd,
   stateFieldWriteTarget,
   stateCurrentPositionSection,
   stateFieldValue,
@@ -763,11 +751,6 @@ let _stateStealSeq = 0;
 // — updatePerformanceMetricsSection's row-INSERT branch — now locates the
 // table via findTableStartOffset/insertTableRow, name-addressed and
 // header-order-agnostic like the update/sum halves of the same function.
-
-// ─── ADR-1372 T6: seam-based section splice helper ───────────────────────────
-
-// The stop predicate of the regex lookahead `(?=\n##|$)`: any heading with level ≥ 2.
-const STOP_H2_PLUS = (lv: number): boolean => lv >= 2;
 
 function cmdStateLoad(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateLoad');
@@ -2134,6 +2117,9 @@ function refuseStateWrite(command: string, statePath: string, result: StateWrite
   if (result.subjectMismatch !== null) {
     parts.push(`the phase pointer names ${named(result.subjectMismatch.pointer ?? 'nothing')}`);
   }
+  // What a phase operation says to do about its refusal.
+  const hint = result.data?.['hint'];
+  if (typeof hint === 'string') parts.push(hint);
   // A fence left open hides what follows it from every reader; say where it starts.
   try {
     const open = markdownFencedBlocks(readStateNonBlocking(statePath).split('\n'), { document: true })
@@ -2186,6 +2172,7 @@ function writeStateDeclared(
     expected?: 'transition';
     /** How the sync runs, where it differs from a full resync. */
     sync?: Omit<stateTransitionMod.StateTransactionInit, 'snapshot'>;
+    pointerMove?: 'enter';
   },
   options: ApplyStateWriteIntentOptions = {},
 ): StateWriteIntentResult & { readonly data: Record<string, unknown> } {
@@ -2196,11 +2183,22 @@ function writeStateDeclared(
       subject: declaration.subject,
       syncRefresh: 'expected',
       ...(declaration.expected !== undefined ? { expected: declaration.expected } : {}),
+      ...(declaration.pointerMove !== undefined ? { pointerMove: declaration.pointerMove } : {}),
     },
   );
   const result = applyStateWriteIntent(statePath, intent, declaration.changes, ctx, options);
   if (!result.ok) refuseStateWrite(command, statePath, result);
   return { ...result, data: result.data ?? {} };
+}
+
+/** `text` without the lines that `field`'s value wraps onto. */
+function stateWithoutWrappedLines(text: string, field: string): string {
+  const read = stateFieldRead(text, field);
+  if (read === null) return text;
+  const newline = text.indexOf('\n', read.at);
+  if (newline === -1) return text;
+  const lineEnd = text[newline - 1] === '\r' ? newline - 1 : newline;
+  return text.slice(0, lineEnd) + text.slice(fieldContinuationEnd(text, lineEnd));
 }
 
 /** The report keys every section command adds to its payload. */
@@ -6317,7 +6315,37 @@ type StateDeclaredChange =
   // #7459: these work out their change from the locked text; #7460: `advance-plan` also from the plan files.
   | { readonly op: 'refresh-progress-line' }
   | { readonly op: 'clear-paused-status' }
-  | { readonly op: 'advance-plan' };
+  | { readonly op: 'advance-plan' }
+  | StatePhaseOperation;
+
+/**
+ * #7461: the three operations on the current phase. Each names its phase and
+ * works out its change from the locked text. `claim.restore`, set by
+ * `begin-phase` when it takes the milestone claim, puts the claim file back.
+ */
+type StatePhaseOperation =
+  | {
+      readonly op: 'begin-phase';
+      readonly phase: string;
+      readonly name?: string | null;
+      readonly plans?: number | null;
+      readonly claim?: { restore?: () => void };
+    }
+  | { readonly op: 'planned-phase'; readonly phase: string; readonly name?: string | null; readonly plans?: number | null }
+  | { readonly op: 'complete-phase'; readonly phase: string };
+
+const STATE_PHASE_OPS: ReadonlyArray<string> = Object.freeze(['begin-phase', 'planned-phase', 'complete-phase']);
+
+/** What a phase operation settles under the lock, for the executor to judge the write by. */
+interface StateSettled {
+  /** A null value removes the key. */
+  readonly authoritativeFm?: Record<string, unknown>;
+  readonly required?: ReadonlyArray<stateTransitionMod.StateFieldAssertion>;
+  /** The write moves no pointer: another phase is executing, or the file names no phase. */
+  readonly pointerMove?: null;
+}
+
+type StatePhaseOpResult = StateTransitionResult & StateSettled;
 
 /** One thing a write was asked for and left alone. */
 type StateSkippedRow = { field: string; reason: string; continuation?: string };
@@ -6606,6 +6634,10 @@ function findStatePointerMoveMismatch(
 function stateTransitionPointers(changes: ReadonlyArray<StateDeclaredChange>): { write: boolean; phases: string[] } {
   const rows = changes.flatMap((change) => {
     if (change.op === 'advance-plan') return [stateTransitionMod.stateTransitionPointer({ kind: 'advancePlan' })];
+    // A phase operation is a pointer write by kind and names its phase, like its transition.
+    if (change.op === 'begin-phase' || change.op === 'planned-phase' || change.op === 'complete-phase') {
+      return [{ write: change.op !== 'planned-phase', phase: change.phase }];
+    }
     return change.op === 'transition' ? [stateTransitionMod.stateTransitionPointer(change.transition)] : [];
   });
   return { write: rows.some((row) => row.write), phases: rows.flatMap((row) => row.phase ?? []) };
@@ -6619,7 +6651,10 @@ function declaredChangeTargets(changes: ReadonlyArray<StateDeclaredChange>): str
     if (change.op === 'refresh-progress-line') return ['Progress'];
     if (change.op === 'clear-paused-status') return ['status'];
     if (change.op === 'advance-plan') return ['Current Plan'];
-    if (change.op === 'append-entry' || change.op === 'remove-entries' || change.op === 'insert-table-row') {
+    if (change.op === 'begin-phase' || change.op === 'planned-phase' || change.op === 'complete-phase') {
+      return ['Current Position'];
+    }
+    if (change.op === 'append-entry'|| change.op === 'remove-entries' || change.op === 'insert-table-row') {
       return [stateSectionName(change.target)];
     }
     if (change.op !== 'transition') return [change.section];
@@ -6817,6 +6852,9 @@ function assertStateDeclaredChanges(changes: ReadonlyArray<StateDeclaredChange>)
     'refresh-progress-line': [],
     'clear-paused-status': [],
     'advance-plan': [],
+    'begin-phase': ['phase'],
+    'planned-phase': ['phase'],
+    'complete-phase': ['phase'],
   };
   for (const change of changes) {
     const record = (typeof change === 'object' && change !== null ? change : {}) as unknown as Record<string, unknown>;
@@ -6892,6 +6930,7 @@ interface StateAppliedChanges {
   declared: Array<{ lines: string[]; by: string }>;
   /** The sections whose addition no reader sees. */
   unreadable: string[];
+  settled?: StateSettled;
 }
 
 /** One section operation on `content`. */
@@ -7064,9 +7103,18 @@ function applyStateDeclaredChanges(
   const skipped: StateSkippedRow[] = [];
   const declared: StateAppliedChanges['declared'] = [];
   const unreadable: string[] = [];
+  let settled: StateSettled | undefined;
   const deps: StateTransitionDeps = { clock: realClock, sourcePath: statePath };
   for (const change of changes) {
-    if (change.op === 'append-entry' || change.op === 'remove-entries'
+    if (change.op === 'begin-phase' || change.op === 'planned-phase' || change.op === 'complete-phase') {
+      let result: StatePhaseOpResult;
+      if (change.op === 'begin-phase') result = beginPhaseUnderLock(next, statePath, change, ctx);
+      else if (change.op === 'planned-phase') result = plannedPhaseUnderLock(next, statePath, change, ctx);
+      else result = completePhaseUnderLock(next, statePath, change, ctx);
+      next = result.content;
+      data = { ...data, ...result.data };
+      settled = result;
+    } else if (change.op === 'append-entry' || change.op === 'remove-entries'
       || change.op === 'insert-table-row' || change.op === 'set-session-fields') {
       const result = runStateSectionOp(next, change);
       next = result.content;
@@ -7098,7 +7146,10 @@ function applyStateDeclaredChanges(
       if (result.data !== undefined) data = { ...data, ...result.data };
     }
   }
-  return { content: next, updated, skipped, declared, unreadable, ...(data !== undefined ? { data } : {}) };
+  return {
+    content: next, updated, skipped, declared, unreadable,
+    ...(data !== undefined ? { data } : {}), ...(settled !== undefined ? { settled } : {}),
+  };
 }
 
 /** A section replaced without a prior is a caller error: it would overwrite text the caller never stated it read. */
@@ -7112,9 +7163,12 @@ function assertReplacedSectionsHavePrior(
   const lines = (text: string): string[] => text.split('\n').map((line) => line.trimEnd()).filter((line) => line !== '');
   // The section operations add or remove entries of their own; none replaces a section.
   const entriesOnly = changes.every((c) => STATE_SECTION_OPS.includes(c.op));
+  // A phase operation reads under the lock, so it may replace a section it claims no earlier value of.
+  const underLock = changes.length > 0 && changes.every((c) => STATE_PHASE_OPS.includes(c.op));
   for (const a of intent.assertions) {
     if (!isSectionAssertion(a) || Object.prototype.hasOwnProperty.call(priors, a.field)) continue;
     if (a.section !== undefined && entriesOnly) continue;
+    if (a.prior === 'none' && underLock) continue;
     const before = readAssertedBodyTarget(preBody, a);
     const after = readAssertedBodyTarget(postBody, a);
     const kind = stateEntryKindFor(a.field);
@@ -7864,6 +7918,10 @@ function verifyStateWriteIntent(
         if (next === null || stateFieldLine(from, field) === stateFieldLine(to, field)) continue;
         const applied = writeOutsideFences(replayed, (visible) => stateReplaceField(visible, field, next));
         if (applied !== null) replayed = applied;
+        // A value includes the lines it wraps onto: written without them, they go.
+        if (restyled.has(field) && stateWithoutWrappedLines(to, field) === to) {
+          replayed = stateWithoutWrappedLines(replayed, field);
+        }
       }
       if (replayed.trim() === to.trim()) return true;
       if (fields.some((field) => restyled.has(field)) && readableBoldLabels(replayed).trim() === readableBoldLabels(to).trim()) {
@@ -8139,6 +8197,20 @@ function applyStateWriteIntent(
     const real: StatePreWriteSnapshot = {};
     const copied: StatePreWriteSnapshot = {};
     const [first] = typeof changes === 'function' ? [] : changes;
+    // #7461: what a phase operation settled under the lock. A null value removes its key.
+    const { settled } = applied;
+    const settledFm = Object.entries(settled?.authoritativeFm ?? {});
+    if (settled !== undefined) {
+      for (const [key, value] of settledFm) {
+        if (value === null) keyed.set(key, STATE_FIELD_ABSENT);
+        else authoritativeFm = { ...authoritativeFm, [key]: value };
+      }
+      judged = {
+        ...judged,
+        assertions: [...judged.assertions, ...(settled.required ?? [])],
+        ...(settled.pointerMove === null ? { pointerMove: undefined } : {}),
+      };
+    }
     if (intent.expected !== undefined && first?.op === 'transition'
       && (first.transition.kind === 'patch' || first.transition.kind === 'update')) {
       const named = judged.assertions.filter((a) => a.target === undefined && a.value !== undefined && !isProgressField(a.field));
@@ -8230,7 +8302,9 @@ function applyStateWriteIntent(
       }
     }
     // A key still to set or remove is a change, also where the body keeps every byte.
-    const keysStand = keyed.size === 0;
+    const keysStand = settled === undefined ? keyed.size === 0 : settledFm.every(([key, value]) => (
+      sameStateValue(value === null ? STATE_FIELD_ABSENT : value, resolveFrontmatterPath(fm, key))
+    ));
     const result = (
       verification: StateWriteIntentVerification,
       written: boolean,
@@ -8529,6 +8603,305 @@ function firstPlanToRun(ctx: ProjectContext, phaseNumber: string | number): numb
   return openPlans.length === 0 || openPlans.length === total ? null : ordinal;
 }
 
+function statePhaseReadContext(ctx: ProjectContext): StatePhaseReadContext {
+  return { convention: resolvePhaseIdConvention(ctx), directoryContext: phaseDirectoryOptions(ctx) };
+}
+
+/** The name ROADMAP.md has for `phase`, by the lookup of `roadmap get-phase`. */
+function roadmapPhaseName(ctx: ProjectContext, phase: string): string | null {
+  let found: { found?: boolean; phase_name?: unknown };
+  try {
+    found = lookupRoadmapPhase(ctx, phase);
+  } catch (err) {
+    return error('Failed to read ROADMAP.md: ' + (err as Error).message);
+  }
+  const name = found.found === true && typeof found.phase_name === 'string' ? found.phase_name.trim() : '';
+  // A table row without a name answers `Phase N`, which is no name.
+  return name === '' || /^Phase\s+[A-Za-z0-9_.-]+$/i.test(name) ? null : name;
+}
+
+/**
+ * The name that goes with `phase`, and whether the pointer leaves another phase
+ * (or none). A given name wins. With the same number the file's name stays; with
+ * a new one the name is ROADMAP.md's or there is none.
+ */
+function resolvePhaseName(
+  content: string,
+  statePath: string,
+  phase: string,
+  given: string | null | undefined,
+  ctx: ProjectContext,
+): { name: string | null; moves: boolean } {
+  const fm = extractFrontmatter(content, statePath) as Record<string, unknown>;
+  const body = stripFrontmatter(content);
+  const read = statePhaseReadContext(ctx);
+  const pointer = statePointerPhases(fm, body, read)[0];
+  const moves = pointer === undefined || !sameStatePhase(pointer, stateSubjectPhase(phase, read), read);
+  if (typeof given === 'string' && given.trim() !== '') return { name: given, moves };
+  if (moves) return { name: roadmapPhaseName(ctx, phase), moves };
+  const position = sliceCurrentPositionSection(body) ?? '';
+  const stored = [
+    fm['current_phase_name'],
+    stateExtractField(body, 'Current Phase Name'),
+    parsePhaseFromProse(stateExtractField(position, 'Phase')).name,
+  ].find((value): value is string => (
+    typeof value === 'string' && value.trim() !== '' && !phaseIdMod.isPlannedPhaseStatusPhrase(value)
+  ));
+  return { name: stored?.trim() ?? null, moves };
+}
+
+/** The frontmatter and the lines that hold a phase operation's number and name, as they must read. */
+function settlePhaseIdentity(
+  pre: string,
+  post: string,
+  statePath: string,
+  phase: string,
+  { name, moves }: { name: string | null; moves: boolean },
+  ctx: ProjectContext,
+): { authoritativeFm: Record<string, unknown>; required: stateTransitionMod.StateFieldAssertion[]; hint?: string } {
+  const preFm = extractFrontmatter(pre, statePath) as Record<string, unknown>;
+  const body = stripFrontmatter(post);
+  const read = statePhaseReadContext(ctx);
+  const subject = stateSubjectPhase(phase, read);
+  const authoritativeFm: Record<string, unknown> = {};
+  const required: stateTransitionMod.StateFieldAssertion[] = [];
+  const hints: string[] = [];
+  const line = stateExtractField(body, 'Current Phase Name');
+  if (name !== null) {
+    authoritativeFm['current_phase_name'] = name;
+    required.push({ field: 'current_phase_name', target: 'frontmatter', value: name, requirement: 'required' });
+    if (line !== null) required.push({ field: 'Current Phase Name', value: name, requirement: 'required' });
+  } else if (moves) {
+    authoritativeFm['current_phase_name'] = null;
+    if (line !== null && line !== '') {
+      required.push({ field: 'Current Phase Name', value: '', requirement: 'required' });
+      hints.push(`pass --name: ROADMAP.md names no phase ${phase}, and the \`Current Phase Name\` line would keep the old name`);
+    }
+  }
+  const named = statePointerPhases({}, body, read);
+  if (named.length === 0) {
+    hints.push('no line of STATE.md names the phase; add a `Phase:` line under `## Current Position`');
+  } else {
+    // The stored key follows the lines also where this write left them as they were.
+    const key = preFm['current_phase'];
+    const stored = statePhaseSpelling(typeof key === 'string' || typeof key === 'number' ? String(key) : null, read);
+    if (stored !== null && !sameStatePhase(stored, subject, read)
+      && named.some((spelling) => sameStatePhase(spelling, subject, read))) {
+      authoritativeFm['current_phase'] = subject.token;
+    }
+  }
+  return { authoritativeFm, required, ...(hints.length > 0 ? { hint: hints.join('; ') } : {}) };
+}
+
+/** Puts the milestone claim file back as it is now: the same bytes, or no file. */
+function milestoneClaimRestorer(ctx: ProjectContext): () => void {
+  const claimPath = path.join(planningDir(ctx), milestoneLockMod.MILESTONE_LOCK_FILENAME);
+  const prior = platformReadBytesSync(claimPath);
+  return () => {
+    try {
+      if (prior === null) fs.unlinkSync(claimPath);
+      else fs.writeFileSync(claimPath, prior);
+    } catch {
+      // Best effort: the claim is advisory and expires on its own.
+    }
+  };
+}
+
+function beginPhaseUnderLock(
+  content: string,
+  statePath: string,
+  change: Extract<StatePhaseOperation, { op: 'begin-phase' }>,
+  ctx: ProjectContext,
+): StatePhaseOpResult {
+  const { phase } = change;
+  const identity = resolvePhaseName(content, statePath, phase, change.name, ctx);
+  const intent: StateTransitionIntent = {
+    kind: 'beginPhase',
+    phaseNumber: phase,
+    phaseName: identity.name,
+    planCount: change.plans ?? null,
+    // #4945: a gap-closure re-entry starts at the first plan still to run, not at plan 1.
+    startPlan: firstPlanToRun(ctx, phase),
+  };
+  // #6399: `plans_no_line` comes first, with its own reason, ahead of the claim.
+  let result: StateTransitionResult;
+  try {
+    result = transitionCore(content, intent, { clock: realClock, sourcePath: statePath });
+  } catch (err) {
+    if (err instanceof StatePlansNoLineError) error(err.message, ERROR_REASON.STATE_PLANS_NO_LINE);
+    throw err;
+  }
+  const resumed = Boolean(result.data?.['resumed']);
+  let next = result.content;
+  if (resolvePhaseIdConvention(ctx) === 'bracket') {
+    const display = phaseDisplayFor(ctx, phase);
+    if (result.updated.includes('Last Activity Description')) {
+      next = replaceStateBodyField(next, statePath, 'Last Activity Description', `${display} execution started`);
+    }
+    if (result.updated.includes('Current focus')) {
+      next = replaceStateBodyField(next, statePath, 'Current focus', identity.name ? `${display} — ${identity.name}` : display);
+    }
+    const today = realClock.localToday();
+    const suffix = resumed ? 'execution resumed (wave continue)' : 'execution started';
+    next = replaceCurrentPositionFieldValue(
+      next, statePath, 'Last Activity', `${today} — Phase ${phase} ${suffix}`, `${today} — ${display} ${suffix}`,
+    );
+  }
+  // #3127: a resume keeps the mid-flight name, so no name is settled for it.
+  const settled = resumed ? {} : settlePhaseIdentity(content, next, statePath, phase, identity, ctx);
+  const { hint, ...rest } = settled as ReturnType<typeof settlePhaseIdentity>;
+  // #3311: begin-phase is the claim point. Under the STATE.md lock, so two calls
+  // cannot both read "no claim"; a write that is refused puts the file back.
+  // Last, so nothing here fails with the claim taken.
+  if (change.claim) change.claim.restore = milestoneClaimRestorer(ctx);
+  const conflict = milestoneLockMod.claimMilestonePhase(ctx, phase, undefined, phaseDirectoryOptions(ctx));
+  if (conflict) milestoneLockMod.warnMilestoneConflict(conflict, `state.begin-phase ${phase}`);
+  return {
+    content: next,
+    updated: result.updated,
+    ...rest,
+    data: {
+      transitioned: result.updated,
+      phase_name: resumed ? null : identity.name,
+      milestone_conflict: conflict,
+      ...(hint !== undefined ? { hint } : {}),
+    },
+  };
+}
+
+function plannedPhaseUnderLock(
+  content: string,
+  statePath: string,
+  change: Extract<StatePhaseOperation, { op: 'planned-phase' }>,
+  ctx: ProjectContext,
+): StatePhaseOpResult {
+  const { phase } = change;
+  const identity = resolvePhaseName(content, statePath, phase, change.name, ctx);
+  const result = transitionCore(
+    content,
+    { kind: 'plannedPhase', phaseNumber: phase, phaseName: identity.name, planCount: change.plans ?? null },
+    { clock: realClock, sourcePath: statePath },
+  );
+  const kept = result.data?.['current_phase_kept'];
+  if (typeof kept === 'string') {
+    // #6509: another phase is executing, so only the planned entry is written and no pointer moves.
+    return {
+      content: result.content,
+      updated: result.updated,
+      pointerMove: null,
+      required: [{
+        field: 'Also planned',
+        value: stateExtractField(stripFrontmatter(result.content), 'Also planned') ?? '',
+        requirement: 'required',
+      }],
+      data: { transitioned: result.updated, current_phase_kept: kept },
+    };
+  }
+  let next = result.content;
+  if (resolvePhaseIdConvention(ctx) === 'bracket') {
+    const display = phaseDisplayFor(ctx, phase);
+    if (result.updated.includes('Last Activity Description')) {
+      next = replaceStateBodyField(
+        next, statePath, 'Last Activity Description', `${display} planning complete — ${change.plans || '?'} plans ready`,
+      );
+    }
+    const today = realClock.localToday();
+    next = replaceCurrentPositionFieldValue(
+      next, statePath, 'Last Activity', `${today} — Phase ${phase} planning complete`, `${today} — ${display} planning complete`,
+    );
+  }
+  const { hint, ...rest } = settlePhaseIdentity(content, next, statePath, phase, identity, ctx);
+  return {
+    content: next,
+    updated: result.updated,
+    ...rest,
+    data: { transitioned: result.updated, ...(hint !== undefined ? { hint } : {}) },
+  };
+}
+
+function completePhaseUnderLock(
+  content: string,
+  statePath: string,
+  change: Extract<StatePhaseOperation, { op: 'complete-phase' }>,
+  ctx: ProjectContext,
+): StatePhaseOpResult {
+  // Bug #1255: operate on the body only, so the frontmatter `status:` key cannot shadow the body Status field.
+  const { existingFm, body: initialBody, reassemble } = stateTransitionMod.beginFrontmatterReassembly(content, statePath);
+  let body = initialBody;
+  const read = statePhaseReadContext(ctx);
+  const subject = stateSubjectPhase(change.phase, read);
+  const spelled = (value: unknown): StatePhaseSpelling | null => (
+    statePhaseSpelling(typeof value === 'string' || typeof value === 'number' ? String(value) : null, read) ?? null
+  );
+
+  // #3489: the project moved past this phase, so marking it complete again would roll STATE.md back.
+  const stored = spelled(stateFieldValue(existingFm, body, 'current_phase', 'Current Phase').value);
+  if (stored !== null && !sameStatePhase(stored, subject, read)) {
+    return { content, updated: [], pointerMove: null, data: { superseded: true } };
+  }
+  // The stored spelling stays where it differs from the asked one by zero padding only.
+  const unpadded = (id: string): string => id.replace(/^0+(?=\d)/, '');
+  const phase = stored !== null && unpadded(stored.token) === unpadded(change.phase) ? stored.token : change.phase;
+  const display = phaseDisplayFor(ctx, phase);
+  const today = realClock.localToday();
+  const fields: string[] = [];
+  const write = (field: string, value: string): void => {
+    const next = stateReplaceField(body, field, value);
+    if (next === null) return;
+    body = next;
+    fields.push(field);
+  };
+  write('Status', `Phase ${phase} complete`);
+  write('Last Activity', today);
+  write('Last Activity Description', `${display} marked complete`);
+  const header = spelled(stateExtractField(body, 'Current Phase'));
+  if (header !== null && !sameStatePhase(header, subject, read)) write('Current Phase', phase);
+
+  const sections: string[] = [];
+  const span = stateTransitionMod.locateCurrentPosition(body);
+  if (span !== null) {
+    let position = body.slice(span.start, span.end);
+    // Each line by its plain form, else by its pipe-table row (#1255).
+    const line = (plain: RegExp, text: string, field: string, value: string): void => {
+      if (plain.test(position)) position = position.replace(plain, () => text);
+      else position = stateReplaceField(position, field, value) ?? position;
+    };
+    line(/^Phase:.*$/m, `Phase: ${phase} — COMPLETE`, 'Phase', `${phase} — COMPLETE`);
+    line(/^Status:.*$/m, `Status: Phase ${phase} complete`, 'Status', `Phase ${phase} complete`);
+    const activity = `${today} — ${display} marked complete`;
+    line(/^Last activity:.*$/im, `Last activity: ${activity}`, 'Last Activity', activity);
+    body = body.slice(0, span.start) + position + body.slice(span.end);
+    sections.push('Current Position');
+  }
+
+  // #3835: this write replaces the line the name is read from, so the curated name is carried.
+  const curated = existingFm['current_phase_name'];
+  const hasStatus = stateExtractField(body, 'Status') !== null;
+  return {
+    content: reassemble(body),
+    updated: fields,
+    ...(typeof curated === 'string' && curated.trim().length > 0 ? { authoritativeFm: { current_phase_name: curated } } : {}),
+    required: [{ field: 'Status', value: `Phase ${phase} complete`, requirement: 'required' }],
+    ...(statePointerPhases(existingFm, initialBody, read).length === 0 ? { pointerMove: null } : {}),
+    data: { sections, fields, ...(hasStatus ? {} : { hint: 'add a `Status:` line to STATE.md' }) },
+  };
+}
+
+/**
+ * What a phase operation's command declares. Each value is worked out under the
+ * lock, so none has a prior; what must land is settled there too.
+ */
+function statePhaseAssertions(fields: string[], keys: string[]): stateTransitionMod.StateFieldAssertion[] {
+  return [
+    ...fields.map((field) => ({ field, requirement: 'best-effort' as const, prior: 'none' as const })),
+    {
+      field: 'Current Position', target: 'section' as const, section: { heading: 'Current Position' },
+      requirement: 'best-effort' as const, prior: 'none' as const,
+    },
+    ...keys.map((field) => ({ field, target: 'frontmatter' as const, requirement: 'best-effort' as const, prior: 'none' as const })),
+  ];
+}
+
 /**
  * Update STATE.md when a new phase begins execution.
  * Updates body text fields (Current focus, Status, Last Activity, Current Position)
@@ -8567,143 +8940,38 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
     return;
   }
 
-  // ADR-1769 Phase 1: dispatches to the STATE.md Transition Module. The 175-line
-  // RMW callback that used to live here (format detection + preservation policy
-  // + section mutation + idempotency guard + resume branching) is now the pure
-  // `transitionCore` function in src/state-transition.cts, backed by the
-  // field-classification table. readModifyWriteStateMd still owns the lock,
-  // #1230 post-sync preservation, and the no-op write guard.
-  const intent: StateTransitionIntent = {
-    kind: 'beginPhase',
-    // The guard above made this non-null/non-empty; `error` is never-returning
-    // at runtime but this module's destructured io binding does not narrow CFA,
-    // so the narrowed fact is restated once (cmdStateUpdate's `field as string`
-    // idiom, state.cts:782).
-    phaseNumber: phaseNumber as string | number,
-    phaseName: phaseName ?? null,
-    planCount: planCount ?? null,
-    // #4945: a gap-closure re-entry starts at the first plan still to run, not at plan 1.
-    startPlan: firstPlanToRun(ctx, phaseNumber as string | number),
-  };
-  const deps: StateTransitionDeps = {
-    clock: realClock,
-    sourcePath: statePath,
-  };
-
-  // #6399: `--plans N` with nowhere in STATE.md to record the count refuses before any write, with the typed reason
-  // `plans_no_line`. The core runs first inside the lock, ahead of the milestone claim, so a refusal leaves no claim
-  // file behind and the file is only ever read under the lock, through the same bounded reader as every other write.
-  const refusePlansNoLine = (err: unknown): never => {
-    if (err instanceof StatePlansNoLineError) error(err.message, ERROR_REASON.STATE_PLANS_NO_LINE);
-    throw err;
-  };
-
-  // #2736: the transition holds the exact display name; without this the
-  // post-transform sync re-derives current_phase_name from the freshly
-  // written `Phase: N (Name) — EXECUTING` line, which truncates any name
-  // that itself contains a parenthetical. The #1695 delta-gate preservation
-  // still runs after the sync; the override is re-asserted after it inside
-  // readModifyWriteStateMd for layouts with no body `Phase:` line.
+  const phase = String(phaseNumber);
+  const claim: { restore?: () => void } = {};
   const divergedFields: string[] = [];
   // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
   // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
   const preWriteState: StatePreWriteSnapshot = {};
-  const rmwOptions: ReadModifyWriteOptions = {
-    authoritativeFm: intent.phaseName ? { current_phase_name: intent.phaseName } : undefined,
-    divergedFields,
-    preWriteState,
-  };
-  let precomputedUpdated: string[] = [];
-  // #3311: begin-phase is the claim point — it is the one Current Position
-  // transition that explicitly names its phase, so it both records this
-  // session's claim and detects a conflicting live claim for a different
-  // phase. The check runs INSIDE the STATE.md lock so concurrent begin-phase
-  // calls cannot both read "no claim" and both write.
-  let milestoneConflict: milestoneLockMod.MilestoneConflict | null = null;
-  const wrote = readModifyWriteStateMd(statePath, (content) => {
-    let result: ReturnType<typeof transitionCore>;
-    try {
-      result = transitionCore(content, intent, deps);
-    } catch (err) {
-      return refusePlansNoLine(err);
-    }
-    milestoneConflict = milestoneLockMod.claimMilestonePhase(ctx, String(phaseNumber), undefined, phaseDirectoryOptions(ctx));
-    if (milestoneConflict) {
-      milestoneLockMod.warnMilestoneConflict(milestoneConflict, `state.begin-phase ${phaseNumber}`);
-    }
-    precomputedUpdated = result.updated;
-    // #3127 resume: the core preserved the mid-flight Current Phase Name, so
-    // the intent-first override must not fire — it would drift frontmatter
-    // away from the preserved body value. Dropping it here is safe because
-    // readModifyWriteStateMd consults options only after this callback returns.
-    if (result.data?.['resumed']) {
-      delete rmwOptions.authoritativeFm;
-    }
-    let transitioned = result.content;
-    if (resolvePhaseIdConvention(ctx) === 'bracket') {
-      const display = phaseDisplayFor(ctx, phaseNumber as string | number);
-      if (result.updated.includes('Last Activity Description')) {
-        transitioned = replaceStateBodyField(
-          transitioned,
-          statePath,
-          'Last Activity Description',
-          `${display} execution started`,
-        );
-      }
-      if (result.updated.includes('Current focus')) {
-        transitioned = replaceStateBodyField(
-          transitioned,
-          statePath,
-          'Current focus',
-          intent.phaseName ? `${display} — ${intent.phaseName}` : display,
-        );
-      }
-      const today = realClock.localToday();
-      const activitySuffix = result.data?.['resumed']
-        ? 'execution resumed (wave continue)'
-        : 'execution started';
-      transitioned = replaceCurrentPositionFieldValue(
-        transitioned,
-        statePath,
-        'Last Activity',
-        `${today} — Phase ${phaseNumber} ${activitySuffix}`,
-        `${today} — ${display} ${activitySuffix}`,
-      );
-    }
-    return transitioned;
-  }, ctx, rmwOptions);
+  const result = writeStateDeclared('begin-phase', ctx, statePath, {
+    assertions: statePhaseAssertions(
+      ['Status', 'Last Activity', 'Last Activity Description', 'Current Phase', 'Current Phase Name', 'Current Plan',
+        'Total Plans in Phase', 'Current focus', 'Plan'],
+      ['current_phase', 'current_phase_name', 'current_plan', 'status', 'last_activity', 'last_activity_desc'],
+    ),
+    subject: { kind: 'phase', ref: phase },
+    pointerMove: 'enter',
+    changes: [{ op: 'begin-phase', phase, name: phaseName ?? null, plans: planCount ?? null, claim }],
+  }, { preWriteState, divergedFields, onWriteFailure: () => claim.restore?.() });
 
-  // ADR-3408 §8.4 (D4): reconcile `beginPhaseCore`'s own success list against
-  // the bytes actually persisted (fix(#3351) generalized) and fold in any
-  // field preservation restored that this transform never touched (#3345's
-  // direction).
-  const updated = reconcileReportedFields(statePath, preWriteState, precomputedUpdated, divergedFields);
-
+  // ADR-3408 §8.4 (D4): the transition's own list, reconciled against the bytes on disk.
+  const updated = reconcileReportedFields(statePath, preWriteState, result.data['transitioned'] as string[], divergedFields);
   output(
-    { updated, phase: phaseNumber, phase_name: phaseName || null, plan_count: planCount || null, milestone_conflict: milestoneConflict },
+    {
+      updated,
+      phase: phaseNumber,
+      phase_name: phaseName || result.data['phase_name'] || null,
+      plan_count: planCount || null,
+      milestone_conflict: result.data['milestone_conflict'],
+    },
     raw,
     updated.length > 0 ? 'true' : 'false',
   );
-  // #3227 (design doc §40 row 26 / "Not-corruption" rule): gate on `wrote`
-  // (readModifyWriteStateMd's own return value — its #948 no-op guard skips
-  // the write outright when the transform produced no diff), not on
-  // `updated.length > 0`. Confirmed reproducer: an unrecognized-format
-  // STATE.md makes `beginPhaseCore` match zero body fields AND leave
-  // `existingFm` untouched, so the raw transform output is byte-identical to
-  // the input, the RMW guard fires, and `wrote` is false — matching
-  // `updated: []` here. Unlike `cmdStatePlannedPhase` (which must NOT use
-  // this same `wrote` signal — see its comment for why `plannedPhaseCore`
-  // mutates frontmatter in place even on this exact no-op shape),
-  // `beginPhaseCore` never mutates `existingFm`, so `wrote` and
-  // `updated.length > 0` agree on every case audited for this phase; `wrote`
-  // is kept as the gate here (and on `cmdStateAdvancePlan`/
-  // `cmdStateCompletePhase` below, where it is REQUIRED — `updated`/
-  // `reconciled` can be non-empty there even when nothing was written,
-  // confirmed by direct re-invocation) for one consistent rule across every
-  // RMW-backed command in this file: publish iff `readModifyWriteStateMd`
-  // itself reports a write. Best-effort — cannot throw, cannot change this
-  // command's exit code or output.
-  if (wrote) publishStateContract(ctx);
+  // #3227: publish only when STATE.md was written.
+  if (result.written) publishStateContract(ctx);
 }
 
 /**
@@ -8951,134 +9219,35 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
     return;
   }
 
-  // ADR-1769 Phase 4: dispatches to the STATE.md Transition Module. The RMW
-  // callback that lived here (body strip/reassemble, template-aware Status +
-  // Last Activity, Total Plans in Phase, Last Activity Description, Current
-  // Position section update) is the pure `plannedPhaseCore` in
-  // src/state-transition.cts, backed by the field-classification table.
-  // resync:false is preserved: plan-phase must NOT re-derive milestone-wide
-  // progress.* from a half-planned disk snapshot (#500 RC1). readModifyWriteStateMd
-  // still owns the lock, the #1230 preservation, and the no-op write guard.
-  const intent: StateTransitionIntent = {
-    kind: 'plannedPhase',
-    phaseNumber: phaseNumber as string | number,
-    phaseName: phaseName ?? null,
-    planCount: planCount ?? null,
-  };
-  const deps: StateTransitionDeps = {
-    clock: realClock,
-    sourcePath: statePath,
-  };
-
-  // #3395 / #2736: the transition holds the exact display name. plannedPhaseCore
-  // writes it into the Current Position `Phase: N (Name) — READY TO EXECUTE`
-  // line, and the prose re-derivation of current_phase_name truncates names
-  // that themselves contain a parenthetical — the authoritative override keeps
-  // the exact value, exactly as cmdStateBeginPhase does for its EXECUTING line.
-  //
-  // #3834: without a name, the body-source delta rule that would normally
-  // preserve the curated `current_phase_name` (FIELD_CLASSIFICATION:
-  // preserve-when-unchanged) cannot fire — THIS write rewrites the `Phase:`
-  // source line to `N — READY TO EXECUTE` itself, so pre/post disagree by
-  // construction and the post-sync re-derivation harvests "READY TO EXECUTE"
-  // as if it were the name. The fix mirrors the named-arg path: reassert an
-  // authoritative override, falling back to the pre-write curated value (read
-  // inside the RMW callback, before this write's own body mutation) rather
-  // than leaving the field to a delta heuristic this exact transition defeats.
+  const phase = String(phaseNumber);
   const divergedFields: string[] = [];
   // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
   // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
   const preWriteState: StatePreWriteSnapshot = {};
-  const rmwOptions: ReadModifyWriteOptions = {
-    resync: false,
-    deriveProgressKeys: true,
-    authoritativeFm: intent.phaseName ? { current_phase_name: intent.phaseName } : undefined,
-    divergedFields,
-    preWriteState,
-  };
+  const written = writeStateDeclared('planned-phase', ctx, statePath, {
+    assertions: statePhaseAssertions(
+      ['Status', 'Last Activity', 'Last Activity Description', 'Current Phase', 'Current Phase Name',
+        'Total Plans in Phase', 'Also planned'],
+      ['current_phase', 'current_phase_name', 'status', 'last_activity', 'last_activity_desc'],
+    ),
+    subject: { kind: 'phase', ref: phase },
+    pointerMove: 'enter',
+    changes: [{ op: 'planned-phase', phase, name: phaseName ?? null, plans: planCount ?? null }],
+    // #500 RC1: plan-phase must not re-derive milestone-wide progress.* from a half-planned disk snapshot.
+    sync: { resync: false, deriveProgressKeys: true },
+  }, { preWriteState, divergedFields });
 
-  let precomputedUpdated: string[] = [];
-  // #6509: set when a different phase is executing and the transition only recorded this one as planned.
-  let keptPhase: string | null = null;
-  readModifyWriteStateMd(statePath, (content) => {
-    if (!intent.phaseName) {
-      const preFm = extractFrontmatter(content, statePath) as Record<string, unknown>;
-      const curatedName = preFm['current_phase_name'];
-      // #5369: a status fragment a pre-fix write left as the name is not curated; do not reassert it.
-      if (typeof curatedName === 'string' && curatedName.trim().length > 0 && !phaseIdMod.isPlannedPhaseStatusPhrase(curatedName)) {
-        rmwOptions.authoritativeFm = { current_phase_name: curatedName };
-      }
-    }
-    const result = transitionCore(content, intent, deps);
-    precomputedUpdated = result.updated;
-    const kept = result.data?.['current_phase_kept'];
-    if (typeof kept === 'string') {
-      // The executing phase keeps its name: no authoritative override, and no bracket display rewrite.
-      keptPhase = kept;
-      rmwOptions.authoritativeFm = undefined;
-      return result.content;
-    }
-    if (resolvePhaseIdConvention(ctx) === 'bracket') {
-      const display = phaseDisplayFor(ctx, phaseNumber as string | number);
-      let transitioned = result.content;
-      if (result.updated.includes('Last Activity Description')) {
-        transitioned = replaceStateBodyField(
-          transitioned,
-          statePath,
-          'Last Activity Description',
-          `${display} planning complete — ${planCount || '?'} plans ready`,
-        );
-      }
-      const today = realClock.localToday();
-      transitioned = replaceCurrentPositionFieldValue(
-        transitioned,
-        statePath,
-        'Last Activity',
-        `${today} — Phase ${phaseNumber} planning complete`,
-        `${today} — ${display} planning complete`,
-      );
-      return transitioned;
-    }
-    return result.content;
-  }, ctx, rmwOptions);
-
-  // ADR-3408 §8.4 (D4): reconcile `plannedPhaseCore`'s own success list
-  // against the bytes actually persisted (fix(#3351) generalized) and fold
-  // in any field preservation restored that this transform never touched
-  // (#3345's direction) — traced for this phase (design doc: "not traced in
-  // the analysis pass") and found to need exactly the same treatment as
-  // `cmdStateBeginPhase`.
-  const updated = reconcileReportedFields(statePath, preWriteState, precomputedUpdated, divergedFields);
-
-  const result = keptPhase !== null
-    ? { updated, phase: phaseNumber, plan_count: planCount, current_phase_kept: keptPhase }
-    : updated.length === 0
-    ? { updated, phase: phaseNumber, plan_count: planCount, warning: 'STATE.md Current Position has no recognized labels — transition was a no-op. Verify STATE.md uses the canonical labeled format (Status:, Total Plans in Phase:, etc.).' }
-    : { updated, phase: phaseNumber, plan_count: planCount };
-  output(result, raw, updated.length > 0 ? 'true' : 'false');
-  // #3227 (design doc §40 row 26 / "Not-corruption" rule): gate on
-  // `updated.length > 0`, NOT on `readModifyWriteStateMd`'s own write-happened
-  // return value. The two are NOT equivalent here: readModifyWriteStateMd's
-  // #948 no-op guard compares the transform's RAW returned string against the
-  // RAW original file content, but `syncStateFrontmatter`'s progress-block
-  // sync and this command's `authoritativeFm: {current_phase_name}` override
-  // both run INSIDE the transform (via `frontmatterMod.reconstructFrontmatter`
-  // over `existingFm`), so an unrecognized-format STATE.md — zero fields the
-  // transition could actually apply, `updated: []`, the "transition was a
-  // no-op" warning above — can still make the raw returned string differ
-  // from the input (frontmatter gets synthesized: `gsd_state_version`,
-  // `last_updated`, a zeroed `progress` block, `current_phase_name`), so the
-  // RMW guard does NOT fire and a real write happens. That write is not a
-  // meaningful state transition by this command's OWN reporting contract
-  // (`updated: []`) — publishing on it would refresh state.json's
-  // `updated_at` for a call this command itself reports did nothing.
-  // `updated.length > 0` is the field-classification-table-backed signal
-  // that actually answers "did plannedPhaseCore itself change anything this
-  // caller asked it to change" — empirically verified: an unrecognized-format
-  // STATE.md reproduces `updated: []` with a genuine (frontmatter-only) disk
-  // write underneath it, and gating on `updated.length > 0` is what makes
-  // this reproducer NOT publish.
-  if (updated.length > 0) publishStateContract(ctx);
+  // ADR-3408 §8.4 (D4): the transition's own list, reconciled against the bytes on disk.
+  const updated = reconcileReportedFields(statePath, preWriteState, written.data['transitioned'] as string[], divergedFields);
+  // #6509: set when a different phase is executing and this one was only recorded as planned.
+  const keptPhase = written.data['current_phase_kept'];
+  output(
+    { updated, phase: phaseNumber, plan_count: planCount, ...(typeof keptPhase === 'string' ? { current_phase_kept: keptPhase } : {}) },
+    raw,
+    updated.length > 0 ? 'true' : 'false',
+  );
+  // #3227: publish only when STATE.md was written.
+  if (written.written) publishStateContract(ctx);
 }
 
 /**
@@ -10641,21 +10810,6 @@ function resolvePhaseIdForCompletePhase(fm: Record<string, unknown>, body: strin
   return parsePhaseFromProse(candidate, undefined, directoryContext).phase;
 }
 
-/**
- * #3408 review (close-known-limits): `cmdStateCompletePhase`'s `updated`
- * tracks two different kinds of thing — a single FIELD `reconcileReportedFields`
- * can look up against the persisted bytes, or the whole `Current Position`
- * SECTION block, which is not a field at all. Typing the distinction at the
- * producer (each `updated.push(...)` site) means the reconciliation step
- * below reads the kind directly instead of re-deriving it by matching the
- * entry's `name` against a hardcoded Set of section names. The command's
- * OUTPUT CONTRACT is unaffected: `updated` is still flattened to a flat
- * `string[]` (same entries, same order) at the single `output()` call site.
- */
-type StateCompletePhaseUpdateEntry =
-  | { kind: 'field'; name: string }
-  | { kind: 'section'; name: string };
-
 function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?: string): void {
   requireProjectContext(ctx, 'cmdStateCompletePhase');
   const statePath = planningPaths(ctx).state;
@@ -10666,22 +10820,17 @@ function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?
 
   const content = fs.readFileSync(statePath, 'utf-8');
   // #1255/#3187: parse frontmatter and strip it from the body ONCE, mirroring
-  // cmdStateValidate/cmdStateSnapshot, so resolvePhaseIdForCompletePhase and
-  // the idempotency guard below consult the identical fm/body precedence —
-  // the two sites cannot drift onto different chains, extending the #2125
-  // "same canonical parser" guarantee one layer earlier.
+  // cmdStateValidate/cmdStateSnapshot.
   const { fm, body, scope } = readStateFrontmatterScoped(content, statePath);
 
   // #3187 Postel/visibility (design doc's sharpest case): this whole handler
-  // is the DESTRUCTIVE path the #3489 idempotency guard below protects — it
+  // is the DESTRUCTIVE path the #3489 idempotency guard protects — it
   // decides whether a re-run of `state complete-phase --phase N` is allowed
   // to roll STATE.md back to N's moment-of-completion. If the frontmatter
-  // half of the chain could not be consulted (`scope` UNREADABLE),
-  // `existingCurrentPhase` below could read as null even though the
-  // project's true current phase lives only in that unreadable frontmatter —
-  // silently treating a non-COMPLETE scope as "not complete" would let the
-  // guard's `existingCurrentPhase &&` check fail OPEN and re-run an
-  // already-completed phase. Refuse outright instead of guessing; this
+  // half of the chain could not be consulted (`scope` UNREADABLE), the
+  // pointer could read as absent even though the project's true current
+  // phase lives only in that unreadable frontmatter, and the guard would
+  // fail OPEN. Refuse outright instead of guessing; this
   // applies even when `--phase` is explicit, because the guard's job is to
   // protect against exactly that already-completed-phase case regardless of
   // how the target phase was named.
@@ -10701,20 +10850,22 @@ function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?
     return;
   }
 
-  // Idempotency guard (#3489). If STATE.md's canonical `Current Phase` field
-  // already names a phase distinct from the one we are being asked to mark
-  // complete, the project has advanced past the requested phase (e.g. a
-  // follow-up phase was inserted, or the next phase began). Re-running
-  // `state complete-phase --phase <N>` in that situation previously rolled
-  // STATE.md back to <N>'s moment-of-completion — silently clobbering Status,
-  // Last Activity, Last Activity Description, and the Current Position body.
-  // The handler is now a no-op in that case so re-invocation from downstream
-  // workflows cannot regress the project state.
-  const existingCurrentPhaseRaw = stateFieldValue(fm, body, 'current_phase', 'Current Phase').value || '';
-  // #2125: same canonical parser as resolvePhaseIdForCompletePhase so the two
-  // sites cannot diverge on the token they extract.
-  const existingCurrentPhase = parsePhaseFromProse(existingCurrentPhaseRaw, undefined, directoryContext).phase;
-  if (existingCurrentPhase && existingCurrentPhase !== resolvedPhase) {
+  const divergedFields: string[] = [];
+  // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
+  // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
+  const preWriteState: StatePreWriteSnapshot = {};
+  const result = writeStateDeclared('complete-phase', ctx, statePath, {
+    assertions: statePhaseAssertions(
+      ['Status', 'Last Activity', 'Last Activity Description', 'Current Phase'],
+      ['current_phase', 'current_phase_name', 'status', 'last_activity', 'last_activity_desc'],
+    ),
+    subject: { kind: 'phase', ref: resolvedPhase },
+    pointerMove: 'enter',
+    changes: [{ op: 'complete-phase', phase: resolvedPhase }],
+  }, { preWriteState, divergedFields });
+
+  // Idempotency guard (#3489), judged under the lock: a superseded phase is left alone.
+  if (result.data['superseded'] === true) {
     output(
       { updated: [], phase: resolvedPhase, idempotent: true, note: 'phase already superseded; no-op' },
       raw,
@@ -10723,157 +10874,18 @@ function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?
     return;
   }
 
-  const today = realClock.localToday();
-  // #3408 review (close-known-limits): `updated` mixes two different kinds of
-  // thing — FIELD names (Status, Last Activity, ...), each reconcilable
-  // against the persisted bytes via `reconcileReportedFields`, and the
-  // SECTION name `Current Position` (the whole Current-Position block, not a
-  // single field `stateExtractField` can look up). Rather than re-deriving
-  // the distinction downstream by string-matching against a Set, each entry
-  // now carries its kind at the point it is PRODUCED; the flattening to a
-  // flat `string[]` (the command's OUTPUT CONTRACT — unchanged) happens once
-  // below, right before `output()`.
-  const updated: StateCompletePhaseUpdateEntry[] = [];
-  const divergedFields: string[] = [];
-  // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
-  // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
-  const preWriteState: StatePreWriteSnapshot = {};
-  // #3835: complete-phase unconditionally rewrites the body `Phase:` line to
-  // `N — COMPLETE` below. That defeats current_phase_name's
-  // preserve-when-unchanged delta rule the same way #3834's no-`--name`
-  // planned-phase write does — pre/post body-source disagree BY CONSTRUCTION
-  // (this write is what changed the source line), so the post-sync
-  // re-derivation harvests nothing from "COMPLETE" and the curated key is
-  // dropped entirely rather than preserved. The write site already documents
-  // "an absent name does NOT clear an existing curated value" for the body
-  // (`Current Phase Name` section below) — this reasserts the same rule for
-  // the frontmatter key, mirroring cmdStatePlannedPhase's fix.
-  const rmwOptions: ReadModifyWriteOptions = { divergedFields, preWriteState };
-
-  const wrote = readModifyWriteStateMd(statePath, (content) => {
-    const currentPhase = resolvedPhase;
-    const currentPhaseDisplay = phaseDisplayFor(ctx, currentPhase);
-
-    // Bug #1255: operate on body only so the YAML frontmatter `status:` key
-    // cannot shadow the body Status field (pipe-table or inline).
-    //
-    // ADR-3473 §8.1 (#3881 review, finding 5): previously this block hand-reimplemented
-    // the isUnparseableFrontmatter/rawFrontmatterPrefix shape inline instead of using the
-    // canonical helper — the sixth copy of a block already duplicated 5x in
-    // state-transition.cts. Routed through the shared `beginFrontmatterReassembly` so this
-    // module can never drift from the frontmatter-preservation contract state-transition.cts
-    // enforces everywhere else.
-    const { existingFm, body: initialBody, reassemble } =
-      stateTransitionMod.beginFrontmatterReassembly(content, statePath);
-    let body = initialBody;
-    const curatedPhaseName = existingFm['current_phase_name'];
-    if (typeof curatedPhaseName === 'string' && curatedPhaseName.trim().length > 0) {
-      rmwOptions.authoritativeFm = { current_phase_name: curatedPhaseName };
-    }
-
-    // Update Status field (body only — #1255)
-    const statusValue = `Phase ${currentPhase} complete`;
-    let result = stateReplaceField(body, 'Status', statusValue);
-    if (result) { body = result; updated.push({ kind: 'field', name: 'Status' }); }
-
-    // Update Last Activity date
-    result = stateReplaceField(body, 'Last Activity', today);
-    if (result) { body = result; updated.push({ kind: 'field', name: 'Last Activity' }); }
-
-    // Update Last Activity Description
-    const activityDesc = `${currentPhaseDisplay} marked complete`;
-    result = stateReplaceField(body, 'Last Activity Description', activityDesc);
-    if (result) { body = result; updated.push({ kind: 'field', name: 'Last Activity Description' }); }
-
-    // Update ## Current Position section
-    // ADR-1372 T6: positionPattern → tokenizeHeadings; stop at level ≥ 2.
-    // Mirrors /(##\s*Current Position\s*\n)([\s\S]*?)(?=\n##|$)/i
-    {
-      const cpHs = tokenizeHeadings(body);
-      const cpIdx = cpHs.findIndex(h => h.level === 2 && /^current\s+position$/i.test(h.text));
-      if (cpIdx !== -1) {
-        const cpH = cpHs[cpIdx];
-        const cpBodyLines = body.split('\n');
-        const cpHL = cpBodyLines[cpH.line - 1];
-        const cpBodyStart = cpH.offset + cpHL.length + 1;
-        let cpBodyEnd = body.length;
-        for (let j = cpIdx + 1; j < cpHs.length; j++) {
-          if (STOP_H2_PLUS(cpHs[j].level)) { cpBodyEnd = cpHs[j].offset - 1; break; }
-        }
-        let posBody = body.slice(cpBodyStart, cpBodyEnd);
-
-        // Update Phase line to show COMPLETE
-        const newPhase = `Phase: ${currentPhase} — COMPLETE`;
-        if (/^Phase:/m.test(posBody)) {
-          posBody = posBody.replace(/^Phase:.*$/m, newPhase);
-        } else {
-          // Pipe-table format in Current Position (#1255)
-          // Value cell must be bare (no "Phase:" label prefix) — the column header already provides the label.
-          const replaced = stateReplaceField(posBody, 'Phase', `${currentPhase} — COMPLETE`);
-          if (replaced !== null) posBody = replaced;
-        }
-
-        // Update Status line if present
-        const newStatus = `Status: Phase ${currentPhase} complete`;
-        if (/^Status:/m.test(posBody)) {
-          posBody = posBody.replace(/^Status:.*$/m, newStatus);
-        } else {
-          // Pipe-table format in Current Position (#1255)
-          const replaced = stateReplaceField(posBody, 'Status', `Phase ${currentPhase} complete`);
-          if (replaced !== null) posBody = replaced;
-        }
-
-        // Update Last activity line if present
-        const newActivity = `Last activity: ${today} — ${currentPhaseDisplay} marked complete`;
-        if (/^Last activity:/im.test(posBody)) {
-          posBody = posBody.replace(/^Last activity:.*$/im, newActivity);
-        } else {
-          // Pipe-table format in Current Position (#1255)
-          // Value must match the inline branch (date + narrative), not bare date.
-          const activityValue = `${today} — ${currentPhaseDisplay} marked complete`;
-          const replaced = stateReplaceField(posBody, 'Last Activity', activityValue)
-            ?? stateReplaceField(posBody, 'Last activity', activityValue);
-          if (replaced !== null) posBody = replaced;
-        }
-
-        body = body.slice(0, cpBodyStart) + posBody + body.slice(cpBodyEnd);
-        updated.push({ kind: 'section', name: 'Current Position' });
-      }
-    }
-
-    return reassemble(body);
-  }, ctx, rmwOptions);
-
-  // ADR-3408 §8.4 (D4): traced for this phase (design doc: "not traced in
-  // the analysis pass"). Unlike the transitionCore-based commands, this
-  // adapter's `updated` mixes FIELD entries (Status, Last Activity, Last
-  // Activity Description — each reconcilable against the persisted bytes,
-  // same as every other command in this phase) with the SECTION entry
-  // `Current Position` (the whole Current-Position block, not a single
-  // field `stateExtractField` can look up — reconciling it the same way as
-  // a field would always drop it as a false negative). Reconcile only the
-  // field-shaped entries (#3351's direction), pass the section entry
-  // through unconditionally, and fold in any field preservation restored
-  // that this transform never touched (#3345's direction). The kind was
-  // decided at PUSH time above (typed producer), not re-derived here by
-  // string-matching a name against a Set.
-  const sectionEntries = updated.filter((e) => e.kind === 'section').map((e) => e.name);
-  const fieldEntries = updated.filter((e) => e.kind === 'field').map((e) => e.name);
-  const reconciled = [...sectionEntries, ...reconcileReportedFields(statePath, preWriteState, fieldEntries, divergedFields)];
-
+  // #3408: a section is not a field, so only the fields are reconciled against the bytes.
+  const reconciled = [
+    ...(result.data['sections'] as string[]),
+    ...reconcileReportedFields(statePath, preWriteState, result.data['fields'] as string[], divergedFields),
+  ];
   output(
     { updated: reconciled, phase: resolvedPhase },
     raw,
     reconciled.length > 0 ? 'true' : 'false',
   );
-  // #3227: gate on `wrote` (readModifyWriteStateMd's own return value), not
-  // `reconciled.length > 0` — a re-run of complete-phase against a phase
-  // that is ALREADY marked complete (same status/date/Current Position
-  // values already on disk) still has `stateReplaceField` report a match for
-  // every field it looks up, so `reconciled` is non-empty even though the
-  // #948 no-op guard skipped the write. Same reasoning as
-  // cmdStateBeginPhase/cmdStatePlannedPhase/cmdStateAdvancePlan above.
-  if (wrote) publishStateContract(ctx);
+  // #3227: publish only when STATE.md was written.
+  if (result.written) publishStateContract(ctx);
 }
 
 /**
