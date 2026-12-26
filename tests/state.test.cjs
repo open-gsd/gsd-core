@@ -32940,9 +32940,9 @@ describe('#7461 rows 25 and 26: begin-phase and planned-phase without `--name`',
       });
 
       if (pointer === 'no pointer') continue;
-      // #7461 A4: a plain word nothing lists has no digit, so a `Phase` line alone names no phase by it. Where
-      // `current_phase` and the line hold the same word, it is an id.
-      if (!/\d/.test(id) && pointer === 'a body-only pointer') {
+      // #7461 A4: a plain word nothing lists has no digit, so stored text alone names no phase by it. The key
+      // copies the line, so the two together prove nothing.
+      if (!/\d/.test(id)) {
         test(`#7461 custom id: complete-phase without --phase, ${pointer} ${id} -> --phase is needed`, (t) => {
           const project = project7461(t, state(id), custom);
           const { after, json } = state7461(project, 'complete-phase', []);
@@ -33798,7 +33798,11 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
     ['a marker', doc(...cp7461('plain', { phase: 'AB-29 (A) — EXECUTING' }))],
     ['`Executing Phase AB-29`', doc(...header('AB-29', 'Executing Phase AB-29'))],
     ['`Phase AB-29 complete`', doc(...header('AB-29', 'Phase AB-29 complete'))],
-    ['the key and a line', L7461('---', 'current_phase: AB-29', '---', '', doc(...header('AB-29')))],
+    ['a planning `Last Activity`', doc(...header('AB-29'), '**Last Activity:** 2026-01-01 — Phase AB-29 planning complete')],
+    ['a started `Last Activity Description`', doc(...header('AB-29'), '**Last Activity Description:** Phase AB-29 execution started')],
+    ['a resumed `Last activity`', doc(...header('AB-29'), '', ...cp7461('plain', {
+      phase: 'AB-29 (A)', activity: '2026-01-01 — Phase AB-29 execution resumed (wave continue)' }))],
+    ['a completed `Last Activity`', doc(...header('AB-29'), '**Last Activity:** 2026-01-01 — Phase AB-29 marked complete')],
   ]) {
     test(`#7461: a prefix these commands wrote stays, by ${said}`, (t) => {
       const { after, stderr } = call(t, NONE, state, 'complete-phase');
@@ -33806,12 +33810,71 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
       assert.doesNotMatch(after, /Phase 29\b/);
     });
   }
-  test('#7461: complete-phase --phase 29 writes a `Current Phase: AB-29` line\'s spelling everywhere', (t) => {
-    const state = doc(...header('AB-29'), '', ...cp7461('plain', { phase: 'AB-29 (A)' }));
-    const { after, stderr } = call(t, NONE, state, 'complete-phase', ['--phase', '29']);
-    assert.match(after, /^Phase: AB-29 — COMPLETE$/m, stderr);
-    assert.match(after, /^current_phase: AB-29$/m);
-    assert.doesNotMatch(after, /Phase:? 29\b/);
+  // A prefix nothing proves is not read, so the id given is written over it.
+  for (const [word, ref] of [['AB-29', '29'], ['Week-2', '2'], ['Sprint-3', '3']]) {
+    test(`#7461: complete-phase --phase ${ref} on an unproven \`Current Phase: ${word}\` completes ${ref}`, (t) => {
+      const state = doc(...header(word), '', ...cp7461('plain', { phase: `${word} (A)` }));
+      const { after, stderr } = call(t, NONE, state, 'complete-phase', ['--phase', ref]);
+      assert.match(after, new RegExp(`^Phase: ${ref} — COMPLETE$`, 'm'), stderr);
+      assert.match(after, new RegExp(`^current_phase: ${ref}$`, 'm'));
+      assert.match(after, new RegExp(`^\\*\\*Current Phase:\\*\\* ${ref}$`, 'm'));
+    });
+    test(`#7461: bare complete-phase on an unproven \`Current Phase: ${word}\` gives ${ref}`, (t) => {
+      const { json } = call(t, NONE, doc(...header(word)), 'complete-phase');
+      assert.strictEqual(json?.phase, ref);
+    });
+  }
+
+  // The first line that records the phase: the key, `Current Phase`, else a `Phase` line a command marked.
+  for (const [options, marked, ref] of [[CUSTOM, 'AUTH (First) — EXECUTING', 'PAY'], [NONE, '5 (Old) — EXECUTING', '6']]) {
+    test(`#7461: \`Phase: ${marked}\` alone supersedes completing ${ref}`, (t) => {
+      const state = doc(...cp7461('plain', { phase: marked }));
+      const { after, json } = call(t, options, state, 'complete-phase', ['--phase', ref]);
+      assert.strictEqual(after, state, JSON.stringify(json));
+    });
+  }
+
+  // A completion that writes leaves one text in the header, the key and the line.
+  for (const [value, written] of [['Not started', '2'], ['Planning (A)', '2'], ['2 (A)', '2 (A)']]) {
+    test(`#7461: completing 2 writes \`Current Phase: ${value}\` as \`${written}\``, (t) => {
+      const state = doc(...header(value));
+      const { after, stderr } = call(t, NONE, state, 'complete-phase', ['--phase', '2']);
+      assert.ok(after.includes(`**Current Phase:** ${written}\n`), stderr + after);
+      assert.match(after, /^current_phase: "?2"?$/m);
+    });
+  }
+
+  // Prose in the header and, after a state write, in the key names no phase.
+  for (const word of ['Planning', 'Not started', 'Between milestones', 'Paused']) {
+    for (const [naming, options] of [['default', NONE], ['custom', CUSTOM]]) {
+      test(`#7461: \`Current Phase: ${word}\` after a state write, ${naming} naming`, (t) => {
+        const project = project7461(t, doc(...header(word)), options);
+        state7461(project, 'patch', ['--Status', 'Idle']);
+        const patched = fs.readFileSync(path.join(project.base, 'STATE.md'), 'utf8');
+        const bare = state7461(project, 'complete-phase', []);
+        assert.strictEqual(bare.after, patched);
+        assert.match(JSON.stringify(bare.json), /Unable to resolve current phase/);
+        const { after, stderr } = state7461(project, 'complete-phase', ['--phase', '2']);
+        assert.match(after, /^\*\*Current Phase:\*\* 2$/m, stderr);
+        assert.match(after, /^current_phase: "?2"?$/m);
+        assert.match(after, /^\*\*Status:\*\* Phase 2 complete$/m);
+      });
+    }
+  }
+
+  // What begin-phase accepts as a custom id, the reader reads back.
+  test('#7461 property: a custom id of letters of any script is read back after begin-phase', (t) => {
+    const letter = fc.constantFrom('A', 'z', 'ü', 'é', '认', '证', 'Ω', 'ß');
+    const rest = fc.array(fc.oneof(letter, fc.constantFrom('-', '_', '.', '7')), { maxLength: 6 });
+    fc.assert(fc.property(letter, rest, fc.constantFrom('plain', 'header'), (first, more, layout) => {
+      const id = first + more.join('');
+      const rows = layout === 'plain' ? cp7461('plain', { phase: '1 (Start)' }) : header('1');
+      const project = project7461(t, doc(...rows), CUSTOM);
+      const begun = state7461(project, 'begin-phase', ['--phase', id, '--name', 'A']);
+      if (begun.exitCode !== 0) return;
+      assert.strictEqual(state7461(project, 'complete-phase', ['--phase', 'PAY']).after, begun.after, `${id}: superseded`);
+      assert.strictEqual(state7461(project, 'complete-phase', []).json?.phase, id);
+    }), { numRuns: 30, seed: 7461, examples: [['ü', ['n', 'i', 't'], 'plain'], ['认', ['证'], 'header'], ['A', ['U', 'T', 'H', '-'], 'plain']] });
   });
   test('#7461: complete-phase with `current_phase: 29` leaves one text in `Current Phase: AB-29`', (t) => {
     const state = L7461('---', 'current_phase: 29', '---', '', doc(...header('AB-29')));
@@ -33830,7 +33893,8 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
     });
   }
   test('#7461: AUTH after planned-phase in the header layout stays an id', (t) => {
-    const project = project7461(t, doc(...header('PAY')), CUSTOM);
+    // The planning `Last Activity` text is what says `AUTH` is an id.
+    const project = project7461(t, doc(...header('PAY'), '**Last Activity:** 2026-01-01'), CUSTOM);
     state7461(project, 'planned-phase', ['--phase', 'AUTH']);
     const planned = fs.readFileSync(path.join(project.base, 'STATE.md'), 'utf8');
     assert.match(planned, /^\*\*Current Phase:\*\* AUTH$/m);
@@ -33854,9 +33918,7 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
   const authState = (layout) => (layout === 'key' ? L7461('---', 'current_phase: AUTH', '---', '', doc(...AUTH[layout])) : doc(...AUTH[layout]));
   for (const layout of Object.keys(AUTH)) {
     test(`#7461: AUTH executing, ${layout}: completing PAY is superseded`, (t) => {
-      // #3489 asks `current_phase` and the `Current Phase` line; a `Phase` line alone records nothing, as for a number.
-      const state = ['header', 'key'].includes(layout) ? authState(layout)
-        : L7461('---', 'current_phase: AUTH', '---', '', doc(...AUTH[layout]));
+      const state = authState(layout);
       const { after, json } = call(t, CUSTOM, state, 'complete-phase', ['--phase', 'PAY']);
       assert.strictEqual(after, state, JSON.stringify(json));
     });
