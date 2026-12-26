@@ -938,7 +938,12 @@ describe('#3311 guard: advancePlan stays a targeted field replace', () => {
       '',
     ].join('\n');
 
-    const result = transitionCore(before, { kind: 'advancePlan' }, { clock: fixedClock, sourcePath: 'STATE.md' });
+    // #7460: the position comes from the plan files, so the pure core is handed one.
+    const disk = {
+      state: 'position', dir: '02-api', ordinal: 2, total: 3,
+      planName: '02-02-PLAN.md', openPlans: ['02-02-PLAN.md', '02-03-PLAN.md'], blocked: [],
+    };
+    const result = transitionCore(before, { kind: 'advancePlan', disk }, { clock: fixedClock, sourcePath: 'STATE.md' });
     const after = result.content;
 
     const section = (text) => {
