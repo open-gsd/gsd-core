@@ -11,7 +11,7 @@
     "test-timings-windows-latest-job4.jsonl",
     "test-timings-windows-latest-job5.jsonl"
   ],
-  "file_count": 435,
+  "file_count": 436,
   "timings": {
     "5100-win32-bare-bash-sentinel.property.test.cjs": 25,
     "6451-tdd-deviation-acceptance.test.cjs": 17349,
@@ -327,6 +327,7 @@
     "quick-batch.test.cjs": 9324,
     "quick-branching.test.cjs": 5333,
     "quick-commit-boundary.test.cjs": 26830,
+    "quick-execution-contexts.test.cjs": 43582,
     "quick-isolation-record-run-key-6596.test.cjs": 3798,
     "quick-resume.test.cjs": 30749,
     "quick-review-scope-tip-bound.test.cjs": 2693,
