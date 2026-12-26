@@ -28,6 +28,7 @@ import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
 import { milestoneVersionOf } from './roadmap-progress.cjs';
 import { escapeRegex } from './pattern.cjs';
+import { runtimeCommand } from './runtime-slash.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
 const { comparePhaseNum, parsePhaseFromProse } = phaseIdMod;
@@ -519,7 +520,7 @@ function createStateTransaction(kind: StateTransactionKind, init: StateTransacti
       `Per ADR-3473 §8.6 / Decision 2, an ABSENT snapshot is a construction failure — this is NOT ` +
       'the same as a legal EMPTY snapshot ({}), which every executor accepts and simply finds ' +
       'nothing to restore from (extractFrontmatter returns {} for a document with no parseable ' +
-      'frontmatter, and /gsd-health --repair depends on that staying legal). Pass {} explicitly ' +
+      `frontmatter, and ${runtimeCommand(process.cwd(), 'health --repair')} depends on that staying legal). Pass {} explicitly ` +
       'when the document truly has none; do not tolerate null/undefined here.',
     ) as Error & { code: string; constructorName: string };
     err.code = 'STATE_TRANSACTION_SNAPSHOT_REQUIRED';

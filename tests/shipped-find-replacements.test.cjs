@@ -12,7 +12,6 @@ const path = require('node:path');
 const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 const { runHook, runGit, requireExited } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 const ROOT = path.join(__dirname, '..');
 // `args[0]` is the shell's own first flag, which the seam takes as its target.
@@ -269,12 +268,10 @@ const END = 'end of script';
  * The script goes in on stdin: as an argument, Git Bash on Windows cut it after 8191 characters.
  * `eval "$(cat)"` reads all of it before anything runs. A parse error then ends the `eval`, so the
  * end marker is missing; `zsh -s` would go on after one and could look like a complete run.
- * Two shells can name one folder differently (Git Bash on Windows), so the folder, as the
- * shell's own `$PWD` names it, reads `<cwd>` where a path in an output line starts with it.
  */
 function runAll(shell, cwd, bodies, refuseFind, env = {}) {
   const script = [
-    'printf \'%s\\n\' "$PWD"',
+    'printf \'@@PWD %s\\n\' "$PWD"',
     refuseFind ? 'find() { echo "find is refused in this shell" >&2; return 126; }' : '',
     ...bodies.map(([id, body]) => `printf '\\n@@%s\\n' '${id}'\n(\n${PRELUDE}\n${body}\n) </dev/null`),
     `printf '\\n@@%s\\n' '${END}'\n`,
@@ -284,12 +281,13 @@ function runAll(shell, cwd, bodies, refuseFind, env = {}) {
   requireExited(result, shell);
   const out = new Map();
   let id;
-  const [pwd, ...printed] = result.stdout.split('\n');
-  const folder = escapeRegex(pwd.trim().replace(/\/{2,}/g, '/'));
-  const atPathStart = new RegExp(`(^|[\\s'"=:])${folder}(?=$|[/\\s'":])`, 'g');
-  for (const line of printed) {
+  // Paths count from the folder as this shell names it: the next shell may print another name for the same folder.
+  const [first, ...rest] = result.stdout.split('\n');
+  assert.match(first, /^@@PWD ./, `${shell}: the first line names the folder; exit ${result.exitCode}\n${result.stderr}`);
+  const here = `${first.slice('@@PWD '.length).trimEnd()}/`;
+  for (const line of rest.map((text) => text.replaceAll(here, '<here>/'))) {
     if (line.startsWith('@@')) out.set(id = line.slice(2), []);
-    else if (line.trim() && id) out.get(id).push(line.trim().replace(/^\.\//, '').replace(/\/{2,}/g, '/').replace(atPathStart, '$1<cwd>').replace(/^(\d+)\s+(?:\.\/)?/, '$1 '));
+    else if (line.trim() && id) out.get(id).push(line.trim().replace(/^\.\//, '').replace(/\/{2,}/g, '/').replace(/^(\d+)\s+(?:\.\/)?/, '$1 '));
   }
   const missing = [...bodies.map(([id]) => id), END].filter((id) => !out.has(id));
   assert.ok(missing.length === 0, `${shell}: no output section for ${missing.join(', ')}; exit ${result.exitCode}\n${result.stderr}`);
@@ -335,6 +333,20 @@ describe('#7473: shipped snippets list, without find, what their find call liste
     }
   }
 
+  // Git Bash shells that run at one time share one `/tmp`, taken from the first one's temp folder. So two runs in one
+  // folder can print two names for it. A link gives the folder two names on every platform.
+  test('two runs in one folder compare equal when their shells name it differently', (t) => {
+    const dir = createTempDir('gsd-7473-names-');
+    t.after(() => cleanup(dir));
+    const real = path.join(dir, 'real');
+    const link = path.join(dir, 'link');
+    fs.mkdirSync(real);
+    fs.symlinkSync(real, link, 'dir');
+    const list = (cwd) => runAll('bash', cwd, [['list', 'echo "$PLANNING_ROOT/a b.md"; echo "2 $PWD/c.md"']], true, { PWD: cwd }).out.get('list');
+    assert.deepEqual(list(link), list(real));
+    assert.deepEqual(list(real), ['2 <here>/c.md', '<here>/.planning/a b.md'], 'an absolute path stays apart from a relative one');
+  });
+
   /** A temp tree holding `files`, a git repository, removed when the test ends. */
   function repoTree(t, files) {
     const dir = createTempDir('gsd-7473-tree-');
@@ -362,18 +374,6 @@ describe('#7473: shipped snippets list, without find, what their find call liste
       assert.deepEqual(scan('my docs'), ['my docs/adr/a.md']);
       assert.deepEqual(scan('docs[1]'), ['docs[1]/adr/b.md']);
       assert.deepEqual(scan("it's"), ["it's/adr/q.md"]);
-    });
-
-    test(`${shell}: two spellings of one folder read the same, and a path outside it stays`, (t) => {
-      const dir = repoTree(t, ['a.md']);
-      const link = `${dir}-link`;
-      fs.symlinkSync(dir, link, 'dir');
-      t.after(() => cleanup(link));
-      const body = 'printf \'%s\\n\' "$PLANNING_ROOT/x" "3 $PWD/a.md" "/elsewhere/a.md"';
-      for (const env of [{}, { PWD: link }]) {
-        const { out } = runAll(shell, dir, [['paths', body]], false, env);
-        assert.deepEqual(out.get('paths'), ['/elsewhere/a.md', '3 <cwd>/a.md', '<cwd>/.planning/x']);
-      }
     });
 
     for (const route of ['api/users', '/api/users']) {

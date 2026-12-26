@@ -8,9 +8,8 @@
  * Derives the canonical set of live slash-command tokens from the source-of-truth
  * registry: commands/gsd/*.md (one file per registered command).
  *
- * Each command file has YAML frontmatter with a `name:` field:
- *   name: gsd:slug    (colon-style — most commands)
- *   name: gsd-slug    (dash-style — ns-* namespace commands)
+ * A command's slug is its file name. Each file also has YAML frontmatter with a `name:` field
+ * (`gsd:slug`, or `gsd-<other>` on the ns-* routers), which is checked for shape only.
  *
  * For each slug, three canonical token forms are emitted:
  *   /gsd-slug   — Claude / non-Gemini runtimes
@@ -173,7 +172,10 @@ function getLiveCommandTokens() {
       );
     }
 
-    const slug = parseSlug(content, filePath);
+    // The install registers the file name (#6054); the namespace routers differ from their
+    // frontmatter name. The frontmatter is still parsed, so a malformed file fails here.
+    parseSlug(content, filePath);
+    const slug = fileName.slice(0, -'.md'.length);
 
     // Emit all three canonical token forms per slug.
     tokens.add(`/gsd-${slug}`);   // Claude / non-Gemini
