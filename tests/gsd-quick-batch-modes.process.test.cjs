@@ -145,13 +145,16 @@ function initArgv(dir) {
 const createBlock = () => extractBashFence(BATCH_INIT_PATH, ['quick-batch create', 'gsd_run()']);
 const PRINT_BATCH = 'printf \'VAR:BATCH=%s\\n\' "$(printf \'%s\' "$QB_CREATE_JSON" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).batchId)})\')"';
 
+/** `init.quick-batch` prints `quick_dir` with forward slashes on every platform. */
+const posix = (p) => p.split(path.sep).join('/');
+
 /** What runs before the create block: nothing for a task file; for an inline list the block that makes the list file, and a stand-in for the Write tool. */
 const LIST_SOURCES = [
   ['a task file', () => [], (dir, text) => ({ TASK_FILE: writeTasks(dir, text) })],
   [
     'an inline list',
     () => [extractBashFence(BATCH_INIT_PATH, ['TASK_FILE=$(mktemp']), 'printf \'%s\\n\' "$LIST_TEXT" > "$TASK_FILE"'],
-    (dir, text = '- first task\n- second task') => ({ LIST_TEXT: text, quick_dir: path.join(dir, '.planning', 'quick') }),
+    (dir, text = '- first task\n- second task') => ({ LIST_TEXT: text, quick_dir: posix(path.join(dir, '.planning', 'quick')) }),
   ],
 ];
 
