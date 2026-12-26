@@ -6466,7 +6466,7 @@ function removePhaseFromPlanning(
   let bracketTitle: string | null = null;
   if (removeContext) {
     const targetId = bracketPhaseId(removeContext, removedInt, removedSubphase);
-    const unrepresentable =unrepresentableBracketIdsAffectedByRemoval(
+    const unrepresentable = unrepresentableBracketIdsAffectedByRemoval(
       roadmapContentBeforeRemoval!,
       preRemovalRanges,
       removedInt,
