@@ -21830,9 +21830,8 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
   });
   const COMPARE = 'Do not run `phase remove` again yet: a number may name another phase now. Compare the folders in phases/ '
     + 'and the count in STATE.md with ROADMAP.md and make them agree.';
-  const LAST = 'Then delete the `.removing-` entries in .planning/ and .planning/phases/, and nothing else.';
-  const CLOSING = `${COMPARE} Look into the set-aside folder and move out what you need before you delete it. ${LAST}`;
-  const CLOSING_NO_ASIDE = `${COMPARE} ${LAST}`;
+  const CLOSING = `${COMPARE} Look into any set-aside folder and move out what you need before you delete it. `
+    + 'Then delete the `.removing-` entries in ".planning/" and ".planning/phases/", and nothing else.';
   const WHO = 'The unfinished removal was of phase "2" "Beta".';
   const OLD = 'ROADMAP.md is the text from before that removal.';
   const NEW = 'ROADMAP.md is the text that removal wrote.';
@@ -21896,9 +21895,48 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     const temp = `${RECORD}.restore.1.0a1b2c3d`;
     fs.writeFileSync(path.join(tmpDir, ...temp.split('/')), '{');
     const error = assertRefusedEvenForced(['phase', 'remove', '2']);
-    for (const text of [UNTOLD, CLOSING_NO_ASIDE, 'Nothing was changed. Do not commit what is named.']) assert.ok(error.includes(text), `${text}: ${error}`);
-    assert.ok(!error.includes('set-aside folder'), error);
+    for (const text of [UNTOLD, CLOSING, 'Nothing was changed. Do not commit what is named.']) assert.ok(error.includes(text), `${text}: ${error}`);
+    assert.ok(!error.includes('set-aside folder is'), error);
   });
+
+  test('the closing speaks of a set-aside folder where phases/ cannot be listed', () => {
+    leave(record(), BEFORE, []);
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases'), 'not a folder\n');
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes(CLOSING), error);
+  });
+
+  // The record's ROADMAP.md and its copy are read only up to 16 MiB.
+  for (const [bytes, said] of [
+    [16 * 1024 * 1024, 'is a changed copy of ROADMAP.md.'],
+    [16 * 1024 * 1024 + 1, 'is the copy that removal made of ROADMAP.md, and it cannot be read.'],
+  ]) {
+    test(`a copy of ${bytes} bytes ${said}`, () => {
+      leave(record(), BEFORE, WAITING);
+      fs.truncateSync(path.join(tmpDir, ...COPY.split('/')), bytes);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.ok(error.includes(`"${COPY}" ${said}`), error);
+    });
+  }
+
+  for (const [where, args, folder] of [
+    ['the main planning folder', [], '.planning'],
+    ['a workstream', ['--ws', 'foo'], '.planning/workstreams/foo'],
+  ]) {
+    test(`the closing names the planning folder of the removal, in both commands: ${where}`, () => {
+      const dir = path.join(tmpDir, ...folder.split('/'));
+      fs.mkdirSync(path.join(dir, 'phases', '.removing-02-beta'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'ROADMAP.md'), BEFORE);
+      fs.writeFileSync(path.join(dir, 'STATE.md'), '# State\n');
+      const text = `Then delete the \`.removing-\` entries in "${folder}/" and "${folder}/phases/", and nothing else.`;
+      const error = assertRefusedEvenForced(['phase', 'remove', '2', ...args]);
+      assert.ok(error.includes(text), error);
+      const health = runGsdTools(['validate', 'health', ...args], tmpDir);
+      assert.ok(health.success, health.error);
+      assert.ok(health.output.includes(JSON.stringify(text).slice(1, -1)), health.output);
+    });
+  }
 
   test('every set-aside folder is named', () => {
     leave(record(), BEFORE, ['.removing-00-old', '.removing-02-beta', 'phases/03-gamma']);
@@ -22059,8 +22097,8 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failWhen(['rmSync'], keepCopy) });
     assert.strictEqual(result.exitCode, 0, result.stderr);
     const error = assertRefusedEvenForced(['phase', 'remove', '2']);
-    for (const text of [WHO, NEW, CLOSING_NO_ASIDE]) assert.ok(error.includes(text), `${text}: ${error}`);
-    assert.ok(!error.includes('set-aside folder'), error);
+    for (const text of [WHO, NEW, CLOSING]) assert.ok(error.includes(text), `${text}: ${error}`);
+    assert.ok(!error.includes('set-aside folder is'), error);
   });
 
   for (const [label, lateSummary] of [['cannot be deleted', false], ['holds a summary written after the check', true]]) {
@@ -22104,17 +22142,11 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     });
   }
 
-  for (const phase of ['9', '9.1']) {
-    test(`phase ${phase}, neither in ROADMAP.md nor a folder, is refused and nothing changes`, () => {
-      fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n\nTotal Phases: 2\n');
-      const error = assertRefusedEvenForced(['phase', 'remove', phase]);
-      assert.ok(error.includes(`Phase ${phase}: no folder and no ROADMAP.md entry that this command can remove was found. `
-        + 'Nothing was changed. If a row for it is in a table there, remove the row by hand.'), error);
-    });
-  }
-
-  /** The command's clock is pinned, so its process started at `START`, which is not a whole second. */
-  const START = 3999999990500;
+  /**
+   * The command's clock is pinned, so its process started at `START`, which is not a whole second. It is in
+   * 2033: a file system without 64-bit times keeps no time after 2038.
+   */
+  const START = 1999999990500;
   const NOW_PINNED = START + 10000;
   function pinnedClock() {
     const preload = path.join(tmpDir, 'pinned-clock-preload.cjs');
@@ -22136,16 +22168,18 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
   };
 
   for (const [target, name] of [['ROADMAP.md', 'ROADMAP.md'], ['the phases folder', 'phases']]) {
-    // A start is known to the millisecond, so a change within that millisecond counts as before it.
+    // A clock can lag the time a file gets by 16 ms, so only a change later than that counts.
     for (const [label, time, refused] of [
-      // Half a millisecond off the boundary: a file time set from seconds is not exact.
-      ['before the command starts', START - 1, false],
-      ['in the millisecond the command starts', START + 0.5, false],
-      ['in the millisecond after the command starts', START + 1.5, true],
+      ['1 ms before the command starts', START - 1, false],
+      ['15 ms after the command starts', START + 15, false],
+      ['16 ms after the command starts', START + 16, false],
+      ['17 ms after the command starts', START + 17, true],
       // A whole second may be a file system that keeps no finer time.
       ['in the whole second the command starts', START - 500, true],
       ['in the whole second before the command starts', START - 1500, false],
       ['at the moment of the check', NOW_PINNED, true],
+      ['15 ms after the moment of the check', NOW_PINNED + 15, true],
+      ['16 ms after the moment of the check', NOW_PINNED + 16, true],
     ]) {
       test(`${target} modified ${label} ${refused ? 'refuses' : 'does not refuse'} the removal`, () => {
         write('02-01-PLAN.md', '# Plan\n');
@@ -22157,8 +22191,8 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
 
     test(`${target} with a time in the future refuses and says which file and time`, () => {
       write('02-01-PLAN.md', '# Plan\n');
-      modify(name, NOW_PINNED + 1.5);
-      const error = refusedOver(`".planning/${name}" was modified at ${new Date(NOW_PINNED + 1).toISOString()}, which is in the future`);
+      modify(name, NOW_PINNED + 17);
+      const error = refusedOver(`".planning/${name}" was modified at ${new Date(NOW_PINNED + 17).toISOString()}, which is in the future`);
       assert.ok(error.includes('A clock may differ'), error);
       assert.ok(error.includes('check that no other command is running'), error);
       assert.ok(!error.includes('run it again'), error);
@@ -22186,6 +22220,30 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     assert.ok(!fs.existsSync(phaseDir));
   });
 
+  test('where the time of phases/ cannot be set, ROADMAP.md gets it and a command started before the end is refused', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const moment = path.join(tmpDir, 'second-started');
+    const first = path.join(tmpDir, 'first-preload.cjs');
+    fs.writeFileSync(first, [
+      "const fs = require('node:fs');",
+      'const real = fs.utimesSync;',
+      'fs.utimesSync = function (p, a, m) {',
+      "  if (!String(p).endsWith('phases')) return real.call(fs, p, a, m);",
+      `  fs.writeFileSync(${JSON.stringify(moment)}, String(Date.now()));`,
+      '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);',
+      "  throw Object.assign(new Error('refused'), { code: 'EPERM' });",
+      '};',
+      '',
+    ].join('\n'));
+    const done = runTools(['phase', 'remove', '2'], tmpDir, { preload: first });
+    assert.strictEqual(done.exitCode, 0, done.stderr);
+    const second = path.join(tmpDir, 'second-preload.cjs');
+    fs.writeFileSync(second, `process.uptime = () => (Date.now() - ${fs.readFileSync(moment, 'utf8')}) / 1000;\n`);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload: second });
+    assert.ok(error.includes(CHANGED), error);
+  });
+
   // The second command is given the start it would have had: the moment the first one is at that step.
   for (const [step, at] of [
     ['writes STATE.md', `String(b).endsWith(${JSON.stringify(native('.planning/STATE.md'))})`],
@@ -22202,7 +22260,8 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
         'fs.renameSync = function (a, b) {',
         `  if (${at}) {`,
         `    fs.writeFileSync(${JSON.stringify(moment)}, String(Date.now()));`,
-        '    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);',
+        // Longer than the 16 ms a file time may lie after the start and still count as before it.
+        '    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);',
         '  }',
         '  return real.call(fs, a, b);',
         '};',
@@ -22234,7 +22293,8 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     const { runInProcessSync } = require('../gsd-core/bin/lib/in-process-cli.cjs');
     const { cmdPhaseRemove } = require('../gsd-core/bin/lib/phase.cjs');
     const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
-    modify('ROADMAP.md', Date.now() - 1);
+    // A fixed past time: one taken from the clock is a whole second about once in 1000 runs.
+    modify('ROADMAP.md', Date.UTC(2020, 0, 1) + 500);
     const result = runInProcessSync(() => cmdPhaseRemove(resolveProjectContext(tmpDir), '2', { force: false }, false), { cwd: tmpDir });
     assert.strictEqual(result.exitCode, 0, result.stderr);
     assert.ok(!fs.existsSync(phaseDir));

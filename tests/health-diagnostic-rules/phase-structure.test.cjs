@@ -361,7 +361,7 @@ describe('W034 — unfinished phase removal', () => {
     const remedy = JSON.stringify(diagnostics[0].remedy);
     assert.match(remedy, /It cannot be told whether that removal rewrote ROADMAP\.md/);
     assert.match(remedy, /Do not run `phase remove` again yet/);
-    assert.match(remedy, /Then delete the `\.removing-` entries in \.planning\/ and \.planning\/phases\/, and nothing else\./);
+    assert.match(remedy, /Then delete the `\.removing-` entries in \\"\.planning\/\\" and \\"\.planning\/phases\/\\", and nothing else\./);
     assert.doesNotMatch(remedy, /delete what is named/i);
     assert.doesNotMatch(remedy, /\/gsd-|\$gsd-|gsd:/);
   });

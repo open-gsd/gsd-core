@@ -792,6 +792,47 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     });
   }
 
+  // The facts about an unfinished removal read ROADMAP.md and its copy: a regular file only, so neither a
+  // FIFO nor a device can hold the command.
+  const noLinks = process.platform === 'win32' && 'Windows has no mkfifo, and a file symlink needs privilege';
+  const UNREAD = 'is the copy that removal made of ROADMAP.md, and it cannot be read.';
+  const fifo = (target) => assertSeamExit(assert, runHook(target, [], { interpreter: 'mkfifo' }));
+  const leaveRemoval = (makeCopy) => {
+    const before = require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(planning, 'ROADMAP.md'))).digest('hex');
+    fs.writeFileSync(path.join(planning, '.removing-record.json'),
+      JSON.stringify({ version: 1, phase: '2', title: 'Beta', renames: [], before }));
+    makeCopy(path.join(planning, '.removing-ROADMAP.md'));
+  };
+  /** What both commands say about the removal. Neither a snapshot nor anything else here may open a FIFO. */
+  const assertBothSay = (text) => {
+    const refused = runGsdTools('phase remove 2', tmpDir);
+    assert.ok(!refused.success, refused.output);
+    assert.ok(refused.error.includes(text), refused.error);
+    const health = runGsdTools('validate health', tmpDir);
+    assert.ok(health.success, health.error);
+    assert.ok(health.output.includes(JSON.stringify(text).slice(1, -1)), health.output);
+  };
+
+  for (const [kind, makeCopy] of [
+    ['a FIFO', fifo],
+    ['a link to a device that never ends', (copy) => fs.symlinkSync('/dev/zero', copy)],
+    ['a link to a regular file', (copy) => fs.symlinkSync(path.join(planning, 'ROADMAP.md'), copy)],
+  ]) {
+    test(`a ROADMAP.md copy that is ${kind} is not read`, { skip: noLinks }, () => {
+      leaveRemoval(makeCopy);
+      assertBothSay(`".planning/.removing-ROADMAP.md" ${UNREAD}`);
+    });
+  }
+
+  test('a linked ROADMAP.md is read for the facts about an unfinished removal', { skip: noLinks }, () => {
+    const roadmap = path.join(planning, 'ROADMAP.md');
+    const real = path.join(tmpDir, 'real-roadmap.md');
+    fs.renameSync(roadmap, real);
+    fs.symlinkSync(real, roadmap);
+    leaveRemoval((copy) => fs.copyFileSync(real, copy));
+    assertBothSay('ROADMAP.md is the text from before that removal.');
+  });
+
   /**
    * Fails the STATE.md write, which comes after ROADMAP.md was rewritten. The write is a temporary file
    * renamed onto STATE.md, so the rename's destination is matched, not its source.
