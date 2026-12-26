@@ -32943,6 +32943,19 @@ describe('#7461 rows 25 and 26: begin-phase and planned-phase without `--name`',
     }
   }
 
+  const moves = [['AUTH-01', 'PAY-01'], ['AUTH-01', 'AUTH-01'], ['PRODUCT-BOUNDARY', 'CORE'], ['AUTH', 'PAY']];
+  for (const command of ['begin-phase', 'planned-phase']) {
+    for (const [from, to] of moves) {
+      for (const pointer of ['a frontmatter pointer', 'a body-only pointer']) {
+        test(`#7461 custom id: ${command} ${from} -> ${to}, ${pointer}`, (t) => {
+          const { after } = moved7461(t, pointers[pointer](from), command, ['--phase', to], custom);
+          assert.match(after, new RegExp(`^current_phase: ${to}$`, 'm'));
+          assert.match(after, new RegExp(`^Phase: ${to}\\b`, 'm'));
+        });
+      }
+    }
+  }
+
   test('#7461 custom id: the stored spelling is kept over the one given', (t) => {
     const { after } = moved7461(t, pointers['a frontmatter pointer']('AUTH-01'), 'complete-phase', ['--phase', 'auth-01'], custom);
     oneSpelling(after, 'AUTH-01');
