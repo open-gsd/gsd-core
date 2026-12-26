@@ -14979,7 +14979,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           // #7539: a call that runs its script is compared by the file it names, so that another spelling of a call the
           // local file holds is not added beside it.
           mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks, isMoved,
-            (h) => comparedByScript(h, targetDir, isGlobal, hooksSurface.usesPowerShellHookShell({ platform: process.platform, runtime })),
+            (h) => comparedByScript(h, targetDir, isGlobal, hooksSurface.standsInFor(targetDir, isGlobal, { platform: process.platform, runtime })),
             (h) => hooksSurface.rowTimeoutOf(h, targetDir));
           reportReplacedHookEvents(localNonLists, localRaw.hooks, settingsFileName);
         }
@@ -15107,14 +15107,9 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   const localUsesPowerShell = hooksSurface.usesPowerShellHookShell({ platform: process.platform, runtime });
   const localCmd = (hookFile) => localNodeRunner === null
     ? null
-    : hooksSurface.recordConfiguredHookCommand(localUsesPowerShell
-      ? hooksSurface.buildPowerShellLocalHookCommand({ ...hookOpts, localPrefix, hookFile })
-      : projectShellCommandText({
-        runnerToken: localNodeRunner,
-        argTokens: [`${localPrefix}/hooks/${hookFile}`],
-        runtime,
-        platform: process.platform,
-      }), targetDir, hookFile, hookOpts);
+    : hooksSurface.recordConfiguredHookCommand(hooksSurface.buildLocalJsHookCommand({
+      ...hookOpts, localPrefix, hookFile, runnerToken: localNodeRunner, platform: process.platform,
+    }), targetDir, hookFile, hookOpts);
   const localShellCmd = (hookFile) => hooksSurface.recordConfiguredHookCommand(buildLocalShellHookCommand({
     localPrefix,
     hookFile,
@@ -15479,16 +15474,16 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
     } else {
       if (!settings.hooks) settings.hooks = {};
       if (!settings.hooks.SessionStart) settings.hooks.SessionStart = [];
-      const powerShell = hooksSurface.usesPowerShellHookShell({ platform: process.platform, runtime });
+      const standsIn = hooksSurface.standsInFor(configDir || undefined, isGlobal, { platform: process.platform, runtime });
       const alreadyRegistered = settings.hooks.SessionStart.some(entry =>
         entry && entry.hooks && entry.hooks.some(h => hooksSurface.countsAsRegistered(h, 'gsd-update-banner',
-          configDir || undefined, { isGlobal, powerShell, command: bannerCommand, ownScript: true }))
+          configDir || undefined, { isGlobal, standsIn, command: bannerCommand, ownScript: true }))
       );
       const bannerHookFile = configDir ? path.join(configDir, 'hooks', 'gsd-update-banner.js') : null;
       const bannerInstalled = bannerHookFile ? fs.existsSync(bannerHookFile) : false;
       if (alreadyRegistered) {
         // Idempotent re-install: don't double-register.
-        hooksSurface.noteReliedOnEntry(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', configDir || undefined, isGlobal, powerShell);
+        hooksSurface.noteReliedOnEntry(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', configDir || undefined, isGlobal, standsIn);
       } else if (!bannerInstalled) {
         console.warn(`  ${yellow}⚠${reset}  Skipped update banner — gsd-update-banner.js not found at target`);
       } else {

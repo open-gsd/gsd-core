@@ -112,7 +112,6 @@ const CHAIN_CALL_REST = new RegExp(`^[ \\t]+${SHELL_WORD}$`);
 // Each quoted word is a whole double-quoted shell word, `\"` and all: a baked node path or config folder may hold one.
 const RESOLVER_CALL_SHAPE = new RegExp(`^((?:"(?:\\\\.|[^"\\\\])*bash(?:\\.exe)?"|bash)[ \\t]+"(?:\\\\.|[^"\\\\])*gsd-node-runner\\.sh"[ \\t]+"(?:\\\\.|[^"\\\\])*")[ \\t]+${SHELL_WORD}$`);
 const PLAIN_CALL_SHAPE = new RegExp(`^(?:${SHELL_WORD}[ \\t]+)?${SHELL_WORD}$`);
-const WHOLE_WORD = new RegExp(`^${SHELL_WORD}$`);
 // #1693: a Windows rewrite JSON-encoded a `"$CLAUDE_PROJECT_DIR"/…` token, quotes and all.
 const ENCODED_PROJECT_CALL_SHAPE = new RegExp(`^${SHELL_WORD}[ \\t]+"\\\\"\\$CLAUDE_PROJECT_DIR\\\\"(/[^"\\\\$\`]+)"$`);
 
@@ -333,10 +332,6 @@ interface ReadCall {
   inert: string;
   /** Whether a shell runs the script: the runner fits the file, and the path's `~` or `$` expands. */
   works: boolean;
-  /** Which form was read; `other` is one no shell is known to run. */
-  form: 'chain' | 'resolver' | 'powershell' | 'plain' | 'args' | 'other';
-  /** A plain call's runner, when it names one, and its path, as written. */
-  words?: { runner?: string; path: string };
 }
 
 /** gsdHookCallPath's reading. */
@@ -351,28 +346,25 @@ function readCall(hook: HookCall, opts: HookCallOptions): ReadCall | null {
     const file = installHookFile(script, installDir, { isGlobal: true });
     const inert = file === null ? script : `/hooks/${file}`;
     const runner = runnerName(command);
-    return runner === null ? null : { script, inert, works: runnerRuns(runner, inert), form: 'args' };
+    return runner === null ? null : { script, inert, works: runnerRuns(runner, inert) };
   }
   const trimmed = command.replace(/^&[ \t]+/, '');
   if (installDir) {
     const old = unquotedInstallPath(trimmed, installDir);
     if (old !== null) {
       const inert = `/hooks/${old.file}`;
-      // Unquoted, the path is one word only when nothing in it parts or expands.
-      const form = WHOLE_WORD.test(old.path) && !/["']/.test(old.path) ? 'plain' : 'other';
-      return { script: old.script, inert, works: runnerRuns(old.runner, inert), form, words: { runner: old.runner, path: old.path } };
+      return { script: old.script, inert, works: runnerRuns(old.runner, inert) };
     }
   }
   const { masked, restore } = installDir ? maskInstallDir(command, installDir) : { masked: command, restore: (text: string) => text };
   // `runner` is undefined for a word that names no runner, null for a command that has none.
-  const call = (word: { value: string; literal: boolean } | null, runner: string | null | undefined, form: ReadCall['form'],
-    words?: ReadCall['words']): ReadCall | null => {
+  const call = (word: { value: string; literal: boolean } | null, runner: string | null | undefined): ReadCall | null => {
     if (word === null || runner === undefined) return null;
     const script = restore(word.value);
     // A hooks folder that is a link may be spelled by its target, which need not be named `hooks`.
     const file = substitutes(word.value) ? null : installHookFile(script, installDir, { isGlobal: true });
     const inert = file === null ? word.value : `/hooks/${file}`;
-    return { script, inert, works: !word.literal && runnerRuns(runner, inert), form, words };
+    return { script, inert, works: !word.literal && runnerRuns(runner, inert) };
   };
   const runnerOf = (word: string): string | undefined => runnerName(word) ?? undefined;
   const asWritten = (value: string | null): { value: string; literal: boolean } | null =>
@@ -380,17 +372,17 @@ function readCall(hook: HookCall, opts: HookCallOptions): ReadCall | null {
 
   const powerShell = powerShellCallPath(masked);
   // The mask also covers `"$HOME/…/hooks/`, which the anchored argument form reads only as written.
-  if (powerShell !== undefined) return call(powerShell ?? powerShellCallPath(command) ?? null, 'node', 'powershell');
+  if (powerShell !== undefined) return call(powerShell ?? powerShellCallPath(command) ?? null, 'node');
   const rest = masked.replace(/^&[ \t]+/, '');
   const chained = afterNodeChain(rest)?.match(CHAIN_CALL_REST);
-  if (chained) return call(readPathWord(chained[1]), 'node', 'chain');
+  if (chained) return call(readPathWord(chained[1]), 'node');
   const resolved = rest.match(RESOLVER_CALL_SHAPE);
-  if (resolved) return substitutes(resolved[1]) ? null : call(readPathWord(resolved[2]), 'node', 'resolver');
+  if (resolved) return substitutes(resolved[1]) ? null : call(readPathWord(resolved[2]), 'node');
   const encoded = rest.match(ENCODED_PROJECT_CALL_SHAPE);
-  if (encoded) return call(asWritten(`$CLAUDE_PROJECT_DIR${encoded[2]}`), runnerOf(encoded[1]), 'other');
+  if (encoded) return call(asWritten(`$CLAUDE_PROJECT_DIR${encoded[2]}`), runnerOf(encoded[1]));
   const m = rest.match(PLAIN_CALL_SHAPE);
   if (!m) return null;
-  return call(readPathWord(m[2]), m[1] === undefined ? null : runnerOf(m[1]), 'plain', { runner: m[1], path: m[2] });
+  return call(readPathWord(m[2]), m[1] === undefined ? null : runnerOf(m[1]));
 }
 
 /**
@@ -410,60 +402,60 @@ export function gsdHookCallFile(hook: HookCall, opts: HookCallOptions = {}): str
   return call === null ? null : gsdHookFileName(call.inert);
 }
 
-/** The shell the install writes commands for. */
-export interface TargetShell {
-  /** What usesPowerShellHookShell says for the install's platform and runtime. */
-  powerShell: boolean;
-}
-
 /**
  * #7539: whether a hook that calls a script also runs it; `bash x.js` and `node '$HOME/x.js'` do not. This judges the
- * spelling alone, on whichever host reads it; gsdHookStandsIn asks about the shell.
+ * spelling alone, on whichever host reads it; gsdHookStandsIn asks what this install writes.
  */
 export function gsdHookWorks(hook: HookCall, opts: HookCallOptions = {}): boolean {
   return readCall(hook, opts)?.works === true;
 }
 
-// Where a path starts: at the root, or at a variable the shell sets. `~` is no variable, and PowerShell sets no
-// `$CLAUDE_PROJECT_DIR` (its own spelling, `$env:`, is read as that name by powerShellCallPath).
-const ABSOLUTE_PATH = /^(?:[A-Za-z]:)?[\\/]/;
-const HOME_PATH = /^\$(?:HOME|\{HOME\})[\\/]/;
-const PROJECT_PATH = /^\$(?:CLAUDE_PROJECT_DIR|\{CLAUDE_PROJECT_DIR\})[\\/]/;
-const BARE_NAME = /^[\w.+-]+$/;
+/** A command GSD's builders write today, and the shell that runs it. */
+export interface TodaysCommand {
+  command: string;
+  shell: 'bash' | 'powershell';
+}
 
-/** Whether `shell` runs a plain call: a runner by bare name or absolute path, or none for a script that runs itself. */
-function plainCallRuns(call: ReadCall, shell: 'bash' | 'powershell', pinned: boolean): boolean {
-  const { runner, path: word = '' } = call.words ?? {};
-  if (runner === undefined) return !/\.js$/i.test(call.inert);
-  const read = readPathWord(runner);
-  if (read === null || read.literal || !(BARE_NAME.test(read.value) || ABSOLUTE_PATH.test(read.value))) return false;
-  if (shell === 'bash') return true;
-  // PowerShell takes a quoted runner for a text. Without the key the call may run in Git Bash, which eats a bare `\`.
-  return !/["']/.test(runner) && (pinned || ![runner, word].some((w) => !/^["']/.test(w) && w.includes('\\')));
+export interface TodaysCommands {
+  /** Every command GSD's builders write today for the hook `file` on this host, with NODE_PATH_MARK for the node path. */
+  todays: (file: string) => readonly TodaysCommand[];
+}
+
+/** Stands for the node path an installer bakes into a command. */
+export const NODE_PATH_MARK = '/__gsd_node_path__';
+
+// A path that cannot end the quoting around it: in double quotes, with the escapes the builders write; in a PowerShell
+// literal. The statusLine's literals stand inside double quotes, so both hold there.
+const IN_DOUBLE_QUOTES = /^(?:[^"$`\\\r\n]|\\[\\$`])+$/;
+const IN_PS_LITERAL = new RegExp(`^(?:(?![\\r\\n])${PS_LITERAL_BODY.slice(3, -2)})+$`);
+
+/** Whether `command` is `today`, word for word, but for the node path, which may be any path its quoting holds. */
+function isTodaysCommand(command: string, today: string): boolean {
+  const parts = today.split(NODE_PATH_MARK);
+  const places = parts.length - 1;
+  if (places === 0) return command === today;
+  const length = (command.length - parts.join('').length) / places;
+  if (!Number.isInteger(length) || length <= 0) return false;
+  const node = command.slice(parts[0].length, parts[0].length + length);
+  if (command !== parts.join(node)) return false;
+  if (parts[0].endsWith('"')) return IN_DOUBLE_QUOTES.test(node);
+  return IN_PS_LITERAL.test(node) && !(today.startsWith('powershell ') && /["$`\\]/.test(node));
 }
 
 /**
- * #7539: whether a call stands in for GSD's own: it is in a form known to run in the shell this install writes it for,
- * and its `shell` key names no other. That is PowerShell where the install writes it, except for a `.sh` or `.cmd`
- * script, which bash and the system run on every host. Every other command gets GSD's own beside it: at worst a script
- * runs twice. Decided here alone.
+ * #7539: whether a call stands in for GSD's own: it is, word for word, a command GSD's builders write today for this
+ * script on this host, but for the baked node path, which the command itself tests (#3662), and its `shell` key names no
+ * other shell. An entry with `args` is not run through a shell (#976): it has to work and to name no other shell. Every
+ * other command gets GSD's own beside it: at worst a script runs twice. Decided here alone.
  */
-export function gsdHookStandsIn(hook: HookCall, opts: HookCallOptions & TargetShell): boolean {
+export function gsdHookStandsIn(hook: HookCall, opts: HookCallOptions & TodaysCommands): boolean {
   const call = readCall(hook, opts);
-  if (call?.works !== true) return false;
-  const shell = opts.powerShell && !/\.(?:sh|cmd)$/i.test(call.inert) ? 'powershell' : 'bash';
-  if (hook.shell !== undefined && hook.shell !== shell) return false;
-  // An entry with `args` is not run through a shell (#976).
-  if (call.form === 'args') return true;
-  const runs = ABSOLUTE_PATH.test(call.script) || HOME_PATH.test(call.script)
-    || (PROJECT_PATH.test(call.script) && (shell === 'bash' || call.form === 'powershell'));
-  if (!runs) return false;
-  const command = String(hook.command).trim();
-  if (call.form === 'powershell') return shell === 'powershell' && /^(?:&\s|powershell )/.test(command);
-  // `&` before a command is PowerShell's call operator, and a syntax error in bash.
-  if (command.startsWith('&')) return false;
-  if (call.form === 'plain') return plainCallRuns(call, shell, hook.shell === shell);
-  return shell === 'bash' && (call.form === 'chain' || call.form === 'resolver');
+  const file = call === null ? null : gsdHookFileName(call.inert);
+  if (call?.works !== true || file === null) return false;
+  const todays = opts.todays(file);
+  const shellFits = (today: TodaysCommand): boolean => hook.shell === undefined || hook.shell === today.shell;
+  if (Array.isArray(hook.args) && hook.args.length > 0) return todays.length === 0 ? hook.shell === undefined : todays.some(shellFits);
+  return todays.some((today) => shellFits(today) && isTodaysCommand(String(hook.command), today.command));
 }
 
 export interface ScriptScope {
@@ -632,10 +624,11 @@ export function keyOf(value: unknown, self: unknown = value): unknown {
  * #7539: a hook as compared between two spellings: a call that runs its script with the script's name and file for its
  * command, every other hook as it is. Two scripts that are links to one file stay two.
  */
-export function comparedByScript<T extends HookCall>(hook: T, installDir: string, isGlobal: boolean, powerShell: boolean): T {
+export function comparedByScript<T extends HookCall>(hook: T, installDir: string, isGlobal: boolean,
+  standsIn: (call: HookCall) => boolean): T {
   if (!hook || typeof hook.command !== 'string' || hook.args) return hook;
   const call = { command: hook.command, shell: hook.shell };
-  const script = gsdHookStandsIn(call, { installDir, powerShell }) ? hookScriptFile(call, installDir, isGlobal) : null;
+  const script = standsIn(call) ? hookScriptFile(call, installDir, isGlobal) : null;
   if (script === null) return hook;
   const name = gsdHookCallFile(call, { installDir }) ?? '';
   return { ...hook, command: JSON.stringify([process.platform === 'win32' ? name.toLowerCase() : name, script]) };

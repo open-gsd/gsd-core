@@ -68,7 +68,7 @@ import {
   JS_RUNNER_NAME,
   powerShellQuote,
   installHookFile,
-  gsdHookWorks, gsdHookStandsIn,
+  gsdHookWorks, gsdHookStandsIn, NODE_PATH_MARK,
   gsdScriptPlace,
   isThisInstallsHook,
   hookScriptFile,
@@ -76,6 +76,7 @@ import {
   mayStandInFor,
   MAX_HOOK_TIMEOUT_S,
   keyOf,
+  type HookCall,
 } from './gsd-hook-call.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import shellCmdProjection = require('./shell-command-projection.cjs');
@@ -815,7 +816,7 @@ function buildPowerShellStatusLineCommand(scriptPath: string, opts?: NodeNormOpt
  * Read the script back out of a PowerShell runner or statusLine command, as the
  * POSIX path/token pair projectLegacySettingsHookCommand takes. null when the
  * command is not one of GSD's PowerShell shapes. A command this refuses stays in the file as written; on a host that
- * writes no PowerShell it does not stand in for GSD's (gsdHookStandsIn), so GSD's own call is added beside it (#7539).
+ * writes no PowerShell it does not stand in for GSD's (standsInFor), so GSD's own call is added beside it (#7539).
  */
 function parsePowerShellScript(command: string): { scriptPath: string; scriptToken: string } | null {
   // A path bash would expand or re-quote (`$`, backtick, `"`) has no faithful POSIX
@@ -967,6 +968,99 @@ function anchoredOlderCall(command: string, { isGlobal }: RewriteOpts): string {
   return decoded.replace(/^((?:node|bash)[ \t]+)(?:\.\/)?(\.[\w-]+\/hooks\/[\w.-]+)$/, '$1"$$CLAUDE_PROJECT_DIR"/$2');
 }
 
+/**
+ * #7539: an install that is not portable writes this install's chain calls of a `$HOME` path with the absolute one: no
+ * builder writes a chain with `$HOME`.
+ */
+function anchorHomeChains(settings: unknown, installDir: string, opts: NodeNormOpts & HookHost): void {
+  const { platform = process.platform, runtime = 'generic', hookShell, execPath } = opts;
+  if (usesPowerShellHookShell({ platform, runtime, hookShell })) return;
+  for (const h of settingsCalls(settings)) {
+    if (typeof h.command !== 'string' || hasArgs(h as unknown as Record<string, unknown>)) continue;
+    const named = h.command.match(/^"\$\(for n in [\s\S]*?break; done\)"[ \t]+"(\$HOME\/[^"]+)"$/);
+    const file = named && installHookFile(named[1], installDir, { isGlobal: true });
+    if (!file || isGoneCall(h, installDir, true)) continue;
+    const command = buildHookCommand(installDir, file, { platform, runtime, hookShell, execPath });
+    if (!command) continue;
+    h.command = command;
+    delete h.shell;
+  }
+}
+
+/**
+ * #7539: the script a rewrite names, spelled as GSD's builders spell it, for a script in this install's hooks folder:
+ * `$HOME/…` stays portable in a global install, a local install's project path and `$HOME` path go through
+ * `$CLAUDE_PROJECT_DIR`, and every other path is the absolute one. null for any other script.
+ */
+function todaysSpelling(scriptPath: string, { installDir, isGlobal, runtime = 'generic' }: RewriteOpts):
+  { scriptPath: string; scriptToken: string } | null {
+  if (!installDir) return null;
+  const clean = scriptPath.replace(/"/g, '');
+  const file = installHookFile(clean, installDir, { isGlobal: Boolean(isGlobal), relative: true });
+  if (file === null) return null;
+  const spelled = (dir: string) => ({ scriptPath: `${dir}/hooks/${file}`, scriptToken: JSON.stringify(`${dir}/hooks/${file}`) });
+  const home = /^(?:\$HOME|\$\{HOME\}|~)[\\/]/.test(clean);
+  if (isGlobal && home) return spelled(projectPortableHookBaseDir({ configDir: installDir, homeDir: os.homedir() }));
+  if (isGlobal === false && !path.isAbsolute(clean)) {
+    const token = `${localHookPrefix(installDir, runtime)}/hooks/${file}`;
+    return { scriptPath: token, scriptToken: token };
+  }
+  return spelled(shellCmdProjection.posixNormalize(installDir));
+}
+
+function localHookPrefix(installDir: string, runtime: string): string {
+  return shellCmdProjection.projectLocalHookPrefix({
+    runtime, dirName: path.basename(installDir), hookPathStyle: hostBehaviorsFor(runtime).hookPathStyle as string | undefined,
+  }) as string;
+}
+
+/** A local install's command for a JS hook. */
+function buildLocalJsHookCommand(opts: { localPrefix: string; hookFile: string; runnerToken: string | null; runtime?: string;
+  platform?: string; hookShell?: string } & NodeNormOpts): string | null {
+  const { localPrefix, hookFile, runnerToken, runtime = 'generic', platform = process.platform, hookShell } = opts;
+  return usesPowerShellHookShell({ platform, runtime, hookShell })
+    ? buildPowerShellLocalHookCommand(opts)
+    : shellCmdProjection.projectShellCommandText({
+      runnerToken, argTokens: [`${localPrefix}/hooks/${hookFile}`], runtime, platform,
+    });
+}
+
+/** The host an install writes its commands for. */
+interface HookHost { platform?: string; runtime?: string; hookShell?: string }
+
+/** #7539: every command GSD's builders write today for the hook `file` of this install, the node path left open. */
+function todaysCommands(file: string, installDir: string, isGlobal: boolean, host: HookHost):
+  { command: string; shell: 'bash' | 'powershell' }[] {
+  if (!/\.(?:js|sh)$/.test(file)) return [];
+  const opts = { platform: host.platform || process.platform, runtime: host.runtime || 'generic', hookShell: host.hookShell,
+    execPath: NODE_PATH_MARK };
+  const commands = [buildHookCommand(installDir, file, opts)];
+  if (isGlobal) {
+    commands.push(buildHookCommand(installDir, file, { ...opts, portableHooks: true }));
+    if (file === 'gsd-statusline.js') commands.push(buildHookCommand(installDir, file, { ...opts, statusLine: true }));
+  } else {
+    const localPrefix = localHookPrefix(installDir, opts.runtime);
+    commands.push(file.endsWith('.sh')
+      ? shellCmdProjection.buildLocalShellHookCommand({
+        localPrefix, hookFile: file, bashRunner: resolveBashRunner(opts), runtime: opts.runtime, platform: opts.platform,
+      })
+      : buildLocalJsHookCommand({ ...opts, localPrefix, hookFile: file, runnerToken: buildNodeRunnerChainToken(opts) }));
+  }
+  return commands.filter((command): command is string => Boolean(command))
+    .map((command) => ({ command, shell: isPowerShellRunnerCommand(command) ? 'powershell' : 'bash' }));
+}
+
+/** #7539: gsdHookStandsIn for one install, its builders asked once per script. */
+function standsInFor(installDir: string | undefined, isGlobal: boolean, host: HookHost): (h: HookCall) => boolean {
+  const built = new Map<string, ReturnType<typeof todaysCommands>>();
+  const todays = (file: string): ReturnType<typeof todaysCommands> => {
+    const commands = built.get(file) ?? (installDir ? todaysCommands(file, installDir, isGlobal, host) : []);
+    built.set(file, commands);
+    return commands;
+  };
+  return (h) => gsdHookStandsIn(h, { installDir, todays });
+}
+
 function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: string, opts?: RewriteOpts): boolean {
   if (!settings || !settings.hooks || !runnerToken) return false;
   if (!opts) opts = {};
@@ -981,14 +1075,26 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
     && (usePowerShell || POWERSHELL_STATUSLINE_COMMAND.test(statusLine.command))
     ? [{ hooks: [statusLine] }]
     : [];
-  const toPowerShell = (h: HookEntry, scriptPath: string): string | null => (
-    h === statusLine
-      ? buildPowerShellStatusLineCommand(scriptPath, opts)
-      : (() => {
-        const arg = powerShellScriptArg(scriptPath);
-        return arg === null ? null : buildPowerShellHookCommand(arg, opts);
-      })()
-  );
+  const toPowerShell = (h: HookEntry, scriptPath: string): string | null => {
+    const today = todaysSpelling(scriptPath, opts);
+    if (h === statusLine) return buildPowerShellStatusLineCommand(today ? today.scriptPath : scriptPath, opts);
+    // A path PowerShell has no spelling for stays; every other one is written as the builders write it.
+    if (powerShellScriptArg(scriptPath) === null) return null;
+    const arg = powerShellScriptArg(today ? today.scriptPath : scriptPath, { literal: today !== null });
+    return arg === null ? null : buildPowerShellHookCommand(arg, opts);
+  };
+  // The POSIX command for a script; in this install's hooks folder, in the spelling the builders write. A `$HOME` path
+  // stays one: the portable decision reads it, and applySettingsJsonHooks then writes the install's form.
+  const toPosix = (scriptPath: string, scriptToken: string | undefined): string | null => {
+    const today = todaysSpelling(scriptPath, opts);
+    return projectLegacySettingsHookCommand({
+      runnerToken,
+      scriptPath: today ? today.scriptPath : scriptPath,
+      scriptToken: (today ? today.scriptToken : scriptToken) as string,
+      runtime: opts.runtime || 'generic',
+      platform,
+    });
+  };
   const assign = (h: HookEntry, command: string | null): void => {
     if (!command || h.command === command) return;
     h.command = command;
@@ -1015,13 +1121,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
           const ps = parsePowerShellScript(h.command);
           if (ps) {
             if (!isManagedHookBasename(ps.scriptPath, { surface: 'settings-json' })) continue;
-            assign(h, projectLegacySettingsHookCommand({
-              runnerToken,
-              scriptPath: ps.scriptPath,
-              scriptToken: ps.scriptToken,
-              runtime: opts.runtime || 'generic',
-              platform,
-            }));
+            assign(h, toPosix(ps.scriptPath, ps.scriptToken));
             continue;
           }
         }
@@ -1034,7 +1134,14 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
         const isShellScript = (gsdHookCallFile(h, { installDir: opts.installDir }) as string).endsWith('.sh');
         // A `.sh` call has no runner to re-project: it keeps its words.
         if (isShellScript) {
-          const respelled = respelledShellCall(anchored, platform, opts);
+          let respelled = respelledShellCall(anchored, platform, opts);
+          const bashCall = respelled.match(/^(bash|"[^"]*bash\.exe")[ \t]+("[^"]+"|"\$CLAUDE_PROJECT_DIR"[^\s"']+|[^\s"']+)$/i);
+          const today = bashCall && todaysSpelling(bashCall[2], opts);
+          if (bashCall && today) respelled = `${bashCall[1]} ${today.scriptToken}`;
+          // The path alone is how Claude on Windows calls a `.sh` script; off win32 it goes through bash.
+          const alone = platform !== 'win32' && /^(?:"[^"]+"|"\$CLAUDE_PROJECT_DIR"[^\s"']+)$/.test(respelled)
+            && todaysSpelling(respelled, opts);
+          if (alone) respelled = `bash ${alone.scriptToken}`;
           if (respelled !== trimmed || (!usePowerShell && called)) {
             assign(h, respelled);
             continue;
@@ -1061,6 +1168,20 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
             assign(h, toPowerShell(h, resolverScript));
             continue;
           }
+        }
+        // #7539: the resolver is written for a global portable install only, with the `$HOME` path where the config
+        // folder is under the home folder. Any other resolver of this install's script is not the builders'.
+        const resolved = !usePowerShell && opts.installDir && RESOLVER_RUNNER_COMMAND.test(trimmed)
+          ? trimmed.match(/[ \t]"([^"]+)"$/) : null;
+        const base = resolved ? projectPortableHookBaseDir({ configDir: opts.installDir as string, homeDir: os.homedir() }) : '';
+        const named = resolved && (opts.isGlobal === false || (base.startsWith('$HOME') && !resolved[1].startsWith('$HOME/')))
+          ? todaysSpelling(resolved[1], opts) : null;
+        if (resolved && named) {
+          assign(h, opts.isGlobal
+            ? buildHookCommand(opts.installDir as string, path.basename(named.scriptPath),
+              { platform, runtime: opts.runtime, execPath: opts.execPath, portableHooks: true })
+            : toPosix(resolved[1], undefined));
+          continue;
         }
         if (CHAIN_RUNNER_COMMAND.test(trimmed) || RESOLVER_RUNNER_COMMAND.test(trimmed) || POWERSHELL_RUNNER_COMMAND.test(trimmed)) continue;
 
@@ -1092,14 +1213,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
           continue;
         }
 
-        const projectedCommand = projectLegacySettingsHookCommand({
-          runnerToken,
-          scriptPath,
-          scriptToken,
-          runtime: opts.runtime || 'generic',
-          platform,
-        });
-        assign(h, projectedCommand);
+        assign(h, toPosix(scriptPath, scriptToken));
       }
     }
   }
@@ -3869,14 +3983,14 @@ function callsRowScript(h: HookEntry, stem: string, installDir: string): boolean
  * for the rows nothing later repairs: a call of another path may be dead, and only this install's is known to work.
  */
 function countsAsRegistered(h: Record<string, unknown>, stem: string, installDir: string,
-  { isGlobal, powerShell, command = null, ownScript = false }:
-    { isGlobal: boolean; powerShell: boolean; command?: string | null; ownScript?: boolean }): boolean {
+  { isGlobal, standsIn, command = null, ownScript = false }:
+    { isGlobal: boolean; standsIn: (h: HookCall) => boolean; command?: string | null; ownScript?: boolean }): boolean {
   if (!registersHook(h, stem, installDir, isGlobal)) return Boolean(h) && command !== null && h['command'] === command;
   if (hasArgs(h) || !callsRowScript(h, stem, installDir)) return true;
   if (h['command'] === command) {
     return h['shell'] === undefined || h['shell'] === (isPowerShellRunnerCommand(command) ? 'powershell' : 'bash');
   }
-  return gsdHookStandsIn(h, { installDir, powerShell }) && (!ownScript || callsOwnScript(h, installDir, isGlobal));
+  return standsIn(h) && (!ownScript || callsOwnScript(h, installDir, isGlobal));
 }
 
 /** #7539: whether a hook that calls a script calls one in this install's hooks folder. */
@@ -4082,12 +4196,12 @@ function hasArgs(h: Record<string, unknown>): boolean {
  * install, without the entry's text.
  */
 function noteReliedOnEntry(entries: any[], event: string, file: string, installDir: string, isGlobal: boolean,
-  powerShell: boolean): void {
+  standsIn: (h: HookCall) => boolean): void {
   const stem = hookStem(file);
   const registering = hooksOfGroups(entries).filter((h) => h && registersHook(h, stem, installDir, isGlobal));
   // A working call of this install's own script stands for the row; one of another path does not.
   if (registering.length > 0 && !registering.some((h) => !hasArgs(h) && callsRowScript(h, stem, installDir)
-    && gsdHookStandsIn(h, { installDir, powerShell }) && callsOwnScript(h, installDir, isGlobal))) {
+    && standsIn(h) && callsOwnScript(h, installDir, isGlobal))) {
     console.log(`  ${yellow}i${reset}  ${configFileRead.printablePath(event)}: a hook passes ${file} in args or url — GSD relies on that entry and registered none of its own`);
   }
 }
@@ -4128,8 +4242,9 @@ function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string
 
 /** `command` is what this install would register for the row, null when it can register none. */
 function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command: string | null, projectDir: string | null,
-  { event, installDir, isGlobal, powerShell, sharedHooks }: {
-    event: string; installDir: string; isGlobal: boolean; powerShell: boolean; sharedHooks?: Record<string, unknown>;
+  { event, installDir, isGlobal, standsIn, sharedHooks }: {
+    event: string; installDir: string; isGlobal: boolean; standsIn: (h: HookCall) => boolean;
+    sharedHooks?: Record<string, unknown>;
   }): void {
   const present = row.onPresent;
   if (!present) return;
@@ -4187,7 +4302,7 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
   const timeout = resolveRowTimeout(row.timeout);
   // A copy: setGsdMatcher may remove a group from `entries`.
   for (const entry of [...entries]) {
-    const counts = (h: Record<string, unknown>): boolean => countsAsRegistered(h, stem, installDir, { isGlobal, powerShell, command, ownScript: true });
+    const counts = (h: Record<string, unknown>): boolean => countsAsRegistered(h, stem, installDir, { isGlobal, standsIn, command, ownScript: true });
     if (!hooksOfGroups([entry]).some(counts)) continue;
     let migrated = false;
     for (const h of entry.hooks) {
@@ -4240,7 +4355,7 @@ function pushHookGroup(entries: any[], matcher: string | undefined, command: str
  * the first. Every other hook, and everything of the user's, stays.
  */
 function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string, isGlobal: boolean,
-  written: ReadonlySet<unknown>, tables: SettingsJsonHookTables, powerShell: boolean): void {
+  written: ReadonlySet<unknown>, tables: SettingsJsonHookTables, standsIn: (h: HookCall) => boolean): void {
   type Group = HookGroup & { matcher?: unknown };
   type Call = { entry: Group; at: number; h: HookEntry };
   // Compared as written: the installer adds the `shell` key afterwards, so a copy without it is the same hook.
@@ -4258,7 +4373,7 @@ function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string
       const matcher = keyOf(entry.matcher);
       entry.hooks.forEach((h, at) => {
         if (!h || !isThisInstallsHook(h, installDir, isGlobal)) return;
-        const key = keyOf([matcher, { ...comparedByScript(asWritten(h), installDir, isGlobal, powerShell), timeout: undefined }], h);
+        const key = keyOf([matcher, { ...comparedByScript(asWritten(h), installDir, isGlobal, standsIn), timeout: undefined }], h);
         const same = calls.get(key);
         if (same) same.push({ entry, at, h });
         else calls.set(key, [{ entry, at, h }]);
@@ -4320,8 +4435,11 @@ function stripManagedHookRegistrations(entries: any[], stem: string, installDir:
 
 function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooksOpts, tables: SettingsJsonHookTables): void {
   const { runtime, postToolEvent, hookEvents, extendedHookEvents, hooksSurface, targetDir, hookOpts } = opts;
-  // The shell this install writes its commands for: only a call that shell can run keeps GSD's own out (#7539).
-  const powerShell = usesPowerShellHookShell({ platform: hookOpts.platform, runtime, hookShell: hookOpts.hookShell });
+  if (opts.isGlobal && !hookOpts.portableHooks) anchorHomeChains(settings, targetDir, { ...hookOpts, runtime });
+
+  // Only a command this install's builders write today keeps GSD's own out (#7539).
+  const standsIn = standsInFor(targetDir, opts.isGlobal,
+    { platform: hookOpts.platform, runtime, hookShell: hookOpts.hookShell });
 
   // ADR-857 phase 5f-3: extended hook events are driven by the registry
   // descriptor field rather than hardcoded runtime-name checks.
@@ -4401,12 +4519,12 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     // A call of another path counts for no other row: it may be dead, and nothing repairs its path.
     const existing = hooksOfGroups(entries).some((h) => (repairs
       ? registersHook(h, stem, targetDir, opts.isGlobal)
-      : countsAsRegistered(h, stem, targetDir, { isGlobal: opts.isGlobal, powerShell, command, ownScript: true })));
+      : countsAsRegistered(h, stem, targetDir, { isGlobal: opts.isGlobal, standsIn, command, ownScript: true })));
     if (existing) {
       const present = fs.existsSync(path.join(targetDir, 'hooks', row.file));
       reconcilePresentHook(row, entries, present ? command : null, projectDir,
-        { event: key, installDir: targetDir, isGlobal: opts.isGlobal, powerShell, sharedHooks: opts.sharedHooks });
-      if (!repairs) noteReliedOnEntry(entries, key, row.file, targetDir, opts.isGlobal, powerShell);
+        { event: key, installDir: targetDir, isGlobal: opts.isGlobal, standsIn, sharedHooks: opts.sharedHooks });
+      if (!repairs) noteReliedOnEntry(entries, key, row.file, targetDir, opts.isGlobal, standsIn);
       if (repairs || row.timeout === 'blocking') {
         if (!present || !command) {
           const why = present ? 'cannot build its command' : 'did not find the script';
@@ -4444,7 +4562,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
       .map((row) => resolveRowCommand(row, opts)),
     ...tables.extendedRows.map((row) => opts[row.command.opts]),
   ]);
-  dropRepeatedGsdHooks((settings.hooks || {}) as Record<string, unknown>, targetDir, opts.isGlobal, written, tables, powerShell);
+  dropRepeatedGsdHooks((settings.hooks || {}) as Record<string, unknown>, targetDir, opts.isGlobal, written, tables, standsIn);
 
   // Descriptor-driven (ADR-1239 / #2092): the runtime's capability title.
   const runtimeLabel = _capabilityTitle(runtime);
@@ -4457,8 +4575,8 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     const entries: any[] = settings.hooks[row.event];
     const command = opts[row.command.opts];
     if (hooksOfGroups(entries).some((h) => countsAsRegistered(h, hookStem(row.file), targetDir,
-      { isGlobal: opts.isGlobal, powerShell, command: command ?? null, ownScript: true }))) {
-      noteReliedOnEntry(entries, row.event, row.file, targetDir, opts.isGlobal, powerShell);
+      { isGlobal: opts.isGlobal, standsIn, command: command ?? null, ownScript: true }))) {
+      noteReliedOnEntry(entries, row.event, row.file, targetDir, opts.isGlobal, standsIn);
       continue;
     }
     if (!fs.existsSync(path.join(targetDir, 'hooks', row.file))) {
@@ -5129,6 +5247,8 @@ export = {
   validateConfiguredEntrypoints,
   registersHook,
   countsAsRegistered,
+  standsInFor,
+  buildLocalJsHookCommand,
   noteMentioningHooks,
   noteMissingScriptCalls,
   keepsPortableHooks,
