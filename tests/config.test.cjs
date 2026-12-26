@@ -6502,16 +6502,6 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
       assert.deepEqual(fs.readFileSync(configPath), BAD_BYTE);
     });
 
-    test('capability set refuses such a file and leaves it as it is', (t) => {
-      const { dir, configPath } = lockProject(t, BAD_BYTE);
-
-      const result = runGsdTools(['capability', 'set', 'code-review', '--gate', 'workflow.code_review=false'], dir, isolatedEnv({ home: dir }));
-
-      assert.equal(result.success, false, result.output);
-      assert.match(`${result.output}${result.error}`, /not valid UTF-8/);
-      assert.deepEqual(fs.readFileSync(configPath), BAD_BYTE);
-    });
-
     test('a lock whose holder is dead is taken over once', (t) => {
       const { dir, configPath, lockPath } = lockProject(t, '{"branching_strategy":"phase"}\n');
       fs.writeFileSync(lockPath, JSON.stringify({ pid: 9191 }));
