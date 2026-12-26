@@ -14,6 +14,7 @@ module.exports = {
   "tests/adr-612-bracket-write-path.test.cjs",
   "tests/adr-index-gate.test.cjs",
   "tests/agent-install-check.test.cjs",
+  "tests/agent-mode-parity-6696.test.cjs",
   "tests/agent-skills.test.cjs",
   "tests/antigravity-hooks-json-6648.test.cjs",
   "tests/args-terminator-nonce.test.cjs",

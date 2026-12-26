@@ -188,6 +188,39 @@ function preIssue6002RawChildProcess(content) {
   return /\bspawnSync\(|\bexecSync\(|\bexecFileSync\(/.test(content);
 }
 
+// #7612: follow a bare path.relative call or a simple binding to a comparison.
+// A path in a diagnostic and an unrelated slash literal are not a signal (#4641).
+function comparesRelativePath(content) {
+  if (!content.includes('path.relative')) return false;
+  const call = /\bpath\.relative\s*\((?:[^();]|\([^()]*\))*\)/.source;
+  const literal = /['"`][^'"`\n$/]*\/[^'"`\n$]+['"`]/.source;
+  const bindings = new RegExp(String.raw`\b(?:const|let|var)\s+(\w+)\s*=\s*${call}\s*;`, 'g');
+  const native = new Set([call]);
+  for (const [, name] of content.matchAll(bindings)) native.add(String.raw`\b${RegExp.escape(name)}\b`);
+  const actual = String.raw`(?:${[...native].join('|')})(?!\s*\.)`;
+
+  // A row.field comparison counts only when that field holds a slash path.
+  const fixed = new Set([literal]);
+  const fields = new RegExp(String.raw`\b(\w+)\s*:\s*${literal}`, 'g');
+  for (const [, field] of content.matchAll(fields)) fixed.add(String.raw`\b\w+\.${RegExp.escape(field)}\b`);
+  const expected = `(?:${[...fixed].join('|')})`;
+  const equality = /\s*[!=]==?\s*/.source;
+  if (new RegExp(`${actual}${equality}${expected}|${expected}${equality}${actual}`).test(content)) return true;
+  const assertion = /\bassert\.(?:strictEqual|equal|deepEqual|deepStrictEqual)\(\s*/.source;
+  if (new RegExp(String.raw`${assertion}${actual}\s*,\s*${expected}`).test(content)) return true;
+
+  // Tie the lookup to the collection initialized with the fixed keys.
+  const tables = /\b(?:const|let|var)\s+(\w+)\s*=\s*(?:new (?:Set|Map)\s*\(\s*)?(\[[^;]*?\]|\{[^;]*?\})/g;
+  for (const [, name, entries] of content.matchAll(tables)) {
+    const key = entries.startsWith('{') ? String.raw`${literal}\s*:` : literal;
+    if (!new RegExp(key).test(entries)) continue;
+    const table = String.raw`\b${RegExp.escape(name)}`;
+    if (new RegExp(String.raw`${table}\.(?:has|get|includes)\(\s*${actual}\s*\)`).test(content)) return true;
+    if (new RegExp(String.raw`${table}\[\s*${actual}\s*\]`).test(content)) return true;
+  }
+  return false;
+}
+
 /**
  * Detection categories (#4591 design doc). Each entry's `test` receives the
  * raw file content string and returns true when that category's signal is
@@ -208,6 +241,11 @@ const CATEGORIES = [
   {
     name: 'win32-darwin-literal',
     test: (content) => /\bwin32\b/.test(content) || /\bdarwin\b/.test(content),
+  },
+  {
+    name: 'relative-path-comparison',
+    rawSkip: true, // Test-only signal; leave src/ reachability unchanged.
+    test: comparesRelativePath,
   },
   {
     name: 'chmod-mode-bit',

@@ -50,7 +50,7 @@ const REFERENCES_DIR = path.join(ROOT, 'gsd-core', 'references');
 const INGEST_MODE = 'new-project-from-ingest';
 
 function repoPath(file, pathApi = path) {
-  return pathApi.relative(ROOT, file);
+  return pathApi.relative(ROOT, file).split(pathApi.sep).join('/');
 }
 
 // allow-test-rule: runtime-contract-is-the-product (#6696)
@@ -407,7 +407,7 @@ function allModeUses() {
   const uses = [];
   for (const file of callerFiles()) {
     for (const use of parseModeUses(fs.readFileSync(file, 'utf8'))) {
-      uses.push({ workflow: path.relative(ROOT, file), ...use });
+      uses.push({ workflow: repoPath(file), ...use });
     }
   }
   for (const bound of BOUND_MODE_USES) {
@@ -474,7 +474,7 @@ function misplacedModeLines(where, agent, prompt, agentText) {
 function modePrompts() {
   const prompts = [];
   for (const file of callerFiles()) {
-    const rel = path.relative(ROOT, file);
+    const rel = repoPath(file);
     for (const d of parseDelegations(fs.readFileSync(file, 'utf8'))) {
       if (d.prompt !== '') prompts.push({ workflow: rel, agent: d.agent, prompt: d.prompt });
     }
@@ -534,7 +534,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
     for (const use of allModeUses()) {
       for (const file of agentVariants(use.agent)) {
         if (!agentModes(file).includes(use.mode)) {
-          missing.push(`${use.workflow}: Mode ${use.mode} is not a <mode name> in ${path.relative(ROOT, file)}`);
+          missing.push(`${use.workflow}: Mode ${use.mode} is not a <mode name> in ${repoPath(file)}`);
         }
       }
     }
@@ -558,7 +558,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
     for (const { workflow, agent, prompt } of modePrompts()) {
       if (modeLineTags(prompt).length === 0) continue;
       for (const file of agentVariants(agent)) {
-        misplaced.push(...misplacedModeLines(workflow, path.relative(ROOT, file), prompt, fs.readFileSync(file, 'utf8')));
+        misplaced.push(...misplacedModeLines(workflow, repoPath(file), prompt, fs.readFileSync(file, 'utf8')));
       }
     }
     assert.deepEqual(misplaced, []);
@@ -571,7 +571,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
   test('every line-leading Mode: <name> in a caller file is attributed to a parsed delegation', () => {
     const unattributed = [];
     for (const file of callerFiles()) {
-      const rel = path.relative(ROOT, file);
+      const rel = repoPath(file);
       const text = fs.readFileSync(file, 'utf8');
       const remaining = parseModeUses(text).map((u) => u.mode);
       remaining.push(...boundFenceReads(text, rel, modeLines));
@@ -588,7 +588,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
   test('every `mode:` line in a <doc_assignment> block of a caller file is attributed to a parsed gsd-* delegation', () => {
     const unattributed = [];
     for (const file of callerFiles()) {
-      const rel = path.relative(ROOT, file);
+      const rel = repoPath(file);
       const text = fs.readFileSync(file, 'utf8');
       const remaining = parseDelegations(text).flatMap((d) => docAssignmentModes(d.prompt));
       remaining.push(...boundFenceReads(text, rel, docAssignmentModes));
@@ -604,7 +604,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
   test('every `goal:` line in a <mode> or <session_params> block of a caller file is attributed to a parsed gsd-* delegation or a bound prompt', () => {
     const unattributed = [];
     for (const file of callerFiles()) {
-      const rel = path.relative(ROOT, file);
+      const rel = repoPath(file);
       const text = fs.readFileSync(file, 'utf8');
       const remaining = parseDelegations(text).flatMap((d) => goalModes(d.prompt));
       remaining.push(...boundFenceReads(text, rel, goalModes));
@@ -620,7 +620,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
   test('every line-leading `MODE:` line of a caller file is attributed to a parsed gsd-* delegation', () => {
     const unattributed = [];
     for (const file of callerFiles()) {
-      const rel = path.relative(ROOT, file);
+      const rel = repoPath(file);
       const text = fs.readFileSync(file, 'utf8');
       const remaining = parseDelegations(text).flatMap((d) => labelValues(d.prompt, 'MODE:'));
       remaining.push(...boundFenceReads(text, rel, (fence) => labelValues(fence, 'MODE:')));
@@ -636,7 +636,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
   test('every line-leading `**Chunked mode: <name>.**` line of a caller file is attributed to a parsed gsd-* delegation', () => {
     const unattributed = [];
     for (const file of callerFiles()) {
-      const rel = path.relative(ROOT, file);
+      const rel = repoPath(file);
       const text = fs.readFileSync(file, 'utf8');
       const remaining = parseDelegations(text).flatMap((d) => chunkedModeLines(d.prompt));
       remaining.push(...boundFenceReads(text, rel, chunkedModeLines));
@@ -652,7 +652,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
   test('every line-leading `preservation_mode:` line in a <doc_assignment> block of a caller file is attributed to a parsed gsd-* delegation', () => {
     const unattributed = [];
     for (const file of callerFiles()) {
-      const rel = path.relative(ROOT, file);
+      const rel = repoPath(file);
       const text = fs.readFileSync(file, 'utf8');
       const remaining = parseDelegations(text).flatMap((d) => docAssignmentFieldValues(d.prompt, 'preservation_mode'));
       remaining.push(...boundFenceReads(text, rel, (fence) => docAssignmentFieldValues(fence, 'preservation_mode')));
@@ -720,7 +720,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
     assert.deepEqual([...passed].sort(), ['null', 'preserve', 'regenerate', 'supplement']);
     for (const variant of agentVariants('gsd-doc-writer')) {
       const defined = fieldDefinitions(fs.readFileSync(variant, 'utf8'), 'preservation_mode');
-      assert.deepEqual([...new Set(defined)].sort(), [...passed].sort(), path.relative(ROOT, variant));
+      assert.deepEqual([...new Set(defined)].sort(), [...passed].sort(), repoPath(variant));
     }
   });
 
@@ -827,7 +827,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
   test('every mode-channel line of a caller file (fenced block, parsed gsd-* prompt or unfenced prose) yields a name some reader reads, or is allowlisted in its own region', () => {
     const unread = [];
     for (const file of callerFiles()) {
-      const rel = path.relative(ROOT, file);
+      const rel = repoPath(file);
       const text = fs.readFileSync(file, 'utf8');
       for (const entry of unreadChannelEntriesOf(text)) {
         if (!UNREAD_CHANNEL_ALLOWED.some((row) => allowsUnreadLine(row, rel, entry))) {
@@ -851,7 +851,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
   test('every gsd-* delegation whose prompt is a variable is bound by a BOUND_MODE_USES row (workflow, promptVar and agent) or listed in MODELESS_PROMPT_VARS', () => {
     const unbound = [];
     for (const file of callerFiles()) {
-      const rel = path.relative(ROOT, file);
+      const rel = repoPath(file);
       for (const d of parseDelegations(fs.readFileSync(file, 'utf8'))) {
         if (d.promptVar === null) continue;
         const binds = (row) => row.workflow === rel && row.promptVar === d.promptVar && row.agent === d.agent;
@@ -874,7 +874,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
       if (typeof row.why !== 'string' || row.why.trim() === '') stale.push(`${row.workflow}: ${row.promptVar} has no why`);
       for (const variant of agentVariants(row.agent)) {
         const modes = agentModes(variant);
-        if (modes.length > 0) stale.push(`${path.relative(ROOT, variant)} defines ${modes.join(', ')}: bind prompt=${row.promptVar} in BOUND_MODE_USES`);
+        if (modes.length > 0) stale.push(`${repoPath(variant)} defines ${modes.join(', ')}: bind prompt=${row.promptVar} in BOUND_MODE_USES`);
       }
     }
     assert.deepEqual(stale, []);
@@ -883,7 +883,7 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
   test('every `goal:` code span of a caller file, on any line, is a listed prose goal use or a classified non-delegation', () => {
     const unattributed = [];
     for (const file of callerFiles()) {
-      const rel = path.relative(ROOT, file);
+      const rel = repoPath(file);
       const uses = PROSE_GOAL_USES.filter((row) => row.workflow === rel);
       const others = PROSE_GOAL_NOT_A_DELEGATION.filter((row) => row.workflow === rel);
       for (const span of proseGoalSpans(fs.readFileSync(file, 'utf8'))) {
