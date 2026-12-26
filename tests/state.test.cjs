@@ -32395,3 +32395,631 @@ describe('#7460: `Status` with plans open and one summarized', () => {
     assert.deepStrictEqual(second.json.updated, []);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #7461 (part H2 of epic #4629): `begin-phase`, `planned-phase` and
+// `complete-phase` move the phase number and name together or write nothing.
+// Row numbers are those of the phase's behavior table. Expectations of what
+// holds before the change are the output of the CLI built from 37980e4569.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const L7461 = (...rows) => [...rows, ''].join('\n');
+const FM7461 = ['---', 'milestone: v1.0', 'status: executing', 'current_phase: 29', 'current_phase_name: Cur name', '---', ''];
+const doc7461 = (...rows) => L7461(...FM7461, '# Project State', '', ...rows);
+const ROADMAP7461 = L7461('# Roadmap', '', '## v1.0 Current', '', '### Phase 29: Cur name', '', '**Goal**: a', '',
+  '### Phase 30: Next name', '', '**Goal**: b');
+const PHASES7461 = { '29-cur': plans7460('oo', '29'), '30-next': plans7460('oo', '30') };
+const NEXT7461 = ['--phase', '30', '--name', 'Next name'];
+
+/** The position lines of one layout. */
+const LAYOUTS7461 = {
+  plain: (phase, plan, status, activity) => [`Phase: ${phase}`, `Plan: ${plan}`, `Status: ${status}`, `Last activity: ${activity}`],
+  bold: (phase, plan, status, activity) => [`**Phase:** ${phase}`, `**Plan:** ${plan}`, `**Status:** ${status}`,
+    `**Last Activity:** ${activity}`],
+  table: (phase, plan, status, activity) => ['| Field | Value |', '|---|---|', `| Phase | ${phase} |`, `| Plan | ${plan} |`,
+    `| Status | ${status} |`, `| Last Activity | ${activity} |`],
+};
+const cp7461 = (layout = 'plain', { phase = '29 (Cur name)', plan = '1 of 2', status = 'Ready to plan', activity = '2026-01-01' } = {}) => [
+  '## Current Position', '', ...LAYOUTS7461[layout](phase, plan, status, activity),
+];
+const HEADER7461 = ['**Current Phase:** 29', '**Current Phase Name:** Cur name', '**Current Plan:** 1', '**Total Plans in Phase:** 2',
+  '**Status:** Ready to plan', '**Last Activity:** 2026-01-01'];
+const PROSE7461 = ['## Current Position', '', '**Phase 29** (Cur name): executed, gaps.', 'Not complete.'];
+const PSTAT7461 = ['## Current Position', '', 'Work goes on.', 'Status: Ready to plan'];
+const BARE7461 = L7461('# Project State', '', 'Some text.');
+const STATONLY7461 = L7461('# Project State', '', '**Status:** Ready to plan');
+
+/** The frontmatter the CLI writes for these projects. */
+const synced7461 = ({ phase = '30', name = 'Next name', status, activity = '2026-12-26', desc = null, percent = true }) => [
+  '---', 'gsd_state_version: "1.0"', 'milestone: v1.0', 'milestone_name: Current',
+  ...(phase ? [`current_phase: ${phase}`] : []), ...(name ? [`current_phase_name: ${name}`] : []),
+  `status: ${status}`, 'last_updated: "2026-12-26T12:00:00.000Z"',
+  ...(activity ? [`last_activity: ${activity}`] : []), ...(desc ? [`last_activity_desc: ${desc}`] : []),
+  'progress:', '  total_phases: 2', '  completed_phases: 0', '  total_plans: 4', '  completed_plans: 0',
+  ...(percent ? ['  percent: 0'] : []), '---', '',
+];
+
+const VERBS7461 = {
+  'begin-phase': { label: 'EXECUTING', status: 'Executing Phase 30', key: 'executing', activity: 'Phase 30 execution started' },
+  'planned-phase': { label: 'READY TO EXECUTE', status: 'Ready to execute', key: 'planned', activity: 'Phase 30 planning complete' },
+};
+
+/** The position lines after `command` moved the position to phase 30. */
+const movedRows7461 = (command, layout = 'plain') => {
+  const verb = VERBS7461[command];
+  return cp7461(layout, { phase: `30 (Next name) — ${verb.label}`, status: verb.status, activity: `2026-12-26 — ${verb.activity}` });
+};
+
+const project7461 = (t, state, options = {}) => project7460(t, { state, roadmap: ROADMAP7461, phases: PHASES7461, ...options });
+const state7461 = (project, command, flags, env) => cli7460(project, ['state', command, ...flags], env);
+const body7461 = (content) => content.slice(content.indexOf('# Project State'));
+const sidecar7461 = (project, name) => {
+  const file = path.join(project.base, name);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : null;
+};
+
+/** A refusal: exit not 0, STATE.md byte-identical, no claim or state contract, the message names what is missing. */
+function refused7461(t, state, command, flags, missing) {
+  const project = project7461(t, state);
+  const { exitCode, stderr, after } = state7461(project, command, flags);
+  assert.notStrictEqual(exitCode, 0, `${command} exit`);
+  assert.strictEqual(after, state);
+  assert.strictEqual(sidecar7461(project, 'milestone.lock'), null);
+  assert.strictEqual(sidecar7461(project, 'state.json'), null);
+  assert.match(stderr, new RegExp(`state ${command} refused`));
+  assert.match(stderr, /Nothing was written/);
+  assert.match(stderr, missing);
+}
+
+/** One accepted command: exit 0, parsed stdout and the file afterwards. */
+function moved7461(t, state, command, flags, options) {
+  const project = project7461(t, state, options);
+  const result = state7461(project, command, flags);
+  assert.strictEqual(result.exitCode, 0, result.stderr);
+  return { ...result, project };
+}
+
+describe('#7461: phase number and name move together', () => {
+  for (const [name, rows] of [['without a `Status:` line', PROSE7461], ['with a `Status:` line', PSTAT7461]]) {
+    test(`#7461 row 4: #4315, prose Current Position ${name}, planned-phase 30 -> refused, nothing written`, (t) => {
+      refused7461(t, doc7461(...rows), 'planned-phase', NEXT7461, /\bPhase:/);
+    });
+  }
+
+  for (const layout of Object.keys(LAYOUTS7461)) {
+    for (const command of Object.keys(VERBS7461)) {
+      test(`#7461 row 1: ${layout} \`Phase\` line, ${command} -> number, name and frontmatter all name 30`, (t) => {
+        const { after } = moved7461(t, doc7461(...cp7461(layout)), command, [...NEXT7461, '--plans', '2']);
+        const verb = VERBS7461[command];
+        assert.strictEqual(after, L7461(...synced7461({ status: verb.key, desc: verb.activity }), '# Project State', '',
+          ...movedRows7461(command, layout)));
+      });
+    }
+  }
+
+  for (const [row, name, rows] of [
+    [2, 'header layout', HEADER7461],
+    [3, 'header and Current Position', [...HEADER7461, '', ...cp7461()]],
+  ]) {
+    test(`#7461 row ${row}: ${name}, planned-phase -> every spelling of number and name moves`, (t) => {
+      const { after } = moved7461(t, doc7461(...rows), 'planned-phase', [...NEXT7461, '--plans', '2']);
+      assert.match(after, /^current_phase: 30$/m);
+      assert.match(after, /^current_phase_name: Next name$/m);
+      assert.match(after, /^\*\*Current Phase:\*\* 30$/m);
+      assert.match(after, /^\*\*Current Phase Name:\*\* Next name$/m);
+      if (row === 3) assert.match(after, /^Phase: 30 \(Next name\) — READY TO EXECUTE$/m);
+    });
+  }
+
+  test('#7461 row 2: header layout, begin-phase -> both header lines and both keys move', (t) => {
+    const { after } = moved7461(t, doc7461(...HEADER7461), 'begin-phase', [...NEXT7461, '--plans', '2']);
+    assert.match(after, /^current_phase: 30$/m);
+    assert.match(after, /^current_phase_name: Next name$/m);
+    assert.match(after, /^\*\*Current Phase:\*\* 30$/m);
+    assert.match(after, /^\*\*Current Phase Name:\*\* Next name$/m);
+  });
+
+  for (const [row, name, state, commands] of [
+    [5, 'prose Current Position with a `Status:` line', doc7461(...PSTAT7461), ['begin-phase']],
+    [6, 'prose Current Position', doc7461(...PROSE7461), ['begin-phase', 'planned-phase']],
+    [6, 'no recognized line', BARE7461, ['begin-phase', 'planned-phase']],
+    [7, 'only a `Status:` line', STATONLY7461, ['begin-phase', 'planned-phase']],
+  ]) {
+    for (const command of commands) {
+      test(`#7461 row ${row}: ${name}, ${command} -> refused, nothing written`, (t) => {
+        refused7461(t, state, command, NEXT7461, /\bPhase:/);
+      });
+    }
+  }
+
+  const H3 = ['### Current Position', '', ...LAYOUTS7461.plain('29 (Cur name)', '1 of 2', 'In progress', '2026-01-01')];
+
+  for (const command of Object.keys(VERBS7461)) {
+    test(`#7461 row 8: \`### Current Position\`, ${command} -> the section is found and all of it moves`, (t) => {
+      const { after } = moved7461(t, doc7461(...H3), command, [...NEXT7461, '--plans', '2']);
+      const rows = movedRows7461(command).slice(2);
+      assert.ok(body7461(after).includes(L7461('### Current Position', '', ...rows)), after);
+      assert.match(after, /^current_phase: 30$/m);
+      assert.match(after, /^current_phase_name: Next name$/m);
+    });
+
+    test(`#7461 row 8: an H2 Current Position below an H3 one wins, ${command}`, (t) => {
+      const state = doc7461(...H3, '', ...cp7461('plain', { status: 'In progress' }));
+      const { after } = moved7461(t, state, command, [...NEXT7461, '--plans', '2']);
+      const h2 = after.indexOf('\n## Current Position');
+      assert.ok(after.slice(h2).includes(`Phase: 30 (Next name) — ${VERBS7461[command].label}\n`), after);
+      assert.match(after.slice(0, h2), /^Phase: 29 \(Cur name\)$/m);
+      assert.match(after, /^current_phase: 30$/m);
+    });
+  }
+
+  test('#7461 row 8: `### Current Position`, complete-phase -> the section says complete', (t) => {
+    const { after } = moved7461(t, doc7461(...H3), 'complete-phase', ['--phase', '29']);
+    assert.ok(body7461(after).includes(L7461('### Current Position', '', 'Phase: 29 — COMPLETE', 'Plan: 1 of 2',
+      'Status: Phase 29 complete', 'Last activity: 2026-12-26 — Phase 29 marked complete')), after);
+  });
+
+  for (const [name, state] of [
+    ['prose', doc7461(...PROSE7461)], ['prose with a `Status:`', doc7461(...PSTAT7461)], ['no recognized line', BARE7461],
+    ['only a `Status:`', STATONLY7461],
+  ]) {
+    test(`#7461 row 9: ${name}, \`--plans 2\` with no line for the count -> \`plans_no_line\` first`, (t) => {
+      const project = project7461(t, state);
+      const { exitCode, stderr, after } = state7461(project, 'begin-phase', [...NEXT7461, '--plans', '2', '--json-errors']);
+      assert.strictEqual(exitCode, 1);
+      assert.deepStrictEqual(JSON.parse(stderr), {
+        ok: false,
+        reason: 'plans_no_line',
+        message: 'state begin-phase --plans 2: STATE.md has no "Total Plans in Phase:" field and no "Plan:" line in '
+          + '"## Current Position" to record the plan count; nothing was written. Add a "Total Plans in Phase:" line, '
+          + 'or run without --plans.',
+      });
+      assert.strictEqual(after, state);
+      assert.strictEqual(sidecar7461(project, 'milestone.lock'), null);
+    });
+  }
+
+  const running = L7461(
+    ...synced7461({ phase: '29', name: 'Cur name', status: 'executing', activity: '2026-01-01' }),
+    '# Project State', '',
+    ...cp7461('plain', { phase: '29 (Cur name) — EXECUTING', status: 'Executing Phase 29' }),
+  );
+  const also = 'Also planned: Phase 30 (Next name) — 2 plans\n';
+  for (const [name, state] of [
+    ['LF', running],
+    ['CRLF', running.split('\n').join('\r\n')],
+    ['a section without a trailing line end', running.slice(0, -1)],
+  ]) {
+    test(`#7461 row 10: another phase executing, planned-phase (${name}) -> only \`Also planned:\`, once`, (t) => {
+      const { json, after, project } = moved7461(t, state, 'planned-phase', [...NEXT7461, '--plans', '2']);
+      assert.strictEqual(after, running + also);
+      assert.deepStrictEqual(pick7460(json, 'updated', 'current_phase_kept'), { updated: ['Also planned'], current_phase_kept: '29' });
+      const second = state7461(project, 'planned-phase', [...NEXT7461, '--plans', '2']);
+      assert.strictEqual(second.exitCode, 0, second.stderr);
+      assert.strictEqual(second.after, after);
+    });
+  }
+
+  for (const layout of Object.keys(LAYOUTS7461)) {
+    test(`#7461 rows 11 and 13: resume, ${layout} -> name and plan kept, the activity value has no label inside`, (t) => {
+      const before = { plan: '2 of 2', status: 'Executing Phase 29' };
+      const { after } = moved7461(t, doc7461(...cp7461(layout, before)), 'begin-phase',
+        ['--phase', '29', '--name', 'Other', '--plans', '2']);
+      assert.strictEqual(after.slice(after.indexOf('## Current Position')), L7461(
+        ...cp7461(layout, { ...before, activity: '2026-12-26 — Phase 29 execution resumed (wave continue)' }),
+      ));
+      assert.match(after, /^current_phase: 29$/m);
+      assert.match(after, /^current_phase_name: Cur name$/m);
+      assert.match(after, /^last_activity: 2026-12-26$/m);
+    });
+  }
+
+  test('#7461 row 12: `Executing Phase 30` beside `Phase: 29` -> a first start, everything moves', (t) => {
+    const state = doc7461(...cp7461('plain', { plan: '2 of 2', status: 'Executing Phase 30' }));
+    const { after } = moved7461(t, state, 'begin-phase', [...NEXT7461, '--plans', '2']);
+    assert.strictEqual(after.slice(after.indexOf('## Current Position')), L7461(...movedRows7461('begin-phase')));
+    assert.match(after, /^current_phase: 30$/m);
+    assert.match(after, /^current_phase_name: Next name$/m);
+  });
+
+  test('#7461 row 12: begin-phase 3 while 3.1 executes is no resume', (t) => {
+    const state = doc7461(...cp7461('plain', { phase: '3.1 (Point)', plan: '2 of 2', status: 'Executing Phase 3.1' }))
+      .replace('current_phase: 29', 'current_phase: 3.1');
+    const { after } = moved7461(t, state, 'begin-phase', ['--phase', '3', '--name', 'Three', '--plans', '2']);
+    assert.match(after, /^Phase: 3 \(Three\) — EXECUTING$/m);
+    assert.match(after, /^Plan: 1 of 2$/m);
+    assert.match(after, /^current_phase: "?3"?$/m);
+    assert.match(after, /^current_phase_name: Three$/m);
+  });
+
+  const executing = doc7461(...cp7461('plain', { plan: '2 of 2', status: 'Executing Phase 29' }));
+
+  test('#7461 row 14: complete-phase -> a stale `Current Phase` header line names the phase too', (t) => {
+    const state = doc7461('**Current Phase:** 28', '', ...cp7461('plain', { plan: '2 of 2', status: 'Executing Phase 29' }));
+    const { after } = moved7461(t, state, 'complete-phase', ['--phase', '29']);
+    assert.match(after, /^\*\*Current Phase:\*\* 29$/m);
+    assert.match(after, /^Phase: 29 — COMPLETE$/m);
+  });
+
+  test('#7461 row 15: the pointer names another phase -> `idempotent`, nothing written', (t) => {
+    const state = executing.replace('current_phase: 29', 'current_phase: 30').replace('Phase: 29 (', 'Phase: 30 (');
+    const { json, after, project } = moved7461(t, state, 'complete-phase', ['--phase', '29']);
+    assert.deepStrictEqual(json, { updated: [], phase: '29', idempotent: true, note: 'phase already superseded; no-op' });
+    assert.strictEqual(after, state);
+    assert.strictEqual(sidecar7461(project, 'state.json'), null);
+  });
+
+  for (const [stored, asked] of [['29', '029'], ['05', '5']]) {
+    test(`#7461 row 16: complete-phase \`--phase ${asked}\` with pointer ${stored} -> completed`, (t) => {
+      const state = executing.replace('current_phase: 29', `current_phase: ${stored}`)
+        .replace('Phase: 29 (', `Phase: ${stored} (`).replace('Executing Phase 29', `Executing Phase ${stored}`);
+      const { json, after } = moved7461(t, state, 'complete-phase', ['--phase', asked]);
+      assert.strictEqual('idempotent' in json, false, JSON.stringify(json));
+      const number = `0*${Number(stored)}`;
+      assert.match(after, new RegExp(`^Phase: ${number} — COMPLETE$`, 'm'));
+      assert.match(after, new RegExp(`^Status: Phase ${number} complete$`, 'm'));
+    });
+  }
+
+  test('#7461 row 17: complete-phase on a file that names no phase -> Status written', (t) => {
+    const { after } = moved7461(t, STATONLY7461, 'complete-phase', ['--phase', '2']);
+    assert.strictEqual(after, L7461(
+      '---', 'gsd_state_version: "1.0"', 'milestone: v1.0', 'milestone_name: Current', 'status: completed',
+      'last_updated: "2026-12-26T12:00:00.000Z"', 'progress:', '  total_phases: 2', '  completed_phases: 0',
+      '  total_plans: 4', '  completed_plans: 0', '---', '', '# Project State', '', '**Status:** Phase 2 complete',
+    ));
+  });
+
+  for (const [name, state] of [['no recognized line', BARE7461], ['prose Current Position', doc7461(...PROSE7461)]]) {
+    test(`#7461 row 18: complete-phase, ${name} -> refused, nothing written`, (t) => {
+      refused7461(t, state, 'complete-phase', ['--phase', '29'], /Status/);
+    });
+  }
+
+  test('#7461 row 19: complete-phase with no resolvable phase -> the `error` payload, exit 0', (t) => {
+    const { json, after } = moved7461(t, STATONLY7461, 'complete-phase', []);
+    assert.deepStrictEqual(json, { error: 'Unable to resolve current phase. Pass an explicit phase: state complete-phase --phase <N>' });
+    assert.strictEqual(after, STATONLY7461);
+  });
+
+  test('#7461 row 20: complete-phase twice -> the second changes nothing and publishes nothing', (t) => {
+    const { after, project } = moved7461(t, executing, 'complete-phase', ['--phase', '29']);
+    assert.match(after, /^Phase: 29 — COMPLETE$/m);
+    fs.unlinkSync(path.join(project.base, 'state.json'));
+    const second = state7461(project, 'complete-phase', ['--phase', '29']);
+    assert.strictEqual(second.exitCode, 0, second.stderr);
+    assert.strictEqual(second.after, after);
+    assert.strictEqual(sidecar7461(project, 'state.json'), null);
+  });
+});
+
+describe('#7461 row 21: a begin-phase that does not write leaves the claim file as it was', () => {
+  const { withFsFailure } = require('./helpers/fs-failure.cjs');
+  const spawns = process.env.GSD_TEST_CLI_MODE === 'process'
+    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which withFsFailure cannot reach';
+  const session = { GSD_SESSION_KEY: 'session-b' };
+  const claim = JSON.stringify({
+    phase: '29', session: 'gsd-session-key-session-b', pid: 1, updated_at: Number(env7460.GSD_NOW_MS) - 3600000,
+  });
+  const claims = [['no claim', null], ['a claim of this session', claim]];
+  const held = (content) => (content === null ? {} : { files: { 'milestone.lock': content } });
+
+  for (const [name, content] of claims) {
+    test(`#7461 row 21: refused begin-phase, ${name}`, (t) => {
+      const project = project7461(t, STATONLY7461, held(content));
+      const { exitCode, after } = state7461(project, 'begin-phase', NEXT7461, session);
+      assert.notStrictEqual(exitCode, 0, 'begin-phase exit');
+      assert.strictEqual(after, STATONLY7461);
+      assert.strictEqual(sidecar7461(project, 'milestone.lock'), content);
+      assert.strictEqual(sidecar7461(project, 'state.json'), null);
+    });
+
+    test(`#7461 row 21: the STATE.md write fails, ${name}`, { skip: spawns }, (t) => {
+      const state = doc7461(...cp7461());
+      const project = project7461(t, state, held(content));
+      // The rename that publishes the temp file over STATE.md.
+      const { exitCode, after } = withFsFailure('renameSync', (p) => path.basename(p).startsWith('STATE.md.'), 'EPERM',
+        () => state7461(project, 'begin-phase', [...NEXT7461, '--plans', '2'], session));
+      assert.notStrictEqual(exitCode, 0, 'begin-phase exit');
+      assert.strictEqual(after, state);
+      assert.strictEqual(sidecar7461(project, 'milestone.lock'), content);
+      assert.strictEqual(sidecar7461(project, 'state.json'), null);
+    });
+  }
+});
+
+describe('#7461 rows 22 and 23: documents whose lines move as before', () => {
+  const done = ['## Current Position', '', 'Phase: 29 — COMPLETE', 'Plan: 1 of 2', 'Status: Phase 29 complete',
+    'Last activity: 2026-12-26 — Phase 29 marked complete'];
+  const flags = [...NEXT7461, '--plans', '2'];
+
+  test('#7461 row 22: a wrapped `**Current focus:**` value is replaced whole', (t) => {
+    const state = doc7461('**Current focus:** Phase 29 — Cur name, a very long focus', '  that wraps onto a second line', '',
+      ...cp7461());
+    const { after } = moved7461(t, state, 'begin-phase', flags);
+    assert.strictEqual(body7461(after), L7461('# Project State', '', '**Current focus:** Phase 30 — Next name', '',
+      ...movedRows7461('begin-phase')));
+  });
+
+  const fence = ['```', 'Status: example', 'Phase: 99', '**Current Phase:** 99', '```', ''];
+  for (const command of Object.keys(VERBS7461)) {
+    test(`#7461 row 23: a fenced example stays, ${command}`, (t) => {
+      const { after } = moved7461(t, doc7461(...fence, ...cp7461()), command, flags);
+      assert.strictEqual(body7461(after), L7461('# Project State', '', ...fence, ...movedRows7461(command)));
+    });
+  }
+
+  test('#7461 row 23: a CRLF file, begin-phase', (t) => {
+    const { after } = moved7461(t, doc7461(...cp7461()).split('\n').join('\r\n'), 'begin-phase', flags);
+    assert.strictEqual(after, L7461(...synced7461({ status: 'executing', desc: 'Phase 30 execution started' }),
+      '# Project State', '', ...movedRows7461('begin-phase')));
+  });
+
+  const unframed = L7461('# Project State', '', ...cp7461());
+  for (const command of Object.keys(VERBS7461)) {
+    test(`#7461 row 23: no frontmatter, ${command}`, (t) => {
+      const { after } = moved7461(t, unframed, command, flags);
+      const verb = VERBS7461[command];
+      assert.strictEqual(after, L7461(...synced7461({ status: verb.key, desc: verb.activity, percent: false }),
+        '# Project State', '', ...movedRows7461(command)));
+    });
+  }
+
+  test('#7461 row 23: no frontmatter, complete-phase', (t) => {
+    const { after } = moved7461(t, unframed.replace('Ready to plan', 'Executing Phase 29'), 'complete-phase', ['--phase', '29']);
+    assert.strictEqual(body7461(after), L7461('# Project State', '', ...done));
+  });
+
+  const custom = L7461('# Project State', '', '## Current Position', '', 'Phase: AUTH-01 (Auth)', 'Plan: 1 of 2',
+    'Status: Ready to plan');
+  const customRoadmap = L7461('# Roadmap', '', '## v1.0 Current', '', '### Phase AUTH-01: Auth', '', '**Goal**: a', '',
+    '### Phase PAY-01: Pay', '', '**Goal**: b');
+  for (const command of Object.keys(VERBS7461)) {
+    test(`#7461 row 23: custom ids, ${command}`, (t) => {
+      const { after } = moved7461(t, custom, command, ['--phase', 'PAY-01', '--name', 'Pay', '--plans', '2'],
+        { roadmap: customRoadmap });
+      assert.match(after, new RegExp(`^Phase: PAY-01 \\(Pay\\) — ${VERBS7461[command].label}$`, 'm'));
+      assert.match(after, /^current_phase_name: Pay$/m);
+    });
+  }
+
+  test('#7461 row 23: custom ids, complete-phase', (t) => {
+    const { after } = moved7461(t, custom.replace('Ready to plan', 'Executing Phase AUTH-01'), 'complete-phase',
+      ['--phase', 'AUTH-01'], { roadmap: customRoadmap });
+    // The base build shortens `AUTH-01` to `01` here; either spelling is accepted.
+    assert.match(after, /^Status: Phase (AUTH-)?01 complete$/m);
+  });
+
+  const bracket = { files: { 'config.json': JSON.stringify({ project_code: 'CK', phase_id_convention: 'bracket' }) } };
+  const titledBracket = (focus, description) => doc7461(`**Current focus:** ${focus}`, `**Last Activity Description:** ${description}`,
+    '', ...cp7461());
+  for (const [command, focus, description, activity] of [
+    ['begin-phase', '[CK.01] 30 — Next name', '[CK.01] 30 execution started', '[CK.01] 30 execution started'],
+    ['planned-phase', 'x', '[CK.01] 30 planning complete — 2 plans ready', '[CK.01] 30 planning complete'],
+  ]) {
+    test(`#7461 row 23: bracket convention, ${command}`, (t) => {
+      const { after } = moved7461(t, titledBracket('x', 'x'), command, flags, bracket);
+      const verb = VERBS7461[command];
+      assert.strictEqual(body7461(after), L7461('# Project State', '', `**Current focus:** ${focus}`,
+        `**Last Activity Description:** ${description}`, '', ...cp7461('plain', {
+          phase: `30 (Next name) — ${verb.label}`, status: verb.status, activity: `2026-12-26 — ${activity}`,
+        })));
+    });
+  }
+
+  test('#7461 row 23: bracket convention, complete-phase', (t) => {
+    const { after } = moved7461(t, titledBracket('x', 'x'), 'complete-phase', ['--phase', '29'], bracket);
+    assert.strictEqual(body7461(after), L7461('# Project State', '', '**Current focus:** x',
+      '**Last Activity Description:** [CK.01] 29 marked complete', '',
+      ...done.slice(0, -1), 'Last activity: 2026-12-26 — [CK.01] 29 marked complete'));
+  });
+
+  for (const [command, args, rows] of [
+    ['begin-phase', flags, movedRows7461('begin-phase')],
+    ['planned-phase', flags, movedRows7461('planned-phase')],
+    ['complete-phase', ['--phase', '29'], done],
+  ]) {
+    test(`#7461 row 23: a workstream, ${command} -> its STATE.md moves, the root one stays`, (t) => {
+      const root = doc7461(...cp7461());
+      const { after, project } = moved7461(t, root, command, [...args, '--ws', 'alpha'],
+        { files: { 'workstreams/alpha/STATE.md': root, 'workstreams/alpha/ROADMAP.md': ROADMAP7461 } });
+      assert.strictEqual(after, root);
+      assert.strictEqual(body7461(sidecar7461(project, 'workstreams/alpha/STATE.md')), L7461('# Project State', '', ...rows));
+    });
+  }
+});
+
+describe('#7461 rows 1 to 8, as a property: exit 0 means every spelling agrees', () => {
+  const forms = {
+    none: () => [],
+    plain: (phase, status) => ['## Current Position', '', `Phase: ${phase}`, ...(status ? ['Status: Ready to plan'] : [])],
+    bold: (phase, status) => ['## Current Position', '', `**Phase:** ${phase}`, ...(status ? ['**Status:** Ready to plan'] : [])],
+    table: (phase, status) => ['## Current Position', '', '| Field | Value |', '|---|---|', `| Phase | ${phase} |`,
+      ...(status ? ['| Status | Ready to plan |'] : [])],
+    prose: (phase, status) => ['## Current Position', '', `**Phase ${phase}**: executed.`,
+      ...(status ? ['Status: Ready to plan'] : [])],
+    h3: (phase, status) => ['### Current Position', '', `Phase: ${phase}`, ...(status ? ['Status: Ready to plan'] : [])],
+  };
+  const all = (text, pattern) => [...text.matchAll(pattern)].map((m) => m[1]);
+
+  test('#7461 rows 1 to 8: any layout with stale numbers and names, begin-phase or planned-phase', (t) => {
+    const project = project7461(t, BARE7461);
+    const sidecars = ['milestone.lock', 'state.json'].map((name) => path.join(project.base, name));
+    fc.assert(fc.property(fc.record({
+      command: fc.constantFrom('begin-phase', 'planned-phase'),
+      form: fc.constantFrom(...Object.keys(forms)),
+      old: fc.constantFrom('29', '7'),
+      frontmatter: fc.boolean(),
+      headNumber: fc.boolean(),
+      headName: fc.boolean(),
+      status: fc.boolean(),
+    }), (c) => {
+      const state = L7461(
+        ...(c.frontmatter ? ['---', `current_phase: ${c.old}`, 'current_phase_name: Old name', '---', ''] : []),
+        '# Project State', '',
+        ...(c.headNumber ? [`**Current Phase:** ${c.old}`] : []),
+        ...(c.headName ? ['**Current Phase Name:** Old name'] : []),
+        ...(c.status && c.form === 'none' ? ['**Status:** Ready to plan'] : []),
+        '', ...forms[c.form](`${c.old} (Old name)`, c.status),
+      );
+      fs.writeFileSync(project.statePath, state);
+      for (const file of sidecars) if (fs.existsSync(file)) fs.unlinkSync(file);
+      const { exitCode, stderr, after } = state7461(project, c.command, NEXT7461);
+      if (exitCode !== 0) {
+        assert.strictEqual(exitCode, 1, stderr);
+        assert.strictEqual(after, state);
+        return;
+      }
+      const numbers = all(after, /^(?:current_phase: |\*\*Current Phase:\*\* |Phase: |\*\*Phase:\*\* |\| Phase \| )["']?(\d+)/gm);
+      const names = [
+        ...all(after, /^(?:current_phase_name: |\*\*Current Phase Name:\*\* )(.*)$/gm),
+        ...all(after, /^(?:Phase: |\*\*Phase:\*\* |\| Phase \| )[^(\n]*\(([^)]*)\)/gm),
+      ];
+      assert.deepStrictEqual([...new Set(numbers)], ['30'], after);
+      assert.deepStrictEqual([...new Set(names)].filter((name) => name !== 'Next name'), [], after);
+    }), { seed: 7461, numRuns: 60 });
+  });
+});
+
+describe('#7461 promise 3: `phase complete` keeps the fixes of #4901 and #4824', () => {
+  const closed = { '01-01-PLAN.md': PLAN7460, '01-01-SUMMARY.md': DONE7460, '01-VERIFICATION.md': '---\nstatus: passed\n---\n' };
+  const header = (phase, ...extra) => L7461('# State', '', `**Current Phase:** ${phase}`, '**Current Phase Name:** Name',
+    `**Status:** Executing Phase ${phase}`, '**Current Plan:** 1', '**Last Activity:** 2025-01-01',
+    '**Last Activity Description:** Working', ...extra);
+  const complete = (project, phase) => {
+    const { exitCode, stderr, after } = cli7460(project, ['phase', 'complete', phase]);
+    assert.strictEqual(exitCode, 0, stderr);
+    return after;
+  };
+
+  test('#7461 promise 3: #4824, completing the last phase says so', (t) => {
+    const project = project7460(t, { state: header('1'), phases: { '01-one': closed, '02-two': {
+      '02-01-PLAN.md': PLAN7460, '02-01-SUMMARY.md': DONE7460, '02-VERIFICATION.md': closed['01-VERIFICATION.md'],
+    } } });
+    complete(project, '1');
+    const after = complete(project, '2');
+    assert.match(after, /^\*\*Status:\*\* All phases complete$/m);
+    assert.match(after, /^\*\*Current Plan:\*\* Not started$/m);
+    assert.match(after, /^status: completed$/m);
+  });
+
+  test('#7461 promise 3: #4901, a counter above the current milestone of a multi-milestone roadmap is not lowered', (t) => {
+    const table = (rows) => ['## Progress', '', '| Phase | Plans Complete | Status | Completed |', '| --- | --- | --- | --- |', ...rows, ''];
+    const roadmap = L7461('# Roadmap', '', '- ✅ **v1.0 Shipped** — Phases 1-5', '- 🚧 **v2.0 Current** — Phases 6-8', '',
+      '<details>', '<summary>✅ v1.0 Shipped</summary>', '',
+      ...table([1, 2, 3, 4, 5].map((n) => `| ${n} | 1/1 | Complete | 2026-01-0${n} |`)), '</details>', '', '## v2.0 Current', '',
+      ...table(['| 6 | 1/1 | Complete | 2026-02-01 |', '| 7 | 1/1 | In Progress | - |', '| 8 | 0/1 | Not started | - |']));
+    const project = project7460(t, {
+      state: header('7', '**Completed Phases:** 7', '**Total Phases:** 8'), roadmap,
+      phases: { '07-seven': {
+        '07-01-PLAN.md': PLAN7460, '07-01-SUMMARY.md': DONE7460, '07-VERIFICATION.md': closed['01-VERIFICATION.md'],
+      } },
+    });
+    assert.match(complete(project, '7'), /^\*\*Completed Phases:\*\* 7$/m);
+  });
+});
+
+describe('#7461 must-not: other commands and what planned-phase leaves alone', () => {
+  const before = { status: 'Executing Phase 29' };
+
+  for (const layout of Object.keys(LAYOUTS7461)) {
+    const state = doc7461(...cp7461(layout, before));
+
+    test(`#7461 row 1: advance-plan on the ${layout} file writes nothing`, (t) => {
+      const { after, json } = moved7461(t, state, 'advance-plan', []);
+      assert.strictEqual(json.reason, 'position_unchanged', JSON.stringify(json));
+      assert.strictEqual(after, state);
+    });
+
+    test(`#7461 row 1: \`state patch\` on the ${layout} file, as before`, (t) => {
+      const { after } = moved7461(t, state, 'patch', ['--Status', 'Paused']);
+      assert.strictEqual(after, L7461(
+        ...synced7461({ phase: '29', name: 'Cur name', status: 'paused', activity: '2026-01-01' }),
+        '# Project State', '', ...cp7461(layout, { status: 'Paused' }),
+      ));
+    });
+
+    test(`#7461 row 1: \`phase complete\` on the ${layout} file, as before`, (t) => {
+      const project = project7461(t, state, { phases: { ...PHASES7461, '29-cur': {
+        ...plans7460('dd', '29'), '29-VERIFICATION.md': '---\nstatus: passed\n---\n',
+      } } });
+      const { exitCode, stderr, after } = cli7460(project, ['phase', 'complete', '29']);
+      assert.strictEqual(exitCode, 0, stderr);
+      // Only the plain layout has its activity line described.
+      const description = layout === 'plain' ? 'Phase 29 complete, transitioned to Phase 30' : null;
+      assert.strictEqual(after, L7461(
+        ...synced7461({ status: 'planned', desc: description })
+          .map((line) => ({ '  completed_phases: 0': '  completed_phases: 1', '  completed_plans: 0': '  completed_plans: 2',
+            '  percent: 0': '  percent: 50' }[line] ?? line)),
+        '# Project State', '', ...cp7461(layout, {
+          phase: '30 — Next name', plan: 'Not started', status: 'Ready to execute',
+          activity: description === null ? '2026-12-26' : `2026-12-26 — ${description}`,
+        }),
+      ));
+    });
+  }
+
+  test('#7461 row 1: planned-phase leaves a `Status` of the user\'s own and the completed counts', (t) => {
+    const progress = ['progress:', '  total_phases: 9', '  completed_phases: 4', '  total_plans: 20', '  completed_plans: 11',
+      '  percent: 44'];
+    const state = L7461('---', 'milestone: v1.0', 'status: paused', 'current_phase: 29', 'current_phase_name: Cur name',
+      ...progress, '---', '', '# Project State', '', ...cp7461('plain', { status: 'Waiting for legal sign-off' }));
+    const { after } = moved7461(t, state, 'planned-phase', [...NEXT7461, '--plans', '2']);
+    assert.strictEqual(after, L7461(
+      ...synced7461({ status: 'paused', desc: 'Phase 30 planning complete' })
+        .map((line) => ({ '  completed_phases: 0': '  completed_phases: 4', '  completed_plans: 0': '  completed_plans: 11' }[line]
+          ?? line)),
+      '# Project State', '', ...cp7461('plain', {
+        phase: '30 (Next name) — READY TO EXECUTE', status: 'Waiting for legal sign-off',
+        activity: '2026-12-26 — Phase 30 planning complete',
+      }),
+    ));
+  });
+});
+
+describe('#7461 executor: a section with no prior', () => {
+  const state = doc7461(...cp7461('plain', { status: 'Executing Phase 29' }));
+  const apply = (t, phase, changes) => {
+    const project = project7461(t, state);
+    const intent = stateTransitionMod.createStateWriteIntent(
+      stateTransitionMod.openStateTransaction({ snapshot: {}, resync: true }),
+      {
+        assertions: [{
+          field: 'Current Position', requirement: 'required', target: 'section',
+          section: { heading: 'Current Position' }, prior: 'none',
+        }],
+        subject: { kind: 'phase', ref: phase },
+        pointerMove: 'enter',
+        syncRefresh: 'expected',
+      },
+    );
+    const run = () => stateLib.applyStateWriteIntent(project.statePath, intent, changes, resolveProjectContext(project.dir));
+    return { project, run };
+  };
+
+  for (const change of [
+    { op: 'begin-phase', phase: '30', name: 'Next name', plans: 2 },
+    { op: 'planned-phase', phase: '30', name: 'Next name', plans: 2 },
+    { op: 'complete-phase', phase: '29' },
+  ]) {
+    test(`#7461 executor: \`${change.op}\` replaces Current Position without a prior`, (t) => {
+      const { project, run } = apply(t, change.phase, [change]);
+      const result = run();
+      assert.strictEqual(result.ok, true, JSON.stringify(result.reasons));
+      assert.strictEqual(result.written, true);
+      assert.notStrictEqual(project.read(), state);
+    });
+  }
+
+  for (const [name, changes, code] of [
+    ['`set-section`', [{ op: 'set-section', section: 'Current Position', content: 'Phase: 30' }], 'STATE_WRITE_INTENT_PRIOR_INVALID'],
+    ['a `transition`', [{ op: 'transition', transition: { kind: 'plannedPhase', phaseNumber: '30', phaseName: 'Next name', planCount: 2 } }],
+      'STATE_WRITE_INTENT_PRIOR_REQUIRED'],
+  ]) {
+    test(`#7461 executor: ${name} has no such exemption`, (t) => {
+      const { project, run } = apply(t, '30', changes);
+      assert.throws(run, { code });
+      assert.strictEqual(project.read(), state);
+    });
+  }
+});
