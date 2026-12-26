@@ -1838,7 +1838,7 @@ function beginPhaseCore(
     'i',
   ).test(currentStatus) && statePointerPhases(
     extractFrontmatter(content, deps.sourcePath), body, deps.phaseRead, String(intent.phaseNumber),
-  // A resume leaves the lines as they are, so each must write the id the way this call does.
+  // A resume keeps the lines, so none may name another phase; zero padding makes none.
   ).all.every((id) => unpaddedPhaseId(id) === unpaddedPhaseId(
     statePhaseId(intent.phaseNumber, deps.phaseRead, String(intent.phaseNumber)) ?? String(intent.phaseNumber),
   ));
@@ -1905,6 +1905,7 @@ function beginPhaseCore(
     // Resume path: only update Last activity timestamp in Current Position
     // (do not touch Plan:, Phase:, Status:, stopped_at, progress.percent).
     body = mutateCurrentPositionResume(body, intent, today, updated);
+    body = respellStatePhase(body, String(intent.phaseNumber), deps.phaseRead, updated);
   }
 
   // Deliberate (#6168): the rebuilt document is returned even when `updated` is empty, so a re-run
@@ -2207,6 +2208,33 @@ function mutateCurrentPositionFirstTime(
   if (restored === null) return body;
   updated.push('Current Position');
   return body.slice(0, span.start) + restored + body.slice(span.end);
+}
+
+/**
+ * Writes `id` in the `Current Phase` line and the Current Position `Phase` line
+ * where they spell that number with other zero padding, and changes nothing else.
+ */
+function respellStatePhase(body: string, id: string, read: StatePhaseReadContext | undefined, updated: string[]): string {
+  // The value with `id` in place of the other spelling; null where there is none.
+  const respelled = (value: string | null): string | null => {
+    const old = statePhaseId(value, read, id);
+    return value === null || old === null || old === id || unpaddedPhaseId(old) !== unpaddedPhaseId(id)
+      ? null
+      : value.replace(old, () => id);
+  };
+  const take = (field: string, next: string | null, text: string): string => {
+    if (next === null) return text;
+    updated.push(field);
+    return next;
+  };
+  const header = respelled(stateExtractField(maskClosedFences(body), 'Current Phase'));
+  const headed = header === null ? body : take('Current Phase', stateReplaceField(body, 'Current Phase', header), body);
+  const span = locateCurrentPosition(headed);
+  if (span === null) return headed;
+  const section = headed.slice(span.start, span.end);
+  const line = respelled(stateExtractField(maskClosedFences(section), 'Phase'));
+  if (line === null) return headed;
+  return headed.slice(0, span.start) + take('Phase', stateReplaceField(section, 'Phase', line), section) + headed.slice(span.end);
 }
 
 /**

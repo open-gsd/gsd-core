@@ -8690,9 +8690,9 @@ function resolvePhaseName(
 }
 
 /**
- * `current_phase` where it must be stated: the command's id whole, or the stored
- * spelling of it that differs by zero padding only. Nothing is stated where no
- * line names a phase, or where the sync composes that from the lines itself.
+ * `current_phase` where it must be stated: the id the lines are written with,
+ * whole and in the same text. Nothing is stated where no line names a phase, or
+ * where the sync composes that from the lines itself.
  */
 function statePhaseKey(
   preFm: Record<string, unknown>, post: string, id: string, read: StatePhaseReadContext,
@@ -8703,9 +8703,8 @@ function statePhaseKey(
   if (statePhaseId(source, read, id) === null) return {};
   const key = preFm['current_phase'];
   const stored = typeof key === 'string' || typeof key === 'number' ? String(key) : null;
-  const kept = stored !== null && unpaddedPhaseId(stored) === unpaddedPhaseId(id) ? stored : id;
   const composed = parseProsePhaseField(source, read.convention, read.directoryContext).phase;
-  return composed === kept && (stored === null || stored === kept) ? {} : { current_phase: kept };
+  return composed === id && (stored === null || stored === id) ? {} : { current_phase: id };
 }
 
 /** The frontmatter and the lines that hold a phase operation's number and name, as they must read. */
@@ -8925,10 +8924,11 @@ function completePhaseUnderLock(
   let body = initialBody;
   const read = statePhaseReadContext(ctx);
   const subject = stateSubjectPhase(change.phase, read);
-  const { phase } = change;
+  const { stored } = statePointerPhases(existingFm, body, read, subject);
+  // Where only zero padding differs, the id is written as the file records it, in every place.
+  const phase = stored !== null && unpaddedPhaseId(stored) === unpaddedPhaseId(change.phase) ? stored : change.phase;
 
   // #3489: the project moved past this phase, so marking it complete again would roll STATE.md back.
-  const { stored } = statePointerPhases(existingFm, body, read, subject);
   if (stored !== null && !sameStatePhase(stored, subject, read)) {
     return { content, updated: [], pointerMove: null, data: { superseded: true } };
   }
@@ -8944,9 +8944,9 @@ function completePhaseUnderLock(
   write('Status', `Phase ${phase} complete`);
   write('Last Activity', today);
   write('Last Activity Description', `${display} marked complete`);
-  // A `Current Phase` line that writes the number another way moves to the command's id.
+  // A `Current Phase` line that writes the number another way takes the same text.
   const header = statePhaseId(stateExtractField(maskClosedFences(body), 'Current Phase'), read, subject);
-  if (header !== null && unpaddedPhaseId(header) !== unpaddedPhaseId(phase)) write('Current Phase', phase);
+  if (header !== null && header !== phase) write('Current Phase', phase);
 
   const sections: string[] = [];
   let phaseLine = false;
