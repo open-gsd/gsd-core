@@ -337,7 +337,7 @@ function getRoadmapPhaseWithFallback(ctx: ProjectContext, phaseNum: string): str
 // ─── cmdRoadmapGetPhase ───────────────────────────────────────────────────────
 
 /** What `roadmap get-phase` answers for `phaseNum`. Throws when ROADMAP.md exists and cannot be read. */
-function lookupRoadmapPhase(ctx: ProjectContext, phaseNum: string): PhaseSearchResult | { found: false; phase_number?: string; error?: string } {
+function lookupRoadmapPhase(ctx: ProjectContext, phaseNum: string): PhaseSearchResult | { found: false; phase_number: string } {
   requireProjectContext(ctx, 'lookupRoadmapPhase');
   // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this was a local 999-only literal that admitted Phase 0.
   if (isSentinelPhaseId(stripProjectCodePrefix(phaseNum))) {
@@ -346,7 +346,7 @@ function lookupRoadmapPhase(ctx: ProjectContext, phaseNum: string): PhaseSearchR
   const roadmapPath = planningPaths(ctx).roadmap;
 
   if (!fs.existsSync(roadmapPath)) {
-    return { found: false, error: 'ROADMAP.md not found' };
+    return { found: false, phase_number: phaseNum };
   }
 
   const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
@@ -387,6 +387,11 @@ function lookupRoadmapPhase(ctx: ProjectContext, phaseNum: string): PhaseSearchR
 
 function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean): void {
   requireProjectContext(ctx, 'cmdRoadmapGetPhase');
+  // A sentinel id is answered as not found whether or not there is a ROADMAP.md.
+  if (!isSentinelPhaseId(stripProjectCodePrefix(phaseNum)) && !fs.existsSync(planningPaths(ctx).roadmap)) {
+    output({ found: false, error: 'ROADMAP.md not found' }, raw, '');
+    return;
+  }
   try {
     const result = lookupRoadmapPhase(ctx, phaseNum);
     output(result, raw, (result as { section?: string }).section ?? '');

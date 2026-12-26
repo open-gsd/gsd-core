@@ -32881,6 +32881,27 @@ describe('#7461 rows 25 and 26: begin-phase and planned-phase without `--name`',
       assert.match(after, /^current_phase_name: Pay$/m);
     });
   }
+
+  // #7461 row 17: a phase id has no surrounding spaces; only the output's `phase` keeps the argument as given.
+  for (const [command, target] of [['begin-phase', '30'], ['planned-phase', '30'], ['complete-phase', '29']]) {
+    test(`#7461 row 17: ${command}, surrounding spaces -> the file the bare id writes`, (t) => {
+      const state = doc7461(...cp7461());
+      const bare = moved7461(t, state, command, ['--phase', target]);
+      const spaced = moved7461(t, state, command, ['--phase', ` ${target} `]);
+      assert.notStrictEqual(bare.after, state);
+      assert.strictEqual(spaced.after, bare.after);
+      assert.strictEqual(spaced.json.phase, command === 'complete-phase' ? target : ` ${target} `);
+    });
+
+    test(`#7461 row 17: ${command}, a phase of only spaces -> nothing written`, (t) => {
+      const state = doc7461(...cp7461());
+      const project = project7461(t, state);
+      const { after } = state7461(project, command, ['--phase', '   ']);
+      assert.strictEqual(after, state);
+      assert.strictEqual(sidecar7461(project, 'milestone.lock'), null);
+      assert.strictEqual(sidecar7461(project, 'state.json'), null);
+    });
+  }
 });
 
 describe('#7461 row 21: a begin-phase that does not write leaves the claim file as it was', () => {

@@ -8957,8 +8957,10 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
   if (phaseNumber == null || String(phaseNumber).trim() === '') {
     error('phase required (--phase <N>)');
   }
+  // A phase id has no surrounding spaces; only the output's `phase` keeps the argument as given.
+  const phase = String(phaseNumber).trim();
   if (resolvePhaseIdConvention(ctx) === 'bracket'
-    && (String(phaseNumber).startsWith('[') || String(phaseNumber).includes('-'))) {
+    && (phase.startsWith('[') || phase.includes('-'))) {
     error('state begin-phase --phase requires a bare phase number such as 02; qualified ids are not accepted.', ERROR_REASON.USAGE);
   }
   const statePath = planningPaths(ctx).state;
@@ -8967,7 +8969,6 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
     return;
   }
 
-  const phase = String(phaseNumber);
   const claim: { restore?: () => void } = {};
   const divergedFields: string[] = [];
   // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
@@ -9246,7 +9247,7 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
     return;
   }
 
-  const phase = String(phaseNumber);
+  const phase = String(phaseNumber).trim();
   const divergedFields: string[] = [];
   // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
   // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
