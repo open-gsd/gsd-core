@@ -231,6 +231,7 @@ export function detectAssumptionDelta(
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the CLI of this module run as a script, not a gsd-tools verb
   const wantJson = argv.includes('--json');
 
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -241,6 +242,7 @@ if (require.main === module) {
   // (does NOT disable pluralization). Terms are normalized (deduped, etc.) by
   // detectAssumptionDelta's resolveTerms.
   let termsOverride: Partial<AssumptionDeltaTermSet> | undefined;
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the CLI of this module run as a script, not a gsd-tools verb
   const termsIdx = argv.indexOf('--terms');
   const termsVal = termsIdx !== -1 ? argv[termsIdx + 1] : undefined;
   if (typeof termsVal === 'string' && !termsVal.startsWith('-')) {

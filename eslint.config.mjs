@@ -1155,18 +1155,17 @@ export default tseslint.config(
   },
 
   // ── #6087 (ADR-4909 D1, P1a of #6051): flag declarations come only from the CLI surface registry ──
-  // Every gsd-tools host router reads its flags through `parseNamedArgsOrExit(args, specFor('<verb>'),
-  // error)` (src/cli-surface.cts); an inline spec or a hand-written flag read (`indexOf('--x')`,
-  // `=== '--x'`, `startsWith('--x')`) is a lint error. #6088 added the core command families' routers
-  // and handlers; #6089 added the quick-batch, claude-orchestration, refactor, graphify and check
-  // routers and the gates; the rule widens to the rest when #6090 migrates them.
+  // Every gsd-tools verb reads its flags through `parseNamedArgsOrExit(args, specFor('<verb>'),
+  // error)` or `readVerbArgs` (src/cli-surface.cts); an inline spec or a hand-written flag read
+  // (`indexOf('--x')`, `=== '--x'`, `startsWith('--x')`, `args.includes(name)`) is a lint error.
+  // #6088 to #6090 moved the last verbs onto the registry, so the rule covers every source file and
+  // the hand-written routers. A read that stays carries a line disable with its reason.
   {
     files: [
       'gsd-core/bin/gsd-tools.cjs',
-      'src/{audit,init,phase,phases,roadmap,state,validate,verification,verify}-command-router.cts',
-      'src/{quick-resume,verification,audit,milestone,milestone-release-tags,phase}.cts',
-      'src/{check,claude-orchestration,graphify,quick-batch,refactor-trigger}-command-router.cts',
-      'src/gate-*.cts',
+      'gsd-core/bin/lib/capability-command-router.cjs',
+      'gsd-core/bin/lib/profile-pipeline-command-router.cjs',
+      'src/**/*.cts',
     ],
     rules: { 'local/named-args-spec-from-registry': 'error' },
   },

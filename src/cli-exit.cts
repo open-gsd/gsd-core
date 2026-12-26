@@ -196,6 +196,7 @@ const EXIT_CONTRACT_FLAG_PREFIX = '--exit-contract=';
 /** Scan argv for the FIRST `--exit-contract=<value>` token; undefined if absent. */
 function findExitContractFlag(argv: readonly string[]): string | undefined {
   for (const arg of argv) {
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the global flag of the exit contract (GLOBAL_FLAGS), read here for every entry point, before and without the registry
     if (typeof arg === 'string' && arg.startsWith(EXIT_CONTRACT_FLAG_PREFIX)) {
       return arg.slice(EXIT_CONTRACT_FLAG_PREFIX.length);
     }
