@@ -28,7 +28,7 @@ import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo, extractCurrentMilestone } = roadmapParserMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listMilestonePhaseDirs, listAllPhaseDirs, UNFINISHED_REMOVAL_PREFIX } = phaseLocatorMod;
+const { phaseDirectoryOptions, listMilestonePhaseDirs, listAllPhaseDirs, UNFINISHED_REMOVAL_PREFIX, roadmapMatchesRemovalCopy } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 const { isPhaseComplete } = verificationMod;
@@ -207,7 +207,7 @@ interface PlanningSnapshot {
   };
   planningRootFiles: { value: string[]; scope: Scope };
   // #7521: what an unfinished `phase remove` left, as project-relative paths. Backs W034.
-  unfinishedRemovals: { value: string[]; scope: Scope };
+  unfinishedRemovals: { value: string[]; scope: Scope; roadmapUnchanged: boolean };
   // W006/W007 (ROADMAP/disk consistency group) fidelity fix, found while
   // implementing `src/health-diagnostic-rules/roadmap-disk-consistency.cts`:
   // `phaseDirs` (Phase 10) is deliberately WINDOWED to the phases
@@ -1044,7 +1044,10 @@ function buildMilestoneArchiveStatusField(
  * Resolve `unfinishedRemovals` — the entries `phase remove` refuses over (#7521),
  * in `.planning/` and then in `phases/`. An absent folder is a real empty.
  */
-function buildUnfinishedRemovalsField(root: string, folders: string[]): { value: string[]; scope: Scope } {
+function buildUnfinishedRemovalsField(
+  root: string,
+  folders: string[],
+): { value: string[]; scope: Scope; roadmapUnchanged: boolean } {
   let scope: Scope = SCOPE.COMPLETE;
   const value = folders.flatMap((folder) => {
     try {
@@ -1056,7 +1059,8 @@ function buildUnfinishedRemovalsField(root: string, folders: string[]): { value:
       return [];
     }
   });
-  return { value, scope };
+  // `folders` starts with `.planning/`, where ROADMAP.md and its copy are.
+  return { value, scope, roadmapUnchanged: roadmapMatchesRemovalCopy(folders[0]) };
 }
 
 /**

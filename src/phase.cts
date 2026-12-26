@@ -5837,11 +5837,34 @@ function undoRemoval(
       else retryRenameSync(aside.to, aside.from);
       aside.to = null;
     }
-    fs.rmSync(roadmap.backup, { force: true });
   } catch {
     return { roadmapRestored, complete: false };
   }
   return { roadmapRestored, complete: true };
+}
+
+/** A `.removing-ROADMAP.md` that stayed. */
+type RoadmapCopyLeft = { path: string; code: string; git_ignored: boolean };
+
+/**
+ * #7521: deletes the ROADMAP.md copy, its own step: the removal or its undo is already complete. One
+ * that stays is reported and excluded from git, so a commit of all of `.planning/` does not carry it.
+ */
+function deleteRoadmapCopy(ctx: ProjectContext, copy: string): RoadmapCopyLeft | null {
+  try {
+    fs.rmSync(copy, { force: true });
+    return null;
+  } catch (err) {
+    const [parent, name] = [path.dirname(copy), path.basename(copy)];
+    excludeFromGit(parent, name);
+    return { path: toPosixPath(path.relative(ctx.projectRoot, copy)), code: codeOf(err), git_ignored: isIgnoredByGit(parent, name) };
+  }
+}
+
+/** What a message says about a copy that stayed. */
+function roadmapCopyNotice({ path: copy, code, git_ignored: ignored }: RoadmapCopyLeft): string {
+  return `${quotedName(copy)} could not be deleted (${code}). \`phase remove\` refuses while it is there: delete it by hand.`
+    + (ignored ? '' : ' git does not ignore it.');
 }
 
 /** Whether the integer renumbering renames `file`, and by which prefix: the padded one, else the unpadded one. */
@@ -5911,6 +5934,7 @@ interface PhaseRemoval {
   setAside: string | null;
   /** The summary files that folder held when it was checked. */
   summaries: string[];
+  copyLeft: RoadmapCopyLeft | null;
   report: {
     removed: string;
     directory_deleted: string | null;
@@ -6002,7 +6026,11 @@ function cmdPhaseRemove(
 
   const leftBehind = removal.setAside === null ? null : deleteSetAsideFolder(ctx, targetPhase, removal.setAside, removal.summaries);
   const { removed, directory_deleted, ...changes } = removal.report;
-  output({ removed, directory_deleted, ...(leftBehind ? { directory_left_behind: leftBehind } : {}), ...changes }, raw);
+  const left = {
+    ...(leftBehind ? { directory_left_behind: leftBehind } : {}),
+    ...(removal.copyLeft ? { roadmap_copy_left_behind: removal.copyLeft } : {}),
+  };
+  output({ removed, directory_deleted, ...left, ...changes }, raw);
   // #3227: unconditional here because the ROADMAP.md rewrite above always runs before this line is
   // reached; every refusal path (bad target, missing ROADMAP.md, --force-required, renumber failure)
   // exits via `error()`, and the ambiguous-match case returns earlier without touching any file.
@@ -6077,10 +6105,11 @@ function removePhaseFromPlanning(
     }
   });
   if (unfinished.length > 0) {
+    const names = unfinished.map((target) => toPosixPath(path.relative(ctx.projectRoot, target)));
     error(
-      `Phase ${targetPhase}: an earlier removal did not finish and left ${unfinished.map(shown).join(', ')}. `
-      + `Later phases may already carry new numbers. Nothing was changed. Compare the folders in ${shown(phasesDir)} with `
-      + `${shown(roadmapPath)}, then move what is named here back or delete it, and retry.`,
+      `Phase ${targetPhase}: an earlier removal did not finish and left ${phaseLocatorMod.unfinishedRemovalList(names)}. `
+      + 'Later phases may already carry new numbers. Nothing was changed. '
+      + phaseLocatorMod.unfinishedRemovalAdvice(phaseLocatorMod.roadmapMatchesRemovalCopy(planning)),
     );
   }
 
@@ -6577,7 +6606,10 @@ function removePhaseFromPlanning(
   const abandon = (failure: unknown): never => {
     const why = `${step}: ${planScanMod.printableName(failure instanceof Error ? failure.message : String(failure))}.`;
     const { roadmapRestored, complete } = undoRemoval(rewrite, moved, aside);
-    if (complete) return error(`${why} Nothing was changed.`);
+    if (complete) {
+      const copy = deleteRoadmapCopy(ctx, backup);
+      return error(`${why} Nothing was changed.${copy ? ` ${roadmapCopyNotice(copy)}` : ''}`);
+    }
     const renamed = moved.map(({ from, to }) => `${shown(to)} is still renamed from ${shown(from)}`);
     const asideIs = (at: string): string => (aside.from === null
       ? `${shown(at)} marks the unfinished removal`
@@ -6749,14 +6781,8 @@ function removePhaseFromPlanning(
   // #7521: everything is written. The marker gets its finished name, so it stops counting as unfinished.
   // Should that rename fail, the removal is complete all the same: the folder is deleted under this name.
   let setAside = aside.to!;
-  try {
-    fs.rmSync(backup, { force: true });
-  } catch (err) {
-    process.stderr.write(
-      `Warning: phase ${targetPhase} is removed, but ${shown(backup)} could not be deleted (${codeOf(err)}). `
-      + '`phase remove` refuses while it is there: delete it by hand.\n',
-    );
-  }
+  const copyLeft = deleteRoadmapCopy(ctx, backup);
+  if (copyLeft) process.stderr.write(`Warning: phase ${targetPhase} is removed, but ${roadmapCopyNotice(copyLeft)}\n`);
   const finished = path.join(
     path.dirname(setAside),
     `.removed-${path.basename(setAside).slice(UNFINISHED.length)}-${crypto.randomBytes(4).toString('hex')}`,
@@ -6771,6 +6797,7 @@ function removePhaseFromPlanning(
   return {
     setAside,
     summaries: checkedSummaries,
+    copyLeft,
     report: {
       removed: targetPhase,
       directory_deleted: targetDir,

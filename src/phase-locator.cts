@@ -295,7 +295,7 @@ function lookupPhaseInDir(
   } else {
     let entries: fs.Dirent[] = [];
     try {
-      entries = fs.readdirSync(phasesDir, { withFileTypes: true });
+      entries = fs.readdirSync(phasesDir, { withFileTypes: true }).filter((e) => !coreUtilsModule.isRemovalLeftover(e.name));
     } catch (err) {
       readError = err as Error;
     }
@@ -1173,7 +1173,7 @@ function listMilestonePhaseDirs(
  * unreadable.
  */
 function readPhasesDirEntries(phasesDir: string): fs.Dirent[] {
-  return fs.readdirSync(phasesDir, { withFileTypes: true });
+  return fs.readdirSync(phasesDir, { withFileTypes: true }).filter((e) => !coreUtilsModule.isRemovalLeftover(e.name));
 }
 
 /**
@@ -1493,14 +1493,50 @@ function assertActiveScopeInside(ctx: ProjectContext): void {
   }
 }
 
+const { UNFINISHED_REMOVAL_PREFIX } = coreUtilsModule;
+
+/** #7521: the ROADMAP.md copy `phase remove` keeps in `.planning/` while it works. */
+const UNFINISHED_REMOVAL_ROADMAP = `${UNFINISHED_REMOVAL_PREFIX}ROADMAP.md`;
+
+/** #7521: at most five leftovers of a removal, printable and quoted, then how many are left out. */
+function unfinishedRemovalList(names: string[]): string {
+  const shown = names.slice(0, 5).map((name) => JSON.stringify(planScanModule.printableName(name))).join(', ');
+  return names.length > 5 ? `${shown} and ${names.length - 5} more` : shown;
+}
+
+/** #7521: whether ROADMAP.md is byte for byte the copy, so the removal never rewrote it. False when unknown. */
+function roadmapMatchesRemovalCopy(planning: string): boolean {
+  try {
+    const read = (file: string): Buffer | null => {
+      const full = path.join(planning, file);
+      return fs.statSync(full).isFile() ? fs.readFileSync(full) : null;
+    };
+    const copy = read(UNFINISHED_REMOVAL_ROADMAP);
+    return copy !== null && read('ROADMAP.md')?.equals(copy) === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * #7521: the name prefix of what `phase remove` has not finished with, in `.planning/` or `phases/`.
- * `phase remove` refuses while one is there, and `validate health` reports it (W034).
+ * #7521: what to do about an unfinished removal. Running it again before the old numbers are back
+ * deletes the phase that now has the number, so the two cases are told apart.
  */
-const UNFINISHED_REMOVAL_PREFIX = '.removing-';
+function unfinishedRemovalAdvice(roadmapUnchanged: boolean): string {
+  const restore = 'give the later folders in phases/ and their files their old numbers, move the set-aside folder back to its name '
+    + `without "${UNFINISHED_REMOVAL_PREFIX}" (an empty "${UNFINISHED_REMOVAL_PREFIX}phase-N" is only a marker: delete it), `
+    + 'delete what else is named, then retry';
+  if (roadmapUnchanged) return `ROADMAP.md is as it was before that removal, so ${restore}.`;
+  return `If ROADMAP.md still lists the phase that was being removed, ${restore}. If it no longer does, the removal is done: `
+    + 'check the phase count in STATE.md, delete what is named, and do not run the removal again.';
+}
 
 export = {
   UNFINISHED_REMOVAL_PREFIX,
+  UNFINISHED_REMOVAL_ROADMAP,
+  unfinishedRemovalList,
+  roadmapMatchesRemovalCopy,
+  unfinishedRemovalAdvice,
   createPhaseDirectories,
   phaseDirectoryOptions,
   phaseDirectoryContextForRoot,

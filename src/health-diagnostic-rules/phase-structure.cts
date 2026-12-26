@@ -72,6 +72,11 @@ import { phaseStatusFromFacts, toDisplayLabel } from '../phase-status.cjs';
 // a pure read of a frozen table, so `check` stays free of ambient I/O (§8.1 rule 1).
 import { legacyStatusRepairTarget } from '../verification.cjs';
 
+// #7521: W034 words its list and advice as the `phase remove` refusal does; both are pure.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import phaseLocatorMod = require('../phase-locator.cjs');
+const { unfinishedRemovalList, unfinishedRemovalAdvice } = phaseLocatorMod;
+
 // ─── W005 — phase directory doesn't follow NN-name format (verify.cts:1893-1902) ─
 
 function checkW005(snapshot: PlanningSnapshot): Diagnostic[] {
@@ -230,21 +235,19 @@ function checkW030(snapshot: PlanningSnapshot): Diagnostic[] {
 // ─── W034 — an earlier `phase remove` did not finish (#7521) ───────────────
 //
 // Advise only: whether to move a folder back or delete it depends on which
-// numbers the later phases carry now, which only the reader can tell.
+// numbers the later phases carry now. An unchanged ROADMAP.md settles that;
+// otherwise the advice names both cases.
 
 function checkW034(snapshot: PlanningSnapshot): Diagnostic[] {
-  const left = snapshot.unfinishedRemovals.value;
+  const { value: left, roadmapUnchanged } = snapshot.unfinishedRemovals;
   if (left.length === 0) return [];
   return [{
     code: 'W034',
     severity: SEVERITY.WARNING,
     message:
-      `Unfinished phase removal: an earlier removal did not finish and left ${left.map((name) => JSON.stringify(name)).join(', ')}. `
+      `Unfinished phase removal: an earlier removal did not finish and left ${unfinishedRemovalList(left)}. `
       + 'Later phases may already carry new numbers.',
-    remedy: adviseRemedy(
-      'Compare the folders in phases/ with ROADMAP.md, then move what is named back or delete it. '
-      + '`phase remove` refuses until then.',
-    ),
+    remedy: adviseRemedy(`${unfinishedRemovalAdvice(roadmapUnchanged)} \`phase remove\` refuses while one of them is there.`),
   }];
 }
 

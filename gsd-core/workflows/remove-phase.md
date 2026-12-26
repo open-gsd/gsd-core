@@ -103,7 +103,7 @@ RESULT=$(gsd_run query phase.remove ${GSD_WS:+--ws=${GSD_WS##* }} "${target}") |
 printf '%s\n' "$RESULT"
 ```
 
-If a refusal offers `--force`, ask the user first and run this only on a yes. Report any other refusal:
+If a refusal offers `--force`, ask the user first and run this only on a yes. Report any other refusal. After a refusal, a declined `--force` or a removal that stopped part way, stop here: do not commit.
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -127,7 +127,7 @@ The CLI handles:
 
 Extract from result: `removed`, `directory_deleted`, `renamed_directories`, `renamed_files`, `roadmap_updated`, `state_updated`.
 
-If `directory_left_behind` is present, the phase is removed but that folder is not. Ask the user to deal with `directory_left_behind.path` by hand (the warning says why it stayed). If its `git_ignored` is `false`, stop before the commit step; otherwise go on.
+If `directory_left_behind` is present, the phase is removed but that folder is not. Ask the user to deal with `directory_left_behind.path` by hand (the warning says why it stayed). If its `git_ignored` is `false`, stop before the commit step; otherwise go on. Treat `roadmap_copy_left_behind` (a file) the same way.
 </step>
 
 <step name="commit">

@@ -439,8 +439,14 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
   planning lock or the `STATE.md` lock (also with `--force`);
 - a `.removing-*` entry is in `.planning/` or `.planning/phases` (also with
   `--force`): an earlier removal did not finish, so later phases may already
-  carry new numbers. Compare the phase folders with `ROADMAP.md`, then move
-  what the message names back or delete it, and retry;
+  carry new numbers. If `ROADMAP.md` still lists the phase that was being
+  removed, give the later folders in `phases/` and their files their old
+  numbers, move the set-aside folder back to its name without `.removing-`
+  (an empty `.removing-phase-<N>` is only a marker: delete it), delete what else
+  is named, then retry. If it no longer does, the removal is done: check the
+  phase count in `STATE.md`, delete what is named, and do not run the removal
+  again. While `ROADMAP.md` is byte for byte the copy in
+  `.planning/.removing-ROADMAP.md`, the message gives the first case only;
 - a later phase folder that the removal would renumber is a link (also with
   `--force`): move the folder it points to into its place, or remove the link by
   hand, then retry;
@@ -499,7 +505,13 @@ Order of a `phase remove` (every convention):
    `.planning/`. `reason: "summary_written_after_check"` says a summary appeared
    in the folder after the check, so it was not deleted and not excluded.
    `git_ignored` is what `git check-ignore` answers for the folder. Move what you
-   need out of it, then delete it by hand.
+   need out of it, then delete it by hand. A `.removing-ROADMAP.md` that cannot
+   be deleted is reported the same way, as `roadmap_copy_left_behind` with
+   `path`, `code` and `git_ignored`, and `phase remove` refuses while it is there.
+
+One limit is accepted: once the folder has its `.removed-` name the removal is
+complete, even if the command is killed before it reports, so running the same
+command again removes the phase that now has that number.
 
 A command that was killed leaves its `.removing-` entries, and `phase remove`
 refuses until they are gone. When the folder could not be renamed to its finished
