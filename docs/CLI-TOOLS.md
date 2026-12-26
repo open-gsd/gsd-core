@@ -324,8 +324,8 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # Otherwise every row after the removed phase is renumbered with the headings, keeping its spelling, except the rows of
 # another milestone that has its own row for the removed number. Word-prefixed (`Phase 4: D`), letter-suffixed (`4A`),
 # multi-segment (`4.1.2`), `4) Name` and `4-name` cells are not renumbered.
-# (#7521) Without `--force` it also refuses when the phase folder or any folder below it holds a summary (*SUMMARY*.md; a plan
-# with "summary" in its slug is none) or `plans` is a file or a link that leads nowhere. With or without `--force` it refuses
+# (#7521) Without `--force` it also refuses when the phase folder or any folder below it holds a `.md` file with "summary" in its
+# name, in any case, or `plans` is a file or a link that leads nowhere. With or without `--force` it refuses
 # when .planning/phases, the phase folder or any folder below it cannot be listed, .planning/phases is a dead link, the phase
 # folder or a phase it would renumber is a link, ROADMAP.md or STATE.md is not a regular file, the planning or STATE.md lock
 # stays busy, a folder or file it would have to change or read denies access, or an earlier removal did not finish
@@ -446,7 +446,9 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
 - without `--force`, the phase folder or any folder below it holds a summary, or
   `plans` is a file or a link that leads nowhere. For this check a summary is
   any `.md` name with "summary" in it, in any case, so a plan whose slug says
-  "summary" needs `--force` too. What counts as a finished plan is not changed;
+  "summary" needs `--force` too. What counts as a finished plan is not changed,
+  and the message calls only those executed plans: the other files it names as
+  ones that may record finished work;
 - a qualified argument carries a slug that does not exactly match the
   directory for its phase number;
 - the target has neither a directory nor a live heading or checklist row in the
@@ -470,42 +472,47 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
   clear the current-phase fields, then retry. A current phase qualified with
   another milestone (`[CK.01] 02`) does not count.
 
-What the refusal over an unfinished removal, and `W034`, say. The number and
-title of the removed phase are read from the marker's name and the copy in
-`.planning/.removing-ROADMAP.md`:
+What the refusal over an unfinished removal, and `W034`, say. Before the first
+rename, `phase remove` writes `.planning/.removing-record.json`: the phase's
+number and title, its folder, the planned folder renames, and hashes of
+`ROADMAP.md` and `STATE.md` as they were. Just before `ROADMAP.md` is written it
+adds the hash of the new text, and after `STATE.md` it marks the removal as
+written. The advice comes from that record and the files, never from comparing
+titles. Names in the record are only printed:
 
 | State | Advice |
 |---|---|
-| Only the copy is left and `ROADMAP.md` equals it | Nothing is to be renumbered: check that the folders match `ROADMAP.md`, delete the copy, retry |
-| Only the copy is left and `ROADMAP.md` differs | Nothing is to be renamed: check the folders and the phase count, delete the copy; compare titles before any retry |
-| `ROADMAP.md` equals the copy | The removal did not rewrite it: give the later folders and their files their old numbers, move the set-aside folder back to its name without `.removing-`, delete what else is named (an empty `.removing-phase-...` folder is only a marker), retry |
-| `ROADMAP.md` differs and the removed title is gone | The removal is done: check the phase count in `STATE.md`, delete what is named, do not run it again |
-| `ROADMAP.md` differs and still lists that title | Another program changed it: restore as above, and retry under the number `ROADMAP.md` gives the phase |
-| No copy, no phase heading for the marker's number, or two phases with that title | Both cases, told apart by title, not number |
+| `ROADMAP.md` is the text from before and the removal is not marked written | It was not rewritten: rename back the folders listed, newest first (at most five at a time, the files inside too), move the set-aside folder back, delete what else is named, retry |
+| `ROADMAP.md` is the text the removal wrote, or the removal is marked written | It is done: check the phase count in `STATE.md` (unless marked written), delete what is named, do not run it again |
+| `ROADMAP.md` is neither | Another program changed it, so this cannot be told: the folders carrying new numbers are listed; make the folders and `ROADMAP.md` agree before anything else, then retry only if `ROADMAP.md` still has the numbers from before the removal |
+| Only a temporary file of the record is left | Nothing was renamed: delete what is named, retry |
+| No readable record | The same, without the names |
+
+For a phase with no `ROADMAP.md` entry both texts are equal; a changed
+`STATE.md` then says the removal got there.
 
 Order of a `phase remove` (every convention):
 
 1. The planning lock (`.planning/.lock`), then the `STATE.md` lock, are taken and
    held through steps 2 to 4, so the checks above and the changes see the same
    files. A lock that another process keeps is a refusal with nothing changed.
-2. A copy of `ROADMAP.md` is written to `.planning/.removing-ROADMAP.md`, and the
-   phase folder is renamed to `.planning/.removing-<folder>`, or to the same name
-   inside `.planning/phases` when `.planning` cannot take it. A phase with no
-   folder gets an empty `.planning/.removing-phase-<N>_<title slug>`. A
-   `.removing-` name says
-   the removal is not finished.
+2. The record and then a copy of `ROADMAP.md`
+   (`.planning/.removing-ROADMAP.md`) are written, and the phase folder is renamed
+   to `.planning/.removing-<folder>`, or to the same name inside
+   `.planning/phases` when `.planning` cannot take it. A phase with no folder gets
+   an empty `.planning/.removing-phase-<N>`. A `.removing-` name says the removal
+   is not finished.
 3. Later phases are renumbered, then `ROADMAP.md` and `STATE.md` are written. A
    step that fails is undone: `ROADMAP.md` gets its old content and mode back
    (a linked `ROADMAP.md` gets its link back), renamed folders and files get
    their old names, and the phase folder gets its name back. A `ROADMAP.md` that
    another writer changed is left alone. Only when the undo fails does the
    command stop part way. Its message names what is still renamed and where the
-   phase folder is. When `ROADMAP.md` is left as it was (the phase has no entry
-   there), the copy is deleted before `STATE.md` is written, so a killed command
-   never reads as one to retry after `STATE.md` changed; a copy that cannot be
-   deleted then is a failed step.
-4. The copy is deleted and the folder is renamed to
-   `.removed-<folder>-<8 hex digits>`, a finished name that blocks nothing.
+   phase folder is.
+4. The record is marked written, the folder is renamed to
+   `.removed-<folder>-<8 hex digits>`, a finished name that blocks nothing, and
+   then the copy and the record are deleted. The record stays while the copy
+   does.
 5. The locks are released and that folder is deleted. The phase is removed
    either way: when the folder stays, the command exits 0, warns on stderr, and
    adds `directory_left_behind` to the JSON, with `path`, `git_ignored` and one
@@ -514,9 +521,10 @@ Order of a `phase remove` (every convention):
    `.planning/`. `reason: "summary_written_after_check"` says a summary appeared
    in the folder, or was rewritten there, after the check, so it was not deleted and not excluded.
    `git_ignored` is what `git check-ignore` answers for the folder. Move what you
-   need out of it, then delete it by hand. A `.removing-ROADMAP.md` that cannot
-   be deleted is reported the same way, as `roadmap_copy_left_behind` with
-   `path`, `code` and `git_ignored`, and `phase remove` refuses while it is there.
+   need out of it, then delete it by hand. A `.removing-ROADMAP.md`, or a record,
+   that cannot be deleted is reported the same way, as `roadmap_copy_left_behind`
+   with `path`, `code` and `git_ignored`, and `phase remove` refuses while it is
+   there.
 
 One limit is accepted: once the folder has its `.removed-` name the removal is
 complete, even if the command is killed before it reports, so running the same
