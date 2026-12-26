@@ -1397,7 +1397,7 @@ const resolveNodeRunner = hooksSurface.resolveNodeRunner;
 const buildNodeRunnerChainToken = hooksSurface.buildNodeRunnerChainToken;
 const resolveBashRunner = hooksSurface.resolveBashRunner;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
-const { gsdHookCallPath, gsdHookWorks, forwardSlashes, hookScriptFile, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, REMOVED_HOOK_FILES, comparedByScript, mayStandInFor } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
+const { gsdHookCallPath, gsdHookWorks, forwardSlashes, hookScriptFile, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, REMOVED_HOOK_FILES, comparedByScript } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).

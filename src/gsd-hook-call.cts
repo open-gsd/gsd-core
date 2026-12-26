@@ -530,23 +530,46 @@ export function hookScriptFile(hook: HookCall, installDir: string, isGlobal: boo
 }
 
 /**
- * #7539: a hook as compared between two spellings: a call that runs its script with the script's file for its command,
- * every other hook as it is.
+ * A value as JSON with its object keys sorted, so that two equal hooks give one string.
+ */
+function sortedKeys(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+}
+
+/** The key of a value: its sorted JSON, or `self` when it is nested too deeply to serialize, so it equals no other. */
+export function keyOf(value: unknown, self: unknown = value): unknown {
+  try {
+    return sortedKeys(value);
+  } catch {
+    return self;
+  }
+}
+
+/**
+ * #7539: a hook as compared between two spellings: a call that runs its script with the script's name and file for its
+ * command, every other hook as it is. Two scripts that are links to one file stay two.
  */
 export function comparedByScript<T extends HookCall>(hook: T, installDir: string, isGlobal: boolean): T {
   if (!hook || typeof hook.command !== 'string' || hook.args) return hook;
   const call = { command: hook.command };
   const script = gsdHookWorks(call, { installDir }) ? hookScriptFile(call, installDir, isGlobal) : null;
-  return script === null ? hook : { ...hook, command: script };
+  if (script === null) return hook;
+  const name = gsdHookCallFile(call, { installDir }) ?? '';
+  return { ...hook, command: JSON.stringify([process.platform === 'win32' ? name.toLowerCase() : name, script]) };
 }
+
+/** A timer holds 2147483647 ms; a longer timeout may run out at once. */
+export const MAX_HOOK_TIMEOUT_S = 2147483;
 
 /**
  * #7539: whether the call that `stays` may stand in for another one of the same script: both have the same timeout, or
- * none, or the script's row has a timeout of its own and `stays` has a number at or above it.
+ * none, or the script's row has a timeout of its own and `stays` has a number from it up to MAX_HOOK_TIMEOUT_S.
  */
 export function mayStandInFor(stays: { timeout?: unknown }, other: { timeout?: unknown }, rowTimeout: number | undefined): boolean {
-  return stays.timeout === other.timeout
-    || (rowTimeout !== undefined && typeof stays.timeout === 'number' && stays.timeout >= rowTimeout);
+  return keyOf(stays.timeout, stays) === keyOf(other.timeout, other)
+    || (rowTimeout !== undefined && typeof stays.timeout === 'number'
+      && stays.timeout >= rowTimeout && stays.timeout <= MAX_HOOK_TIMEOUT_S);
 }
 
 /**

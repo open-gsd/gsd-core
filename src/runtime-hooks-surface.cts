@@ -72,6 +72,8 @@ import {
   hookScriptFile,
   comparedByScript,
   mayStandInFor,
+  MAX_HOOK_TIMEOUT_S,
+  keyOf,
 } from './gsd-hook-call.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import shellCmdProjection = require('./shell-command-projection.cjs');
@@ -3744,21 +3746,6 @@ function matcherCovers(have: unknown, need: unknown): boolean {
   return narrow.split('|').every((tool) => tools.has(tool));
 }
 
-/** A value as JSON with its object keys sorted, so that two equal hooks give one string. */
-function sortedKeys(value: unknown): string {
-  return JSON.stringify(value, (_key, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v)
-    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
-}
-
-/** The key of a value: its sorted JSON, or `self` when it is nested too deeply to serialize, so it equals no other. */
-function keyOf(value: unknown, self: unknown = value): unknown {
-  try {
-    return sortedKeys(value);
-  } catch {
-    return self;
-  }
-}
-
 /** A hook by every field but `timeout` and `statusMessage`. */
 function hookIdentity(h: HookEntry): unknown {
   return keyOf({ ...h, timeout: undefined, statusMessage: undefined }, h);
@@ -4161,15 +4148,18 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
   }
 }
 
-/** #7539: GSD's own guard under a timeout shorter than the row's keeps it (the value is the user's); say so. */
+/** #7539: GSD's own guard under a timeout shorter than the row's or longer than a timer holds keeps it; say so. */
 function noteShortTimeout(row: SettingsJsonHookRow, entries: any[], command: string | null, event: string): void {
   const own = resolveRowTimeout(row.timeout);
   if (command === null || own === undefined) return;
   for (const h of hooksOfGroups(entries)) {
     const set = h?.['timeout'];
-    if (h?.['command'] !== command || set === undefined || (typeof set === 'number' && set >= own)) continue;
+    if (h?.['command'] !== command || set === undefined
+      || (typeof set === 'number' && set >= own && set <= MAX_HOOK_TIMEOUT_S)) continue;
     // A value that is not a number is not printed: it can hold anything.
-    const has = typeof set === 'number' ? `a timeout of ${set} s, below GSD's ${own} s` : `a timeout that is not a number (GSD writes ${own} s)`;
+    const has = typeof set !== 'number' ? `a timeout that is not a number (GSD writes ${own} s)`
+      : set > MAX_HOOK_TIMEOUT_S ? `a timeout of ${set} s, above ${MAX_HOOK_TIMEOUT_S} s, which a host may not honor`
+        : `a timeout of ${set} s, below GSD's ${own} s`;
     console.log(`  ${yellow}⚠${reset}  ${configFileRead.printablePath(event)}: the ${row.file} entry has ${has} — left as it is`);
   }
 }
@@ -4225,7 +4215,8 @@ function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string
       if (same.length < 2) continue;
       const rowTimeout = rowTimeoutOf(same[0].h, installDir, tables);
       const replaces = (stays: HookEntry, other: HookEntry): boolean =>
-        (other.timeout === undefined || other.timeout === stays.timeout) && mayStandInFor(stays, other, rowTimeout);
+        (other.timeout === undefined || keyOf(other.timeout, other) === keyOf(stays.timeout, stays))
+          && mayStandInFor(stays, other, rowTimeout);
       const kept: Call[] = [];
       // A stable sort: the spellings this install writes first, the file's order otherwise.
       for (const call of [...same].sort((a, b) => Number(written.has(b.h.command)) - Number(written.has(a.h.command)))) {
