@@ -30,7 +30,7 @@ const path = require('path');
 
 const fc = require('./helpers/fast-check-setup.cjs');
 
-const { parseDecisions, extractDecisions } = require('../gsd-core/bin/lib/decisions.cjs');
+const { parseDecisions, extractDecisions, inspectDecisionFormat } = require('../gsd-core/bin/lib/decisions.cjs');
 const { iterateBullets } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { writeMethodFailurePreload, runGateWithStatFailure } = require('./helpers/fs-failure.cjs');
@@ -3885,13 +3885,19 @@ describe('#6993: only an id in the lead position is evidence of an unreadable de
     }));
   });
 
-  for (const line of [
-    '- **Decision D-01:** Use Postgres', '- [LOCKED] **D-01:** Use Postgres', '- **Storage (D-01):** Use Postgres',
-    '#### Decision D-01: Use Postgres', '1. __Decision D-01__ Use Postgres', '1. [x] D-01 use Postgres',
-    '- 1. D-01 use Postgres', 'a) D-01 use Postgres', '- [x] a) D-01 use Postgres',
+  for (const [line, expected] of [
+    ['- **Decision D-01:** Use Postgres', { decisions: [], outcome: 'could-not-parse', unreadableIds: ['D-01'] }],
+    ['- [LOCKED] **D-01:** Use Postgres', { decisions: [], outcome: 'could-not-parse' }],
+    ['- **Storage (D-01):** Use Postgres', { decisions: [], outcome: 'could-not-parse' }],
+    ['#### Decision D-01: Use Postgres', { decisions: [], outcome: 'could-not-parse', unreadableIds: ['D-01'] }],
+    ['1. __Decision D-01__ Use Postgres', { decisions: [], outcome: 'could-not-parse', unreadableIds: ['D-01'] }],
+    ['1. [x] D-01 use Postgres', { decisions: [], outcome: 'could-not-parse' }],
+    ['- 1. D-01 use Postgres', { decisions: [], outcome: 'could-not-parse' }],
+    ['a) D-01 use Postgres', { decisions: [], outcome: 'could-not-parse' }],
+    ['- [x] a) D-01 use Postgres', { decisions: [], outcome: 'could-not-parse' }],
   ]) {
     test(`a labelled or ordered id stays could-not-parse: ${line}`, () => {
-      assert.deepStrictEqual(extractDecisions(block(line)), { decisions: [], outcome: 'could-not-parse' });
+      assert.deepStrictEqual(extractDecisions(block(line)), expected);
     });
   }
 
@@ -3921,6 +3927,113 @@ describe('#6993: only an id in the lead position is evidence of an unreadable de
     ['glyph run', '⚑'.repeat(40000)],
   ]) {
     test(`hostile 40k block (${name}) is none-present`, () => {
+      assert.strictEqual(extractDecisions(block(text)).outcome, 'none-present');
+    });
+  }
+});
+
+// ─── #7607: labelled decisions without bold list markers fail loud by id ────
+
+describe('#7607: Decision / Locked decision labels fail loud by id', () => {
+  const block = (...lines) => ['<decisions>', ...lines, '</decisions>', ''].join('\n');
+  const section = (...lines) => ['## Decisions', '', ...lines, ''].join('\n');
+
+  const forms = (id) => [
+    `**Decision ${id}:** Use Postgres`,
+    `- Decision ${id}: Use Postgres`,
+    `Decision ${id}: Use Postgres`,
+    `- **Decision ${id}:** Use Postgres`,
+    `Locked decision ${id}: Use Postgres`,
+    `- Locked decision ${id}: Use Postgres`,
+    `**Locked decision ${id}:** Use Postgres`,
+  ];
+
+  for (const line of forms('D-01')) {
+    test(`alone in <decisions> fails loud naming D-01: ${line}`, () => {
+      assert.deepStrictEqual(extractDecisions(block(line)), {
+        decisions: [],
+        outcome: 'could-not-parse',
+        unreadableIds: ['D-01'],
+      });
+    });
+
+    test(`alone under ## Decisions fails loud naming D-01: ${line}`, () => {
+      assert.deepStrictEqual(extractDecisions(section(line)), {
+        decisions: [],
+        outcome: 'could-not-parse',
+        unreadableIds: ['D-01'],
+      });
+    });
+  }
+
+  for (const line of forms('D-02')) {
+    test(`beside a readable decision fails loud naming D-02: ${line}`, () => {
+      const r = extractDecisions(block('- **D-01:** Use JWT', line));
+      assert.strictEqual(r.outcome, 'could-not-parse');
+      assert.deepStrictEqual(r.unreadableIds, ['D-02']);
+      assert.deepStrictEqual(r.decisions.map((d) => d.id), ['D-01']);
+    });
+  }
+
+  for (const line of [
+    '- Per D-01: use Postgres',
+    'Note: see D-01 for details',
+    'This supersedes Decision D-01: use Postgres',
+    '- Use Postgres (per D-01)',
+    '~~Decision D-01: Use Postgres~~',
+    '- ~~Decision D-01: Use Postgres~~',
+    'Decision D-01 is about Postgres.',
+  ]) {
+    test(`non-declaration stays unreported beside a readable decision: ${line}`, () => {
+      const r = extractDecisions(block('- **D-02:** Use JWT', line));
+      assert.strictEqual(r.outcome, 'parsed');
+      assert.deepStrictEqual(r.decisions.map((d) => d.id), ['D-02']);
+    });
+  }
+
+  test('standalone ### Decision D-01 heading without parent heading fails loud naming D-01', () => {
+    const md = '### Decision D-01: Use Postgres\n';
+    assert.deepStrictEqual(extractDecisions(md), {
+      decisions: [],
+      outcome: 'could-not-parse',
+      unreadableIds: ['D-01'],
+    });
+    const inspected = inspectDecisionFormat(md);
+    assert.strictEqual(inspected.outcome, 'could-not-parse');
+    assert.deepStrictEqual(inspected.unreadableIds, ['D-01']);
+    assert.ok(inspected.lines.includes(1), `expected line 1 in ${JSON.stringify(inspected.lines)}`);
+
+    const withOther = inspectDecisionFormat('### Decision D-01: Use Postgres\n- **D-02:** Use JWT\n');
+    assert.strictEqual(withOther.outcome, 'could-not-parse');
+    assert.deepStrictEqual(withOther.unreadableIds, ['D-01']);
+    assert.deepStrictEqual(withOther.lines, [1]);
+  });
+
+  test('CLI gate check.decision-coverage-plan fails on unbolded labelled decision', () => {
+    const tmpDir = createTempProject('gsd-7607-');
+    try {
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-init');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      writePlanFile(phaseDir, '01', '# Plan\n\n## Must Haves\n\n- D-01: tokens\n');
+      for (const line of forms('D-02').slice(0, 5)) {
+        writeContextFile(phaseDir, block('- **D-01:** Use JWT', line));
+        const result = runDecisionCoveragePlan(phaseDir, path.join(phaseDir, 'CONTEXT.md'), tmpDir);
+        const parsed = JSON.parse(result.output || '');
+        assert.strictEqual(parsed.passed, false, line);
+        assert.strictEqual(parsed.reason, 'could-not-parse', line);
+        assert.deepStrictEqual(parsed.unreadable, ['D-02'], line);
+      }
+    } finally {
+      cleanup(tmpDir);
+    }
+  });
+
+  for (const [name, text] of [
+    ['decision space run', 'Decision' + ' '.repeat(40000) + 'x'],
+    ['locked decision space run', 'Locked ' + ' '.repeat(40000) + 'decision x'],
+    ['bullet locked run', '- '.repeat(20000) + 'decision x'],
+  ]) {
+    test(`hostile 40k labelled input (${name}) is none-present`, () => {
       assert.strictEqual(extractDecisions(block(text)).outcome, 'none-present');
     });
   }
