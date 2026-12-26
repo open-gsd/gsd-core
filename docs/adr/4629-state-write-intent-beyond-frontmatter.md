@@ -505,11 +505,15 @@ from disk, name the old and the new position, and refuse when no plan files are 
 - **Reversed.** Without a readable folder the phase was completed (#4067); now nothing is written. A plan without a
   SUMMARY was passed over (kept by #7392); now the position stays on it, in whatever order the plans finish.
 - **Which lines.** With a Current Position section, the command reads and writes the text above the first level-2
-  heading and that section. `Current Plan` with its total, `Status` and `Last Activity` fall back to the first match
-  elsewhere when neither place has them; `Plan` never does. Without that section it is the whole body, as before.
+  heading and that section. `Status` and `Last Activity` fall back to the first match elsewhere when neither place has
+  them, `Current Plan` when neither has a line for the current plan; `Plan` never does. A total found only elsewhere is
+  read, not written. Without that section it is the whole body, as before.
   Where the field reader and the field writer take different lines of one place, both are corrected.
-- **`Status`** follows the files: complete when every plan is done, `In progress` once one is. A `Status` that already
-  means executing stays when no finished plan moved the position. Text of the user's own always stays.
+- **`Status`** follows the files: complete when every plan is done, `In progress` once one is. A `Status` that means
+  executing or paused stays when no finished plan moved the position. Text of the user's own always stays.
+- **Another line that is read first.** The field reader (#2177, ADR-3180 §7.7) can take a line of another section, and
+  the frontmatter follows it. The write stands; the key is listed in `skipped` (§8.4) as `overridden_by_other_line`,
+  with a warning.
 
 ## Citation notes (symbol anchors, for the child issues)
 

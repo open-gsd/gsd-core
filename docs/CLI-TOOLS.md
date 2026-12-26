@@ -142,7 +142,7 @@ node gsd-tools.cjs state advance-plan
 # The current plan is the first plan, in file-name order, that has no completion record
 # (no SUMMARY, or one with `status: blocked`). `N of M` is its place among the plans that
 # are not superseded, and their number. A position or total in STATE.md that says otherwise
-# is corrected in every line that holds it. The phase is the one STATE.md names.
+# is corrected in the header and in Current Position. The phase is the one STATE.md names.
 # When no labeled plan position can be parsed (e.g. ## Current Position drifted
 # to pure narrative prose), declines with reason "plan_position_unreadable" plus
 # the disk-derived counts and the exact labeled lines to re-insert; STATE.md is
@@ -228,7 +228,7 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 | `last_plan` | every plan has a completion record | the last position, `Status: Phase complete — ready for verification` |
 | `plans_outstanding` | STATE.md claimed the last plan, but `outstanding_plans` are open | position corrected |
 | `position_corrected` | the position was ahead of the files, or only the total was wrong | position corrected |
-| `position_unchanged` | the position is right already, no plan was finished since | not written, unless `Status` was outdated |
+| `position_unchanged` | the position is right already, no plan was finished since | not written, unless `Status` was outdated or a line was empty |
 | `plan_blocked` | the current plan ended blocked | not written |
 | `no_plans` | the phase has no folder or no plan files | not written |
 | `no_phase` | STATE.md names no phase | not written |
@@ -237,7 +237,9 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 | `plan_position_unreadable` | no line holds a plan position; `suggested` has the lines to insert | not written |
 | `ambiguous_position_phase` | Current Position has more than one `Phase:` line | not written |
 
-The command reads and writes the lines above the first `##` heading and in Current Position. `Current Plan` with its total, `Status` and `Last Activity` are looked for in other sections only when neither place has them; a `Plan:` line elsewhere is left alone. A file without a Current Position section is read as a whole. `Status` is replaced only when it holds one of the standard texts; your own text stays. If the result cannot be read back from STATE.md, the command exits 1 and leaves the file unchanged.
+The command reads and writes the lines above the first `##` heading and in Current Position. `Status` and `Last Activity` are looked for in other sections only when neither place has them, and `Current Plan` only when neither place has a line for the current plan. A total that stands only in another section is read, not changed; a `Plan:` line elsewhere is left alone. A file without a Current Position section is read as a whole. `Status` is replaced only when it is empty or holds one of the standard texts; your own text stays, and `Paused` stays until a finished plan moves the position forward.
+
+When another line of STATE.md with the same label is read before the one written, the frontmatter keeps that other line's value. The output then lists the key in `skipped`, as `{ "field": "status", "reason": "overridden_by_other_line" }`, with a warning on stderr. If the result cannot be read back from STATE.md, the command exits 1 and leaves the file unchanged.
 
 **Field commands: what they check and report (#7459).** `state update`, `state patch` and `state update-progress` read the file again before they save it, and report from what it holds.
 
