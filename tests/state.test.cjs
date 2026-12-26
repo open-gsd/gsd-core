@@ -33716,3 +33716,159 @@ describe('#7461 executor: a section with no prior', () => {
     });
   }
 });
+
+describe('#7461: a phase id in stored text, and the statuses the phase commands write', () => {
+  const EMPTY_ROADMAP = L7461('# Roadmap', '', '## v1.0 Current');
+  const config = (value) => ({ files: { 'config.json': JSON.stringify(value) }, roadmap: EMPTY_ROADMAP, phases: {} });
+  const NONE = config({});
+  const CUSTOM = config({ phase_naming: 'custom' });
+  const CONFIGS = {
+    none: NONE, milestone: config({ phase_id_convention: 'milestone-prefixed' }), code: config({ project_code: 'AB' }),
+    custom: CUSTOM, bracket: config({ project_code: 'CK', phase_id_convention: 'bracket' }),
+  };
+  const header = (phase, status = 'Ready to plan') => [`**Current Phase:** ${phase}`, `**Status:** ${status}`];
+  const doc = (...rows) => L7461('# Project State', '', ...rows);
+  const call = (t, options, state, command, flags = []) => state7461(project7461(t, state, options), command, flags);
+
+  const STARTS = {
+    plain: cp7461('plain', { phase: '1 (Start)' }),
+    bold: cp7461('bold', { phase: '1 (Start)' }),
+    table: cp7461('table', { phase: '1 (Start)' }),
+    header: ['**Current Phase:** 1', '**Current Phase Name:** Start', '**Status:** Ready to plan', '**Last Activity:** 2026-01-01'],
+    both: ['**Current Phase:** 1', '**Current Phase Name:** Start', '', ...cp7461('plain', { phase: '1 (Start)' })],
+  };
+  const PAIRS = {
+    none: [['11-01', '11-02'], ['3.1', '3A'], ['AB-29', 'AB-30']],
+    milestone: [['2-01', '2-02']],
+    code: [['AB-29', 'AB-30'], ['11-01', '11-02']],
+    custom: [['AUTH-01', 'AUTH-02'], ['PRODUCT-BOUNDARY', 'CORE']],
+    bracket: [['5', '3.1']],
+  };
+  const STATED = /^(?:status|current_phase|current_phase_name|last_activity|last_activity_desc): |Status|Last [Aa]ctivity|Phase|^Also planned/;
+  const escaped = (id) => id.replace(/[.]/g, '\\.');
+  /** What the file states, with the two ids written as `#x` and `#y`. */
+  const stated = (content, x, y) => content.split('\n').filter((line) => STATED.test(line)).map((line) => [[x, '#x'], [y, '#y']]
+    .reduce((text, [id, mark]) => text.replace(new RegExp(`(?<![A-Za-z0-9.-])${escaped(id)}(?![A-Za-z0-9-]|\\.\\d)`, 'g'), mark),
+      line.replace(/\[CK\.\d+\] 0?/g, ''))
+    .replace(/["']/g, '')).sort();
+  const chain = (t, name, layout, x, y) => {
+    const project = project7461(t, doc(...STARTS[layout]), CONFIGS[name]);
+    return [['begin-phase', x, 'A'], ['complete-phase', x], ['planned-phase', y, 'B'], ['begin-phase', y, 'B'], ['complete-phase', y]]
+      .map(([command, id, given]) => {
+        const { exitCode, stderr, after } = state7461(project, command, ['--phase', id, ...(given ? ['--name', given] : [])]);
+        assert.strictEqual(exitCode, 0, `${command} ${id}: ${stderr}`);
+        return stated(after, x, y);
+      });
+  };
+  for (const [name, pairs] of Object.entries(PAIRS)) {
+    for (const [x, y] of pairs) {
+      for (const layout of Object.keys(STARTS)) {
+        test(`#7461: ${name} ${x} then ${y}, ${layout}: the statuses the commands wrote are theirs to replace`, (t) => {
+          assert.deepStrictEqual(chain(t, name, layout, x, y), chain(t, name, layout, '71', '72'));
+        });
+      }
+    }
+  }
+  test('#7461: a hand-written status stays', (t) => {
+    const state = doc(...cp7461('plain', { phase: '11-01 (A)', status: 'Phase 11-01 blocked on review' }));
+    const { after } = call(t, NONE, state, 'planned-phase', ['--phase', '11-02', '--name', 'B']);
+    assert.match(after, /^Status: Phase 11-01 blocked on review$/m);
+  });
+
+  // Custom naming: a token is a custom id only when it is made of its characters.
+  for (const [value, expected] of [['3, 4 and 5', '3'], ['3–4', '3'], ['`3`', null], ['**3** (x)', null]]) {
+    test(`#7461: custom naming, \`Current Phase: ${value}\` is read as the shared parser reads it`, (t) => {
+      const state = doc(...header(value));
+      const { after } = call(t, CUSTOM, state, 'complete-phase');
+      if (expected === null) assert.strictEqual(after, state);
+      else assert.match(after, new RegExp(`^\\*\\*Status:\\*\\* Phase ${expected} complete$`, 'm'));
+    });
+  }
+
+  // A letter prefix is part of a stored id only as the project code, or as the id the command names.
+  for (const [value, expected] of [['Week-2', '2'], ['Milestone-2 done', '2'], ['rc-1 foo', '1']]) {
+    test(`#7461: \`Phase: ${value}\` names phase ${expected}`, (t) => {
+      const { after } = call(t, NONE, doc(...cp7461('plain', { phase: value })), 'complete-phase');
+      assert.match(after, new RegExp(`^Phase: ${expected} — COMPLETE$`, 'm'));
+    });
+  }
+  test('#7461: the project code and the command id keep the prefix', (t) => {
+    const state = doc(...cp7461('plain', { phase: 'AB-29 (A)' }));
+    assert.match(call(t, CONFIGS.code, state, 'complete-phase').after, /^Phase: AB-29 — COMPLETE$/m);
+    assert.match(call(t, NONE, state, 'complete-phase', ['--phase', 'AB-29']).after, /^Phase: AB-29 — COMPLETE$/m);
+  });
+
+  // Custom naming: a plain word these commands wrote as an id is one.
+  const AUTH = {
+    plain: cp7461('plain', { phase: 'AUTH (A) — EXECUTING', status: 'Executing Phase AUTH' }),
+    bold: cp7461('bold', { phase: 'AUTH (A) — EXECUTING', status: 'Executing Phase AUTH' }),
+    table: cp7461('table', { phase: 'AUTH (A) — EXECUTING', status: 'Executing Phase AUTH' }),
+    header: header('AUTH', 'Executing Phase AUTH'),
+    key: ['**Status:** Executing Phase AUTH'],
+  };
+  const authState = (layout) => (layout === 'key' ? L7461('---', 'current_phase: AUTH', '---', '', doc(...AUTH[layout])) : doc(...AUTH[layout]));
+  for (const layout of Object.keys(AUTH)) {
+    test(`#7461: AUTH executing, ${layout}: completing PAY is superseded`, (t) => {
+      // #3489 asks `current_phase` and the `Current Phase` line; a `Phase` line alone records nothing, as for a number.
+      const state = ['header', 'key'].includes(layout) ? authState(layout)
+        : L7461('---', 'current_phase: AUTH', '---', '', doc(...AUTH[layout]));
+      const { after, json } = call(t, CUSTOM, state, 'complete-phase', ['--phase', 'PAY']);
+      assert.strictEqual(after, state, JSON.stringify(json));
+    });
+    test(`#7461: AUTH executing, ${layout}: complete-phase without --phase completes AUTH`, (t) => {
+      const { after, stderr } = call(t, CUSTOM, authState(layout), 'complete-phase');
+      assert.match(after, /Status:(?:\*\*)? Phase AUTH complete|\| Status \| Phase AUTH complete/, stderr);
+    });
+  }
+  for (const layout of ['plain', 'bold', 'table']) {
+    test(`#7461: AUTH executing, ${layout}: planning PAY records it beside AUTH`, (t) => {
+      const { after, json, stderr } = call(t, CUSTOM, authState(layout), 'planned-phase', ['--phase', 'PAY']);
+      assert.strictEqual(json?.current_phase_kept, 'AUTH', stderr);
+      assert.match(after, /^Also planned: Phase PAY/m);
+      assert.match(after, /AUTH \(A\) — EXECUTING/);
+    });
+  }
+  test('#7461: AUTH named by a `Current Phase` line whose `Status` says it is complete', (t) => {
+    const state = doc(...header('AUTH', 'Phase AUTH complete'));
+    const { after } = call(t, CUSTOM, state, 'complete-phase', ['--phase', 'PAY']);
+    assert.strictEqual(after, state);
+  });
+  for (const words of [['## Current Position', '', 'Phase: Planning', 'Status: Ready to plan'], ['Some text.']]) {
+    test(`#7461: PAY on a file that names no phase (\`${words.at(-1)}\`) is unresolved`, (t) => {
+      const state = doc(...words);
+      const { after, json } = call(t, CUSTOM, state, 'complete-phase', ['--phase', 'PAY']);
+      assert.strictEqual(after, state);
+      assert.match(JSON.stringify(json), /Unable to resolve current phase/);
+    });
+  }
+
+  for (const [ref, stored, options] of [['11', '11-01', NONE], ['29', 'AB-29', CONFIGS.code], ['CD-29', 'AB-29', CONFIGS.code]]) {
+    test(`#7461: complete-phase --phase ${ref} on a recorded ${stored} writes ${stored}`, (t) => {
+      const state = L7461('---', `current_phase: ${stored}`, '---', '', doc(...cp7461('plain', { phase: `${stored} (A)` })));
+      const { after, stderr } = call(t, options, state, 'complete-phase', ['--phase', ref]);
+      assert.match(after, new RegExp(`^Phase: ${stored} — COMPLETE$`, 'm'), stderr);
+      assert.match(after, new RegExp(`^Status: Phase ${stored} complete$`, 'm'));
+      assert.match(after, new RegExp(`^current_phase: ["']?${stored}["']?$`, 'm'));
+    });
+  }
+  test('#7461: a shortened key beside `Phase: 11-01` is 11-01', (t) => {
+    const state = L7461('---', 'current_phase: 11', '---', '', doc(...cp7461('plain', { phase: '11-01 (A)' })));
+    const { after, stderr } = call(t, NONE, state, 'complete-phase', ['--phase', '11']);
+    assert.match(after, /^Phase: 11-01 — COMPLETE$/m, stderr);
+  });
+
+  for (const layout of ['plain', 'bold', 'table']) {
+    test(`#7461: a name with "executing" in it is no marker, ${layout}`, (t) => {
+      const state = doc(...cp7461(layout, { phase: '30 (Orders — executing (live) trades) — READY TO EXECUTE' }));
+      const { json, stderr, after } = call(t, NONE, state, 'planned-phase', ['--phase', '31', '--name', 'B']);
+      assert.strictEqual(json?.current_phase_kept, undefined, stderr);
+      assert.match(after, /31 \(B\) — READY TO EXECUTE/);
+    });
+  }
+  test('#7461: a header `Status` with a glyph before `Executing Phase` is executing', (t) => {
+    const state = doc(...header('29', '🔄 Executing Phase 29'));
+    const { stderr, after } = call(t, NONE, state, 'planned-phase', ['--phase', '30', '--name', 'B']);
+    assert.strictEqual(after, state);
+    assert.match(stderr, /phase "29" is executing/);
+  });
+});
