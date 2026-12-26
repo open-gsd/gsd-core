@@ -530,6 +530,26 @@ export function hookScriptFile(hook: HookCall, installDir: string, isGlobal: boo
 }
 
 /**
+ * #7539: a hook as compared between two spellings: a call that runs its script with the script's file for its command,
+ * every other hook as it is.
+ */
+export function comparedByScript<T extends HookCall>(hook: T, installDir: string, isGlobal: boolean): T {
+  if (!hook || typeof hook.command !== 'string' || hook.args) return hook;
+  const call = { command: hook.command };
+  const script = gsdHookWorks(call, { installDir }) ? hookScriptFile(call, installDir, isGlobal) : null;
+  return script === null ? hook : { ...hook, command: script };
+}
+
+/**
+ * #7539: whether the call that `stays` may stand in for another one of the same script: both have the same timeout, or
+ * none, or the script's row has a timeout of its own and `stays` has a number at or above it.
+ */
+export function mayStandInFor(stays: { timeout?: unknown }, other: { timeout?: unknown }, rowTimeout: number | undefined): boolean {
+  return stays.timeout === other.timeout
+    || (rowTimeout !== undefined && typeof stays.timeout === 'number' && stays.timeout >= rowTimeout);
+}
+
+/**
  * The name of the file in this install's hooks folder that `scriptPath` is, as GSD or a user spells it: absolute,
  * `$HOME/…`, `~/…`, or under `$CLAUDE_PROJECT_DIR` for a local install; `relative` also reads a path from the project
  * folder. null for a path anywhere else. For a name of a GSD hook, or the retired `statusline.js`, a link on the way to

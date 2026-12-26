@@ -1397,7 +1397,7 @@ const resolveNodeRunner = hooksSurface.resolveNodeRunner;
 const buildNodeRunnerChainToken = hooksSurface.buildNodeRunnerChainToken;
 const resolveBashRunner = hooksSurface.resolveBashRunner;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
-const { gsdHookCallPath, gsdHookWorks, forwardSlashes, hookScriptFile, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, REMOVED_HOOK_FILES } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
+const { gsdHookCallPath, gsdHookWorks, forwardSlashes, hookScriptFile, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, REMOVED_HOOK_FILES, comparedByScript, mayStandInFor } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
@@ -1740,9 +1740,11 @@ function pruneManagedSettingsHooks(settings, isOurs = (h) => isManagedSettingsHo
 /**
  * #338: add the GSD commands of the shared settings' `hooks` to the local `hooks` object, which is mutated. Every
  * hook `isMoved` selects, which the move then prunes from the shared file with the same predicate, is in the local one
- * under a matcher that covers its own. #7329: a group can also hold user commands; those stay in the shared file.
+ * under a matcher that covers its own, with a timeout that may stand in for the shared one's (#7539, mayStandInFor).
+ * #7329: a group can also hold user commands; those stay in the shared file.
  */
-function mergeSharedGsdHooks(sharedHooks, localHooks, isMoved = (h) => isManagedSettingsHook(h), comparedAs = (h) => h) {
+function mergeSharedGsdHooks(sharedHooks, localHooks, isMoved = (h) => isManagedSettingsHook(h), comparedAs = (h) => h,
+  rowTimeoutOf = (h) => hooksSurface.rowTimeoutOf(h)) {
   for (const [eventName, entries] of Object.entries(sharedHooks)) {
     if (!Array.isArray(entries)) continue;
     let held; // the local hooks of this event, with those moved so far
@@ -1754,12 +1756,12 @@ function mergeSharedGsdHooks(sharedHooks, localHooks, isMoved = (h) => isManaged
       if (!Object.hasOwn(localHooks, eventName) || !Array.isArray(localHooks[eventName])) {
         Object.defineProperty(localHooks, eventName, { value: [], writable: true, enumerable: true, configurable: true });
       }
-      // A hook goes unless the local file, or a group moved before it, holds that very hook under a covering matcher.
+      // A hook is moved unless the local file, or a group moved before it, holds one that stands in for it.
       held ??= indexHooks(localHooks[eventName].map((g) => (g && Array.isArray(g.hooks) ? { ...g, hooks: g.hooks.map(comparedAs) } : g)));
       const moved = { ...entry, hooks: [] };
       for (const h of gsdHooks) {
         const compared = comparedAs(h);
-        if (held.covers(entry.matcher, compared)) continue;
+        if (held.covers(entry.matcher, compared, rowTimeoutOf(h))) continue;
         held.add(entry.matcher, compared);
         moved.hooks.push(h);
       }
@@ -14976,12 +14978,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           }
           // #7539: a call that runs its script is compared by the file it names, so that another spelling of a call the
           // local file holds is not added beside it.
-          const byScript = (h) => {
-            const call = h && typeof h.command === 'string' && !h.args ? { command: h.command } : null;
-            const script = call && gsdHookWorks(call, { installDir: targetDir }) ? hookScriptFile(call, targetDir, isGlobal) : null;
-            return script === null ? h : { ...h, command: script };
-          };
-          mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks, isMoved, byScript);
+          mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks, isMoved,
+            (h) => comparedByScript(h, targetDir, isGlobal), (h) => hooksSurface.rowTimeoutOf(h, targetDir));
           reportReplacedHookEvents(localNonLists, localRaw.hooks, settingsFileName);
         }
         // #5037: read-only preflight of both destinations, so a refused symlink fires before either file is written.

@@ -70,6 +70,8 @@ import {
   gsdScriptPlace,
   isThisInstallsHook,
   hookScriptFile,
+  comparedByScript,
+  mayStandInFor,
 } from './gsd-hook-call.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import shellCmdProjection = require('./shell-command-projection.cjs');
@@ -3763,25 +3765,33 @@ function hookIdentity(h: HookEntry): unknown {
 }
 
 /**
- * #7329: the hooks of one event, each identity with the matchers that hold it and how often, so that asking whether a
- * hook is held does not search every group again. Another spelling of the same script is another hook.
+ * #7329: the hooks of one event, each identity with the matchers that hold it and the timeouts held there, so that
+ * asking whether a hook is held does not search every group again. Commands are compared as given: a caller that takes
+ * two spellings of a call for one hook passes both through comparedByScript.
  */
 function indexHooks(groups: any[]) {
-  const held = new Map<unknown, Map<unknown, number>>();
-  const count = (matcher: unknown, h: HookEntry, by: number): void => {
+  const held = new Map<unknown, Map<unknown, unknown[]>>();
+  const count = (matcher: unknown, h: HookEntry, by: 1 | -1): void => {
     const identity = hookIdentity(h);
-    const matchers = held.get(identity) ?? new Map<unknown, number>();
+    const matchers = held.get(identity) ?? new Map<unknown, unknown[]>();
     held.set(identity, matchers);
-    const left = (matchers.get(matcher) ?? 0) + by;
-    if (left > 0) matchers.set(matcher, left);
-    else matchers.delete(matcher);
+    const timeouts = matchers.get(matcher) ?? [];
+    matchers.set(matcher, timeouts);
+    if (by > 0) timeouts.push(h.timeout);
+    else timeouts.splice(timeouts.indexOf(h.timeout), 1);
+    if (timeouts.length === 0) matchers.delete(matcher);
   };
   const index = {
     add: (matcher: unknown, h: HookEntry): void => count(matcher, h, 1),
     remove: (matcher: unknown, h: HookEntry): void => count(matcher, h, -1),
-    /** Whether this very hook is held under a matcher that covers `matcher`. */
-    covers: (matcher: unknown, h: HookEntry): boolean => {
-      for (const have of held.get(hookIdentity(h))?.keys() ?? []) if (matcherCovers(have, matcher)) return true;
+    /**
+     * Whether this very hook is held, under a matcher that covers `matcher`, with a timeout that may stand in for its
+     * own (mayStandInFor, given the row's `rowTimeout`).
+     */
+    covers: (matcher: unknown, h: HookEntry, rowTimeout: number | undefined): boolean => {
+      for (const [have, timeouts] of held.get(hookIdentity(h)) ?? []) {
+        if (matcherCovers(have, matcher) && timeouts.some((timeout) => mayStandInFor({ timeout }, h, rowTimeout))) return true;
+      }
       return false;
     },
   };
@@ -4059,7 +4069,7 @@ function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string
   for (const h of rest as HookEntry[]) index.add(entry.matcher, h);
   const moved = { matcher, hooks: [] as HookEntry[] };
   for (const h of mine) {
-    if (index.covers(matcher, h)) continue;
+    if (index.covers(matcher, h, rowTimeoutOf(h, installDir))) continue;
     index.add(matcher, h);
     moved.hooks.push(h);
   }
@@ -4164,6 +4174,14 @@ function noteShortTimeout(row: SettingsJsonHookRow, entries: any[], command: str
   }
 }
 
+/** The timeout of its own that the row of the script a hook calls writes; undefined when the row has none. */
+function rowTimeoutOf(h: HookEntry, installDir?: string, tables: SettingsJsonHookTables =
+  { rows: SETTINGS_JSON_HOOK_ROWS, extendedRows: SETTINGS_JSON_EXTENDED_ROWS }): number | undefined {
+  const file = gsdHookCallFile(h, { installDir });
+  const row = [...tables.rows, ...tables.extendedRows].find((r) => r.file === file && r.timeout !== undefined);
+  return resolveRowTimeout(row?.timeout);
+}
+
 function pushHookGroup(entries: any[], matcher: string | undefined, command: string, timeout: number | undefined): void {
   const hook: Record<string, unknown> = { type: 'command', command };
   if (timeout !== undefined) hook['timeout'] = timeout;
@@ -4171,46 +4189,58 @@ function pushHookGroup(entries: any[], matcher: string | undefined, command: str
 }
 
 /**
- * #7329: of several identical GSD calls under one event and matcher, leave one. Widening a matcher and then rewriting an
- * old command can produce such a pair. A hook that differs in any field stays, and so does everything of the user's.
- * Two that differ only in `timeout` both stay on purpose: dropping one could keep the shorter timeout.
+ * #7329/#7539: under one event and matcher, one call of a script of this install where several are equal in every
+ * other field, however each spells the path. Only an untimed or equally timed call goes, and only where the one that
+ * stays may stand in for it (mayStandInFor). That one is the call in a spelling this install writes (`written`), else
+ * the first. Every other hook, and everything of the user's, stays.
  */
-function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string, isGlobal: boolean): void {
+function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string, isGlobal: boolean,
+  written: ReadonlySet<unknown>, tables: SettingsJsonHookTables): void {
+  type Group = HookGroup & { matcher?: unknown };
+  type Call = { entry: Group; at: number; h: HookEntry };
+  // Compared as written: the installer adds the `shell` key afterwards, so a copy without it is the same hook.
+  const asWritten = (h: HookEntry): HookEntry => {
+    const copy = { ...h };
+    projectPowerShellHookShell({ hooks: { PreToolUse: [{ hooks: [copy] }] } }, installDir);
+    return copy;
+  };
   for (const entries of Object.values(hooks)) {
     if (!Array.isArray(entries)) continue;
-    const seen = new Map<unknown, Set<unknown>>();
-    // Compared as written: the installer adds the `shell` key afterwards, so a copy without it is the same hook.
-    const asWritten = (h: HookEntry): HookEntry => {
-      const written = { ...h };
-      projectPowerShellHookShell({ hooks: { PreToolUse: [{ hooks: [written] }] } }, installDir);
-      return written;
-    };
-    // A rewritten second spelling carries no timeout of its own: beside the same call that has one, it is a repeat.
-    const untimed = (matcher: unknown, h: HookEntry): unknown => keyOf([matcher, { ...asWritten(h), timeout: undefined }], h);
-    const timed = new Set<unknown>();
-    for (const entry of entries) {
-      if (!entry || !Array.isArray(entry.hooks)) continue;
-      for (const h of entry.hooks as HookEntry[]) {
-        if (h && h.timeout !== undefined && isThisInstallsHook(h, installDir, isGlobal)) timed.add(untimed(keyOf(entry.matcher), h));
-      }
-    }
-    for (const entry of [...entries]) {
+    const calls = new Map<unknown, Call[]>();
+    for (const entry of entries as Group[]) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
       // No matcher gives no JSON text at all (undefined), so it is not the same as `null` or `""`.
       const matcher = keyOf(entry.matcher);
-      const under = seen.get(matcher) ?? new Set<unknown>();
-      seen.set(matcher, under);
-      const kept = (entry.hooks as HookEntry[]).filter((h) => {
-        if (!h || !isThisInstallsHook(h, installDir, isGlobal)) return true;
-        if (h.timeout === undefined && timed.has(untimed(matcher, h))) return false;
-        const key = keyOf(asWritten(h), h);
-        if (under.has(key)) return false;
-        under.add(key);
-        return true;
+      entry.hooks.forEach((h, at) => {
+        if (!h || !isThisInstallsHook(h, installDir, isGlobal)) return;
+        const key = keyOf([matcher, { ...comparedByScript(asWritten(h), installDir, isGlobal), timeout: undefined }], h);
+        const same = calls.get(key);
+        if (same) same.push({ entry, at, h });
+        else calls.set(key, [{ entry, at, h }]);
       });
-      if (kept.length === entry.hooks.length) continue;
-      entry.hooks = kept;
-      if (kept.length === 0) entries.splice(entries.indexOf(entry), 1);
+    }
+    const repeats = new Map<Group, Set<number>>();
+    const drop = ({ entry, at }: Call): void => { repeats.set(entry, (repeats.get(entry) ?? new Set<number>()).add(at)); };
+    for (const same of calls.values()) {
+      if (same.length < 2) continue;
+      const rowTimeout = rowTimeoutOf(same[0].h, installDir, tables);
+      const replaces = (stays: HookEntry, other: HookEntry): boolean =>
+        (other.timeout === undefined || other.timeout === stays.timeout) && mayStandInFor(stays, other, rowTimeout);
+      const kept: Call[] = [];
+      // A stable sort: the spellings this install writes first, the file's order otherwise.
+      for (const call of [...same].sort((a, b) => Number(written.has(b.h.command)) - Number(written.has(a.h.command)))) {
+        if (kept.some((k) => replaces(k.h, call.h))) { drop(call); continue; }
+        for (let i = kept.length - 1; i >= 0; i--) {
+          if (!replaces(call.h, kept[i].h)) continue;
+          drop(kept[i]);
+          kept.splice(i, 1);
+        }
+        kept.push(call);
+      }
+    }
+    for (const [entry, at] of repeats) {
+      entry.hooks = (entry.hooks as HookEntry[]).filter((_h, i) => !at.has(i));
+      if (entry.hooks.length === 0) entries.splice(entries.indexOf(entry), 1);
     }
   }
 }
@@ -4361,7 +4391,12 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     { platform: hookOpts.platform, runtime, installDir: targetDir, isGlobal: opts.isGlobal })) {
     console.log(`  ${green}✓${reset} Reconciled managed .sh hook commands to current format (#3329)`);
   }
-  dropRepeatedGsdHooks((settings.hooks || {}) as Record<string, unknown>, targetDir, opts.isGlobal);
+  const written = new Set<unknown>([
+    ...tables.rows.filter((row) => !('opts' in row.command) || opts[row.command.opts] !== undefined)
+      .map((row) => resolveRowCommand(row, opts)),
+    ...tables.extendedRows.map((row) => opts[row.command.opts]),
+  ]);
+  dropRepeatedGsdHooks((settings.hooks || {}) as Record<string, unknown>, targetDir, opts.isGlobal, written, tables);
 
   // Descriptor-driven (ADR-1239 / #2092): the runtime's capability title.
   const runtimeLabel = _capabilityTitle(runtime);
@@ -5058,6 +5093,7 @@ export = {
   reconcileManagedShellHookCommands,
   gsdHookCallFile,
   indexHooks,
+  rowTimeoutOf,
   normalizeNodePath,
   resolveNodeRunner,
   buildNodeRunnerChainToken,
