@@ -477,8 +477,9 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   stored key should stay, had a wrong answer for some file each time. The issue asks for written values only.
 - **Second keys.** `Phase` also feeds the phase's name, `Last Activity` its description. They never cause a refusal: where
   another line gives a different one, the sync's reading stands. A name that no line gives goes when the phase changes and
-  stays when it does not, also when its own line was emptied; this is the one difference from the sync's result. `Current Phase` feeds only the number, `Paused At` only
-  `paused_at`.
+  stays when it does not, also when its own line was emptied; this is the one difference from the sync's result. While
+  the sync still finds a name line elsewhere, such as in an archive, its result stands. `Current Phase` feeds only the
+  number, `Paused At` only `paused_at`.
 - **Closed fences hide fields.** The frontmatter readers take no field from a line in a closed code fence, as the field
   writers already did.
 - **A placeholder is not a name.** `getMilestoneInfo` gives `name: null` for a ROADMAP heading that only holds the
