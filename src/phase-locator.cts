@@ -1534,8 +1534,6 @@ interface RemovalRecord {
   state: string | null;
   /** Set once ROADMAP.md and STATE.md are written. */
   stage?: 'written';
-  /** The summary files of the removed phase as the check before the delete saw them. */
-  seen?: string[];
 }
 
 const removalHash = (content: Buffer | string): string => crypto.createHash('sha256').update(content).digest('hex');
@@ -1553,9 +1551,9 @@ function removalFileHash(file: string): string | null {
 function readRemovalRecord(planning: string): RemovalRecord | null {
   const text = (value: unknown): boolean => typeof value === 'string';
   const textOrNull = (value: unknown): boolean => value === null || text(value);
-  // A folder name is one plain path segment, no longer than a file system takes.
+  // A folder name is one plain path segment with no control character, no longer than a file system takes.
   const segment = (value: unknown): boolean => typeof value === 'string' && value.length <= 255
-    && !/[/\\\0]/.test(value) && !['', '.', '..'].includes(value);
+    && !/[/\\\p{Cc}]/u.test(value) && !['', '.', '..'].includes(value);
   try {
     const file = path.join(planning, UNFINISHED_REMOVAL_RECORD);
     const stat = fs.lstatSync(file);
@@ -1565,7 +1563,6 @@ function readRemovalRecord(planning: string): RemovalRecord | null {
       && (record.folder === null || segment(record.folder))
       && text(record.before) && (record.after === undefined || text(record.after)) && textOrNull(record.state)
       && (record.stage === undefined || record.stage === 'written')
-      && (record.seen === undefined || (Array.isArray(record.seen) && record.seen.every(text)))
       && Array.isArray(record.renames)
       && record.renames.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(segment));
     return valid ? record : null;
@@ -1601,118 +1598,64 @@ function removalFileInstance(dir: string, file: string): string {
   }
 }
 
-/** #7521: the summary files below `dir` that are not among `seen`; null when a folder there cannot be read. */
-function unseenSummaries(dir: string, seen: ReadonlySet<string>): string[] | null {
-  const found: string[] = [];
-  const walk = (below: string): void => {
-    for (const entry of fs.readdirSync(path.join(dir, below), { withFileTypes: true })) {
-      const file = below === '' ? entry.name : `${below}/${entry.name}`;
-      // A linked `plans` folder holds plans like a real one, as the check before the delete reads it.
-      if (entry.isDirectory() || (file === 'plans' && fs.statSync(path.join(dir, file), { throwIfNoEntry: false })?.isDirectory())) {
-        walk(file);
-      } else if (planScanModule.isNamedAsSummary(file) && !seen.has(removalFileInstance(dir, file))) {
-        found.push(file);
-      }
-    }
-  };
-  try {
-    walk('');
-  } catch {
-    return null;
-  }
-  return found;
-}
+const UNTOLD_REWRITE = 'It cannot be told whether that removal rewrote ROADMAP.md';
 
-/**
- * #7521: the text about an unfinished removal, and the set-aside folder it says to move back, if any.
- * Every case that is not certain gets the compare text.
- */
-function removalVerdict(planning: string, names: string[], record: RemovalRecord | null, asides: string[]): { text: string; kept?: string } {
-  const copy = names.find((name) => path.posix.basename(name) === UNFINISHED_REMOVAL_ROADMAP);
-  const compare = (why: string, sign: string, moved = ''): { text: string } => ({
-    text: `${why}${copy === undefined ? '' : ` ${quotedLeftover(copy)} holds the ROADMAP.md from before.`}${moved}`
-      + ' Compare the folders in phases/, their files and the count in STATE.md with ROADMAP.md before anything else. '
-      + `Only when they have the same numbers: if ROADMAP.md ${sign}, move the set-aside folder back, delete what else is named `
-      + 'and retry; if not, delete what is named and do not run this command again.',
-  });
-  const made = record === null ? null : renamesMade(planning, record);
-  if (record === null || made === null) {
-    return compare('It cannot be told whether that removal rewrote ROADMAP.md, because its record cannot be read. A later phase may '
-      + 'already carry the removed phase\'s number.', 'still numbers its phases and lists the removed phase as before');
-  }
-
-  const who = `phase ${quotedCapped(record.phase, 60)}` + (record.title === null ? '' : ` ${quotedCapped(record.title, 60)}`);
-  // With no renames planned the numbers say nothing: only the removed phase's entry does.
-  const sign = record.renames.length > 0 ? 'still numbers its phases as before the removal'
-    : `still lists the removed phase as ${copy === undefined ? 'before' : `${quotedLeftover(copy)} does`}`;
-  const list = (each: (old: string, now: string) => string, more: string): string => made.slice(0, 5)
-    .map(([old, now]) => each(quotedLeftover(old), quotedLeftover(now))).join(', ')
-    + (made.length > 5 ? ` and ${made.length - 5} more${more}` : '');
+/** #7521: which text ROADMAP.md holds now, as far as the record of the removal tells. */
+function removalRoadmapFact(planning: string, { before, after, stage }: RemovalRecord): string {
   const current = removalFileHash(path.join(planning, 'ROADMAP.md'));
-  const written = record.stage === 'written';
-  const rewritten = record.after !== record.before;
-  if (written && rewritten && current === record.before) {
-    return compare(`ROADMAP.md is the text from before although the removal finished, so it cannot be told whether the removal of ${who} stands.`, sign);
+  if (current === null) return `${UNTOLD_REWRITE}, because ROADMAP.md cannot be read.`;
+  if (current === before) {
+    return stage === 'written' && after !== before
+      ? `${UNTOLD_REWRITE}: its record says it was written, and it is the text from before.`
+      : 'ROADMAP.md is the text from before that removal.';
   }
-  // With no ROADMAP.md entry both texts are equal, and only STATE.md, written last, says the removal got there.
-  if (written || (current === record.after && (rewritten || removalFileHash(path.join(planning, 'STATE.md')) !== record.state))) {
-    return { text: `The removal of ${who} is done: ${written ? '' : 'check the phase count in STATE.md, '}delete what is named, and do not run it again.` };
-  }
-  const changed = `Another program changed ROADMAP.md, so it cannot be told whether the removal of ${who} rewrote it.`;
-  const moved = made.length === 0
-    ? ' No later folder carries a new number.'
-    : ` Folders that carry new numbers now: ${list((old, now) => `${now} (was ${old})`, ' (running this command again lists the rest once these have their old names)')}.`;
-  if (current !== record.before) return compare(changed, sign, moved);
-
-  const own = record.folder === null ? `${UNFINISHED_REMOVAL_PREFIX}phase-` : `${UNFINISHED_REMOVAL_PREFIX}${record.folder}`;
-  const aside = asides.find((name) => (record.folder === null
-    ? path.posix.basename(name).startsWith(own) : path.posix.basename(name) === own));
-  if (record.folder !== null && aside === undefined && asides.length > 0) {
-    return compare(`It cannot be told where the folder of ${who} is.`, sign, moved);
-  }
-  const rename = made.length === 0 ? '' : `rename back, in this order (name to give <- name now): `
-    + `${list((old, now) => `${old} <- ${now}`, '')}, and the files inside them too`
-    + `${made.length > 5 ? ' (run this command again for the rest before anything is deleted)' : ''}; `;
-  const move = aside === undefined || record.folder === null
-    ? '' : `move ${quotedLeftover(aside)} back as phases/${quotedLeftover(record.folder)}; `;
-  const stray = asides.find((name) => name !== aside);
-  return {
-    kept: aside,
-    text: `${stray === undefined ? '' : `Look into ${quotedLeftover(stray)} first: it is not the folder this removal set aside. `}`
-      + `ROADMAP.md is as it was before the removal of ${who}, so it was not rewritten. Restore it: ${rename}${move}`
-      + 'delete what else is named, then retry.',
-  };
+  return current === after
+    ? 'ROADMAP.md is the text that removal wrote.'
+    : 'ROADMAP.md is neither the text from before that removal nor the text it wrote.';
 }
 
 /**
- * #7521: what to do about an unfinished removal, for the leftovers `names` found in and below `planning`.
- * Running it again before the old numbers are back deletes the phase that now has the number, so the
- * cases are told apart by the record and ROADMAP.md alone: no heading or title is compared. A summary
- * the removal did not see, in a folder the text does not say to move back, is named first.
+ * #7521: what is known about an unfinished removal, for the leftovers `names` found in and below
+ * `planning`, and the one thing to do about it. It gives no recipe per state: a step that is right in
+ * one state loses something in another. A set-aside folder is not walked.
  */
 function unfinishedRemovalAdvice(planning: string, names: string[]): string {
-  // The record is written first, so its temporary file alone says nothing was renamed yet.
-  if (names.every((name) => path.posix.basename(name).startsWith(`${UNFINISHED_REMOVAL_RECORD}.`))) {
-    return 'That removal was cut before it renamed anything: delete what is named, then retry.';
-  }
   const record = readRemovalRecord(planning);
+  const facts: string[] = [];
+  if (record === null) {
+    facts.push(`${UNTOLD_REWRITE}, because its record cannot be read.`);
+  } else {
+    const title = record.title === null ? '' : ` ${quotedCapped(record.title, 60)}`;
+    facts.push(`The unfinished removal was of phase ${quotedCapped(record.phase, 60)}${title}.`, removalRoadmapFact(planning, record));
+    const made = renamesMade(planning, record);
+    if (made !== null) {
+      const listed = made.slice(0, 5).map(([old, now]) => `${quotedLeftover(now)} (was ${quotedLeftover(old)})`).join(', ');
+      const more = made.length > 5 ? ` and ${made.length - 5} more` : '';
+      facts.push(made.length === 0 ? 'No folder carries a new number.' : `Folders that carry new numbers now, as now (was old): ${listed}${more}.`);
+    }
+  }
+  const copy = names.find((name) => path.posix.basename(name) === UNFINISHED_REMOVAL_ROADMAP);
+  if (copy !== undefined) facts.push(`${quotedLeftover(copy)} holds the ROADMAP.md from before.`);
   // Temporary files and the link an undo makes start with the names of the two files.
   const asides = names.filter((name) => ![UNFINISHED_REMOVAL_ROADMAP, UNFINISHED_REMOVAL_RECORD]
     .some((file) => path.posix.basename(name).startsWith(file)));
-  const { text, kept } = removalVerdict(planning, names, record, asides);
-  const seen = new Set(record?.seen);
-  const unseen: string[] = [];
-  let unread: string | undefined;
-  for (const name of asides.filter((aside) => aside !== kept)) {
-    const parent = path.posix.basename(path.posix.dirname(name)) === 'phases' ? 'phases' : '';
-    const found = unseenSummaries(path.join(planning, parent, path.posix.basename(name)), seen);
-    if (found === null) unread ??= name;
-    else unseen.push(...found.map((file) => `${name}/${file}`));
+  if (asides.length === 1) {
+    facts.push(`The set-aside folder is ${quotedLeftover(asides[0])}; it may hold the only copy of that phase's files.`);
+  } else if (asides.length > 1) {
+    facts.push(`The set-aside folders are ${unfinishedRemovalList(asides)}; they may hold the only copies of removed phases' files.`);
   }
-  return (unread === undefined ? '' : `First look into ${quotedLeftover(unread)} for summaries: it cannot be read. `)
-    + (unseen.length === 0 ? '' : `First move out what you need of: ${unfinishedRemovalList(unseen)}; the removal has not seen `
-      + 'them as they are now. ')
-    + text;
+  for (const name of asides.slice(0, 5)) {
+    const parent = path.posix.basename(path.posix.dirname(name)) === 'phases' ? 'phases' : '';
+    const entry = fs.lstatSync(path.join(planning, parent, path.posix.basename(name)), { throwIfNoEntry: false });
+    if (entry?.isSymbolicLink()) facts.push(`${quotedLeftover(name)} is a link.`);
+  }
+  return [
+    ...facts,
+    'Do not run `phase remove` again yet: a number may name another phase now.',
+    'Compare the folders in phases/ and the count in STATE.md with ROADMAP.md and make them agree.',
+    'Look into the set-aside folder and move out what you need before you delete it.',
+    'Then delete what is named.',
+  ].join(' ');
 }
 
 export = {

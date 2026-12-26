@@ -3653,7 +3653,7 @@ function updateRoadmapAfterPhaseRemoval(
   customTarget: boolean,
   stableIds: ReadonlySet<string>,
   warnings: string[],
-  beforeWrite: (text: string) => void,
+  beforeWrite: ((text: string) => void) | null,
 ): { updated: boolean } {
   return underCallersPlanningLock(() => {
     const originalContent = fs.readFileSync(roadmapPath, 'utf-8');
@@ -3760,6 +3760,8 @@ function updateRoadmapAfterPhaseRemoval(
       const deleteResult = deleteTableRow(progressSection, found.match);
       return deleteResult.ok ? deleteResult.value : progressSection;
     }, { headingless: 'skip' });
+    // #7521: with no `beforeWrite` only the question is asked: does ROADMAP.md list the phase?
+    if (beforeWrite === null) return { updated: content !== originalContent || progressRowAmbiguous };
 
     const renumberToken = (token: string): string => {
       if (decimalTarget === null) return decrementRoadmapPhaseToken(token, removedInt);
@@ -5894,21 +5896,14 @@ function removeRemovalFiles(ctx: ProjectContext, targetPhase: string, copy: stri
 }
 
 /**
- * #7521: what another `phase remove` changes: its unfinished leftovers, ROADMAP.md and the names in
- * phases/. The leftovers are read first, as a removal deletes its record last.
+ * #7521: whether ROADMAP.md or the phases/ folder was modified at or after the start of this process. A
+ * command started after another one is complete is a new request.
  */
-function phasesState(planning: string): string {
-  const names = (dir: string): string[] => {
-    try {
-      return fs.readdirSync(dir).sort();
-    } catch {
-      return [];
-    }
-  };
-  const leftovers = names(planning).filter((name) => name.startsWith(UNFINISHED));
-  const roadmap = phaseLocatorMod.removalFileHash(path.join(planning, 'ROADMAP.md'));
-  const folders = names(path.join(planning, 'phases')).filter((name) => !name.startsWith('.') || name.startsWith(UNFINISHED));
-  return JSON.stringify([leftovers, roadmap, folders]);
+function changedSinceStart(planning: string, clock: { now(): number } = Date): boolean {
+  const started = clock.now() - process.uptime() * 1000;
+  return ['ROADMAP.md', 'phases'].some(
+    (name) => (fs.statSync(path.join(planning, name), { throwIfNoEntry: false })?.mtimeMs ?? -Infinity) >= started,
+  );
 }
 
 /** What a message says about a copy that stayed. */
@@ -6060,28 +6055,19 @@ function cmdPhaseRemove(
   if (unchangeable) refuseBlockedPath(ctx, targetPhase, unchangeable);
 
   const statePath = path.join(planning, 'STATE.md');
-  const busy = (lockPath: string): void => {
-    error(`Phase ${targetPhase}: ${shownPath(ctx, lockPath)} is held by another process. Nothing was changed. Retry when it is free.`);
-  };
-  let locked = false;
   let removal: PhaseRemoval | null = null;
-  const seenBeforeLock = phasesState(planning);
   try {
-    removal = withPlanningLock(ctx, () => {
-      locked = true;
-      return withStateLock(statePath, () => removePhaseFromPlanning(ctx, targetPhase, options, raw, seenBeforeLock));
-    });
+    removal = withPlanningLock(ctx, () => withStateLock(statePath, () => removePhaseFromPlanning(ctx, targetPhase, options, raw)));
   } catch (err) {
-    // Only taking the STATE.md lock can run out of a lock budget here.
-    if ((err as { lockBudgetExceeded?: boolean }).lockBudgetExceeded === true) busy(`${statePath}.lock`);
-    if (locked) throw err;
-    const lockPath = path.join(planning, '.lock');
-    if ((err as { lockTimeout?: boolean }).lockTimeout === true) busy(lockPath);
-    refuseBlockedPath(ctx, targetPhase, { blocked: lockPath, how: 'cannot be changed', code: codeOf(err) });
+    // Only taking the STATE.md lock can run out of a lock budget here. A planning lock that cannot be taken
+    // says why itself, as under `phase add`.
+    if ((err as { lockBudgetExceeded?: boolean }).lockBudgetExceeded !== true) throw err;
+    error(`Phase ${targetPhase}: ${shownPath(ctx, `${statePath}.lock`)} is held by another process. Nothing was changed. Retry when it is free.`);
   }
   if (removal === null) return;
 
-  const leftBehind = removal.setAside === null ? null : deleteSetAsideFolder(ctx, targetPhase, removal.setAside, removal.summaries);
+  const leftBehind = removal.setAside === null ? null
+    : deleteSetAsideFolder(ctx, targetPhase, removal.setAside, removal.summaries, removal.pending);
   let { copyLeft } = removal;
   if (removal.pending !== null) {
     const { copy, record } = removal.pending;
@@ -6114,20 +6100,25 @@ function deleteSetAsideFolder(
   targetPhase: string,
   setAside: string,
   seen: string[],
-): { path: string; code?: string; reason?: string; git_ignored: boolean } | null {
-  const shown = toPosixPath(path.relative(ctx.projectRoot, setAside));
+  pending: PhaseRemoval['pending'],
+): { path: string; code?: string; reason?: string; git_ignored: boolean; kept?: string[] } | null {
+  const relative = (target: string): string => toPosixPath(path.relative(ctx.projectRoot, target));
+  const shown = relative(setAside);
   const [parent, name] = [path.dirname(setAside), path.basename(setAside)];
-  // A folder that kept its unfinished name still counts as one.
-  const blocking = name.startsWith(UNFINISHED) ? ' `phase remove` refuses while it is there.' : '';
+  // A folder that kept its unfinished name still counts as one, and the ROADMAP.md copy and the record stay with it.
+  const kept = pending === null ? [] : [pending.copy, pending.record].map(relative);
+  const stays = pending === null ? {} : { kept };
+  const blocking = pending === null ? ''
+    : ` \`phase remove\` refuses while it is there. ${kept.map(quotedName).join(' and ')} stay with it: delete them too.`;
   const warn = (what: string, ignored: boolean): void => {
     const unhidden = ignored ? '' : ' git does not ignore that folder.';
-    process.stderr.write(`Warning: phase ${targetPhase} is removed, but ${what}${blocking}${unhidden}\n`);
+    process.stderr.write(`Warning: phase ${targetPhase} is removed, but ${what}${unhidden}${blocking}\n`);
   };
   const now = summaryFilesAtRisk(setAside);
   if ('files' in now && now.instances.some((instance) => !seen.includes(instance))) {
     const ignored = isIgnoredByGit(parent, name);
     warn(`${quotedName(shown)} was not deleted: a summary was written into it after the check. Move what you need out of it, then delete it by hand.`, ignored);
-    return { path: shown, reason: 'summary_written_after_check', git_ignored: ignored };
+    return { path: shown, reason: 'summary_written_after_check', git_ignored: ignored, ...stays };
   }
   try {
     fs.rmSync(setAside, { recursive: true, force: true });
@@ -6137,7 +6128,7 @@ function deleteSetAsideFolder(
     excludeFromGit(parent, name);
     const ignored = isIgnoredByGit(parent, name);
     warn(`${quotedName(shown)} could not be deleted (${code}). Delete it by hand.`, ignored);
-    return { path: shown, code, git_ignored: ignored };
+    return { path: shown, code, git_ignored: ignored, ...stays };
   }
 }
 
@@ -6150,7 +6141,6 @@ function removePhaseFromPlanning(
   targetPhase: string,
   options: PhaseRemoveOptions,
   raw: boolean,
-  seenBeforeLock: string,
 ): PhaseRemoval | null {
   const planning = planningDir(ctx);
   const roadmapPath = path.join(planning, 'ROADMAP.md');
@@ -6180,14 +6170,6 @@ function removePhaseFromPlanning(
     );
   }
 
-  // #7521: the same number may name another phase than it did when this command was typed.
-  if (phasesState(planning) !== seenBeforeLock) {
-    error(
-      `Phase ${targetPhase}: another command changed the phases while this one waited. Nothing was changed. `
-      + 'Check ROADMAP.md, then run it again if the phase is still to be removed.',
-    );
-  }
-
   // #7521: an unlisted phases folder reads as one with no phases, so the ROADMAP entry would be
   // dropped while its folder stayed. Only a phases folder that is not there is empty.
   let phaseEntries: fs.Dirent[] = [];
@@ -6207,6 +6189,13 @@ function removePhaseFromPlanning(
   // A link that leads nowhere reads as missing too.
   if (readError && fs.lstatSync(phasesDir, { throwIfNoEntry: false }) !== undefined) {
     error(`Cannot remove phase ${targetPhase}: ${shown(phasesDir)} is a link that leads nowhere. Nothing was changed. Repair it, then retry.`);
+  }
+  // #7521: the same number may name another phase than it did when this command was typed.
+  if (changedSinceStart(planning)) {
+    error(
+      `Phase ${targetPhase}: another command changed the phases after this one was started. Nothing was changed. `
+      + 'Check ROADMAP.md, then run it again if the phase is still to be removed.',
+    );
   }
   const removeConvention = resolvePhaseIdConvention(ctx);
   const removeContext = removeConvention === 'bracket'
@@ -6607,6 +6596,12 @@ function removePhaseFromPlanning(
   }
   assertRenamesCollisionFree(phasesDir, subdirs, targetDir, renamePlan);
   refuseLinkedMatches();
+  // #7521: with no folder and no entry there is nothing to remove, and later phases would still be renumbered.
+  // The bracket convention has refused this above.
+  if (!removeContext && targetDir === null && roadmapParserMod.getRoadmapPhaseInternal(ctx, targetPhase) === null
+    && !updateRoadmapAfterPhaseRemoval(roadmapPath, targetPhase, isDecimal, parseInt(normalized, 10), ctx, false, stableIds, [], null).updated) {
+    error(`Phase ${targetPhase} is not in ROADMAP.md and has no folder. Nothing was changed.`);
+  }
 
   // #7521: whatever the delete, the renames or the rewrites would fail on is refused before the first of them.
   const toRenumber = removeContext
@@ -6670,7 +6665,6 @@ function removePhaseFromPlanning(
     renames: toRenumber.map(({ from, to }) => [from, to]),
     before: phaseLocatorMod.removalHash(roadmapBefore),
     state: phaseLocatorMod.removalFileHash(statePath),
-    seen: checkedSummaries,
   };
   const mode = fs.statSync(roadmapPath).mode & 0o777;
   const saveRecord = (): void => platformRestoreFileSync(recordPath, phaseLocatorMod.removalRecordBytes(record), { mode });
