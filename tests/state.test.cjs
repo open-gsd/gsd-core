@@ -31946,8 +31946,11 @@ describe('#7460 rows P1 to P4: properties over generated plan files', () => {
           const head = body.indexOf('## Current Position');
           const tail = body.indexOf('## Session');
           const own = body.slice(head, tail).split('\n').filter((line) => !/^(Plan|Status|Last activity): /.test(line));
+          // Above the section the command writes these labels.
+          const above = body.slice(0, head).split('\n')
+            .filter((line) => !/^(\*\*)?(Status|Last activity|Current Plan|Total Plans in Phase)(\*\*)?:(\*\*)? /.test(line));
           // The write drops trailing blank lines.
-          return [body.slice(0, head), own.filter((line) => line !== ''), body.slice(tail).trimEnd()];
+          return [above, own.filter((line) => line !== ''), body.slice(tail).trimEnd()];
         };
         assert.deepStrictEqual(rest(after), rest(state));
       });
@@ -32008,8 +32011,6 @@ describe('#7460: Current Position and the text above the first heading are read 
   for (const [name, state, other] of [
     ['a later `Status`', doc7460({ status: 'Blocked on legal' }) + lines7459('', '## Phase 2 prep', '', 'Status: Planning', ''),
       '## Phase 2 prep\n\nStatus: Planning'],
-    ['an earlier `Status`', doc7460({ status: 'Blocked on legal', head: ['## Phase 2 prep', '', 'Status: Planning', ''] }),
-      '## Phase 2 prep\n\nStatus: Planning'],
     ['a later `Last activity`', doc7460() + lines7459('', '## Phase 2 prep', '', 'Last activity: 2026-02-02', ''),
       '## Phase 2 prep\n\nLast activity: 2026-02-02'],
     ['a later `Current Plan` pair', doc7460() + lines7459('', '## Previous Phase', '', 'Current Plan: 5', 'Total Plans in Phase: 5', ''),
@@ -32022,6 +32023,17 @@ describe('#7460: Current Position and the text above the first heading are read 
       assert.ok(after.includes(other), after);
     });
   }
+
+  test('#7460: lines of a section above Current Position are written beside the section\'s own', (t) => {
+    const state = doc7460({
+      status: 'Blocked on legal',
+      head: ['## Phase 2 prep', '', 'Status: Planning', 'Current Plan: 5', 'Total Plans in Phase: 5', ''],
+    });
+    const { after } = advance7460(t, { state, phases: { '01-one': plans7460('ddd') } });
+    assert.ok(after.includes('## Phase 2 prep\n\nStatus: Phase complete — ready for verification\nCurrent Plan: 3\nTotal Plans in Phase: 3\n'), after);
+    assert.strictEqual(line7460(after, 'Plan'), '3 of 3');
+    assert.match(after, /^Status: Blocked on legal$/m);
+  });
 
   test('#7460: a bold `**Plan**` in the section is corrected beside a header `**Current Plan:**`', (t) => {
     const state = titled('**Current Plan:** 1', '**Total Plans in Phase:** 3', '',
@@ -32103,9 +32115,19 @@ describe('#7460: Current Position and the text above the first heading are read 
     });
   }
 
-  test('#7460: a line another section holds is read first -> `skipped` and a warning name the key', (t) => {
+  test('#7460: `## Deploy` / `Status: Paused` above the section is replaced on a forward move, no `skipped`', (t) => {
     const state = titled('## Deploy', '', 'Status: Paused', '', '## Current Position', '', 'Phase: 1 (One)', 'Plan: 1 of 3',
       'Status: Executing');
+    const { json, after } = advance7460(t, { state });
+    assert.strictEqual(json.advanced, true, JSON.stringify(json));
+    assert.strictEqual('skipped' in json, false, JSON.stringify(json));
+    assert.ok(after.includes('## Deploy\n\nStatus: In progress\n'), after);
+    assert.match(after, /^status: executing$/m);
+  });
+
+  test('#7460: a line a later section holds is read first -> `skipped` and a warning name the key', (t) => {
+    const state = titled('## Current Position', '', 'Phase: 1 (One)', 'Plan: 1 of 3', 'Status: Executing', '', '## Deploy', '',
+      '**Status:** Paused');
     const { json, stderr, after } = advance7460(t, { state });
     assert.strictEqual(json.advanced, true, JSON.stringify(json));
     assert.deepStrictEqual(json.skipped, [{ field: 'status', reason: 'frontmatter_differs' }]);
@@ -32113,10 +32135,10 @@ describe('#7460: Current Position and the text above the first heading are read 
     assert.match(after, /^status: paused$/m);
   });
 
-  test('#7460: later bold lines and an earlier `Current Plan` -> one `skipped` row per key', (t) => {
-    const state = titled('## Previous Phase', '', 'Current Plan: 5', '', '## Current Position', '', 'Phase: 1 (One)', 'Current Plan: 1',
+  test('#7460: later bold lines, a `Current Plan` among them -> one `skipped` row per key', (t) => {
+    const state = titled('## Current Position', '', 'Phase: 1 (One)', 'Current Plan: 1',
       'Total Plans in Phase: 3', 'Status: In progress', 'Last activity: 2026-01-01', '', '## Deploy', '',
-      '**Status:** Completed', '**Last Activity:** 2026-01-02');
+      '**Current Plan:** 5', '**Status:** Completed', '**Last Activity:** 2026-01-02');
     const { json } = advance7460(t, { state, phases: { '01-one': plans7460('ddd') } });
     assert.deepStrictEqual(json.skipped.map((row) => row.field).sort(), ['current_plan', 'last_activity', 'status']);
   });
@@ -32130,6 +32152,9 @@ describe('#7460: Current Position and the text above the first heading are read 
     ['a later bold `**Status:**`, nothing to write',
       lines7459(...fm('status: executing'), ...cp('Plan: 3 of 3', 'Status: Phase complete — ready for verification'), '',
         '## History', '', '**Status:** In progress', ''), 'ddd', ['status']],
+    ['an earlier `## Previous Phase` / `Current Plan`',
+      titled('## Previous Phase', '', 'Current Plan: 5', '', ...cp('Current Plan: 1', 'Total Plans in Phase: 3', 'Status: In progress')),
+      'doo', []],
     ['a `**Status**:` the reader does not read',
       lines7459(...fm('status: verifying'), ...cp('Plan: 1 of 3', '**Status**: Verifying'), ''), 'doo', ['status']],
     ['a `Status` above the section, only the total corrected',
