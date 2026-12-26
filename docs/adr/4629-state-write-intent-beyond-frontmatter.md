@@ -460,13 +460,14 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   |---|---|---|
   | yes | no, or the same value | what the lines say |
   | yes | another value | what the written line says, if the sync reads that line first or only it stands in Current Position; otherwise the write is refused |
-  | no | yes | what the other line says, also when it has the same label |
-  | no | no, and the written line gave it before | nothing: the key is removed; `status`, `last_activity` and `progress.total_phases` stay |
-  | no | no, and it did not give it before | the stored value stays |
+  | no | yes, in Current Position or under the written line's own heading | what the other line says, also when it has the same label |
+  | no | yes, elsewhere, and the sync read the key from that line before the write and still does | the stored value stays |
+  | no | no such line, and the written line gave it before | nothing: the key is removed; `status`, `last_activity` and `progress.total_phases` stay |
+  | no | no such line, and it did not give it before | the stored value stays |
 
-  "Another line" means a line the sync reads: not one spelled `**Field**: value` that this command did not write. Where
-  the written line gives nothing, the other line must also stand in Current Position or under the written line's own
-  heading, so that emptying a line does not bring back an archived value. A conflict on
+  The first row that fits decides. "Another line" means a line the sync reads: not one spelled `**Field**: value` that
+  this command did not write. So emptying a line does not bring in an archived value, and it does not remove a phase
+  that a header line such as `**Current Phase:** 1` above Current Position still gives. A conflict on
   `progress.total_phases`, which the sync recounts, is refused only when the key would change.
 
   A line without a value gives nothing. Values are compared by what the key becomes: `Executing Phase 1` and
