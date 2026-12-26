@@ -33142,7 +33142,7 @@ describe('#7461 one id: the id is written whole in every spelling', () => {
           const project = project7461(t, padded(stored, layout, status), CONFIGS.none);
           const after = accepted(project, command, ['--phase', given]);
           assert.deepStrictEqual([...new Set(numbersIn(after))], [written], `${command} (${status})\n${after}`);
-          assert.match(after, keyOf(written.replace('.', '\\.')));
+          assert.match(after, keyOf(escapeRegex(written)));
         }
       });
     }
@@ -33754,10 +33754,9 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
     bracket: [['5', '3.1']],
   };
   const STATED = /^(?:status|current_phase|current_phase_name|last_activity|last_activity_desc): |Status|Last [Aa]ctivity|Phase|^Also planned/;
-  const escaped = (id) => id.replace(/[.]/g, '\\.');
   /** What the file states, with the two ids written as `#x` and `#y`. */
   const stated = (content, x, y) => content.split('\n').filter((line) => STATED.test(line)).map((line) => [[x, '#x'], [y, '#y']]
-    .reduce((text, [id, mark]) => text.replace(new RegExp(`(?<![A-Za-z0-9.-])${escaped(id)}(?![A-Za-z0-9-]|\\.\\d)`, 'g'), mark),
+    .reduce((text, [id, mark]) => text.replace(new RegExp(`(?<![A-Za-z0-9.-])${escapeRegex(id)}(?![A-Za-z0-9-]|\\.\\d)`, 'g'), mark),
       // A bracket id is displayed padded, `3.1` as `[CK.01] 03.01`.
       line.replace(/\[CK\.\d+\] ([\d.]+)/g, (_, shown) => shown.replace(/(^|\.)0+(?=\d)/g, '$1')))
     .replace(/["']/g, '')).sort();
