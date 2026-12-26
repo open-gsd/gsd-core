@@ -1022,24 +1022,40 @@ function uncommittedSummaries(worktreePath: string, repoRoot: string, deps: Work
 
 /** `status` in that worktree, untracked files included and ignored ones not, as porcelain lines less `leftOut`. */
 function statusLines(
-  worktreePath: string, repoRoot: string, execGit: ExecGitFn, leftOut: Set<string>,
+  worktreePath: string, repoRoot: string, execGit: ExecGitFn, leftOut: Set<string>, config: string[] = [],
 ): { kind: 'unreadable'; stderr: string } | { kind: 'read'; lines: string[] } {
-  const status = execGit(['-C', worktreePath, 'status', '--porcelain', '--untracked-files=all'], { cwd: repoRoot });
+  const status = execGit(['-C', worktreePath, ...config, 'status', '--porcelain', '--untracked-files=all'], { cwd: repoRoot });
   if (!gitResultOk(status)) return { kind: 'unreadable', stderr: status?.stderr || '' };
   // porcelain v1 format: "XY path" (3-char prefix + space + path)
   return { kind: 'read', lines: (status.stdout || '').split('\n').filter((line) => line.trim() && !leftOut.has(line.slice(3).trim())) };
 }
 
+/** Whether `p`, or its nearest existing parent, is inside `dir` once links are followed (#7318). */
+function leadsInto(p: string, dir: string): boolean {
+  let at = p;
+  while (!fs.existsSync(at) && path.dirname(at) !== at) at = path.dirname(at);
+  return isContainedIn(canonicalPath(at), canonicalPath(dir));
+}
+
+/** Whether the folder's `.git` file names exactly this admin entry. */
+function gitFileNames(worktreePath: string, adminDir: string, readFileSafe: (file: string) => string | null): boolean {
+  const named = /^gitdir: (.*?)[\r\n]*$/.exec(readFileSafe(path.join(worktreePath, '.git')) ?? '')?.[1];
+  return named !== undefined && canonicalPath(path.resolve(worktreePath, named)) === canonicalPath(adminDir);
+}
+
 /**
  * Why `reap-orphans` must keep a dead owner's folder, or null when it may be removed. It runs unattended, so it never
- * overwrites a SUMMARY in the main tree, and it copies one only after nothing else keeps the folder. A deletion that was not staged is not work here: a removal that stopped partway leaves those, and the merged
- * branch has the files. (The seam trims stdout, so the first line may have lost its leading space.)
+ * overwrites a SUMMARY in the main tree, and it copies one only after nothing else keeps the folder. A main-tree path
+ * that leads into the folder is no copy: it is removed with it. A deletion that was not staged is not work here: a
+ * removal that stopped partway leaves those, and the merged branch has the files. (The seam trims stdout, so the first
+ * line may have lost its leading space.)
  */
 function orphanKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDeps): { reason: string; why: string } | null {
   const summaries = uncommittedSummaries(worktreePath, repoRoot, deps);
   const missing: typeof summaries = [];
   const differing: string[] = [];
   for (const summary of summaries) {
+    if (leadsInto(summary.dest, worktreePath)) { differing.push(summary.relPath); continue; }
     let there: fs.Stats | null = null;
     try {
       there = fs.lstatSync(summary.dest);
@@ -1050,11 +1066,11 @@ function orphanKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDep
     differing.push(summary.relPath);
   }
 
-  const status = statusLines(worktreePath, repoRoot, deps.execGit || execGitDefault, new Set(summaries.map((s) => s.relPath)));
+  const status = statusLines(worktreePath, repoRoot, deps.execGit || execGitDefault, new Set(summaries.map((s) => s.relPath)), ['-c', 'core.fsmonitor=false']);
   if (status.kind === 'unreadable') return { reason: 'cannot_check_status', why: 'kept, it could not be checked for uncommitted work' };
   if (status.lines.some((line) => !/^ ?D (?! )/.test(line))) return { reason: 'worktree_dirty', why: 'holds uncommitted work and is kept' };
   if (differing.length > 0) {
-    return { reason: 'summary_rescue_failed', why: `kept, the main checkout holds a different or unreadable ${differing.join(', ')}` };
+    return { reason: 'summary_rescue_failed', why: `kept, the main checkout has no separate, equal copy of ${differing.join(', ')}` };
   }
   const ignored = ignoredKeptFor(worktreePath, repoRoot, deps, new Set(summaries.map((s) => s.relPath)));
   if (ignored !== null) return ignored;
@@ -1089,7 +1105,7 @@ function ignoredKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDe
   if (data === 'unverified') return { reason: 'residue_unverified', why: 'kept, its ignored files could not be listed' };
   if (data === 'present') {
     const named = [...held].slice(0, 5).join(', ');
-    return { reason: 'residue_has_user_data', why: `kept, it holds ignored files that the main checkout lacks: ${named}${held.size > 5 ? ', ...' : ''}` };
+    return { reason: 'residue_has_user_data', why: `kept, it holds ignored files that the main checkout does not hold in the same form: ${named}${held.size > 5 ? ', ...' : ''}` };
   }
   return null;
 }
@@ -3010,8 +3026,9 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
 
 /**
  * Reap orphaned linked worktrees whose lock owner process is dead, whose
- * branch tip is fully merged into the default branch, and whose lock file
- * mtime is older than REAP_MTIME_GUARD_MS (race guard).
+ * branch tip is fully merged into the default branch, whose lock file
+ * mtime is older than REAP_MTIME_GUARD_MS (race guard), and whose folder
+ * holds nothing that would be lost.
  */
 const REAP_MTIME_GUARD_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -3242,9 +3259,12 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
 
     // 4d. Uncommitted work (#7318): `remove --force` would delete it without a word. Checked before the unlock, so a
     // row skipped here keeps its lock. A folder that is gone or has lost `.git` is not asked, since `git -C` would
-    // walk up and answer for the enclosing repository; `remove` refuses a folder without `.git`.
+    // walk up and answer for the enclosing repository; `remove` refuses a folder without `.git`. Nor is git asked in a
+    // folder whose `.git` names another repository: it would answer for that one, and run what that one configures.
     if (!dotGitConfirmedAbsent(path.join(gitKnownPath, '.git'), lstatSafe)) {
-      const kept = orphanKeptFor(gitKnownPath, repoRoot, deps);
+      const kept = gitFileNames(gitKnownPath, adminDir, readFileSafe)
+        ? orphanKeptFor(gitKnownPath, repoRoot, deps)
+        : { reason: 'cannot_check_status', why: 'kept, its .git does not lead to the entry of this worktree' };
       if (kept !== null) {
         results.push({ path: worktreePath, status: 'skipped', reason: kept.reason, detail: `${gitKnownPath} ${kept.why}; its lock and branch are kept` });
         continue;
@@ -3910,6 +3930,11 @@ function neutralizeName(value: string): string {
 /** The reasons a kept residue directory can carry; `worktree.reap-orphans` counts them on stderr (D6). */
 const RESIDUE_KEPT_REASON_RE = /^(residue_|worktree_list_failed$)/;
 
+/** A registered folder can be kept under the same reasons; its row, unlike a residue row, has a `detail`. */
+function isKeptResidue(row: ReapResult): boolean {
+  return RESIDUE_KEPT_REASON_RE.test(row.reason) && row.detail === undefined;
+}
+
 /** D6 stderr: removed directories and what each held, kept ones counted by reason, a removal that stopped partway, and a location not swept. */
 function describeResidueReport(results: ReapResult[], scan: ReapScan | null): string[] {
   const lines: string[] = [];
@@ -3922,7 +3947,7 @@ function describeResidueReport(results: ReapResult[], scan: ReapScan | null): st
   }
   const counts = new Map<string, number>();
   for (const row of results) {
-    if (row.status === 'skipped' && RESIDUE_KEPT_REASON_RE.test(row.reason)) counts.set(row.reason, (counts.get(row.reason) ?? 0) + 1);
+    if (row.status === 'skipped' && isKeptResidue(row)) counts.set(row.reason, (counts.get(row.reason) ?? 0) + 1);
   }
   if (counts.size > 0) {
     lines.push(`[gsd] worktree.reap-orphans: kept residue directories: ${[...counts].map(([reason, n]) => `${reason}=${n}`).join(', ')}\n`);
@@ -4058,7 +4083,7 @@ function cmdWorktreeReapOrphans(ctx: ProjectContext, deps: RecordAgentCmdDeps & 
     result = [];
   }
   for (const line of describeResidueReport(result, scan)) writeErr(line);
-  const skippedCount = result.filter((r) => r.status === 'skipped' && !RESIDUE_KEPT_REASON_RE.test(r.reason)).length;
+  const skippedCount = result.filter((r) => r.status === 'skipped' && !isKeptResidue(r)).length;
   if (skippedCount > 0) {
     // Surface skipped entries so operators are aware of unresolved orphans.
     writeErr(`[gsd] worktree.reap-orphans: ${skippedCount} orphan(s) skipped (run with DEBUG=1 for details)\n`);
