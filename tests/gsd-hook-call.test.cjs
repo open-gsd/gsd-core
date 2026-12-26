@@ -519,6 +519,17 @@ function write(file, content) {
   fs.writeFileSync(file, content);
   return slashed(file);
 }
+/** `os.homedir()` is `home` until the test ends. */
+function homeAt(t, home) {
+  const saved = ['HOME', 'USERPROFILE'].map((key) => [key, process.env[key]]);
+  for (const [key] of saved) process.env[key] = home;
+  t.after(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
 const otherScript = (root, file) => write(path.join(root, 'other', 'hooks', file), '// another install\n');
 
 const OWN_TIMEOUT = FIXTURE_HOOK_TIMEOUT_SECONDS + 600;
@@ -2209,15 +2220,7 @@ describe('one hand-written $HOME call among PowerShell calls does not make an in
       test(`under ${JSON.stringify(name)}: ${label} of the calls a $HOME path`, (t) => {
         const home = path.join(sandbox(t), name);
         const configDir = path.join(home, '.claude');
-        const saved = [process.env.HOME, process.env.USERPROFILE];
-        process.env.HOME = home;
-        process.env.USERPROFILE = home;
-        t.after(() => {
-          for (const [i, key] of ['HOME', 'USERPROFILE'].entries()) {
-            if (saved[i] === undefined) delete process.env[key];
-            else process.env[key] = saved[i];
-          }
-        });
+        homeAt(t, home);
         for (const file of FILES) write(path.join(configDir, 'hooks', file), '');
         const hooks = FILES.map((file, i) => (i < byHand
           ? { type: 'command', command: `node "$HOME/.claude/hooks/${file}"`, shell: 'powershell' }
@@ -2243,6 +2246,107 @@ describe('PowerShell reads a `$` or `~` in single quotes as a plain character (#
       "'C:/Users/u/a$b`c d/.claude/hooks/gsd-check-update.js'"]) {
       assert.strictEqual(runs(argument), true, argument);
     }
+  });
+});
+
+describe('PowerShell sets $HOME and $env:CLAUDE_PROJECT_DIR, not $env:HOME or $CLAUDE_PROJECT_DIR (#7539)', () => {
+  const WIN32 = { platform: 'win32', runtime: 'claude', execPath: 'C:/node/node.exe' };
+  const SCRIPT = '.claude/hooks/gsd-check-update.js';
+  const hook = (argument) => ({ type: 'command', command: `& ${PS_HEAD.slice(2)}${argument}${PS_TAIL}`, shell: 'powershell' });
+  const RUNS = [`"$HOME/${SCRIPT}"`, `"\${HOME}/${SCRIPT}"`, `"$home/${SCRIPT}"`, `"$env:CLAUDE_PROJECT_DIR/${SCRIPT}"`,
+    `"\${env:CLAUDE_PROJECT_DIR}/${SCRIPT}"`, `"$Env:claude_project_dir/${SCRIPT}"`, `($HOME + '/${SCRIPT}')`,
+    `(\${Home} + '/${SCRIPT}')`, `($env:CLAUDE_PROJECT_DIR + '/${SCRIPT}')`, `(\${env:CLAUDE_PROJECT_DIR} + '/${SCRIPT}')`];
+  const DOES_NOT_RUN = [`"$env:HOME/${SCRIPT}"`, `"\${env:HOME}/${SCRIPT}"`, `"$ENV:Home/${SCRIPT}"`,
+    `"$CLAUDE_PROJECT_DIR/${SCRIPT}"`, `"\${CLAUDE_PROJECT_DIR}/${SCRIPT}"`, `"$claude_project_dir/${SCRIPT}"`,
+    `($env:HOME + '/${SCRIPT}')`, `($CLAUDE_PROJECT_DIR + '/${SCRIPT}')`, `(\${CLAUDE_PROJECT_DIR} + '/${SCRIPT}')`];
+
+  test('every spelling names the script, and only those PowerShell expands run it', () => {
+    for (const [arguments_, works] of [[RUNS, true], [DOES_NOT_RUN, false]]) {
+      for (const argument of arguments_) {
+        assert.strictEqual(gsdHookCallFile(hook(argument), {}), 'gsd-check-update.js', argument);
+        assert.strictEqual(gsdHookWorks(hook(argument), {}), works, argument);
+      }
+    }
+  });
+
+  for (const isGlobal of [false, true]) {
+    const spelled = isGlobal ? ['"$env:HOME', '"$HOME'] : ['"$CLAUDE_PROJECT_DIR', '"$env:CLAUDE_PROJECT_DIR'];
+    test(`${isGlobal ? 'global' : 'local'} install: the update check is added beside a call that does not run`, (t) => {
+      const root = sandbox(t);
+      const configDir = path.join(root, '.claude');
+      homeAt(t, root);
+      write(path.join(configDir, 'hooks', 'gsd-check-update.js'), '');
+      t.mock.method(console, 'log', () => {});
+      t.mock.method(console, 'warn', () => {});
+      const own = buildHookCommand(configDir, 'gsd-check-update.js', WIN32);
+      for (const [start, added] of [[spelled[0], 1], [spelled[1], 0]]) {
+        const settings = { hooks: { SessionStart: [{ hooks: [hook(`${start}/${SCRIPT}"`)] }] } };
+        applySettingsJsonHooks(settings, {
+          runtime: 'claude', isGlobal, targetDir: configDir, postToolEvent: 'PostToolUse', hookEvents: 'claude',
+          extendedHookEvents: [], hooksSurface: 'settings-json', hookOpts: WIN32, localCmd: () => null,
+          localShellCmd: () => null, updateCheckCommand: own,
+        });
+        const commands = hooksOf(settings).map(({ hook: h }) => h.command);
+        assert.strictEqual(commands.filter((c) => c === own).length, added, start);
+      }
+    });
+  }
+
+  test('a call that does not run does not make an install portable', (t) => {
+    const root = sandbox(t);
+    const configDir = path.join(root, '.claude');
+    homeAt(t, root);
+    write(path.join(configDir, 'hooks', 'gsd-check-update.js'), '');
+    for (const [start, portable] of [['"$env:HOME', false], ['"$HOME', true]]) {
+      const settings = { hooks: { SessionStart: [{ hooks: [hook(`${start}/${SCRIPT}"`)] }] } };
+      assert.strictEqual(keepsPortableHooks(settings, configDir), portable, start);
+    }
+  });
+});
+
+// Claude's statusLine on Windows has an absolute path, portable or not, so it says nothing about how the install was made.
+describe('an absolute statusLine does not count against a portable install (#7539)', () => {
+  const WIN32 = { platform: 'win32', runtime: 'claude', execPath: 'C:/node/node.exe' };
+  const SH = ['gsd-session-state.sh', 'gsd-validate-commit.sh', 'gsd-phase-boundary.sh', 'gsd-graphify-update.sh'];
+  const JS = ['gsd-check-update.js', 'gsd-prompt-guard.js', 'gsd-read-guard.js', 'gsd-write-guard.js'];
+  // [case, portable `.sh` calls, portable `.js` calls, absolute `.js` calls, hand-written `$HOME` calls; portable]
+  const ROWS = [['only the sh hooks', 4, 0, 0, 0, true], ['the sh hooks and one js hook', 4, 1, 0, 0, true],
+    ['one js hook', 0, 1, 0, 0, true], ['the sh hooks and four js hooks', 4, 4, 0, 0, true],
+    ['one hand-written $HOME call among absolute ones', 0, 0, 3, 1, false]];
+  for (const [label, sh, portableJs, absoluteJs, byHand, portable] of ROWS) {
+    test(`${label}: ${portable ? '' : 'not '}portable, with and without a statusLine`, (t) => {
+      const root = sandbox(t);
+      const configDir = path.join(root, '.claude');
+      homeAt(t, root);
+      for (const file of [...SH, ...JS, 'gsd-statusline.js']) write(path.join(configDir, 'hooks', file), '');
+      const command = (text) => ({ type: 'command', command: text, shell: 'powershell' });
+      const hooks = [
+        ...SH.slice(0, sh).map((file) => ({ type: 'command', command: `bash "$HOME/.claude/hooks/${file}"` })),
+        ...JS.slice(0, portableJs).map((file) => command(buildHookCommand(configDir, file, { ...WIN32, portableHooks: true }))),
+        ...JS.slice(0, absoluteJs).map((file) => command(buildHookCommand(configDir, file, WIN32))),
+        ...JS.slice(absoluteJs, absoluteJs + byHand).map((file) => command(`node "$HOME/.claude/hooks/${file}"`)),
+      ];
+      const statusLine = { type: 'command', command: buildHookCommand(configDir, 'gsd-statusline.js', { ...WIN32, statusLine: true }) };
+      for (const settings of [{ hooks: { PreToolUse: [{ hooks }] } }, { hooks: { PreToolUse: [{ hooks }] }, statusLine }]) {
+        const copy = structuredClone(settings);
+        rewriteLegacyManagedNodeHookCommands(copy, 'runner', { ...WIN32, installDir: configDir, isGlobal: true });
+        assert.strictEqual(keepsPortableHooks(copy, configDir), portable, `statusLine: ${Boolean(copy.statusLine)}`);
+      }
+    });
+  }
+
+  test('a portable Windows file that a POSIX host rewrote stays portable', (t) => {
+    const root = sandbox(t);
+    const configDir = path.join(root, '.claude');
+    homeAt(t, root);
+    for (const file of [...JS, 'gsd-statusline.js']) write(path.join(configDir, 'hooks', file), '');
+    const settings = {
+      hooks: { PreToolUse: [{ hooks: JS.map((file) => ({ type: 'command', shell: 'powershell',
+        command: buildHookCommand(configDir, file, { ...WIN32, portableHooks: true }) })) }] },
+      statusLine: { type: 'command', command: buildHookCommand(configDir, 'gsd-statusline.js', { ...WIN32, statusLine: true }) },
+    };
+    rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { platform: 'linux', runtime: 'claude', installDir: configDir, isGlobal: true });
+    assert.strictEqual(keepsPortableHooks(settings, configDir), true);
   });
 });
 
