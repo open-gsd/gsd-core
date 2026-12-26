@@ -1441,6 +1441,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeGenerateSlug({ args, cwd, raw, error }) {
+    parseNamedArgsOrExit(args, specFor('generate-slug'), error);
     // Phase 6 (#3575): dispatch via SDK executeForCjs when available.
           // SDK handler: generateSlug in sdk/src/query/utils.ts.
           const handled = _dispatchNonFamily({
@@ -4147,6 +4148,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
   function routeRequirements({ args, raw, error, ctx }) {
     const subcommand = args[1];
+    // #6090: a flag is refused before any id is written.
+    if (Object.hasOwn(CLI_SURFACE, `requirements.${subcommand}`)) {
+      parseNamedArgsOrExit(args, specFor(`requirements.${subcommand}`), error);
+    }
           if (subcommand === 'mark-complete') {
             milestone.cmdRequirementsMarkComplete(ctx, args.slice(2), raw);
           } else if (subcommand === 'ready-ids') {
@@ -4374,6 +4379,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'complete') {
             workstream.cmdWorkstreamComplete(ctx, args[2], {}, raw);
           } else if (subcommand === 'set') {
+            // #6090: `--clear` stands where the name does; after a name it would be ignored.
+            // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: position check on a flag the seam has already read
+            if (parsed.clear && args[2] !== '--clear') {
+              error('--clear takes no name: workstream set <name> | workstream set --clear', ERROR_REASON.USAGE);
+            }
             workstream.cmdWorkstreamSet(ctx, args[2], raw);
           } else if (subcommand === 'get') {
             workstream.cmdWorkstreamGet(ctx, raw);
@@ -4384,6 +4394,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
+  /** A refused `worktree` call exits 2, as the family's own usage errors do. */
+  function refuseWorktreeUsage(message) {
+    require('./lib/io.cjs').writeUsageRefusal((s) => process.stderr.write(s), `${message}\n`);
+    process.exitCode = 2;
+  }
+
   function routeWorktree({ args, ctx, raw, error }) {
     const subcommand = args[1];
           const worktreeSafety = require('./lib/worktree-safety.cjs');
@@ -4392,6 +4408,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'record-agent') {
             worktreeSafety.cmdWorktreeRecordAgent(ctx, args.slice(2));
           } else if (subcommand === 'reap-orphans') {
+            const read = require('./lib/cli-surface.cjs').readHandlerFlags(args.slice(2), 'worktree.reap-orphans');
+            if ('refusal' in read) return refuseWorktreeUsage(read.refusal);
             worktreeSafety.cmdWorktreeReapOrphans(ctx);
           } else if (subcommand === 'worker-record') {
             worktreeSafety.cmdWorktreeWorkerRecord(ctx, args.slice(2));
@@ -4399,10 +4417,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             worktreeSafety.cmdWorktreeWorkerStatus(ctx, args.slice(2));
           } else if (subcommand === 'worker-complete') {
             worktreeSafety.cmdWorktreeWorkerComplete(ctx, args.slice(2));
-          } else if (subcommand === 'base-check') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(ctx, args.slice(2));
-          } else if (subcommand === 'set-baseref') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(ctx, args.slice(2));
+          } else if (subcommand === 'base-check' || subcommand === 'set-baseref') {
+            const baseRef = require('./lib/worktree-base-ref.cjs');
+            const run = subcommand === 'base-check' ? baseRef.cmdWorktreeBaseCheck : baseRef.cmdWorktreeSetBaseRef;
+            try {
+              run(ctx, args.slice(2));
+            } catch (err) {
+              if (!(err instanceof baseRef.BaseRefUsageError)) throw err;
+              refuseWorktreeUsage(err.message);
+            }
           } else if (subcommand === 'create') {
             worktreeSafety.cmdWorktreeCreate(ctx, args.slice(2));
           } else {
@@ -4411,6 +4434,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeDocsInit({ args, cwd, raw, error, ctx }) {
+    parseNamedArgsOrExit(args, specFor('docs-init'), error);
     // Phase 6 (#3575): dispatch via SDK executeForCjs when available.
           // SDK handler: docsInit in sdk/src/query/docs-init.ts.
           const handled = _dispatchNonFamily({
@@ -4457,6 +4481,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const rest = args.slice(2);
     try {
       if (subcommand === 'status') {
+        parseNamedArgsOrExit(args, specFor('windows.status'), (message) => error(message, 'windows_usage'));
         brokenWindows.cmdWindowsStatus(ctx, { raw });
       } else if (subcommand === 'append') {
         brokenWindows.cmdWindowsAppend(ctx, rest, { raw });
@@ -5616,7 +5641,10 @@ const HOST_COMMAND_ROUTERS = {
   // Phase-effort estimation (#2630, ADR-2629). A PAIR of verbs, so leaves
   // rather than a family — ADR-2346 promotes to a family only at >=3.
   'estimate-check': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCheck(ctx, args.slice(1), raw),
-  'estimate-calibration': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCalibration(ctx, args.slice(1), raw),
+  'estimate-calibration': ({ args, cwd, raw, ctx }) => {
+    parseNamedArgsOrExit(args, specFor('estimate-calibration'), error);
+    estimateCli.cmdEstimateCalibration(ctx, args.slice(1), raw);
+  },
   // #3418: writes `last_mapped_commit` into every codebase-map document that
   // exists, closing the loop drift.cjs was built for. A LEAF verb rather than a
   // `verify` subcommand on purpose -- the verify family is read-only by
@@ -5632,7 +5660,10 @@ const HOST_COMMAND_ROUTERS = {
       : undefined;
     verify.cmdStampCodebaseMap(ctx, raw, only);
   },
-  'estimate-calibrate': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCalibrate(ctx, args.slice(1), raw),
+  'estimate-calibrate': ({ args, cwd, raw, ctx }) => {
+    parseNamedArgsOrExit(args, specFor('estimate-calibrate'), error);
+    estimateCli.cmdEstimateCalibrate(ctx, args.slice(1), raw);
+  },
   'config-new-project': routeConfigNewProject,
   'config-save-defaults': routeConfigSaveDefaults,
   'config-path': routeConfigPath,
@@ -6304,6 +6335,7 @@ function main() {
   if (cwdEqArg) {
     const value = cwdEqArg.slice('--cwd='.length).trim();
     if (!value) error('Missing value for --cwd', ERROR_REASON.USAGE);
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: removes the global flag token main() found above, declared in GLOBAL_FLAGS
     args.splice(args.indexOf(cwdEqArg), 1);
     cwd = path.resolve(value);
   } else if (cwdIdx !== -1) {
@@ -6333,6 +6365,7 @@ function main() {
   if (projectDirEqArg) {
     projectDirValue = projectDirEqArg.slice('--project-dir='.length).trim();
     if (!projectDirValue) error('Missing value for --project-dir', ERROR_REASON.USAGE);
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: removes the global flag token main() found above, declared in GLOBAL_FLAGS
     args.splice(args.indexOf(projectDirEqArg), 1);
   } else if (projectDirIdx !== -1) {
     projectDirValue = args[projectDirIdx + 1];

@@ -1613,8 +1613,8 @@ describe('issue #2045 AC4 — capability list reflects surface state [D3]', () =
     );
     assert.equal(listRow.surfaced, true, 'AC4: list surfaced === true (skills resolved via registry union)');
 
-    // capability state <id> --json must agree.
-    const stateRes = await runGsdToolsAsync(['capability', 'state', CAP_ID, '--json'], cwd, scopeEnv(home));
+    // capability state must agree.
+    const stateRes = await runGsdToolsAsync(['capability', 'state'], cwd, scopeEnv(home));
     assert.equal(stateRes.success, true, `state failed: ${stateRes.error || stateRes.output}`);
     const stateObj = JSON.parse(stateRes.output);
     const stateCap = (stateObj.capabilities || []).find((c) => c.id === CAP_ID);

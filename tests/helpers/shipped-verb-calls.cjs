@@ -19,6 +19,15 @@ const FAMILIES = new Set([
   'init', 'state', 'phase', 'phases', 'roadmap', 'verify', 'validate', 'verification', 'milestone', 'audit-open', 'audit-uat',
   // The five orchestration and gate families (#6089).
   'quick-batch', 'claude-orchestration', 'refactor', 'graphify', 'check',
+  // The families declared last (#6090).
+  'agent', 'capability', 'eval', 'git', 'intel', 'planning', 'requirements', 'task', 'windows', 'worktree',
+]);
+// Verbs without a subcommand (#6090): the word after the name is an argument, or there is none.
+const SINGLE_WORD_VERBS = new Set([
+  'docs-init', 'estimate-calibrate', 'estimate-calibration', 'estimate-check', 'extract-messages', 'from-gsd2',
+  'gap-analysis', 'generate-claude-md', 'generate-claude-profile', 'generate-dev-preferences', 'generate-slug',
+  'profile-questionnaire', 'profile-sample', 'run-with-timeout', 'scan-sessions', 'skill-manifest', 'smart-entry',
+  'write-profile',
 ]);
 const BINARY_RE = /^(?:gsd_run|gsd-sdk|(?:.*[/\\])?gsd-tools(?:\.cjs)?|\$\{?GSD_(?:TOOLS|SDK)\}?)$/;
 // A bare unquoted variable named like a bundle of flags expands to flags or to nothing.
@@ -55,7 +64,9 @@ function segments(text) {
       pending += `${raw.slice(0, -1)} `;
       return;
     }
-    const line = pending + raw;
+    // In a table row `\|` is how markdown writes a pipe that does not end the cell.
+    const joined = pending + raw;
+    const line = !fenced && /^\s*\|/.test(joined) ? joined.replace(/\\\|/g, '|') : joined;
     pending = '';
     const spans = line.split('`');
     if (fenced) spans.forEach((s) => out.push({ text: s, line: first }));
@@ -152,7 +163,7 @@ function argvAfter(line, tokens, at) {
     if (token.redir) continue;
     const { quoted, value } = word(line, token);
     // In a diagram, what follows an arrow says what the call gives back.
-    if (value === '→') break;
+    if (value === '→' || value === '◄──') break;
     if (bundleName(line, token) !== null) continue;
     if (value !== '' || quoted) argv.push(neutral(value));
   }
@@ -227,7 +238,12 @@ function callsInLine(line) {
   tokens.forEach((token, at) => {
     if (token.op || token.redir || !BINARY_RE.test(bareCommandName(token))) return;
     const argv = routerArgv(argvAfter(line, tokens, at));
-    if (argv.length === 0 || !FAMILIES.has(argv[0])) return;
+    if (argv.length === 0) return;
+    if (SINGLE_WORD_VERBS.has(argv[0])) {
+      found.push({ argv, source: line.trim() });
+      return;
+    }
+    if (!FAMILIES.has(argv[0])) return;
     // In prose, `init`, `init *`, `init <workflow>` and `state update/patch` name a family, not a call.
     if (!argv[0].startsWith('audit-') && !/^(?:--)?[a-z][a-z-]*$/.test(argv[1] ?? '')) return;
     found.push({ argv, source: line.trim() });
@@ -244,8 +260,9 @@ const callsIn = (source) => commandLines(source).flatMap(callsInLine);
  */
 function mentionsIn(line) {
   const argv = routerArgv(argvAfter(line, tokenize(line), -1));
-  const declared = Object.hasOwn(CLI_SURFACE, `${argv[0]}.${argv[1]}`) || (argv[0]?.startsWith('audit-') && Object.hasOwn(CLI_SURFACE, argv[0]));
-  if (!FAMILIES.has(argv[0]) || !declared || !argv.some((token) => token.startsWith('--'))) return [];
+  const oneWord = SINGLE_WORD_VERBS.has(argv[0]) || argv[0]?.startsWith('audit-');
+  const declared = oneWord ? Object.hasOwn(CLI_SURFACE, argv[0]) : FAMILIES.has(argv[0]) && Object.hasOwn(CLI_SURFACE, `${argv[0]}.${argv[1]}`);
+  if (!declared || !argv.some((token) => token.startsWith('--'))) return [];
   return [{ argv, source: line.trim() }];
 }
 
@@ -304,4 +321,4 @@ function shippedVerbCalls(root) {
   return { calls, unresolved: [...unresolved].sort() };
 }
 
-module.exports = { shippedVerbCalls, segments, routerArgv };
+module.exports = { shippedVerbCalls, segments, routerArgv, SINGLE_WORD_VERBS };
