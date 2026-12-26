@@ -349,7 +349,12 @@ function readCall(hook: HookCall, opts: HookCallOptions): ReadCall | null {
 
   const powerShell = powerShellCallPath(masked);
   // The mask also covers `"$HOME/…/hooks/`, which the anchored argument form reads only as written.
-  if (powerShell !== undefined) return call(asWritten(powerShell ?? powerShellCallPath(command) ?? null), 'node');
+  if (powerShell !== undefined) {
+    const found = asWritten(powerShell ?? powerShellCallPath(command) ?? null);
+    // In single quotes a `$` or `~` is a plain character, as readPathWord says for a shell.
+    const quoted = powerShellRunnerArg(command)?.match(PS_LITERAL);
+    return call(found && { ...found, literal: Boolean(quoted) && /^[$~]/.test(unquotePowerShell((quoted as RegExpMatchArray)[1])) }, 'node');
+  }
   const rest = masked.replace(/^&[ \t]+/, '');
   const chained = afterNodeChain(rest)?.match(CHAIN_CALL_REST);
   if (chained) return call(readPathWord(chained[1]), 'node');
