@@ -108,7 +108,6 @@
       "legacyCommandsGsdCleanup": true,
       "legacyCommandsGsdInstallMigration": true,
       "legacyCommandsGsdUninstall": true,
-      "hyphenNameAgentBody": true,
       "contentRewriteProfile": "branded-lookahead-own-derived"
     }
   },

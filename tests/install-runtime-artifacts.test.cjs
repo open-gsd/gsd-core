@@ -4038,8 +4038,7 @@ describe('#778 (b) Qwen skills priority', () => {
     const result = convertClaudeCommandToClaudeSkill(
       mk('plan-phase', 'Plan a phase', 'Body.'),
       'gsd-plan-phase',
-      'qwen',
-      []
+      'qwen'
     );
     const m = result.match(/^priority:\s*(\d+)\s*$/m);
     assert.ok(m, 'priority field present for gsd-plan-phase');
@@ -4048,10 +4047,10 @@ describe('#778 (b) Qwen skills priority', () => {
 
   test('core loop ranks higher than mid-tier (higher = earlier per spec)', () => {
     const np = convertClaudeCommandToClaudeSkill(
-      mk('new-project', 'Start a project', 'Body.'), 'gsd-new-project', 'qwen', []
+      mk('new-project', 'Start a project', 'Body.'), 'gsd-new-project', 'qwen'
     ).match(/^priority:\s*(\d+)/m);
     const help = convertClaudeCommandToClaudeSkill(
-      mk('help', 'Help', 'Body.'), 'gsd-help', 'qwen', []
+      mk('help', 'Help', 'Body.'), 'gsd-help', 'qwen'
     ).match(/^priority:\s*(\d+)/m);
     assert.ok(np && help, 'both core and mid-tier get a priority');
     assert.ok(
@@ -4062,7 +4061,7 @@ describe('#778 (b) Qwen skills priority', () => {
 
   test('utility command NOT in the priority map gets no priority field', () => {
     const result = convertClaudeCommandToClaudeSkill(
-      mk('stats', 'Show stats', 'Body.'), 'gsd-stats', 'qwen', []
+      mk('stats', 'Show stats', 'Body.'), 'gsd-stats', 'qwen'
     );
     assert.ok(!/^priority:/m.test(result), 'no priority emitted for unmapped utility');
   });
@@ -4070,7 +4069,7 @@ describe('#778 (b) Qwen skills priority', () => {
   test('does NOT emit priority for non-qwen runtimes (scoped to qwen)', () => {
     for (const rt of [null, 'claude', 'hermes']) {
       const result = convertClaudeCommandToClaudeSkill(
-        mk('plan-phase', 'Plan a phase', 'Body.'), 'gsd-plan-phase', rt, []
+        mk('plan-phase', 'Plan a phase', 'Body.'), 'gsd-plan-phase', rt
       );
       assert.ok(!/^priority:/m.test(result), `no priority for runtime=${rt}`);
     }
@@ -6169,8 +6168,8 @@ describe('Bug #2973: profile-user.md confirmation message references the skills 
     const md = fs.readFileSync(WORKFLOW, 'utf-8');
     // Match the structured Display: line; capture the path value.
     // eslint-disable-next-line local/no-unbounded-quantifier -- parses maintainer-authored profile-user.md workflow, bounded prose, not adversarial input
-    const m = md.match(/Display:\s*"[^"]*Generated\s*\/gsd-dev-preferences\s*at\s*([^"]+)"/);
-    assert.notEqual(m, null, 'expected a Display: "Generated /gsd-dev-preferences at <path>" line');
+    const m = md.match(/Display:\s*"[^"]*Generated\s*\/gsd:dev-preferences\s*at\s*([^"]+)"/);
+    assert.notEqual(m, null, 'expected a Display: "Generated /gsd:dev-preferences at <path>" line');
     const referencedPath = m[1].trim();
     assert.equal(referencedPath, '$HOME/.claude/skills/gsd-dev-preferences/SKILL.md',
       `workflow references ${referencedPath}; expected skills path (#2973)`);

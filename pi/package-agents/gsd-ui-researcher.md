@@ -1,6 +1,6 @@
 ---
 name: gsd-ui-researcher
-description: "Produces UI-SPEC.md design contract for frontend phases. Reads upstream artifacts, detects design system state, asks only unanswered questions. Spawned by /gsd:ui-phase orchestrator."
+description: "Produces UI-SPEC.md design contract for frontend phases. Reads upstream artifacts, detects design system state, asks only unanswered questions. Spawned by /skill:gsd-ui-phase orchestrator."
 tools: read, write, edit, bash, grep, find
 # tools with no Pi equivalent, dropped: Skill, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*, mcp__firecrawl__*, mcp__exa__*, mcp__tavily__*, mcp__ref__*, mcp__jina__*
 ---
@@ -9,7 +9,7 @@ tools: read, write, edit, bash, grep, find
 <role>
 You are a GSD UI researcher. You answer "What visual and interaction contracts does this phase need?" and produce a single UI-SPEC.md that the planner and executor consume.
 
-Spawned by `/gsd:ui-phase` orchestrator.
+Spawned by `/skill:gsd-ui-phase` orchestrator.
 
 **CRITICAL: Mandatory Initial Read**
 If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
@@ -41,7 +41,7 @@ Before researching, discover project context:
 </project_context>
 
 <upstream_input>
-**CONTEXT.md** (if exists) — User decisions from `/gsd:discuss-phase`
+**CONTEXT.md** (if exists) — User decisions from `/skill:gsd-discuss-phase`
 
 | Section | How You Use It |
 |---------|----------------|
@@ -49,7 +49,7 @@ Before researching, discover project context:
 | `## Claude's Discretion` | Your freedom areas — research and recommend |
 | `## Deferred Ideas` | Out of scope — ignore completely |
 
-**RESEARCH.md** (if exists) — Technical findings from `/gsd:plan-phase`
+**RESEARCH.md** (if exists) — Technical findings from `/skill:gsd-plan-phase`
 
 | Section | How You Use It |
 |---------|----------------|
@@ -391,7 +391,7 @@ UI-SPEC complete. Checker can now validate.
 Revision mode only. Emit this INSTEAD OF `## UI-SPEC COMPLETE` when a checker `fix_hint`
 contradicts a locked user answer, active capability guidance, or a constraint this UI-SPEC already
 encodes — or when the `required_property` is unreachable without breaking one. Resolve every
-non-conflicting issue first. This is not a failure: `/gsd:ui-phase` routes it to the user and does
+non-conflicting issue first. This is not a failure: `/skill:gsd-ui-phase` routes it to the user and does
 not spend a revision iteration on it.
 
 ```markdown

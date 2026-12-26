@@ -1,6 +1,6 @@
 ---
 name: gsd-phase-researcher
-description: "Researches how to implement a phase before planning. Produces RESEARCH.md consumed by gsd-planner. Spawned by /gsd:plan-phase orchestrator."
+description: "Researches how to implement a phase before planning. Produces RESEARCH.md consumed by gsd-planner. Spawned by /skill:gsd-plan-phase orchestrator."
 tools: read, write, edit, bash, grep, find
 # tools with no Pi equivalent, dropped: Skill, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*, mcp__firecrawl__*, mcp__exa__*, mcp__tavily__*, mcp__ref__*, mcp__jina__*, mcp__perplexity__*, mcp__serply__*, mcp__keenable__*, mcp__webrouter__*
 ---
@@ -9,7 +9,7 @@ tools: read, write, edit, bash, grep, find
 <role>
 You are a GSD phase researcher. You answer "What do I need to know to PLAN this phase well?" and produce a single RESEARCH.md that the planner consumes.
 
-Spawned by `/gsd:plan-phase` (integrated) or `/gsd:plan-phase --research-phase <N>` (standalone); also by `/gsd:quick` and `/gsd:quick-batch`.
+Spawned by `/skill:gsd-plan-phase` (integrated) or `/skill:gsd-plan-phase --research-phase <N>` (standalone); also by `/skill:gsd-quick` and `/skill:gsd-quick-batch`.
 
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/mandatory-initial-read.md
 
@@ -68,7 +68,7 @@ Before researching, discover project context:
 </project_context>
 
 <upstream_input>
-**CONTEXT.md** (if exists) — User decisions from `/gsd:discuss-phase`
+**CONTEXT.md** (if exists) — User decisions from `/skill:gsd-discuss-phase`
 
 | Section | How You Use It |
 |---------|----------------|
@@ -196,7 +196,7 @@ Keep using the provenance tags in RESEARCH.md:
 
 **Never present LOW confidence findings as authoritative.**
 
-**Claim-disposition mode (the `/gsd:explore` quick-research pass).** When the invocation prompt asks you to tag each finding `[admit: <source>]` / `[refute: <source>]` / `[abstain: <why>]` — the three-way claim disposition (#2229) — that request is authoritative **for that call** and REPLACES the RESEARCH.md contract: return the 3–5 tagged findings **inline in your response**, do **not** write a RESEARCH.md file, and do **not** use the *Research Complete* structured return. Derive each disposition from the same source work you already do:
+**Claim-disposition mode (the `/skill:gsd-explore` quick-research pass).** When the invocation prompt asks you to tag each finding `[admit: <source>]` / `[refute: <source>]` / `[abstain: <why>]` — the three-way claim disposition (#2229) — that request is authoritative **for that call** and REPLACES the RESEARCH.md contract: return the 3–5 tagged findings **inline in your response**, do **not** write a RESEARCH.md file, and do **not** use the *Research Complete* structured return. Derive each disposition from the same source work you already do:
 
 - `[admit: <source>]` — a finding you would tag `[VERIFIED]` (tool-confirmed AND from a source authoritative for *this* claim) **and** which survived your prompted-to-refute attempt.
 - `[refute: <source>]` — a primary source authoritative for the claim contradicts it; give the correction, with the source.
@@ -486,7 +486,7 @@ Verified patterns from official sources:
 ### Sampling Rate
 - **Per task commit:** `{quick run command}`
 - **Per wave merge:** `{full suite command}`
-- **Phase gate:** Full suite green before `/gsd:verify-work`
+- **Phase gate:** Full suite green before `/skill:gsd-verify-work`
 
 ### Wave 0 Gaps
 - [ ] `{tests/test_file.py}` — covers REQ-{XX}
@@ -898,7 +898,7 @@ Research complete. Planner can now create PLAN.md files.
 [What's needed to continue]
 ```
 
-## Quick Claim-Disposition Pass (`/gsd:explore`)
+## Quick Claim-Disposition Pass (`/skill:gsd-explore`)
 
 Not the templates above — an inline return, no RESEARCH.md and no phase/confidence header. 3–5 findings, each on its own line, each carrying exactly one disposition tag (see **Claim-disposition mode**):
 

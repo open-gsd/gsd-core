@@ -68,7 +68,7 @@
       "skills",
       "commands"
     ],
-    "commandStyle": "slash-hyphen",
+    "commandStyle": "skill-slash",
     "hooksSurface": "none",
     "extensionEvents": "pi",
     "sandboxTier": "none",
