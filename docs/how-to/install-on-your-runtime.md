@@ -86,7 +86,7 @@ claude plugin install gsd-core
 
 **Command namespace**
 
-Plugin workflows are skills, namespaced as `/gsd-core:gsd-<command>` — for example, `/gsd-core:gsd-plan-phase`. Each workflow is registered once, so `claude plugin details gsd-core` lists 72 skills with no duplicates (#4860). This is distinct from the classic npm/file-copy installer, which exposes commands as `/gsd:<command>`. Use whichever namespace corresponds to your install method. If you used the earlier `/gsd-core:<command>` spelling (for example `/gsd-core:plan-phase`), switch to `/gsd-core:gsd-<command>`.
+Plugin workflows are skills, namespaced as `/gsd-core:gsd-<command>` — for example, `/gsd-core:gsd-plan-phase`. Each workflow is registered once, so `claude plugin details gsd-core` lists 72 skills with no duplicates (#4860). This is distinct from the classic npm/file-copy installer, which exposes commands as `/gsd-<command>`. Use whichever namespace corresponds to your install method. If you used the earlier `/gsd-core:<command>` spelling (for example `/gsd-core:plan-phase`), switch to `/gsd-core:gsd-<command>`.
 
 **Lifecycle**
 
@@ -227,6 +227,8 @@ kimi --agent-file ~/.agents/agents/gsd.yaml
 > ```bash
 > npx @opengsd/gsd-core@latest --kimi-code --global
 > ```
+>
+> In Kimi Code, run a GSD command as `/gsd-<command>`; if a built-in or plugin command has the same name, run it as `/skill:gsd-<command>`.
 >
 > `--config-dir` and `KIMI_CONFIG_DIR` select the *skills* root only. They do **not** move the native `config.toml` that carries GSD's `[[hooks]]` block — that root is chosen by the runtime (`~/.kimi` for `--kimi` via `KIMI_SHARE_DIR`, `~/.kimi-code` for `--kimi-code` via `KIMI_CODE_HOME`). Running `--kimi --config-dir ~/.kimi-code` therefore puts your skills under `~/.kimi-code` while the hooks still land in `~/.kimi` — the exact split that left orphaned hooks behind before 1.10.0. See [Migrating from `--kimi` to `--kimi-code`](../migration/kimi-to-kimi-code.md), which also covers reclaiming artifacts an older install already wrote.
 

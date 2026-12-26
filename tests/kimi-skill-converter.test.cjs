@@ -71,9 +71,12 @@ describe('convertClaudeCommandToKimiSkill', () => {
 
     assert.equal(
       (result.match(/\/skill:gsd-new-project/g) || []).length,
-      5,
-      'self invocation hint and all supported source invocation forms are emitted'
+      4,
+      'self invocation hint and every invocation form in the source are emitted'
     );
+    // #6054 (ADR-4909 D5): a bare `gsd:<cmd>` names the skill (`name:`, `Skill(skill=...)`), so it
+    // takes the skill's name, not the invocation a user types.
+    assert.ok(result.includes('Invoke gsd-new-project from bare colon form.'), 'bare colon form is the skill name');
     assert.ok(!result.includes('/gsd:new-project'), 'slash colon form is removed');
     assert.ok(!result.includes('gsd:new-project'), 'bare colon form is removed');
     assert.ok(!result.includes('/gsd-new-project'), 'slash hyphen form is removed');

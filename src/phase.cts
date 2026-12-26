@@ -152,7 +152,7 @@ import frontmatterMod = require('./frontmatter.cjs');
 import stateMod = require('./state.cjs');
 import { scrubGitLocationEnv, platformEnsureDir, platformWriteSync, platformReadSync, platformReadBytesSync, platformRestoreFileSync, retryRenameSync, entryTakenByAnother, contentChangedAfterNormalize, normalizeContent, markdownWritePrior } from './shell-command-projection.cjs';
 import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from './planning-document.cjs';
-import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
+import { formatGsdSlash, resolveRuntime, runtimeCommand } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
 import { countsToWrite } from './state-document.cjs';
@@ -7862,12 +7862,12 @@ function auditArtifactWarnings(ctx: ProjectContext, phaseFullDir: string): strin
       const skill = hook.ref?.skill ?? hook.capId;
       const found = files.filter((f) => f === artifact || f.endsWith(`-${artifact}`)).sort()[0];
       if (!found) {
-        out.push(`${artifact}: missing — the ${hook.capId} audit (/gsd:${skill}) never ran for this phase, and a verify:post step cannot block the close (#4972)`);
+        out.push(`${artifact}: missing — the ${hook.capId} audit (${runtimeCommand(ctx.projectRoot, skill)}) never ran for this phase, and a verify:post step cannot block the close (#4972)`);
         continue;
       }
       const fm = frontmatterMod.extractFrontmatter(fs.readFileSync(path.join(phaseFullDir, found), 'utf-8')) as Record<string, unknown>;
       if (typeof fm['status'] === 'string' && fm['status'].trim().toLowerCase() === 'draft') {
-        out.push(`${found}: status is still draft — the ${hook.capId} audit (/gsd:${skill}) was not completed (#4972)`);
+        out.push(`${found}: status is still draft — the ${hook.capId} audit (${runtimeCommand(ctx.projectRoot, skill)}) was not completed (#4972)`);
       }
       const open = Number(fm['threats_open']);
       if (artifact === 'SECURITY.md' && Number.isFinite(open) && open > 0) {

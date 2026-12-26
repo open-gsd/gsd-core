@@ -13,8 +13,8 @@ Read all files referenced by the invoking prompt's execution_context before star
 <step name="parse_arguments">
 Parse the command arguments:
 - Argument is the phase number to remove (integer or decimal); `--ws <name>` is not part of it
-- Example: `/gsd-remove-phase 17` → phase = 17
-- Example: `/gsd-remove-phase 16.1` → phase = 16.1
+- Example: `/gsd:phase --remove 17` → phase = 17
+- Example: `/gsd:phase --remove 16.1` → phase = 16.1
 
 Each block below that needs the number reads it from the arguments into `target` itself, and stops unless it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Never write typed text into a block.
 
@@ -22,8 +22,8 @@ If no argument provided:
 
 ```
 ERROR: Phase number required
-Usage: /gsd-remove-phase <phase-number>
-Example: /gsd-remove-phase 17
+Usage: /gsd:phase --remove <phase-number>
+Example: /gsd:phase --remove 17
 ```
 
 Exit.

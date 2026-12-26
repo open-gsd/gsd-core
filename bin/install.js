@@ -26,7 +26,6 @@ const {
 // and passed down to convertClaudeCommandToClaudeSkill, avoiding repeated
 // fs.readdirSync + RegExp work for every skill.
 const {
-  transformContentToHyphen,
   readGsdCommandNames,
 } = require('../gsd-core/bin/lib/command-roster.cjs');
 const {
@@ -94,33 +93,10 @@ const INSTALLED_HOOK_FILES = new Set(_HOOKS_TO_COPY);
 // resolveNodeRunner, applySettingsJsonHooks, etc.).
 const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
-/**
- * #3677 predicate — true when an agent body needs `/gsd:<cmd>` → `/gsd-<cmd>`
- * normalization at install time. Descriptor-driven
- * (capabilities/<runtime>/capability.json -> runtime.hostBehaviors.hyphenNameAgentBody)
- * instead of a hardcoded runtime allow-list (ADR-1239 / #2086). Sibling fixes
- * #3583 / #3629 covered SKILL.md bodies, #3584 / #3606 covered runtime
- * emissions — this is the agent-body surface (#3677).
- *
- * Unknown / future runtimes that don't declare the flag default to "no
- * rewrite" (better to leak than to mangle a runtime whose namespace
- * behavior we haven't verified).
- */
-function shouldNormalizeHyphenNamespaceInAgentBody(runtime) {
-  if (typeof runtime !== 'string' || runtime === '') return false;
-  return hostBehaviorsFor(runtime).hyphenNameAgentBody === true;
-}
-
-/**
- * #3677 helper — applies the hyphen-namespace transform iff the predicate
- * says so. Pure function; safe to call unconditionally from the install
- * loop. Returns the input unchanged for runtimes that self-convert or
- * intentionally keep colon refs.
- */
-function normalizeAgentBodyForRuntime(content, runtime, cmdNames) {
-  if (!shouldNormalizeHyphenNamespaceInAgentBody(runtime)) return content;
-  return transformContentToHyphen(content, cmdNames);
-}
+// The one rewrite of `/gsd:<cmd>` to the form a runtime registers (ADR-4909 D5, #6054).
+const { rewriteCommandForms } = runtimeArtifactConversion;
+// Names a command in the form a runtime registers, for the installer's own messages (#6054).
+const { formatGsdSlash, formatCommandsInText } = require('../gsd-core/bin/lib/runtime-slash.cjs');
 
 // Colors
 const cyan = '\x1b[36m';
@@ -337,7 +313,7 @@ const GSD_COPILOT_HOOK_FILE = 'gsd-session.json';
 const GSD_COPILOT_SESSION_MSG_PRESENT =
   'GSD: .planning/STATE.md present - review the current phase and any blockers before acting.';
 const GSD_COPILOT_SESSION_MSG_ABSENT =
-  'GSD: no .planning/ workflow found - run /gsd-new-project to start a tracked workflow.';
+  `GSD: no .planning/ workflow found - run ${formatGsdSlash('new-project', 'copilot')} to start a tracked workflow.`;
 const GSD_COPILOT_SESSION_HOOK_BASH =
   'if [ -f .planning/STATE.md ]; then ' +
   `printf '%s' '{"additionalContext":"${GSD_COPILOT_SESSION_MSG_PRESENT}"}'; else ` +
@@ -2179,8 +2155,8 @@ function convertClaudeToCopilotContent(content, isGlobal = false) {
   }
   c = c.replace(/\.\/\.claude\//g, './.github/');
   c = c.replace(/\.claude\//g, '.github/');
-  // CONV-07: Command name conversion (all gsd: references → gsd-)
-  c = c.replace(/gsd:(?!\s)/g, 'gsd-');
+  // CONV-07: Command name conversion
+  c = rewriteCommandForms(c, 'copilot');
   // Runtime-neutral agent name replacement (#766)
   c = neutralizeAgentReferences(c, 'copilot-instructions.md');
   return c;
@@ -2295,13 +2271,13 @@ function convertClaudeCommandToClaudeSkill(content, skillName, runtime = null, c
   // is optional and pre-computed by the caller for performance; direct test
   // calls fall back to reading the list.
   const names = cmdNames || readGsdCommandNames();
-  const normalizedBody = transformContentToHyphen(body, names);
+  const normalizedBody = rewriteCommandForms(body, 'claude', names);
 
   // #4324: the description is the text the host's skill picker renders, so it
   // needs the same hyphen normalisation the body gets — otherwise a `/gsd:<cmd>`
   // mention in a command description ships the retired colon form to the user.
-  const description = transformContentToHyphen(
-    extractFrontmatterField(frontmatter, 'description') || '', names,
+  const description = rewriteCommandForms(
+    extractFrontmatterField(frontmatter, 'description') || '', 'claude', names,
   );
   const argumentHint = extractFrontmatterField(frontmatter, 'argument-hint');
   const agent = extractFrontmatterField(frontmatter, 'agent');
@@ -2366,40 +2342,8 @@ function normalizeKimiSkillName(skillName) {
   return text || 'gsd-command';
 }
 
-function convertGsdCommandReferencesToKimiSkillInvocations(content, cmdNames) {
-  if (!Array.isArray(cmdNames) || cmdNames.length === 0) return content;
-  const commands = [...cmdNames].sort((a, b) => b.length - a.length).map(escapeRegExp);
-  const commandGroup = commands.join('|');
-  const colonPattern = new RegExp(`(?<![A-Za-z0-9_/:.-])/?gsd:(${commandGroup})(?=[^A-Za-z0-9_-]|$)`, 'g');
-  const hyphenPattern = new RegExp(`(?:/|\\$)gsd-(${commandGroup})(?=[^A-Za-z0-9_-]|$)`, 'g');
-
-  return content
-    .replace(colonPattern, (_, cmd) => `/skill:gsd-${cmd}`)
-    .replace(hyphenPattern, (_, cmd) => `/skill:gsd-${cmd}`);
-}
-
-// DEFECT.GENERATIVE-FIX: this body is mirrored in
-// src/runtime-artifact-conversion.cts's convertClaudeCommandToKimiSkill (dead
-// for the live skills-install path, which routes here via
-// install-engine.cts's SKILLS_CONVERTER_REGISTRY through the kimi capability
-// descriptor's artifactLayout `converter: "convertClaudeCommandToKimiSkill"`;
-// kept for bin/install.js's own module-level export/test surface). Neither
-// copy re-exports the other — mirror any behavior change into both. Guarded
-// by the output-parity test in tests/runtime-converters.test.cjs (#2095).
-function convertClaudeCommandToKimiSkill(content, skillName, _runtime = null, cmdNames = null) {
-  const { frontmatter, body } = extractFrontmatterAndBody(content);
-  const kimiSkillName = normalizeKimiSkillName(skillName);
-  const names = cmdNames || readGsdCommandNames();
-  const description = frontmatter
-    ? extractFrontmatterField(frontmatter, 'description') || `Run GSD workflow ${kimiSkillName}.`
-    : `Run GSD workflow ${kimiSkillName}.`;
-  const normalizedBody = convertGsdCommandReferencesToKimiSkillInvocations(
-    frontmatter ? body : content,
-    names
-  );
-
-  return `---\nname: ${kimiSkillName}\ndescription: ${yamlQuote(toSingleLine(description))}\n---\nInvoke this Kimi skill with \`/skill:${kimiSkillName}\`.\n\n${normalizedBody}`;
-}
+// One converter: this export and the live skills install use the same code (#2095).
+const { convertClaudeCommandToKimiSkill } = runtimeArtifactConversion;
 
 const KIMI_CANONICAL_GSD_AGENT_RE = /^gsd-[a-z0-9-]+$/;
 
@@ -2773,9 +2717,7 @@ const claudeToCursorTools = {
 };
 
 function convertSlashCommandsToCursorSkillMentions(content) {
-  // Keep leading "/" for slash commands; only normalize gsd: -> gsd-.
-  // This preserves rendered "next step" commands like "/gsd-execute-phase 17".
-  return content.replace(/gsd:(?!\s)/gi, 'gsd-');
+  return rewriteCommandForms(content, 'cursor');
 }
 
 function convertClaudeToCursorMarkdown(content) {
@@ -2894,9 +2836,7 @@ function convertClaudeAgentToCursorAgent(content) {
 // tests/enh-1511-rewrite-engine-relocation.test.cjs asserts reference identity.
 
 function convertSlashCommandsToTraeSkillMentions(content) {
-  return content.replace(/\/gsd:([a-z0-9-]+)/g, (_, commandName) => {
-    return `/gsd-${commandName}`;
-  });
+  return rewriteCommandForms(content, 'trae');
 }
 
 function convertClaudeToTraeMarkdown(content, pathPrefix) {
@@ -3029,9 +2969,7 @@ function convertClaudeAgentToTraeAgent(content, _isGlobal, meta) {
 }
 
 function convertSlashCommandsToCodebuddySkillMentions(content) {
-  return content.replace(/\/gsd:([a-z0-9-]+)/g, (_, commandName) => {
-    return `/gsd-${commandName}`;
-  });
+  return rewriteCommandForms(content, 'codebuddy');
 }
 
 function convertClaudeToCodebuddyMarkdown(content) {
@@ -3176,7 +3114,7 @@ function convertClaudeCommandToClineSkill(content, skillName, runtime = null, cm
   // Hyphen-normalise /gsd:<cmd> → gsd-<cmd> references in the body, then
   // apply Cline-specific markdown rewrites (.claude/→.cline/, etc.).
   const names = cmdNames || readGsdCommandNames();
-  const normalizedBody = transformContentToHyphen(body, names);
+  const normalizedBody = rewriteCommandForms(body, 'cline', names);
   const clineBody = convertClaudeToCliineMarkdown(normalizedBody);
 
   // Extract description; fall back to a generic string if absent.
@@ -3184,7 +3122,7 @@ function convertClaudeCommandToClineSkill(content, skillName, runtime = null, cm
   if (!description) description = `Run GSD workflow ${skillName}.`;
   description = toSingleLine(description);
   // #4324: same reason as the Claude skill converter above.
-  description = transformContentToHyphen(description, names);
+  description = rewriteCommandForms(description, 'cline', names);
   // Cline documented max is 1024 code points (not UTF-16 code units).
   // Use Array.from to iterate by code point so that multibyte characters
   // (e.g. emoji, astral-plane chars) are never split, which would produce
@@ -4111,26 +4049,10 @@ function convertClaudeToPiMarkdown(content, ctx) {
   return projectNamedDispatchToStructuralDelegate(content, dispatch, toolConfig);
 }
 
+// Sources author `/gsd:<cmd>`; an input text may also hold `/gsd-<cmd>`. Known command names only,
+// with path boundaries, so `"$RUN_DIR"/gsd-review-*.md` and `gsd-tools` stay (#6054).
 function convertSlashCommandsToCodexSkillMentions(content) {
-  // Colon-style /gsd: never appears as a filesystem path segment, so no boundary guard is needed (unlike the hyphen-style below).
-  let converted = content.replace(/\/gsd:([a-z0-9-]+)/gi, (_, commandName) => {
-    return `$gsd-${String(commandName).toLowerCase()}`;
-  });
-  // Convert hyphen-style command references (workflow output) to Codex $ prefix.
-  // A real /gsd-<cmd> MENTION is defined positively by two boundaries, so any
-  // in-path occurrence is excluded by construction (no denylist of preceding
-  // chars to maintain — see #712, supersedes the #637/#704 lookbehind treadmill):
-  //   1. Left boundary: opens at start-of-string, whitespace, or an inline-prose
-  //      delimiter (backtick/quote/paren/bracket) — e.g. `/gsd-execute-phase`.
-  //   2. Right boundary: the command token is NOT followed by a path separator
-  //      `/` (a path continues: `/gsd-core/bin/...`; a command does not). The
-  //      `(?![a-z0-9/-])` also blocks regex backtracking to a shorter command.
-  // This converts backtick-wrapped MENTIONS (`/gsd-foo`) while leaving backtick-
-  // wrapped PATHS (`/gsd-core/workflows/update.md`) untouched (#712).
-  converted = converted.replace(/(?<=^|[\s`"'([])\/gsd-([a-z0-9-]+)(?![a-z0-9/-])/gi, (_, commandName) => {
-    return `$gsd-${String(commandName).toLowerCase()}`;
-  });
-  return converted;
+  return formatCommandsInText(content, 'codex');
 }
 
 const CODEX_GSD_TOOLS_INVOCATION = 'node "$HOME/.codex/gsd-core/bin/gsd-tools.cjs"';
@@ -8163,8 +8085,7 @@ function convertClaudeToOpencodeFrontmatter(content, { isAgent = false, modelOve
   convertedContent = convertedContent.replace(/\bAskUserQuestion\b/g, 'question');
   convertedContent = convertedContent.replace(/\bSlashCommand\b/g, 'skill');
   convertedContent = convertedContent.replace(/\bTodoWrite\b/g, 'todowrite');
-  // Replace /gsd-command colon variant with /gsd-command for opencode (flat command structure)
-  convertedContent = convertedContent.replace(/\/gsd:/g, '/gsd-');
+  convertedContent = rewriteCommandForms(convertedContent, 'opencode');
   // Replace ~/.claude and $HOME/.claude with OpenCode's config location
   convertedContent = runtimeArtifactConversion.rewriteOpencodeHomeForms(convertedContent);
   // #4779: project-skills locator and launcher reinstall hint (single owner in the conversion module)
@@ -8353,8 +8274,7 @@ function convertClaudeToKiloFrontmatter(content, { isAgent = false, modelOverrid
   convertedContent = convertedContent.replace(/\bAskUserQuestion\b/g, 'question');
   convertedContent = convertedContent.replace(/\bSlashCommand\b/g, 'skill');
   convertedContent = convertedContent.replace(/\bTodoWrite\b/g, 'todowrite');
-  // Replace /gsd-command colon variant with /gsd-command for Kilo (flat command structure)
-  convertedContent = convertedContent.replace(/\/gsd:/g, '/gsd-');
+  convertedContent = rewriteCommandForms(convertedContent, 'kilo');
   // Replace ~/.claude and $HOME/.claude with Kilo's config location
   convertedContent = convertedContent.replace(/~\/\.claude\b/g, '~/.config/kilo');
   convertedContent = convertedContent.replace(/\$HOME\/\.claude\b/g, '$HOME/.config/kilo');
@@ -8717,7 +8637,6 @@ const RUNTIME_CONTENT_DISPATCH = {
   cursor: {
     md: (content) => convertClaudeToCursorMarkdown(content),
     js: (content) => {
-      content = content.replace(/gsd:(?!\s)/gi, 'gsd-');
       content = content.replace(/\.claude\/skills\//g, '.cursor/skills/');
       content = content.replace(/CLAUDE\.md/g, '.cursor/rules/');
       content = content.replace(/\bClaude Code\b/g, 'Cursor');
@@ -8728,7 +8647,6 @@ const RUNTIME_CONTENT_DISPATCH = {
     md: (content) => convertClaudeToWindsurfMarkdown(content),
     js: (content) => {
       // Workspace skills install to .devin/ (Devin Desktop preferred dir, #1085).
-      content = content.replace(/gsd:(?!\s)/gi, 'gsd-');
       content = content.replace(/\.claude\/skills\//g, '.devin/skills/');
       content = content.replace(/CLAUDE\.md/g, '.devin/rules');
       content = content.replace(/\bClaude Code\b/g, 'Windsurf');
@@ -8740,9 +8658,6 @@ const RUNTIME_CONTENT_DISPATCH = {
     mdShieldsPrefix: true,
     md: (content, ctx) => convertClaudeToTraeMarkdown(content, ctx && ctx.pathPrefix),
     js: (content) => {
-      content = content.replace(/\/gsd:([a-z0-9-]+)/g, (_, commandName) => {
-        return `/gsd-${commandName}`;
-      });
       content = content.replace(/\.claude\/skills\//g, '.trae/skills/');
       // #2658: the full dot-claude-slash-prefixed instruction-file path must
       // be replaced before the bare instruction-filename fallback, or the
@@ -9002,12 +8917,9 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
         content = _stampNonClaudeRuntimeDefaults(content, runtime);
       }
 
-      // #3683 — normalize /gsd:<cmd> → /gsd-<cmd> in any body passing through
-      // copyWithPathReplacement for runtimes that register commands under the
-      // hyphen form; normalizeAgentBodyForRuntime self-gates on
-      // shouldNormalizeHyphenNamespaceInAgentBody(runtime) and is a no-op for
-      // colon-canonical / self-converting runtimes.
-      content = normalizeAgentBodyForRuntime(content, runtime, readGsdCommandNames());
+      // #3683 / #6054 — every body passing through copyWithPathReplacement names
+      // commands in the form this runtime registers.
+      content = rewriteCommandForms(content, runtime, readGsdCommandNames());
 
       // Apply per-runtime .md converter (if any)
       // #5715: the generic pass above emitted `pathPrefix`; shield it from the converter
@@ -12110,7 +12022,7 @@ function reportLocalPatches(configDir, runtime = DEFAULT_RUNTIME) {
   try { meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')); } catch { return []; }
 
   if (meta.files && meta.files.length > 0) {
-    const reapplyCommand = hostBehaviorsFor(runtime).reapplyCommand || '/gsd-update --reapply';
+    const reapplyCommand = hostBehaviorsFor(runtime).reapplyCommand || `${formatGsdSlash('update', runtime)} --reapply`;
     console.log('');
     const fromLabel = meta.from_version ? ' (from v' + meta.from_version + ')' : ' (from a first install)';
     console.log('  ' + yellow + 'Local patches detected' + reset + fromLabel + ':');
@@ -13182,7 +13094,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // Non-fatal: install proceeds. But on the Claude-global layout walk-up
       // also fails (no commands/gsd source tree), so a silent write failure
       // still leaves /gsd-surface broken at runtime — warn so it's diagnosable.
-      console.warn(`  ${yellow}!${reset} Could not write .gsd-source marker (${err.message}); /gsd-surface list/status may fail`);
+      console.warn(`  ${yellow}!${reset} Could not write .gsd-source marker (${err.message}); ${formatGsdSlash('surface', runtime)} list/status may fail`);
     }
   }
 
@@ -13443,11 +13355,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
 
     // Write each command as gsd-<stem>.md (flat, hyphen-prefixed)
     let cmdCount = 0;
-    const rewriteCommand = (source) => normalizeAgentBodyForRuntime(
-      _applyRuntimeRewrites(source, runtime, pathPrefix, isGlobal, getCommitAttribution(runtime)),
-      runtime,
-      cmdNames,
-    );
+    const rewriteCommand = (source) =>
+      _applyRuntimeRewrites(source, runtime, pathPrefix, isGlobal, getCommitAttribution(runtime));
     for (const planned of planFlatCommands(gsdSrc, commandsDir)) {
       applyPlannedFiles([planned], { rootDir: targetDir, transforms: { command: rewriteCommand } });
       cmdCount++;
@@ -13718,7 +13627,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   const stampGsdVersion = (content) => content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
   // The content transforms the planned hook entries name.
   const hookTransforms = {
-    'version-stamp': stampGsdVersion,
+    // .sh hooks: the version stamp, and the runtime's command form (#6054).
+    'version-stamp': (content) => rewriteCommandForms(stampGsdVersion(content), runtime),
     'hook-script': (source) => {
       const configDirReplacement = getConfigDirFromHome(runtime, isGlobal);
       // A function replacement: `$&` in a config-dir name is not a replacement pattern.
@@ -13735,10 +13645,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
         content = content.replace(/CLAUDE\.md/g, _b2['CLAUDE.md']);
         content = content.replace(/\bClaude Code\b/g, _b2['Claude Code']);
       }
-      // #376: rewrite gsd: → gsd- for hyphen-namespace runtimes
-      if (shouldNormalizeHyphenNamespaceInAgentBody(runtime)) {
-        content = content.replace(/gsd:(?!\s)/gi, 'gsd-');
-      }
+      // #376 / #6054: hooks name commands in the form this runtime registers
+      content = rewriteCommandForms(content, runtime);
       return stampGsdVersion(content);
     },
   };
@@ -14385,7 +14293,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // they require (#4087, #4098). The helpers come from the scripts THIS install stages, never
       // from a file an earlier install left behind.
       const codexHooks = planCodexHooks({ runtime, scope: _installScopeId, configDir: targetDir, packageRoot: src });
-      const codexHookTransform = (content) => content
+      const codexHookTransform = (content) => rewriteCommandForms(content, runtime)
         .replace(/'\.claude'/g, () => configDirReplacement)
         .replace(/\/\.claude\//g, `/${getDirName(runtime)}/`)
         .replace(/\.claude\//g, `${getDirName(runtime)}/`)
@@ -14396,7 +14304,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
         rootDir: targetDir,
         transforms: {
           'hook-script': codexHookTransform,
-          'version-stamp': (content) => content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version),
+          'version-stamp': (content) => rewriteCommandForms(content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version), runtime),
         },
       });
       // #2544: hooks/dist existing is not the same as an allowlisted file landing in it.
@@ -16428,11 +16336,8 @@ function installAllRuntimes(runtimes, isGlobal, isInteractive) {
 // converter functions when called from within the CLI path (circular require).
 // The main() block below is gated on !GSD_TEST_MODE, as before.
 module.exports = {
-    // #3677 — hyphen-namespace normalization seam for agent bodies
-    shouldNormalizeHyphenNamespaceInAgentBody,
     // #3664: --config-dir foreign-agent-destination warning (warn-and-proceed)
     warnIfForeignAgentDest,
-    normalizeAgentBodyForRuntime,
     yamlIdentifier,
     getCodexSkillAdapterHeader,
     convertClaudeCommandToCursorSkill,
