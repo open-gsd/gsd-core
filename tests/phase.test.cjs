@@ -21849,7 +21849,8 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
   const OTHER = `Another program changed ROADMAP.md, so it cannot be told whether the removal of ${WHO} rewrote it.`;
   const UNKNOWN = ['It cannot be told whether that removal rewrote ROADMAP.md, because its record cannot be read',
     'holds the ROADMAP.md from before', 'before anything else', 'Only when they have the same numbers'];
-  const NO_RECORD = [WHO, 'new number', 'then retry', 'is done'];
+  // The refusal itself says "may already carry new numbers"; only the names are not to be listed.
+  const NO_RECORD = [WHO, 'carry new numbers now', 'then retry', 'is done'];
   const WAITING = ['.removing-02-beta', 'phases/03-gamma'];
   const RENAMED = ['.removing-02-beta', 'phases/02-gamma'];
 
