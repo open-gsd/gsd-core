@@ -30257,8 +30257,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   //   `F:`         read; the first in the document
   //   `**F**:`     read by none, until the command writes it
   //   empty value  gives nothing
-  //   `Phase:`     read from `## Current Position` only (`place` pos; `twin` is
-  //                a section of the same text above it, `later` the archive)
+  //   `Phase:`     read from `## Current Position` only (`place` pos, not twin)
   //   number       `Current Phase:`, else the `Phase:` line's
   //   name         `Current Phase Name:`, else the `Phase:` line's
   //   description  `Last Activity Description:`, else the activity line's prose
@@ -30362,7 +30361,6 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     }
     const sync = gives(after.map((line, i) => (written(line, i) ? readable(line) : line))
       .filter((_line, i) => !barred.has(i)), true);
-    const unchanged = after.every((line, i) => line.value === lines[i].value);
     const want = {};
     const conflicts = [];
     // The number first: a name no line gives goes with it.
@@ -30386,8 +30384,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
         // a label whose earlier line holds text is not read.
         want[key] = sync[key];
       } else if (key === 'current_phase_name') {
-        const phase = 'current_phase' in want ? want.current_phase
-          : (!unchanged && actual.current_phase) || stored.current_phase;
+        // A number no written line feeds keeps its stored key.
+        const phase = 'current_phase' in want ? want.current_phase : stored.current_phase;
         const stays = phase === stored.current_phase || samePhase(phase, stored.current_phase);
         want[key] = stays ? stored[key] : undefined;
       } else if (before[key] !== undefined && !KEPT.has(key)) {

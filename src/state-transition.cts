@@ -1893,7 +1893,7 @@ type Frontmatter = Record<string, FrontmatterValue>;
  *
  * ADR-1372 T6: tokenizeHeadings-based locator (fence-aware).
  */
-function locateCurrentPosition(body: string): { start: number; end: number } | null {
+export function locateCurrentPosition(body: string): { start: number; end: number } | null {
   const hs = tokenizeHeadings(body);
   const idx = hs.findIndex(h => h.level === 2 && /^current\s+position$/i.test(h.text));
   if (idx === -1) return null;
