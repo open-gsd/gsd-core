@@ -15,7 +15,7 @@ applicable)"
 
 ## Check 8e — VALIDATION.md Existence (Gate)
 
-Before running checks 8a-8d, verify VALIDATION.md exists:
+Before running checks 8a-8d, verify VALIDATION.md exists. Set `PHASE_DIR` to the phase directory (`phase_dir` from `init.phase-op`), single-quoted with each `'` written `'\''`:
 
 ```bash
 ls "${PHASE_DIR}"/*-VALIDATION.md 2>/dev/null

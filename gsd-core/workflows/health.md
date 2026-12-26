@@ -34,6 +34,8 @@ if arguments contain "--context"; then
 fi
 ```
 
+Set `REPAIR_FLAG` and `BACKFILL_FLAG` as above (each the literal flag or empty) in the block that reads them: shell variables do not survive between blocks.
+
 If `CONTEXT_MODE` is set, jump to the `context_check` step and skip the
 integrity validation steps. The two modes are orthogonal — context utilization
 has nothing to do with `.planning/` directory health.
@@ -47,6 +49,7 @@ approximate `tokensUsed` and the active model's `contextWindow`. Use the values
 visible in your runtime (Claude Code's `/context` slash command output, or the
 model's own session telemetry). If the runtime exposes neither, prompt the user
 once via AskUserQuestion for both numbers.
+Set `TOKENS_USED` and `CONTEXT_WINDOW` to them in the block below, only if each matches `^[0-9]+$`, else stop.
 
 **TEXT_MODE fallback:** when `text_mode` is true (config or `--text` flag) the
 runtime is non-Claude (Codex, Antigravity, etc.) and `AskUserQuestion` is not

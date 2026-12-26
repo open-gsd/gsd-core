@@ -225,6 +225,8 @@ if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 
 **Branch creation:**
 
+Set `BRANCHING_STRATEGY`, `PHASE_BRANCH_TEMPLATE`, `MILESTONE_BRANCH_TEMPLATE`, `PHASE_NAME`, `PADDED_PHASE`, `MILESTONE_NAME` and `MILESTONE_VERSION` to the values from the JSON above, each single-quoted with every `'` written `'\''`.
+
 ```bash
 # For phase strategy
 if [ "$BRANCHING_STRATEGY" = "phase" ]; then

@@ -222,6 +222,8 @@ If `--dry-run` (or no flag): skip this step entirely and exit after printing the
 
 For each destination with changes:
 
+Set `CREATE_LIST`, `UPDATE_LIST` and `REMOVE_LIST` to this destination's skill names (space-separated, from the diff, single-quoted) in this block.
+
 ```bash
 # Bind DEST_ROOT for this iteration's destination (see Step 3's identical
 # re-resolution note — Step 2 already validated this resolves successfully).
@@ -242,6 +244,10 @@ mkdir -p "$DEST_ROOT"
 # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
 # `$VAR` word-splits under bash but not zsh, collapsing every element onto
 # one iteration there.
+# Every name is checked before the first `rm -rf`.
+for SKILL in $(printf '%s' "$CREATE_LIST") $(printf '%s' "$UPDATE_LIST") $(printf '%s' "$REMOVE_LIST"); do
+  [[ "$SKILL" =~ ^gsd-[A-Za-z0-9._-]+$ ]] || { printf 'error: not a gsd skill name: %s\n' "$SKILL" >&2; exit 1; }
+done
 for SKILL in $(printf '%s' "$CREATE_LIST") $(printf '%s' "$UPDATE_LIST"); do
   rm -rf "$DEST_ROOT/$SKILL"
   cp -r "$SRC_SKILLS_ROOT/$SKILL" "$DEST_ROOT/$SKILL"

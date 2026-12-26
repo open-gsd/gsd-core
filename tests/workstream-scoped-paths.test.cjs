@@ -849,7 +849,7 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
         const rel = `${WORKFLOWS}/${skill.replace(/^gsd-/, '')}.md`;
         if (!fs.existsSync(path.join(ROOT, rel))) return true;
         const text = read(rel);
-        return !/\$ARGUMENTS\r?\nGSD_ARGS_END/.test(text) || !text.includes('GSD_WS=$(echo " $GSD_ARGS"');
+        return !/\$ARGUMENTS\r?\nGSD_ARGS_END/.test(text) || !text.includes('GSD_WS=$(echo -E " $GSD_ARGS "');
       });
     assert.deepEqual(unbound, [], 'set GSD_WS from $ARGUMENTS in the workflow, or add the skill to NOT_WORKSTREAM_SCOPED with a reason');
   });

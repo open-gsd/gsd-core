@@ -144,6 +144,8 @@ zero — the matrix is the durable subtraction record.
 
 ## Detector CLI
 
+Set `PHASE_SCOPE` and `API_COVERAGE_BIN` to the phase's scope text (single-quoted, each `'` written `'\''`) and the detector path below.
+
 ```bash
 echo "$PHASE_SCOPE" | node "$API_COVERAGE_BIN" --json
 # $API_COVERAGE_BIN = <gsd-core/bin>/lib/api-coverage.cjs, resolved from
