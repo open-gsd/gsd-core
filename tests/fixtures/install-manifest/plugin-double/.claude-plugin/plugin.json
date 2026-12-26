@@ -1,0 +1,5 @@
+{
+  "name": "plugin-double",
+  "commands": "./commands/gsd/",
+  "skills": "./skills/"
+}
