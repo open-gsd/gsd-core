@@ -41,8 +41,22 @@ export const PS_RUNNER_TAIL = '; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXIT
 // The inside of a PowerShell single-quoted literal, where every quote character is doubled (powerShellQuote).
 const PS_LITERAL_BODY = "(?:[^'\\u2018-\\u201B]|''|\\u2018\\u2018|\\u2019\\u2019|\\u201A\\u201A|\\u201B\\u201B)*";
 export const PS_LITERAL = new RegExp(`^'(${PS_LITERAL_BODY})'$`);
-export const PS_PROJECT_EXPR = new RegExp(`^\\(\\$env:CLAUDE_PROJECT_DIR \\+ '(${PS_LITERAL_BODY})'\\)$`);
-export const PS_HOME_EXPR = new RegExp(`^\\(\\$HOME \\+ '(${PS_LITERAL_BODY})'\\)$`);
+// The script argument under a variable, in double quotes or joined to a literal. GSD writes these two variables, in this
+// letter case and without braces; the reader and parsePowerShellScript take the spellings from here.
+const psQuoted = (variable: string) => new RegExp(`^"\\$${variable}(\\/[^"\\u201C-\\u201E]*)"$`);
+const psJoined = (variable: string) => new RegExp(`^\\(\\$${variable} \\+ '(${PS_LITERAL_BODY})'\\)$`);
+export const PS_PROJECT_QUOTED = psQuoted('env:CLAUDE_PROJECT_DIR');
+export const PS_HOME_QUOTED = psQuoted('HOME');
+export const PS_PROJECT_EXPR = psJoined('env:CLAUDE_PROJECT_DIR');
+export const PS_HOME_EXPR = psJoined('HOME');
+// [quoted, joined, the variable as read, whether PowerShell leaves it unset]. The last two are the mirror images:
+// PowerShell sets neither `$CLAUDE_PROJECT_DIR` nor, on Windows, `$env:HOME`.
+const PS_VARIABLES: ReadonlyArray<readonly [RegExp, RegExp, string, boolean]> = [
+  [PS_HOME_QUOTED, PS_HOME_EXPR, '$HOME', false],
+  [PS_PROJECT_QUOTED, PS_PROJECT_EXPR, '$CLAUDE_PROJECT_DIR', false],
+  [psQuoted('env:HOME'), psJoined('env:HOME'), '$HOME', true],
+  [psQuoted('CLAUDE_PROJECT_DIR'), psJoined('CLAUDE_PROJECT_DIR'), '$CLAUDE_PROJECT_DIR', true],
+];
 
 export const POWERSHELL_STATUSLINE_COMMAND = /^powershell -NoProfile -Command "if \(Test-Path -LiteralPath '(?:[^']|'')*'\) \{ & '(?:[^']|'')*' '((?:[^']|'')*)' \} else \{ & node '((?:[^']|'')*)' \}"$/;
 
@@ -154,10 +168,6 @@ function runnerName(word: string): string | null {
   return HOOK_RUNNER_BASENAME.test(base) ? base : null;
 }
 
-// `"$HOME/…"` and `"$env:CLAUDE_PROJECT_DIR/…"`, in any letter case and with or without braces, and their mirror images.
-const PS_ANCHORED = /^"\$(\{?)(env:)?(CLAUDE_PROJECT_DIR|HOME)(\}?)(\/[^"\u201C-\u201E$`]*)"$/i;
-const PS_JOINED = new RegExp(`^\\(\\$(\\{?)(env:)?(CLAUDE_PROJECT_DIR|HOME)(\\}?) \\+ '(${PS_LITERAL_BODY})'\\)$`, 'i');
-
 /**
  * The script a PowerShell runner or statusLine command names; undefined when the command is neither, null when its
  * argument is none this can read. `literal` as in readPathWord: PowerShell does not expand the path's start. A path
@@ -174,13 +184,14 @@ function powerShellCallPath(command: string): { value: string; literal: boolean 
     const value = unquotePowerShell(quoted[1]);
     return { value, literal: /^[$~]/.test(value) };
   }
-  const joined = arg.match(PS_JOINED);
-  const found = joined ?? arg.match(PS_ANCHORED);
-  if (!found || Boolean(found[1]) !== Boolean(found[4])) return null;
-  const name = found[3].toUpperCase();
-  // PowerShell sets `$HOME` and `$env:CLAUDE_PROJECT_DIR`: not `$CLAUDE_PROJECT_DIR`, nor on Windows `$env:HOME`.
-  const literal = Boolean(found[2]) !== (name === 'CLAUDE_PROJECT_DIR');
-  return { value: `$${name}${joined ? unquotePowerShell(found[5]) : found[5]}`, literal };
+  for (const [doubleQuoted, joined, variable, literal] of PS_VARIABLES) {
+    const sum = arg.match(joined);
+    if (sum) return { value: variable + unquotePowerShell(sum[1]), literal };
+    const plain = arg.match(doubleQuoted);
+    // In double quotes a further `$` or a backtick is not the character it looks like.
+    if (plain) return /[$`]/.test(plain[1]) ? null : { value: variable + plain[1], literal };
+  }
+  return null;
 }
 
 /** Whether shell text runs a command of its own: an unescaped `$(` or pair of backticks. One backtick is a name. */

@@ -61,6 +61,8 @@ import {
   PS_RUNNER_TAIL,
   PS_LITERAL,
   PS_PROJECT_EXPR,
+  PS_PROJECT_QUOTED,
+  PS_HOME_QUOTED,
   PS_HOME_EXPR,
   POWERSHELL_STATUSLINE_COMMAND,
   JS_RUNNER_NAME,
@@ -831,14 +833,14 @@ function parsePowerShellScript(command: string): { scriptPath: string; scriptTok
     const scriptPath = unquotePowerShell(m[1]);
     return posixUnsafe.test(scriptPath) ? null : { scriptPath, scriptToken: JSON.stringify(scriptPath) };
   }
-  m = arg.match(/^"\$env:CLAUDE_PROJECT_DIR(\/[^"\u201C-\u201E]*)"$/) || arg.match(PS_PROJECT_EXPR);
+  m = arg.match(PS_PROJECT_QUOTED) || arg.match(PS_PROJECT_EXPR);
   if (m) {
     const rel = unquotePowerShell(m[1]);
     if (posixUnsafe.test(rel)) return null;
     const token = `"$CLAUDE_PROJECT_DIR"${rel}`;
     return { scriptPath: token, scriptToken: token };
   }
-  m = arg.match(/^"\$HOME(\/[^"\u201C-\u201E]*)"$/) || arg.match(PS_HOME_EXPR);
+  m = arg.match(PS_HOME_QUOTED) || arg.match(PS_HOME_EXPR);
   if (m) {
     const rel = unquotePowerShell(m[1]);
     if (posixUnsafe.test(rel)) return null;
