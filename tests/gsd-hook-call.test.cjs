@@ -2232,6 +2232,20 @@ describe('one hand-written $HOME call among PowerShell calls does not make an in
   }
 });
 
+describe('PowerShell reads a `$` or `~` in single quotes as a plain character (#7539)', () => {
+  const runs = (argument) => gsdHookWorks(call(`${PS_HEAD}${argument}${PS_TAIL}`), {});
+  test('so a single-quoted $HOME, $env or ~ path does not run the script, and the expanding forms do', () => {
+    for (const literal of ["'$HOME/.claude/hooks/gsd-check-update.js'", "'$env:CLAUDE_PROJECT_DIR/.claude/hooks/gsd-check-update.js'",
+      "'~/.claude/hooks/gsd-check-update.js'"]) {
+      assert.strictEqual(runs(literal), false, literal);
+    }
+    for (const argument of ['"$HOME/.claude/hooks/gsd-check-update.js"', "($HOME + '/.claude/hooks/gsd-check-update.js')",
+      "'C:/Users/u/a$b`c d/.claude/hooks/gsd-check-update.js'"]) {
+      assert.strictEqual(runs(argument), true, argument);
+    }
+  });
+});
+
 describe('the installer migration\'s list of bundled hook files (#7539, #3628)', () => {
   test('is the list of shipped hooks without the Windows shims the installer generates', () => {
     const { BUNDLED_GSD_HOOK_FILES } = require('../gsd-core/bin/lib/installer-migration-report.cjs');
