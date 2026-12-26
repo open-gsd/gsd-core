@@ -2669,12 +2669,17 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
     assertCalls(install, settings, 'win32', 'gsd-session-state.sh', 1);
   });
 
-  test('win32: a quoted `$CLAUDE_PROJECT_DIR` marked for PowerShell does not keep GSD\'s call out', (t) => {
-    const command = 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/gsd-check-update.js"';
-    for (const isGlobal of [true, false]) {
-      const { install } = shared(t, String(isGlobal), { isGlobal });
-      assertCalls(install, session(command, { shell: 'powershell' }), 'win32', 'gsd-check-update.js', 2);
-    }
+  test('win32: a quoted `$CLAUDE_PROJECT_DIR` call marked for PowerShell becomes a local install\'s command', (t) => {
+    const file = 'gsd-check-update.js';
+    const command = `node "$CLAUDE_PROJECT_DIR/.claude/hooks/${file}"`;
+    // A global install does not own a project's call: it stays, and GSD's own is added beside it.
+    assertCalls(shared(t, 'global').install, session(command, { shell: 'powershell' }), 'win32', file, 2);
+    const { install } = shared(t, 'local', { isGlobal: false });
+    const settings = session(command, { shell: 'powershell' });
+    assertCalls(install, settings, 'win32', file, 1);
+    const today = buildPowerShellLocalHookCommand({ ...hostOf('win32'), localPrefix: '"$CLAUDE_PROJECT_DIR"/.claude',
+      hookFile: file });
+    assert.deepStrictEqual(callsOf(settings, file), [{ type: 'command', command: today, shell: 'powershell' }]);
   });
 
   for (const runtime of ['qwen', 'augment', 'codebuddy', 'hermes']) {
@@ -2730,20 +2735,25 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
   });
 
   // A token out of its quotes is shell syntax: a rewrite takes only plain path characters out of them.
-  test('a rewrite leaves a path with shell syntax in it inside its quotes', (t) => {
+  test('a rewrite takes no shell syntax out of the quotes of a path', (t) => {
     const { configDir } = shared(t, 'plain', { isGlobal: false });
     const ps = buildPowerShellLocalHookCommand({ ...hostOf('win32'), localPrefix: '"$CLAUDE_PROJECT_DIR"/.claude',
       hookFile: 'gsd-check-update.js' });
     const odd = '/;echo;MARK;/../.claude';
     fs.mkdirSync(path.join(path.dirname(configDir), ';echo;MARK;'));
-    for (const command of [
-      `"node" "\\"$CLAUDE_PROJECT_DIR\\"${odd}/hooks/gsd-check-update.js"`,
-      `bash "\\"$CLAUDE_PROJECT_DIR\\"${odd}/hooks/gsd-session-state.sh"`,
-      ps.replace('/.claude/hooks/', `${odd}/hooks/`),
+    const js = `"node" "\\"$CLAUDE_PROJECT_DIR\\"${odd}/hooks/gsd-check-update.js"`;
+    const psOdd = ps.replace('/.claude/hooks/', `${odd}/hooks/`);
+    // A `.sh` call's path is read and written as the builders spell it, so the folder text is gone. A node call's and a
+    // PowerShell call's token is taken as it stands, is no managed file name or plain path, and stays.
+    for (const [command, written] of [
+      [js, js],
+      [`bash "\\"$CLAUDE_PROJECT_DIR\\"${odd}/hooks/gsd-session-state.sh"`,
+        'bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-session-state.sh'],
+      [psOdd, psOdd],
     ]) {
       const settings = session(command);
       rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...hostOf('linux'), installDir: configDir, isGlobal: false });
-      assert.strictEqual(commandsOf(settings)[0], command);
+      assert.strictEqual(commandsOf(settings)[0], written);
     }
   });
 
