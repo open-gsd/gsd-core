@@ -2195,9 +2195,12 @@ function writeStateDeclared(
 function stateWithoutWrappedLines(text: string, field: string): string {
   const read = stateFieldRead(text, field);
   if (read === null) return text;
-  const newline = text.indexOf('\n', read.at);
-  if (newline === -1) return text;
-  const lineEnd = text[newline - 1] === '\r' ? newline - 1 : newline;
+  // The line ends where the writer ends it: U+2028 and U+2029 terminate it too (#5460).
+  const terminator = /[\n\u2028\u2029]/g;
+  terminator.lastIndex = read.at;
+  const end = terminator.exec(text)?.index;
+  if (end === undefined) return text;
+  const lineEnd = text[end - 1] === '\r' ? end - 1 : end;
   return text.slice(0, lineEnd) + text.slice(fieldContinuationEnd(text, lineEnd));
 }
 
@@ -6403,7 +6406,7 @@ function readAssertedTarget(
 ): string | null {
   if (a.section !== undefined) {
     const section = readStateSectionText(body, a.section);
-    return a.within && section !== null ? stateExtractField(section, a.field) : section;
+    return a.within && section !== null ? stateExtractField(maskClosedFences(section), a.field) : section;
   }
   if (a.target === 'frontmatter') {
     const value = resolveFrontmatterPath(fm, a.field);
@@ -6559,12 +6562,13 @@ function stateSubjectPhase(ref: string, read: StatePhaseReadContext): StatePhase
   return statePhaseSpelling(ref, read) ?? { raw: ref.trim(), token: ref.trim() };
 }
 
-/** Every spelling of the pointer's phase the document has. */
+/** Every spelling of the pointer's phase the document has. A line inside a code fence is none. */
 function statePointerPhases(fm: Record<string, unknown>, body: string, read: StatePhaseReadContext): StatePhaseSpelling[] {
-  const position = sliceCurrentPositionSection(body) ?? '';
+  const visible = maskClosedFences(body);
+  const position = sliceCurrentPositionSection(visible) ?? '';
   return [
-    stateFieldValue(fm, body, 'current_phase', null).value,
-    stateFieldValue(fm, body, null, 'Current Phase').value,
+    stateFieldValue(fm, visible, 'current_phase', null).value,
+    stateFieldValue(fm, visible, null, 'Current Phase').value,
     stateFieldValue(fm, position, null, 'Phase').value,
   ].flatMap((raw) => statePhaseSpelling(raw === null ? null : String(raw), read) ?? []);
 }
@@ -6581,10 +6585,11 @@ const STATE_POINTER_FRONTMATTER_KEYS = Object.freeze(['current_phase', 'current_
  * among them. An empty value names nothing, as an absent one does.
  */
 function statePointerValues(fm: Record<string, unknown>, body: string): Array<string | null> {
-  const position = sliceCurrentPositionSection(body) ?? '';
+  const visible = maskClosedFences(body);
+  const position = sliceCurrentPositionSection(visible) ?? '';
   return [
     ...['Phase', 'Plan'].map((label) => stateFieldValue(fm, position, null, label).value),
-    ...['Current Phase', 'Current Phase Name', 'Current Plan'].map((label) => stateFieldValue(fm, body, null, label).value),
+    ...['Current Phase', 'Current Phase Name', 'Current Plan'].map((label) => stateFieldValue(fm, visible, null, label).value),
     ...STATE_POINTER_FRONTMATTER_KEYS.map((key) => {
       const value = resolveFrontmatterPath(fm, key);
       return value === STATE_FIELD_ABSENT ? null : stateScalarString(value);
@@ -7778,6 +7783,8 @@ function verifyStateWriteIntent(
     /** The file as the operation left it, before the sync. */
     readonly changed?: string;
     readonly declared?: ReadonlyArray<{ readonly lines: ReadonlyArray<string>; readonly by: string }>;
+    /** The caller declared sections alone; requirements a change settled do not alter that. */
+    readonly sectionsOnly?: boolean;
   } = {},
 ): StateWriteIntentVerification {
   // #5165: the write lands scoped to what it changed (platformWriteSync reads the file it replaces).
@@ -7863,7 +7870,8 @@ function verifyStateWriteIntent(
         // A write of declared sections alone changes no line outside them, so where
         // it claims no label, a key read from the body or counted as progress is
         // what the sync makes of lines that stood there before.
-        const sectionsOnly = intent.syncRefresh === 'expected' && declaredSpans.length === intent.assertions.length;
+        const sectionsOnly = intent.syncRefresh === 'expected'
+          && (seen.sectionsOnly ?? declaredSpans.length === intent.assertions.length);
         // Non-body-sourced keys: `computeChangedFrontmatterFields` skips body-sourced
         // keys entirely when handed no `bodyDeltas`; those are judged just below.
         for (const key of computeChangedFrontmatterFields(preFm, postFm, undefined)) {
@@ -7921,7 +7929,17 @@ function verifyStateWriteIntent(
       for (const field of fields) {
         const next = stateExtractField(maskFencedLines(to), field);
         if (next === null || stateFieldLine(from, field) === stateFieldLine(to, field)) continue;
-        const applied = writeOutsideFences(replayed, (visible) => stateReplaceField(visible, field, next));
+        // The line ends where the field writers' line does: at U+2028 and U+2029 too (#5460).
+        const applied = writeOutsideFences(replayed, (visible) => {
+          const parts = visible.split(/([\u2028\u2029])/);
+          for (let i = 0; i < parts.length; i += 2) {
+            const written = stateReplaceField(parts[i], field, next);
+            if (written === null) continue;
+            parts[i] = written;
+            return parts.join('');
+          }
+          return null;
+        });
         if (applied !== null) replayed = applied;
         // A value includes the lines it wraps onto: written without them, they go.
         if (restyled.has(field) && stateWithoutWrappedLines(to, field) === to) {
@@ -8221,6 +8239,8 @@ function applyStateWriteIntent(
         assertions: [
           ...judged.assertions,
           ...(settled.required ?? []).filter((a) => !(blockKept && a.target === 'frontmatter')),
+          // A phase operation writes these keys by its kind, whatever the caller named.
+          ...statePhaseOpKeys(first?.op).map((field) => ({ field, target: 'frontmatter' as const, requirement: 'best-effort' as const })),
         ],
         ...(settled.pointerMove === null ? { pointerMove: undefined } : {}),
       };
@@ -8414,6 +8434,7 @@ function applyStateWriteIntent(
         unchanged: () => syncAndPreserveStateMd(pre, pre, statePath, ctx, sync),
         changed,
         declared: applied.declared,
+        sectionsOnly: intent.assertions.every((a) => a.section !== undefined),
       }));
       normalized = normalizeContent(statePath, candidate, { prior: pre }).content;
       // A pointer read elsewhere because lines went from a declared section is
@@ -8647,7 +8668,7 @@ function resolvePhaseName(
   ctx: ProjectContext,
 ): { name: string | null; moves: boolean } {
   const fm = extractFrontmatter(content, statePath) as Record<string, unknown>;
-  const body = stripFrontmatter(content);
+  const body = maskClosedFences(stripFrontmatter(content));
   const read = statePhaseReadContext(ctx);
   const pointer = statePointerPhases(fm, body, read)[0];
   const moves = pointer === undefined || !sameStatePhase(pointer, stateSubjectPhase(phase, read), read);
@@ -8686,7 +8707,7 @@ function settlePhaseIdentity(
   ctx: ProjectContext,
 ): { authoritativeFm: Record<string, unknown>; required: stateTransitionMod.StateFieldAssertion[]; hint?: string } {
   const preFm = extractFrontmatter(pre, statePath) as Record<string, unknown>;
-  const body = stripFrontmatter(post);
+  const body = maskClosedFences(stripFrontmatter(post));
   const read = statePhaseReadContext(ctx);
   const subject = stateSubjectPhase(phase, read);
   const authoritativeFm: Record<string, unknown> = {};
@@ -8893,7 +8914,7 @@ function completePhaseUnderLock(
   write('Status', `Phase ${phase} complete`);
   write('Last Activity', today);
   write('Last Activity Description', `${display} marked complete`);
-  const header = spelled(stateExtractField(body, 'Current Phase'));
+  const header = spelled(stateExtractField(maskClosedFences(body), 'Current Phase'));
   if (header !== null && !sameStatePhase(header, subject, read)) write('Current Phase', phase);
 
   const sections: string[] = [];
@@ -8903,7 +8924,11 @@ function completePhaseUnderLock(
     let position = body.slice(span.start, span.end);
     // Each line by its plain form, else by its pipe-table row (#1255).
     const line = (plain: RegExp, text: string, field: string, value: string): boolean => {
-      const next = plain.test(position) ? position.replace(plain, () => text) : stateReplaceField(position, field, value);
+      // Matched outside code fences; the mask keeps every offset.
+      const found = plain.exec(maskClosedFences(position));
+      const next = found
+        ? position.slice(0, found.index) + text + position.slice(found.index + found[0].length)
+        : stateReplaceField(position, field, value);
       if (next !== null) position = next;
       return next !== null;
     };
@@ -8918,7 +8943,7 @@ function completePhaseUnderLock(
   // #3835: this write replaces the line the name is read from, so the curated name is carried.
   const curated = existingFm['current_phase_name'];
   // The completion is stated in what the file has. With neither line, `Status` is what does not land.
-  const hasStatus = stateExtractField(body, 'Status') !== null;
+  const hasStatus = stateExtractField(maskClosedFences(body), 'Status') !== null;
   const required: stateTransitionMod.StateFieldAssertion[] = [];
   if (hasStatus || !phaseLine) required.push({ field: 'Status', value: `Phase ${phase} complete`, requirement: 'required' });
   if (phaseLine) {
@@ -8944,6 +8969,13 @@ function completePhaseUnderLock(
       ...(hasStatus || phaseLine ? {} : { hint: 'add a `Status:` line to STATE.md, or a `Phase:` line under `## Current Position`' }),
     },
   };
+}
+
+/** The frontmatter keys a phase operation writes; none for any other change. */
+function statePhaseOpKeys(op: string | undefined): string[] {
+  if (op !== 'begin-phase' && op !== 'planned-phase' && op !== 'complete-phase') return [];
+  const keys = ['current_phase', 'current_phase_name', 'status', 'last_activity', 'last_activity_desc'];
+  return op === 'begin-phase' ? [...keys, 'current_plan'] : keys;
 }
 
 /**

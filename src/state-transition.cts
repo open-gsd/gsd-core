@@ -17,7 +17,7 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldRead, stateFieldWriteTarget, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, stateCurrentPositionSection, isCurrentPositionHeading, isStateTemplateDefault, leadingCalendarDate } from './state-document.cjs';
-import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
+import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent, maskClosedFences } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
 import { isStateSectionTarget, type StateSectionTarget } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7459: roadmap-parser.cjs is an export= CommonJS module
@@ -1992,10 +1992,12 @@ function pointerNamesAnotherPhase(content: string, body: string, phase: string |
   const idOf = (value: unknown): string | null => (typeof value === 'string' || typeof value === 'number'
     ? parsePhaseFromProse(String(value)).phase : null);
   const own = idOf(phase) ?? String(phase);
+  // A line inside a code fence is an example, no spelling of the pointer.
+  const visible = maskClosedFences(body);
   return [
     extractFrontmatter(content, sourcePath)['current_phase'],
-    stateExtractField(body, 'Current Phase'),
-    stateExtractField(sliceCurrentPositionSection(body) ?? '', 'Phase'),
+    stateExtractField(visible, 'Current Phase'),
+    stateExtractField(sliceCurrentPositionSection(visible) ?? '', 'Phase'),
   ].some((value) => {
     const id = idOf(value);
     return id !== null && !samePhaseToken(id, own);
