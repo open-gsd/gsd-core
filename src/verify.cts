@@ -2002,9 +2002,11 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
   const { planFiles, summaryFiles } = scan.value;
 
   // #7392: a `status: blocked` SUMMARY is not a completion record; the error says which it is.
-  const { incompletePlans, blockedPlans } = planScanMod.planCompletion(phaseDir, planFiles, summaryFiles);
+  // #7520: nor is a SUMMARY that cannot be read — the error names the file and the remedy.
+  const { incompletePlans, blockedPlans, unreadablePlans, unreadableSummaries } = planScanMod.planCompletion(phaseDir, planFiles, summaryFiles);
   const blocked = new Set(blockedPlans);
-  const unsummarized = incompletePlans.filter((plan) => !blocked.has(plan));
+  const unreadable = new Set(unreadablePlans);
+  const unsummarized = incompletePlans.filter((plan) => !blocked.has(plan) && !unreadable.has(plan));
   if (unsummarized.length > 0) {
     errors.push(`Plans without summaries: ${unsummarized.map(planScanMod.printableName).join(', ')}`);
   }
@@ -2012,6 +2014,12 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
     errors.push(
       `Plans not complete, their SUMMARY says status: blocked: ${blockedPlans.map(planScanMod.printableName).join(', ')}. ` +
         'Run each plan again, or retire it with `status: superseded` in its PLAN frontmatter.',
+    );
+  }
+  if (unreadablePlans.length > 0) {
+    errors.push(
+      `Plans not complete, their SUMMARY cannot be read: ${unreadablePlans.map(planScanMod.printableName).join(', ')} (${unreadableSummaries.map(planScanMod.printableName).join(', ')}). ` +
+        'Restore read access to it, or remove it and run the plan again.',
     );
   }
 

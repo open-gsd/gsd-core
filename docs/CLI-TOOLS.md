@@ -366,8 +366,9 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # `phase complete` adds no second row beside a row the readers count. It reports that row instead.
 #
 # Plan coverage. The command refuses, and writes nothing, while a plan has no completion record: no SUMMARY, or one
-# with `status: blocked` (a `halted` SUMMARY is a record). Run the plan again, or retire it with `status: superseded`
-# in its PLAN frontmatter.
+# with `status: blocked`, or one that cannot be read (a `halted` SUMMARY is a record). Run the plan again, or retire it
+# with `status: superseded` in its PLAN frontmatter. A SUMMARY that cannot be read is named with the file and the
+# remedy: restore read access to it, or remove it (#7520).
 node gsd-tools.cjs phase complete <phase>
 
 # Evaluate HUMAN-UAT results for a phase (markdown-aware; ignores false-positive contexts)
@@ -557,7 +558,7 @@ such as a bare `PLAN.md` beside none that are canonical):
 
 | `completion` | Meaning |
 |--------------|---------|
-| `complete` | every live plan has a completion record (a SUMMARY that is not `status: blocked`) |
+| `complete` | every live plan has a completion record (a readable SUMMARY that is not `status: blocked`) |
 | `incomplete` | at least one has none; `open_plans` lists their file names |
 | `no_plans` | the phase has no live plan: none at all, or all `status: superseded` |
 
@@ -1380,8 +1381,9 @@ node gsd-tools.cjs verify-summary <path> [--check-count N]
 # Check PLAN.md structure + tasks
 node gsd-tools.cjs verify plan-structure <file>
 
-# Check every plan has a completion record: no SUMMARY, or one with `status: blocked`, reads incomplete.
-# `incomplete_plans` names both; `summary_count` counts SUMMARY files, blocked ones included.
+# Check every plan has a completion record: no SUMMARY, or one with `status: blocked` or one that cannot be read,
+# reads incomplete. `incomplete_plans` names them; `summary_count` counts SUMMARY files, blocked and unreadable ones
+# included.
 node gsd-tools.cjs verify phase-completeness <phase>
 
 # Check @-refs + paths resolve
@@ -1598,7 +1600,7 @@ signal absence, because omission is itself something callers come to depend on.
 | `active` | `phase`, `plan`, and `status` — three distinct STATE.md facts, each scoped separately |
 | `phases[]` | Per phase: completion, verification (`status`, `next_action`, and the additive `route` — see [`verification status`](#verification-status-the-verification-verdict-5118)), roadmap acceptance, UAT, `plan_count`, `summary_count`, the additive `halted_count`, plan and task rows |
 | `orphan_phase_dirs[]` | Directories under `phases/` that the current milestone window does not declare |
-| `incomplete_plans` | Plans with no completion record (no SUMMARY, or one with `status: blocked`; superseded plans left out; a `halted` SUMMARY counts as a record) over every directory under `phases/`, not only this milestone's: `files` (absolute PLAN paths), `unread_dirs` (linked or unreadable directories, not checked), and `report`, the same as `Incomplete: <path>` / `Not checked: <path>` lines |
+| `incomplete_plans` | Plans with no completion record (no SUMMARY, or one with `status: blocked`, or one that cannot be read; superseded plans left out; a `halted` SUMMARY counts as a record) over every directory under `phases/`, not only this milestone's: `files` (absolute PLAN paths), `unread_dirs` (linked or unreadable directories, not checked), and `report`, the same as `Incomplete: <path>` / `Not checked: <path>` lines |
 | `requirements[]` | Requirement rows with mapped-phase traceability |
 | `progress` | `accepted_phases`, `completed_plans` and the additive `halted_plans`, as independent fractions |
 | `diagnostics[]` | Coded reasons for every non-answer above |
@@ -1681,9 +1683,12 @@ give different answers:
   it names the file in a `summary_unreadable` diagnostic, and the plan reads
   `halted: false` and blocks nothing. A SUMMARY that cannot be read at all (a
   directory with a SUMMARY's name, or a file without read permission) is not a
-  difference: both commands read it as not halted, and `planning inspect` also
-  names it in a `summary_unreadable` diagnostic. A SUMMARY too large for
-  `planning inspect` to read whole differs the way an outside-root one does.
+  completion record (#7520): both commands read its plan as incomplete and not
+  halted. `planning inspect` names it in a `summary_unreadable` diagnostic when
+  the plan's own filename pairs it (`file provenance for this plan is unknown`);
+  with no completion record there is no halt read, so no `whether this plan
+  halted is unknown` entry. A SUMMARY too large for `planning inspect` to read
+  whole differs the way an outside-root one does.
 - **A PLAN that cannot be read, or that resolves outside the planning root.**
   `planning inspect` reports `plan_unreadable` and still reads the plan's own
   SUMMARY for its halt, but the plan's `depends_on` is unknown: its own
@@ -1742,8 +1747,8 @@ give different answers:
 
 **Which SUMMARY `halted` reads.** Both commands take the same two steps.
 First, the plan must have a completion record under the pairing rule
-`summary_count` counts by, which skips a SUMMARY at `status: blocked`; a plan
-without one reads `halted: false`. Second, the SUMMARY whose `status` is read
+`summary_count` counts by, which skips a SUMMARY at `status: blocked` or one
+that cannot be read (#7520); a plan without one reads `halted: false`. Second, the SUMMARY whose `status` is read
 is looked up by the plan's `id`, and by its canonical id only when no SUMMARY
 carries the plan's `id`. The lookup does not skip `status: blocked`, so the
 file read need not be the one that gave the plan its completion record:

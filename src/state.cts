@@ -1377,8 +1377,8 @@ function scanOutstanding(phasesDir: string, dir: string, onUnlistable?: (dir: st
     onUnlistable?.(dir);
     return null;
   }
-  // Blocked summaries (#3345) are left out by the same rule scanPhasePlans counts
-  // with, so the named outstanding list can never disagree with a count-based decision.
+  // Blocked (#3345) and unreadable (#7520) summaries are left out by the same rule scanPhasePlans
+  // counts with, so the named outstanding list can never disagree with a count-based decision.
   const { completionSummaries, incompletePlans: outstanding, blockedPlans: blocked } = scanPhasePlans.planCompletion(
     phaseDirPath, scan.planFiles, scan.summaryFiles,
   );
@@ -1588,7 +1588,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
       raw,
       'advanced',
       'plans_outstanding',
-      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in ${scanPhasePlans.printableName(shownPhaseDir(plansOutstanding.dir))} have no completion record (no SUMMARY.md, or one with status: blocked) (${plansOutstanding.outstanding.map(scanPhasePlans.printableName).join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary, or retire a dropped plan with \`status: superseded\` frontmatter.`,
+      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in ${scanPhasePlans.printableName(shownPhaseDir(plansOutstanding.dir))} have no completion record (no SUMMARY.md, or one with status: blocked or that cannot be read) (${plansOutstanding.outstanding.map(scanPhasePlans.printableName).join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary, or retire a dropped plan with \`status: superseded\` frontmatter.`,
       {
         advanced: false,
         phase_dir: plansOutstanding.dir,

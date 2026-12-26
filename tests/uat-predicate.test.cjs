@@ -2147,9 +2147,18 @@ describe('#4983 — resolved issue skips', () => {
 
     test('resolved + valid resolved_by + PLAN + SUMMARY + matching gap_ids is resolved', () => {
       writePlan(tmpDir, '01-01-PLAN.md', ['G-01-1']);
+      fs.writeFileSync(path.join(tmpDir, '01-01-SUMMARY.md'), '# Summary\n');
       const entries = [{ test: 1, status: 'resolved', resolvedBy: '01-01-PLAN.md', gapId: 'G-01-1' }];
       const dirEntries = ['01-01-PLAN.md', '01-01-SUMMARY.md'];
       assert.strictEqual(isTestGapResolved(entries, 1, dirEntries, tmpDir), true);
+    });
+
+    test('#7520: an unreadable SUMMARY (a directory of that name) does not resolve the gap', () => {
+      writePlan(tmpDir, '01-01-PLAN.md', ['G-01-1']);
+      fs.mkdirSync(path.join(tmpDir, '01-01-SUMMARY.md'));
+      const entries = [{ test: 1, status: 'resolved', resolvedBy: '01-01-PLAN.md', gapId: 'G-01-1' }];
+      const dirEntries = ['01-01-PLAN.md', '01-01-SUMMARY.md'];
+      assert.strictEqual(isTestGapResolved(entries, 1, dirEntries, tmpDir), false);
     });
 
     test('resolved_by not ending in -PLAN.md is rejected', () => {

@@ -22,8 +22,9 @@
  *     the read side must filter their summary lists through the ONE shared
  *     predicate (`plan-dependency-graph.cjs`'s `isSummaryFileBlocked`), so the
  *     two can never re-diverge on this rule;
- *   - fail-open: an unreadable SUMMARY degrades to the pre-#3345
- *     filename-existence behaviour, never throws.
+ *   - a readable SUMMARY with no `status` key still counts;
+ *   - unreadable SUMMARY (#7520, reversing the #3345 fail-open rule): a
+ *     SUMMARY that cannot be read is NOT a completion record, never throws.
  *
  * Uses helpers.cjs createTempProject/cleanup per CONTRIBUTING.md and the
  * process-seam-backed runGsdTools for the CLI-level assertions.
@@ -184,7 +185,7 @@ describe('#3345 scanPhasePlans — blocked SUMMARY is not a completion record', 
     }
   });
 
-  test('unreadable SUMMARY degrades fail-open to the filename fallback', (t) => {
+  test('#7520: an unreadable SUMMARY is not a completion record, never throws', (t) => {
     const dir = tempDir('gsd-3345-unreadable-');
     try {
       writePhase(dir, {
@@ -196,8 +197,8 @@ describe('#3345 scanPhasePlans — blocked SUMMARY is not a completion record', 
       });
       t.after(() => mocked.mock.restore());
       const scan = planScan(dir);
-      assert.equal(scan.summaryCount, 1, 'unreadable SUMMARY counts by filename, never throws');
-      assert.equal(scan.completed, true);
+      assert.equal(scan.summaryCount, 0, 'an unreadable SUMMARY is not a completion record (#7520)');
+      assert.equal(scan.completed, false);
     } finally {
       cleanup(dir);
     }
@@ -472,4 +473,137 @@ describe('#5789 parity — both predicates treat every input class the same way'
       }
     });
   }
+});
+
+// ─── #7520: an unreadable SUMMARY is not a completion record ───────────────
+
+describe('#7520 classifySummaryFile: what a SUMMARY is worth as a completion record', () => {
+  const { classifySummaryFile } = planDependencyGraph;
+
+  function withFile(name, content, fn) {
+    const dir = tempDir(`gsd-7520-${name}-`);
+    try {
+      const file = join(dir, '01-01-SUMMARY.md');
+      fs.writeFileSync(file, content);
+      fn(file, dir);
+    } finally {
+      cleanup(dir);
+    }
+  }
+
+  test('is exported', () => {
+    assert.equal(typeof classifySummaryFile, 'function', 'classifySummaryFile must be exported');
+  });
+
+  test('no status key is a completion record', () => {
+    withFile('nostatus', summaryWithStatus(undefined), (f) => assert.equal(classifySummaryFile(f), 'completion'));
+  });
+
+  test('status: complete is a completion record', () => {
+    withFile('complete', summaryWithStatus('complete'), (f) => assert.equal(classifySummaryFile(f), 'completion'));
+  });
+
+  test('status: halted stays a completion record (#2830 designed stop)', () => {
+    withFile('halted', summaryWithStatus('halted'), (f) => assert.equal(classifySummaryFile(f), 'completion'));
+  });
+
+  test('status: blocked is blocked, not a completion record', () => {
+    withFile('blocked', summaryWithStatus('Blocked # waiting'), (f) => assert.equal(classifySummaryFile(f), 'blocked'));
+  });
+
+  test('a directory named like a SUMMARY is unreadable', () => {
+    const dir = tempDir('gsd-7520-dir-');
+    try {
+      const sub = join(dir, '01-01-SUMMARY.md');
+      fs.mkdirSync(sub);
+      assert.equal(classifySummaryFile(sub), 'unreadable');
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  test('a missing SUMMARY is unreadable', () => {
+    const dir = tempDir('gsd-7520-missing-');
+    try {
+      assert.equal(classifySummaryFile(join(dir, '01-01-SUMMARY.md')), 'unreadable');
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  test('a SUMMARY that cannot be opened (EACCES) is unreadable', (t) => {
+    withFile('eacces', summaryWithStatus(undefined), (f) => {
+      const mocked = mock.method(fs, 'openSync', () => {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      });
+      t.after(() => mocked.mock.restore());
+      assert.equal(classifySummaryFile(f), 'unreadable');
+    });
+  });
+});
+
+describe('#7520 planCompletion/scanPhasePlans: an unreadable SUMMARY leaves its plan incomplete, not blocked', () => {
+  test('a folder named like a SUMMARY leaves its plan incomplete and unreadable, not blocked', () => {
+    const dir = tempDir('gsd-7520-pc-dir-');
+    try {
+      writePhase(dir, {
+        '01-01-PLAN.md': planBody(),
+        '01-02-PLAN.md': planBody(),
+        '01-01-SUMMARY.md': summaryWithStatus('complete'),
+      });
+      fs.mkdirSync(join(dir, '01-02-SUMMARY.md'));
+      const scan = planScan(dir);
+      const result = planScan.planCompletion(dir, scan.planFiles, scan.summaryFiles);
+      assert.deepEqual(result.completionSummaries, ['01-01-SUMMARY.md']);
+      assert.deepEqual(result.blockedPlans, []);
+      assert.deepEqual(result.unreadableSummaries, ['01-02-SUMMARY.md']);
+      assert.deepEqual(result.unreadablePlans, ['01-02-PLAN.md']);
+      assert.deepEqual(result.incompletePlans, ['01-02-PLAN.md']);
+      assert.equal(scan.summaryCount, 1);
+      assert.equal(scan.completed, false);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  test('a readable SUMMARY without a status key still counts beside an unreadable one', () => {
+    const dir = tempDir('gsd-7520-pc-nostatus-');
+    try {
+      writePhase(dir, {
+        '01-01-PLAN.md': planBody(),
+        '01-01-SUMMARY.md': summaryWithStatus(undefined),
+        '01-02-PLAN.md': planBody(),
+      });
+      fs.mkdirSync(join(dir, '01-02-SUMMARY.md'));
+      const scan = planScan(dir);
+      assert.equal(scan.summaryCount, 1);
+      assert.equal(scan.completed, false);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  test('phase-plan-index reports a plan whose SUMMARY is a folder as has_summary false and incomplete', () => {
+    const project = createTempProject('gsd-7520-idx-');
+    try {
+      const phaseDir = join(project, '.planning', 'phases', '01-test');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      const planFm = ['---', 'phase: 01-test', 'plan: "01"', 'type: execute', 'wave: 1', 'depends_on: []', 'files_modified: []', 'autonomous: true', '---', '# plan', ''].join('\n');
+      fs.writeFileSync(join(phaseDir, '01-01-PLAN.md'), planFm);
+      fs.writeFileSync(join(phaseDir, '01-02-PLAN.md'), planFm.replace('plan: "01"', 'plan: "02"'));
+      fs.writeFileSync(join(phaseDir, '01-01-SUMMARY.md'), summaryWithStatus(undefined));
+      fs.mkdirSync(join(phaseDir, '01-02-SUMMARY.md'));
+      const r = runGsdTools(['phase-plan-index', '01-test', '--json'], project);
+      assert.equal(r.exitCode, 0, r.output);
+      const idx = JSON.parse(r.output);
+      const plan = idx.plans.find((p) => p.id === '01-02');
+      assert.ok(plan, 'plan 01-02 must be indexed');
+      assert.equal(plan.has_summary, false, 'a SUMMARY that cannot be read is not a completion record');
+      assert.ok(idx.incomplete.includes('01-02'));
+      assert.equal(idx.completion, 'incomplete');
+      assert.equal(idx.plans.find((p) => p.id === '01-01').has_summary, true, 'the readable SUMMARY still counts');
+    } finally {
+      cleanup(project);
+    }
+  });
 });
