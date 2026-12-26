@@ -2125,6 +2125,21 @@ export function statePointerPhases(
   };
 }
 
+/**
+ * Whether a given `id` can be a phase of this file: it is one by itself (a number, a listed or recorded id),
+ * or the file spells it, or the file names a phase that supersedes it.
+ */
+export function stateTakesPhaseId(
+  fm: Record<string, unknown>,
+  body: string,
+  read: StatePhaseReadContext,
+  id: string,
+): boolean {
+  if (statePhaseReader(maskClosedFences(body), read)(id) !== null) return true;
+  const { all, stored } = statePointerPhases(fm, body, read, id);
+  return stored !== null || all.some((said) => sameStatePhase(said, id, read));
+}
+
 /** The numbered id a value starts with, prefix included, whatever says it is one; null for any other text. */
 export function numberedIdAsWritten(value: unknown, read: StatePhaseReadContext = {}): string | null {
   if (read.convention === 'bracket') return null;

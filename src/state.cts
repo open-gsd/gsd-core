@@ -192,7 +192,7 @@ const { getFieldClassification, getFrontmatterBodySource, frontmatterKeyForBodyF
 // diffs against — see `declaredLeavesOf` below.
 const { FIELD_CLASSIFICATION } = stateTransitionMod;
 // #7461: the one reading and comparison of phase ids.
-const { statePhaseId, sameStatePhase, statePointerPhases, numberedIdAsWritten, PHASE_ACTIVITY } = stateTransitionMod;
+const { statePhaseId, sameStatePhase, statePointerPhases, numberedIdAsWritten, stateTakesPhaseId, PHASE_ACTIVITY } = stateTransitionMod;
 type StateTransitionIntent = stateTransitionMod.StateTransitionIntent;
 type StateTransitionDeps = stateTransitionMod.StateTransitionDeps;
 type StateTransitionResult = stateTransitionMod.StateTransitionResult;
@@ -10908,10 +10908,10 @@ function cmdStateRebuild(ctx: ProjectContext, options: StateRebuildOptions, raw:
  * Implements the `gsd state complete-phase` subcommand (issue #2735).
  */
 function resolvePhaseIdForCompletePhase(fm: Record<string, unknown>, body: string, overridePhase: string | undefined, read: StatePhaseReadContext): string | null {
-  // A given id is taken as given, where it is one.
+  // A given id is taken as given, where it can be a phase of this file.
   if (overridePhase) {
     const given = overridePhase.trim();
-    return given !== '' && statePhaseId(given, read, given) !== null ? given : null;
+    return given !== '' && statePhaseId(given, read, given) !== null && stateTakesPhaseId(fm, body, read, given) ? given : null;
   }
   // Else the file's, by the same rule the commands move it by (#3187: the key counts without a body line).
   // #2125: a narrative `Phase:` line ("Milestone v0.5 complete") names none.
