@@ -700,8 +700,10 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
   const UPDATE = 'gsd-check-update.js';
   const ofFile = (settings, file) => hooksOf(settings).filter(({ hook }) => hook.command.includes(file)).map(({ hook }) => hook);
   const timeouts = (settings, file) => ofFile(settings, file).map((h) => (h.timeout === undefined ? 'none' : h.timeout));
-  const secondSpelling = (configDir, file, extra = {}) =>
-    hookOf(`${file.endsWith('.sh') ? 'bash' : 'node'} "${slashed(configDir)}/hooks/${file}"`, extra);
+  // A shell script in single quotes: with double quotes it is the very command the installer writes.
+  const secondSpelling = (configDir, file, extra = {}) => hookOf(file.endsWith('.sh')
+    ? `bash '${slashed(configDir)}/hooks/${file}'`
+    : `node "${slashed(configDir)}/hooks/${file}"`, extra);
   const hookIn = (settings, file) => hooksOf(settings).find(({ hook }) => hook.command.includes(file)).hook;
 
   for (const [name, value] of [['1 s', () => 1], ['the string "x"', () => 'x'], ['the row budget of a guard', (budget) => budget]]) {
@@ -761,7 +763,6 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
     ['holds a key of the user', (c, own) => ({ ...own, note: 'mine' })],
     ['has another type', (c, own) => ({ ...own, type: 'prompt' })],
     ['is in the args form', (c) => ({ type: 'command', command: 'node', args: [path.join(c, 'hooks', GUARD)] })],
-    ['does not run the script', (c) => hookOf(`bash "${slashed(c)}/hooks/${GUARD}"`)],
     ['only names the script', (c) => hookOf(`wc -l "${slashed(c)}/hooks/${GUARD}"`)],
     ['is in another folder', (c) => hookOf(`node "${otherScript(path.dirname(c), GUARD)}"`)],
   ]) {
@@ -774,6 +775,14 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
       assert.strictEqual(after.hooks.PreToolUse.filter((g) => g.matcher === 'Write').flatMap((g) => g.hooks).length, 2);
     });
   }
+
+  // The update check, whose calls no install rewrites: a guard's would become today's command first.
+  test('a call that does not run the script stays beside GSD\'s own', (t) => {
+    const { configDir, run } = tables(t);
+    const installed = run({}).settings;
+    installed.hooks.SessionStart.push({ hooks: [hookOf(`bash "${slashed(configDir)}/hooks/${UPDATE}"`)] });
+    assert.strictEqual(ofFile(run(installed.hooks).settings, UPDATE).length, 2);
+  });
 
   // #338: what the move leaves in the local file, and then the install over it, twice.
   const moveAndInstall = ({ configDir, run }, shared, local) => {
