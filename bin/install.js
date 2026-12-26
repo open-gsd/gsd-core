@@ -15452,7 +15452,7 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
       // #3002 CR: don't write { type: 'command', command: null } — the
       // runtime's settings schema rejects null commands and the failure
       // surfaces as a confusing parse error rather than a usable diagnostic.
-      console.warn(`  ${yellow}⚠${reset}  Skipped statusline registration — Node executable path unavailable (process.execPath is empty), or a local Windows install (no shell-neutral statusline spelling). See #2979 / #3002 / #5850.`);
+      console.warn(`  ${yellow}⚠${reset}  Skipped statusline registration — Node executable path unavailable (process.execPath is empty), a local Windows install (no shell-neutral statusline spelling), or a Windows path to Node or to the config folder that contains $, a backtick or a double quote. See #2979 / #3002 / #5850.`);
     } else {
       settings.statusLine = {
         type: 'command',
