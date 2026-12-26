@@ -32902,6 +32902,58 @@ describe('#7461 rows 25 and 26: begin-phase and planned-phase without `--name`',
       assert.strictEqual(sidecar7461(project, 'state.json'), null);
     });
   }
+
+  // #7461: a custom id neither ROADMAP.md nor a phase folder knows is written in one spelling.
+  const custom = { files: { 'config.json': JSON.stringify({ phase_naming: 'custom' }) } };
+  const customDoc = (current, ...rows) => L7461('---', 'milestone: v1.0', 'status: executing',
+    ...(current ? [`current_phase: ${current}`] : []), '---', '', '# Project State', '', '## Current Position', '', ...rows);
+  const pointers = {
+    'a frontmatter pointer': (id) => customDoc(id, `Phase: ${id} (Auth)`, 'Status: Ready to plan'),
+    'a body-only pointer': (id) => L7461('# Project State', '', '## Current Position', '', `Phase: ${id} (Auth)`, 'Status: Ready to plan'),
+    'no pointer': () => customDoc(null, 'Status: Ready to plan'),
+  };
+  /** Every line that names the phase names `id`. */
+  const oneSpelling = (after, id) => {
+    assert.match(after, new RegExp(`^Status: Phase ${id} complete$`, 'm'));
+    for (const [, named] of after.matchAll(/^(?:current_phase:|Phase:|Status: Phase) "?([^\s"]+)/gm)) assert.strictEqual(named, id);
+  };
+
+  for (const id of ['AUTH-01', 'PRODUCT-BOUNDARY']) {
+    for (const [pointer, state] of Object.entries(pointers)) {
+      test(`#7461 custom id: complete-phase --phase ${id}, ${pointer}`, (t) => {
+        const { after, json } = moved7461(t, state(id), 'complete-phase', ['--phase', id], custom);
+        assert.strictEqual(json.phase, id);
+        oneSpelling(after, id);
+        if (pointer !== 'no pointer') assert.match(after, new RegExp(`^Phase: ${id} — COMPLETE$`, 'm'));
+      });
+
+      if (pointer === 'no pointer') continue;
+      test(`#7461 custom id: complete-phase without --phase, ${pointer} ${id}`, (t) => {
+        const { after, json } = moved7461(t, state(id), 'complete-phase', [], custom);
+        assert.strictEqual(json.phase, id);
+        oneSpelling(after, id);
+        assert.match(after, new RegExp(`^Phase: ${id} — COMPLETE$`, 'm'));
+      });
+
+      test(`#7461 custom id: complete-phase of another phase, ${pointer} ${id} -> nothing written`, (t) => {
+        const project = project7461(t, state(id), custom);
+        const { after } = state7461(project, 'complete-phase', ['--phase', 'PAY-01']);
+        assert.strictEqual(after, state(id));
+      });
+    }
+  }
+
+  test('#7461 custom id: the stored spelling is kept over the one given', (t) => {
+    const { after } = moved7461(t, pointers['a frontmatter pointer']('AUTH-01'), 'complete-phase', ['--phase', 'auth-01'], custom);
+    oneSpelling(after, 'AUTH-01');
+  });
+
+  test('#7461 custom id: complete-phase without --phase and no pointer -> nothing written', (t) => {
+    for (const state of [pointers['no pointer'](), customDoc(null, 'Phase: TBD', 'Status: Ready to plan')]) {
+      const project = project7461(t, state, custom);
+      assert.strictEqual(state7461(project, 'complete-phase', []).after, state);
+    }
+  });
 });
 
 describe('#7461 row 21: a begin-phase that does not write leaves the claim file as it was', () => {
