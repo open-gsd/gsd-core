@@ -504,7 +504,8 @@ Order of a `phase remove` (every convention):
 A command that was killed leaves its `.removing-` entries, and `phase remove`
 refuses until they are gone. When the folder could not be renamed to its finished
 name and could not be deleted, it keeps the `.removing-` name and blocks in the
-same way. `ROADMAP.md` and `STATE.md` that were links are regular files after a
+same way. `validate health` reports what is left as `W034`; nothing repairs it
+automatically. `ROADMAP.md` and `STATE.md` that were links are regular files after a
 removal that succeeds, and the files they pointed to are not changed.
 
 Known limits of bracket `phase remove`, which it neither rewrites nor refuses:

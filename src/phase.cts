@@ -5747,7 +5747,7 @@ function listPhaseTree(dir: string): { files: string[] } | PathBlock {
 }
 
 /** #7521: the name prefix that says a removal is not finished. `.removed-` is the finished one. */
-const UNFINISHED = '.removing-';
+const UNFINISHED = phaseLocatorMod.UNFINISHED_REMOVAL_PREFIX;
 
 /**
  * #7521: `phase remove` sets the target folder aside, in one step, before it renumbers anything,
@@ -6168,15 +6168,19 @@ function removePhaseFromPlanning(
     directoryContext,
     candidates: removeContext ? bracketIdsAmong(links, removeContext).map(({ dir }) => dir) : links,
   }).matches.filter(hasRequestedSlug);
-  if (linkedMatches.length > 0) {
+  const refuseLinkedMatches = (): void => {
+    if (linkedMatches.length === 0) return;
     const named = quotedNameList(linkedMatches.map((dir) => toPosixPath(path.relative(ctx.projectRoot, path.join(phasesDir, dir)))));
     error(
       `Cannot remove phase ${targetPhase}: ${named} is a link, not a phase folder. `
       + 'Nothing was changed. Remove the link by hand, then retry.',
     );
-  }
+  };
 
   let { matches: phaseDirMatches } = lookupPhaseInDir(phasesDir, dirQuery, { directoryContext, candidates: candidateDirs });
+  // Beside a folder of the same number, a link may be what a later folder would be renamed onto:
+  // the destination checks below say that, so they answer first.
+  if (phaseDirMatches.filter(hasRequestedSlug).length === 0) refuseLinkedMatches();
   if (removeContext && requestedSlug !== undefined) {
     phaseDirMatches = phaseDirMatches.filter(hasRequestedSlug);
     if (phaseDirMatches.length !== 1) {
@@ -6494,6 +6498,7 @@ function removePhaseFromPlanning(
     );
   }
   assertRenamesCollisionFree(phasesDir, subdirs, targetDir, renamePlan);
+  refuseLinkedMatches();
 
   // #7521: whatever the delete, the renames or the rewrites would fail on is refused before the first of them.
   const toRenumber = removeContext

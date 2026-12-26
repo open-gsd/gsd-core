@@ -1493,7 +1493,14 @@ function assertActiveScopeInside(ctx: ProjectContext): void {
   }
 }
 
+/**
+ * #7521: the name prefix of what `phase remove` has not finished with, in `.planning/` or `phases/`.
+ * `phase remove` refuses while one is there, and `validate health` reports it (W034).
+ */
+const UNFINISHED_REMOVAL_PREFIX = '.removing-';
+
 export = {
+  UNFINISHED_REMOVAL_PREFIX,
   createPhaseDirectories,
   phaseDirectoryOptions,
   phaseDirectoryContextForRoot,

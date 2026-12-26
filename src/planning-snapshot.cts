@@ -28,7 +28,7 @@ import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo, extractCurrentMilestone } = roadmapParserMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listMilestonePhaseDirs, listAllPhaseDirs } = phaseLocatorMod;
+const { phaseDirectoryOptions, listMilestonePhaseDirs, listAllPhaseDirs, UNFINISHED_REMOVAL_PREFIX } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 const { isPhaseComplete } = verificationMod;
@@ -60,7 +60,7 @@ import frontmatterMod = require('./frontmatter.cjs');
 const { extractFrontmatter, stripFrontmatter } = frontmatterMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module
 import coreUtilsMod = require('./core-utils.cjs');
-const { findOrphanSummaries } = coreUtilsMod;
+const { findOrphanSummaries, toPosixPath } = coreUtilsMod;
 import { stateFieldValue, stateCurrentPositionSlice } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import unusableInputMod = require('./unusable-input.cjs');
@@ -206,6 +206,8 @@ interface PlanningSnapshot {
     scope: Scope;
   };
   planningRootFiles: { value: string[]; scope: Scope };
+  // #7521: what an unfinished `phase remove` left, as project-relative paths. Backs W034.
+  unfinishedRemovals: { value: string[]; scope: Scope };
   // W006/W007 (ROADMAP/disk consistency group) fidelity fix, found while
   // implementing `src/health-diagnostic-rules/roadmap-disk-consistency.cts`:
   // `phaseDirs` (Phase 10) is deliberately WINDOWED to the phases
@@ -1039,6 +1041,25 @@ function buildMilestoneArchiveStatusField(
 }
 
 /**
+ * Resolve `unfinishedRemovals` — the entries `phase remove` refuses over (#7521),
+ * in `.planning/` and then in `phases/`. An absent folder is a real empty.
+ */
+function buildUnfinishedRemovalsField(root: string, folders: string[]): { value: string[]; scope: Scope } {
+  let scope: Scope = SCOPE.COMPLETE;
+  const value = folders.flatMap((folder) => {
+    try {
+      return fs.readdirSync(folder)
+        .filter((name) => name.startsWith(UNFINISHED_REMOVAL_PREFIX))
+        .map((name) => toPosixPath(path.relative(root, path.join(folder, name))));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') scope = SCOPE.UNREADABLE;
+      return [];
+    }
+  });
+  return { value, scope };
+}
+
+/**
  * Resolve `planningRootFiles` — plain listing of file (not directory) names
  * directly under `.planning/` root. Backs W019.
  *
@@ -1421,6 +1442,7 @@ function buildPlanningSnapshot(
       : buildResearchValidationStatusField(paths.phases, phaseDirs.value, phaseDirs.scope, phaseIdConvention),
     milestoneArchiveStatus: buildMilestoneArchiveStatusField(ctx),
     planningRootFiles: buildPlanningRootFilesField(ctx),
+    unfinishedRemovals: buildUnfinishedRemovalsField(cwd, phasesRootUnread ? [paths.planning] : [paths.planning, paths.phases]),
     allPhaseDirNames,
     archivedPhaseTokens: buildArchivedPhaseTokensField(paths.planning, phaseIdConvention),
     currentMilestoneRoadmapPhaseIds: buildCurrentMilestoneRoadmapPhaseIdsField(ctx, paths.roadmap, phaseIdConvention, directoryContext),

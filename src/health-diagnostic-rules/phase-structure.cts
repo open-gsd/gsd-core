@@ -227,6 +227,27 @@ function checkW030(snapshot: PlanningSnapshot): Diagnostic[] {
   return diagnostics;
 }
 
+// ─── W034 — an earlier `phase remove` did not finish (#7521) ───────────────
+//
+// Advise only: whether to move a folder back or delete it depends on which
+// numbers the later phases carry now, which only the reader can tell.
+
+function checkW034(snapshot: PlanningSnapshot): Diagnostic[] {
+  const left = snapshot.unfinishedRemovals.value;
+  if (left.length === 0) return [];
+  return [{
+    code: 'W034',
+    severity: SEVERITY.WARNING,
+    message:
+      `Unfinished phase removal: an earlier removal did not finish and left ${left.map((name) => JSON.stringify(name)).join(', ')}. `
+      + 'Later phases may already carry new numbers.',
+    remedy: adviseRemedy(
+      'Compare the folders in phases/ with ROADMAP.md, then move what is named back or delete it. '
+      + '`phase remove` refuses until then.',
+    ),
+  }];
+}
+
 // ─── Exports ────────────────────────────────────────────────────────────────
 
 const RULES: Rule[] = [
@@ -266,6 +287,13 @@ const RULES: Rule[] = [
     // is rewritten by `--repair`; any other value stays advise-only.
     repairable: true,
     check: checkW030,
+  },
+  {
+    code: 'W034',
+    severity: SEVERITY.WARNING,
+    description: 'An earlier `phase remove` did not finish',
+    repairable: false,
+    check: checkW034,
   },
 ];
 
