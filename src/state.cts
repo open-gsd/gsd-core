@@ -192,7 +192,7 @@ const { getFieldClassification, getFrontmatterBodySource, frontmatterKeyForBodyF
 // diffs against — see `declaredLeavesOf` below.
 const { FIELD_CLASSIFICATION } = stateTransitionMod;
 // #7461: the one reading and comparison of phase ids.
-const { statePhaseId, sameStatePhase, statePointerPhases } = stateTransitionMod;
+const { statePhaseId, sameStatePhase, statePointerPhases, numberedIdAsWritten } = stateTransitionMod;
 type StateTransitionIntent = stateTransitionMod.StateTransitionIntent;
 type StateTransitionDeps = stateTransitionMod.StateTransitionDeps;
 type StateTransitionResult = stateTransitionMod.StateTransitionResult;
@@ -8946,8 +8946,9 @@ function completePhaseUnderLock(
   write('Last Activity', today);
   write('Last Activity Description', `${display} marked complete`);
   // A `Current Phase` line that writes the number another way takes the same text.
-  const header = statePhaseId(stateExtractField(maskClosedFences(body), 'Current Phase'), read, subject);
-  if (header !== null && header !== phase) write('Current Phase', phase);
+  const current = stateExtractField(maskClosedFences(body), 'Current Phase');
+  const header = statePhaseId(current, read, subject);
+  if (header !== null && (numberedIdAsWritten(current, read) ?? header) !== phase) write('Current Phase', phase);
 
   const sections: string[] = [];
   let phaseLine = false;

@@ -2106,12 +2106,17 @@ export function statePointerPhases(
   const recorded = shortened ? header ?? line : key ?? header;
   const raw = shortened ? raws[header === null ? 1 : 0] : key === null ? raws[0] : fm['current_phase'];
   // Recorded there, a numbered id keeps the prefix it is written with (`AB-29` under no project code).
-  const whole = recorded === null || read.convention === 'bracket' ? undefined : WHOLE_PHASE_ID_RE.exec(String(raw).trim())?.[0];
   return {
     all: key === null || shortened ? lines : [key, ...lines],
     position: lines.length > 0 || key === null ? lines : [key],
-    stored: whole ?? recorded,
+    stored: recorded === null ? null : numberedIdAsWritten(raw, read) ?? recorded,
   };
+}
+
+/** The numbered id a value starts with, prefix included, whatever says it is one; null for any other text. */
+export function numberedIdAsWritten(value: unknown, read: StatePhaseReadContext = {}): string | null {
+  if (read.convention === 'bracket') return null;
+  return WHOLE_PHASE_ID_RE.exec(String(value).trim())?.[0] ?? null;
 }
 
 /** Whether a `Phase:` line value carries the `— EXECUTING` marker `begin-phase` writes. */
