@@ -574,6 +574,7 @@
         "<CONFIG_DIR>/gsd-core/bin/lib/executor-type.cjs",
         "<CONFIG_DIR>/gsd-core/bin/lib/exit-code-registry.cjs",
         "<CONFIG_DIR>/gsd-core/bin/lib/external-descriptor-trust.cjs",
+        "<CONFIG_DIR>/gsd-core/bin/lib/external-job-command-router.cjs",
         "<CONFIG_DIR>/gsd-core/bin/lib/external-job.cjs",
         "<CONFIG_DIR>/gsd-core/bin/lib/fallow-runner.cjs",
         "<CONFIG_DIR>/gsd-core/bin/lib/federated-config.cjs",
@@ -1256,7 +1257,8 @@
         "<CONFIG_DIR>/scripts/lib/shipped-markdown.cjs",
         "<CONFIG_DIR>/scripts/lib/shipped-shell-table.cjs",
         "<CONFIG_DIR>/scripts/lib/suite-detection.cjs",
-        "<CONFIG_DIR>/scripts/lib/vendor-bundle.cjs"
+        "<CONFIG_DIR>/scripts/lib/vendor-bundle.cjs",
+        "<CONFIG_DIR>/scripts/slurm-adapter.cjs"
       ]
     },
     {
@@ -3334,6 +3336,7 @@
         "<PROJECT_ROOT>/gsd-core/bin/lib/executor-type.cjs",
         "<PROJECT_ROOT>/gsd-core/bin/lib/exit-code-registry.cjs",
         "<PROJECT_ROOT>/gsd-core/bin/lib/external-descriptor-trust.cjs",
+        "<PROJECT_ROOT>/gsd-core/bin/lib/external-job-command-router.cjs",
         "<PROJECT_ROOT>/gsd-core/bin/lib/external-job.cjs",
         "<PROJECT_ROOT>/gsd-core/bin/lib/fallow-runner.cjs",
         "<PROJECT_ROOT>/gsd-core/bin/lib/federated-config.cjs",
@@ -4016,7 +4019,8 @@
         "<PROJECT_ROOT>/scripts/lib/shipped-markdown.cjs",
         "<PROJECT_ROOT>/scripts/lib/shipped-shell-table.cjs",
         "<PROJECT_ROOT>/scripts/lib/suite-detection.cjs",
-        "<PROJECT_ROOT>/scripts/lib/vendor-bundle.cjs"
+        "<PROJECT_ROOT>/scripts/lib/vendor-bundle.cjs",
+        "<PROJECT_ROOT>/scripts/slurm-adapter.cjs"
       ]
     },
     {

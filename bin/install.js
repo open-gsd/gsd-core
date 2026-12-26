@@ -454,6 +454,7 @@ const {
   planProfileMarker,
   planDefaults,
   copilotEntries,
+  GSD_SCRIPTS_TOP_FILES,
 } = require(require('path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'install-file-plan.cjs'));
 
 /**
@@ -489,9 +490,6 @@ const GSD_CHANGESET_FILES = [
   'github-release-notes.cjs', 'lint.cjs', 'new.cjs',
   'README.md', // documentation only — not user-authored
 ];
-// Top-level scripts/ files that gsd-tools requires: the capability generators (#1920)
-// and the external-job scheduler adapter (#7282).
-const GSD_SCRIPTS_TOP_FILES = ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs', 'slurm-adapter.cjs'];
 const GSD_SCRIPTS_LIB_FILES = ['cli-exit.cjs', 'allowlist-ratchet.cjs', 'drift-scan.cjs', 'alias-drift-families.cjs', 'exit-code-registry.cjs', 'ndjson-reporter.cjs', 'ci-job-timing.cjs', 'shellcheck-fetch.cjs', 'npm-version-check-diagnosis.cjs', 'platform-conformance-tier.generated.cjs', 'suite-detection.cjs', 'macos-conformance-tier.generated.cjs', 'vendor-bundle.cjs', 'registration-ledger-preload.cjs', 'shipped-command-scan.cjs', 'shipped-markdown.cjs', 'shipped-shell-table.cjs', 'shipped-bindings.cjs'];
 
 // #3897 rung 3 — sandbox_mode derivation, the hold list, and the hold-roster

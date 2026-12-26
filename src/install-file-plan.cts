@@ -400,6 +400,10 @@ function planFlatDir(section: SectionId, srcDir: string, destDir: string): Plann
   });
 }
 
+// Top-level scripts/ files that gsd-tools requires: the capability generators (#1920)
+// and the external-job scheduler adapter (#7282). bin/install.js installs this same list.
+const GSD_SCRIPTS_TOP_FILES = ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs', 'slurm-adapter.cjs'];
+
 /** scripts/ the installed runtime requires at load time (#935, #1223, #1920). */
 function planScripts(ctx: PlanContext): {
   changeset: PlannedFile[];
@@ -419,7 +423,7 @@ function planScripts(ctx: PlanContext): {
     // scripts/lib/ serves the changeset CLI, so it is installed only along with it.
     lib: hasChangeset && fs.existsSync(libSrc) ? planFlatDir('scripts', libSrc, path.join(scriptsDest, 'lib')) : [],
     fixSlash: single('fix-slash-commands.cjs'),
-    generators: ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs'].flatMap(single),
+    generators: GSD_SCRIPTS_TOP_FILES.flatMap(single),
   };
 }
 
@@ -1271,6 +1275,7 @@ function applyPlannedFiles(files: PlannedFile[], opts: ApplyOptions): void {
 }
 
 export = {
+  GSD_SCRIPTS_TOP_FILES,
   INSTALL_SECTIONS,
   SHARED_PAYLOAD_FILES,
   SCRIPT_CONVERTING_RUNTIMES,
