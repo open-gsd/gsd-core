@@ -29730,6 +29730,30 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const remaining = value === '' && where === 'same'
       ? others.find(([s]) => s !== 'outer')?.[1] : undefined;
     const left = remaining === undefined || keys.length === 0 ? undefined : REMAINING[remaining];
+    // A `**F**:` line was not read: where an archived line of the label was, the
+    // sync already stood on it, and emptying the field leaves the stored keys.
+    // A `Phase:` line outside Current Position is not read.
+    if (value === '' && where === 'archive' && field !== 'Phase' && spelling === 'outer' && others.some(([s]) => s !== 'outer')) {
+      return { refused: false, got: fed(project.read()), want: fed(state) };
+    }
+    // Values do not tell an emptied line from an archived one that says the same:
+    // the sync reads it before and after, so the number stays.
+    if (value === '' && where === 'archive' && field === 'Current Phase' && others.some(([s, v]) => s !== 'outer' && v === before)) {
+      return { refused: false, got: fed(project.read()), want: fed(state) };
+    }
+    // A `**Last Activity**:` line was not read either: a description the value
+    // does not give is still the archived line's, and stays stored.
+    if (value !== '' && field === 'Last Activity' && where === 'archive' && spelling === 'outer' && !value.includes('—')
+      && others.some(([s]) => s !== 'outer')) {
+      const stored = fed(state);
+      return { refused: false, got: fed(project.read()), want: fed(plain.read()).map((pair, i) => (pair[0] === 'last_activity_desc' ? stored[i] : pair)) };
+    }
+    // The same beside another `Phase:` line: what the value does not say stays stored.
+    if (value !== '' && field === 'Phase' && where === 'same' && spelling === 'outer' && others.some(([s]) => s !== 'outer')) {
+      const says = [/^\d/.test(value), value.includes('(')];
+      const stored = fed(state);
+      return { refused: false, got: fed(project.read()), want: fed(plain.read()).map((pair, i) => (says[i] ? pair : stored[i])) };
+    }
     return { refused: false, got: fed(project.read()), want: left === undefined ? fed(plain.read()) : keys.map((key, i) => [key, left[i]]) };
   };
 
@@ -30201,7 +30225,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
       'Status', '', { status: 'executing' }],
     ['i: an emptied activity line beside an older archived one', [],
       (s) => later(current('Last activity: 2026-01-01 — did a thing')(s, 'Last activity'), 'Last activity: 2025-01-01 — old'),
-      'Last activity', '', { last_activity: '2026-01-01', last_activity_desc: 'undefined' }],
+      // A `**F**:` line was not read: the sync already stood on the archived one.
+      'Last activity', '', (s) => ({ last_activity: '2026-01-01', last_activity_desc: s === 'outer' ? 'did a thing' : 'undefined' })],
     ['j: an emptied name beside a `Phase` line without one', [],
       (s) => current('Phase: 1', 'Current Phase Name: One')(s, 'Current Phase Name'),
       'Current Phase Name', '', { current_phase: '1', current_phase_name: 'One' }],
@@ -30241,7 +30266,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
           settled7459(body(spelling)));
         const { after, project } = run7459(t, ['update', field, value], { state });
         const fm = fmOf7459(after);
-        assert.deepStrictEqual(Object.fromEntries(Object.keys(want).map((k) => [k, String(fm[k])])), want);
+        const keys = typeof want === 'function' ? want(spelling) : want;
+        assert.deepStrictEqual(Object.fromEntries(Object.keys(keys).map((k) => [k, String(fm[k])])), keys);
         assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
         assert.strictEqual(project.read(), after);
       });
@@ -30438,7 +30464,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
         // Another line gives it, as the readers take the changed file: a line of
         // a label whose earlier line holds text is not read.
         want[key] = sync[key];
-      } else if (other[key] !== undefined && same(key, was[key], other[key])) {
+      } else if (other[key] !== undefined && same(key, was[key], other[key]) && same(key, actual[key], other[key])) {
         // The sync took the key from another line already: the write has no say.
         want[key] = stored[key];
       } else if (key === 'current_phase_name') {

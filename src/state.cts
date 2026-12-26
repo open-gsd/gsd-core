@@ -1195,6 +1195,7 @@ function stateSameValue(key: string, a: string | null | undefined, b: string): b
  * | yes | no, or the same value of the key | the sync |
  * | yes | another value | the written line where the sync reads it, or where it alone stands in Current Position; else a conflict (a second key: the sync) |
  * | no | yes, as the readers take the file | the other line |
+ * | no | no, and before and after the write the sync takes it from another line | the stored key |
  * | no | no, and they gave it before | nobody; `STATE_KEPT_KEYS` stay stored |
  * | no | no, nor before | the stored key |
  *
@@ -1267,6 +1268,8 @@ function stateWrittenLines(
     const beside = new Set(found.filter((f) => f.keys.includes(key)).map((f) => headingAt(f.at)));
     for (const i of sourcesOf(key)) if (!inPosition(i) && !beside.has(headingAt(i))) barred.add(i);
   }
+  // What the sync read before the write.
+  let asBefore: ReturnType<typeof keysOf> | undefined;
   let asWritten: ReturnType<typeof keysOf> | undefined;
   const read = () => (asWritten ??= keysOf(lines));
   // What the sync reads of the file with the written lines readable.
@@ -1289,7 +1292,11 @@ function stateWrittenLines(
       // Another line gives it, as the readers take the file.
       if (fed && spelled().get(key)) continue;
       const kept = STATE_KEPT_KEYS.has(key);
-      if (key === 'current_phase_name') sources.set(key, 'name');
+      // The sync took the key from another line, before the write and after it:
+      // the write has no bearing on it.
+      if (other && stateSameValue(key, (asBefore ??= keysOf(preLines)).get(key), other)
+        && stateSameValue(key, read().get(key), other)) sources.set(key, 'stored');
+      else if (key === 'current_phase_name') sources.set(key, 'name');
       else if (!gave.get(key)) sources.set(key, kept ? 'stored-else-sync' : 'stored');
       else if (kept) sources.set(key, 'sync-else-stored');
       continue;
