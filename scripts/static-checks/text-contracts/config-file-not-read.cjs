@@ -250,7 +250,7 @@ const CODE_RULES = [
       return !new RegExp(`(?:\\b(?:cat|head|tail|jq|grep|sed|awk|less|more)\\b[^\\n|;&]{0,120}|<\\s*"?)\\$\\{?${name}\\b`).test(block);
     },
   },
-  { id: 'code-hands-it-to-gsd', test: ({ line }) => /^\s*gsd_run query (?:commit|config-\w[\w-]*)\b(?:[^"`$;&|<>]|"(?:[^"`$]|\$\{?\w)*"|\$\{?\w)*$/.test(line) },
+  { id: 'code-hands-it-to-gsd', test: ({ line }) => /^\s*gsd_run query (?:commit\b|config-\w)(?:[^"`$;&|<>]|"(?:[^"`$]|\$\{?\w)*"|\$\{?\w)*$/.test(line) },
   // Only a block that does nothing to print or read what it has built.
   {
     id: 'code-builds-the-path',
