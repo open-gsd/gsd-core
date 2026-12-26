@@ -1621,9 +1621,9 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   }
 
   // Verification gate (#2022): do NOT check the phase checkbox or stamp a
-  // completion date until the phase's verification status is 'passed', matching
-  // cmdPhaseComplete's gate (phase.cts:1436). Previously the checkbox fired the
-  // moment the last plan summary landed — before gsd-verifier had verified.
+  // completion date until the phase's verification completes it ('passed', or
+  // 'skipped' with the verifier off, #6943), matching cmdPhaseComplete's gate.
+  // Previously it fired when the last plan summary landed, before any gate ran.
   //
   // ADR-3180 §7.4 (issue #3186, disk-strict): routed through the canonical
   // owner (`isPhaseComplete`) instead of hand-rolling `summaryCount >=
@@ -1643,7 +1643,9 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   const verificationResult = completionResult.value.verification;
   // #2648 precedent, applied at this write site (ADR-3180 §7.4 / #3186):
   // `isPhaseComplete` deliberately carries NO plan-count precondition — the
-  // owner's `complete` is exactly `verification.status === 'passed'`, and
+  // owner's `complete` is exactly `verificationCompletesPhase(status)`
+  // (`passed`, or `skipped` under `workflow.verifier: false` with the gates
+  // recorded for the current plan set, #6943), and
   // that must stay true (disk-strict: a zero-plan phase with a passing
   // `*-VERIFICATION.md` IS complete, #3168). But `readVerificationStatus`'s
   // staleness check only compares SUMMARY mtimes against the verification

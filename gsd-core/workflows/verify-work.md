@@ -669,7 +669,6 @@ VERIFICATION_FILE=$(gsd_run query verification.resolve-file "$PHASE_DIR" --raw 2
 VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR") || { echo "verification.status refused this phase's report — see the error above; fix the report before re-running /gsd:verify-work {phase}." >&2; exit 1; }
 VERIFICATION_STATUS_VALUE=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.status')
 VERIFICATION_ROUTE=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.route')
-NEXT_COMMAND=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.next_command')
 IMPLEMENTATION_COMPLETE=$(printf '%s' "$INIT" | jq -r '.phase_completion.implementation_complete // false')
 PHASE_VERIFICATION_STATUS="$VERIFICATION_STATUS_VALUE"
 if [ "$VERIFICATION_STATUS_VALUE" = "human_needed" ]; then
@@ -694,8 +693,8 @@ Run the owner's route — the ONE verification action — here when `VERIFICATIO
 SUMMARY.md, so execute-phase would resume straight at the verification gates — the verify step
 never ran on an executed phase). A `missing` report on a phase that is NOT fully executed does NOT
 dispatch the step: the code review, regression gate and verifier have nothing complete to verify
-there, so fall through to the completion predicate below, which blocks with the owner's own
-`NEXT_COMMAND` (execute-phase) exactly as before #5118. This workflow never rewrites VERIFICATION.md
+there, so fall through to the completion predicate below, which blocks with the owner's
+`NEXT_COMMAND` (execute-phase) as before #5118. This workflow never rewrites VERIFICATION.md
 itself (its only write is the canonicalization, #4663).
 Load the step's inputs through the SAME bundle execute-phase loads, then include the step:
 
@@ -707,21 +706,18 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 EXECUTE_INIT=$(gsd_run query init.execute-phase "{phase}" ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$EXECUTE_INIT" == @file:* ]]; then EXECUTE_INIT=$(cat "${EXECUTE_INIT#@file:}"); fi
-for _k in phase_dir phase_number verifier_model phase_req_ids requirements_path section_manifest response_language; do
+for _k in phase_dir phase_number verifier_model verifier_enabled phase_req_ids requirements_path section_manifest response_language; do
   printf '%s=%s\n' "$_k" "$(printf '%s' "$EXECUTE_INIT" | jq -c ".${_k}")"
 done
 PHASE_NUMBER=$(printf '%s' "$EXECUTE_INIT" | jq -r '.phase_number')
 ```
 
 Read and execute `gsd-core/workflows/execute-phase/steps/verify-phase-goal.md`. If it stopped,
-stop and present its reason; otherwise re-check `verification.status` afterwards — the regenerated
-report is the only authority for the transition — before the completion predicate below:
+stop and present its reason; otherwise re-check `verification.status`, the only authority for the
+transition:
 
 ```bash
 VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR") || { echo "verification.status refused the regenerated report — see the error above." >&2; exit 1; }
-PHASE_VERIFICATION_STATUS=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.status')
-VERIFICATION_ROUTE=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.route')
-NEXT_COMMAND=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.next_command')
 ```
 
 Otherwise, check the shared UAT-plus-verification completion predicate before transition:
@@ -732,6 +728,11 @@ PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification) && P
 if [ "$PHASE_COMPLETE_EXIT" -gt 1 ] || { [ "$PHASE_COMPLETE_EXIT" -eq 1 ] && [ -z "$PHASE_COMPLETE" ]; }; then echo "phase uat-passed could not run (exit $PHASE_COMPLETE_EXIT) — see the error above." >&2; exit 1; fi
 PHASE_COMPLETE_PASSED=$(printf '%s' "$PHASE_COMPLETE" | jq -r '.passed' 2>/dev/null || echo "false")
 PHASE_COMPLETE_BLOCKERS=$(printf '%s' "$PHASE_COMPLETE" | jq -r '.blockers[]?' 2>/dev/null || true)
+# Read here: a block may run in its own shell (#6943).
+PHASE_DIR=${PHASE_DIR:-$(gsd_run query find-phase "{phase}" --pick directory)}
+VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR") || exit 1
+NEXT_ACTION=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.next_action')
+NEXT_COMMAND=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.next_command')
 ```
 
 If `PHASE_COMPLETE_PASSED` is not `true`, stop before phase advancement and present:
@@ -742,7 +743,8 @@ All UAT tests passed, but phase advancement is blocked until canonical verificat
 Blocking completion:
 {PHASE_COMPLETE_BLOCKERS}
 
-- `$NEXT_COMMAND` — the verification owner's next command (when non-empty)
+- `$NEXT_ACTION` — the verification owner's next step
+- `$NEXT_COMMAND` — its command (when non-empty)
 - `/gsd:verify-work {phase}` — resume UAT if blockers remain
 ```
 

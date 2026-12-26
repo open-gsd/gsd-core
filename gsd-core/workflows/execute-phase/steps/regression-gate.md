@@ -3,7 +3,7 @@ Apply response_language to all user-facing prose — narration between tool call
 <step name="regression_gate">
 Run prior phases' test suites to catch cross-phase regressions BEFORE verification.
 
-**Skip if:** This is the first phase (no prior phases), or no prior VERIFICATION.md files exist.
+**Skip if:** This is the first phase (no prior phases), or Step 1 finds no prior phase that has been through these gates.
 
 **Step 1: Discover prior phases' test files**
 ```bash
@@ -28,20 +28,34 @@ PROJECT_ROOT=$(gsd_run query planning.inspect --pick generated_from.cwd)
 PHASE_REL=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick directory)
 PHASE_DIR="${PROJECT_ROOT}/${PHASE_REL}"
 [ -n "$PHASE_REL" ] && [ -d "$PHASE_DIR" ] || { echo "ERROR: phase ${PHASE_NUMBER} does not resolve to exactly one phase directory; check the phase number with: gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* } }${PHASE_NUMBER}" >&2; exit 1; }
-# Find all VERIFICATION.md files from prior phases in current milestone. The shell expands the pattern, so no name is
-# split, and `|| :` keeps the search's status from deciding this block's exit status, which only the lookups above may
-# fail.
-PRIOR_VERIFICATIONS=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for f in "${PLANNING_ROOT}"/phases/*-VERIFICATION.md "${PLANNING_ROOT}"/phases/*/*-VERIFICATION.md; do if [ -e "$f" ] && ! [ "${f%/*}" -ef "$PHASE_DIR" ]; then printf '%s\n' "$f"; fi; done || :)
+# Find every prior phase in the current milestone that has been through the gates: its own report, as the verification
+# owner resolves it (never a nested file or another phase's stray), or the GATES.json a phase completed with the
+# verifier off has instead (#6943). init's has-prior-phases check applies the same rule. The shell expands the pattern, so
+# no name is split. The owner exits 0 for a phase without a report, so a lookup that fails (or a directory that cannot be
+# listed, phases/ included: a pattern over it matches nothing) stops the block: a phase it hides may have tests to guard.
+PRIOR_VERIFICATIONS=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
+if ! [ -r "${PLANNING_ROOT}/phases" ] || ! [ -x "${PLANNING_ROOT}/phases" ]; then echo "ERROR: could not list ${PLANNING_ROOT}/phases" >&2; exit 1; fi
+for _d in "${PLANNING_ROOT}"/phases/*; do
+  if [ ! -d "$_d" ] || [ "$_d" -ef "$PHASE_DIR" ]; then continue; fi
+  if [ ! -r "$_d" ] || ! _v=$(gsd_run query verification.resolve-file "$_d" --raw); then
+    echo "ERROR: could not look up the verification report of $_d" >&2; exit 1
+  fi
+  # Listed under "$_d" by file identity: the owner prints the platform's own separators.
+  if [ -n "$_v" ]; then for _f in "$_d"/*VERIFICATION.md; do if [ "$_f" -ef "$_v" ]; then printf '%s\n' "$_f"; fi; done; fi
+  if [ -e "$_d/GATES.json" ] || [ -L "$_d/GATES.json" ]; then printf '%s\n' "$_d/GATES.json"; fi
+done) || exit 1
 ```
 
 If this block exits non-zero, HALT: the regression set could not be determined, which is not "no prior phases". Do not proceed to verification.
 
-**Step 2: Extract test file lists from prior verifications**
+**Step 2: Extract test file lists from the prior phases**
 
 For each VERIFICATION.md found, look for test file references:
 - Lines containing `test`, `spec`, or `__tests__` paths
 - The "Test Suite" or "Automated Checks" section
 - File patterns from `key-files.created` in corresponding SUMMARY.md files that match `*.test.*` or `*.spec.*`
+
+For each GATES.json found with no VERIFICATION.md beside it (#6943: that phase has no report), read the SUMMARY.md files in its directory instead: every path in `key-files.created` or `key-files.modified` that contains `test`, `spec` or `__tests__`.
 
 Write all unique test file paths to the handoff file, one path per line (#4915). Each fenced
 `bash` block is dispatched as its own shell, so a shell variable assigned here would never reach

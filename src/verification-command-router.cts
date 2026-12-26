@@ -20,6 +20,7 @@ import { readVerbArgs } from './cli-surface.cjs';
 interface VerificationModule {
   cmdVerificationStatus(ctx: ProjectContext, phaseDirArg: string | undefined, raw: boolean): void;
   cmdVerificationAllSummarized(ctx: ProjectContext, args: string[], raw: boolean): void;
+  cmdVerificationRecordGates(ctx: ProjectContext, phaseDirArg: string | undefined, raw: boolean): void;
   cmdVerificationResolveFile(ctx: ProjectContext, phaseDirArg: string | undefined, raw: boolean): void;
   cmdVerificationFingerprint(ctx: ProjectContext, args: string[], raw: boolean): void;
   cmdVerificationAppendAudit(ctx: ProjectContext, args: string[], raw: boolean): void;
@@ -37,7 +38,7 @@ interface RouteVerificationCommandOptions {
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-const VERIFICATION_SUBCOMMANDS = ['status', 'all-summarized', 'resolve-file', 'fingerprint', 'append-audit'];
+const VERIFICATION_SUBCOMMANDS = ['status', 'all-summarized', 'record-gates', 'resolve-file', 'fingerprint', 'append-audit'];
 
 function routeVerificationCommand({
   verification,
@@ -59,6 +60,7 @@ function routeVerificationCommand({
     handlers: {
       status: () => verification.cmdVerificationStatus(ctx, word('verification.status'), raw),
       'all-summarized': () => verification.cmdVerificationAllSummarized(ctx, args, raw),
+      'record-gates': () => verification.cmdVerificationRecordGates(ctx, word('verification.record-gates'), raw),
       'resolve-file': () => verification.cmdVerificationResolveFile(ctx, word('verification.resolve-file'), raw),
       fingerprint: () => verification.cmdVerificationFingerprint(ctx, args, raw),
       'append-audit': () => verification.cmdVerificationAppendAudit(ctx, args, raw),

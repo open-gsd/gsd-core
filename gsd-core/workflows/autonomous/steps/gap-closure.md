@@ -28,7 +28,7 @@ If `passed` or `human_needed`: route normally.
 
 Any status other than `passed`/`human_needed`/`gaps_found`: handle_blocker with the owner's `next_action` (`--pick next_action`).
 
-If still `gaps_found` after this retry, display `Gaps persist after closure attempt.` and ask `Continue anyway` / `Stop autonomous mode`.
+If still `gaps_found` after this retry, display `Gaps persist after closure attempt.` with the owner's `next_action` (`--pick next_action`) and ask `Continue anyway` / `Stop autonomous mode`.
 
 On "Continue anyway": record `verification_deferred_gaps` in the `## Deferred Verification` table of the "Continue without validation" branch of `autonomous.md`, with the row of its "Continue without fixing" branch, display `Phase ${PHASE_NUM} ⏭ verification_deferred_gaps — resume with /gsd:plan-phase ${PHASE_NUM} --gaps`, then handle_blocker: "Verification gaps deferred for phase ${PHASE_NUM}."
 On "Stop autonomous mode": Go to handle_blocker.

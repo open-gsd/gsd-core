@@ -8,6 +8,7 @@ module.exports = {
   "tests/6503-api-coverage-probe-install-lookup.test.cjs",
   "tests/6811-moved-phase-verification.test.cjs",
   "tests/6906-antigravity-resolved-config-dir.test.cjs",
+  "tests/6943-verifier-toggle.test.cjs",
   "tests/7111-complete-milestone-quick-root.test.cjs",
   "tests/add-remove-phase-workstream.test.cjs",
   "tests/adr-612-bracket-phase-remove.test.cjs",

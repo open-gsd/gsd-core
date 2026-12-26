@@ -755,6 +755,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
 
   // verification
   'verification.status': WORD_SLOT,
+  'verification.record-gates': WORD_SLOT,
   'verification.resolve-file': WORD_SLOT,
   // An empty value is a value: `jq` prints nothing for an unknown phase, which reads as not marked.
   'verification.all-summarized': {

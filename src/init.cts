@@ -303,6 +303,8 @@ function buildPhaseCompletionProjection(
   const verificationStatus = completionResult.value.verification as VerificationStatusResult;
   const projectedVerificationStatus = verificationStatus.status;
   const projectedVerificationAction = verificationStatus.next_action;
+  // #6943 / ADR-3180 Amendment 12: a verdict only — `skipped` completes the phase
+  // (`phase_complete`) but never reads as passed.
   const verificationPassed = projectedVerificationStatus === VERIFICATION_STATUS.PASSED;
   const phaseComplete = completionResult.value.complete;
 
@@ -538,8 +540,10 @@ function loadSectionManifestSections(workflow: string): ManifestSection[] | null
 /**
  * `state:has-prior-phases` ground truth (design doc §Behavior table, regression-gate
  * body: "Skip if: this is the first phase (no prior phases)"): TRUE when at least
- * one OTHER phase directory under `.planning/phases/` contains a `*-VERIFICATION.md`
- * file. Bounded, non-throwing — an unreadable phases directory degrades to `false`
+ * one OTHER phase directory under `.planning/phases/` has been through the gates before
+ * the verifier (the verification owner's `phaseRanGates`: a `*-VERIFICATION.md`, or the
+ * `GATES.json` a phase completed with `workflow.verifier: false` has instead, #6943).
+ * Bounded, non-throwing — an unreadable phases directory degrades to `false`
  * rather than surfacing an error from an init query.
  */
 function detectHasPriorPhases(ctx: ProjectContext, phaseInfo: Record<string, unknown> | null): boolean {
@@ -549,23 +553,19 @@ function detectHasPriorPhases(ctx: ProjectContext, phaseInfo: Record<string, unk
     : null;
   try {
     if (!fs.existsSync(phasesDir)) return false;
-    const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name === currentDirName) continue;
+    // By name, not by entry type: a phase directory behind a symlink is a prior phase, as it is to
+    // the gate's own listing. Anything that is not a directory fails its readdir below.
+    for (const name of fs.readdirSync(phasesDir)) {
+      if (name === currentDirName) continue;
       let files: string[];
       try {
-        files = fs.readdirSync(path.join(phasesDir, entry.name));
+        files = fs.readdirSync(path.join(phasesDir, name));
       } catch {
         continue;
       }
-      // #3511-class: scope the raw listing to THIS entry's own phase artifacts
-      // before the bare `.some()` predicate runs, so a stray `07-VERIFICATION.md`
-      // physically sitting in another phase's directory cannot make that
-      // directory appear to have its own verification report.
-      const scopedFiles = scopeToPhase(files, entry.name);
-      if (scopedFiles.some((f) => f.endsWith('-VERIFICATION.md') || f === 'VERIFICATION.md')) {
-        return true;
-      }
+      // #3511-class: `phaseRanGates` scopes a report to THIS directory's own phase, so a stray
+      // `07-VERIFICATION.md` sitting in another phase's directory does not count for it.
+      if (verificationMod.phaseRanGates(files, name)) return true;
     }
     return false;
   } catch {
@@ -1053,7 +1053,12 @@ function cmdInitExecutePhase(
     branching_strategy: config.branching_strategy,
     phase_branch_template: config.phase_branch_template,
     milestone_branch_template: config.milestone_branch_template,
-    verifier_enabled: flagOrFalse(config, 'verifier'),
+    // #6943: only an explicit `workflow.verifier: false` turns the verifier off —
+    // a blocked `workflow: null` section (#5096) and the flat legacy `verifier`
+    // key leave it on, so this key is not `flagOrFalse`. The owner's `skipped`
+    // reads the same predicate, for the same phase directory. verify-phase-goal.md
+    // branches on it.
+    verifier_enabled: !verificationMod.workflowVerifierOff(ctx, phaseInfo?.['directory'] as string | undefined),
 
     phase_found: !!phaseInfo,
     // #2376: absolute (anchored on cwd/project_root), not orchestrator-cwd-relative —
@@ -3340,6 +3345,8 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
         action: 'verify',
         reason: `Implementation complete; verification ${phase['verification_status'] as string}`,
         command: phase['verification_next_command'],
+        // #6943: a route with no command (a report nothing regenerates) says what to do only in prose.
+        ...(phase['verification_next_command'] ? {} : { next_action: phase['verification_next_action'] }),
       });
     } else if (phase['disk_status'] === DISK_STATUS.PLANNED && phase['deps_satisfied']) {
       recommendedActions.push({

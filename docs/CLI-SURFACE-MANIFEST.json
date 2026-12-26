@@ -4295,6 +4295,15 @@
       ]
     },
     {
+      "verb": "verification.record-gates",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "verification.resolve-file",
       "aliases": [],
       "positionals": 3,

@@ -110,7 +110,7 @@ function phaseDisplayFor(ctx: ProjectContext, phaseNumber: string | number): str
 import scanPhasePlans = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
-const { isPhaseComplete, VerificationStatusError } = verificationMod;
+const { isPhaseComplete, VerificationStatusError, VERIFICATION_STATUS } = verificationMod;
 // #4129: the single owner of "count the ROADMAP's milestone Complete rows"
 // (phase-lifecycle.cts) — reused for the completed-phases numerator floor so
 // this scan cannot grow a second ROADMAP parser. Pure computation module (no
@@ -8693,7 +8693,17 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
         // Check if all plans have summaries but status still says executing or planned
         if (diskPlans > 0 && diskSummaries >= diskPlans && /executing|^planned$/i.test(status)) {
           // Only warn if no verification exists (if verification passed, the above warning covers it)
-          if (verificationFiles.length === 0) {
+          // #6943: with `workflow.verifier: false` there is no verification to run, so a phase the
+          // owner reads as `skipped` is done and STATE.md lags it: S006's condition, not S007's.
+          if (verificationFiles.length === 0
+            && isPhaseComplete(phaseDirPath, { ctx, convention: validateConvention }).value.verification.status === VERIFICATION_STATUS.SKIPPED) {
+            warnings.push(stateDiagnostic(
+              'S006',
+              SEVERITY.WARNING,
+              `Status drift: STATE.md says "${status}" but the phase's verification reads ${VERIFICATION_STATUS.SKIPPED} (workflow.verifier: false) — phase may be complete`,
+              `Run state complete-phase (or otherwise advance STATE.md status past "${status}")`,
+            ));
+          } else if (verificationFiles.length === 0) {
             // S007 stays WARNING (not INFO): closely related to S006 (both
             // signal "phase may be ready to advance"), and S006 is WARNING —
             // giving the sibling condition a different severity for the same

@@ -123,7 +123,7 @@ Parse commit boundaries. If any file appears in 3+ consecutive commits, flag as:
 For each phase that should be complete:
 - PLAN.md missing → planning step was skipped
 - SUMMARY.md missing or `status: blocked` → phase was not properly closed
-- VERIFICATION.md missing → quality check was skipped
+- VERIFICATION.md missing → quality check was skipped. Not an anomaly when `gsd_run query verification.status "<phase dir>" --pick status` reads `skipped`: `workflow.verifier` is `false` by choice (#6943)
 
 ### Partial-plan Drift Detection
 

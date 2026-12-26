@@ -435,7 +435,8 @@ describe('complete-milestone workflow has pre-close audit gate (#2158)', () => {
     assert.match(readinessStep, /select\(\(\.number \| tostring \| test\("\^999/);
     assert.match(readinessStep, /\| not\)\)/);
     assert.match(readinessStep, /phase_complete === true/);
-    assert.match(readinessStep, /verification_status === 'passed'/);
+    // #6943: phase_complete is the owner's verdict; a status list beside it would restate the predicate.
+    assert.doesNotMatch(readinessStep, /verification_status ===? ['"]passed['"]/);
     assert.match(readinessStep, /If not all_phases_verified/);
     assert.match(readinessStep, /verified_closeout must not proceed/);
     assert.doesNotMatch(readinessStep, /ROADMAP=\$\(gsd_run query roadmap\.analyze\)/);

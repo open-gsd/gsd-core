@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 307 | 307 | 307 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 308 | 308 | 308 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 33 | 33 | 33 | 0 | 0 |
@@ -380,6 +380,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `verification.all-summarized` | [CLI-TOOLS.md#verification-all-summarized-execute-phases-all-plans-summarized-decision-6096](../CLI-TOOLS.md#verification-all-summarized-execute-phases-all-plans-summarized-decision-6096) | Reference | 3/3 | — |
 | `verification.append-audit` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | 3/3 | — |
 | `verification.fingerprint` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | 1/1 | — |
+| `verification.record-gates` | [CLI-TOOLS.md#verification-record-gates-the-gates-record-under-workflowverifier-false-6943](../CLI-TOOLS.md#verification-record-gates-the-gates-record-under-workflowverifier-false-6943) | Reference | n/a | — |
 | `verification.resolve-file` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | n/a | — |
 | `verification.status` | [CLI-TOOLS.md#verification-status-the-verification-verdict-5118](../CLI-TOOLS.md#verification-status-the-verification-verdict-5118) | Reference | n/a | — |
 | `verify-path-exists` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |

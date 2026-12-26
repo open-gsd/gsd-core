@@ -715,7 +715,7 @@ Runtime-neutral predicate that evaluates HUMAN-UAT results for a phase and repor
 | Argument | Required | Description |
 |----------|----------|-------------|
 | `N` | **Yes** | Phase number to evaluate |
-| `--require-verification` | No | Require at least one `*-VERIFICATION.md` file alongside UAT results; fails if none are found |
+| `--require-verification` | No | Require at least one `*-VERIFICATION.md` file alongside UAT results; fails if none are found, unless the phase reads `skipped` (`workflow.verifier: false`, no `*-VERIFICATION.md`, and a gates record holding the current plan-set digest; #6943) |
 
 **Output fields (JSON):**
 
@@ -926,7 +926,7 @@ Interactive command center for managing multiple phases from one terminal.
 /gsd-manager --analyze-deps         # Scan ROADMAP phases for dependency relationships before parallel execution
 ```
 
-**Phase completion is disk-strict (ADR-3180 §7.4, issue #3186).** A phase's status here — and in `roadmap analyze`, `roadmap update-plan-progress`, and `phase complete` — is decided by one rule: a passing `*-VERIFICATION.md` on disk, checked unconditionally (plan count is never a precondition, so a zero-plan phase with a passing verification reports complete). A ticked `- [x]` checkbox in `ROADMAP.md` is a human annotation only; it carries no machine authority and is never consulted for these commands' completion verdicts. `roadmap update-plan-progress` additionally withholds writing the checkbox/completion date while any plan in the phase has no completion record (no `*-SUMMARY.md`, or one with `status: blocked`), mirroring `phase complete`'s own coverage gate. One reader of the checkbox is not a completion verdict: `/gsd-ship`'s preflight (#5221) first requires the disk verdict (`verification.status` = `passed`), then refuses a phase whose ROADMAP record — checklist checkbox and progress-table Status — does not read complete, or that has no such record, to catch a completion that was never written back. That check grants nothing the disk verdict withheld; the ADR-3180 §7.4 rule above is unchanged.
+**Phase completion is disk-strict (ADR-3180 §7.4, issue #3186).** A phase's status here — and in `roadmap analyze`, `roadmap update-plan-progress`, and `phase complete` — is decided by one rule: a passing `*-VERIFICATION.md` on disk, checked unconditionally (plan count is never a precondition, so a zero-plan phase with a passing verification reports complete). With `workflow.verifier: false` no report is written, so an executed phase without one counts as complete when its verdict is `skipped`: the gates before the verifier are recorded in `GATES.json` for its current plans and summaries, and none of its plans is halted (ADR-3180 Amendment 12, #6943). A ticked `- [x]` checkbox in `ROADMAP.md` is a human annotation only; it carries no machine authority and is never consulted for these commands' completion verdicts. `roadmap update-plan-progress` additionally withholds writing the checkbox/completion date while any plan in the phase has no completion record (no `*-SUMMARY.md`, or one with `status: blocked`), mirroring `phase complete`'s own coverage gate. One reader of the checkbox is not a completion verdict: `/gsd-ship`'s preflight (#5221) first requires the disk verdict (`verification.status` = `passed` or `skipped`), then refuses a phase whose ROADMAP record — checklist checkbox and progress-table Status — does not read complete, or that has no such record, to catch a completion that was never written back. That check grants nothing the disk verdict withheld; the ADR-3180 §7.4 rule above is unchanged.
 
 **Which phase comes *next* is a different question, and the roadmap answers it.** Disk-strictness
 governs whether a phase is *complete*; it does not decide the successor. `phase complete` resolves
@@ -2532,7 +2532,7 @@ Each `warnings` entry is a coded diagnostic object (`{code, severity, message, r
 | `S003` | warning | STATE.md's phase sources (frontmatter vs. body) disagree on the current phase |
 | `S004` | warning | The phases directory, or a directory matching the current phase, is missing or unreadable |
 | `S005` | warning | STATE.md's plan count disagrees with the plan count on disk |
-| `S006` | warning | STATE.md still says "executing" or "planned" but a `*-VERIFICATION.md` in the phase shows verification passed |
+| `S006` | warning | STATE.md still says "executing" or "planned" but a `*-VERIFICATION.md` in the phase shows verification passed, or the phase reads `skipped` (`workflow.verifier: false`, #6943) |
 | `S007` | warning | Every plan in the phase has a summary, but STATE.md still says "executing" or "planned" |
 | `S008` | warning | STATE.md's `Last activity` value does not begin with a real calendar date, so no reader can date the project's activity |
 | `S009` | warning | The `Last activity` description wrapped onto a second line, and every reader silently drops the remainder |
