@@ -203,6 +203,35 @@ test('claude install registers its hooks beside an AfterTool value that is no li
   assert.ok(JSON.stringify(read().hooks).includes('gsd-write-guard'), result.stdout);
 });
 
+// #7517: under an event GSD never adds to, a user's command that only names a GSD script is not GSD's.
+test('uninstall keeps a user command naming a GSD script under events GSD does not add to', (t) => {
+  const hooks = Object.fromEntries(['UserPromptSubmit', 'SessionEnd', 'Notification'].map((event) =>
+    [event, [{ hooks: [{ type: 'command', command: `sha256sum /opt/audit/gsd-write-guard.js # ${event}` }] }]]));
+  const { run, read } = installOver(t, 'claude', JSON.stringify({ hooks }));
+
+  assert.strictEqual(run(['--uninstall']).exitCode, 0);
+
+  assert.deepStrictEqual(read().hooks, hooks);
+});
+
+const GUARDS_NOT_REGISTERED = /write and secret-read guards[^\n]*not registered/;
+
+test('claude install over a local settings file that cannot be parsed says the guards are not registered', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7517-local-'));
+  t.after(() => cleanup(root));
+  fs.mkdirSync(path.join(root, '.claude'));
+  fs.writeFileSync(path.join(root, '.claude', 'settings.local.json'), '{oops');
+
+  const result = runNode([INSTALL_SCRIPT, '--claude', '--local'], {
+    cwd: root,
+    env: installerEnv(isolatedEnv({ home: root })),
+    timeoutMs: INSTALL_TIMEOUT_MS,
+  });
+
+  assert.strictEqual(result.exitCode, 0, `install failed: ${result.stderr}`);
+  assert.match(result.stdout, GUARDS_NOT_REGISTERED);
+});
+
 test('claude install over a hooks value that is no object says the guards are not registered and names the key', (t) => {
   const { result, read } = installOver(t, 'claude', '{"hooks":"x"}\n');
 
@@ -210,9 +239,9 @@ test('claude install over a hooks value that is no object says the guards are no
   assert.match(result.stdout, /write and secret-read guards[^\n]*not registered[^\n]*`hooks`/);
 });
 
-// #7517: a settings.json that holds no object, or whose `hooks` is no object, is left as it is; a `null` file reads as
-// empty (readSettings).
-for (const text of ['["a"]\n', '"str"\n', '7\n', '{"hooks":"x"}\n', '{"hooks":["a"]}\n', '{"hooks":7}\n']) {
+// #7517: a settings.json that cannot be parsed, holds no object, or whose `hooks` is no object, is left as it is, and
+// the install says the guards are not registered; a `null` file reads as empty (readSettings).
+for (const text of ['["a"]\n', '"str"\n', '7\n', '{oops\n', '{"hooks":"x"}\n', '{"hooks":["a"]}\n', '{"hooks":7}\n']) {
   test(`augment --global install leaves a settings.json holding ${text.trim()} as it is`, (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7517-settings-'));
     t.after(() => cleanup(root));
@@ -225,6 +254,7 @@ for (const text of ['["a"]\n', '"str"\n', '7\n', '{"hooks":"x"}\n', '{"hooks":["
 
     assert.strictEqual(result.exitCode, 0, `install failed: ${result.stderr}`);
     assert.equal(fs.readFileSync(path.join(root, 'settings.json'), 'utf8'), text);
+    assert.match(result.stdout, GUARDS_NOT_REGISTERED);
   });
 }
 

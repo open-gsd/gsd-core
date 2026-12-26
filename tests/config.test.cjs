@@ -6475,16 +6475,16 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
     test('leaves a file another writer changed after it was read', (t) => {
       const { dir, configPath } = lockProject(t, LEGACY);
       const saved = '{"branching_strategy":"phase","saved_by_other_process":true}\n';
-      const realWrite = fs.writeFileSync;
+      const realLink = fs.linkSync;
       // The other writer's save lands as the loader makes its lock file.
-      const writeMock = mock.method(fs, 'writeFileSync', function (file, data, ...rest) {
-        if (path.basename(String(file)) === '.lock') realWrite.call(this, configPath, saved);
-        return realWrite.call(this, file, data, ...rest);
+      const linkMock = mock.method(fs, 'linkSync', function (from, to) {
+        fs.writeFileSync(configPath, saved);
+        return realLink.call(this, from, to);
       });
-      t.after(() => writeMock.mock.restore());
+      t.after(() => linkMock.mock.restore());
 
       loadConfig(resolveProjectContext(dir));
-      writeMock.mock.restore();
+      linkMock.mock.restore();
 
       assert.equal(fs.readFileSync(configPath, 'utf8'), saved);
     });
@@ -6526,13 +6526,14 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
 
     test('a lock that was made but could not be written is removed', (t) => {
       const { configPath, lockPath } = lockProject(t, '{}\n');
+      // Without hard links the lock is opened, then written through its descriptor.
+      const linkMock = mock.method(fs, 'linkSync', () => { throw Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' }); });
       const realWrite = fs.writeFileSync;
       const writeMock = mock.method(fs, 'writeFileSync', function (file, data, ...rest) {
-        if (path.basename(String(file)) !== '.lock') return realWrite.call(this, file, data, ...rest);
-        realWrite.call(this, file, '');
+        if (typeof file !== 'number') return realWrite.call(this, file, data, ...rest);
         throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
       });
-      t.after(() => writeMock.mock.restore());
+      t.after(() => { writeMock.mock.restore(); linkMock.mock.restore(); });
 
       assert.equal(tryWithConfigFileLock(configPath, () => assert.fail('ran')), false);
       writeMock.mock.restore();
@@ -6550,7 +6551,8 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
 
       assert.throws(
         () => withConfigFileLock(configPath, () => assert.fail('ran'), clock),
-        (err) => /cannot be read/.test(err.message) && !/withPlanningLock/.test(err.message),
+        // Another user's running command can own a lock this one may not read, so removing it is conditional.
+        (err) => /cannot be read/.test(err.message) && /If no GSD command is running/.test(err.message) && !/withPlanningLock/.test(err.message),
       );
       assert.deepEqual(clock.sleeps, []);
     });
@@ -6573,6 +6575,173 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
         const result = await runGsdToolsAsync(args, dir, isolatedEnv({ home: dir }));
         assert.equal(result.success, true, `${args[0]}: ${result.error}`);
       }
+    });
+  });
+
+  // #7517: the lock is published whole, released only by its owner, and never stolen from a writer that has it.
+  describe('the lock between processes (#7517)', () => {
+    /** Another process's lock body; `alive` decides whether the liveness probe finds it. */
+    const bodyOf = (pid) => JSON.stringify({ pid, cwd: 'elsewhere', token: `token-${pid}` });
+    const probe = (t, alive) => {
+      planningWorkspace._setLockProbes({ isPidAlive: (pid) => alive.includes(pid) });
+      t.after(() => {
+        planningWorkspace._resetLockProbes();
+        planningWorkspace._resetPlanningLockTestHooks();
+      });
+    };
+    /** Replace `fs[name]` for the test; `replacement` gets the real function first. */
+    const intercept = (t, name, replacement) => {
+      const real = fs[name];
+      const replaced = mock.method(fs, name, function (...args) { return replacement.call(this, real.bind(this), ...args); });
+      t.after(() => replaced.mock.restore());
+      return replaced;
+    };
+    const noLinks = (t) => intercept(t, 'linkSync', () => { throw Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' }); });
+    const isLockName = (file) => typeof file === 'string' && path.basename(file).startsWith('.lock');
+    const EPOCH = 1_700_000_000_000;
+    /** A clock that starts `age` ms after the lock file at `lockPath` was last written. */
+    const clockAfter = (lockPath, age) => {
+      fs.utimesSync(lockPath, EPOCH / 1000, EPOCH / 1000);
+      let now = EPOCH + age;
+      const sleeps = [];
+      return { sleeps, now: () => now, sleep(ms) { sleeps.push(ms); now += ms; } };
+    };
+
+    test('appears with its whole body, and leaves no other file', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      const published = [];
+      intercept(t, 'linkSync', (real, from, to) => {
+        published.push({ there: fs.existsSync(to), body: JSON.parse(fs.readFileSync(from, 'utf8')) });
+        return real(from, to);
+      });
+
+      const inside = withConfigFileLock(configPath, () => fs.readdirSync(planning).sort());
+
+      assert.deepEqual(published.map(({ there, body }) => [there, body.pid]), [[false, process.pid]]);
+      assert.deepEqual(inside, ['.lock', 'config.json']);
+      assert.equal(fs.existsSync(lockPath), false);
+    });
+
+    test('is taken and released where hard links do not work', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      noLinks(t);
+
+      const body = withConfigFileLock(configPath, () => JSON.parse(fs.readFileSync(lockPath, 'utf8')));
+
+      assert.equal(body.pid, process.pid);
+      assert.deepEqual(fs.readdirSync(planning), ['config.json']);
+    });
+
+    for (const [age, waits] of [[4999, 1], [5000, 1], [5001, 0]]) {
+      test(`an empty lock ${age} ms old is waited on ${waits} times before it is taken over`, (t) => {
+        const { configPath, lockPath } = lockProject(t, '{}\n');
+        fs.writeFileSync(lockPath, '');
+        const clock = clockAfter(lockPath, age);
+
+        assert.equal(withConfigFileLock(configPath, () => 'ran', clock), 'ran');
+
+        assert.equal(clock.sleeps.length, waits);
+      });
+    }
+
+    test('a lock seen before its holder filled it is left to that holder', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, [9191]);
+      fs.writeFileSync(lockPath, '');
+      const clock = clockAfter(lockPath, 1);
+      const sleep = clock.sleep.bind(clock);
+      clock.sleep = (ms) => {
+        if (fs.readFileSync(lockPath, 'utf8') === '') fs.writeFileSync(lockPath, bodyOf(9191));
+        sleep(ms);
+      };
+
+      assert.throws(() => withConfigFileLock(configPath, () => assert.fail('ran'), clock), /holds the lock/);
+
+      assert.equal(fs.readFileSync(lockPath, 'utf8'), bodyOf(9191));
+    });
+
+    test('a lock replaced between the judgment and the rename is put back', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, [9191]);
+      fs.writeFileSync(lockPath, bodyOf(4242));
+      let replaced = false;
+      planningWorkspace._setPlanningLockTestHooks({
+        beforeRename: () => {
+          if (replaced) return;
+          replaced = true;
+          fs.unlinkSync(lockPath);
+          fs.writeFileSync(lockPath, bodyOf(9191));
+        },
+      });
+      const clock = clockAfter(lockPath, 1);
+
+      assert.throws(() => withConfigFileLock(configPath, () => assert.fail('ran'), clock), /holds the lock/);
+
+      assert.equal(replaced, true);
+      assert.equal(fs.readFileSync(lockPath, 'utf8'), bodyOf(9191));
+      assert.deepEqual(fs.readdirSync(planning).sort(), ['.lock', 'config.json']);
+    });
+
+    for (const [name, run] of [['withConfigFileLock', withConfigFileLock], ['tryWithConfigFileLock', tryWithConfigFileLock]]) {
+      test(`${name} leaves a lock that replaced its own`, (t) => {
+        const { configPath, lockPath } = lockProject(t, '{}\n');
+
+        run(configPath, () => {
+          fs.unlinkSync(lockPath);
+          fs.writeFileSync(lockPath, bodyOf(9191));
+        });
+
+        assert.equal(fs.readFileSync(lockPath, 'utf8'), bodyOf(9191));
+      });
+    }
+
+    for (const [code, links] of [['EIO', true], ['ENOSPC', true], ['EIO', false], ['ENOSPC', false]]) {
+      test(`a create that fails with ${code} ${links ? 'before the link' : 'at the open'} leaves a live holder's lock`, (t) => {
+        const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+        probe(t, [9191]);
+        fs.writeFileSync(lockPath, bodyOf(9191));
+        const fail = () => { throw Object.assign(new Error(code), { code }); };
+        if (links) {
+          intercept(t, 'writeFileSync', (real, file, ...rest) => (isLockName(file) ? fail() : real(file, ...rest)));
+        } else {
+          noLinks(t);
+          intercept(t, 'openSync', (real, file, flags, ...rest) => (file === lockPath && flags === 'wx' ? fail() : real(file, flags, ...rest)));
+        }
+
+        assert.throws(() => withConfigFileLock(configPath, () => assert.fail('ran'), recordingClock()), /Could not create/);
+        assert.equal(tryWithConfigFileLock(configPath, () => assert.fail('ran')), false);
+
+        assert.equal(fs.readFileSync(lockPath, 'utf8'), bodyOf(9191));
+        assert.deepEqual(fs.readdirSync(planning).sort(), ['.lock', 'config.json']);
+      });
+    }
+
+    for (const [name, args] of [['phase add', ['phase', 'add', 'Beta']], ['roadmap update-plan-progress', ['roadmap', 'update-plan-progress', '1']]]) {
+      test(`${name} reports a lock it cannot take as lock_unavailable`, (t) => {
+        const { dir, planning, lockPath } = lockProject(t, '{}\n');
+        fs.writeFileSync(path.join(planning, 'ROADMAP.md'),
+          '# Roadmap\n\n## v1.0: First\n\n- [ ] **Phase 1: Alpha**\n\n### Phase 1: Alpha\n**Goal:** a\n');
+        fs.mkdirSync(path.join(planning, 'phases', '01-alpha'), { recursive: true });
+        fs.writeFileSync(path.join(planning, 'phases', '01-alpha', '01-01-PLAN.md'), '# Plan\n');
+        fs.mkdirSync(lockPath);
+
+        const result = runGsdTools(['--json-errors', ...args], dir, isolatedEnv({ home: dir }));
+
+        assert.equal(result.success, false, result.output);
+        assert.equal(JSON.parse(result.error).reason, 'lock_unavailable');
+      });
+    }
+
+    // With nothing to migrate at the first look, another writer may hold the file by now: nothing may be written.
+    test('migrate-config with no legacy key does not run the migration that writes', async (t) => {
+      const { dir } = lockProject(t, '{"git":{}}\n');
+      const configuration = require('../gsd-core/bin/lib/configuration.cjs');
+      const migrated = mock.method(configuration, 'migrateOnDisk');
+      t.after(() => migrated.mock.restore());
+
+      await suppressFdAsync(1, () => configLib.cmdMigrateConfig(resolveProjectContext(dir), false));
+
+      assert.equal(migrated.mock.callCount(), 0);
     });
   });
 
