@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const fc = require('./helpers/fast-check-setup.cjs');
-const { convertPage, headingSlug, planDocs, planExport } = require('../scripts/export-docs-site.cjs');
+const { convertPage, docsRootViolations, headingSlug, planDocs, planExport } = require('../scripts/export-docs-site.cjs');
 const { unified } = require('unified');
 const remarkParse = require('remark-parse').default;
 const remarkGfm = require('remark-gfm').default;
@@ -686,6 +686,15 @@ describe('page shape and configuration', () => {
     const written = plan(pages, { config });
     assert.deepEqual(written.violations, []);
     assert.deepEqual(json(written, 'core/redirects.json'), [{ source: '/core/kept', destination: '/core/how-to/a' }]);
+  });
+
+  test('the docs root', () => {
+    const three = { pages: 3 };
+    const docs = path.join('repo', 'docs');
+    assert.deepEqual(docsRootViolations(docs, three), []);
+    assert.deepEqual(reasons(docsRootViolations(path.join(docs, 'ko-KR'), three)), ['not_docs_root']);
+    assert.deepEqual(reasons(docsRootViolations(docs, { pages: 0 })), ['no_pages']);
+    assert.deepEqual(reasons(docsRootViolations('repo', { pages: 0 })), ['not_docs_root', 'no_pages']);
   });
 
   test('unlisted page', () => {

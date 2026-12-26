@@ -26,6 +26,8 @@ const REASON = Object.freeze({
   NOT_REGULAR_FILE: 'not_regular_file',
   ROUTE_COLLISION: 'route_collision',
   TARGET_NOT_GENERATED: 'target_not_generated',
+  NOT_DOCS_ROOT: 'not_docs_root',
+  NO_PAGES: 'no_pages',
   LINE_SEPARATOR: 'line_separator',
   TEXT_TOO_LONG: 'text_too_long',
   UNSAFE_PATH: 'unsafe_path',

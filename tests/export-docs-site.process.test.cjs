@@ -207,4 +207,29 @@ describe('the command, as a real process for its arguments, exit codes and the f
     assert.deepEqual(fs.readdirSync(notASite), []);
     assert.deepEqual(Object.keys(snapshot(repo.site)), ['docs.json']);
   });
+
+  test('a folder that is not the docs root is refused', (t) => {
+    const repo = tempRepo(t, { 'how-to/a.md': '# A\n', 'ko-KR/how-to/a.md': '# A\n', 'ko-KR/COMMANDS.md': '# C\n' });
+    assert.equal(exportTo(repo).exitCode, 0);
+    const before = snapshot(repo.site);
+
+    const empty = tempDir(t, 'gsd-export-empty-');
+    const emptyDocs = path.join(empty, 'docs');
+    fs.mkdirSync(emptyDocs);
+    writeTree(empty, { 'site/docs.json': '{}\n' });
+
+    // The checkout root, a translated docs folder, and a folder named docs with no page.
+    for (const [docs, site] of [
+      [path.dirname(repo.docs), repo.site],
+      [path.join(repo.docs, 'ko-KR'), repo.site],
+      [emptyDocs, path.join(empty, 'site')],
+    ]) {
+      const refused = run(['--docs', docs, '--out', site]);
+      assert.equal(refused.exitCode, 1, refused.stderr);
+      assert.ok(refused.stderr.includes(docs), refused.stderr);
+      assert.match(refused.stderr, /nothing written/);
+    }
+    assert.deepEqual(snapshot(repo.site), before);
+    assert.deepEqual(Object.keys(snapshot(path.join(empty, 'site'))), ['docs.json']);
+  });
 });

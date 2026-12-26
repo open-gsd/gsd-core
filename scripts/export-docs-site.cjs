@@ -359,10 +359,22 @@ function planDocs(options) {
   return planExport({ ...options, ...readDocs(options.docs), config, stat: statIn(options.docs) });
 }
 
+/**
+ * Why `docsDir` is not the docs root an export may mirror: it has another name
+ * (a checkout root, `docs/adr`, a translated folder such as `docs/ko-KR`), or
+ * it holds no page. A plan with no pages would sweep every generated page.
+ */
+function docsRootViolations(docsDir, plan) {
+  const violations = [];
+  if (path.basename(docsDir) !== 'docs') violations.push({ reason: REASON.NOT_DOCS_ROOT, file: docsDir });
+  if (plan.pages === 0) violations.push({ reason: REASON.NO_PAGES, file: docsDir });
+  return violations;
+}
+
 function main() {
   const options = parseArgs(process.argv.slice(2));
   const plan = planDocs(options);
-  const violations = [...plan.violations];
+  const violations = [...docsRootViolations(options.docs, plan), ...plan.violations];
   if (!options.check) violations.push(...foreignTargets(options.out, plan.files));
 
   if (options.json) {
@@ -384,4 +396,4 @@ function main() {
 // Guarded: the tests require this module.
 if (require.main === module) runMain(main);
 
-module.exports = { REASON, convertPage, headingSlug, planExport, planDocs };
+module.exports = { REASON, convertPage, docsRootViolations, headingSlug, planExport, planDocs };

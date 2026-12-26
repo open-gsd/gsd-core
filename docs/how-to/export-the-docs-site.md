@@ -26,6 +26,8 @@ node scripts/export-docs-site.cjs --docs <gsd-core release checkout>/docs --out 
 
 `--out` must hold a `docs.json`. The export owns `core/navigation.json`, `core/redirects.json` and the pages under `core/` that carry the "Generated from" comment. It deletes a generated page whose source is gone, and it never touches a file without that comment. `--ref <name>` sets the branch or tag that links to unexported files point at; the default is `main`.
 
+`--docs` must name the `docs` folder of a checkout. Any other folder, such as the checkout root, `docs/adr` or a translated folder like `docs/ko-KR`, is refused with `not_docs_root`, and a `docs` folder that holds no exportable page is refused with `no_pages`. Both exits are 1 and change nothing in the site.
+
 If there is any violation, nothing is written.
 
 ## Read a violation
@@ -43,6 +45,8 @@ Each line names the file, the line number when there is one, and the kind:
 | `not_regular_file` | A symlink or other special file is where a page should be | Replace it with a real file |
 | `route_collision` | Two pages would get the same address | Rename one |
 | `target_not_generated` | The site has a hand-made file where a page would be written, or a symlinked folder on the way to it | Move or delete the file or link in the site repository |
+| `not_docs_root` | `--docs` names a folder that is not called `docs`, such as the checkout root, `docs/adr` or a translated folder like `docs/ko-KR` | Pass the `docs` folder of the checkout |
+| `no_pages` | `--docs` holds no page to export, so the run would delete every generated page of the site | Pass the `docs` folder of a checkout that has pages |
 | `unsafe_url` | A link or `href`/`src` uses a scheme other than `http`, `https` or `mailto` | Use one of those, or a relative path |
 | `unsafe_attribute` | An HTML tag carries an attribute that is not on the safe list, such as `style` or `onclick`, or an `id` or `name` that starts with `__` | Remove or rename the attribute |
 | `unsafe_path` | A file or folder name of a page holds characters other than letters, digits, `.`, `_` and `-` | Rename it |
