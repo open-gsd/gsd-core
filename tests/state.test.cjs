@@ -32940,8 +32940,9 @@ describe('#7461 rows 25 and 26: begin-phase and planned-phase without `--name`',
       });
 
       if (pointer === 'no pointer') continue;
-      // #7461 A4: a plain word nothing lists has no digit, so stored text alone names no phase by it.
-      if (!/\d/.test(id)) {
+      // #7461 A4: a plain word nothing lists has no digit, so a `Phase` line alone names no phase by it. Where
+      // `current_phase` and the line hold the same word, it is an id.
+      if (!/\d/.test(id) && pointer === 'a body-only pointer') {
         test(`#7461 custom id: complete-phase without --phase, ${pointer} ${id} -> --phase is needed`, (t) => {
           const project = project7461(t, state(id), custom);
           const { after, json } = state7461(project, 'complete-phase', []);
@@ -33786,6 +33787,33 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
     });
   }
 
+  // A letter prefix is part of a stored id only where something says it is one.
+  for (const [value, expected] of [['Week-2', '2'], ['Milestone-2 done', '2'], ['rc-1 foo', '1']]) {
+    test(`#7461: \`Phase: ${value}\` names phase ${expected}`, (t) => {
+      const { after } = call(t, NONE, doc(...cp7461('plain', { phase: value })), 'complete-phase');
+      assert.match(after, new RegExp(`^Phase: ${expected} — COMPLETE$`, 'm'));
+    });
+  }
+  for (const [said, state] of [
+    ['a marker', doc(...cp7461('plain', { phase: 'AB-29 (A) — EXECUTING' }))],
+    ['`Executing Phase AB-29`', doc(...header('AB-29', 'Executing Phase AB-29'))],
+    ['`Phase AB-29 complete`', doc(...header('AB-29', 'Phase AB-29 complete'))],
+    ['the key and a line', L7461('---', 'current_phase: AB-29', '---', '', doc(...header('AB-29')))],
+  ]) {
+    test(`#7461: a prefix these commands wrote stays, by ${said}`, (t) => {
+      const { after, stderr } = call(t, NONE, state, 'complete-phase');
+      assert.match(after, /Phase AB-29 complete$/m, stderr);
+      assert.doesNotMatch(after, /Phase 29\b/);
+    });
+  }
+  test('#7461: AUTH after planned-phase in the header layout stays an id', (t) => {
+    const project = project7461(t, doc(...header('PAY')), CUSTOM);
+    state7461(project, 'planned-phase', ['--phase', 'AUTH']);
+    const planned = fs.readFileSync(path.join(project.base, 'STATE.md'), 'utf8');
+    assert.match(planned, /^\*\*Current Phase:\*\* AUTH$/m);
+    assert.strictEqual(state7461(project, 'complete-phase', ['--phase', 'PAY']).after, planned);
+    assert.match(state7461(project, 'complete-phase', []).after, /^\*\*Status:\*\* Phase AUTH complete$/m);
+  });
   test('#7461: the project code and the command id keep the prefix', (t) => {
     const state = doc(...cp7461('plain', { phase: 'AB-29 (A)' }));
     assert.match(call(t, CONFIGS.code, state, 'complete-phase').after, /^Phase: AB-29 — COMPLETE$/m);
