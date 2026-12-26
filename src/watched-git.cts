@@ -472,7 +472,9 @@ export function runWatchedGit(
 if (require.main === module) {
   runMain(async () => {
     const [mode, dir, lookMs] = process.argv.slice(2);
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #7318: this file's own child process, started above, not a user's argv
     if (mode === '--monitor') await monitorProcess();
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #7318: this file's own child process, started above, not a user's argv
     else if (mode === '--look') lookerProcess(dir, Number(lookMs));
   });
 }
