@@ -1320,6 +1320,8 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
   ]) {
     test(`a folder whose .git leads to ${label} is kept and git is not asked in it`, () => {
       const f = makeFixture(tmpBase, 'elsewhere');
+      // git marks `.git` hidden on Windows, where a hidden file cannot be opened for overwriting.
+      fs.unlinkSync(path.join(f.wtDir, '.git'));
       fs.writeFileSync(path.join(f.wtDir, '.git'), `gitdir: ${gitdir(f)}\n`);
       const rec = recording();
 

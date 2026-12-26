@@ -3551,7 +3551,9 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const { execGit: execGitSeam } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
     const { REMOVE_STALL_MS } = require('../gsd-core/bin/lib/watched-git.cjs');
 
-    function buildWave(t, names = ['rm1'], { lock = false, folderSuffix = '' } = {}) {
+    // `linked` reaches every worktree folder through a linked parent, so git registers another spelling than the
+    // manifest holds. `sub` puts a folder between that parent and the worktree.
+    function buildWave(t, names = ['rm1'], { lock = false, folderSuffix = '', linked = false, sub = '' } = {}) {
       const root = createTempDir('gsd-7318-');
       t.after(() => cleanup(root));
       const repo = path.join(root, 'rr');
@@ -3565,9 +3567,15 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       git(['add', 'a.txt']);
       git(['commit', '-q', '-m', 'base']);
       const base = git(['rev-parse', 'HEAD']).trim();
+      let parent = root;
+      if (linked) {
+        fs.mkdirSync(path.join(root, 'real', sub), { recursive: true });
+        parent = path.join(root, 'link');
+        fs.symlinkSync(path.join(root, 'real'), parent, 'junction');
+      }
       const entries = names.map((name) => {
         const branch = `agent-${name}`;
-        const wt = path.join(root, `${name}${folderSuffix}`);
+        const wt = path.join(parent, sub, `${name}${folderSuffix}`);
         git(['worktree', 'add', '-q', '-b', branch, wt]);
         fs.writeFileSync(path.join(wt, `${name}.txt`), 'change\n');
         git(['add', '-A'], wt);
@@ -3577,7 +3585,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       });
       const plan = { ok: true, repoRoot: repo, action: 'cleanup_wave', discovery: 'manifest', entries };
       const branches = () => git(['branch', '--format=%(refname:short)']).trim().split('\n');
-      return { plan, entries, branches };
+      return { plan, entries, branches, root };
     }
 
     // Records every call with its options. `answer(n)` may replace the n-th (1-based) removal.
@@ -3915,6 +3923,62 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         assert.ok(fx.branches().includes(fx.entries[0].branch));
       });
     }
+
+    describe('a manifest path that reaches the worktree through a linked parent', () => {
+      const halfRemove = (wt) => fs.unlinkSync(path.join(wt, '.git'));
+
+      function assertMergedRemoved(fx) {
+        const result = executeWorktreeWaveCleanupPlan(fx.plan);
+        assert.equal(result.entries[0].status, 'merged_removed', JSON.stringify(result.entries[0]));
+        assert.equal(fs.existsSync(fx.entries[0].worktree_path), false);
+        assert.equal(fx.branches().includes(fx.entries[0].branch), false);
+      }
+
+      function assertMismatch(fx, plan = fx.plan) {
+        const result = executeWorktreeWaveCleanupPlan(plan);
+        assert.equal(result.entries[0].reason, 'branch_mismatch', JSON.stringify(result.entries[0]));
+        for (const entry of fx.entries) assert.ok(fx.branches().includes(entry.branch), entry.branch);
+      }
+
+      const withPath = (fx, worktreePath) => ({ ...fx.plan, entries: [{ ...fx.entries[0], worktree_path: worktreePath }] });
+
+      for (const [label, damage] of [['a removed folder', cleanup], ['a half-removed folder', halfRemove]]) {
+        test(`${label} ends as merged_removed`, (t) => {
+          const fx = buildWave(t, ['rm1'], { linked: true });
+          damage(fx.entries[0].worktree_path);
+          assertMergedRemoved(fx);
+        });
+
+        test(`${label} that resolves to another branch's registration stays blocked`, (t) => {
+          const fx = buildWave(t, ['rm1', 'rm2'], { linked: true });
+          const other = fx.entries[1].worktree_path;
+          damage(other);
+          assertMismatch(fx, withPath(fx, other));
+        });
+
+        test(`${label} that git does not list stays blocked`, (t) => {
+          const fx = buildWave(t, ['rm1'], { linked: true });
+          const unlisted = path.join(path.dirname(fx.entries[0].worktree_path), 'unlisted');
+          // A half-removed folder is a real folder without .git; a removed one is not there at all.
+          if (damage === halfRemove) fs.mkdirSync(unlisted);
+          assertMismatch(fx, withPath(fx, unlisted));
+        });
+      }
+
+      test('a removed folder whose parent is gone too ends as merged_removed', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, sub: 'pool' });
+        cleanup(path.dirname(fx.entries[0].worktree_path));
+        assertMergedRemoved(fx);
+      });
+
+      test('a parent that is a link leading nowhere matches no registration', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, sub: 'pool' });
+        const pool = path.join(fx.root, 'real', 'pool');
+        cleanup(pool);
+        fs.symlinkSync(path.join(fx.root, 'nowhere'), pool, 'junction');
+        assertMismatch(fx);
+      });
+    });
   });
 
   describe('#4721: real git — a pre-merge-commit hook slower than the merge budget', { skip: isWindows ? 'POSIX sh hook' : false }, () => {
