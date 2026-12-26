@@ -19,13 +19,13 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { FIXTURE_HOOK_TIMEOUT_SECONDS } = require('./helpers/timeouts.cjs');
 const { isManagedHookCommand } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const {
-  applySettingsJsonHooks, buildHookCommand, ensureCodexHooksJsonSessionStart, keepsPortableHooks, projectPowerShellHookShell,
+  applySettingsJsonHooks, buildHookCommand, buildPowerShellLocalHookCommand, ensureCodexHooksJsonSessionStart, keepsPortableHooks, projectPowerShellHookShell,
   reconcileManagedShellHookCommands, registersHook,
   removeCodexHooksJsonSessionStart,
   rewriteLegacyManagedNodeHookCommands, SETTINGS_JSON_HOOK_ROWS,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const {
-  gsdHookCallFile, gsdHookCallPath, gsdHookWorks, gsdScriptPlace, hookScriptFile, installHookFile, isGsdHookName,
+  gsdHookCallFile, gsdHookCallPath, gsdHookStandsIn, gsdHookWorks, gsdScriptPlace, hookScriptFile, installHookFile, isGsdHookName,
   SHIPPED_HOOK_FILES, comparedByScript, isThisInstallsHook,
 } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const { cleanupOrphanedHooks, mergeSharedGsdHooks } = require('../bin/install.js');
@@ -2420,11 +2420,13 @@ describe('an absolute statusLine does not count against a portable install (#753
 // A call counts as there only when the shell this install writes for can run it: a PowerShell call that stays on a
 // POSIX host (GSD's own, under a folder parsePowerShellScript cannot spell for bash) does not keep GSD's call out.
 describe('a call counts only in the shell this install writes for (#7539)', () => {
-  const inHostShell = (command, platform) => command.startsWith('& ') === (platform === 'win32');
+  // The command's text, and the `shell` key, which overrides it.
+  const inHostShell = ({ command, shell }, platform) => command.startsWith('& ') === (platform === 'win32')
+    && (shell === undefined || shell === (platform === 'win32' ? 'powershell' : 'bash'));
   const hostOf = (platform) => ({ platform, runtime: 'claude', execPath: 'C:/node/node.exe' });
 
   /** A config folder under `name` with every row's script, and what one install on `platform` does to `settings`. */
-  function shared(t, name, { portableHooks = false } = {}) {
+  function shared(t, name, { portableHooks = false, isGlobal = true } = {}) {
     const home = portableHooks ? sandbox(t) : path.join(sandbox(t), name);
     const configDir = portableHooks ? path.join(home, name, '.claude') : path.join(home, '.claude');
     homeAt(t, home);
@@ -2432,10 +2434,15 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
     for (const { file } of SETTINGS_JSON_HOOK_ROWS) write(path.join(configDir, 'hooks', file), '');
     const install = (settings, platform) => {
       const hookOpts = { ...hostOf(platform), portableHooks };
-      const own = (file) => buildHookCommand(configDir, file, hookOpts);
-      rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...hookOpts, installDir: configDir, isGlobal: true });
+      const localPrefix = '"$CLAUDE_PROJECT_DIR"/.claude';
+      const own = (file) => {
+        if (isGlobal) return buildHookCommand(configDir, file, hookOpts);
+        return platform === 'win32' ? buildPowerShellLocalHookCommand({ ...hookOpts, localPrefix, hookFile: file })
+          : `${CHAIN} ${localPrefix}/hooks/${file}`;
+      };
+      rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...hookOpts, installDir: configDir, isGlobal });
       applySettingsJsonHooks(settings, {
-        runtime: 'claude', isGlobal: true, targetDir: configDir, postToolEvent: 'PostToolUse', hookEvents: 'claude',
+        runtime: 'claude', isGlobal, targetDir: configDir, postToolEvent: 'PostToolUse', hookEvents: 'claude',
         extendedHookEvents: [], hooksSurface: 'settings-json', hookOpts, localCmd: own,
         localShellCmd: (file) => `bash "$HOME/.claude/hooks/${file}"`, updateCheckCommand: own('gsd-check-update.js'),
         contextMonitorCommand: own('gsd-context-monitor.js'), promptGuardCommand: own('gsd-prompt-guard.js'),
@@ -2450,10 +2457,10 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
 
   /** The JavaScript rows: how many calls each has, and how many of them are in the shell of `platform`. */
   function rowCalls(settings, platform) {
-    const commands = commandsOf(settings);
+    const hooks = hooksOf(settings).map(({ hook }) => hook);
     return SETTINGS_JSON_HOOK_ROWS.filter(({ file }) => file.endsWith('.js')).map(({ file }) => {
-      const calls = commands.filter((command) => command.includes(file));
-      return [file, calls.length, calls.filter((command) => inHostShell(command, platform)).length];
+      const calls = hooks.filter(({ command }) => command.includes(file));
+      return [file, calls.length, calls.filter((hook) => inHostShell(hook, platform)).length];
     }).filter(([, calls]) => calls > 0);
   }
 
@@ -2513,6 +2520,112 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
       const calls = commandsOf(settings).filter((command) => command.includes('gsd-check-update.js'));
       assert.ok(calls.includes(theirs), 'the entry stays');
       assert.strictEqual(calls.length, count, JSON.stringify(extra));
+    }
+  });
+
+  // What stands in for GSD's own, form by form: [form, where GSD writes bash, where it writes PowerShell].
+  test('only a form known to run in the target shell stands in', (t) => {
+    const { configDir } = shared(t, 'plain');
+    const js = `${configDir.replace(/\\/g, '/')}/hooks/gsd-check-update.js`;
+    const sh = `${configDir.replace(/\\/g, '/')}/hooks/gsd-session-state.sh`;
+    const portable = '$HOME/.claude/hooks/gsd-check-update.js';
+    const project = '.claude/hooks/gsd-check-update.js';
+    const ps = buildHookCommand(configDir, 'gsd-check-update.js', hostOf('win32'));
+    const FORMS = [
+      [`${CHAIN} "${js}"`, true, false],
+      [`bash "$HOME/.claude/hooks/gsd-node-runner.sh" "node" "${portable}"`, true, false],
+      [ps, false, true],
+      [`node "${js}"`, true, true],
+      [`C:/node/node.exe "${js}"`, true, true],
+      [`"C:/node/node.exe" "${js}"`, true, false],
+      [`node "${portable}"`, true, true],
+      [`node "$CLAUDE_PROJECT_DIR"/${project}`, true, false],
+      [`node "$CLAUDE_PROJECT_DIR/${project}"`, true, false],
+      [`node ~/.claude/hooks/gsd-check-update.js`, false, false],
+      [`node ${project}`, false, false],
+      [`node '${portable}'`, false, false],
+      [`./node "${js}"`, false, false],
+      [`& node "${js}"`, false, false],
+      [`"/usr/bin/node" "\\"$CLAUDE_PROJECT_DIR\\"/${project}"`, false, false],
+      [`node "${js}" --quiet`, false, false],
+      [`bash "${sh}"`, true, true],
+      [`"${sh}"`, true, true],
+      [`& bash "${sh}"`, false, false],
+    ];
+    for (const [command, bash, powerShell] of FORMS) {
+      for (const [target, expected] of [[false, bash], [true, powerShell]]) {
+        const stands = (shell) => gsdHookStandsIn({ command, ...(shell && { shell }) }, { installDir: configDir, powerShell: target });
+        const own = target && !command.includes('.sh"') ? 'powershell' : 'bash';
+        const where = `${target ? 'PowerShell' : 'bash'} host: ${command}`;
+        assert.strictEqual(stands(), expected, where);
+        assert.strictEqual(stands(own), expected, `${where}, shell ${own}`);
+        assert.strictEqual(stands(own === 'bash' ? 'powershell' : 'bash'), false, `${where}, the other shell`);
+      }
+    }
+  });
+
+  const session = (command, extra) => ({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command, ...extra }] }] } });
+  const callsOf = (settings, file) => hooksOf(settings).map(({ hook }) => hook).filter(({ command }) => command.includes(file));
+  /** `count` calls of `file` after three installs on `platform`, one of them in its shell. */
+  function assertCalls(install, settings, platform, file, count) {
+    for (let i = 0; i < 3; i++) install(settings, platform);
+    const calls = callsOf(settings, file);
+    assert.strictEqual(calls.length, count, JSON.stringify(calls));
+    const shellHook = file.endsWith('.sh');
+    assert.strictEqual(calls.filter((hook) => (shellHook ? !hook.command.startsWith('&') && hook.shell === undefined
+      : inHostShell(hook, platform))).length, 1, JSON.stringify(calls));
+  }
+
+  test('linux: a call with the `& ` GSD once wrote is rewritten, not joined by a second one', (t) => {
+    const { configDir, install } = shared(t, 'plain');
+    const dir = configDir.replace(/\\/g, '/');
+    for (const [command, file] of [[`& node "${dir}/hooks/gsd-check-update.js"`, 'gsd-check-update.js'],
+      [`& "/usr/bin/node" "${dir}/hooks/gsd-check-update.js"`, 'gsd-check-update.js'],
+      [`& bash "${dir}/hooks/gsd-session-state.sh"`, 'gsd-session-state.sh']]) {
+      assertCalls(install, session(command), 'linux', file, 1);
+    }
+  });
+
+  test('a call of the #1693 form is rewritten by a local install and joined by GSD\'s own by a global one', (t) => {
+    const command = '"/usr/bin/node" "\\"$CLAUDE_PROJECT_DIR\\"/.claude/hooks/gsd-check-update.js"';
+    for (const platform of ['linux', 'win32']) {
+      const local = shared(t, `local-${platform}`, { isGlobal: false });
+      assertCalls(local.install, session(command), platform, 'gsd-check-update.js', 1);
+      const global = shared(t, `global-${platform}`);
+      assertCalls(global.install, session(command), platform, 'gsd-check-update.js', 2);
+    }
+  });
+
+  test('a relative call of an older local install is anchored to the project folder', (t) => {
+    for (const platform of ['linux', 'win32']) {
+      const { install } = shared(t, platform, { isGlobal: false });
+      assertCalls(install, session('node .claude/hooks/gsd-check-update.js'), platform, 'gsd-check-update.js', 1);
+      assertCalls(install, session('bash .claude/hooks/gsd-session-state.sh'), platform, 'gsd-session-state.sh', 1);
+    }
+  });
+
+  test('linux: today\'s command marked for PowerShell does not keep GSD\'s call out', (t) => {
+    const { configDir, install } = shared(t, 'plain');
+    const command = buildHookCommand(configDir, 'gsd-check-update.js', hostOf('linux'));
+    assertCalls(install, session(command, { shell: 'powershell' }), 'linux', 'gsd-check-update.js', 2);
+    // The runner rewrite takes the key off the command it writes.
+    const node = `node "${configDir.replace(/\\/g, '/')}/hooks/gsd-check-update.js"`;
+    assertCalls(install, session(node, { shell: 'powershell' }), 'linux', 'gsd-check-update.js', 1);
+  });
+
+  test('win32: a `.sh` call marked for PowerShell loses the key with its rewrite', (t) => {
+    const { install } = shared(t, 'plain');
+    const command = 'bash "$HOME/.claude/hooks/gsd-session-state.sh"';
+    const settings = install(session(command, { shell: 'powershell' }), 'win32');
+    for (const hook of callsOf(settings, 'gsd-session-state.sh')) assert.strictEqual(hook.shell, undefined, hook.command);
+    assertCalls(install, settings, 'win32', 'gsd-session-state.sh', 1);
+  });
+
+  test('win32: a quoted `$CLAUDE_PROJECT_DIR` marked for PowerShell does not keep GSD\'s call out', (t) => {
+    const command = 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/gsd-check-update.js"';
+    for (const isGlobal of [true, false]) {
+      const { install } = shared(t, String(isGlobal), { isGlobal });
+      assertCalls(install, session(command, { shell: 'powershell' }), 'win32', 'gsd-check-update.js', 2);
     }
   });
 });
