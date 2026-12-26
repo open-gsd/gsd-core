@@ -21856,7 +21856,7 @@ describe('documented shell blocks do not take a removal leftover for a phase (#7
     ['gsd-core/workflows/verify-work.md', ...loop],
     ['gsd-core/workflows/discuss-phase.md', '(shopt -s dotglob||', '(shopt -s dotglob||'],
     ['gsd-core/workflows/execute-phase/steps/regression-gate.md', 'PRIOR_VERIFICATIONS=$(shopt', 'PRIOR_VERIFICATIONS=$(shopt'],
-    ['gsd-core/workflows/progress/steps/forensic-audit.md', 'grep -rl "defer to Phase', 'grep -rl "defer to Phase'],
+    ['gsd-core/workflows/progress/steps/forensic-audit.md', 'grep -rl ', 'grep -rl '],
   ];
 
   for (const [file, from, through] of BLOCKS) {
