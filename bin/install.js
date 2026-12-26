@@ -275,8 +275,8 @@ const GSD_CLAUDE_LEGACY_ALLOW_PERMISSIONS = Object.freeze([
  * `deny: []` is untouched.
  *
  * Defensive: if settings is not a plain object, returns immediately without
- * throwing. A null permissions.allow / permissions.deny becomes an array; any
- * other value of the wrong kind is left as it is (#7517).
+ * throwing. A permissions section or allow list of the wrong kind is left as it
+ * is (#7517); a deny that is not a list becomes an empty list (#4221).
  *
  * @param {object} settings - The parsed settings.json object to mutate in-place.
  */
@@ -298,7 +298,12 @@ function mergeClaudePermissions(settings) {
       }
     }
   }
-  if (settings.permissions.deny === null) {
+  // #4221: a deny that is no list is repaired, as recorded; #7517: a value that goes is named by its key and kind.
+  const { deny } = settings.permissions;
+  if (deny !== undefined && !Array.isArray(deny)) {
+    if (deny !== null) {
+      console.log(`  ${yellow}⚠${reset} "permissions.deny" in settings.json was ${valueKind(deny)}, not a list, so it is replaced with an empty list`);
+    }
     settings.permissions.deny = [];
   }
   if (Array.isArray(settings.permissions.deny)) {
@@ -10284,37 +10289,9 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
 
     // Remove GSD hooks from settings — per-hook granularity to preserve
     // user hooks that share an entry with a GSD hook (#1755 followup).
-    // Includes the 3 Qwen-only events added in #788 (SubagentStop, Stop,
-    // PreCompact, also registered for Claude in #770), the 3 Antigravity-only
-    // events added in #776 (BeforeAgent, AfterAgent, BeforeModel), and the
-    // Claude-only FileChanged event added in #770 — safe to iterate for all
-    // runtimes; installs that don't register these events simply find no
-    // entries and skip.
-    for (const eventName of GSD_SETTINGS_HOOK_EVENTS) {
-      // #7517: an event that is no list holds no GSD entry and stays as it is.
-      if (settings.hooks && Array.isArray(settings.hooks[eventName])) {
-        const before = JSON.stringify(settings.hooks[eventName]);
-        settings.hooks[eventName] = settings.hooks[eventName]
-          .map(entry => {
-            if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hooks)) return entry;
-            // Filter out individual GSD hooks, keep user hooks
-            entry.hooks = entry.hooks.filter((h) => {
-              if (!h || typeof h.command !== 'string') return true;
-              return !isManagedHookCommand(h.command, {
-                surface: 'settings-json',
-              });
-            });
-            return entry.hooks.length > 0 ? entry : null;
-          })
-          .filter(Boolean);
-        if (JSON.stringify(settings.hooks[eventName]) !== before) {
-          settingsModified = true;
-        }
-        if (settings.hooks[eventName].length === 0) {
-          delete settings.hooks[eventName];
-        }
-      }
-    }
+    // #7517: every event is looked at, whichever runtime registered it; an event that is no list holds no GSD entry
+    // and stays as it is.
+    if (pruneManagedSettingsHooks(settings)) settingsModified = true;
     if (settingsModified) {
       console.log(`  ${green}✓${reset} Removed GSD hooks from settings`);
     }
@@ -10670,16 +10647,38 @@ function requireJsonObject(value) {
   return value;
 }
 
-/** The hook events of settings.json that GSD adds entries to on install and removes them from on uninstall. */
-const GSD_SETTINGS_HOOK_EVENTS = ['SessionStart', 'PostToolUse', 'AfterTool', 'PreToolUse', 'BeforeTool', 'SubagentStop', 'Stop', 'PreCompact', 'BeforeAgent', 'AfterAgent', 'BeforeModel', 'FileChanged'];
-
 /** #7517: why `settings.hooks` cannot take GSD's entries, or null when it can (absent and null read as empty). */
 function hooksShapeError(settings) {
   const hooks = settings.hooks;
   if (hooks === undefined || hooks === null) return null;
-  if (settingsShapeError(hooks) !== null) return '`hooks` value that is not an object';
-  const event = GSD_SETTINGS_HOOK_EVENTS.find((name) => hooks[name] !== undefined && hooks[name] !== null && !Array.isArray(hooks[name]));
-  return event === undefined ? null : `\`hooks.${event}\` value that is not a list`;
+  return settingsShapeError(hooks) === null ? null : '`hooks` value that is not an object';
+}
+
+/** The kind of a parsed JSON value, for a message that must not show the value. */
+function valueKind(value) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'a list';
+  return typeof value === 'object' ? 'an object' : `a ${typeof value}`;
+}
+
+/** #7517: the events of `hooks` that hold a value and no list, with that value as it is now. */
+function nonListHookEvents(hooks) {
+  if (!hooks || typeof hooks !== 'object') return [];
+  return Object.entries(hooks)
+    .filter(([, value]) => value !== null && !Array.isArray(value))
+    .map(([event, value]) => ({ event, kind: valueKind(value), text: JSON.stringify(value) }));
+}
+
+/**
+ * #7517: say which of those values GSD replaced in `hooks`. An event GSD does not add to keeps its value and is not
+ * named, so no list of events is kept here: each install is compared with what it found.
+ */
+function reportReplacedHookEvents(found, hooks, file) {
+  const { printablePath } = require(path.join(_gsdLibDir, 'config-file-read.cjs'));
+  for (const { event, kind, text } of found) {
+    if (JSON.stringify(hooks?.[event]) === text) continue;
+    console.log(`  ${yellow}⚠${reset} "hooks.${printablePath(event)}" in ${file} was ${kind}, not a list, so it is replaced`);
+  }
 }
 
 /**
@@ -10735,7 +10734,10 @@ function configureOpencodePermissions(isGlobal = true, configDir = null) {
   let permission = null;
   if (typeof config.permission === 'string') {
     if (config.permission !== 'allow') {
-      console.log(`  ${yellow}⚠${reset} "permission" in ${configFile} is ${JSON.stringify(config.permission)}, so it is left as it is`);
+      // Cut and escaped: the value is the user's and goes to a terminal.
+      const { printablePath } = require(path.join(_gsdLibDir, 'config-file-read.cjs'));
+      const shown = printablePath(config.permission.slice(0, 20)) + (config.permission.length > 20 ? '...' : '');
+      console.log(`  ${yellow}⚠${reset} "permission" in ${configFile} is "${shown}", so it is left as it is`);
     }
   } else if (canTakeEntries(config, 'permission', configFile)) {
     permission = config.permission = config.permission || {};
@@ -14828,7 +14830,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       const badLocalFile = localRaw !== null && needsMigration && settingsShapeError(localRaw) !== null;
       if (needsMigration && (localRaw === null || badLocalFile || badLocalHooks)) {
         console.log('  ' + yellow + 'i' + reset + '  Skipping #338 migration — ' + settingsFileName +
-          (badLocalHooks ? ` has a ${badLocalHooks}.` :badLocalFile ? ' does not hold a JSON object.' : ' could not be parsed.') +
+          (badLocalHooks ? ` has a ${badLocalHooks}.` : badLocalFile ? ' does not hold a JSON object.' : ' could not be parsed.') +
           ' Your existing settings are preserved.');
       } else if (needsMigration) {
         // Merge GSD entries into settings.local.json
@@ -14857,10 +14859,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           // A JSON copy: structuredClone overflows the stack on a shallower value than JSON can read and write.
           const sharedAsInstalled = JSON.parse(JSON.stringify(sharedRaw.hooks));
           rewriteAsInstalled(sharedAsInstalled);
+          const localNonLists = nonListHookEvents(localRaw.hooks);
           if (rewriteAsInstalled(localRaw.hooks)) {
             console.log(`  ${green}✓${reset} Rewrote legacy managed-hook commands to the runtime-resolving node runner (#2979/#3662)`);
           }
           mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks);
+          reportReplacedHookEvents(localNonLists, localRaw.hooks, settingsFileName);
         }
         // #5037: read-only preflight of both destinations, so a refused symlink fires before either file is written.
         resolveSettingsWriteTarget(sharedSettingsPath);
@@ -14896,7 +14900,10 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   let shapeError = rawSettings === null ? null : settingsShapeError(rawSettings);
   // #7517: nor can one whose `hooks` cannot take an entry.
   const badHooks = rawSettings === null || shapeError !== null ? null : hooksShapeError(rawSettings);
-  if (badHooks !== null) shapeError = `it has a ${badHooks}`;
+  if (badHooks !== null) {
+    shapeError = `it has a ${badHooks}. GSD's hooks, the write and secret-read guards included, are not registered: ` +
+      'make `hooks` an object, or remove it, and install again';
+  }
   if (rawSettings === null || shapeError !== null) {
     console.log('  ' + yellow + 'i' + reset + (shapeError === null
       ? '  Skipping settings.local.json configuration — file could not be parsed (comments or malformed JSON). Your existing settings are preserved.'
@@ -14910,6 +14917,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // field there silently skips this runtime's rollback on a finalize-stage failure.
     return { settingsPath: null, settings: null, statuslineCommand: null, updateBannerCommand: null, runtime, configDir: targetDir, configuredEntrypoints: [], rollbackInstallerMigrations };
   }
+  // #7517: looked at before anything changes `hooks`, to say afterwards what was replaced.
+  const foundNonLists = nonListHookEvents(rawSettings.hooks);
   const settings = validateHookFields(cleanupOrphanedHooks(rawSettings));
   // #6648: an earlier version registered Antigravity's managed hooks under settings.json `hooks`, a key Antigravity
   // never loads. They live in hooks.json now, so the dead entries go; user entries and every other key stay.
@@ -15057,6 +15066,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     localCmd,
     localShellCmd,
   });
+  reportReplacedHookEvents(foundNonLists, settings.hooks, settingsFileName);
   if (!contextWarnings) {
     console.log(`  ${dim}↳${reset} ${getRuntimeLabel(runtime)}: agent-facing context warnings are unsupported (no statusline writes the context metrics the monitor reads), so the context monitor hook is not registered`);
   }

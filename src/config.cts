@@ -50,7 +50,7 @@ import modelResolver = require('./model-resolver.cjs');
 const { hasNativeModelAliases } = modelResolver;
 import { resolveActiveRuntime, resolveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
-import { migrateOnDisk, granularityForDepth } from './configuration.cjs';
+import { migrateOnDisk, normalizeLegacyKeys, granularityForDepth } from './configuration.cjs';
 import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-timeout.cjs';
 // #3760: the ADR-1411 out-of-band diagnostic. It lives here rather than inside
 // `migrateOnDisk` because `configuration.cjs` must stay loadable from an install
@@ -820,7 +820,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
   const checkedChoices = validateConfigChoices(ctx, userChoices, { verb: 'config-new-project', keepNull: false });
 
   // Idempotent: don't overwrite existing config
-  if (fs.existsSync(configPath)) {
+  if (configExists(configPath)) {
     output({ created: false, reason: 'already_exists' }, raw, 'exists');
     return;
   }
@@ -844,7 +844,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
 
   // #7517: checked again under the file's lock, so a config another command made meanwhile is not replaced.
   const written = withConfigFileLock(configPath, () => {
-    if (fs.existsSync(configPath)) return false;
+    if (configExists(configPath)) return false;
     try {
       platformWriteSync(configPath, JSON.stringify(config, null, 2));
     } catch (err) {
@@ -1252,10 +1252,14 @@ function ensureConfigFile(ctx: ProjectContext): { created: boolean; reason?: str
     error('Failed to create .planning directory: ' + (err as Error).message);
   }
 
-  // #7517: checked and written under the file's lock.
+  // #7517: looked at without the lock first, so a command with nothing to write needs none.
+  if (configExists(configPath)) {
+    return { created: false, reason: 'already_exists' };
+  }
+  // Checked again and written under the file's lock.
   return withConfigFileLock(configPath, () => {
     // Check if config already exists
-    if (fs.existsSync(configPath)) {
+    if (configExists(configPath)) {
       return { created: false, reason: 'already_exists' };
     }
 
@@ -1390,6 +1394,17 @@ function failConfigRead(configPath: string, err: unknown, name = ''): void {
   const unread = readFailureReason(err);
   const why = unread === null ? `${name}${jsonErrorMessage(err, 'file')}` : `${printablePath(configPath)}: ${unread}`;
   error(`Failed to read config.json: ${why}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+}
+
+/** #7517: whether there is a config.json. A link to nothing is refused: a write through it would create its target. */
+function configExists(configPath: string): boolean {
+  if (fs.existsSync(configPath)) return true;
+  try {
+    configFileRead.readConfigFileForWrite(configPath);
+  } catch (err) {
+    failConfigRead(configPath, err);
+  }
+  return false;
 }
 
 /**
@@ -2324,24 +2339,38 @@ function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
   // configPathOverride note).
   const scopedConfigPath = planningWorkspace.projectConfigPath(ctx, ws || undefined);
-  const migrate = (): ReturnType<typeof migrateOnDisk> => {
-    // #7517: migrateOnDisk would write U+FFFD over bytes that are not UTF-8, so those are refused before it. Every
-    // other unusable file is left to the read after it.
+  // #7517: migrateOnDisk would write U+FFFD over bytes that are not UTF-8, so those are refused before it. Every other
+  // unusable file is left to the read after it.
+  const readForMigration = (): string | null => {
     try {
-      configFileRead.readConfigFileForWrite(scopedConfigPath);
+      return configFileRead.readConfigFileForWrite(scopedConfigPath);
     } catch (err) {
       if ((err as Error).message === configFileRead.NOT_UTF8) {
         error(`Failed to read config.json: ${printablePath(scopedConfigPath)}: ${configFileRead.NOT_UTF8}`, ERROR_REASON.CONFIG_PARSE_FAILED);
       }
+      return null;
     }
+  };
+  const migrate = (): ReturnType<typeof migrateOnDisk> => {
+    readForMigration();
     const result = migrateOnDisk(ctx, scopedConfigPath);
     // #7517: migrateOnDisk reports a file it cannot use as nothing to migrate; this read refuses it. Not before the
     // migration: that one reads past a leading BOM and writes the file without it, which repairs it.
     if (!result.migrated) loadConfigJson(ctx, scopedConfigPath);
     return result;
   };
-  // #7517: read and write under the file's lock. With no file there is nothing to write, and no folder is made.
-  const report = fs.existsSync(scopedConfigPath) ? withConfigFileLock(scopedConfigPath, migrate) : migrate();
+  // #7517: looked at without the lock first: with no legacy key there is nothing to write, so no lock is needed and no
+  // folder is made. Otherwise read again and written under the file's lock.
+  const hasLegacyKeys = (): boolean => {
+    const text = readForMigration();
+    if (text === null) return false;
+    try {
+      return normalizeLegacyKeys(JSON.parse(text.trim()) as Record<string, unknown>).normalizations.length > 0;
+    } catch {
+      return false;
+    }
+  };
+  const report = hasLegacyKeys() ? withConfigFileLock(scopedConfigPath, migrate) : migrate();
 
   // #3760: deduplicated on (path, reason), so a repeated invocation stays quiet.
   if (report.skipped.length > 0) {

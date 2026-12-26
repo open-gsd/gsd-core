@@ -548,7 +548,8 @@ function buildConfigField(ctx: ProjectContext): ConfigField {
   } catch (err) {
     warnUnusableInput({ reason: UNUSABLE_REASON.CONFIG_UNREADABLE, source: configPath });
     const unusable = (err as Error).message === NOT_UTF8 ? NOT_UTF8 : readFailureReason(err) ?? undefined;
-    return { value: null, scope: SCOPE.UNREADABLE, exists: true, unusable };
+    // #7517: `unusable` is left out when there is nothing to say, so the field keeps its shape.
+    return { value: null, scope: SCOPE.UNREADABLE, exists: true, ...(unusable === undefined ? {} : { unusable }) };
   }
 }
 

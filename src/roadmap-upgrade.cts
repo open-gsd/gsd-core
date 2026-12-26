@@ -13,7 +13,7 @@ import { execGit, retryRenameSync, platformReadBytesSync, platformRestoreFileSyn
 import { phaseEntryPrefixSrc, stripInsertedMarker } from './phase-entry-grammar.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileForWrite, printablePath, jsonErrorMessage, configShapeError } = configFileReadMod;
+const { readConfigFileForWrite, printablePath, jsonErrorMessage, configShapeError, readFailureReason } = configFileReadMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1247,7 +1247,7 @@ function readMigrationConfig(configPath: string): Record<string, unknown> {
     }
     // A read error is named by its code, since its message repeats the path unescaped. A parse error has no code and
     // gets jsonErrorMessage's fixed text (#7417): V8 quotes the source, which in a config.json can be an API key.
-    const why = code ? `the file could not be read (${code})` : jsonErrorMessage(err, 'file');
+    const why = readFailureReason(err) ?? jsonErrorMessage(err, 'file');
     throw refuse(`${printablePath(configPath)}: ${why}`);
   }
   const shapeError = configShapeError(parsed);
@@ -2462,8 +2462,9 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
   const configPath = path.join(pDir, 'config.json');
   // Step 4 stamps config.json only when the plan converted something.
   const writesConfig = plan.phases.length > 0 || plan.roadmapEdits.length > 0;
-  // #7517: a config.json the stamp cannot keep is refused before the first rename or write.
-  if (writesConfig) readMigrationConfig(configPath);
+  // #7517: a config.json the stamp cannot keep, and a lock that cannot be taken for it, are refused before the first
+  // rename or write.
+  if (writesConfig) planningWorkspace.withConfigFileLock(configPath, () => { readMigrationConfig(configPath); });
 
   const renamedDirs: string[] = [];
   const editedFiles: string[] = [];

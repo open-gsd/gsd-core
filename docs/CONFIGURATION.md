@@ -170,7 +170,13 @@ A section that is present but is not an object (for example, `"git": null`) is a
 
 Every command that writes a `config.json` takes the `.lock` file of the folder it is in, so two commands run at the
 same time do not drop each other's changes. Reading a file with legacy keys also saves them under their current names,
-but only when that lock is free: a read never waits for it, and a later read saves them.
+but only when that lock is free: a read never waits for it, and a later read saves them. A file that is not valid UTF-8
+is read and never written back.
+
+A lock left by a process that has ended is taken over. A command that cannot take the lock (a running process holds it,
+or it cannot be read or created) says which, and writes nothing; its JSON error reason is `lock_unavailable`. A command
+with nothing to write takes no lock. A `config.json` that is a link to a missing file is refused like any other file
+that cannot be read, so a write does not create the target.
 
 Under `GSD_PROJECT`, `validate health` checks and repairs the project's `.planning/<project>/config.json`.
 

@@ -30,7 +30,7 @@ import path from 'node:path';
 import { execGit, platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configFileReadMod = require('./config-file-read.cjs');
-const { CONFIG_MAX_BYTES, readConfigFileBounded, printablePath, jsonErrorMessage, configShapeError, NOT_A_JSON_OBJECT } = configFileReadMod;
+const { CONFIG_MAX_BYTES, readConfigFileBounded, readConfigFileForWrite, printablePath, jsonErrorMessage, configShapeError, NOT_A_JSON_OBJECT } = configFileReadMod;
 // #4717: runtime-identity fill — env rung + per-install marker rung.
 import { readInstallRuntimeMarker } from './runtime-slash.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
@@ -1033,12 +1033,14 @@ function _readConfigFile(filePath: string):
 
 /**
  * #7517: save migrated legacy keys on a read. Only when the file's lock is free (tried once, never waited on) and the
- * file still holds `readRaw`, so a write made in between is not replaced. A skipped or failed write changes nothing.
+ * file still holds `readRaw`, so a write made in between is not replaced. `readRaw` is decoded text, so the file is read
+ * again as a writer reads it: bytes that are not UTF-8 throw there and are not written over. A skipped or failed write
+ * changes nothing.
  */
 function _writeBackConfig(configPath: string, readRaw: string, data: unknown): void {
   try {
     planningWorkspace.tryWithConfigFileLock(configPath, () => {
-      if (readConfigFileBounded(configPath) === readRaw) platformWriteSync(configPath, JSON.stringify(data, null, 2));
+      if (readConfigFileForWrite(configPath) === readRaw) platformWriteSync(configPath, JSON.stringify(data, null, 2));
     });
   } catch { /* ignore */ }
 }

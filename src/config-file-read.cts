@@ -38,6 +38,9 @@ function readConfigFileBounded(filePath: string): string | null {
 
 const NOT_UTF8 = 'the file is not valid UTF-8';
 
+/** The code `readConfigFileForWrite` puts on a link whose target does not exist. */
+const DANGLING_LINK = 'EDANGLING';
+
 /**
  * #7517: `readConfigFileBounded` for a caller that writes the file back. Bytes that are not UTF-8 decode to U+FFFD,
  * which the write would put in their place, so they are refused with an Error that says `NOT_UTF8` and carries no
@@ -45,7 +48,13 @@ const NOT_UTF8 = 'the file is not valid UTF-8';
  */
 function readConfigFileForWrite(filePath: string): string | null {
   const bytes = readSmallRegularFileBuffer(filePath, CONFIG_MAX_BYTES);
-  if (bytes === null) return null;
+  if (bytes === null) {
+    // A link to nothing reads as no file, and a write through it would create whatever it names.
+    if (fs.lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw Object.assign(new Error(`${DANGLING_LINK}: the file is a link to nothing`), { code: DANGLING_LINK });
+    }
+    return null;
+  }
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
@@ -111,6 +120,7 @@ function jsonErrorMessage(err: unknown, subject: 'file' | 'argument'): string {
  */
 function readFailureReason(err: unknown): string | null {
   const code = (err as NodeJS.ErrnoException).code;
+  if (code === DANGLING_LINK) return 'the file is a link to nothing';
   return code ? `the file could not be read (${code})` : null;
 }
 
