@@ -176,7 +176,6 @@ describe('E005 — config.json invalid JSON', () => {
     assert.deepEqual(ruleFor('E005').check(snapshot), []);
   });
 
-  // #7517: a file that cannot be read is not a parse error, and is named by its error code only.
   // #7517: under GSD_PROJECT the repair writes the project's file (#3749), so that file is the one diagnosed.
   test('diagnoses the config.json of the GSD_PROJECT project, not the root one', (t) => {
     const cwd = createTempDir('gsd-7517-project-');
@@ -196,6 +195,7 @@ describe('E005 — config.json invalid JSON', () => {
     assert.equal(diagnostic.message, 'config.json: JSON parse error');
   });
 
+  // #7517: a file that cannot be read is not a parse error, and is named by its error code only.
   test('says a config.json that is a folder could not be read', (t) => {
     const cwd = createTempDir('gsd-7517-e005-dir-');
     t.after(() => cleanup(cwd));
@@ -272,15 +272,16 @@ describe('E005 — config.json invalid JSON', () => {
     process.env.GSD_WORKSTREAM = 'alpha';
     planningWorkspace._setPlanningLockTestHooks({ beforeSteal: ({ lockPath }) => seen.push(lockPath) });
 
+    const ctx = resolveProjectContext(cwd);
     const result = applyRepairs(
-      resolveProjectContext(cwd),
+      ctx,
       [{ code: 'W008', remedy: { action: REMEDY_ACTION.ADD_NYQUIST_KEY, risk: REMEDY_RISK.NONE, args: {} } }],
       true,
       false,
     );
 
     assert.equal(result.details[0].success, true, JSON.stringify(result));
-    assert.deepEqual(seen.map((p) => path.relative(fs.realpathSync(cwd), fs.realpathSync(path.dirname(p)))), ['.planning']);
+    assert.deepEqual(seen.map((p) => path.dirname(p)), [path.join(ctx.projectRoot, '.planning')]);
   });
 
   // #7517: valid JSON that is not an object passed, or `null` was reported as a parse error.

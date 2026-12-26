@@ -873,8 +873,9 @@ describe('withPlanningLock clock seam', () => {
   });
 
   // #7517: the message carries a path, and a folder name can carry a terminal escape.
-  test('the timeout message escapes control characters in the lock path', { skip: process.platform === 'win32' }, () => {
-    const dir = path.join(tmpDir, 'esc\u001bdir');
+  test('the timeout message escapes control characters in the lock path', () => {
+    // A bidirectional override: a name every file system takes, and one a terminal must not see verbatim.
+    const dir = path.join(tmpDir, 'esc\u202edir');
     fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(dir, '.planning', '.lock'), JSON.stringify({ pid: 9191, cwd: dir, acquired: new Date().toISOString() }));
     require('../gsd-core/bin/lib/planning-workspace.cjs')._setLockProbes({ isPidAlive: () => true });
@@ -884,7 +885,7 @@ describe('withPlanningLock clock seam', () => {
     try {
       assert.throws(
         () => withPlanningLock(stubProjectContext(dir), () => {}, clock),
-        (err) => !err.message.includes('\u001b') && err.message.includes('esc\\x1bdir'),
+        (err) => !err.message.includes('\u202e') && err.message.includes('esc\\u202edir') && !err.message.includes('withPlanningLock'),
       );
     } finally {
       require('../gsd-core/bin/lib/planning-workspace.cjs')._resetLockProbes();

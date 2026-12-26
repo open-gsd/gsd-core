@@ -65,6 +65,21 @@ describe('configureOpencodePermissions', () => {
     });
   }
 
+  // #7517: the warning goes to a terminal, so a long permission string is cut and its controls escaped.
+  test('cuts and escapes a long permission string in the warning', (t) => {
+    const configPath = path.join(configDir, 'opencode.json');
+    fs.writeFileSync(configPath, JSON.stringify({ permission: `\u001b[31m${'L'.repeat(3000)}` }));
+    process.env.OPENCODE_CONFIG_DIR = configDir;
+    const log = t.mock.method(console, 'log', () => {});
+
+    configureOpencodePermissions(true, configDir);
+
+    const [warning, ...more] = log.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('"permission"'));
+    assert.deepStrictEqual(more, []);
+    assert.ok(warning.includes('\\x1b[31m'), warning);
+    assert.ok(warning.length < 200, String(warning.length));
+  });
+
   test('adds path-specific read and external_directory permissions for object configs', () => {
     const configPath = path.join(configDir, 'opencode.json');
     fs.writeFileSync(configPath, JSON.stringify({ permission: {} }, null, 2) + '\n');

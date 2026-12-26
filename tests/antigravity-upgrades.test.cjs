@@ -296,10 +296,17 @@ for (const permissions of ['x', ['a'], 7]) {
   });
 }
 
-test('mergeClaudePermissions keeps an allow and a deny that are no lists', () => {
-  const settings = { permissions: { allow: 'Bash', deny: { a: 1 } } };
+// #4221 records that a deny that is no list is repaired; the line names the kind of what was there, not its content.
+test('mergeClaudePermissions keeps an allow that is no list, and replaces such a deny saying so', (t) => {
+  const settings = { permissions: { allow: 'Bash', deny: 'Read(private-value)' } };
+  const log = t.mock.method(console, 'log', () => {});
+
   mergeClaudePermissions(settings);
-  assert.deepEqual(settings, { permissions: { allow: 'Bash', deny: { a: 1 } } });
+
+  assert.deepEqual(settings, { permissions: { allow: 'Bash', deny: [] } });
+  const lines = log.mock.calls.map((call) => String(call.arguments[0]));
+  assert.equal(lines.filter((line) => line.includes('permissions.deny') && line.includes('a string')).length, 1, lines.join('\n'));
+  assert.ok(!lines.join('\n').includes('private-value'), lines.join('\n'));
 });
 
 test('mergeClaudePermissions still retires a legacy deny rule beside an allow that is no list', () => {

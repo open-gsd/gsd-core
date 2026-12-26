@@ -164,9 +164,55 @@ test('augment --global uninstall leaves a hooks event that is no list, and succe
   assert.equal(fs.readFileSync(path.join(root, 'settings.json'), 'utf8'), text);
 });
 
-// #7517: a settings.json that holds no object, or whose `hooks` cannot take an entry, is left as it is; a `null` file
-// reads as empty (readSettings).
-for (const text of ['["a"]\n', '"str"\n', '7\n', '{"hooks":"x"}\n', '{"hooks":["a"]}\n', '{"hooks":7}\n', '{"hooks":{"SessionStart":"x"}}\n']) {
+/** Run the installer for `runtime` on a config folder whose settings.json holds `text`. */
+function installOver(t, runtime, text, extraArgs = []) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7517-events-'));
+  t.after(() => cleanup(root));
+  const settingsPath = path.join(root, 'settings.json');
+  fs.writeFileSync(settingsPath, text);
+  const run = (args) => runNode([INSTALL_SCRIPT, `--${runtime}`, '--global', '--config-dir', root, ...args], {
+    env: installerEnv(isolatedEnv({ home: root })),
+    timeoutMs: INSTALL_TIMEOUT_MS,
+  });
+  const result = run(extraArgs);
+  assert.strictEqual(result.exitCode, 0, `install failed: ${result.stderr}`);
+  return { result, run, read: () => JSON.parse(fs.readFileSync(settingsPath, 'utf8')) };
+}
+
+// #7517: an event value GSD adds to that is no list is replaced, as before, and the line names the key and the kind.
+// SubagentStart is registered for qwen and codebuddy only; uninstall takes GSD's entries out of it again.
+for (const runtime of ['qwen', 'codebuddy']) {
+  test(`${runtime} install replaces a SubagentStart value that is no list, says so, and uninstall removes GSD's entry`, (t) => {
+    const { result, run, read } = installOver(t, runtime, '{"hooks":{"SubagentStart":"private-value"}}\n');
+
+    assert.ok(Array.isArray(read().hooks.SubagentStart));
+    const lines = result.stdout.split('\n').filter((line) => line.includes('hooks.SubagentStart') && line.includes('a string'));
+    assert.strictEqual(lines.length, 1, result.stdout);
+    assert.ok(!result.stdout.includes('private-value'), result.stdout);
+
+    assert.strictEqual(run(['--uninstall']).exitCode, 0);
+    assert.ok(!JSON.stringify(read().hooks ?? {}).includes('gsd-'), JSON.stringify(read()));
+  });
+}
+
+// #7517: another runtime's event name is not this install's to judge.
+test('claude install registers its hooks beside an AfterTool value that is no list', (t) => {
+  const { result, read } = installOver(t, 'claude', '{"hooks":{"AfterTool":"x"}}\n');
+
+  assert.strictEqual(read().hooks.AfterTool, 'x');
+  assert.ok(JSON.stringify(read().hooks).includes('gsd-write-guard'), result.stdout);
+});
+
+test('claude install over a hooks value that is no object says the guards are not registered and names the key', (t) => {
+  const { result, read } = installOver(t, 'claude', '{"hooks":"x"}\n');
+
+  assert.deepStrictEqual(read(), { hooks: 'x' });
+  assert.match(result.stdout, /write and secret-read guards[^\n]*not registered[^\n]*`hooks`/);
+});
+
+// #7517: a settings.json that holds no object, or whose `hooks` is no object, is left as it is; a `null` file reads as
+// empty (readSettings).
+for (const text of ['["a"]\n', '"str"\n', '7\n', '{"hooks":"x"}\n', '{"hooks":["a"]}\n', '{"hooks":7}\n']) {
   test(`augment --global install leaves a settings.json holding ${text.trim()} as it is`, (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7517-settings-'));
     t.after(() => cleanup(root));

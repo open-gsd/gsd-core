@@ -6367,7 +6367,8 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
 {
   const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
   const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-  const { withPlanningLock, withConfigFileLock, tryWithConfigFileLock } = require('../gsd-core/bin/lib/planning-workspace.cjs');
+  const planningWorkspace = require('../gsd-core/bin/lib/planning-workspace.cjs');
+  const { withPlanningLock, withConfigFileLock, tryWithConfigFileLock } = planningWorkspace;
   const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
   const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
@@ -6489,6 +6490,112 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
     });
   });
 
+  // #7517: the write-back keeps the same rules as the writers for a file it cannot keep, and for its lock.
+  describe('the loader\'s write-back and bytes, leftover locks (#7517)', () => {
+    const BAD_BYTE = Buffer.from('{"branching_strategy":"phase","note":"\xff"}\n', 'latin1');
+
+    test('a plain read leaves a config.json that is not valid UTF-8 as it is', (t) => {
+      const { dir, configPath } = lockProject(t, BAD_BYTE);
+
+      loadConfig(resolveProjectContext(dir));
+
+      assert.deepEqual(fs.readFileSync(configPath), BAD_BYTE);
+    });
+
+    test('capability set refuses such a file and leaves it as it is', (t) => {
+      const { dir, configPath } = lockProject(t, BAD_BYTE);
+
+      const result = runGsdTools(['capability', 'set', 'code-review', '--gate', 'workflow.code_review=false'], dir, isolatedEnv({ home: dir }));
+
+      assert.equal(result.success, false, result.output);
+      assert.match(`${result.output}${result.error}`, /not valid UTF-8/);
+      assert.deepEqual(fs.readFileSync(configPath), BAD_BYTE);
+    });
+
+    test('a lock whose holder is dead is taken over once', (t) => {
+      const { dir, configPath, lockPath } = lockProject(t, '{"branching_strategy":"phase"}\n');
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: 9191 }));
+      planningWorkspace._setLockProbes({ isPidAlive: () => false });
+      t.after(() => planningWorkspace._resetLockProbes());
+
+      loadConfig(resolveProjectContext(dir));
+
+      assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { git: { branching_strategy: 'phase' } });
+      assert.equal(fs.existsSync(lockPath), false);
+    });
+
+    test('a lock that was made but could not be written is removed', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+      const realWrite = fs.writeFileSync;
+      const writeMock = mock.method(fs, 'writeFileSync', function (file, data, ...rest) {
+        if (path.basename(String(file)) !== '.lock') return realWrite.call(this, file, data, ...rest);
+        realWrite.call(this, file, '');
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+      });
+      t.after(() => writeMock.mock.restore());
+
+      assert.equal(tryWithConfigFileLock(configPath, () => assert.fail('ran')), false);
+      writeMock.mock.restore();
+
+      assert.equal(fs.existsSync(lockPath), false);
+    });
+  });
+
+  // A `.lock` that is no regular file cannot be read; a folder stands for a pipe, which every system can make.
+  describe('a lock that cannot be read (#7517)', () => {
+    test('withConfigFileLock fails at once, without waiting, and names no function', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+      fs.mkdirSync(lockPath);
+      const clock = recordingClock();
+
+      assert.throws(
+        () => withConfigFileLock(configPath, () => assert.fail('ran'), clock),
+        (err) => /cannot be read/.test(err.message) && !/withPlanningLock/.test(err.message),
+      );
+      assert.deepEqual(clock.sleeps, []);
+    });
+
+    test('config-set reports it as a typed error', (t) => {
+      const { dir, lockPath } = lockProject(t, '{}\n');
+      fs.mkdirSync(lockPath);
+
+      const result = runGsdTools(['--json-errors', 'config-set', 'workflow.research', 'false'], dir, isolatedEnv({ home: dir }));
+
+      assert.equal(result.success, false, result.output);
+      assert.equal(JSON.parse(result.error).reason, 'lock_unavailable');
+    });
+
+    test('config-ensure-section and migrate-config with nothing to write take no lock', async (t) => {
+      const { dir, lockPath } = lockProject(t, '{"git":{}}\n');
+      fs.mkdirSync(lockPath);
+
+      for (const args of [['config-ensure-section'], ['migrate-config']]) {
+        const result = await runGsdToolsAsync(args, dir, isolatedEnv({ home: dir }));
+        assert.equal(result.success, true, `${args[0]}: ${result.error}`);
+      }
+    });
+  });
+
+  // #7517: a link to nothing reads as no file, and a write would create whatever it names.
+  describe('a config.json that is a link to nothing (#7517)', () => {
+    test('is refused by config-set and config-new-project, and its target is not made', (t) => {
+      const { dir, configPath } = lockProject(t, null);
+      const target = path.join(dir, 'elsewhere.json');
+      try {
+        fs.symlinkSync(target, configPath);
+      } catch (err) {
+        t.skip(`cannot make a symbolic link here (${err.code})`);
+        return;
+      }
+
+      for (const args of [['config-set', 'workflow.research', 'false'], ['config-new-project']]) {
+        const result = runGsdTools(args, dir, isolatedEnv({ home: dir }));
+        assert.equal(result.success, false, `${args[0]}: ${result.output}`);
+      }
+      assert.equal(fs.existsSync(target), false);
+    });
+  });
+
   // A leftover lock with no live holder is taken over and then released, so it is gone only if the writer took it.
   describe('every config.json writer takes the lock (#7517)', () => {
     for (const [name, args, text] of [
@@ -6498,12 +6605,13 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
       ['config-ensure-section', ['config-ensure-section'], null],
       ['from-gsd2 --force', ['from-gsd2', '--force'], '{}\n'],
     ]) {
-      test(name, (t) => {
+      test(name, async (t) => {
         const { dir, lockPath } = lockProject(t, text);
         fs.mkdirSync(path.join(dir, '.gsd'));
         fs.writeFileSync(lockPath, 'leftover');
 
-        const result = runGsdTools(args, dir, isolatedEnv({ home: dir }));
+        // migrate-config finishes asynchronously.
+        const result = await runGsdToolsAsync(args, dir, isolatedEnv({ home: dir }));
 
         assert.equal(result.success, true, result.error);
         assert.equal(fs.existsSync(lockPath), false);
