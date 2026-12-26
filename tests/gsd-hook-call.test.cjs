@@ -19,7 +19,8 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { FIXTURE_HOOK_TIMEOUT_SECONDS } = require('./helpers/timeouts.cjs');
 const { isManagedHookCommand } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const {
-  applySettingsJsonHooks, buildHookCommand, ensureCodexHooksJsonSessionStart, reconcileManagedShellHookCommands, registersHook,
+  applySettingsJsonHooks, buildHookCommand, ensureCodexHooksJsonSessionStart, projectPowerShellHookShell,
+  reconcileManagedShellHookCommands, registersHook,
   removeCodexHooksJsonSessionStart,
   rewriteLegacyManagedNodeHookCommands, SETTINGS_JSON_HOOK_ROWS,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
@@ -542,6 +543,8 @@ function tables(t, platform = 'linux') {
       promptGuardCommand: own('gsd-prompt-guard.js'), readGuardCommand: own('gsd-read-guard.js'),
       readInjectionScannerCommand: own('gsd-read-injection-scanner.js'), configReloadCommand: null,
     });
+    // finishInstall names the shell of the PowerShell commands before it writes the file.
+    projectPowerShellHookShell(settings, configDir);
     const stdout = [...log.mock.calls.slice(logged), ...warn.mock.calls.slice(warned)]
       .map((c) => c.arguments.join(' ')).join('\n');
     return { settings, stdout };
@@ -568,6 +571,7 @@ describe('a reinstall restores the full coverage of the six guard rows (#7539)',
   function reinstallOver(t, platform, event, file, change) {
     const { run } = tables(t, platform);
     const [group] = groupsOf(run({}).settings, event, file);
+    assert.strictEqual(group.hooks[0].shell, platform === 'win32' ? 'powershell' : undefined, `${file}: the shell named`);
     const { settings, stdout } = run({ [event]: [change(group.matcher, group.hooks[0])] });
     const after = groupsOf(settings, event, file);
     assert.deepStrictEqual(groupsOf(run(settings.hooks).settings, event, file), after, `${file}: a third install changes nothing`);
@@ -675,6 +679,21 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
     assert.strictEqual(printed(stdout, 'gsd-write-guard.js', '0.001 s', `${budget} s`).length, 1, stdout);
   });
 
+  for (const [name, extra, left] of [
+    ['with no timeout leaves one call', {}, 1],
+    ['with a timeout of the user stays beside it', { timeout: OWN_TIMEOUT }, 2],
+  ]) {
+    test(`a second spelling of GSD's own guard ${name}`, (t) => {
+      const { configDir, run } = tables(t);
+      const installed = run({}).settings;
+      const spelled = hookOf(`node "${slashed(configDir)}/hooks/gsd-write-guard.js"`, extra);
+      installed.hooks.PreToolUse.push({ matcher: 'Write', hooks: [spelled] });
+      const guards = hooksOf(run(installed.hooks).settings)
+        .filter(({ hook }) => hook.command.includes('gsd-write-guard.js'));
+      assert.strictEqual(guards.length, left, JSON.stringify(guards));
+    });
+  }
+
   test('an args entry does not keep a guard row', (t) => {
     const { configDir, run } = tables(t);
     const { settings } = run(guardGroup([
@@ -779,6 +798,17 @@ describe('what this install writes is read back as its own working call (#7539)'
         });
       }
     }
+  }
+
+  // A backtick or `$(` in the folder's name must not hide the command from the step that names its shell.
+  for (const name of ['a`b', 'a$b`c d', 'a$(x)b']) {
+    test(`the PowerShell command under ${JSON.stringify(name)} gets its shell`, () => {
+      const dir = `/srv/${name}/.claude`;
+      const command = buildHookCommand(dir, 'gsd-write-guard.js', { platform: 'win32', runtime: 'claude' });
+      const settings = { hooks: { PreToolUse: [{ matcher: 'Write', hooks: [hookOf(command)] }] } };
+      projectPowerShellHookShell(settings, dir);
+      assert.strictEqual(settings.hooks.PreToolUse[0].hooks[0].shell, 'powershell', command);
+    });
   }
 
   // Each name alone; the installs below use them all in one folder name.
@@ -1418,7 +1448,10 @@ const local = once(() => {
   const retired = callsOfKinds(root, configDir, 'gsd-notify.sh').map((c) => c.replace(/^node/, 'bash'));
   const retiredInside = `bash "${slashed(configDir)}/hooks/gsd-notify.sh"`;
   const statusLine = hookOf(`node "${pathOfKind(root, configDir, 'another folder', 'gsd-statusline.js')}"`);
+  // A second row, one whose calls no install rewrites to today's spelling.
+  const [update] = callsOfKinds(root, configDir, 'gsd-check-update.js');
   writeJson(shared, { statusLine, hooks: {
+    SessionStart: [{ hooks: [hookOf(update)] }],
     PreToolUse: [{ matcher: 'Write', hooks: [mine, deadInside, deadOutside, other, unresolved].map((c) => hookOf(c)) }],
     Stop: [{ hooks: [retiredInside, ...retired.slice(1)].map((c) => hookOf(c)) }],
   } });
@@ -1426,7 +1459,8 @@ const local = once(() => {
   // `mine` moves into the local file, beside the call the install wrote there.
   seeded = [...seeded, ...stay, mine];
   run();
-  const moved = { left: readJson(shared), stay, statusLine, kept: user.seen(), count: count() };
+  const movedOwn = commandsOf(readJson(own));
+  const moved = { left: readJson(shared), own: movedOwn, stay, statusLine, kept: user.seen(), count: count() };
 
   const { statusLine: _theirs, ...rest } = readJson(shared);
   writeJson(shared, rest);
@@ -1699,6 +1733,13 @@ describe('the shared settings.json of a local install (#7539)', () => {
     const { left, stay, statusLine } = local().moved;
     assert.deepStrictEqual(commandsOf(left), stay);
     assert.deepStrictEqual(left.statusLine, statusLine);
+  });
+
+  test('#338 move: a call the local file already holds under another spelling is not added again', () => {
+    const { own } = local().moved;
+    for (const file of ['gsd-write-guard.js', 'gsd-check-update.js']) {
+      assert.strictEqual(own.filter((c) => c.includes(`/.claude/hooks/${file}`)).length, 1, `${file}: ${own.join('\n')}`);
+    }
   });
 
   test('a local uninstall: this install\'s calls leave; a missing script outside its folder stays', (t) => {
