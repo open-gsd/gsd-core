@@ -5,9 +5,9 @@
  * lint-shipped-contract.cjs (ADR-4909 D4, #7473): one extractor over every
  * authored surface.
  *
- *   R4  each variable a shell fence reads has a value: an earlier assignment,
- *       a declared binding form or the ambient table; a name in the optional
- *       table may also be read in or after a test of it (#7474)
+ *   R1-R3b  each gsd-tools call fits the declared CLI surface (shipped-calls.cjs)
+ *   R4  each variable a shell fence reads has a value: assigned, bound, ambient,
+ *       or optional and tested (#7474)
  *   R7  each command in a shell fence is one the shipped-shell table permits
  *   R8  an argument-taking template carries one labeled <arguments> block
  *   R9  each workflow is reachable from a commands/, agents/ or skills/ loader
@@ -24,7 +24,8 @@ const { ExitError, runMain } = require('./lib/cli-exit.cjs');
 const { SURFACES, markdownFiles, shellFences, fencedBlocks, readFence, refusedCallsOfUntagged } = require('./lib/shipped-markdown.cjs');
 const { ALIASES, BUILTINS, EXTERNAL, REFUSED } = require('./lib/shipped-shell-table.cjs');
 const { isDeclared, isUntrackedDeclaration, tokenize } = require('./lib/shipped-command-scan.cjs');
-const { AMBIENT, BINDING_FORMS, OPTIONAL } = require('./lib/shipped-bindings.cjs');
+const { AMBIENT, BINDING_FORMS, MAX_PROSE_LINE, OPTIONAL } = require('./lib/shipped-bindings.cjs');
+const { callFindings } = require('./shipped-calls.cjs');
 const { unreachableWorkflows } = require('./command-contract-helpers.cjs');
 const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
@@ -160,6 +161,7 @@ function variablesOf(text) {
   };
   const shellLines = new Set();
   const reads = [];
+  const overlong = [];
   fences.forEach((fence, index) => {
     fence.body.split('\n').forEach((_, i) => shellLines.add(fence.startLine + 1 + i));
     const { assignments } = readings[index];
@@ -177,12 +179,16 @@ function variablesOf(text) {
     block.body.split('\n').map((_, i) => block.startLine + 1 + i)));
   lines.forEach((source, index) => {
     if (shellLines.has(index + 1)) return;
+    if (source.length > MAX_PROSE_LINE) {
+      overlong.push(index + 1);
+      return;
+    }
     for (const row of BINDING_FORMS) {
       if (row.outsideFences && fencedLines.has(index + 1)) continue;
       for (const name of row.prose(source)) bind(row.fromCaller ? taken : bound, name, position(index + 1));
     }
   });
-  return { lines, bound, taken, reads };
+  return { lines, bound, taken, reads, overlong };
 }
 
 // What may stand between a load's verb and its path: "Read+execute", "read and
@@ -259,7 +265,12 @@ function checkVariables({ files, gsdFiles }) {
     });
   };
   for (const { file } of files) {
-    const { reads, taken } = of(file);
+    const { reads, taken, overlong } = of(file);
+    for (const line of overlong) {
+      found.set(`${file}\0${line}`, {
+        file, line, reason: 'overlong_line', detail: `over ${MAX_PROSE_LINE} characters: not read for bindings`,
+      });
+    }
     // R8 owns ARGUMENTS; `has` treats it as bound.
     for (const read of reads) if (!has(file, read.name, read.at)) report(file, read.line, read.name);
     for (const [name] of taken) {
@@ -346,8 +357,16 @@ function checkReachability({ files, gsdFiles }) {
 
 // ── the run ──────────────────────────────────────────────────────────────────
 
+const callRule = (id, ...reasons) => ({ id, reasons, check: (corpus) => callFindings(id, corpus) });
+
 const RULES = Object.freeze([
-  { id: 'R4', reasons: ['unassigned_variable'], check: checkVariables },
+  callRule('R1', 'unknown_verb'),
+  callRule('R2', 'unknown_flag'),
+  callRule('R3', 'missing_required_input'),
+  callRule('R3b', 'missing_workstream_forward', 'unbound_workstream_forward', 'unsplit_workstream_forward',
+    'unstripped_workstream_forward', 'workstream_sentence_missing',
+    'placeholder_in_call'),
+  { id: 'R4', reasons: ['unassigned_variable', 'overlong_line'], check: checkVariables },
   { id: 'R7', reasons: ['disallowed_command', 'disallowed_flag', 'not_shell', 'untracked_ignore', 'unparsed_shell', 'unguarded_setopt'], check: checkShell },
   { id: 'R8', reasons: ['unlabeled_arguments', 'malformed_arguments_block', 'unlabeled_argument_parse'], check: checkArguments },
   { id: 'R9', reasons: ['unreachable_workflow'], check: checkReachability },
@@ -363,11 +382,12 @@ function readCorpus(root) {
   };
 }
 
-// A finding is exempt when its own line declares it, with a tracked reference.
+// A finding is exempt when its own line, or the last line of its `\`-continued
+// call, declares it with a tracked reference.
 function declared(corpus) {
   const lines = new Map(corpus.files.map(({ file, text }) => [file, text.split(/\r\n?|\n/)]));
-  return ({ file, line, reason }) =>
-    reason !== 'untracked_ignore' && isDeclared(lines.get(file)?.[line - 1] ?? '');
+  return ({ file, line, last = line, reason }) =>
+    reason !== 'untracked_ignore' && [line, last].some((at) => isDeclared(lines.get(file)?.[at - 1] ?? ''));
 }
 
 const order = (a, b) =>
@@ -382,8 +402,8 @@ function lintTree(root) {
     ...corpus.emptySurfaces.map((dir) => ({
       rule: 'corpus', reason: 'empty_surface', file: dir, line: 0, detail: 'the directory holds no markdown',
     })),
-    ...RULES.flatMap((rule) => rule.check(corpus).map(({ reason, file, line, detail }) => ({ rule: rule.id, reason, file, line, detail }))),
-  ].filter((finding) => !exempt(finding)).sort(order);
+    ...RULES.flatMap((rule) => rule.check(corpus).map(({ reason, file, line, last, detail }) => ({ rule: rule.id, reason, file, line, last, detail }))),
+  ].filter((finding) => !exempt(finding)).map(({ last: _last, ...finding }) => finding).sort(order);
   return { ok: findings.length === 0, files: corpus.files.length, findings };
 }
 

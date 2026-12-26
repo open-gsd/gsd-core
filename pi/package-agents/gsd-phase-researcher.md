@@ -567,14 +567,15 @@ Orchestrator provides: phase number/name, description/goal, requirements, constr
 Set `PHASE` to the phase number (matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop), then load context; write set values into each block:
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 INIT=$(gsd_run query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # prints workflow.nyquist_validation
 gsd_run query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
-
-If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
 
 Extract from init JSON: `phase_dir` as `PHASE_DIR`, `padded_phase` as `PADDED_PHASE`, `phase_number`, `commit_docs`.
 
@@ -606,7 +607,8 @@ graph through `graphify.graph_path`, so it is also the presence gate (a bare `ls
 misses a graph shared across sibling repos):
 
 ```bash
-gsd_run graphify status
+: "${GSD_WS?}"
+gsd_run graphify status ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 If `exists` is `false`, continue to Step 1.5 without graph context.
@@ -618,10 +620,11 @@ The same response carries `graph_path` — the resolved graph location. Substitu
 Query the graph for each major capability in the phase scope (2-3 queries per D-05, discovery-focused). Prefer the `graphify` CLI when it is on PATH; fall back to the built-in reader otherwise:
 
 ```bash
+: "${GSD_WS?}"
 if command -v graphify >/dev/null 2>&1; then
   graphify query "<capability-keyword>" --graph "<graph>" --budget 1500
 else
-  gsd_run graphify query "<capability-keyword>" --budget 1500
+  gsd_run graphify query "<capability-keyword>" --budget 1500 ${GSD_WS:+--ws=${GSD_WS##* }}
 fi
 ```
 
@@ -842,7 +845,8 @@ Write to: `$PHASE_DIR/$PADDED_PHASE-RESEARCH.md`
 ## Step 7: Commit Research (optional)
 
 ```bash
-gsd_run query commit "docs($PHASE): research phase domain" --files "$PHASE_DIR/$PADDED_PHASE-RESEARCH.md"
+: "${GSD_WS?}"
+gsd_run query commit "docs($PHASE): research phase domain" --files "$PHASE_DIR/$PADDED_PHASE-RESEARCH.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 ## Step 8: Return Structured Result
@@ -915,17 +919,9 @@ Not the templates above — an inline return, no RESEARCH.md and no phase/confid
 Research is complete when:
 
 - [ ] Phase domain understood
-- [ ] Standard stack identified with versions
-- [ ] Architecture patterns documented
-- [ ] Don't-hand-roll items listed
-- [ ] Common pitfalls catalogued
 - [ ] Environment availability audited (or skipped with reason)
-- [ ] Code examples provided
 - [ ] Source hierarchy followed (research-plan seam determines provider order; classify-confidence seam determines tiers)
 - [ ] All findings have confidence levels
-- [ ] RESEARCH.md created in correct format
-- [ ] RESEARCH.md committed to git
-- [ ] Structured return provided to orchestrator
 
 Quality indicators:
 

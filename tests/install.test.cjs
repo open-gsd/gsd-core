@@ -7459,6 +7459,10 @@ const { INSTALL_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeou
 
 const INSTALL = path.join(__dirname, '..', 'bin', 'install.js');
 
+// The shipped, unstamped read of workflow.use_worktrees, with the workstream it forwards (#6053).
+const UNSTAMPED_WORKTREES_READ =
+  'config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true"';
+
 /**
  * Run a real install into a temp config dir and return the emitted
  * execute-phase.md content.
@@ -7512,7 +7516,7 @@ test('real install: codex-emitted execute-phase.md resolves runtime=codex and le
     'codex install stamped use_worktrees=false, which pre-empts the dispatch.isolation negotiation for a host that declares orchestrator-worktree (#2652)',
   );
   assert.ok(
-    c.includes('config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"'),
+    c.includes(UNSTAMPED_WORKTREES_READ),
     'codex install lost the unstamped use_worktrees read — the isolation gate has nothing left to negotiate',
   );
   assert.ok(
@@ -7598,7 +7602,7 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
     // the harness flag would then be empty for a reason unrelated to the flag.
     const quick = readFileNormalized(path.join(dir, 'gsd-core', 'workflows', 'quick.md'));
     assert.ok(
-      quick.includes('config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"'),
+      quick.includes(UNSTAMPED_WORKTREES_READ),
       'cursor-emitted quick.md lost the unstamped use_worktrees read — the isolation negotiation is pre-empted at install time (#2652)',
     );
 
@@ -7647,6 +7651,8 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
       const script = [
         'set -u',
         `gsd_run() { node ${JSON.stringify(tools)} "$@"; }`,
+        // The emitted blocks guard it: this run names no workstream.
+        "GSD_WS=''",
         'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")',
         'RUNTIME=$(gsd_run query config-get runtime --default cursor --raw 2>/dev/null || echo "cursor")',
         resolveBlock,
@@ -7767,7 +7773,7 @@ test('real install: claude-emitted execute-phase.md keeps claude default + workt
     'claude default changed in claude install',
   );
   assert.ok(
-    c.includes('config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"'),
+    c.includes(UNSTAMPED_WORKTREES_READ),
     'claude worktrees default changed (should still be true)',
   );
   assert.ok(

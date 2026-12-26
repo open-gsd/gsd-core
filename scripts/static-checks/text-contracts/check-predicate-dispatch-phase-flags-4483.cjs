@@ -13,12 +13,12 @@ const NUM = ['--phase-number', '${PHASE_NUMBER}'];
 const REQ = ['--phase-req-ids', '${PHASE_REQ_IDS}'];
 // [label, file under gsd-core/workflows, flag -> the live variable it must carry]. These are the values each file
 // holds at its dispatch; verify-work.md's verify:pre fence assigns PHASE_DIR and PHASE_NUMBER itself (PHASE_REQ_IDS
-// is never assigned), and ship.md never assigns PHASE_REQ_IDS.
+// is never assigned). ship.md reads PHASE_REQ_IDS in the fence that dispatches.
 const DISPATCHES = [
   ['execute:post (verify-phase-goal)', 'execute-phase/steps/verify-phase-goal.md', [DIR, NUM]],
   ['plan-phase plan:post gate dispatch', 'plan-phase/steps/plan-post-gates.md', [DIR, NUM, REQ]],
   ['plan:pre (plan-pre-dispatch, #5982)', 'plan-phase/steps/plan-pre-dispatch.md', [DIR, NUM, REQ]],
-  ['ship gate dispatch', 'ship.md', [DIR, NUM]],
+  ['ship gate dispatch', 'ship.md', [DIR, NUM, REQ]],
   ['verify-work verify:pre dispatch', 'verify-work.md', [DIR, NUM]],
   ['execute:wave:post (wave-post-gate-hooks)', 'execute-phase/steps/wave-post-gate-hooks.md', [DIR, NUM]],
   ['execute:pre (pre-execute-gate-hooks, #5848)', 'execute-phase/steps/pre-execute-gate-hooks.md', [DIR, NUM]],

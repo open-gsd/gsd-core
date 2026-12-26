@@ -549,8 +549,9 @@ Read the two project settings with `config-get`; the config file holds API keys.
 
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
 
-If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 ```bash
+: "${GSD_WS?}"
 gsd_run query config-get phase_id_convention --raw --default sequential ${GSD_WS:+--ws=${GSD_WS##* }}
 gsd_run query config-get granularity --raw --default standard ${GSD_WS:+--ws=${GSD_WS##* }}
 ```

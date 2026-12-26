@@ -2647,6 +2647,54 @@ describe('plan_review.source_grounding and plan_review.source_grounding_authorit
   });
 });
 
+// ─── #6053 — a workstream inherits the project's flag, so its clear must write ───────────────────────────────────
+describe('#6053 — clearing workflow._auto_chain_active in a workstream reaches the inherited value', () => {
+  const FLAG = 'workflow._auto_chain_active';
+  const rootFile = (dir) => path.join(dir, '.planning', 'config.json');
+  const wsFile = (dir) => path.join(dir, '.planning', 'workstreams', 'a', 'config.json');
+  const WS = '{\n  "mode": "yolo"\n}';
+
+  function project(t, rootConfig) {
+    const dir = createTempProject('gsd-6053-');
+    t.after(() => cleanup(dir));
+    fs.writeFileSync(rootFile(dir), rootConfig);
+    fs.mkdirSync(path.dirname(wsFile(dir)), { recursive: true });
+    fs.writeFileSync(wsFile(dir), WS);
+    return dir;
+  }
+
+  const active = (dir) => {
+    const result = runGsdTools(['check', 'auto-mode', '--ws', 'a'], dir);
+    assert.ok(result.success, result.error);
+    return JSON.parse(result.output).auto_chain_active;
+  };
+
+  test('root true, workstream absent: the clear writes false for the workstream and leaves the root alone', (t) => {
+    const rootConfig = '{"workflow":{"_auto_chain_active":true}}\n';
+    const dir = project(t, rootConfig);
+    assert.equal(active(dir), true, 'the workstream inherits the root value');
+    const preview = runGsdTools(['config-set', FLAG, 'false', '--dry-run', '--ws', 'a'], dir);
+    assert.ok(preview.success, preview.error);
+    assert.equal(JSON.parse(preview.output).would_update, true, 'the dry run states the write');
+    assert.equal(fs.readFileSync(wsFile(dir), 'utf8'), WS, 'a dry run never writes');
+    const cleared = runGsdTools(['config-set', FLAG, 'false', '--ws', 'a'], dir);
+    assert.ok(cleared.success, cleared.error);
+    assert.equal(active(dir), false);
+    assert.equal(JSON.parse(fs.readFileSync(wsFile(dir), 'utf8')).workflow._auto_chain_active, false);
+    assert.equal(fs.readFileSync(rootFile(dir), 'utf8'), rootConfig, 'the root config is untouched');
+  });
+
+  for (const [name, rootConfig] of [['absent', '{}\n'], ['false', '{"workflow":{"_auto_chain_active":false}}\n']]) {
+    test(`root ${name}, workstream absent: the clear leaves both files byte-identical (#6124)`, (t) => {
+      const dir = project(t, rootConfig);
+      const cleared = runGsdTools(['config-set', FLAG, 'false', '--ws', 'a'], dir);
+      assert.ok(cleared.success, cleared.error);
+      assert.equal(fs.readFileSync(wsFile(dir), 'utf8'), WS);
+      assert.equal(fs.readFileSync(rootFile(dir), 'utf8'), rootConfig);
+    });
+  }
+});
+
 // ─── config-set workflow.test_command (#1216) ────────────────────────────────
 
 describe('config-set workflow.test_command (#1216)', () => {

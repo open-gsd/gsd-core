@@ -166,7 +166,7 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
       ...(pathValue === undefined ? {} : { path: pathValue }),
       override: {
         RUNTIME_DIR: dir, FAKE_AUDIT: auditFile, FAKE_LOG: log, FAKE_FAIL: fail,
-        FAKE_FAIL_CALL: failCall, FAKE_FIRST: first,
+        FAKE_FAIL_CALL: failCall, FAKE_FIRST: first, GSD_WS: '',
       },
     });
     delete env.CLAUDE_ENV_FILE;

@@ -29,6 +29,15 @@ const SPINE = 'plan-phase.md';
 const CALLER_BOUND = 'plan-phase/steps/threat-id-check.md';
 const REFUSAL_RE = /\[\[ -z "\$\{GSD_WS\+x\}" \]\]/;
 
+// A block whose text is read, not substituted, takes GSD_WS from the assignment the model puts in front of it and
+// stops without one. The runs below make that assignment from the typed text.
+const GUARD_RE = /^\s*: "\$\{GSD_WS\?\}"\s*$/m;
+const assignment = (source, args) => {
+  if (!GUARD_RE.test(source)) return {};
+  const named = args.match(/--ws[= ]["']?([A-Za-z0-9][A-Za-z0-9._-]*)/);
+  return { GSD_WS: named ? `--ws ${named[1]}` : '' };
+};
+
 // Every `gsd_run` call carries the workstream, except these. An entry that matches no call fails the scan.
 const EXEMPT = [
   [/^query config-get(?![\w.-])/, 'setting; open question whether a workstream has its own'],
@@ -48,7 +57,6 @@ const REFERENCE_LISTED = [
   ['compact-content-gate.md', 'query agent-skills', 'names the CLI seam, not a call to run'],
   ['loop-hook-dispatch.md', 'check', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'check ...', 'names the command in prose'],
-  ['loop-hook-dispatch.md', 'loop render-hooks <point>', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'task resolve-content --plan <path> --task-id <tracker-id> --raw', 'reads the plan at the path it is given'],
   ['planner-verify-command-validation.md', 'query init.plan-phase <phase_number> --pick <field>', 'a template; the same sentence adds the workstream option'],
   ['tdd.md', 'check tdd-red-evidence', 'names the command in prose'],
@@ -134,7 +142,7 @@ function scan(rel, markdown, used = new Set()) {
       const at = `${rel} fence at ${fence.start + 1}`;
       if (excused(call.text)) continue;
       if (!call.flagged) bad.push(`${at}: no workstream flag: ${call.text.trim()}`);
-      else if (call.assignedBefore) continue;
+      else if (call.assignedBefore || GUARD_RE.test(joined(fence.lines).slice(0, call.no).join('\n'))) continue;
       else if (rel === CALLER_BOUND && refuses(fence.lines, call.no)) used.add(CALLER_BOUND);
       else bad.push(`${at}: GSD_WS is used before the fence sets it: ${call.text.trim()}`);
     }
@@ -256,7 +264,7 @@ function run(source, args, { interpreter, phase, values, env = {} } = {}) {
     fs.writeFileSync(path.join(dir, '01-CONTEXT.md'), '# Context\n');
     fs.writeFileSync(path.join(dir, '01-01-PLAN.md'), '# Plan\n');
     const res = sh([STUB, filled(source, args, phase, values)].join('\n'), dir,
-      { ARGV: log, ...bound(source), ...env }, interpreter);
+      { ARGV: log, ...bound(source), ...assignment(source, args), ...env }, interpreter);
     const text = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8') : '';
     const calls = splitLines(text).filter(Boolean)
       .map((line) => line.split('\x1f').slice(0, -1))
@@ -302,7 +310,7 @@ function runReal({ root, foo, needle, rel, vars, args = '1 --ws foo', env = {}, 
     const source = fenceWith(needle, rel);
     const { PHASE } = bound(source);
     const out = exec(['gsd_run() { node "$TOOLS" "$@"; }', filled(source, args, '1', values), print].join('\n'),
-      { ...(PHASE ? { PHASE } : {}), ...env });
+      { ...(PHASE ? { PHASE } : {}), ...assignment(source, args), ...env });
     return { values: out.split('\x1e').slice(0, vars.length).map((v) => v.trim()), answers };
   } finally {
     cleanup(dir);
@@ -497,7 +505,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
   });
 
   test('the API surface path is the file the command writes, under --ws foo', () => {
-    const blocks = fences(read(SPINE)).filter((f) => f.lines.includes('gsd_run intel api-surface'));
+    const blocks = fences(read(SPINE)).filter((f) => f.lines.includes('gsd_run intel api-surface ${GSD_WS:+--ws=${GSD_WS##* }}'));
     assert.equal(blocks.length, 1);
     const dir = createTempDir('gsd-7290-');
     try {
@@ -515,7 +523,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
         'gsd_run() { node "$TOOLS" "$@"; }',
         blocks[0].lines.join('\n'),
         "printf '\\036%s' \"$API_SURFACE_PATH\"",
-      ].join('\n'), { PROJECT_ROOT: pick('project_root'), STATE_PATH: pick('state_path') });
+      ].join('\n'), { PROJECT_ROOT: pick('project_root'), STATE_PATH: pick('state_path'), GSD_WS: '--ws foo' });
       const value = out.split('\x1e')[1];
       assert.ok(fs.existsSync(path.resolve(dir, value)), `no file at ${value}`);
     } finally {

@@ -949,7 +949,7 @@ function preflightInstallSymlinkDestinations(runtime, configDir, scope, installM
   }
 }
 
-function prepareCodexAgentConfigContent(source, sourcePath, targetDir) {
+function prepareCodexAgentConfigContent(source, sourcePath, targetDir, localPrefix = null) {
   let content = composeWorkflow(source, { sourcePath });
   const codexGsdPath = `${path.resolve(targetDir, 'gsd-core').replace(/\\/g, '/')}/`;
   // Replace full .claude/gsd-core prefix so path resolves to the Codex
@@ -963,7 +963,9 @@ function prepareCodexAgentConfigContent(source, sourcePath, targetDir) {
   // paths, .claudeignore → .codexignore, and standalone "Claude" /
   // CLAUDE.md neutralization via neutralizeAgentReferences(..., 'AGENTS.md').
   // #5715: the converter runs after the path above was emitted; shield it from the converter.
-  return runtimeArtifactConversion._shieldEmittedPrefix(content, codexGsdPath, convertClaudeToCodexMarkdown);
+  const converted = runtimeArtifactConversion._shieldEmittedPrefix(content, codexGsdPath, convertClaudeToCodexMarkdown);
+  // #6053: what the converter itself names below ~/.codex is this install's in a local one.
+  return runtimeArtifactConversion.retargetCodexLocalPayload(converted, localPrefix);
 }
 
 /**
@@ -2382,14 +2384,7 @@ function mapKimiAgentContractTools(toolNames, diagnostics, sourceName) {
   return result.tools;
 }
 
-function neutralizeKimiAgentPrompt(content) {
-  const { frontmatter, body } = extractFrontmatterAndBody(content);
-  let prompt = frontmatter ? body : content;
-  prompt = neutralizeAgentReferences(prompt, 'AGENTS.md');
-  prompt = prompt.replace(/~\/\.claude\/gsd-core\b/g, 'GSD core');
-  prompt = prompt.replace(/\$HOME\/\.claude\/gsd-core\b/g, 'GSD core');
-  return prompt.replace(/^\s*\r?\n/, '');
-}
+const neutralizeKimiAgentPrompt = runtimeArtifactConversion.neutralizeKimiAgentPrompt;
 
 function pushKimiToolsYaml(lines, indent, tools) {
   const prefix = ' '.repeat(indent);
@@ -7938,7 +7933,7 @@ function takeBackUnfinishedDefaults(unfinished) {
   for (const { takeBack } of unfinished.splice(0).reverse()) takeBack();
 }
 
-function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-sandbox') {
+function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-sandbox', localPrefix = null) {
   // ADR-1239 Phase B write-confinement: every Codex config write stays under targetDir.
   const configPath = assertDestWithinConfigHome(targetDir, 'config.toml');
   const agentsTomlDir = assertDestWithinConfigHome(targetDir, 'agents');
@@ -8025,7 +8020,7 @@ function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-san
     // Found by the exhaustive per-runtime emission sweep in
     // tests/agent-fragments-emission.install.test.cjs, not by call-graph
     // analysis, which is why that guard is behavioral rather than structural.
-    const content = prepareCodexAgentConfigContent(source, agentTomlSourcePath, targetDir);
+    const content = prepareCodexAgentConfigContent(source, agentTomlSourcePath, targetDir, localPrefix);
     const { frontmatter } = extractFrontmatterAndBody(content);
     // #3897 security review F1 (blocker, post-merge): this loop used to key
     // the sandbox/hold decision off ONLY the filename stem while the emitted
@@ -8957,6 +8952,11 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
           dispatch.mdSkipGenericRewrite || dispatch.mdShieldsPrefix ? undefined : pathPrefix,
           (shielded) => dispatch.md(shielded, ctx),
         );
+      }
+
+      // #6053: a local Codex install names its own payload, not one below the home.
+      if (!isGlobal && hostBehaviorsFor(runtime).contentRewriteProfile === 'slash-own-tilde') {
+        content = runtimeArtifactConversion.retargetCodexLocalPayload(content, pathPrefix);
       }
 
       // Re-run attribution after converter for runtimes that need it (copilot, antigravity)
@@ -14316,7 +14316,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     if (_codexAgentRolesEnabled()) {
       try {
         // Generate Codex config.toml and per-agent .toml files.
-        agentCount = installCodexConfig(targetDir, agentsSrc, plan.sandboxTier);
+        agentCount = installCodexConfig(targetDir, agentsSrc, plan.sandboxTier, isGlobal ? null : pathPrefix);
       } catch (e) {
         restoreCodexSnapshot();
         throw e;
