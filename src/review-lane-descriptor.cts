@@ -386,7 +386,7 @@ export const REVIEWER_LANES: ReadonlyArray<ReviewerLane> = Object.freeze([
     probe: { kind: 'command-exists', binary: 'coderabbit' },
     invoke: {
       binary: 'coderabbit',
-      args: ['review', '--prompt-only'],
+      args: ['review', '--agent'],
       promptChannel: 'none',
       outputChannel: 'stdout',
       modelArg: null,

@@ -1221,7 +1221,7 @@ const capabilities = {
     "role": "reviewer",
     "version": "1.25.0",
     "title": "CodeRabbit",
-    "description": "CodeRabbit CLI — cross-AI /gsd-review reviewer lane only; not a GSD install target (no runtime body, no artifacts). Reviews the working-tree diff (`coderabbit review --prompt-only`), not the source tree, and accepts neither a prompt nor a model flag; findings are down-weighted in consensus (evidenceClass: diff-only).",
+    "description": "CodeRabbit CLI — cross-AI /gsd-review reviewer lane only; not a GSD install target (no runtime body, no artifacts). Reviews the working-tree diff (`coderabbit review --agent`), not the source tree, and accepts neither a prompt nor a model flag; findings are down-weighted in consensus (evidenceClass: diff-only).",
     "tier": "full",
     "requires": [],
     "engines": {
@@ -1241,7 +1241,7 @@ const capabilities = {
         "binary": "coderabbit",
         "args": [
           "review",
-          "--prompt-only"
+          "--agent"
         ],
         "promptChannel": "none",
         "outputChannel": "stdout",
