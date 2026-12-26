@@ -32981,6 +32981,161 @@ describe('#7461 rows 25 and 26: begin-phase and planned-phase without `--name`',
   });
 });
 
+// #7461 "One id": a command has one phase id, `--phase` whole, and one comparison.
+describe('#7461 one id: the id is written whole in every spelling', () => {
+  const EMPTY_ROADMAP = L7461('# Roadmap', '', '## v1.0 Current');
+  const config = (value) => ({ files: { 'config.json': JSON.stringify(value) }, roadmap: EMPTY_ROADMAP, phases: {} });
+  const CONFIGS = {
+    none: config({}),
+    milestone: config({ phase_id_convention: 'milestone-prefixed' }),
+    code: config({ project_code: 'AB' }),
+    custom: config({ phase_naming: 'custom' }),
+    bracket: config({ project_code: 'CK', phase_id_convention: 'bracket' }),
+  };
+  const position = (layout, phase) => cp7461(layout, { phase });
+  const header = (phase) => [`**Current Phase:** ${phase}`, '**Current Phase Name:** Start', '**Status:** Ready to plan'];
+  const STARTS = {
+    plain: position('plain', '1 (Start)'),
+    bold: position('bold', '1 (Start)'),
+    table: position('table', '1 (Start)'),
+    header: header('1'),
+    both: [...header('1'), '', ...position('plain', '1 (Start)')],
+  };
+  const startState = (layout) => L7461('# Project State', '', ...STARTS[layout]);
+
+  const all = (text, pattern) => [...text.matchAll(pattern)].map((m) => m[1].trim().replace(/^(["'])(.*)\1$/, '$2'));
+  const numbersIn = (text) => all(text, /^(?:current_phase: |\*\*Current Phase:\*\* |Phase: |\*\*Phase:\*\* |\| Phase \| )(["']?[^ \n|]+)/gm);
+  const namesIn = (text) => [
+    ...all(text, /^(?:current_phase_name: |\*\*Current Phase Name:\*\* )(.*)$/gm),
+    ...all(text, /^(?:Phase: |\*\*Phase:\*\* |\| Phase \| )[^(\n]*\(([^)]*)\)/gm),
+  ];
+  const unpadded = (id) => id.split('-').map((part) => part.replace(/^0+(?=\d)/, '')).join('-');
+  const oneId = (after, label) => {
+    assert.strictEqual(new Set(numbersIn(after).map(unpadded)).size, 1, `${label}: ${numbersIn(after)}\n${after}`);
+    assert.ok(new Set(namesIn(after)).size <= 1, `${label}: ${namesIn(after)}\n${after}`);
+  };
+  const run = (project, command, flags, label) => {
+    const before = fs.readFileSync(project.statePath, 'utf-8');
+    const result = state7461(project, command, flags);
+    if (result.exitCode !== 0) assert.strictEqual(result.after, before, `${label}: ${result.stderr}`);
+    return result;
+  };
+  const accepted = (project, command, flags) => {
+    const result = run(project, command, flags, command);
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    oneId(result.after, `${command} ${flags.join(' ')}`);
+    return result.after;
+  };
+  const keyOf = (id) => new RegExp(`^current_phase: ["']?${id}["']?$`, 'm');
+
+  for (const layout of ['plain', 'table', 'header']) {
+    for (const [how, flags] of [['with --phase', ['--phase', '2-01']], ['without --phase', []]]) {
+      test(`#7461 A1: milestone-prefixed 2-01, ${layout}, complete-phase ${how}`, (t) => {
+        const project = project7461(t, startState(layout), CONFIGS.milestone);
+        // The header layout has no line for a plan count.
+        accepted(project, 'begin-phase', ['--phase', '2-01', '--name', 'AA', ...(layout === 'header' ? [] : ['--plans', '1'])]);
+        const after = accepted(project, 'complete-phase', flags);
+        assert.match(after, keyOf('2-01'));
+        assert.match(after, /Phase 2-01 complete|Phase: 2-01 — COMPLETE/);
+        assert.doesNotMatch(after, /Phase:? 2 (?:—|complete)/);
+      });
+    }
+  }
+
+  for (const layout of ['plain', 'bold', 'table']) {
+    test(`#7461 A2: 11-01 then 11-02 without a name, ${layout}: the old name goes`, (t) => {
+      const project = project7461(t, startState(layout), CONFIGS.none);
+      accepted(project, 'begin-phase', ['--phase', '11-01', '--name', 'AA']);
+      const after = accepted(project, 'begin-phase', ['--phase', '11-02']);
+      assert.match(after, keyOf('11-02'));
+      assert.deepStrictEqual(namesIn(after), [], after);
+    });
+  }
+
+  test('#7461 A2: header layout, 11-02 without a name is refused', (t) => {
+    const project = project7461(t, startState('header'), CONFIGS.none);
+    accepted(project, 'begin-phase', ['--phase', '11-01', '--name', 'AA']);
+    const result = run(project, 'begin-phase', ['--phase', '11-02'], 'A2');
+    assert.notStrictEqual(result.exitCode, 0, result.after);
+    assert.match(result.stderr, /--name/);
+  });
+
+  for (const [name, options, first, second] of [
+    ['hyphenated ids', CONFIGS.none, '11-01', '11-02'],
+    ['project-code ids', CONFIGS.code, 'AB-29', 'AB-30'],
+  ]) {
+    test(`#7461 A3: header layout, ${name}: one spelling everywhere`, (t) => {
+      const project = project7461(t, startState('header'), options);
+      for (const [command, id] of [['planned-phase', first], ['planned-phase', second], ['begin-phase', second]]) {
+        const after = accepted(project, command, ['--phase', id, '--name', 'Given']);
+        assert.match(after, keyOf(id));
+        assert.match(after, new RegExp(`^\\*\\*Current Phase:\\*\\* ${id}$`, 'm'));
+      }
+    });
+  }
+
+  test('#7461: an older file with `current_phase: 11` beside `Phase: 11-01` is on 11-01', (t) => {
+    const state = L7461('---', 'current_phase: 11', '---', '', '# Project State', '',
+      ...cp7461('plain', { phase: '11-01 (AA) — EXECUTING', status: 'Executing Phase 11-01' }));
+    for (const flags of [[], ['--phase', '11-01']]) {
+      const project = project7461(t, state, CONFIGS.none);
+      const after = accepted(project, 'complete-phase', flags);
+      assert.match(after, /^Phase: 11-01 — COMPLETE$/m);
+      assert.match(after, keyOf('11-01'));
+    }
+  });
+
+  for (const words of ['Phase: Planning', 'Phase: Done', 'Phase: —', '**Current Phase:** Paused', 'Phase: Not started']) {
+    test(`#7461 A4: custom naming, \`${words}\` names no phase`, (t) => {
+      const state = L7461('# Project State', '', '## Current Position', '', words, 'Status: Ready to plan');
+      const project = project7461(t, state, CONFIGS.custom);
+      const result = state7461(project, 'complete-phase', []);
+      assert.strictEqual(result.after, state, result.stderr);
+      assert.match(JSON.stringify(result.json), /Unable to resolve current phase/);
+    });
+  }
+
+  const SHAPES = {
+    none: [['5', '05'], ['3.1', '3A'], ['11-01', '11-02'], ['2-01', '2-02'], ['AB-29', 'AB-30'], ['AUTH-01', 'AUTH-02'], ['29', '029']],
+    milestone: [['2-01', '2-02'], ['5', '05'], ['1-01', '2-01']],
+    code: [['AB-29', 'AB-30'], ['AB-29', '29'], ['11-01', '11-02']],
+    custom: [['AUTH-01', 'AUTH-02'], ['AUTH-01', 'auth-01'], ['PRODUCT-BOUNDARY', 'CORE'], ['11-01', '11-02'], ['5', '05']],
+    bracket: [['5', '05'], ['3.1', '3A']],
+  };
+
+  for (const [name, pairs] of Object.entries(SHAPES)) {
+    test(`#7461 one id, property: ${name} ids through begin or planned, twice, then complete`, (t) => {
+      const project = project7461(t, BARE7461, CONFIGS[name]);
+      const sidecars = ['milestone.lock', 'state.json'].map((file) => path.join(project.base, file));
+      const verb = fc.constantFrom('begin-phase', 'planned-phase');
+      fc.assert(fc.property(fc.record({
+        layout: fc.constantFrom(...Object.keys(STARTS)),
+        pair: fc.constantFrom(...pairs),
+        swap: fc.boolean(),
+        verbs: fc.tuple(verb, verb),
+        named: fc.tuple(fc.boolean(), fc.boolean()),
+        explicit: fc.boolean(),
+      }), (c) => {
+        const [x, y] = c.swap ? [...c.pair].reverse() : c.pair;
+        fs.writeFileSync(project.statePath, startState(c.layout));
+        for (const file of sidecars) if (fs.existsSync(file)) fs.unlinkSync(file);
+        const given = new Set(['Start']);
+        for (const [i, id] of [x, y].entries()) {
+          const flags = ['--phase', id, ...(c.named[i] ? ['--name', `Name${i}`] : [])];
+          const { exitCode, after } = run(project, c.verbs[i], flags, `${c.layout} ${c.verbs[i]} ${id}`);
+          if (c.named[i]) given.add(`Name${i}`);
+          if (exitCode !== 0) continue;
+          oneId(after, `${c.verbs[i]} ${id}`);
+          for (const found of namesIn(after)) assert.ok(given.has(found), `${found}\n${after}`);
+        }
+        const flags = c.explicit ? ['--phase', y] : [];
+        const { exitCode, after } = run(project, 'complete-phase', flags, `complete-phase ${y}`);
+        if (exitCode === 0 && after !== startState(c.layout)) oneId(after, `complete-phase ${y}`);
+      }), { seed: 7461, numRuns: 60 });
+    });
+  }
+});
+
 describe('#7461 row 21: a begin-phase that does not write leaves the claim file as it was', () => {
   const { withFsFailure } = require('./helpers/fs-failure.cjs');
   const spawns = process.env.GSD_TEST_CLI_MODE === 'process'
