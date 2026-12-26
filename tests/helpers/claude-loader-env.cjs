@@ -47,14 +47,17 @@ function loaderSpawnEnv(parentEnv, overrides) {
   return env;
 }
 
+/** Disabling hooks keeps the SessionStart update worker from running. */
+const NO_HOOKS_ARGS = Object.freeze(['--settings', JSON.stringify({ disableAllHooks: true })]);
+
 /** Arguments of the loader spawn: one `-p` turn that never needs auth, with the plugin's hooks off. */
 function loaderSpawnArgs(pluginDir) {
   return [
     '-p', '--plugin-dir', pluginDir, '--output-format', 'stream-json', '--verbose', '--max-turns', '1', '--model', 'haiku',
-    // The check reads only `system init`; disabling hooks keeps the SessionStart update worker from running.
-    '--settings', JSON.stringify({ disableAllHooks: true }),
+    // The check reads only `system init`.
+    ...NO_HOOKS_ARGS,
     'reply ok',
   ];
 }
 
-module.exports = { LOADER_CREDENTIAL_KEYS, loaderSpawnEnv, loaderSpawnArgs, isCredentialKey };
+module.exports = { LOADER_CREDENTIAL_KEYS, NO_HOOKS_ARGS, loaderSpawnEnv, loaderSpawnArgs, isCredentialKey };

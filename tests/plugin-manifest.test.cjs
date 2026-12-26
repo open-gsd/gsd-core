@@ -13,7 +13,7 @@
  * without requiring ajv in devDependencies.
  */
 
-const { test, describe, beforeEach, afterEach } = require('node:test');
+const { test, describe, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -26,7 +26,7 @@ const pkg = require(path.join(ROOT, 'package.json'));
 const { MANAGED_HOOKS } = require(path.join(ROOT, 'hooks', 'managed-hooks-registry.cjs'));
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { loaderSpawnEnv, loaderSpawnArgs } = require('./helpers/claude-loader-env.cjs');
+const { loaderSpawnEnv, loaderSpawnArgs, NO_HOOKS_ARGS } = require('./helpers/claude-loader-env.cjs');
 const { runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
 const { BLOCKING_GUARD_TIMEOUT_S, BLOCKING_GUARD_NAMES } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'runtime-hooks-surface.cjs'));
 
@@ -127,6 +127,15 @@ describe('A: .claude-plugin/plugin.json', () => {
     const sourceDir = path.resolve(path.dirname(PLUGIN_JSON_PATH), '..', 'commands', 'gsd');
     assert.ok(fs.existsSync(sourceDir), `commands/gsd/ must still exist as the skill generator source: ${sourceDir}`);
     assert.ok(fs.readdirSync(sourceDir).some(f => f.endsWith('.md')), 'commands/gsd/ must contain at least one .md file');
+  });
+
+  test('#6052: agents lists every agent once; a .compact.md twin shares its canonical name and is left out', (t) => {
+    if (!manifest) { t.skip('manifest could not be parsed'); return; }
+    // With the key absent Claude Code scans agents/ and registers both files of a pair under one name.
+    const expected = fs.readdirSync(path.join(ROOT, 'agents'))
+      .filter((file) => file.endsWith('.md') && !file.endsWith('.compact.md'))
+      .map((file) => `./agents/${file}`);
+    assert.deepEqual(manifest.agents, expected.sort());
   });
 
   test('#3029: hooks field is ABSENT — Claude Code auto-loads hooks/hooks.json (explicit declaration caused duplicate-rejection)', (t) => {
@@ -400,6 +409,13 @@ describe('C: plugin.json schema validation', () => {
       }
     }
 
+    const agentPatterns = schemaProps.agents.anyOf[1].items.allOf.map((rule) => new RegExp(rule.pattern)); // allow-adhoc-regex-escape: runtime-contract-is-the-product
+    for (const agent of [manifest.agents ?? []].flat()) {
+      for (const re of agentPatterns) {
+        if (!re.test(agent)) errors.push(`"agents" entry "${agent}" must match ${re.source}`);
+      }
+    }
+
     if (errors.length > 0) {
       assert.fail(
         `plugin.json fails structural validation against ${path.relative(ROOT, SCHEMA_FIXTURE_PATH)}:\n` +
@@ -476,8 +492,7 @@ describe('C: plugin.json schema validation', () => {
     commands: 'gsd',
     hooks: 'hooks.json',
     skills: 'gsd-add-tests',
-    // #3751: agents/ is undeclared in plugin.json (CLI-convention pickup), so
-    // the expected entry is a shipped agent file, not a manifest-declared path.
+    // #3751: the whole agents/ tree is copied; the entry is one shipped agent file.
     agents: 'gsd-executor.md',
   };
 
@@ -576,12 +591,12 @@ describe('C: plugin.json schema validation', () => {
 
   // ── #3751: agents/ coverage (maintainer decision 2026-09-02: options 1+3) ────
   //
-  // `claude plugin validate` auto-validates agents/ by CLI CONVENTION (the
-  // manifest does not declare it), measured live on CLI 2.1.239 in the issue.
+  // `claude plugin validate` auto-validated agents/ by CLI convention, measured on
+  // CLI 2.1.239 in the issue; since #6052 the manifest also lists the files.
   // Decision: CI provisions the claude CLI (a dedicated test.yml job), so C2 is
   // a real gate, and the fixture + C3 cover the tree everywhere else.
 
-  test('C3+#3751: the validation fixture covers agents/, the tree the CLI validates by convention', () => {
+  test('C3+#3751: the validation fixture covers agents/, the tree the manifest lists its agents from', () => {
     const pluginRoot = buildValidationPluginRoot();
     try {
       const agentsDir = path.join(pluginRoot, 'agents');
@@ -1321,20 +1336,29 @@ describe('H: skills surface projection (#1596)', () => {
   // every registered slash command (`<plugin>:<name>`), emitted before any model call, so it is
   // read here without authentication or a network round trip (#6091: the spawn's environment carries no
   // credential variable and its hooks are disabled, so that is true of the whole run, not only of `init`).
-  test('#5504: the Claude Code loader registers each workflow exactly once (opportunistic — skip when claude is not on PATH)', (t) => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5504-home-'));
-    t.after(() => cleanup(home));
+  // The loader starts once for the tests that read its `system init` event.
+  let loader;
+  let loaderHome;
+  after(() => { if (loaderHome !== undefined) cleanup(loaderHome); });
+  function startLoader() {
+    loaderHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5504-home-'));
     // #6091: no credential or provider variable, offline npm, and hooks disabled, so this run neither authenticates
     // (no model call on the developer's account) nor lets the SessionStart update worker reach the registry.
-    const env = loaderSpawnEnv(process.env, isolatedEnv({ home, claudeConfigDir: path.join(home, '.claude'), override: { GSD_HOME: home } }));
+    const env = loaderSpawnEnv(process.env, isolatedEnv({ home: loaderHome, claudeConfigDir: path.join(loaderHome, '.claude'), override: { GSD_HOME: loaderHome } }));
     const probe = runHook('--version', [], { interpreter: 'claude', env });
-    if (probe.outcome !== OUTCOME.EXITED || probe.exitCode !== 0) { t.skip(`claude CLI not on PATH (${probe.summary})`); return; }
+    if (probe.outcome !== OUTCOME.EXITED || probe.exitCode !== 0) return { missing: `claude CLI not on PATH (${probe.summary})` };
     const res = spawnSync('claude', loaderSpawnArgs(ROOT), { encoding: 'utf-8', timeout: CLAUDE_PLUGIN_DETAILS_TIMEOUT_MS, env, cwd: ROOT, input: '' });
     const init = (res.stdout || '').split('\n').map((line) => {
       try { return JSON.parse(line); } catch { return null; }
     }).find((event) => event && event.type === 'system' && event.subtype === 'init');
+    return { env, init, status: res.status };
+  }
+
+  test('#5504: the Claude Code loader registers each workflow exactly once (opportunistic — skip when claude is not on PATH)', (t) => {
+    const { missing, init, status } = (loader ??= startLoader());
+    if (missing !== undefined) { t.skip(missing); return; }
     if (!init || !Array.isArray(init.slash_commands)) {
-      t.skip(`this claude CLI did not emit a system init event with slash_commands (exit ${res.status})`);
+      t.skip(`this claude CLI did not emit a system init event with slash_commands (exit ${status})`);
       return;
     }
     const mine = init.slash_commands.filter((name) => name.startsWith('gsd-core:'));
@@ -1345,6 +1369,23 @@ describe('H: skills surface projection (#1596)', () => {
     const bare = mine.filter((name) => !name.startsWith('gsd-core:gsd-'));
     assert.deepEqual(bare, [], `every workflow must appear only under its gsd-<stem> skill name: ${bare.slice(0, 5).join(', ')}`);
     assert.equal(mine.length, commandFiles.length, `each of the ${commandFiles.length} workflows must register once, got ${mine.length} entries`);
+  });
+
+  // `init.agents` is already unique by name (36 with and without the twins), so only the
+  // component list of `plugin details` can show a twin loaded twice.
+  test('#6052: the Claude Code loader loads each agent once (opportunistic — skip when claude is not on PATH)', (t) => {
+    const { missing, env, init } = (loader ??= startLoader());
+    if (missing !== undefined || !Array.isArray(init?.agents)) { t.skip(missing ?? 'no init.agents from this claude CLI'); return; }
+    const details = spawnSync('claude', [...NO_HOOKS_ARGS, '--plugin-dir', ROOT, 'plugin', 'details', 'gsd-core'], { encoding: 'utf-8', timeout: CLAUDE_PLUGIN_DETAILS_TIMEOUT_MS, env, cwd: ROOT, input: '' });
+    const line = (details.stdout || '').split('\n').find((l) => l.trim().startsWith('Agents ('));
+    if (line === undefined) { t.skip(`this claude CLI did not list agents in plugin details (exit ${details.status})`); return; }
+    const agentCount = fs.readdirSync(path.resolve(ROOT, 'agents')).filter((f) => f.endsWith('.md') && !f.endsWith('.compact.md')).length;
+    const agents = init.agents.filter((name) => name.startsWith('gsd-core:'));
+    assert.equal(agents.length, agentCount);
+    assert.equal(new Set(agents).size, agentCount);
+    const listed = line.slice(line.indexOf(')') + 1).split(',').map((name) => name.trim()).filter(Boolean);
+    assert.equal(listed.length, agentCount, `each agent must load once: ${line.trim()}`);
+    assert.equal(new Set(listed).size, agentCount);
   });
 
   test('parity: one skill dir per command file (DEFECT.GENERATIVE-FIX)', () => {

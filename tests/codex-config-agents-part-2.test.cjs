@@ -1,6 +1,6 @@
 'use strict';
 
-/** codex-config.cjs install e2e — part 2 of 3 (#5807); see codex-config-agents.test.cjs. */
+/** codex-config.cjs install e2e — part 2 of 4 (#5807); see codex-config-agents.test.cjs. */
 
 const { describe, test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');

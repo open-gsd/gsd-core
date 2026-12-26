@@ -142,6 +142,7 @@ module.exports = {
   "tests/gate-ui-safety.unit.test.cjs",
   "tests/gate-verify-command-paths.unit.test.cjs",
   "tests/gate-verify-failure-directions.unit.test.cjs",
+  "tests/gen-install-manifest.test.cjs",
   "tests/git-base-branch.test.cjs",
   "tests/git-head-tree.test.cjs",
   "tests/git-layout-parity.process.test.cjs",

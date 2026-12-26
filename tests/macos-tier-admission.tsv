@@ -138,6 +138,7 @@ tests/gate-ui-plan.unit.test.cjs	baseline (#6551)
 tests/gate-ui-safety.unit.test.cjs	baseline (#6551)
 tests/gate-verify-command-paths.unit.test.cjs	baseline (#6551)
 tests/gate-verify-failure-directions.unit.test.cjs	baseline (#6551)
+tests/gen-install-manifest.test.cjs	#6052: joins the tier: symlinked plugin directories are real macOS signal for the realpath containment
 tests/git-base-branch.test.cjs	baseline (#6551)
 tests/git-head-tree.test.cjs	baseline (#6551)
 tests/git-layout-parity.process.test.cjs	baseline (#6551)
