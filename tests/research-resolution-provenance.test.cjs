@@ -335,7 +335,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     // The close fence runs only when CONVERGENCE_ENABLED is "true", and nothing persists across fences, so the
     // export list it states must name it, or the close silently does nothing and the line stays open.
     const close = read('gsd-core/workflows/plan-phase.md').replace(/\s+/g, ' ');
-    assert.match(close, /close its record — nothing persists across fences, so export `REVIEWS_FILE`, `CONVERGENCE_ENABLED`, the `CONFLICT_DIMENSION`\/`CONFLICT_PLAN` that opened it, and `CONFLICT_RESOLUTION`/);
+    assert.match(close, /close its record — nothing persists across fences, so export `REVIEWS_FILE`, `CONVERGENCE_ENABLED` and the `CONFLICT_DIMENSION`\/`CONFLICT_PLAN` that opened it\. Set `CONFLICT_RESOLUTION`/);
   });
 
   // A re-spawn under --auto can only return the same conflict, and the cap gate has no --auto choice of its
@@ -965,7 +965,7 @@ describe('plan-phase binds the Conflict Return protocol and adds no rule of its 
     "- Record channel: `$REVIEWS_FILE`'s `## Plan-Revision Conflicts` section. plan-phase wrote the line, so plan-phase closes it; leaving the loop: close (fence below), then stop.",
     '- After re-spawning, return to this step, not the checker.',
     '- Escalates via the iteration cap on repeated `required_property`, and on the THIRD conflict return of this loop whatever property it names.',
-    '- Sanitize-then-insert is real shell; fields reach `awk` via `ENVIRON`, never `-v` (decodes literal `\\n` as a real newline). Export the row\'s `CONFLICT_DIMENSION/_PLAN/_PROPERTY/_CONSTRAINT/_ALTERNATIVES`, then run:',
+    '- Sanitize-then-insert is real shell; fields reach `awk` via `ENVIRON`, never `-v` (decodes literal `\\n` as a real newline). Set `CONFLICT_DIMENSION`, `CONFLICT_PLAN`, `CONFLICT_PROPERTY`, `CONFLICT_CONSTRAINT` and `CONFLICT_ALTERNATIVES` from the row, each single-quoted and each `\'` in it written `\'\\\'\'`, then run:',
   ];
   const HEAD = '**If the planner returns `## REVISION_CONFLICT`:** follow the shared Conflict Return protocol in `gsd-core/references/revision-loop.md`, with this workflow\'s bindings:';
   // The block ends at the next planner-return paragraph (`## PLANNING INCONCLUSIVE`, #6135) or at the revised-plans one.

@@ -464,6 +464,12 @@ const ALWAYS_REAL_OS = new Map([
     'Drives real git staging, pathspec and sequencer behavior on real paths (--files values that start ' +
       'with a dash, assume-unchanged entries, sub-repos), where Windows git and path semantics differ.',
   ],
+  // #5807: split from part 3, which keeps the one test whose text names a platform.
+  [
+    'tests/codex-config-agents-part-4.test.cjs',
+    'Runs the shipped Codex installer over user config.toml files with CRLF and multiline values; these ' +
+      'install-driving blocks ran on the Windows lane as part of codex-config-agents-part-3.test.cjs.',
+  ],
 ]);
 
 /**

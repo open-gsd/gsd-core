@@ -1186,7 +1186,7 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
   warnLinkedEntries(ctx, phasesDir, () => true, true);
   try {
     const dirs = listFolder(phasesDir)
-      .filter(e => e.isDirectory())
+      .filter(e => e.isDirectory() && !coreUtils.isRemovalLeftover(e.name))
       .map(e => e.name)
       .sort();
     for (const dir of dirs) {

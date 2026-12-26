@@ -40,7 +40,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createTempDir, cleanup } = require('../helpers.cjs');
+const { createTempDir, cleanup, runGsdTools } = require('../helpers.cjs');
 
 const { buildPlanningSnapshot } = require('../../gsd-core/bin/lib/planning-snapshot.cjs');
 const { RULES } = require('../../gsd-core/bin/lib/health-diagnostic-rules/phase-structure.cjs');
@@ -331,5 +331,92 @@ describe('W030 — verification report status outside the closed set', () => {
       writeFile(cwd, '.planning/phases/01-foo/01-VERIFICATION.md', `---\nstatus: ${status}\n---\n`);
       assert.deepEqual(ruleByCode['W030'].check(buildPlanningSnapshot(resolveProjectContext(cwd))), [], status);
     }
+  });
+});
+
+// ─── W034 — an earlier `phase remove` did not finish (#7521) ──────────────
+
+describe('W034 — unfinished phase removal', () => {
+  const run = (cwd) => ruleByCode['W034'].check(buildPlanningSnapshot(resolveProjectContext(cwd)));
+
+  function fixture(t) {
+    const cwd = createTempDir('gsd-7521-w034-');
+    t.after(() => cleanup(cwd));
+    baseFixture(cwd);
+    makeCompletePhaseDir(cwd, '.planning/phases/01-foo');
+    return cwd;
+  }
+
+  test('one warning names everything an unfinished removal left, in .planning and in phases', (t) => {
+    const cwd = fixture(t);
+    writeFile(cwd, '.planning/.removing-ROADMAP.md', '# Roadmap\n');
+    writeFile(cwd, '.planning/phases/.removing-02-bar/02-01-PLAN.md', '# Plan\n');
+
+    const diagnostics = run(cwd);
+    assert.deepEqual(diagnostics.map((d) => [d.code, d.severity, d.remedy.action]), [['W034', 'warning', 'advise']]);
+    const { message } = diagnostics[0];
+    assert.ok(message.includes('".planning/.removing-ROADMAP.md", ".planning/phases/.removing-02-bar"'), message);
+    assert.ok(message.includes('an earlier removal did not finish'), message);
+    assert.ok(message.includes('Later phases may already carry new numbers'), message);
+    const remedy = JSON.stringify(diagnostics[0].remedy);
+    assert.match(remedy, /It cannot be told whether that removal rewrote ROADMAP\.md/);
+    assert.match(remedy, /Do not run `phase remove` again yet/);
+    assert.match(remedy, /Then delete the `\.removing-` entries in \\"\.planning\/\\" and \\"\.planning\/phases\/\\", and nothing else\./);
+    assert.doesNotMatch(remedy, /delete what is named/i);
+    assert.doesNotMatch(remedy, /\/gsd-|\$gsd-|gsd:/);
+  });
+
+  test('with a record and ROADMAP.md as it was before, the warning says so and gives no recipe', (t) => {
+    const cwd = fixture(t);
+    const roadmap = fs.readFileSync(path.join(cwd, '.planning', 'ROADMAP.md'));
+    const before = require('node:crypto').createHash('sha256').update(roadmap).digest('hex');
+    writeFile(cwd, '.planning/.removing-record.json', JSON.stringify({
+      version: 1, phase: '2', title: 'Bar', renames: [], before,
+    }));
+    writeFile(cwd, '.planning/.removing-02-bar/02-01-PLAN.md', '# Plan\n');
+
+    const remedy = JSON.stringify(run(cwd)[0].remedy);
+    assert.match(remedy, /The unfinished removal was of phase \\"2\\" \\"Bar\\"\./);
+    assert.match(remedy, /ROADMAP\.md is the text from before that removal\./);
+    assert.match(remedy, /Do not run `phase remove` again yet/);
+    assert.doesNotMatch(remedy, /then retry/);
+  });
+
+  test('the warning names at most five leftovers and prints no invisible character', (t) => {
+    const cwd = fixture(t);
+    for (let i = 1; i <= 6; i += 1) writeFile(cwd, `.planning/.removing-0${i}-x\u202ey/note.md`, 'x\n');
+
+    const { message } = run(cwd)[0];
+    assert.ok(!message.includes('\u202e'), message);
+    assert.ok(message.includes('u202e'), message);
+    assert.ok(message.includes(' and 1 more'), message);
+    assert.ok(!message.includes('.removing-06-'), message);
+  });
+
+  test('a finished removal and an ordinary tree produce no W034', (t) => {
+    const cwd = fixture(t);
+    assert.deepEqual(run(cwd), []);
+    writeFile(cwd, '.planning/.removed-02-bar-0a1b2c3d/02-01-PLAN.md', '# Plan\n');
+    assert.deepEqual(run(cwd), []);
+  });
+
+  test('`validate health` reports it, and `phase remove` refuses over the same name', (t) => {
+    const cwd = fixture(t);
+    writeFile(cwd, '.planning/.removing-02-bar/02-01-PLAN.md', '# Plan\n');
+
+    const health = runGsdTools(['validate', 'health'], cwd);
+    assert.ok(health.success, health.error);
+    const found = JSON.parse(health.output).warnings.filter((w) => w.code === 'W034');
+    assert.equal(found.length, 1, health.output);
+    assert.ok(found[0].message.includes('".planning/.removing-02-bar"'), found[0].message);
+
+    // W034 alone: the ROADMAP.md copy may be the only old one, so W019 must not advise deleting it.
+    writeFile(cwd, '.planning/.removing-ROADMAP.md', '# Roadmap\n');
+    const withCopy = JSON.parse(runGsdTools(['validate', 'health'], cwd).output).warnings;
+    assert.deepEqual(withCopy.filter((w) => w.message.includes('.removing-')).map((w) => w.code), ['W034']);
+
+    const removal = runGsdTools(['phase', 'remove', '1'], cwd);
+    assert.ok(!removal.success, removal.output);
+    assert.ok(removal.error.includes('".planning/.removing-02-bar"'), removal.error);
   });
 });

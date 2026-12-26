@@ -275,33 +275,36 @@ const GSD_CLAUDE_LEGACY_ALLOW_PERMISSIONS = Object.freeze([
  * `deny: []` is untouched.
  *
  * Defensive: if settings is not a plain object, returns immediately without
- * throwing. If permissions.allow / permissions.deny exist but are not arrays
- * (malformed settings), they are replaced with valid arrays.
+ * throwing. A permissions section or allow list of the wrong kind is left as it
+ * is (#7517); a deny that is not a list becomes an empty list (#4221).
  *
  * @param {object} settings - The parsed settings.json object to mutate in-place.
  */
 function mergeClaudePermissions(settings) {
   if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) return;
 
-  if (!settings.permissions || typeof settings.permissions !== 'object' || Array.isArray(settings.permissions)) {
-    settings.permissions = {};
-  }
+  // #7517: a permissions section or allow list of another kind is the user's, so it is left.
+  if (!canTakeEntries(settings, 'permissions', 'settings.json')) return;
+  settings.permissions = settings.permissions || {};
 
-  if (!Array.isArray(settings.permissions.allow)) {
-    settings.permissions.allow = [];
-  }
-  if (settings.permissions.deny !== undefined && !Array.isArray(settings.permissions.deny)) {
-    settings.permissions.deny = [];
-  }
+  if (canTakeEntries(settings.permissions, 'allow', 'settings.json', { list: true })) {
+    settings.permissions.allow = (settings.permissions.allow || []).filter(
+      (e) => !GSD_CLAUDE_LEGACY_ALLOW_PERMISSIONS.includes(e)
+    );
 
-  settings.permissions.allow = settings.permissions.allow.filter(
-    (e) => !GSD_CLAUDE_LEGACY_ALLOW_PERMISSIONS.includes(e)
-  );
-
-  for (const entry of GSD_CLAUDE_ALLOW_PERMISSIONS) {
-    if (!settings.permissions.allow.includes(entry)) {
-      settings.permissions.allow.push(entry);
+    for (const entry of GSD_CLAUDE_ALLOW_PERMISSIONS) {
+      if (!settings.permissions.allow.includes(entry)) {
+        settings.permissions.allow.push(entry);
+      }
     }
+  }
+  // #4221: a deny that is no list is repaired, as recorded; #7517: a value that goes is named by its key and kind.
+  const { deny } = settings.permissions;
+  if (deny !== undefined && !Array.isArray(deny)) {
+    if (deny !== null) {
+      console.log(`  ${yellow}⚠${reset} "permissions.deny" in settings.json was ${valueKind(deny)}, not a list, so it is replaced with an empty list`);
+    }
+    settings.permissions.deny = [];
   }
   if (Array.isArray(settings.permissions.deny)) {
     const before = settings.permissions.deny.length;
@@ -486,7 +489,7 @@ const GSD_CHANGESET_FILES = [
   'github-release-notes.cjs', 'lint.cjs', 'new.cjs',
   'README.md', // documentation only — not user-authored
 ];
-const GSD_SCRIPTS_LIB_FILES = ['cli-exit.cjs', 'allowlist-ratchet.cjs', 'drift-scan.cjs', 'alias-drift-families.cjs', 'exit-code-registry.cjs', 'ndjson-reporter.cjs', 'ci-job-timing.cjs', 'shellcheck-fetch.cjs', 'npm-version-check-diagnosis.cjs', 'platform-conformance-tier.generated.cjs', 'suite-detection.cjs', 'macos-conformance-tier.generated.cjs', 'vendor-bundle.cjs', 'registration-ledger-preload.cjs', 'shipped-command-scan.cjs', 'shipped-markdown.cjs', 'shipped-shell-table.cjs'];
+const GSD_SCRIPTS_LIB_FILES = ['cli-exit.cjs', 'allowlist-ratchet.cjs', 'drift-scan.cjs', 'alias-drift-families.cjs', 'exit-code-registry.cjs', 'ndjson-reporter.cjs', 'ci-job-timing.cjs', 'shellcheck-fetch.cjs', 'npm-version-check-diagnosis.cjs', 'platform-conformance-tier.generated.cjs', 'suite-detection.cjs', 'macos-conformance-tier.generated.cjs', 'vendor-bundle.cjs', 'registration-ledger-preload.cjs', 'shipped-command-scan.cjs', 'shipped-markdown.cjs', 'shipped-shell-table.cjs', 'shipped-bindings.cjs'];
 
 // #3897 rung 3 — sandbox_mode derivation, the hold list, and the hold-roster
 // validator now live in `src/codex-agent-toml.cts` (compiled to
@@ -10287,13 +10290,14 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     // Remove GSD hooks from settings — per-hook granularity to preserve
     // user hooks that share an entry with a GSD hook (#1755 followup).
     // Includes the 3 Qwen-only events added in #788 (SubagentStop, Stop,
-    // PreCompact, also registered for Claude in #770), the 3 Antigravity-only
-    // events added in #776 (BeforeAgent, AfterAgent, BeforeModel), and the
-    // Claude-only FileChanged event added in #770 — safe to iterate for all
-    // runtimes; installs that don't register these events simply find no
-    // entries and skip.
-    for (const eventName of ['SessionStart', 'PostToolUse', 'AfterTool', 'PreToolUse', 'BeforeTool', 'SubagentStop', 'Stop', 'PreCompact', 'BeforeAgent', 'AfterAgent', 'BeforeModel', 'FileChanged']) {
-      if (settings.hooks && settings.hooks[eventName]) {
+    // PreCompact, also registered for Claude in #770), SubagentStart (Qwen,
+    // CodeBuddy), the 3 Antigravity-only events added in #776 (BeforeAgent,
+    // AfterAgent, BeforeModel), and the Claude-only FileChanged event added in
+    // #770 — safe to iterate for all runtimes; installs that don't register
+    // these events simply find no entries and skip.
+    for (const eventName of ['SessionStart', 'PostToolUse', 'AfterTool', 'PreToolUse', 'BeforeTool', 'SubagentStart', 'SubagentStop', 'Stop', 'PreCompact', 'BeforeAgent', 'AfterAgent', 'BeforeModel', 'FileChanged']) {
+      // #7517: an event that is no list holds no GSD entry and stays as it is.
+      if (settings.hooks && Array.isArray(settings.hooks[eventName])) {
         const before = JSON.stringify(settings.hooks[eventName]);
         settings.hooks[eventName] = settings.hooks[eventName]
           .map(entry => {
@@ -10321,7 +10325,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
 
     // Clean up empty hooks object
-    if (settings.hooks && Object.keys(settings.hooks).length === 0) {
+    if (settings.hooks && settingsShapeError(settings.hooks) === null && Object.keys(settings.hooks).length === 0) {
       delete settings.hooks;
     }
 
@@ -10659,6 +10663,64 @@ function writeJsoncConfig(configPath, originalText, config, edits) {
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
 }
 
+/** #7517: why parsed settings cannot take GSD's entries, or null when they are a JSON object. */
+function settingsShapeError(value) {
+  return require(path.join(_gsdLibDir, 'config-file-read.cjs')).configShapeError(value);
+}
+
+/** #7517: `value` when it is a JSON object; otherwise throws, so a writer skips the file as for a syntax error. */
+function requireJsonObject(value) {
+  const shapeError = settingsShapeError(value);
+  if (shapeError !== null) throw new Error(shapeError);
+  return value;
+}
+
+/** #7517: why `settings.hooks` cannot take GSD's entries, or null when it can (absent and null read as empty). */
+function hooksShapeError(settings) {
+  const hooks = settings.hooks;
+  if (hooks === undefined || hooks === null) return null;
+  return settingsShapeError(hooks) === null ? null : '`hooks` value that is not an object';
+}
+
+/** The kind of a parsed JSON value, for a message that must not show the value. */
+function valueKind(value) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'a list';
+  return typeof value === 'object' ? 'an object' : `a ${typeof value}`;
+}
+
+/** #7517: the events of `hooks` that hold a value and no list, with that value as it is now. */
+function nonListHookEvents(hooks) {
+  if (!hooks || typeof hooks !== 'object') return [];
+  return Object.entries(hooks)
+    .filter(([, value]) => value !== null && !Array.isArray(value))
+    .map(([event, value]) => ({ event, kind: valueKind(value), text: JSON.stringify(value) }));
+}
+
+/**
+ * #7517: say which of those values GSD replaced in `hooks`. An event GSD does not add to keeps its value and is not
+ * named, so no list of events is kept here: each install is compared with what it found.
+ */
+function reportReplacedHookEvents(found, hooks, file) {
+  const { printablePath } = require(path.join(_gsdLibDir, 'config-file-read.cjs'));
+  for (const { event, kind, text } of found) {
+    if (JSON.stringify(hooks?.[event]) === text) continue;
+    console.log(`  ${yellow}⚠${reset} "hooks.${printablePath(event)}" in ${file} was ${kind}, not a list, so it is replaced`);
+  }
+}
+
+/**
+ * #7517: true when GSD may put its entries into `container[key]`: it is absent or null, or an object (a list with
+ * `list`). A value of another kind is the user's, so it is left as it is and `file` is named.
+ */
+function canTakeEntries(container, key, file, { list = false } = {}) {
+  const value = container[key];
+  if (value === undefined || value === null) return true;
+  if (list ? Array.isArray(value) : settingsShapeError(value) === null) return true;
+  console.log(`  ${yellow}⚠${reset} "${key}" in ${file} is not ${list ? 'a list' : 'an object'}, so it is left as it is`);
+  return false;
+}
+
 /**
  * Configure OpenCode permissions to allow reading GSD reference docs
  * This prevents permission prompts when GSD accesses the gsd-core directory
@@ -10683,7 +10745,7 @@ function configureOpencodePermissions(isGlobal = true, configDir = null) {
     try {
       const content = fs.readFileSync(configPath, 'utf8');
       originalText = content;
-      config = parseJsonc(content);
+      config = requireJsonObject(parseJsonc(content));
     } catch (e) {
       // Cannot parse - DO NOT overwrite user's config
       const configFile = path.basename(configPath);
@@ -10694,15 +10756,19 @@ function configureOpencodePermissions(isGlobal = true, configDir = null) {
     }
   }
 
-  // OpenCode also allows a top-level string permission like "allow".
-  // In that case, path-specific permission entries are unnecessary.
+  // #7517: a `permission` that takes no entries skips only the read and external_directory ones, not the MCP
+  // registration below. OpenCode's short form "allow" covers the path already, so it is not named.
+  const configFile = path.basename(configPath);
+  let permission = null;
   if (typeof config.permission === 'string') {
-    return;
-  }
-
-  // Ensure permission structure exists
-  if (!config.permission || typeof config.permission !== 'object') {
-    config.permission = {};
+    if (config.permission !== 'allow') {
+      // Cut and escaped: the value is the user's and goes to a terminal.
+      const { printablePath } = require(path.join(_gsdLibDir, 'config-file-read.cjs'));
+      const shown = printablePath(config.permission.slice(0, 20)) + (config.permission.length > 20 ? '...' : '');
+      console.log(`  ${yellow}⚠${reset} "permission" in ${configFile} is "${shown}", so it is left as it is`);
+    }
+  } else if (canTakeEntries(config, 'permission', configFile)) {
+    permission = config.permission = config.permission || {};
   }
 
   // Build the GSD path using the actual config directory
@@ -10716,23 +10782,24 @@ function configureOpencodePermissions(isGlobal = true, configDir = null) {
   const edits = [];
 
   // Configure read permission
-  if (!config.permission.read || typeof config.permission.read !== 'object') {
-    config.permission.read = {};
-  }
-  if (config.permission.read[gsdPath] !== 'allow') {
-    config.permission.read[gsdPath] = 'allow';
-    edits.push({ path: ['permission', 'read', gsdPath], value: 'allow' });
-    modified = true;
+  // #7517: "allow" already covers the path; any other value that is no object is the user's.
+  if (permission && permission.read !== 'allow' && canTakeEntries(permission, 'read', configFile)) {
+    permission.read = permission.read || {};
+    if (permission.read[gsdPath] !== 'allow') {
+      permission.read[gsdPath] = 'allow';
+      edits.push({ path: ['permission', 'read', gsdPath], value: 'allow' });
+      modified = true;
+    }
   }
 
   // Configure external_directory permission (the safety guard for paths outside)
-  if (!config.permission.external_directory || typeof config.permission.external_directory !== 'object') {
-    config.permission.external_directory = {};
-  }
-  if (config.permission.external_directory[gsdPath] !== 'allow') {
-    config.permission.external_directory[gsdPath] = 'allow';
-    edits.push({ path: ['permission', 'external_directory', gsdPath], value: 'allow' });
-    modified = true;
+  if (permission && permission.external_directory !== 'allow' && canTakeEntries(permission, 'external_directory', configFile)) {
+    permission.external_directory = permission.external_directory || {};
+    if (permission.external_directory[gsdPath] !== 'allow') {
+      permission.external_directory[gsdPath] = 'allow';
+      edits.push({ path: ['permission', 'external_directory', gsdPath], value: 'allow' });
+      modified = true;
+    }
   }
 
   // ADR-1239 Phase D / #1682 — register the companion MCP server (Phase 4) so
@@ -10742,17 +10809,17 @@ function configureOpencodePermissions(isGlobal = true, configDir = null) {
   // Local-stdio schema per OpenCode config (packages/core/src/config/mcp.ts).
   // `-p @opengsd/gsd-core` resolves the `gsd-mcp-server` bin from this package
   // (bin name != package name) regardless of global-install state.
-  if (!config.mcp || typeof config.mcp !== 'object') {
-    config.mcp = {};
-  }
-  if (config.mcp.gsd === undefined) {
-    config.mcp.gsd = {
-      type: 'local',
-      command: ['npx', '-y', '-p', PACKAGE_NAME, 'gsd-mcp-server', GSD_MCP_NO_PROMPTS_FLAG],
-      enabled: true,
-    };
-    edits.push({ path: ['mcp', 'gsd'], value: config.mcp.gsd });
-    modified = true;
+  if (canTakeEntries(config, 'mcp', configFile)) {
+    config.mcp = config.mcp || {};
+    if (config.mcp.gsd === undefined) {
+      config.mcp.gsd = {
+        type: 'local',
+        command: ['npx', '-y', '-p', PACKAGE_NAME, 'gsd-mcp-server', GSD_MCP_NO_PROMPTS_FLAG],
+        enabled: true,
+      };
+      edits.push({ path: ['mcp', 'gsd'], value: config.mcp.gsd });
+      modified = true;
+    }
   }
 
   if (!modified) {
@@ -10788,7 +10855,7 @@ function configureKiloPermissions(isGlobal = true, configDir = null) {
     try {
       const content = fs.readFileSync(configPath, 'utf8');
       originalText = content;
-      config = parseJsonc(content);
+      config = requireJsonObject(parseJsonc(content));
     } catch (e) {
       // Cannot parse - DO NOT overwrite user's config
       const configFile = path.basename(configPath);
@@ -10799,10 +10866,12 @@ function configureKiloPermissions(isGlobal = true, configDir = null) {
     }
   }
 
-  // Ensure permission structure exists
-  if (!config.permission || typeof config.permission !== 'object') {
-    config.permission = {};
+  // Ensure permission structure exists. A top-level "allow" already covers the path.
+  const configFile = path.basename(configPath);
+  if (config.permission === 'allow' || !canTakeEntries(config, 'permission', configFile)) {
+    return;
   }
+  config.permission = config.permission || {};
 
   // Build the GSD path using the actual config directory
   // Use ~ shorthand if it's in the default location, otherwise use full path
@@ -10815,23 +10884,24 @@ function configureKiloPermissions(isGlobal = true, configDir = null) {
   const edits = [];
 
   // Configure read permission
-  if (!config.permission.read || typeof config.permission.read !== 'object') {
-    config.permission.read = {};
-  }
-  if (config.permission.read[gsdPath] !== 'allow') {
-    config.permission.read[gsdPath] = 'allow';
-    edits.push({ path: ['permission', 'read', gsdPath], value: 'allow' });
-    modified = true;
+  // #7517: "allow" already covers the path; any other value that is no object is the user's.
+  if (config.permission.read !== 'allow' && canTakeEntries(config.permission, 'read', configFile)) {
+    config.permission.read = config.permission.read || {};
+    if (config.permission.read[gsdPath] !== 'allow') {
+      config.permission.read[gsdPath] = 'allow';
+      edits.push({ path: ['permission', 'read', gsdPath], value: 'allow' });
+      modified = true;
+    }
   }
 
   // Configure external_directory permission (the safety guard for paths outside project)
-  if (!config.permission.external_directory || typeof config.permission.external_directory !== 'object') {
-    config.permission.external_directory = {};
-  }
-  if (config.permission.external_directory[gsdPath] !== 'allow') {
-    config.permission.external_directory[gsdPath] = 'allow';
-    edits.push({ path: ['permission', 'external_directory', gsdPath], value: 'allow' });
-    modified = true;
+  if (config.permission.external_directory !== 'allow' && canTakeEntries(config.permission, 'external_directory', configFile)) {
+    config.permission.external_directory = config.permission.external_directory || {};
+    if (config.permission.external_directory[gsdPath] !== 'allow') {
+      config.permission.external_directory[gsdPath] = 'allow';
+      edits.push({ path: ['permission', 'external_directory', gsdPath], value: 'allow' });
+      modified = true;
+    }
   }
 
   if (!modified) {
@@ -10943,14 +11013,19 @@ function configureAntigravityPermissions(isGlobal = true, configDir = null) {
     // Cannot parse — DO NOT overwrite user's config (readSettings already warned).
     return;
   }
+  // #7517: rules added to anything but an object never reach the file.
+  const shapeError = settingsShapeError(config);
+  if (shapeError !== null) {
+    console.log(`  ${yellow}⚠${reset} Skipping permission config: ${shapeError} (settings.json)`);
+    console.log(`    ${dim}Your config was NOT modified.${reset}`);
+    return;
+  }
 
   // Ensure permission structure exists
-  if (!config.permissions || typeof config.permissions !== 'object' || Array.isArray(config.permissions)) {
-    config.permissions = {};
-  }
-  if (!Array.isArray(config.permissions.allow)) {
-    config.permissions.allow = [];
-  }
+  if (!canTakeEntries(config, 'permissions', 'settings.json')) return;
+  config.permissions = config.permissions || {};
+  if (!canTakeEntries(config.permissions, 'allow', 'settings.json', { list: true })) return;
+  config.permissions.allow = config.permissions.allow || [];
 
   let modified = false;
   // #6906: a re-install prunes the GSD-owned legacy rules (the agents/skills pair under
@@ -11019,8 +11094,7 @@ function configureAntigravityMcpConfig(isGlobal = true, configDir = null) {
   let config = {};
   if (fs.existsSync(configPath)) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-      config = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+      config = requireJsonObject(JSON.parse(fs.readFileSync(configPath, 'utf8')));
     } catch (e) {
       // Cannot parse - DO NOT overwrite user's config
       console.log(`  ${yellow}⚠${reset} Could not parse mcp_config.json - skipping MCP companion config`);
@@ -11030,9 +11104,8 @@ function configureAntigravityMcpConfig(isGlobal = true, configDir = null) {
     }
   }
 
-  if (!config.mcpServers || typeof config.mcpServers !== 'object' || Array.isArray(config.mcpServers)) {
-    config.mcpServers = {};
-  }
+  if (!canTakeEntries(config, 'mcpServers', 'mcp_config.json')) return;
+  config.mcpServers = config.mcpServers || {};
 
   if (config.mcpServers.gsd !== undefined) {
     return; // Already configured (or a user-owned override) — never clobber.
@@ -11057,9 +11130,8 @@ function configureAntigravityMcpConfig(isGlobal = true, configDir = null) {
  * @param {object} settings - the in-memory settings object finishInstall will write
  */
 function mergeGsdMcpServerIntoSettings(settings) {
-  if (!settings.mcpServers || typeof settings.mcpServers !== 'object' || Array.isArray(settings.mcpServers)) {
-    settings.mcpServers = {};
-  }
+  if (!canTakeEntries(settings, 'mcpServers', 'settings.json')) return;
+  settings.mcpServers = settings.mcpServers || {};
   if (settings.mcpServers.gsd === undefined) {
     settings.mcpServers.gsd = {
       command: 'npx',
@@ -14781,10 +14853,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // once the user repairs the local file.
       const localRaw = needsMigration ? readSettings(settingsPath) : null;
       // #7329: hooks added to a local `hooks` value that is not an object would be lost.
-      const badLocalHooks = hasGsdHooks && localRaw && localRaw.hooks && !isPlainObject(localRaw.hooks);
-      if (needsMigration && (localRaw === null || badLocalHooks)) {
+      const badLocalHooks = hasGsdHooks && localRaw && settingsShapeError(localRaw) === null ? hooksShapeError(localRaw) : null;
+      // #7517: a local file that holds no object cannot take the entries either.
+      const badLocalFile = localRaw !== null && needsMigration && settingsShapeError(localRaw) !== null;
+      if (needsMigration && (localRaw === null || badLocalFile || badLocalHooks)) {
         console.log('  ' + yellow + 'i' + reset + '  Skipping #338 migration — ' + settingsFileName +
-          (badLocalHooks ? ' has a `hooks` value that is not an object.' : ' could not be parsed.') +
+          (badLocalHooks ? ` has a ${badLocalHooks}.` : badLocalFile ? ' does not hold a JSON object.' : ' could not be parsed.') +
           ' Your existing settings are preserved.');
       } else if (needsMigration) {
         // Merge GSD entries into settings.local.json
@@ -14813,10 +14887,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           // A JSON copy: structuredClone overflows the stack on a shallower value than JSON can read and write.
           const sharedAsInstalled = JSON.parse(JSON.stringify(sharedRaw.hooks));
           rewriteAsInstalled(sharedAsInstalled);
+          const localNonLists = nonListHookEvents(localRaw.hooks);
           if (rewriteAsInstalled(localRaw.hooks)) {
             console.log(`  ${green}✓${reset} Rewrote legacy managed-hook commands to the runtime-resolving node runner (#2979/#3662)`);
           }
           mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks);
+          reportReplacedHookEvents(localNonLists, localRaw.hooks, settingsFileName);
         }
         // #5037: read-only preflight of both destinations, so a refused symlink fires before either file is written.
         resolveSettingsWriteTarget(sharedSettingsPath);
@@ -14848,8 +14924,19 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   }
 
   const rawSettings = readSettings(settingsPath);
-  if (rawSettings === null) {
-    console.log('  ' + yellow + 'i' + reset + '  Skipping settings.local.json configuration — file could not be parsed (comments or malformed JSON). Your existing settings are preserved.');
+  // #7517: a file that holds no JSON object cannot take GSD's entries either. `null` reads as empty (readSettings).
+  let shapeError = rawSettings === null ? null : settingsShapeError(rawSettings);
+  // #7517: nor can one whose `hooks` cannot take an entry.
+  const badHooks = rawSettings === null || shapeError !== null ? null : hooksShapeError(rawSettings);
+  if (badHooks !== null) shapeError = `it has a ${badHooks}`;
+  if (rawSettings === null || shapeError !== null) {
+    let repair = 'make it a JSON object, or remove it';
+    if (rawSettings === null) repair = 'repair the file';
+    else if (badHooks !== null) repair = 'make `hooks` an object, or remove it';
+    console.log(`  ${yellow}i${reset}  Skipping ${settingsFileName} configuration — ` +
+      `${shapeError ?? 'file could not be parsed (comments or malformed JSON)'}. ` +
+      `GSD's hooks, the write and secret-read guards included, are not registered: ${repair}, and install again. ` +
+      'Your existing settings are preserved.');
     persistActiveProfileMarker();
     // Callers index this result by `runtime` (installAllRuntimes' statusline
     // lookup), so every early exit must return the full shape — a bare return
@@ -14859,6 +14946,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // field there silently skips this runtime's rollback on a finalize-stage failure.
     return { settingsPath: null, settings: null, statuslineCommand: null, updateBannerCommand: null, runtime, configDir: targetDir, configuredEntrypoints: [], rollbackInstallerMigrations };
   }
+  // #7517: looked at before anything changes `hooks`, to say afterwards what was replaced.
+  const foundNonLists = nonListHookEvents(rawSettings.hooks);
   const settings = validateHookFields(cleanupOrphanedHooks(rawSettings));
   // #6648: an earlier version registered Antigravity's managed hooks under settings.json `hooks`, a key Antigravity
   // never loads. They live in hooks.json now, so the dead entries go; user entries and every other key stay.
@@ -15006,6 +15095,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     localCmd,
     localShellCmd,
   });
+  reportReplacedHookEvents(foundNonLists, settings.hooks, settingsFileName);
   if (!contextWarnings) {
     console.log(`  ${dim}↳${reset} ${getRuntimeLabel(runtime)}: agent-facing context warnings are unsupported (no statusline writes the context metrics the monitor reads), so the context monitor hook is not registered`);
   }

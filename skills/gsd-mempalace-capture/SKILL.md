@@ -27,7 +27,7 @@ Then proceed to Step 1.
 
 ## Step 1 -- Config Gate
 
-Check whether the MemPalace capability is enabled from the project config, printed with its API keys masked. Never open `config.json` with the Read tool or print it: it holds API keys. `--ws <name>` in `<arguments>` is the workstream.
+Check whether the MemPalace capability is enabled from the project settings, printed with their API keys masked. Never open `config.json` with the Read tool or print it: it holds API keys. `--ws <name>` in `<arguments>` is the workstream.
 
 1. Run the command below and parse the printed JSON as `config`. Add `--ws=<name>` to the command when `<arguments>` holds `--ws <name>`.
 

@@ -678,6 +678,12 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const RUNTIME_SCRIPT_PATH = path.join(ROOT, 'gsd-core', 'bin', 'verify-reapply-patches.cjs');
@@ -702,48 +708,90 @@ describe('Bug #2994: verify-reapply-patches.cjs lives at the runtime-installed p
   });
 });
 
-// Parse reapply-patches.md to extract every `node "${GSD_HOME}/...cjs"`
-// invocation as structured records. Assertions go against the parsed
-// records, not against the markdown text.
-function extractScriptInvocations(markdown) {
-  const invocations = [];
-  const re = /node\s+"\$\{GSD_HOME\}\/([^"]+\.cjs)"/g;
-  let match;
-  while ((match = re.exec(markdown)) !== null) {
-    invocations.push({ relPath: match[1] });
-  }
-  return invocations;
+// The script operand of every `node "<operand>"` call in reapply-patches.md (`node -e` has none).
+function scriptOperands(markdown) {
+  return [...markdown.matchAll(/\bnode[ \t]+"([^"\n]+)"/g)].map((match) => match[1]);
 }
 
+// #7474: the workflow no longer spells the verifier's path. Its Step 1 block binds VERIFIER to the file beside the
+// gsd-tools.cjs that the resolver found, which is under gsd-core/bin/ in every install.
 describe('Bug #2994: reapply-patches workflow references the runtime-installed path', () => {
-  test('every node ${GSD_HOME}/... invocation in reapply-patches.md uses an installed runtime path', () => {
-    const md = fs.readFileSync(REAPPLY_WORKFLOW, 'utf-8');
-    const invocations = extractScriptInvocations(md);
-    assert.ok(invocations.length > 0, 'sanity: expected at least one node ${GSD_HOME}/... invocation in reapply-patches.md');
-
-    const violations = invocations.filter(inv => !inv.relPath.startsWith('gsd-core/'));
-    assert.deepEqual(violations, [], `invocations under non-installed paths: ${JSON.stringify(violations)}`);
+  test('every node call in reapply-patches.md runs an installed runtime script', () => {
+    const operands = scriptOperands(fs.readFileSync(REAPPLY_WORKFLOW, 'utf-8'));
+    assert.ok(operands.length > 0, 'sanity: expected at least one node call in reapply-patches.md');
+    assert.deepEqual(operands.filter((operand) => operand !== '$VERIFIER' && operand !== '$GSD_TOOLS'), []);
   });
 
-  test('reapply-patches.md references the verifier at gsd-core/bin/verify-reapply-patches.cjs', () => {
-    const md = fs.readFileSync(REAPPLY_WORKFLOW, 'utf8');
-    const invocations = extractScriptInvocations(md);
-    const verifierInvocations = invocations.filter(inv => inv.relPath.endsWith('verify-reapply-patches.cjs'));
-    // #4136 + #4435: the workflow invokes the verifier exactly three times —
-    // the Step 4 pre-flight --classify run (Incorporated detection), the
-    // --interactive --hunks run (per-hunk dispositions), and the Step 5a
-    // post-merge gate run. All must resolve to the runtime-installed path
-    // (the sibling test above enforces the path for every invocation).
-    assert.deepEqual(
-      verifierInvocations.map(i => i.relPath),
-      [
-        'gsd-core/bin/verify-reapply-patches.cjs',
-        'gsd-core/bin/verify-reapply-patches.cjs',
-        'gsd-core/bin/verify-reapply-patches.cjs',
-      ],
-      'workflow must call the runtime-installed verifier exactly three times (classify + hunks + gate, #4136/#4435)',
-    );
+  test('reapply-patches.md calls the verifier exactly three times', () => {
+    const operands = scriptOperands(fs.readFileSync(REAPPLY_WORKFLOW, 'utf8'));
+    // #4136 + #4435: the Step 4 pre-flight --classify run (Incorporated detection), the --interactive --hunks run
+    // (per-hunk dispositions), and the Step 5a post-merge gate run.
+    assert.equal(operands.filter((operand) => operand === '$VERIFIER').length, 3,
+      'workflow must call the verifier exactly three times (classify + hunks + gate, #4136/#4435)');
   });
+});
+
+describe('#7474: the Step 1 block binds VERIFIER beside the resolved gsd-tools.cjs', { skip: posixBashSkip() }, () => {
+  function verifierBlock() {
+    const lines = splitLines(fs.readFileSync(REAPPLY_WORKFLOW, 'utf8'));
+    const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+      .filter((body) => body.includes('VERIFIER=""'));
+    assert.equal(hit.length, 1, 'one fence binds VERIFIER');
+    return hit[0];
+  }
+
+  /**
+   * Lay out an install and run the block. `via` is how the resolver finds it: the runtime folder, or a symlinked
+   * `gsd_run` on PATH with a decoy verifier beside the link.
+   */
+  function run(via, verifierShips) {
+    const dir = fs.realpathSync(createTempDir('gsd-7474-verifier-'));
+    try {
+      const bin = path.join(dir, via === 'runtime' ? 'project' : 'package', 'gsd-core', 'bin');
+      fs.mkdirSync(bin, { recursive: true });
+      const tools = path.join(bin, 'gsd-tools.cjs');
+      fs.writeFileSync(tools, '#!/usr/bin/env node\nconsole.log(\'{"packageName":"@opengsd/gsd-core","version":"0.0.0"}\');\n');
+      fs.chmodSync(tools, 0o755);
+      const verifier = path.join(bin, 'verify-reapply-patches.cjs');
+      if (verifierShips) fs.writeFileSync(verifier, '');
+      const pathDir = path.join(dir, 'path');
+      const project = path.join(dir, 'project');
+      fs.mkdirSync(pathDir, { recursive: true });
+      fs.mkdirSync(project, { recursive: true });
+      if (via === 'path') {
+        fs.symlinkSync(tools, path.join(pathDir, 'gsd_run'));
+        fs.writeFileSync(path.join(pathDir, 'verify-reapply-patches.cjs'), '');
+      }
+      const patches = path.join(dir, 'config', 'gsd-local-patches');
+      const res = runHook('-c', [verifierBlock()], {
+        interpreter: 'bash',
+        cwd: project,
+        env: isolatedEnv({ home: dir, override: {
+          RUNTIME_DIR: project, PATCHES_DIR: patches, PATH: `${pathDir}${path.delimiter}${process.env.PATH}`,
+        } }),
+      });
+      return { res, verifier, config: path.dirname(patches) };
+    } finally {
+      cleanup(dir);
+    }
+  }
+
+  for (const via of ['runtime', 'path']) {
+    test(`the verifier beside gsd-tools.cjs is bound (found through the ${via})`, () => {
+      const { res, verifier, config } = run(via, true);
+      assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+      assert.ok(splitLines(res.stdout).includes(`VERIFIER=${verifier}`), res.stdout);
+      assert.ok(splitLines(res.stdout).includes(`CONFIG_DIR=${config}`), res.stdout);
+    });
+
+    test(`no verifier beside gsd-tools.cjs stops the run (found through the ${via})`, () => {
+      const { res } = run(via, false);
+      assert.equal(res.exitCode, 1, res.stdout);
+      assert.match(res.stderr, /ERROR: verify-reapply-patches\.cjs not found beside /);
+      assert.doesNotMatch(res.stdout, /^VERIFIER=/m);
+    });
+  }
 });
   });
 }

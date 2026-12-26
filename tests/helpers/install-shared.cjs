@@ -224,6 +224,14 @@ const HOOK_CONFIG_RELATIVE_PATHS = new Set();
 // output (skills/commands/agents) that the engine actually emits.
 const EXCLUDED_PREFIXES = ['gsd-core/bin/lib/'];
 
+/** Whether the install walk leaves `rel` (POSIX, relative to its emit root) out. */
+function isExcludedFromInstallWalk(rel) {
+  return VOLATILE_FILES.has(rel)
+    || HOOK_CONFIG_FILES.has(path.posix.basename(rel))
+    || HOOK_CONFIG_RELATIVE_PATHS.has(rel)
+    || EXCLUDED_PREFIXES.some((p) => rel.startsWith(p));
+}
+
 // ─── Helper functions ─────────────────────────────────────────────────────────
 
 const ANSI_ESCAPE = String.fromCharCode(27);
@@ -461,14 +469,11 @@ function collectNormalizedEmittedFiles(configDir, root, opts, callerName) {
     // Build POSIX-style relative path for cross-platform stability
     const rel = path.relative(relRoot, full).split(path.sep).join('/');
 
-    if (VOLATILE_FILES.has(rel)) continue;
+    if (isExcludedFromInstallWalk(rel)) continue;
     // Collision policy stated above: configDir owns the key first; a file in
     // an extra emit root with an already-claimed rel is the stale-leftover
     // case, not a second opinion.
     if (relRoot !== configDir && Object.prototype.hasOwnProperty.call(unsorted, rel)) continue;
-    if (HOOK_CONFIG_FILES.has(path.basename(rel))) continue;
-    if (HOOK_CONFIG_RELATIVE_PATHS.has(rel)) continue;
-    if (EXCLUDED_PREFIXES.some((p) => rel.startsWith(p))) continue;
 
     const content = fs.readFileSync(full);
     // Normalize every occurrence of the temp root so results are stable across runs.
@@ -1007,6 +1012,7 @@ module.exports = {
   HOOK_CONFIG_FILES,
   HOOK_CONFIG_RELATIVE_PATHS,
   EXCLUDED_PREFIXES,
+  isExcludedFromInstallWalk,
   stripAnsi,
   walk,
   buildParityManifest,

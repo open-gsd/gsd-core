@@ -11,6 +11,8 @@
    property of the isolation model, not of the runtime name; Cursor declares it too),
    including Wave 1 (where it mirrors the initialize-step check):
 
+   From the caller: `ISOLATION`.
+
    ```bash
    if [ "$ISOLATION" = "harness-worktree" ] && [ "${USE_WORKTREES:-true}" != "false" ]; then
      _WAVE_DEGRADE=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade 2>/dev/null || true)

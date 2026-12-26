@@ -23,6 +23,9 @@
    spawned for wave N+1 could fork from the stale pre-wave-N HEAD, causing every executor to trip the
    `worktree_branch_check` FATAL guard immediately (symptom: `HEAD is <old-sha>, expected <new-sha>`).
 
+   From the caller: `ISOLATION`, `USE_WORKTREES`.
+   Set `N` to the number of the wave just merged.
+
    ```bash
    # Unset per-wave manifest so wave N+1 creates a fresh one (#3384, #1369).
    unset WAVE_WORKTREE_MANIFEST

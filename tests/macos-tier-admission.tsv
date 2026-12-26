@@ -137,6 +137,7 @@ tests/gate-ui-plan.unit.test.cjs	baseline (#6551)
 tests/gate-ui-safety.unit.test.cjs	baseline (#6551)
 tests/gate-verify-command-paths.unit.test.cjs	baseline (#6551)
 tests/gate-verify-failure-directions.unit.test.cjs	baseline (#6551)
+tests/gen-install-manifest.test.cjs	#6052: joins the tier: symlinked plugin directories are real macOS signal for the realpath containment
 tests/git-base-branch.test.cjs	baseline (#6551)
 tests/git-head-tree.test.cjs	baseline (#6551)
 tests/git-layout-parity.process.test.cjs	baseline (#6551)
@@ -148,6 +149,8 @@ tests/gsd-mcp-server.test.cjs	#6146: joins the tier: its confinement cases creat
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the `ps` host-process lookup and creates a real directory symlink, behavior only a real macOS lane proves
 tests/gsd-phase-boundary-backslash-6816.test.cjs	#6816: joins the tier: it runs the shipped phase-boundary hook under real bash, sh and zsh and the session-state hook under real bash and zsh, with backslash and separator payloads, shell behavior only a real macOS lane proves
+tests/gsd-quick-batch-quick-regression.test.cjs	#7474: joins the tier by its text: the row 48 carve-out list quotes a quick.md line that names zsh. It runs no zsh itself; on a macOS lane it runs its git diff and path cases with the macOS git
+tests/gsd-quick-batch-workflow.test.cjs	#7474: joins the tier: it runs the shipped quick-batch shell blocks (mktemp, sed, awk, slug and task-list files) with the BSD tools, behavior only a real macOS lane proves
 tests/gsd-resume-hook.test.cjs	#7028: joins the tier: it runs the shipped SessionStart hook script and the `ps` host-process lookup under a `claude`-named launcher and creates a real executable symlink, behavior only a real macOS lane proves
 tests/gsd-secret-read-guard-brace-expansion.test.cjs	#6142: pins zsh's own brace-range readings (macOS's default shell), the zsh-dispatch signal the tier exists for
 tests/gsd-secret-read-guard-comment-continuation-5945.test.cjs	#5945: joins the tier: it spawns the shipped hook and real shells (bash, dash, zsh readings of comments and line continuations inside substitutions), shell behavior only a real macOS lane proves
@@ -209,6 +212,7 @@ tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planni
 tests/lint-docs-command-form.test.cjs	baseline (#6551)
 tests/lint-frontmatter-scalar-broad-grep.test.cjs	baseline (#6551)
 tests/lint-retired-runtime-name.test.cjs	baseline (#6551)
+tests/lint-shipped-contract.test.cjs	#7474: joins the tier: it runs the documented blocks that gained a shell value under real bash, with mktemp
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
 tests/list-seeds.test.cjs	baseline (#6551)
 tests/lockfile-cve-audit.test.cjs	baseline (#6551)
@@ -285,6 +289,7 @@ tests/quick-research.test.cjs	baseline (#6551)
 tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real macOS signal for the resume lookup's real-directory filter
 tests/quick-review-scope-tip-bound.test.cjs	baseline (#6551)
 tests/raw-state-write-guard.process.test.cjs	#5120: joins the tier: its sentinel and file-key rows compare symlinked and real paths, real macOS signal for /var against /private/var
+tests/reapply-patches.test.cjs	#7474: joins the tier: it runs the shipped Step 1 block that finds gsd-tools.cjs and the verifier beside it, with PATH and home-directory lookups under real bash and the BSD tools, behavior only a real macOS lane proves
 tests/reapply-verify-hunks.test.cjs	baseline (#6551)
 tests/refactor-1390-t3-characterization.test.cjs	baseline (#6551)
 tests/release-notes-real-os-5922.test.cjs	baseline (#6551)
@@ -367,9 +372,11 @@ tests/verification-status.test.cjs	baseline (#6551)
 tests/verify-command-grounding.test.cjs	baseline (#6551)
 tests/verify-lifecycle-writes-e2e.test.cjs	#7233: joins the tier: runs the verifier and execute-phase shell fences as shipped, in bash against the real CLI and git
 tests/verify.test.cjs	baseline (#6551)
+tests/watched-git.test.cjs	#7318: joins the tier: counts real folders behind symlinks, and folders swapped for links during the walk, under macOS's symlinked tmpdir
 tests/windows-powershell-hook-runner.test.cjs	baseline (#6551)
 tests/windsurf-hooks-bridge.test.cjs	baseline (#6551)
 tests/workflow-fragments.test.cjs	baseline (#6551)
+tests/workspace.test.cjs	#7474: joins the tier: runs the shipped delete block through the macOS bash and zsh against real linked worktrees
 tests/workstream-inventory.test.cjs	baseline (#6551)
 tests/workstream-scoped-paths.test.cjs	baseline (#6551)
 tests/workstream.test.cjs	baseline (#6551)

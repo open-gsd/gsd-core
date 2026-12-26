@@ -1,4 +1,7 @@
 <step name="dispatch_fix">
+From the caller: `PHASE_ARG`, `FIX_FLAG`, `FIX_ALL`, `FIX_AUTO`.
+Write their values into the block below: shell variables do not survive between blocks.
+
 If the `--fix` flag was passed (`FIX_FLAG=true`), delegate to the `code-review-fix.md` workflow
 to auto-apply findings from the REVIEW.md that was just written (or that already existed).
 

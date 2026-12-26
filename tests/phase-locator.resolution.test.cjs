@@ -780,7 +780,7 @@ describe('#7254 lookup seams in the phase locator', () => {
 
   function inMilestone(ctx, phasesDir, query, phaseIdConvention) {
     const directoryContext = phaseLocator.phaseDirectoryOptions(ctx);
-    return phaseLocator.lookupPhaseInMilestone(ctx, phasesDir, query, { directoryContext, phaseIdConvention });
+    return phaseLocator.lookupPhasesInMilestone(ctx, phasesDir, query, { directoryContext, phaseIdConvention });
   }
 
   const BRACKET_FIVE = Object.freeze({
@@ -790,22 +790,22 @@ describe('#7254 lookup seams in the phase locator', () => {
     normalized: '05', legacyNormalized: undefined, convention: undefined, bracketContext: undefined,
   });
 
-  test('lookupPhaseInMilestone prefers the current milestone', (t) => {
+  test('lookupPhasesInMilestone prefers the current milestone', (t) => {
     const { ctx, phasesDir } = bracketWindowProject(t);
-    assert.equal(inMilestone(ctx, phasesDir, BRACKET_FIVE, 'bracket'), 'CK.02-05-new');
+    assert.deepEqual(inMilestone(ctx, phasesDir, BRACKET_FIVE, 'bracket'), ['CK.02-05-new']);
   });
 
-  test('lookupPhaseInMilestone falls back to the whole directory, else null', (t) => {
+  test('lookupPhasesInMilestone falls back to the whole directory, else empty', (t) => {
     const { root, ctx, phasesDir } = project(t, ['05-outside']);
     writePlanning(root, 'ROADMAP.md', ['# Roadmap', '', '## v2.0 Current', '', '### Phase 1: One', ''].join('\n'));
-    assert.equal(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), '05-outside');
-    assert.equal(inMilestone(ctx, phasesDir, { ...PLAIN_FIVE, normalized: '09' }, null), null);
+    assert.deepEqual(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), ['05-outside']);
+    assert.deepEqual(inMilestone(ctx, phasesDir, { ...PLAIN_FIVE, normalized: '09' }, null), []);
   });
 
-  test('lookupPhaseInMilestone is null when the directory is unreadable', (t) => {
+  test('lookupPhasesInMilestone is empty when the directory is unreadable', (t) => {
     const { ctx, phasesDir } = project(t, ['05-alpha']);
     failListing(t, phasesDir, 'EACCES');
-    assert.equal(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), null);
+    assert.deepEqual(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), []);
   });
 
   test('selectPhaseTarget honours the milestone exactly', () => {

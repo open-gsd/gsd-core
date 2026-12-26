@@ -3134,6 +3134,9 @@ describe('workflow call sites declare --files (#2269)', () => {
     // commands that shipped rather than an instruction to run one.
     const NOT_INSTRUCTION = new Map([
       ['CHANGELOG.md', 'generated from .changeset/ fragments; a historical record, not instruction'],
+      // #7474: the two workflow texts as they were before #4831, kept for the lint test that must flag them.
+      ['tests/fixtures/shipped-contract/secure-phase-pre-4831.md', 'frozen text that a test reads; nobody runs it'],
+      ['tests/fixtures/shipped-contract/validate-phase-pre-4831.md', 'frozen text that a test reads; nobody runs it'],
     ]);
     const strays = uncoveredFiles(
       trackedMd, scanRoots, NOT_INSTRUCTION,

@@ -3425,7 +3425,8 @@ describe('#6390 verify-work records each result through the verb', () => {
   });
 
   test('create_uat_file and the UAT template count blocked tests', () => {
-    assert.ok(/\nskipped: 0\nblocked: 0\n/.test(step('create_uat_file')));
+    assert.ok(step('create_uat_file').includes('verify-work/steps/uat-file-format.md'), 'the step names the format file');
+    assert.ok(/\nskipped: 0\nblocked: 0\n\n## Gaps/.test(read('gsd-core/workflows/verify-work/steps/uat-file-format.md')), 'the format lists blocked');
     const template = read('gsd-core/templates/UAT.md');
     assert.ok(template.includes('- Tracks: total, passed, issues, pending, skipped, blocked'));
     assert.ok(/\nskipped: 0\nblocked: 0\n\n## Gaps/.test(template), 'the good example lists blocked');

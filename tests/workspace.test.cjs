@@ -12,6 +12,9 @@ const path = require('path');
 const { runGsdTools, createTempProject, createTempDir, cleanup, homeSandboxEnv } = require('./helpers.cjs');
 const { detectChildRepos } = require('../gsd-core/bin/lib/init.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── detectChildRepos ────────────────────────────────────────────────────────
@@ -214,6 +217,363 @@ describe('init remove-workspace', () => {
     assert.strictEqual(data.workspace_name, 'test-ws');
     assert.strictEqual(data.strategy, 'clone');
     assert.strictEqual(data.has_dirty_repos, false);
+  });
+
+  // #7474: remove-workspace.md runs `rm -rf` on the returned path.
+  test('refuses a name that is not one folder directly in the workspace folder', () => {
+    fs.mkdirSync(path.join(tmpDir, 'gsd-workspaces', 'a', 'b'), { recursive: true });
+    for (const name of ['..', '.', '../x', 'a/b', 'a/..', tmpDir, 'a\\b']) {
+      const result = runGsdTools(['init', 'remove-workspace', name], tmpDir, homeSandboxEnv(tmpDir));
+      assert.strictEqual(result.success, false, name);
+      assert.ok(result.error.includes('Invalid workspace name'), `${name}: ${result.error}`);
+      assert.ok(!result.output.includes('workspace_path'), `${name}: no path for the workflow to take`);
+    }
+  });
+
+  test('takes a direct child, also one with a blank or two dots in its name', () => {
+    for (const name of ['ws1', 'my ws', 'a..b']) {
+      fs.mkdirSync(path.join(tmpDir, 'gsd-workspaces', name), { recursive: true });
+      const result = runGsdTools(['init', 'remove-workspace', name], tmpDir, homeSandboxEnv(tmpDir));
+      assert.ok(result.success, `${name}: ${result.error}`);
+      assert.strictEqual(path.basename(JSON.parse(result.output).workspace_path), name);
+    }
+  });
+
+  // #7474: the shipped delete block, run against a folder on disk.
+  test('the delete step keeps a workspace that still holds a linked worktree', (t) => {
+    if (process.platform === 'win32') { t.skip('bash block'); return; }
+    const doc = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'remove-workspace.md'), 'utf-8');
+    const block = doc.split(/```bash\r?\n/).map((b) => b.split('```')[0]).find((b) => b.includes('rm -rf "$WORKSPACE_PATH"'));
+    const source = path.join(tmpDir, 'source');
+    fs.mkdirSync(source);
+    const git = (args, cwd = source) => gitOrThrow(args, { cwd });
+    git(['init', '-q']);
+    git(['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--allow-empty', '-m', 'init']);
+    const base = path.join(tmpDir, 'gsd-workspaces');
+    const workspaces = { linked: path.join(base, 'my linked'), cloned: path.join(base, "it's cloned"), empty: path.join(base, 'empty') };
+    for (const ws of Object.values(workspaces)) fs.mkdirSync(ws, { recursive: true });
+    git(['worktree', 'add', '-q', '-b', 'ws', path.join(workspaces.linked, 'api')]);
+    git(['clone', '-q', source, path.join(workspaces.cloned, 'api')], tmpDir);
+    const victim = path.join(tmpDir, 'victim');
+    fs.mkdirSync(victim);
+    const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const quoted = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+    const remove = (name, interpreter) => {
+      const script = path.join(tmpDir, 'delete.sh');
+      // A path left over from earlier in the run, or typed wrong: the block must not use it.
+      fs.writeFileSync(script, [
+        `gsd_run() { node ${quoted(tools)} "$@"; }`,
+        // This workflow never needed jq, so a machine without it must be able to remove a workspace.
+        'jq() { return 127; }',
+        `WORKSPACE_PATH=${quoted(victim)}`,
+        `WORKSPACE_NAME=${quoted(name)}`,
+        block,
+      ].join('\n'));
+      return runHook(script, [], { interpreter, cwd: tmpDir, env: isolatedEnv({ home: tmpDir }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    };
+    const shells = ['bash', 'zsh'].filter((sh) => runHook('-c', ['exit 0'], { interpreter: sh }).exitCode === 0);
+    for (const sh of shells) {
+      const refused = remove('my linked', sh);
+      assert.strictEqual(refused.exitCode, 1, `${sh}: ${refused.stderr}`);
+      assert.match(refused.stderr, /Refusing to delete/);
+      for (const part of [path.join(workspaces.linked, 'api'), 'linked worktree', 'git worktree remove', 'source repository']) {
+        assert.ok(refused.stderr.includes(part), `${sh} ${part}: ${refused.stderr}`);
+      }
+      assert.ok(fs.existsSync(path.join(workspaces.linked, 'api', '.git')), sh);
+      for (const name of ['', '..', 'nonexistent']) {
+        assert.strictEqual(remove(name, sh).exitCode, 1, `${sh}: ${name}`);
+        assert.ok(fs.existsSync(base), `${sh}: ${name}`);
+      }
+      // A clone edited after the first safety check: the block asks again, and keeps the workspace.
+      if (!fs.existsSync(path.join(workspaces.cloned, 'api'))) git(['clone', '-q', source, path.join(workspaces.cloned, 'api')], tmpDir);
+      fs.writeFileSync(path.join(workspaces.cloned, 'WORKSPACE.md'), [
+        '| Repo | Source | Branch | Strategy |',
+        '|------|--------|--------|----------|',
+        '| api | /tmp/api | workspace/ws | clone |',
+      ].join('\n'));
+      const edit = path.join(workspaces.cloned, 'api', 'edited.txt');
+      fs.writeFileSync(edit, 'x');
+      const dirty = remove("it's cloned", sh);
+      assert.strictEqual(dirty.exitCode, 1, `${sh}: ${dirty.stderr}`);
+      assert.match(dirty.stderr, /uncommitted changes/);
+      assert.ok(fs.existsSync(edit), sh);
+      fs.unlinkSync(edit);
+      for (const name of ["it's cloned", 'empty']) {
+        const ws = path.join(base, name);
+        fs.mkdirSync(ws, { recursive: true });
+        const gone = remove(name, sh);
+        assert.strictEqual(gone.exitCode, 0, `${sh}: ${gone.stderr}`);
+        assert.ok(!fs.existsSync(ws), `${sh}: ${ws}`);
+      }
+      assert.ok(fs.existsSync(victim), sh);
+    }
+  });
+
+  // #7474: the CLI a block finds first can be an older one without the name check, so the blocks check too.
+  test('the shipped blocks refuse a bad workspace name themselves', (t) => {
+    if (process.platform === 'win32') { t.skip('bash block'); return; }
+    const doc = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'remove-workspace.md'), 'utf-8');
+    const blocks = doc.split(/```bash\r?\n/).map((b) => b.split('```')[0]);
+    const setup = blocks.find((b) => b.includes('INIT=$(')).split('\n').filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    const block = blocks.find((b) => b.includes('rm -rf "$WORKSPACE_PATH"'));
+    const base = path.join(tmpDir, 'gsd-workspaces');
+    for (const dir of ['my ws', "o'neil", path.join('a', 'b'), 'a\\b']) fs.mkdirSync(path.join(base, dir), { recursive: true });
+    const quoted = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+    // Answers as a CLI without the check does: `..` is the home folder.
+    const answer = 'const p=require("path"),[base,name,key]=process.argv.slice(1);'
+      + 'const r={workspace_path:p.join(base,name),has_dirty_repos:false};'
+      + 'process.stdout.write(key?String(r[key]):JSON.stringify(r))';
+    const older = `gsd_run() { case "$2" in init.remove-workspace) node -e ${quoted(answer)} ${quoted(base)} "$3" "\${5:-}" ;; esac; }`;
+    const run = (name, body, interpreter, cli = older) => {
+      const script = path.join(tmpDir, 'older.sh');
+      // `rm` is replaced, so a case that gets through only says so.
+      fs.writeFileSync(script, [cli, 'rm() { printf \'DELETE %s\' "$2"; }', `WORKSPACE_NAME=${quoted(name)}`, body].join('\n'));
+      return runHook(script, [], { interpreter, cwd: tmpDir, env: isolatedEnv({ home: tmpDir }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    };
+    for (const sh of ['bash', 'zsh'].filter((s) => runHook('-c', ['exit 0'], { interpreter: s }).exitCode === 0)) {
+      for (const name of ['..', '.', 'a/b', 'a\\b', '']) {
+        const gone = run(name, block, sh);
+        assert.strictEqual(gone.exitCode, 1, `${sh} delete ${name}: ${gone.stderr}`);
+        assert.ok(!gone.stdout.includes('DELETE'), `${sh} delete ${name}: ${gone.stdout}`);
+        // Setup with no name keeps its list.
+        const first = run(name, `${setup}\nprintf 'ASKED %s' "$INIT"`, sh);
+        assert.strictEqual(first.exitCode, name === '' ? 0 : 1, `${sh} setup ${name}: ${first.stderr}`);
+        assert.strictEqual(first.stdout.includes('ASKED'), name === '', `${sh} setup ${name}: ${first.stdout}`);
+      }
+      for (const name of ['my ws', "o'neil"]) {
+        assert.strictEqual(run(name, block, sh).stdout, `DELETE ${path.join(base, name)}`, `${sh} ${name}`);
+        assert.strictEqual(run(name, `${setup}\nprintf 'ASKED'`, sh).stdout, 'ASKED', `${sh} ${name}`);
+      }
+      // Each answer from init that is not a clear one stops the block, and says which it was.
+      for (const [cli, message] of [
+        ['gsd_run() { return 1; }', 'no answer from init'],
+        ['gsd_run() { :; }', 'no answer from init'],
+        ['gsd_run() { echo true; }', 'uncommitted changes'],
+        ['gsd_run() { [ "$5" = has_dirty_repos ] && echo false; }', 'no answer from init'],
+        ['gsd_run() { [ "$5" != has_dirty_repos ] || echo false; }', 'no answer from init'],
+      ]) {
+        const stopped = run('my ws', block, sh, cli);
+        assert.strictEqual(stopped.exitCode, 1, `${sh} ${cli}: ${stopped.stderr}`);
+        assert.ok(!stopped.stdout.includes('DELETE'), `${sh} ${cli}: ${stopped.stdout}`);
+        assert.ok(stopped.stderr.includes(message), `${sh} ${cli}: ${stopped.stderr}`);
+        const other = message === 'uncommitted changes' ? 'no answer from init' : 'uncommitted changes';
+        assert.ok(!stopped.stderr.includes(other), `${sh} ${cli}: ${stopped.stderr}`);
+        if (message === 'uncommitted changes') {
+          // In a clone, a stash or a commit that was not pushed is deleted with the folder.
+          for (const part of ['git status failed or took too long', 'commit and push', 'clone', 'by hand']) {
+            assert.ok(stopped.stderr.includes(part), `${sh} ${part}: ${stopped.stderr}`);
+          }
+        }
+      }
+    }
+  });
+
+  // #7474: an older CLI can hand the workflow any repository name, and a folder can become a link after init answered.
+  test('the worktree removal block refuses a repository that is not a folder of the workspace', (t) => {
+    if (process.platform === 'win32') { t.skip('bash block'); return; }
+    const doc = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'remove-workspace.md'), 'utf-8');
+    const block = doc.split(/```bash\r?\n/).map((b) => b.split('```')[0]).find((b) => b.includes('git worktree remove'));
+    const ws = path.join(tmpDir, 'gsd-workspaces', 'ws1');
+    fs.mkdirSync(path.join(ws, 'api'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'elsewhere'));
+    fs.symlinkSync(path.join(tmpDir, 'elsewhere'), path.join(ws, 'linked'), 'junction');
+    const quoted = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+    const run = (repo, interpreter) => {
+      const script = path.join(tmpDir, 'step4.sh');
+      fs.writeFileSync(script, [
+        'git() { printf \'GIT %s\' "$*"; }',
+        `WORKSPACE_PATH=${quoted(ws)}`,
+        `SOURCE_REPO_PATH=${quoted(tmpDir)}`,
+        `REPO_NAME=${quoted(repo)}`,
+        block,
+      ].join('\n'));
+      return runHook(script, [], { interpreter, cwd: tmpDir, env: isolatedEnv({ home: tmpDir }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    };
+    for (const sh of ['bash', 'zsh'].filter((s) => runHook('-c', ['exit 0'], { interpreter: s }).exitCode === 0)) {
+      for (const repo of ['../../x', '', '.', '..', 'a/b', 'a\\b', 'linked']) {
+        const refused = run(repo, sh);
+        assert.strictEqual(refused.exitCode, 1, `${sh} ${repo}: ${refused.stderr}`);
+        assert.ok(!refused.stdout.includes('GIT'), `${sh} ${repo}: ${refused.stdout}`);
+      }
+      assert.strictEqual(run('api', sh).stdout, `GIT worktree remove ${path.join(ws, 'api')}`, sh);
+    }
+  });
+
+  // #7474: the delete block removes what init calls clean, so init looks at the folders, not only at the manifest rows.
+  test('reports uncommitted changes of every repository folder of the workspace', () => {
+    const row = (name, source) => [
+      '| Repo | Source | Branch | Strategy |',
+      '|------|--------|--------|----------|',
+      `| ${name} | ${source} | workspace/ws | clone |`,
+    ].join('\n');
+    const repo = (ws, name, dirty) => {
+      fs.mkdirSync(path.join(ws, name), { recursive: true });
+      gitOrThrow(['init', '-q'], { cwd: path.join(ws, name) });
+      if (dirty) fs.writeFileSync(path.join(ws, name, 'edited.txt'), 'x');
+    };
+    const cases = {
+      'blank-in-source': [(ws) => repo(ws, 'api', true), row('api', '/tmp/my src/api'), ['api']],
+      unlisted: [(ws) => repo(ws, 'api', true), '# Workspace', ['api']],
+      'no-manifest': [(ws) => repo(ws, 'api', true), null, ['api']],
+      'broken-git': [(ws) => {
+        fs.mkdirSync(path.join(ws, 'api'));
+        fs.writeFileSync(path.join(ws, 'api', '.git'), 'gitdir: /nonexistent\n');
+      }, null, ['api']],
+      // The repository's own config must not hide an untracked file from the check.
+      'untracked-hidden': [(ws) => {
+        repo(ws, 'api', true);
+        gitOrThrow(['config', 'status.showUntrackedFiles', 'no'], { cwd: path.join(ws, 'api') });
+      }, row('api', '/tmp/api'), ['api']],
+      clean: [(ws) => repo(ws, 'api', false), row('api', '/tmp/api'), []],
+      gone: [() => {}, row('api', '/tmp/api'), []],
+      // The superproject can tell git to say nothing about a submodule.
+      'submodule-ignored': [(ws) => {
+        const source = path.join(tmpDir, 'sub-source');
+        const api = path.join(ws, 'api');
+        const commit = (cwd) => gitOrThrow(['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--allow-empty', '-m', 'c'], { cwd });
+        fs.mkdirSync(source);
+        gitOrThrow(['init', '-q'], { cwd: source });
+        commit(source);
+        repo(ws, 'api', false);
+        gitOrThrow(['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'sub'], { cwd: api });
+        gitOrThrow(['config', '-f', '.gitmodules', 'submodule.sub.ignore', 'all'], { cwd: api });
+        gitOrThrow(['add', '.gitmodules'], { cwd: api });
+        commit(api);
+        fs.writeFileSync(path.join(api, 'sub', 'edited.txt'), 'x');
+      }, row('api', '/tmp/api'), ['api']],
+      // So can the submodule itself, about its untracked files.
+      'submodule-untracked-hidden': [(ws) => {
+        const source = path.join(tmpDir, 'sub-source-2');
+        const api = path.join(ws, 'api');
+        const commit = (cwd) => gitOrThrow(['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--allow-empty', '-m', 'c'], { cwd });
+        fs.mkdirSync(source);
+        gitOrThrow(['init', '-q'], { cwd: source });
+        commit(source);
+        repo(ws, 'api', false);
+        gitOrThrow(['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'sub'], { cwd: api });
+        commit(api);
+        gitOrThrow(['config', 'status.showUntrackedFiles', 'no'], { cwd: path.join(api, 'sub') });
+        fs.writeFileSync(path.join(api, 'sub', 'edited.txt'), 'x');
+      }, row('api', '/tmp/api'), ['api']],
+      // Last, because it makes the home folder a repository that ignores everything: git must not ask it.
+      'empty-git-below-home': [(ws) => {
+        gitOrThrow(['init', '-q'], { cwd: tmpDir });
+        fs.writeFileSync(path.join(tmpDir, '.gitignore'), '*\n');
+        fs.mkdirSync(path.join(ws, 'api', '.git'), { recursive: true });
+      }, null, ['api']],
+    };
+    for (const [name, [make, manifest, dirty]] of Object.entries(cases)) {
+      const ws = path.join(tmpDir, 'gsd-workspaces', name);
+      fs.mkdirSync(ws, { recursive: true });
+      make(ws);
+      if (manifest !== null) fs.writeFileSync(path.join(ws, 'WORKSPACE.md'), manifest);
+      const result = runGsdTools(['init', 'remove-workspace', name], tmpDir, homeSandboxEnv(tmpDir));
+      assert.ok(result.success, `${name}: ${result.error}`);
+      const data = JSON.parse(result.output);
+      assert.deepStrictEqual(data.dirty_repos, dirty, name);
+      assert.strictEqual(data.has_dirty_repos, dirty.length > 0, name);
+    }
+  });
+
+  // #7474: step 4 runs `cd` on each source, so it must arrive as written.
+  test('reads every repository row of WORKSPACE.md as written', () => {
+    const ws = path.join(tmpDir, 'gsd-workspaces', 'ws1');
+    fs.mkdirSync(ws, { recursive: true });
+    const sources = [String.raw`\\server\share\api`, String.raw`C:\src\my api`];
+    const lines = [
+      // The row above the separator line is the header, whatever it says.
+      '| Repository | Source path | Branch | Strategy |',
+      '|------------|-------------|--------|----------|',
+      ...sources.map((source, i) => `| r${i} | ${source} | ws | worktree |`),
+    ];
+    for (const eol of ['\n', '\r\n']) {
+      fs.writeFileSync(path.join(ws, 'WORKSPACE.md'), ['Strategy: worktree', '', ...lines, ''].join(eol));
+      const result = runGsdTools(['init', 'remove-workspace', 'ws1'], tmpDir, homeSandboxEnv(tmpDir));
+      assert.ok(result.success, result.error);
+      const data = JSON.parse(result.output);
+      assert.deepStrictEqual(data.repos.map((r) => [r.name, r.source, r.strategy]),
+        sources.map((source, i) => [`r${i}`, source, 'worktree']), JSON.stringify(eol));
+      assert.strictEqual(data.strategy, 'worktree', JSON.stringify(eol));
+    }
+  });
+
+  // #7474: a folder somebody prepared must not start a program when init asks it for its status.
+  test('does not run the core.fsmonitor program of a repository in the workspace', () => {
+    const api = path.join(tmpDir, 'gsd-workspaces', 'ws1', 'api');
+    const marker = path.join(tmpDir, 'fsmonitor-ran');
+    fs.mkdirSync(api, { recursive: true });
+    gitOrThrow(['init', '-q'], { cwd: api });
+    fs.writeFileSync(path.join(api, 'tracked.txt'), 'x');
+    gitOrThrow(['add', 'tracked.txt'], { cwd: api });
+    gitOrThrow(['config', 'core.fsmonitor', `echo ran > '${marker.replaceAll('\\', '/')}' #`], { cwd: api });
+    const result = runGsdTools(['init', 'remove-workspace', 'ws1'], tmpDir, homeSandboxEnv(tmpDir));
+    assert.ok(result.success, result.error);
+    assert.ok(!fs.existsSync(marker), 'the program ran');
+  });
+
+  test('the shipped steps remove a workspace of linked worktrees', (t) => {
+    if (process.platform === 'win32') { t.skip('bash block'); return; }
+    const doc = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'remove-workspace.md'), 'utf-8');
+    const blocks = doc.split(/```bash\r?\n/).map((b) => b.split('```')[0]);
+    const unlink = blocks.find((b) => b.includes('git worktree remove'));
+    const remove = blocks.find((b) => b.includes('rm -rf "$WORKSPACE_PATH"'));
+    const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const quoted = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+    const ws = path.join(tmpDir, 'gsd-workspaces', 'my ws');
+    for (const sh of ['bash', 'zsh'].filter((s) => runHook('-c', ['exit 0'], { interpreter: s }).exitCode === 0)) {
+      fs.mkdirSync(ws, { recursive: true });
+      // One source path holds a blank: init must still list it, or its worktree is never removed.
+      const rows = ['api', 'web'].map((name) => {
+        const source = path.join(tmpDir, name === 'web' ? `${sh} my projects` : `${sh}-${name}`);
+        fs.mkdirSync(source);
+        gitOrThrow(['init', '-q'], { cwd: source });
+        gitOrThrow(['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: source });
+        gitOrThrow(['worktree', 'add', '-q', '-b', 'ws', path.join(ws, name)], { cwd: source });
+        return { name, source };
+      });
+      fs.writeFileSync(path.join(ws, 'WORKSPACE.md'), ['Strategy: worktree', ...rows.map((r) => `| ${r.name} | ${r.source} | ws | worktree |`)].join('\n'));
+      const run = (lines) => {
+        const script = path.join(tmpDir, 'whole.sh');
+        fs.writeFileSync(script, lines.join('\n'));
+        return runHook(script, [], { interpreter: sh, cwd: tmpDir, env: isolatedEnv({ home: tmpDir }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      };
+      // Step 4 takes its repositories from init's answer.
+      const answer = runGsdTools(['init', 'remove-workspace', 'my ws'], tmpDir, homeSandboxEnv(tmpDir));
+      assert.ok(answer.success, answer.error);
+      const listed = JSON.parse(answer.output).repos;
+      assert.deepStrictEqual(listed.map((r) => [r.name, r.source]), rows.map((r) => [r.name, r.source]), sh);
+      for (const { name, source } of listed) {
+        const step = run([`WORKSPACE_PATH=${quoted(ws)}`, `SOURCE_REPO_PATH=${quoted(source)}`, `REPO_NAME=${quoted(name)}`, unlink]);
+        assert.strictEqual(step.exitCode, 0, `${sh} ${name}: ${step.stderr}`);
+      }
+      const gone = run([`gsd_run() { node ${quoted(tools)} "$@"; }`, `WORKSPACE_NAME=${quoted('my ws')}`, remove]);
+      assert.strictEqual(gone.exitCode, 0, `${sh}: ${gone.stderr}`);
+      assert.ok(!fs.existsSync(ws), sh);
+      for (const { source } of rows) {
+        const records = gitOrThrow(['worktree', 'list', '--porcelain'], { cwd: source }).toString();
+        assert.strictEqual(records.match(/^worktree /gm).length, 1, `${sh} ${source}: ${records}`);
+      }
+    }
+  });
+
+  // #7474: the workflow hands each repository name to `git worktree remove`.
+  test('refuses a manifest whose repository name is not one folder of the workspace', () => {
+    const ws = path.join(tmpDir, 'gsd-workspaces', 'ws1');
+    fs.mkdirSync(ws, { recursive: true });
+    // A symbolic link leads anywhere, under a name that looks like a folder of the workspace.
+    fs.mkdirSync(path.join(tmpDir, 'elsewhere'));
+    fs.symlinkSync(path.join(tmpDir, 'elsewhere'), path.join(ws, 'linked'), 'junction');
+    for (const repo of ['../../projects/app/.claude/worktrees/x', '.', '..', 'a/b', 'a\\b', 'linked']) {
+      fs.writeFileSync(path.join(ws, 'WORKSPACE.md'), [
+        '| Repo | Source | Branch | Strategy |',
+        '|------|--------|--------|----------|',
+        `| ${repo} | /tmp/api | workspace/ws1 | worktree |`,
+      ].join('\n'));
+      const result = runGsdTools(['init', 'remove-workspace', 'ws1'], tmpDir, homeSandboxEnv(tmpDir));
+      assert.strictEqual(result.success, false, repo);
+      assert.ok(result.error.includes('Invalid repository name'), `${repo}: ${result.error}`);
+      assert.strictEqual(result.error.includes('symbolic link'), repo === 'linked', `${repo}: ${result.error}`);
+    }
   });
 
   // #2402: cmdInitRemoveWorkspace didn't route through withProjectRoot, so
@@ -519,5 +879,30 @@ describe('workspace routing in gsd-tools', () => {
       !stderr.includes('Unknown init workflow'),
       `init remove-workspace must be a recognized command; got: ${stderr}`
     );
+  });
+});
+
+// #7474: the workspace name becomes a folder under the workspaces base, and remove-workspace deletes that folder.
+describe('new-workspace takes the same workspace names as remove-workspace', () => {
+  // No `/` and a letter or digit first, so no path passes. The shape lets `a..b` through, so the line also
+  // names `..`. remove-workspace takes any folder directly in the base, which cmdInitRemoveWorkspace
+  // (src/init.cts) enforces in code, so its text quotes the name and gives no shape.
+  const NAME_RULE = '`^[A-Za-z0-9][A-Za-z0-9._-]*$`';
+  const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', file), 'utf-8');
+
+  test('new-workspace.md refuses a name that leaves the folder', () => {
+    const line = read('new-workspace.md').split(/\r?\n/).find((l) => l.includes('WORKSPACE_NAME') && l.includes('`^'));
+    assert.ok(line, 'a line gives the shape of WORKSPACE_NAME');
+    assert.equal(line.slice(line.indexOf('`^'), line.indexOf('`^') + NAME_RULE.length), NAME_RULE);
+    assert.match(line, /(holds no|neither holding) `\.\.`/, 'the line refuses a name holding ..');
+    const shape = new RegExp(NAME_RULE.slice(1, -1));
+    for (const name of ['..', '.', '../x', 'a/b', '/a', '-a', '.a', '']) assert.equal(shape.test(name), false, name);
+    for (const name of ['a', 'feature-7', 'v1.2_x', 'a..b']) assert.equal(shape.test(name), true, name);
+  });
+
+  test('remove-workspace.md quotes the name and leaves the refusal to init', () => {
+    const line = read('remove-workspace.md').split(/\r?\n/).find((l) => l.startsWith('Extract workspace name'));
+    assert.match(line, /single-quoted/);
+    assert.ok(!line.includes('`^'), 'no shape: a name with a blank is one folder in the base');
   });
 });

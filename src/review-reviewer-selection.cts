@@ -43,6 +43,8 @@
  * `docs/adr/2782-reviewer-lane-capability-surface.md`.
  */
 
+import { maskIfSecret } from './secrets.cjs';
+
 interface RegistryReviewerCapability {
   reviewer?: { slug?: unknown };
 }
@@ -215,7 +217,7 @@ export function normalizeConfiguredDefaultReviewers(
       continue;
     }
     if (!/^[a-zA-Z0-9_-]+$/.test(item)) {
-      errors.push(`invalid reviewer slug in review.default_reviewers: ${item}`);
+      errors.push(`invalid reviewer slug in review.default_reviewers: ${String(maskIfSecret('review.default_reviewers', item))}`);
       continue;
     }
     const slug = item.toLowerCase();

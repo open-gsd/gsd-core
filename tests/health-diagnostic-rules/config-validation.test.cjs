@@ -51,6 +51,7 @@ const { buildPlanningSnapshot } = require('../../gsd-core/bin/lib/planning-snaps
 const { SEVERITY, REMEDY_ACTION, REMEDY_RISK, applyRepairs } = require('../../gsd-core/bin/lib/health-diagnostic.cjs');
 const { SCOPE } = require('../../gsd-core/bin/lib/planning-scope.cjs');
 const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
+const planningWorkspace = require('../../gsd-core/bin/lib/planning-workspace.cjs');
 
 // Real shipped default, parsed once — the mutation base for every
 // MECHANICAL MUTATION fixture below (design doc Fixture provenance §4).
@@ -174,6 +175,163 @@ describe('E005 — config.json invalid JSON', () => {
     const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('E005').check(snapshot), []);
   });
+
+  // #7517: under GSD_PROJECT the repair writes the project's file (#3749), so that file is the one diagnosed.
+  test('diagnoses the config.json of the GSD_PROJECT project, not the root one', (t) => {
+    const cwd = createTempDir('gsd-7517-project-');
+    const previous = process.env.GSD_PROJECT;
+    t.after(() => {
+      if (previous === undefined) delete process.env.GSD_PROJECT;
+      else process.env.GSD_PROJECT = previous;
+      cleanup(cwd);
+    });
+    writeConfig(cwd, {});
+    fs.mkdirSync(path.join(planningDirOf(cwd), 'second'));
+    fs.writeFileSync(path.join(planningDirOf(cwd), 'second', 'config.json'), '{');
+    process.env.GSD_PROJECT = 'second';
+
+    const [diagnostic] = ruleFor('E005').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
+
+    assert.equal(diagnostic.message, 'config.json: JSON parse error');
+  });
+
+  // #7517: a file that cannot be read is not a parse error, and is named by its error code only.
+  test('says a config.json that is a folder could not be read', (t) => {
+    const cwd = createTempDir('gsd-7517-e005-dir-');
+    t.after(() => cleanup(cwd));
+    fs.mkdirSync(path.join(planningDirOf(cwd), 'config.json'), { recursive: true });
+
+    const [diagnostic] = ruleFor('E005').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
+
+    assert.equal(diagnostic.message, 'config.json: the file could not be read (EISDIR)');
+  });
+
+  test('says a config.json that is not valid UTF-8 is not valid UTF-8', (t) => {
+    const cwd = createTempDir('gsd-7517-e005-utf8-');
+    t.after(() => cleanup(cwd));
+    writeRawConfig(cwd, Buffer.from('{"note":"\xff"}', 'latin1'));
+
+    const [diagnostic] = ruleFor('E005').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
+
+    assert.equal(diagnostic.message, 'config.json: the file is not valid UTF-8');
+  });
+
+  for (const action of ['ADD_NYQUIST_KEY', 'ADD_AI_INTEGRATION_PHASE_KEY']) {
+    for (const [label, workflow] of [['a string', 'x'], ['an array', ['a']], ['a number', 7], ['null', null]]) {
+      test(`${action} leaves a config.json whose workflow is ${label} unchanged and says why`, (t) => {
+        const cwd = createTempDir('gsd-7517-workflow-');
+        t.after(() => cleanup(cwd));
+        writeConfig(cwd, { workflow });
+        const before = fs.readFileSync(path.join(planningDirOf(cwd), 'config.json'), 'utf8');
+
+        const result = applyRepairs(
+          resolveProjectContext(cwd),
+          [{ code: 'W008', remedy: { action: REMEDY_ACTION[action], risk: REMEDY_RISK.NONE, args: {} } }],
+          true,
+          false,
+        );
+
+        assert.equal(result.details[0].success, false, JSON.stringify(result));
+        assert.equal(result.details[0].error, 'workflow does not hold a JSON object, so the key is not added');
+        assert.equal(fs.readFileSync(path.join(planningDirOf(cwd), 'config.json'), 'utf8'), before);
+      });
+    }
+  }
+
+  test('CREATE_CONFIG leaves an existing config.json as it is', (t) => {
+    const cwd = createTempDir('gsd-7517-create-');
+    t.after(() => cleanup(cwd));
+    writeRawConfig(cwd, '{"my_own_key":1}\n');
+
+    const result = applyRepairs(
+      resolveProjectContext(cwd),
+      [{ code: 'W003', remedy: { action: REMEDY_ACTION.CREATE_CONFIG, risk: REMEDY_RISK.NONE, args: {} } }],
+      true,
+      false,
+    );
+
+    assert.equal(result.details[0].success, false, JSON.stringify(result));
+    assert.equal(result.details[0].error, 'config.json already exists, so it is left as it is');
+    assert.equal(fs.readFileSync(path.join(planningDirOf(cwd), 'config.json'), 'utf8'), '{"my_own_key":1}\n');
+  });
+
+  // #7517: the repair writes the project's config.json, so it takes the lock of that file's folder, not the
+  // workstream's. A leftover lock with no live holder is taken over, which the test hook observes.
+  test('the add-key repair takes the lock of the folder config.json is in, under a workstream', (t) => {
+    const cwd = createTempDir('gsd-7517-lock-');
+    const previous = process.env.GSD_WORKSTREAM;
+    const seen = [];
+    t.after(() => {
+      planningWorkspace._resetPlanningLockTestHooks();
+      if (previous === undefined) delete process.env.GSD_WORKSTREAM;
+      else process.env.GSD_WORKSTREAM = previous;
+      cleanup(cwd);
+    });
+    writeConfig(cwd, { workflow: {} });
+    fs.writeFileSync(path.join(planningDirOf(cwd), '.lock'), 'leftover');
+    process.env.GSD_WORKSTREAM = 'alpha';
+    planningWorkspace._setPlanningLockTestHooks({ beforeSteal: ({ lockPath }) => seen.push(lockPath) });
+
+    const ctx = resolveProjectContext(cwd);
+    const result = applyRepairs(
+      ctx,
+      [{ code: 'W008', remedy: { action: REMEDY_ACTION.ADD_NYQUIST_KEY, risk: REMEDY_RISK.NONE, args: {} } }],
+      true,
+      false,
+    );
+
+    assert.equal(result.details[0].success, true, JSON.stringify(result));
+    assert.deepEqual(seen.map((p) => path.dirname(p)), [path.join(ctx.projectRoot, '.planning')]);
+  });
+
+  // #7517: valid JSON that is not an object passed, or `null` was reported as a parse error.
+  for (const text of ['["a"]', '"str"', '7', 'null']) {
+    test(`fires with the reason when config.json holds ${text}`, (t) => {
+      const cwd = createTempDir('gsd-7517-e005-');
+      t.after(() => cleanup(cwd));
+      writeRawConfig(cwd, text);
+
+      const diagnostics = ruleFor('E005').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
+
+      assert.deepEqual(diagnostics, [
+        {
+          code: 'E005',
+          severity: SEVERITY.ERROR,
+          message: 'config.json: the file does not hold a JSON object',
+          remedy: { action: REMEDY_ACTION.RESET_CONFIG, risk: REMEDY_RISK.DESTRUCTIVE, args: {} },
+        },
+      ]);
+    });
+  }
+
+  for (const action of ['ADD_NYQUIST_KEY', 'ADD_AI_INTEGRATION_PHASE_KEY']) {
+    for (const [label, bytes, why] of [
+      ['an array', Buffer.from('["a"]'), 'the file does not hold a JSON object'],
+      ['a string', Buffer.from('"str"'), 'the file does not hold a JSON object'],
+      ['a number', Buffer.from('7'), 'the file does not hold a JSON object'],
+      ['null', Buffer.from('null'), 'the file does not hold a JSON object'],
+      // latin1 keeps \xff as one byte, which is not valid UTF-8.
+      ['not valid UTF-8', Buffer.from('{"note":"\xff"}', 'latin1'), 'the file is not valid UTF-8'],
+    ]) {
+      test(`${action} leaves a config.json that is ${label} unchanged and says why`, (t) => {
+        const cwd = createTempDir('gsd-7517-addkey-');
+        t.after(() => cleanup(cwd));
+        writeRawConfig(cwd, bytes);
+
+        const result = applyRepairs(
+          resolveProjectContext(cwd),
+          [{ code: 'W008', remedy: { action: REMEDY_ACTION[action], risk: REMEDY_RISK.NONE, args: {} } }],
+          true,
+          false,
+        );
+
+        assert.equal(result.details.length, 1, JSON.stringify(result));
+        assert.equal(result.details[0].success, false, JSON.stringify(result));
+        assert.equal(result.details[0].error, why);
+        assert.deepEqual(fs.readFileSync(path.join(planningDirOf(cwd), 'config.json')), bytes);
+      });
+    }
+  }
 });
 
 // ─── W004 — invalid model_profile ───────────────────────────────────────────

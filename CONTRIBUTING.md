@@ -1327,6 +1327,12 @@ diffs are readable). Run it after a change to any of those, before committing:
 npm run regen:derived
 ```
 
+Adding, renaming or removing a shipped file also changes `docs/INSTALL-MANIFEST.json`
+(`npm run gen:install-manifest`, after `npm run build`; ADR-4909 D3). A conflict it reports
+(two files for one destination, or one name registered twice) is fixed in the tree, not
+regenerated away. A new agent that is not a `.compact.md` rendering is also added to
+`agents` in `.claude-plugin/plugin.json`.
+
 Optional local pre-commit hook entry (Git-native):
 
 `.githooks/pre-commit` is **committed** — you do not write it, you only point git at
@@ -1481,6 +1487,40 @@ commit picks up.
 `gsd-core/workflows/`, `gsd-core/references/`, `agents/`, `commands/` and `skills/`. Each finding is
 printed as `file:line: rule reason: detail`.
 
+**R4, `unassigned_variable`:** a shell fence (`bash`, `sh`, `shell`, `zsh`) reads a variable that
+nothing in the file gives a value. The shell expands it to the empty string and the command runs on
+with it. Give it a value earlier in the same file, in one of these ways:
+
+| Form | Example | Note |
+|---|---|---|
+| Assignment in a fence | `PLAN_ID=…`, `for f in …`, `read -r X`, `printf -v X …`, `${X:=…}` | None of these counts: an assignment inside `bash -c '…'`, the prefix of a command (`X=1 cmd`), `export X` or `readonly X` without a value. |
+| Key list | ``Parse from init JSON: `phase_dir`, `phase_number` as `PHASE_NUMBER`.`` | The line begins with `Parse`, `Extract` or `Use values from init:`. The list is its first sentence. Names are case-sensitive. |
+| Instruction | ``Set `PHASE` to the phase number.`` | Also `Bind` and `Store … as`, and an arrow followed by `` `NAME=…` `` or `` store as `NAME` ``. Outside fences only. Not after "Never" or "Do not". A backticked `NAME=value` alone binds nothing. |
+| From the caller (part files) | ``From the caller: `ITEM_COUNT`.`` | Every file that loads the part must give the value before the load. A part nothing loads cannot use this form. |
+
+A load is an `@` include, or the verb `read`, `load`, `follow`, `execute` or `run` directly before the
+path, on one line or wrapped over the lines of a paragraph. Only these may stand between them: "and",
+"then" or "+" with a second verb, "the", "installed", "Part N of", `the "…" section of` and the
+opening of `Read(`. "See `…`" or "read by the step of `…`" loads nothing.
+
+Fences can run in separate shells, so prose that sets a value also tells the reader to write it into
+each block that reads it.
+
+A read with its own fallback (`${X:-…}`, `${X:?…}`, `${X:+…}` and the colon-less forms) is not a
+finding. `[ -n "$X" ]` is not a fallback. Two tables in `scripts/lib/shipped-bindings.cjs` list
+variables that need no binding; there is no allowlist, and a value GSD computes belongs in neither.
+
+- `AMBIENT`: always has a value (the shell's own, `HOME`, `PATH`, `PWD`; `PROGRAMFILES` on the Windows
+  path that reads it). `ARGUMENTS` also needs no binding.
+- `OPTIONAL`: may be unset (configuration directory overrides such as `CODEX_HOME`, `TMPDIR`, the
+  agent runtime markers). Read it in `[ -n … ]`, `[ -z … ]` or `[[ … ]]`, and freely after such a
+  test of the same name in the same fence. Any other unguarded read is a finding.
+
+What the rule cannot see: a name used without `$` in arithmetic (`(( N + 1 ))`), a read inside
+`bash -c '…'`, and whether an assignment runs (one inside `if` or after `&&` counts). It does not read
+untagged fences or inline code, and it cannot tell whether the reader carried a value from one block
+to the next.
+
 **R7, commands in shell fences** (`bash`, `sh`, `shell`, `zsh`):
 
 | Reason | Fix |
@@ -1490,6 +1530,7 @@ printed as `file:line: rule reason: detail`.
 | `not_shell` | The line is a tool call such as `Agent(…)` or `Glob(…)`. Move it to a ` ```text ` fence and keep the condition under which it runs readable. |
 | `unparsed_shell` | Close the fence, quote or substitution. A fence that itself holds a fence needs four backticks on the outer one. |
 | `untracked_ignore` | Name an issue or URL in the `gsd-scan-ignore` marker, or remove the marker. |
+| `unguarded_setopt` | `shopt …; setopt …`, on one line or two, ends a `set -e` bash shell: write `shopt … \|\| setopt …`. |
 
 **Instead of `find`:**
 

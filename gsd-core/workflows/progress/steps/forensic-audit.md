@@ -40,7 +40,7 @@ Search phase artifacts (CONTEXT.md, DISCUSSION-LOG.md, BUG-BRIEF.md, VERIFICATIO
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-grep -rl "defer to Phase\|future phase\|out of scope Phase\|deferred to Phase" "${PLANNING_ROOT}/phases/" 2>/dev/null || true
+grep -rl --exclude-dir='.removing-*' --exclude-dir='.removed-*' "defer to Phase\|future phase\|out of scope Phase\|deferred to Phase" "${PLANNING_ROOT}/phases/" 2>/dev/null || true
 ```
 
 For each match, extract the referenced phase number. Cross-reference against ROADMAP.md phase list. If the referenced phase number is NOT in ROADMAP.md, flag as deferred scope not captured.

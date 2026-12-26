@@ -27,6 +27,7 @@
  *   - ./io.cjs / ./shell-command-projection.cjs (typed write errors and files)
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PhaseDirectoryContext } from './phase-id.cjs';
@@ -83,6 +84,8 @@ import planningScopeMod = require('./planning-scope.cjs');
 import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6746: security.cts is a leaf module; the CJS build keeps this require.
 import securityMod = require('./security.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7521: capability-ledger.cts is a leaf module.
+import capabilityLedgerMod = require('./capability-ledger.cjs');
 const { tryWithinRoot, sanitizeLabel, PathAcceptance } = securityMod;
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
@@ -295,7 +298,7 @@ function lookupPhaseInDir(
   } else {
     let entries: fs.Dirent[] = [];
     try {
-      entries = fs.readdirSync(phasesDir, { withFileTypes: true });
+      entries = fs.readdirSync(phasesDir, { withFileTypes: true }).filter((e) => !coreUtilsModule.isRemovalLeftover(e.name));
     } catch (err) {
       readError = err as Error;
     }
@@ -313,24 +316,23 @@ function lookupPhaseInDir(
 }
 
 /**
- * The first directory for a phase: the current-milestone window, then the whole
- * of `phasesDir`. Null when neither names it or the listing is incomplete.
+ * Every directory for a phase in the current-milestone window, else in the whole
+ * of `phasesDir`. Empty when neither names it or the listing is incomplete.
  */
-function lookupPhaseInMilestone(
+function lookupPhasesInMilestone(
   ctx: ProjectContext,
   phasesDir: string,
   lookup: PhaseDirectoryLookup,
   opts: { directoryContext?: PhaseDirectoryContext; phaseIdConvention?: string | null } = {},
-): string | null {
+): string[] {
   const { directoryContext, phaseIdConvention } = opts;
   const windowed = listMilestonePhaseDirs(phasesDir, { ctx, phaseIdConvention });
   const candidateDirs = windowed.scope === SCOPE.COMPLETE ? windowed.value : [];
   const { matches } = matchPhaseDirsForLookup(candidateDirs, lookup, undefined, directoryContext);
-  if (matches.length > 0) return matches[0];
+  if (matches.length > 0) return matches;
   const unscoped = listMilestonePhaseDirs(phasesDir);
-  if (unscoped.scope !== SCOPE.COMPLETE) return null;
-  const retry = matchPhaseDirsForLookup(unscoped.value, lookup, undefined, directoryContext);
-  return retry.matches.length > 0 ? retry.matches[0] : null;
+  if (unscoped.scope !== SCOPE.COMPLETE) return [];
+  return matchPhaseDirsForLookup(unscoped.value, lookup, undefined, directoryContext).matches;
 }
 
 /** The number a phase folder starts with; a folder without one goes by its own name. */
@@ -1173,7 +1175,7 @@ function listMilestonePhaseDirs(
  * unreadable.
  */
 function readPhasesDirEntries(phasesDir: string): fs.Dirent[] {
-  return fs.readdirSync(phasesDir, { withFileTypes: true });
+  return fs.readdirSync(phasesDir, { withFileTypes: true }).filter((e) => !coreUtilsModule.isRemovalLeftover(e.name));
 }
 
 /**
@@ -1493,7 +1495,186 @@ function assertActiveScopeInside(ctx: ProjectContext): void {
   }
 }
 
+const { UNFINISHED_REMOVAL_PREFIX } = coreUtilsModule;
+
+/** #7521: the ROADMAP.md copy `phase remove` keeps in `.planning/` while it works. */
+const UNFINISHED_REMOVAL_ROADMAP = `${UNFINISHED_REMOVAL_PREFIX}ROADMAP.md`;
+
+/** #7521: the record of the removal that is running, written beside the copy before the first rename. */
+const UNFINISHED_REMOVAL_RECORD = `${UNFINISHED_REMOVAL_PREFIX}record.json`;
+
+/** #7521: a text as a message about a removal quotes it: printable, and at most `limit` characters. */
+function quotedCapped(text: string, limit: number): string {
+  const characters = [...planScanModule.printableName(text)];
+  return JSON.stringify(characters.length > limit ? `${characters.slice(0, limit).join('')}...` : characters.join(''));
+}
+
+/** #7521: a file or folder name, long enough for any real path. */
+const quotedLeftover = (name: string): string => quotedCapped(name, 400);
+
+/** #7521: at most five leftovers of a removal, printable and quoted, then how many are left out. */
+function unfinishedRemovalList(names: string[]): string {
+  const shown = names.slice(0, 5).map(quotedLeftover).join(', ');
+  return names.length > 5 ? `${shown} and ${names.length - 5} more` : shown;
+}
+
+/** #7521: what a removal was doing, as it wrote it down. The hashes are SHA-256. */
+interface RemovalRecord {
+  version: 1;
+  /** The phase as the command was asked for it, and its title, null when ROADMAP.md has none. */
+  phase: string;
+  title: string | null;
+  /** The folder renames, old and new name, in the order they are made. */
+  renames: [string, string][];
+  /** ROADMAP.md before, and the text to be written, from just before that write. */
+  before: string;
+  after?: string;
+  /** Set once ROADMAP.md and STATE.md are written. */
+  stage?: 'written';
+}
+
+const removalHash = (content: Buffer | string): string => crypto.createHash('sha256').update(content).digest('hex');
+
+/** #7521: the most of ROADMAP.md or its copy that is read for the facts about a removal. */
+const REMOVAL_ROADMAP_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * #7521: the hash of ROADMAP.md or its copy, null when it cannot be read. Only a regular file of at most
+ * `REMOVAL_ROADMAP_MAX_BYTES` is read, so a FIFO or a device cannot hold the command. A link is followed
+ * only with `followLink`.
+ */
+function removalFileHash(file: string, followLink = false): string | null {
+  try {
+    if (!followLink && !fs.lstatSync(file).isFile()) return null;
+    const bytes = capabilityLedgerMod.readSmallRegularFileBuffer(file, REMOVAL_ROADMAP_MAX_BYTES);
+    return bytes === null ? null : removalHash(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** #7521: the record in `planning`, null unless it is a readable one of this shape. Its paths are only printed. */
+function readRemovalRecord(planning: string): RemovalRecord | null {
+  const text = (value: unknown): boolean => typeof value === 'string';
+  // A folder name is one plain path segment with no control character, no longer than a file system takes.
+  const segment = (value: unknown): boolean => typeof value === 'string' && value.length <= 255
+    && !/[/\\\p{Cc}]/u.test(value) && !['', '.', '..'].includes(value);
+  try {
+    const file = path.join(planning, UNFINISHED_REMOVAL_RECORD);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > 2 ** 20) return null;
+    const record = JSON.parse(fs.readFileSync(file, 'utf-8')) as RemovalRecord;
+    const valid = record.version === 1 && text(record.phase) && (record.title === null || text(record.title))
+      && text(record.before) && (record.after === undefined || text(record.after))
+      && (record.stage === undefined || record.stage === 'written')
+      && Array.isArray(record.renames)
+      && record.renames.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(segment));
+    return valid ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #7521: the renames of `record` that have been made, newest first: they are made in order, so the last
+ * one whose new name is in phases/ and whose old name is not ends them. Null when phases/ cannot be listed.
+ */
+function renamesMade(planning: string, { renames }: RemovalRecord): [string, string][] | null {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(path.join(planning, 'phases'));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return null;
+  }
+  const folders = new Set(names);
+  let made = renames.length;
+  while (made > 0 && !(folders.has(renames[made - 1][1]) && !folders.has(renames[made - 1][0]))) made -= 1;
+  // A folder moved or deleted by hand since is not one to name.
+  return renames.slice(0, made).reverse().filter(([, now]) => folders.has(now));
+}
+
+const UNTOLD_REWRITE = 'It cannot be told whether that removal rewrote ROADMAP.md';
+
+/** #7521: which text ROADMAP.md holds now, as far as the record of the removal tells. */
+function removalRoadmapFact(planning: string, { before, after, stage }: RemovalRecord): string {
+  const current = removalFileHash(path.join(planning, 'ROADMAP.md'), true);
+  if (current === null) return `${UNTOLD_REWRITE}, because ROADMAP.md cannot be read.`;
+  if (current === before) {
+    if (stage !== 'written') return 'ROADMAP.md is the text from before that removal.';
+    return after === before
+      ? 'That removal does not change ROADMAP.md.'
+      : `${UNTOLD_REWRITE}: its record says it was written, and it is the text from before.`;
+  }
+  return current === after
+    ? 'ROADMAP.md is the text that removal wrote.'
+    : 'ROADMAP.md is neither the text from before that removal nor the text it wrote.';
+}
+
+/** #7521: what the ROADMAP.md copy of a removal holds, as far as the record tells. */
+function removalCopyFact(planning: string, record: RemovalRecord | null): string {
+  if (record === null) return 'is the copy that removal made of ROADMAP.md.';
+  const held = removalFileHash(path.join(planning, UNFINISHED_REMOVAL_ROADMAP));
+  if (held === null) return 'is the copy that removal made of ROADMAP.md, and it cannot be read.';
+  return held === record.before ? 'holds the ROADMAP.md from before.' : 'is a changed copy of ROADMAP.md.';
+}
+
+/**
+ * #7521: what is known about an unfinished removal, for the leftovers `names` found in and below
+ * `planning`, and the one thing to do about it. It gives no recipe per state: a step that is right in
+ * one state loses something in another. A set-aside folder is not walked.
+ */
+function unfinishedRemovalAdvice(planning: string, names: string[]): string {
+  const record = readRemovalRecord(planning);
+  const facts: string[] = [];
+  if (record === null) {
+    facts.push(`${UNTOLD_REWRITE}, because its record cannot be read.`);
+  } else {
+    const title = record.title === null ? '' : ` ${quotedCapped(record.title, 60)}`;
+    facts.push(`The unfinished removal was of phase ${quotedCapped(record.phase, 60)}${title}.`, removalRoadmapFact(planning, record));
+    const made = renamesMade(planning, record);
+    if (made !== null) {
+      const listed = made.slice(0, 5).map(([old, now]) => `${quotedLeftover(now)} (was ${quotedLeftover(old)})`).join(', ');
+      const more = made.length > 5 ? ` and ${made.length - 5} more` : '';
+      facts.push(made.length === 0 ? 'No folder carries a new number.' : `Folders that carry new numbers now, as now (was old): ${listed}${more}.`);
+    }
+  }
+  const copy = names.find((name) => path.posix.basename(name) === UNFINISHED_REMOVAL_ROADMAP);
+  if (copy !== undefined) facts.push(`${quotedLeftover(copy)} ${removalCopyFact(planning, record)}`);
+  // Temporary files and the link an undo makes start with the names of the two files.
+  const asides = names.filter((name) => ![UNFINISHED_REMOVAL_ROADMAP, UNFINISHED_REMOVAL_RECORD]
+    .some((file) => path.posix.basename(name).startsWith(file)));
+  if (asides.length === 1) {
+    facts.push(`The set-aside folder is ${quotedLeftover(asides[0])}; it may hold the only copy of that phase's files.`);
+  } else if (asides.length > 1) {
+    facts.push(`The set-aside folders are ${unfinishedRemovalList(asides)}; they may hold the only copies of removed phases' files.`);
+  }
+  for (const name of asides.slice(0, 5)) {
+    const parent = path.posix.basename(path.posix.dirname(name)) === 'phases' ? 'phases' : '';
+    const entry = fs.lstatSync(path.join(planning, parent, path.posix.basename(name)), { throwIfNoEntry: false });
+    if (entry?.isSymbolicLink()) facts.push(`${quotedLeftover(name)} is a link.`);
+  }
+  // The planning folder of this removal, relative to the project as the names are: a workstream has its own.
+  const parent = path.posix.dirname(names[0]);
+  const folder = planning.split(path.sep).join('/').endsWith(`/${parent}`) ? parent : path.posix.dirname(parent);
+  return [
+    ...facts,
+    'Do not run `phase remove` again yet: a number may name another phase now.',
+    'Compare the folders in phases/ and the count in STATE.md with ROADMAP.md and make them agree.',
+    // Also where no set-aside folder was found: phases/ may be one that cannot be listed.
+    'Look into any set-aside folder and move out what you need before you delete it.',
+    // Names only the leftovers: the facts above quote live phase folders too.
+    `Then delete the \`${UNFINISHED_REMOVAL_PREFIX}\` entries in ${quotedLeftover(`${folder}/`)} and ${quotedLeftover(`${folder}/phases/`)}, and nothing else.`,
+  ].join(' ');
+}
+
 export = {
+  UNFINISHED_REMOVAL_PREFIX,
+  UNFINISHED_REMOVAL_ROADMAP,
+  UNFINISHED_REMOVAL_RECORD,
+  unfinishedRemovalList,
+  removalHash,
+  removalRecordBytes: (record: RemovalRecord): Buffer => Buffer.from(JSON.stringify(record)),
+  unfinishedRemovalAdvice,
   createPhaseDirectories,
   phaseDirectoryOptions,
   phaseDirectoryContextForRoot,
@@ -1502,7 +1683,7 @@ export = {
   resolvePhaseDirectoryLookup,
   matchPhaseDirsForLookup,
   lookupPhaseInDir,
-  lookupPhaseInMilestone,
+  lookupPhasesInMilestone,
   labelPhaseTargets,
   selectPhaseTarget,
   assertActiveScopeInside,
