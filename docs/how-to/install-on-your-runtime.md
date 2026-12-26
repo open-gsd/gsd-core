@@ -617,9 +617,8 @@ root shared between Windows and WSL holds the form of whichever environment ran 
 re-running install or update on Linux rewrites the PowerShell entries whose script is there (and drops their `shell` key)
 back to the bash form. A command whose script path holds `$`, a backtick or a double quote may not be rewritable: it stays as
 written and GSD adds its own command beside it (on Windows, Git Bash runs the bash one too, so such a hook can run twice there).
-The same holds for any command of yours that calls a GSD script in a form GSD does not know to run in this environment's shell,
-for example a `~` or relative path, a `shell` key naming another shell, or on Windows `$CLAUDE_PROJECT_DIR`: your entry stays,
-and the script can run twice.
+The same holds for your own calls of a GSD script: GSD rewrites the forms it knows; any other stays, GSD's own is added, and
+the script can run twice.
 
 To pin down which node a given environment picks, run the resolver directly with
 `GSD_NODE_RUNNER_NO_FALLBACKS=1` (first-argument-only resolution) — it prints a stderr

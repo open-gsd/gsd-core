@@ -837,7 +837,7 @@ function parsePowerShellScript(command: string): { scriptPath: string; scriptTok
   m = arg.match(PS_PROJECT_QUOTED) || arg.match(PS_PROJECT_EXPR);
   if (m) {
     const rel = unquotePowerShell(m[1]);
-    if (posixUnsafe.test(rel)) return null;
+    if (!isPlainHookPath(rel)) return null;
     const token = `"$CLAUDE_PROJECT_DIR"${rel}`;
     return { scriptPath: token, scriptToken: token };
   }
@@ -931,11 +931,38 @@ const LEGACY_NODE_RUNNER = new RegExp(`(?:^|/)${JS_RUNNER_NAME}(?:\\.exe)?$`, 'i
 const LEGACY_BASH_RUNNER = /(?:^|\/)(?:ba)?sh(?:\.exe)?$/i;
 
 /**
+ * #7539: whether `rel`, the part after a project's quoted `$CLAUDE_PROJECT_DIR`, may stand bare in a command: a hook in
+ * a dot folder's `hooks/`, in characters no shell reads.
+ */
+function isPlainHookPath(rel: string): boolean {
+  return /^\/\.[\w.-]+\/hooks\/[\w.-]+$/.test(rel) && !rel.includes('..');
+}
+
+/** #7539: a `.sh` call older installers wrote, spelled as this host runs it; every other command as it is. */
+function respelledShellCall(command: string, platform: string, { installDir }: RewriteOpts): string {
+  // Before 2026-04-11: `bash <config folder>/hooks/x.sh`, unquoted, so a space in the folder parts it.
+  const script = /^bash[ \t]+[^"']*\s[^"']*$/.test(command) ? gsdHookCallPath({ command }, { installDir }) : null;
+  const written = command.replace(/^bash[ \t]+/, '');
+  if (script !== null && !/["$`]/.test(written)) return `bash "${written}"`;
+  // Git Bash by its Windows path, as GSD writes it there.
+  if (platform !== 'win32') return command.replace(/^"[A-Za-z]:[\\/](?:[^"]*[\\/])?bash\.exe"(?=[ \t])/i, 'bash');
+  return command;
+}
+
+/** #7539: a script token of a variable path, quoted where an older command left it bare. */
+function quotedVariableToken(token: string): string {
+  const project = token.match(/^\$(?:CLAUDE_PROJECT_DIR|\{CLAUDE_PROJECT_DIR\})(\/.*)$/);
+  if (project) return isPlainHookPath(project[1]) ? `"$CLAUDE_PROJECT_DIR"${project[1]}` : token;
+  return /^\$(?:HOME|\{HOME\})\/[\w./-]+$/.test(token) ? `"${token}"` : token;
+}
+
+/**
  * #7539: a call an older installer wrote for a project, spelled as written today. #1693: its token JSON-encoded, quotes
  * and all. Before #1906: a path relative to the project folder.
  */
 function anchoredOlderCall(command: string, { isGlobal }: RewriteOpts): string {
-  const decoded = command.replace(/"\\"\$CLAUDE_PROJECT_DIR\\"(\/[^"\\$`\s]+)"$/, '"$$CLAUDE_PROJECT_DIR"$1');
+  const decoded = command.replace(/"\\"\$CLAUDE_PROJECT_DIR\\"(\/[^"\\$`\s]+)"$/,
+    (whole, rel: string) => (isPlainHookPath(rel) ? `"$CLAUDE_PROJECT_DIR"${rel}` : whole));
   if (isGlobal !== false) return decoded;
   return decoded.replace(/^((?:node|bash)[ \t]+)(?:\.\/)?(\.[\w-]+\/hooks\/[\w.-]+)$/, '$1"$$CLAUDE_PROJECT_DIR"/$2');
 }
@@ -1006,9 +1033,12 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
         const anchored = anchoredOlderCall(trimmed, opts);
         const isShellScript = (gsdHookCallFile(h, { installDir: opts.installDir }) as string).endsWith('.sh');
         // A `.sh` call has no runner to re-project: it keeps its words.
-        if (isShellScript && !usePowerShell && (called || anchored !== trimmed)) {
-          assign(h, anchored);
-          continue;
+        if (isShellScript) {
+          const respelled = respelledShellCall(anchored, platform, opts);
+          if (respelled !== trimmed || (!usePowerShell && called)) {
+            assign(h, respelled);
+            continue;
+          }
         }
         trimmed = anchored;
         if (usePowerShell) {
@@ -1040,7 +1070,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
 
         let scriptToken: string, scriptPath: string;
         if (/^node\s+/.test(trimmed)) {
-          scriptToken = m[1];
+          scriptToken = quotedVariableToken(m[1]);
           scriptPath = m[2] || m[3] || m[4] || '';
         } else {
           const runner = m[2] || m[3] || m[4] || '';
@@ -1051,7 +1081,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
           // exact mechanism behind the mixed state where no environment can
           // run all hooks. Every two-token node entry now re-projects onto
           // the runtime-resolving runner, whatever environment baked it.
-          scriptToken = m[5];
+          scriptToken = quotedVariableToken(m[5]);
           scriptPath = m[6] || m[7] || m[8] || '';
         }
 
