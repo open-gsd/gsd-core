@@ -19,6 +19,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
+const { spell, ALLOWED, PAIRS, INDEPENDENT_COMMAND, INDEPENDENT_REFUSED } = require('./helpers/gate-placeholder-rows.cjs');
 
 const {
   LEGACY_CONTEXT_PLACEHOLDER_RE,
@@ -28,6 +29,8 @@ const {
   COMMAND_MAX_OUTPUT_CHARS,
   COMMAND_MAX_LENGTH,
   EVALUATOR_KINDS,
+  PHASE_ENV_NAMES,
+  PHASE_REFUSAL_REASON,
 } = require('../gsd-core/bin/lib/gate-predicate-evaluator.cjs');
 
 /**
@@ -192,7 +195,7 @@ describe('evaluatePredicate — phase context environment', () => {
       assert.equal(acceptedShell.calls[0].command, accepted);
     }
     const shell = fakeShell({ exitCode: 0 });
-    const command = 'check "$GSD_GATE_PHASE_DIR" "$GSD_GATE_PHASE_NUMBER" "$GSD_GATE_PHASE_REQ_IDS" ${HOME} $OTHER_VAR';
+    const command = 'echo "$GSD_GATE_PHASE_DIR" "$GSD_GATE_PHASE_NUMBER" "$GSD_GATE_PHASE_REQ_IDS"';
     evaluatePredicate(
       { kind: 'command-exit-zero', command },
       baseCtx,
@@ -209,12 +212,179 @@ describe('evaluatePredicate — phase context environment', () => {
   test('missing phase values are explicit empty environment values', () => {
     const shell = fakeShell({ exitCode: 0 });
     evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'check "$GSD_GATE_PHASE_REQ_IDS"' },
+      { kind: 'command-exit-zero', command: 'echo "$GSD_GATE_PHASE_REQ_IDS"' },
       { cwd: '/proj' },
       { runBoundedShell: shell.run },
     );
     assert.deepEqual(shell.calls[0].env, {
       GSD_GATE_PHASE_NUMBER: '', GSD_GATE_PHASE_DIR: '', GSD_GATE_PHASE_REQ_IDS: '',
+    });
+  });
+
+  describe('every placeholder must be provably in plain double quotes (a conservative refusal)', () => {
+    const ctx = { cwd: '/proj', phaseNumber: '01', phaseDir: '/a b', phaseReqIds: 'R-1' };
+    const run = (command) => evaluatePredicate({ kind: 'command-exit-zero', command }, ctx, { runBoundedShell: fakeShell({ exitCode: 0 }).run });
+    // `@` is the braced placeholder `${NAME}`, `%` the bare `$NAME`; each row runs once per placeholder name.
+    const REFUSED = [
+      'echo @',
+      'echo %',
+      "echo '@'",
+      "echo '%'",
+      "echo $'@'",
+      'echo \\@',
+      'echo "\\@"',
+      'echo "$$@"',
+      'echo "$%"',
+      'echo "$(ls -A "@")"',
+      'echo "`ls "@"`"',
+      'echo "`echo \'@\'`"',
+      'cat <<EOF\n@\nEOF',
+      "cat <<'EOF'\n@\nEOF",
+      'cat <<<"@"',
+      'echo "${x:-\'@\'}"',
+      'echo "${x:-"@"}"',
+      "echo \"${x#'@'}\"",
+      'for id in %; do :; done',
+      'test -d "@" && for id in @; do :; done',
+      // A double-quoted placeholder in the text a consumer parses again: the value would run as code.
+      'sh -c "test -e @"',
+      'sh -ec "test -e @"',
+      'bash -o pipefail -c "test -e @"',
+      '/bin/sh -c -e "test -e @"',
+      'sh -c -o pipefail "test -e @"',
+      'bash -eo pipefail -c "test -e @"',
+      'bash -euo pipefail -c "test -e @"',
+      'bash -c -eo pipefail "echo @"',
+      'bash -oe pipefail -c "test -e @"',
+      'bash -oo pipefail errexit -c "test -e @"',
+      'bash --noprofile -c "test -e @"',
+      'sh -c +e "test -e @"',
+      'eval "test -e @"',
+      'eval echo "@"',
+      'trap "rm @" EXIT',
+      'python3 -c "print(@)"',
+      'awk -v n=1 "@"',
+      'watch echo "@"',
+      'echo "@" | sh',
+      'source <(echo "@")',
+      '[[ "@" -eq 1 ]]',
+      '(( n = "@" ))',
+      'let "x=@"',
+      'test -v "@"',
+      'printf x | xargs sh -c "test -e @"',
+      'find . -exec sh -c "test -e @" \\;',
+      'echo "@" | xargs ls',
+      'echo "@" | xargs -n 10 ls',
+      'echo "@" | xargs --replace ls -0',
+      'test -d "@" && echo "@" | xargs ls',
+      `sh -${'e'.repeat(15)}c "test -e @"`,
+      `sh -${'e'.repeat(16)}c "test -e @"`,
+      `sh -${'e'.repeat(17)}c "test -e @"`,
+      `sh -${'e'.repeat(40)}c "test -e @"`,
+      '"eval" "test -e @"',
+      '\\sh -c "test -e @"',
+      "'bash' -c \"test -e @\"",
+      'eval echo 2>&1 "@"',
+      'sh 2>&1 -c "test -e @"',
+      'trap 2>&1 "rm @" EXIT',
+      'eval echo >| out "@"',
+      'eval echo <(true) "@"',
+      'eval echo 0<&3 "@"',
+      'eval cat <&3 "@"',
+      'sh -ac "test -e @"',
+      'sh -zc "test -e @"',
+      'sh -Ac "test -e @"',
+      'sh -Zc "test -e @"',
+      'sh -Cc "test -e @"',
+      'sh > out -c "test -e @"',
+      'sh 2> /dev/null -c "test -e @"',
+      'sh < /dev/null -c "test -e @"',
+      'sh >| out -c "test -e @"',
+      'ksh -c "test -e @"',
+      'zsh -c "test -e @"',
+      'ash -c "test -e @"',
+      'echo "@" | xargs -ed ls',
+      'echo "@" | xargs -id ls',
+      'echo "@" | xargs -ld ls',
+      'echo "@" | xargs -L 1 ls',
+      'echo "@" | xargs -E x ls',
+      'echo "@" | xargs -a f ls',
+      'echo "@" | xargs --max-procs 2 ls',
+      'echo "@" | xargs --max-lines 1 ls',
+      'echo "@" | xargs --max-chars 9 ls',
+      'echo "@" | xargs --arg-file f ls',
+      'echo "@" | xargs -- ls',
+      'echo "@" | xargs -- -0',
+      'if true; then eval "@"; fi',
+      '{ trap "@" EXIT; }',
+      'A="x y" eval "@"',
+      'A="" eval "@"',
+      '! eval "@"',
+      'while true; do eval "@"; done',
+      'if false; then :; elif eval "@"; then :; fi',
+      'if false; then :; else eval "@"; fi',
+      'until eval "@"; do :; done',
+      'while eval "@"; do :; done',
+      'time eval "@"',
+      'echo a | xargs ls "@"',
+      'if true; then xargs ls "@"; fi',
+      'A="x y" xargs ls "@"',
+      "sh -c 'echo \"$1\" | xargs ls' sh \"@\"",
+      // Single-quoted script text is read on its own: an unquoted or `$(`-nested use in it splits or runs, and a marker in dead text is no variable.
+      "sh -c 'test -d @'", "sh -c 'test -d %'", "eval 'echo @'", "trap 'rm @' EXIT", "sh -c 'echo \"$(ls \"@\")\"'", "sh -c 'echo \"@\" | xargs ls'", "sh -c 'echo \"@\"' | xargs ls",
+      "sh -c 'x' sh '@'", "sh script.sh '@'", "eval true; echo '@'", "echo '@' | sh -c 'cat'", "sh -c 'x'; echo '@'",
+      "echo '\"@\"'", "sh -c 'x' sh '\"@\"'", "sh script.sh '\"@\"'",
+      'echo "$\\\n(echo \'@\')"',
+      "cat <\\\n<'EOF'\n\"@\"\nEOF",
+      // An offset, a subscript and an indirection: the shell evaluates the value there (`a[$(cmd)]`), and `${!X}` reads it as a name.
+      'echo "${y:@}"', 'echo "${arr[@]}"', 'test "${a[%]}"', 'echo "${!%}"',
+    ];
+    const unprovable = (name) => ({ reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER, placeholder: name });
+
+    test('a placeholder outside plain double quotes, or after a construct the check does not read, throws and names it', () => {
+      for (const name of PHASE_ENV_NAMES) {
+        for (const template of REFUSED) {
+          assert.throws(() => run(spell(template, name)), unprovable(name), JSON.stringify(template));
+        }
+      }
+    });
+    test('an indirect ${!NAME} and a length ${#NAME} are refused: no expansion form is read', () => {
+      for (const name of PHASE_ENV_NAMES) {
+        for (const form of ['!', '#']) assert.throws(() => run(`echo "${'$'}{${form}${name}}"`), unprovable(name));
+        assert.throws(() => run(`echo ${'$'}{!${name}}`), unprovable(name));
+      }
+    });
+    test('a similar name, a construct without a placeholder and a non-GSD variable throw nothing', () => {
+      for (const command of [
+        "echo '${GSD_GATE_PHASE_DIR_X}' '$GSD_GATE_PHASE_DIRX' '${HOME}'",
+        'echo "$(date)" `date` $HOME ${HOME}',
+        "cat <<'EOF'\nx\nEOF",
+        '# a comment\necho ok',
+        "echo \"${GSD_GATE_PHASE_DIR_X}\" $'x'",
+      ]) {
+        assert.doesNotThrow(() => run(command), JSON.stringify(command));
+      }
+    });
+    test('each rewrite that ADR-2008 and gate-predicates.md give for a refused command passes, and the original throws', () => {
+      for (const { refused, rewrite } of PAIRS) {
+        assert.throws(() => run(refused), { reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER }, refused);
+        assert.doesNotThrow(() => run(rewrite), rewrite);
+      }
+    });
+    test('every ALLOWED row passes the check', () => {
+      for (const name of PHASE_ENV_NAMES) {
+        for (const template of ALLOWED) {
+          assert.doesNotThrow(() => run(spell(template, name)), JSON.stringify(template));
+        }
+      }
+    });
+    test('a backslash-newline pair refuses the text, whatever run of backslashes holds it', () => {
+      for (const name of PHASE_ENV_NAMES) {
+        for (const backslashes of [1, 2, 3]) {
+          const command = spell(`echo a${'\\'.repeat(backslashes)}\n#b "@"`, name);
+          assert.throws(() => run(command), unprovable(name), JSON.stringify(command));
+        }
+      }
     });
   });
 
@@ -308,6 +478,39 @@ describe('evaluatePredicate — message trimming', () => {
       TIMEOUT_PREFIX,
       'E',
     );
+  });
+
+  // A value that starts with "-" is one word, but a command reads it as an option (`find "-delete"`).
+  test('a phase value that starts with "-" is unevaluable and never reaches the shell (#5482)', () => {
+    const shell = fakeShell({ exitCode: 0 });
+    assert.throws(
+      () => evaluatePredicate(
+        { kind: 'command-exit-zero', command: 'find "$GSD_GATE_PHASE_NUMBER" -name x' },
+        { ...baseCtx, phaseNumber: '-delete' },
+        { runBoundedShell: shell.run },
+      ),
+      { reason: PHASE_REFUSAL_REASON.OPTION_LIKE_VALUE, placeholder: 'GSD_GATE_PHASE_NUMBER' },
+    );
+    assert.equal(shell.calls.length, 0);
+  });
+
+  test('a gate command written before the check stays accepted', () => {
+    const shell = fakeShell({ exitCode: 0 });
+    evaluatePredicate({ kind: 'command-exit-zero', command: INDEPENDENT_COMMAND }, baseCtx, { runBoundedShell: shell.run });
+    assert.equal(shell.calls.length, 1);
+  });
+
+  test('a workflow command with other quotes and a second variable is unevaluable', () => {
+    const shell = fakeShell({ exitCode: 0 });
+    assert.throws(
+      () => evaluatePredicate({ kind: 'command-exit-zero', command: INDEPENDENT_REFUSED }, baseCtx, { runBoundedShell: shell.run }),
+      { reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER },
+    );
+    assert.equal(shell.calls.length, 0);
+  });
+
+  test('the refusal reasons are a closed set', () => {
+    assert.deepEqual(Object.keys(PHASE_REFUSAL_REASON).sort(), ['OPTION_LIKE_VALUE', 'UNPROVABLE_PLACEHOLDER']);
   });
 
   test('timeout with empty stderr keeps the HEAD of a long command (program name survives)', () => {
@@ -590,4 +793,24 @@ describe('evaluatePredicate — phase transport properties (fast-check)', () => 
       },
     ), { numRuns: 100 });
   });
+
+  // The ctx field behind each placeholder: one loop covers every name, so a new placeholder cannot skip the property.
+  const CTX_FIELD = { GSD_GATE_PHASE_NUMBER: 'phaseNumber', GSD_GATE_PHASE_DIR: 'phaseDir', GSD_GATE_PHASE_REQ_IDS: 'phaseReqIds' };
+
+  for (const name of PHASE_ENV_NAMES) {
+    test(`${name}: any value reaches the environment and never the command text`, () => {
+      fc.assert(
+        fc.property(fc.string({ maxLength: 40 }).filter((v) => !v.startsWith('-')), (value) => {
+          const shell = fakeShell({ exitCode: 0 });
+          evaluatePredicate(
+            { kind: 'command-exit-zero', command: `echo "\${${name}}"` },
+            { ...baseCtx, [CTX_FIELD[name]]: value },
+            { runBoundedShell: shell.run },
+          );
+          assert.equal(shell.calls[0].env[name], value);
+          assert.equal(shell.calls[0].command, `echo "\${${name}}"`);
+        }),
+      );
+    });
+  }
 });
