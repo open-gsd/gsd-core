@@ -211,6 +211,41 @@ function isRunKeyedRecordSweepLine(file, sign, body, addedBodies, removedBodies)
   return false;
 }
 
+// #7474: a shell variable does not survive between blocks, so every shipped text now says where
+// each value its blocks read comes from, keeps user text out of shell code, and writes a list as a
+// bash array because zsh does not split a string. That is the shared shell-binding contract (rule
+// R4, scripts/lint-shipped-contract.cjs), not #3676 quick-batch phase work. Carved out as exact
+// lines with their diff sign, per file; any OTHER line still trips row 48.
+const QUICK_SHELL_BINDING_7474_LINES = new Map([
+  ['gsd-core/workflows/quick.md', new Set([
+    "+Set `DISCUSS_MODE`, `RESEARCH_MODE` and `VALIDATE_MODE` to `true` or `false` accordingly, in each block that reads them. Shell variables do not survive between blocks. `DESCRIPTION` is user text: write it with the Write tool, never into shell code, to a new file in a `mktemp -d` folder. Set `DESCRIPTION_FILE` to that file's path and start a block that reads the text with `DESCRIPTION=$(cat \"$DESCRIPTION_FILE\")`. Step 8 removes the file.",
+    "+Set `ISOLATION` to that value in each block that reads it.",
+    "-1. **Worktree cleanup:** If the executor ran isolated (`ISOLATION = \"harness-worktree\"` at dispatch), merge the worktree branch back and clean up:",
+    "+1. **Worktree cleanup:** If the executor ran isolated (`ISOLATION = \"harness-worktree\"` at dispatch), merge the worktree branch back and clean up. Set `QUICK_WORKTREE_MANIFEST` to that run's manifest path in this block:",
+    "-QUICK_WORKTREE_MANIFEST=${QUICK_WORKTREE_MANIFEST:-$WAVE_WORKTREE_MANIFEST}",
+    "-**If `$VALIDATE_MODE` (or table has Status column):**",
+    "+**If `$VALIDATE_MODE` (or table has Status column):** Set `VERIFICATION_STATUS` to the string Step 6.5 stored.",
+    "-Build file list:",
+    "+Build the file list. `file_list` is a bash ARRAY, one path per element (zsh does not split a string). Set `file_list` to these paths in the block below, as `file_list=(\"<path>\" \"<path>\")`:",
+    "-file_list_filtered=$(echo \"${file_list}\" | tr ' ' '\\n' | grep -v '^\\.planning/' | tr '\\n' ' ')",
+    "-git add ${file_list_filtered} 2>/dev/null",
+    "+file_list_filtered=()",
+    "+for f in \"${file_list[@]}\"; do case \"$f\" in .planning/*) ;; *) file_list_filtered+=(\"$f\") ;; esac; done",
+    "+git add \"${file_list_filtered[@]}\" 2>/dev/null",
+    "-git add ${file_list} 2>/dev/null",
+    "+git add \"${file_list[@]}\" 2>/dev/null",
+    "-gsd_run query commit \"docs(quick-${quick_id}): ${DESCRIPTION}\" --files ${file_list}",
+    "+gsd_run query commit \"docs(quick-${quick_id}): ${DESCRIPTION}\" --files \"${file_list[@]}\"",
+    "+if [ -n \"${DESCRIPTION_FILE:-}\" ]; then rm -f -- \"$DESCRIPTION_FILE\" && rmdir -- \"${DESCRIPTION_FILE%/*}\"; fi",
+  ])],
+  ['gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md', new Set([
+    "+From the caller: `USE_WORKTREES`, `ISOLATION`, `QUICK_DIR`, `quick_id`, `DISCUSS_MODE`, `RESEARCH_MODE`, `DESCRIPTION`. Write their values into each block that reads them; `DESCRIPTION` is user text, so read it from its temp file as the caller says.",
+  ])],
+]);
+function isShellBindingSweepLine(file, sign, body) {
+  return QUICK_SHELL_BINDING_7474_LINES.get(file)?.has(sign + body) === true;
+}
+
 // #7305: spawn prompts of report-writing agents gain a read-before-write sentence, so a
 // re-run can write over its own earlier report; ordinary quick's research step gains it for
 // RESEARCH.md. That is a change to the shared report-writer contract, not #3676 quick-batch phase
@@ -259,6 +294,7 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (isScopedPlanningSweepLine(line[0], body, addedBodies)) return false;
     if (isRunKeyedRecordSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
     if (isReadFirstReportSweepLine(file, line[0], body)) return false;
+    if (isShellBindingSweepLine(file, line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;

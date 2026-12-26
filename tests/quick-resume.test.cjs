@@ -890,7 +890,7 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
     // The value the run carries on into Steps 7c and 8, substituted as the agent would.
     const description = fs.readFileSync(path.join(work, 'desc.out'), 'utf8');
     const rendered = [...step7c(), ...step8()].map((line) => line.split('${DESCRIPTION}').join(description));
-    const after = run(rendered, { preamble: ['quick_id=260101-abc slug=fix-login file_list=x'] });
+    const after = run(rendered, { preamble: ['quick_id=260101-abc slug=fix-login file_list=(x)'] });
     assert.deepEqual(fs.readdirSync(work).filter((f) => f.startsWith('pwned')), [], 'no part of the title may run');
     assert.equal(description, 'fix-login');
     const append = after.calls.find((argv) => argv[0] === 'quick-tasks-append');

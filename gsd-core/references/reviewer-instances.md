@@ -64,7 +64,9 @@ the roster, the flag set, or lane uniqueness — which is why an instance headin
 
 Since Phase 5b (#2799) `invoke_reviewers` iterates declared lanes rather than hand-authored per-CLI
 blocks, so an instance is invoked through the same single seam as its base lane, with two
-substitutions:
+substitutions. Set `INSTANCE_CLI`, `INSTANCE_NAME` and `INSTANCE_MODEL` from the instance spec, each single-quoted with every `'` written `'\''`:
+
+From the caller: `RUN_DIR`, `REPO_ROOT`. Both are paths, single-quoted the same way.
 
 ```bash
 # $INSTANCE_NAME is the reviewer identity (e.g. opencode-deepseek); $INSTANCE_MODEL / $INSTANCE_AGENT

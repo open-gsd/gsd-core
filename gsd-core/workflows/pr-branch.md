@@ -173,7 +173,8 @@ If the user chooses **skip**, remove the temp file and continue to `analyze_comm
 For each selected sub-repo `$REPO_REL`, delegate all git work to the `pr-subrepo` query
 seam — it stages explicit changed files (never `git add -A`), creates the branch,
 commits, and pushes with `--set-upstream`. Branch names include the repo slug to avoid
-colliding with the root `PR_BRANCH` that `create_pr_branch` creates later:
+colliding with the root `PR_BRANCH` that `create_pr_branch` creates later.
+Set `REPO_REL` to this sub-repo's path, single-quoted (each `'` written `'\''`), in each block below that reads it:
 
 ```bash
 # Replace path separators to make the name safe as a branch component
@@ -338,7 +339,7 @@ ${MILESTONE_PHASE_DIRS}"
 fi
 ```
 
-For each commit, check what it touches:
+For each commit, check what it touches. Set `HASH` to its hash in this block:
 
 ```bash
 # For each commit hash. Carry `$PROJECT_ROOT` from detect_state: as in verify, `.planning/`
@@ -347,6 +348,7 @@ if [ -z "${PROJECT_ROOT:-}" ] || [ ! -d "$PROJECT_ROOT" ]; then
   echo "PROJECT_ROOT is not set or cannot be entered: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
   exit 1
 fi
+case "${HASH:-}" in ''|*[!0-9a-fA-F]*) echo "ERROR: HASH is not a commit hash" >&2; exit 1 ;; esac
 if ! ALL_FILES=$(git diff-tree --no-commit-id --name-only -r "$HASH") \
   || ! FILES=$(git -C "$PROJECT_ROOT" -c core.quotePath=false diff-tree --relative --no-commit-id --name-only -r "$HASH"); then
   echo "git could not read the commit '$HASH': see the error above." >&2
@@ -416,6 +418,8 @@ files would be overwritten by merge"*, and every remaining commit is silently dr
 
 Carry `$PROJECT_ROOT` into this block from `detect_state`. It is not resolved again here: the
 checkout above may have removed the `.planning/` that identifies the project.
+
+Set `INCLUDED_COMMITS` to the hashes classified INCLUDE in analyze_commits, oldest first, space-separated, and write that value into the block below.
 
 ```bash
 if [ -z "${PROJECT_ROOT:-}" ] || ! cd "$PROJECT_ROOT"; then

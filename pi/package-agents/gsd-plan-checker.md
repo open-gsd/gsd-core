@@ -722,26 +722,27 @@ Load phase operation context:
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
 
 If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+Set `PHASE_ARG` to the phase number (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Put set values in each block.
 ```bash
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Extract from init JSON: `phase_dir`, `phase_number`, `has_plans`, `plan_count`.
+Extract from init JSON: `phase_dir` as `PHASE_DIR`, `phase_number`, `has_plans`, `plan_count`.
 
 Orchestrator provides CONTEXT.md content in the verification prompt. If provided, parse for locked decisions, discretion areas, deferred ideas.
 
 ```bash
 # #2962: nullglob in both shells (zsh aborts on an unmatched glob).
-shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number"
-printf '%s\n' "${phase_dir:-$PHASE_DIR}"/*RESEARCH.md
+printf '%s\n' "$PHASE_DIR"/*RESEARCH.md
 gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number"
-printf '%s\n' "${phase_dir:-$PHASE_DIR}"/*SUMMARY.md
+printf '%s\n' "$PHASE_DIR"/*SUMMARY.md
 
 # Smart-zone estimate check (#2631) — advisory, never fails the check.
-for plan in "${phase_dir:-$PHASE_DIR}"/*-PLAN.md; do
+for plan in "$PHASE_DIR"/*-PLAN.md; do
   [ -f "$plan" ] || continue
   EST=$(sed -n '/^estimate:/,/^[a-z_]*:/p' "$plan" | grep -o 'tokens: *[0-9]*' | head -1 | grep -o '[0-9]*')
   [ -n "$EST" ] && gsd_run query estimate-check ${GSD_WS:+--ws=${GSD_WS##* }} --tokens "$EST" --calibrated 2>/dev/null || true
@@ -755,8 +756,7 @@ done
 Use `gsd-tools query` to validate plan structure:
 
 ```bash
-# #2962: nullglob in both shells (Step 1).
-shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 for plan in "$PHASE_DIR"/*-PLAN.md; do
   echo "=== $plan ==="
@@ -778,7 +778,7 @@ Map errors/warnings to verification dimensions:
 
 ## Step 3: Parse must_haves
 
-Extract must_haves from each plan using `gsd-tools query`:
+Extract must_haves from each plan using `gsd-tools query`. Set `PLAN_PATH` to each plan's path in turn:
 
 ```bash
 MUST_HAVES=$(gsd_run query frontmatter.get "$PLAN_PATH" must_haves)
@@ -838,8 +838,7 @@ Inspect `tasks` in the JSON; open the PLAN in the editor for prose-level review.
 ## Step 6: Verify Dependency Graph
 
 ```bash
-# #2962: nullglob in both shells (Step 1).
-shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 for plan in "$PHASE_DIR"/*-PLAN.md; do
   grep "depends_on:" "$plan"
@@ -855,8 +854,8 @@ Apply Dimension 4 to each `must_haves.key_links` entry.
 ## Step 8: Assess Scope
 
 ```bash
-gsd_run query verify.plan-structure "$PHASE_DIR/$PHASE-01-PLAN.md"
-gsd_run query frontmatter.get "$PHASE_DIR/$PHASE-01-PLAN.md" files_modified
+gsd_run query verify.plan-structure "$PLAN_PATH"
+gsd_run query frontmatter.get "$PLAN_PATH" files_modified
 ```
 
 Apply Dimension 5's thresholds.

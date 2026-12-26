@@ -576,6 +576,7 @@ Load planning context:
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 
 If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+Set `PHASE` to your prompt's phase number (`^[A-Za-z0-9][A-Za-z0-9._-]*$` only).
 ```bash
 INIT=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
@@ -701,11 +702,11 @@ Use `phase_dir` from init.
 
 ```bash
 _CTX=( "$phase_dir"/*-CONTEXT.md )
-if [ -e "${_CTX[0]}" ]; then cat "${_CTX[@]}"; fi   # From /gsd:discuss-phase
+if [ -e "${_CTX[0]}" ]; then cat "${_CTX[@]}"; fi
 _RESEARCH=( "$phase_dir"/*-RESEARCH.md )
-if [ -e "${_RESEARCH[0]}" ]; then cat "${_RESEARCH[@]}"; fi   # Research output
+if [ -e "${_RESEARCH[0]}" ]; then cat "${_RESEARCH[@]}"; fi
 _DISCOVERY=( "$phase_dir"/*-DISCOVERY.md )
-if [ -e "${_DISCOVERY[0]}" ]; then cat "${_DISCOVERY[@]}"; fi  # From mandatory discovery
+if [ -e "${_DISCOVERY[0]}" ]; then cat "${_DISCOVERY[@]}"; fi
 ```
 
 **If CONTEXT.md exists (has_context=true from init):** Honor user's vision, prioritize essential features, respect boundaries. Locked decisions — do not revisit.
@@ -844,7 +845,7 @@ Include all frontmatter fields.
 </step>
 
 <step name="validate_plan">
-`$SCHEMA`: `plan-gap-closure` in gap_closure mode, else `plan`. `gap_closure` must be literal lowercase `true`.
+Set `PLAN_PATH` and `SCHEMA`: quoted path; `plan-gap-closure` in gap_closure mode, else `plan`. `gap_closure` must be literal lowercase `true`.
 
 ```bash
 VALID=$(gsd_run query frontmatter.validate "$PLAN_PATH" --schema "$SCHEMA")

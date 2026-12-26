@@ -392,7 +392,7 @@ describe('config-printout-masked (#7417)', () => {
     [INTEGRATIONS, 'one config-set loses the workstream argument', dropArg('config-set brave_search "<value>"')],
     [SETTINGS, 'one config-get loses the workstream argument', dropArg('config-get workflow.use_worktrees --raw')],
     [ADVANCED, '$WS is used in a fence that does not define it', (text) => text.replace(`WS="${WS_ARG}"\n`, () => '')],
-    [SETTINGS, 'capability set loses the workstream argument', dropArg('capability set <owner> --gate <key>=<value> [--config-dir "$RUNTIME_CONFIG_DIR"]')],
+    [SETTINGS, 'capability set loses the workstream argument', dropArg('capability set <owner> --gate <key>=<value> [--config-dir {runtime_config_dir}]')],
     [SETTINGS, 'config-path loses the workstream argument', dropArg('config-path --raw')],
     [FRAGMENTS[0], 'one fragment read loses the workstream argument', dropArg('config-get project_code --raw --default ""')],
     [FRAGMENTS[1], 'the phase directory is pasted into a fence',

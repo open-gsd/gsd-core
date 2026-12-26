@@ -210,6 +210,7 @@ function readsStdin(args) {
 function emit(reading, words, heredocs) {
   const [head] = words;
   const push = (name) => reading.calls.push({ name, args: words.slice(1).map((w) => w.value), line: reading.lineAt(head.start) });
+  if (head.value === '[' && /^-[nz]$/.test(words[1]?.value)) noteTest(reading, head, words[words.length - 1]);
   let name;
   if (isDynamic(head)) {
     const base = namedByPath(head);
@@ -223,6 +224,7 @@ function emit(reading, words, heredocs) {
   } else {
     name = bareCommandName(head);
     push(name);
+    for (const bound of boundNames(name, words)) assign(reading, bound, words[words.length - 1].end);
     const inner = wrappedIndex(words, name);
     if (inner !== -1) emit(reading, words.slice(inner), heredocs);
     if (SHELL_INVOKER_RE.test(name)) readPayloads(reading, words);
@@ -252,7 +254,10 @@ function readPayloads(reading, words) {
     const token = words.find((w) => w.value === payload) || words[0];
     const first = reading.lineAt(token.start);
     // Substitutions already read with the outer word are not read again.
+    const { record } = reading;
+    reading.record = false;
     readScript(reading, payload, (offset) => first + payload.slice(0, offset).split('\n').length - 1, !token.subs);
+    reading.record = record;
   }
 }
 
@@ -276,17 +281,85 @@ function seek(tokens, at, stop) {
   return i;
 }
 
+const NAME_ONLY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const ARITHMETIC_RE = /^\(\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:[-+*/%|&^]|<<|>>)?=(?!=)/;
+
+// A name the current shell gets a value for, at the offset it has it from. A
+// script a child shell runs assigns nothing here.
+function assign(reading, name, at) {
+  if (reading.record) reading.assignments.push({ name, at, line: reading.lineAt(at) });
+}
+
+// The span of a test of values, from its first word to its last.
+function noteTest(reading, first, last) {
+  if (reading.record) reading.tests.push({ from: first.start, to: last.end });
+}
+
+function arithmeticAssignment(reading, token) {
+  const match = ARITHMETIC_RE.exec(token.value);
+  if (match) assign(reading, match[1], token.end);
+}
+
+// Builtins that bind the names among their words, and their options that take a
+// value.
+const DECLARERS = new Set(['declare', 'export', 'local', 'readonly', 'typeset']);
+const READERS = Object.freeze({ mapfile: /[dnOsuCc]$/, readarray: /[dnOsuCc]$/, read: /[dinNptu]$/ });
+
+function boundNames(name, words) {
+  const args = words.slice(1);
+  if (name === 'printf') {
+    return args[0]?.value === '-v' && args[1] ? [args[1].value] : [];
+  }
+  const valued = Object.hasOwn(READERS, name) ? READERS[name] : null;
+  if (!valued && !DECLARERS.has(name)) return [];
+  const names = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const { value } = args[i];
+    if (value.startsWith('-')) {
+      // `declare -p` and `export -f` print names or export functions.
+      if (!valued && /[fp]/.test(value)) return [];
+      if (valued && valued.test(value)) i += 1;
+    } else {
+      // `export X` and `readonly X` mark a name and give it no value.
+      if ((name === 'export' || name === 'readonly') && !value.includes('=')) continue;
+      names.push(value.replace(/(\[[^\]]*\])?\+?=[\s\S]*$/, ''));
+    }
+  }
+  return names.filter((n) => NAME_ONLY_RE.test(n));
+}
+
+// `X=1 cmd` sets X for that command only.
+function prefixesCommand(tokens, at) {
+  let i = at + 1;
+  while (i < tokens.length && (tokens[i].redir || isAssignment(tokens[i]))) i += 1;
+  return i < tokens.length && !tokens[i].op;
+}
+
 // One step in command position: records what starts at `at` and returns the
 // index of the last token it used.
 function readCommand(reading, tokens, at, state) {
   const token = tokens[at];
   const value = bare(token) ? token.value : null;
-  if (KEYWORDS.has(value) || isAssignment(token)) return at;
+  if (KEYWORDS.has(value)) return at;
+  if (isAssignment(token)) {
+    if (!prefixesCommand(tokens, at)) assign(reading, token.value.slice(0, token.value.search(/[[+=]/)), token.end);
+    return at;
+  }
   // `time { …; }` and `time ( … )` time a group: the group is read on its own.
   if (value === 'time' && (isOp(tokens[at + 1], '(') || isWord(tokens[at + 1], '{'))) return at;
   state.command = false;
-  if (value === '[[') return seek(tokens, at + 1, (t) => isWord(t, ']]'));
-  if (value === 'for' || value === 'select') return seek(tokens, at + 1, (t) => t.op) - 1;
+  if (value === '[[') {
+    const end = seek(tokens, at + 1, (t) => isWord(t, ']]'));
+    noteTest(reading, token, tokens[end] ?? tokens[tokens.length - 1]);
+    return end;
+  }
+  if (value === 'for' || value === 'select') {
+    const end = seek(tokens, at + 1, (t) => t.op);
+    const name = tokens[at + 1];
+    if (name && NAME_ONLY_RE.test(name.value)) assign(reading, name.value, tokens[end]?.start ?? name.end);
+    else if (name) arithmeticAssignment(reading, name);
+    return end - 1;
+  }
   if (value === 'case') {
     state.cases += 1;
     state.pattern = true;
@@ -301,7 +374,10 @@ function readCommand(reading, tokens, at, state) {
     state.command = true;
     return isOp(tokens[at + 2], '(') ? at + 3 : at + 1;
   }
-  if (token.value.startsWith('((')) return at;
+  if (token.value.startsWith('((')) {
+    arithmeticAssignment(reading, token);
+    return at;
+  }
   if (isOp(tokens[at + 1], '(')) {
     if (isOp(tokens[at + 2], ')')) {
       reading.definitions.add(token.value);
@@ -344,19 +420,35 @@ function readScript(reading, source, lineAt, deep) {
   Object.assign(reading, { source, lineAt });
   const tokens = tokenize(source, { shell: true });
   for (const error of tokens.errors) {
-    reading.problems.push({ reason: 'unparsed_shell', line: lineAt(error.at), detail: `unterminated ${error.what}` });
+    const detail = error.what === 'nesting' ? 'nesting too deep to read' : `unterminated ${error.what}`;
+    reading.problems.push({ reason: 'unparsed_shell', line: lineAt(error.at), detail });
   }
   walk(reading, tokens, deep);
+  if (reading.record) {
+    for (const read of tokens.reads) reading.reads.push({ ...read, line: lineAt(read.at) });
+  }
   Object.assign(reading, outer);
 }
 
 /**
  * What a shell fence runs: `calls` (`{ name, args, line }`), the function names
- * it defines, and the problems that kept it from being read as shell.
+ * it defines, and the problems that kept it from being read as shell. Also the
+ * variables it expands, `reads` (`{ name, at, line, guarded, tested }`, `tested`
+ * inside a `[ -n … ]`, `[ -z … ]` or `[[ … ]]`), and the ones it gives a value,
+ * `assignments` (`{ name, at, line }`); `at` is an offset in the fence body
+ * (#7474).
  */
 function readFence(fence) {
-  const reading = { calls: [], definitions: new Set(), problems: [], source: '', lineAt: null };
+  const reading = {
+    calls: [], definitions: new Set(), problems: [], reads: [], assignments: [], tests: [], record: true, source: '',
+    lineAt: null,
+  };
   readScript(reading, fence.body, lineMap(fence), true);
+  for (const read of reading.reads) read.tested = reading.tests.some((t) => t.from <= read.at && read.at < t.to);
+  // `${X:=v}` assigns where it stands.
+  for (const { name, at, line, op } of reading.reads) {
+    if (op === '=' || op === ':=') reading.assignments.push({ name, at, line });
+  }
   reading.calls.sort((a, b) => a.line - b.line);
   return reading;
 }

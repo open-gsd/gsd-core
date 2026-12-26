@@ -61,7 +61,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-SLUG=$(gsd_run query generate-slug "$GSD_ARGS" --raw)
+SLUG=$(gsd_run query generate-slug " $GSD_ARGS" --raw)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 PROJECT_CODE=$(gsd_run query config-get project_code --raw 2>/dev/null || echo "")

@@ -6451,7 +6451,9 @@ describe('bug #3384: adjacent worktree data-loss guards', () => {
 
   test('remove-workspace fails closed when git worktree remove fails', () => {
     const source = read('gsd-core/workflows/remove-workspace.md');
-    const init = source.indexOf('REMOVE_FAILED=false');
+    // #7474: the delete step reads the fact from disk; a flag from an earlier block never reached it.
+    const check = source.indexOf('for g in "$WORKSPACE_PATH"/*/.git');
+    const del = source.indexOf('rm -rf "$WORKSPACE_PATH"');
     const loop = source.indexOf('For each repo in the workspace');
     const remove = source.indexOf('git worktree remove "$WORKSPACE_PATH/$REPO_NAME"');
 
@@ -6460,7 +6462,7 @@ describe('bug #3384: adjacent worktree data-loss guards', () => {
       /git worktree remove "\$WORKSPACE_PATH\/\$REPO_NAME" 2>&1 \|\| true/,
       'worktree removal failures must not be swallowed',
     );
-    assert.ok(init > 0 && init < loop, 'REMOVE_FAILED must initialize once before the per-repo loop');
+    assert.ok(check > 0 && check < del, 'a linked worktree left in the folder must be looked for before the delete');
     assert.ok(remove > loop, 'worktree removal should remain inside the per-repo loop');
     assert.match(source, /Refusing to delete "\$WORKSPACE_PATH"/);
   });

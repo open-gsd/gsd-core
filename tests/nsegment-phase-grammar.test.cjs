@@ -64,6 +64,14 @@ function extractGrepPattern(fileText, anchor) {
   return m[1];
 }
 
+/** execute-plan.md's fence that splits a plan file name, up to its `PLAN=` line. */
+function planIdentity(fileText) {
+  const lines = fileText.split(/\r?\n/);
+  const bound = lines.findIndex((l) => l.startsWith('PLAN='));
+  assert.notEqual(bound, -1, 'execute-plan.md splits the plan id');
+  return lines.slice(lines.lastIndexOf('```bash', bound) + 1, bound + 1).join('\n');
+}
+
 /** Run a validating-site regex (bash `[[ =~ ]]`) against `value`, returning true/false. */
 function matchesValidatingRegex(pattern, value) {
   const script = `if [[ "$TEST_INPUT" =~ ${pattern} ]]; then echo MATCH; else echo NOMATCH; fi`;
@@ -118,22 +126,16 @@ describe('#4568 — validating sites accept N-segment phase ids and still reject
 
 describe('#4568 — execute-plan.md extracts the full N-segment phase from a plan filename', () => {
   const text = fs.readFileSync(EXECUTE_PLAN, 'utf8');
-  const pattern = extractGrepPattern(text, 'grep -oE');
+  const derivation = planIdentity(text);
 
+  // PHASE_NUMBER is what init returns for the file's phase: the name without its plan number.
   function extractPhase(planPath) {
-    const script = `echo "$PLAN_PATH" | grep -oE '${pattern}'`;
-    let out;
-    try {
-      out = execFileSync('bash', [], {
-        input: script,
-        encoding: 'utf8',
-        timeout: TIMEOUT,
-        env: { ...process.env, PLAN_PATH: planPath },
-      }).trim();
-    } catch {
-      out = '';
-    }
-    return out;
+    return execFileSync('bash', [], {
+      input: `${derivation}\nprintf %s "$PLAN_ID"`,
+      encoding: 'utf8',
+      timeout: TIMEOUT,
+      env: { ...process.env, PLAN_PATH: planPath, PHASE_NUMBER: planPath.slice(planPath.lastIndexOf('/') + 1).split('-')[0] },
+    });
   }
 
   test('regression control: 1-segment plan filename extracts correctly', () => {
@@ -253,22 +255,16 @@ describe('#4660 — validating sites agree with the canonical grammar on the let
 
 describe('#4660 — execute-plan.md extracts the full letter-suffixed phase from a plan filename', () => {
   const text = fs.readFileSync(EXECUTE_PLAN, 'utf8');
-  const pattern = extractGrepPattern(text, 'grep -oE');
+  const derivation = planIdentity(text);
 
+  // PHASE_NUMBER is what init returns for the file's phase: the name without its plan number.
   function extractPhase(planPath) {
-    const script = `echo "$PLAN_PATH" | grep -oE '${pattern}'`;
-    let out;
-    try {
-      out = execFileSync('bash', [], {
-        input: script,
-        encoding: 'utf8',
-        timeout: TIMEOUT,
-        env: { ...process.env, PLAN_PATH: planPath },
-      }).trim();
-    } catch {
-      out = '';
-    }
-    return out;
+    return execFileSync('bash', [], {
+      input: `${derivation}\nprintf %s "$PLAN_ID"`,
+      encoding: 'utf8',
+      timeout: TIMEOUT,
+      env: { ...process.env, PLAN_PATH: planPath, PHASE_NUMBER: planPath.slice(planPath.lastIndexOf('/') + 1).split('-')[0] },
+    });
   }
 
   // Before the fix a letter-suffixed filename either extracts NOTHING (the
@@ -291,6 +287,41 @@ describe('#4660 — execute-plan.md extracts the full letter-suffixed phase from
     // `12A-B1`: the plan half must start with a digit, so nothing attaches to
     // `12A-` and the digit-only tail `1` has no `-[0-9]+` after it either.
     assert.equal(extractPhase('/x/12A-B1-PLAN.md'), '');
+  });
+
+  // #7474: PHASE and PLAN are split from the id, so a slug after the id must not become part of either.
+  test('the plan-identity lines give PHASE and PLAN for slugged and milestone-prefixed plan files', () => {
+    const lines = text.split(/\r?\n/);
+    const bound = lines.findIndex((l) => l.startsWith('PLAN='));
+    const derivation = lines.slice(lines.lastIndexOf('```bash', bound) + 1, bound + 1).join('\n');
+    for (const [planPath, expected] of [
+      // A slug that starts with digits: only the phase number init returns says where the id ends.
+      ['/x/05-02-404-page-PLAN.md', '05|02'],
+      ['/x/01-01-PLAN.md', '01|01'],
+      ['/x/05-02-auth-gate-PLAN.md', '05|02'],
+      ['/x/05-02-2fa-PLAN.md', '05|02'],
+      ['/x/3-01-01-PLAN.md', '3-01|01'],
+      ['/x/05-05-01-p-PLAN.md', '05-05|01'],
+      ['/x/23A.1.2-01-PLAN.md', '23A.1.2|01'],
+      ['/x/CK-05-01-PLAN.md', '05|01'],
+      // A phase number that begins with letters keeps them: init returns `CK-05` under a project code, and `AUTH-01`
+      // for a phase with that id. `phase-plan-index` names the plans the same way.
+      ['/x/CK-05-01-PLAN.md', 'CK-05|01'],
+      ['/x/AUTH-01-02-PLAN.md', 'AUTH-01|02'],
+      ['/x/AUTH-01-02-404-page-PLAN.md', 'AUTH-01|02'],
+      ['/x/01-02-a b $(touch pwned)-PLAN.md', '01|02'],
+    ]) {
+      // What init returns for the plan's phase: `phase_number`, by `--pick` or out of the JSON.
+      const phase = expected.split('|')[0];
+      const stub = 'gsd_run() { case "$*" in *--pick*) printf %s "$PHASE_NUMBER" ;; *) printf %s "$INIT" ;; esac; }';
+      const out = execFileSync('bash', [], {
+        input: `${stub}\n${derivation}\nprintf '%s|%s' "$PHASE" "$PLAN"`,
+        encoding: 'utf8',
+        timeout: TIMEOUT,
+        env: { ...process.env, PLAN_PATH: planPath, PHASE: phase, PHASE_NUMBER: phase, INIT: JSON.stringify({ phase_number: phase }) },
+      });
+      assert.equal(out, expected, planPath);
+    }
   });
 });
 
@@ -544,7 +575,8 @@ describe('#4748 — the code-review gate resolves the REVIEW.md path from a lett
     // model to parse. This one is a property of `execute-phase.md` and the move does not touch it.
     const lines = splitLines(fs.readFileSync(EXECUTE_PHASE, 'utf8'));
     const [p] = findAnchoredLineIndexes(lines, 'Parse JSON for: `executor_model`', 1);
-    assert.match(lines[p], /`phase_number`, `padded_phase`,/);
+    // #7474: the number is named with its shell variable, so words may stand between the two keys.
+    assert.match(lines[p], /`phase_number`(?: as `PHASE_NUMBER`)?, `padded_phase`,/);
   });
 });
 
@@ -556,11 +588,22 @@ describe('#4748 — autonomous.md --from/--to/--only and plan-review-convergence
     { name: 'autonomous.md --from', pattern: extractGrepPattern(autonomousText, 'FROM_PHASE=$(echo "$GSD_ARGS" | grep -oE'), args: (v) => `--from ${v}`, tail: "| awk '{print $2}'" },
     { name: 'autonomous.md --to', pattern: extractGrepPattern(autonomousText, 'TO_PHASE=$(echo "$GSD_ARGS" | grep -oE'), args: (v) => `--from 1 --to ${v}`, tail: "| awk '{print $2}'" },
     { name: 'autonomous.md --only', pattern: extractGrepPattern(autonomousText, 'ONLY_PHASE=$(echo "$GSD_ARGS" | grep -oE'), args: (v) => `--only ${v} --interactive`, tail: "| awk '{print $2}'" },
-    { name: 'plan-review-convergence.md', pattern: extractGrepPattern(prcText, 'PHASE=$(echo "$GSD_ARGS" | grep -oE'), args: (v) => `${v} --codex --max-cycles 3`, tail: '| head -1' },
+    // #7474: this one takes the first word that is not a flag, in the lines every phase command shares.
+    { name: 'plan-review-convergence.md', lines: phaseLines(prcText), args: (v) => `${v} --codex --max-cycles 3` },
   ];
 
+  /** The four lines that read the phase number out of `GSD_ARGS`. */
+  function phaseLines(fileText) {
+    const lines = fileText.split(/\r?\n/);
+    const from = lines.findIndex((l) => l.startsWith('_GSD_TXT='));
+    assert.notEqual(from, -1, 'the phase derivation lines are there');
+    return lines.slice(from, from + 4).join('\n');
+  }
+
   function extract(site, v) {
-    const script = `echo "$ARGUMENTS" | grep -oE '${site.pattern}' ${site.tail}`;
+    const script = site.lines
+      ? `GSD_ARGS=$ARGUMENTS\n${site.lines}\nprintf %s "$PHASE"`
+      : `echo "$ARGUMENTS" | grep -oE '${site.pattern}' ${site.tail}`;
     return runBash(script, { ARGUMENTS: site.args(v) }).stdout;
   }
 

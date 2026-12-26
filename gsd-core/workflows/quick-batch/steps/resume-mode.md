@@ -2,6 +2,8 @@
 
 Skip this step entirely if `$RESUME_BATCH_ID` is empty.
 
+From the caller: `RESUME_BATCH_ID`. Write its value into each block that reads it.
+
 Resume re-derives eligibility via the batch's own `resumeBatch` propagation —
 it is the single source of truth for which items are still runnable. Never
 re-parse a task list or re-run `quick-batch create` on resume (row 9/16 of
@@ -29,6 +31,7 @@ document).
 ```bash
 BATCH_ID="$RESUME_BATCH_ID"
 BATCH_MANIFEST_JSON=$(printf '%s' "$QB_RESUME_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(JSON.stringify(j.manifest))}catch{process.stdout.write("")}})')
+ITEM_COUNT=$(printf '%s' "$BATCH_MANIFEST_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(String(j.items.length))}catch{process.stdout.write("0")}})')
 ```
 
 Report to user:

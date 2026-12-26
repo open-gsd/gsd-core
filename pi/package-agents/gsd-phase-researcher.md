@@ -564,13 +564,13 @@ At research decision points, apply structured reasoning:
 Orchestrator provides: phase number/name, description/goal, requirements, constraints, output path.
 - Phase requirement IDs (e.g., AUTH-01, AUTH-02) — the specific requirements this phase MUST address
 
-Load phase context using init command:
+Set `PHASE` to the phase number (matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop), then load context; write set values into each block:
 ```bash
 INIT=$(gsd_run query init.phase-op "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Extract from init JSON: `phase_dir`, `padded_phase`, `phase_number`, `commit_docs`.
+Extract from init JSON: `phase_dir` as `PHASE_DIR`, `padded_phase` as `PADDED_PHASE`, `phase_number`, `commit_docs`.
 
 Also read `{planning_root}/config.json` (`{planning_root}`: the active scope's root, from `planning.inspect`) — include Validation Architecture section in RESEARCH.md unless `workflow.nyquist_validation` is explicitly `false`. If the key is absent or `true`, include the section.
 
@@ -705,8 +705,9 @@ Plans that assume a tool is available without checking lead to silent failures a
 
 2. **Probe availability** for each dependency:
 
+Set `TOOL` to each CLI name, only if it matches that shape.
+
 ```bash
-# CLI tools — check if command exists and get version
 command -v $TOOL 2>/dev/null && $TOOL --version 2>/dev/null | head -1
 
 # Runtimes — check version meets minimum

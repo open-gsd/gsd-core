@@ -530,7 +530,7 @@ Merge new settings into existing config.json:
 
 - **Capability hook-gate keys** (owned by a capability in the registry — see `registry.configSchema`): write via the capability writer:
   ```bash
-  gsd_run capability set <owner> --gate <key>=<value> [--config-dir "$RUNTIME_CONFIG_DIR"] ${GSD_WS:+--ws=${GSD_WS##* }}
+  gsd_run capability set <owner> --gate <key>=<value> [--config-dir {runtime_config_dir}] ${GSD_WS:+--ws=${GSD_WS##* }}
   ```
   The capability-owned keys written by this workflow and their owners are:
   | Key | Owner capability |
