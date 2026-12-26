@@ -19,7 +19,7 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { FIXTURE_HOOK_TIMEOUT_SECONDS } = require('./helpers/timeouts.cjs');
 const { isManagedHookCommand } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const {
-  applySettingsJsonHooks, buildHookCommand, ensureCodexHooksJsonSessionStart, projectPowerShellHookShell,
+  applySettingsJsonHooks, buildHookCommand, ensureCodexHooksJsonSessionStart, keepsPortableHooks, projectPowerShellHookShell,
   reconcileManagedShellHookCommands, registersHook,
   removeCodexHooksJsonSessionStart,
   rewriteLegacyManagedNodeHookCommands, SETTINGS_JSON_HOOK_ROWS,
@@ -2194,6 +2194,41 @@ describe('Kimi and Antigravity keep a portable install portable (#7539)', () => 
       assert.strictEqual(left, before);
       assert.strictEqual(printed(stdout, 'portable hook commands').length, 1, stdout);
     });
+  }
+});
+
+// Whether an install is portable is read from the calls in the file. The win32 texts are built here on any platform: on
+// Windows the runner rewrite gives a hand-written `$HOME` call the very form a portable install writes.
+describe('one hand-written $HOME call among PowerShell calls does not make an install portable (#7539)', () => {
+  const WIN32 = { platform: 'win32', runtime: 'claude', execPath: 'C:/node/node.exe' };
+  const FILES = ['gsd-check-update.js', 'gsd-prompt-guard.js', 'gsd-read-guard.js', 'gsd-write-guard.js'];
+  for (const name of ['a$b`c d', 'RUNNER~1', 'plain']) {
+    // [case, how many of the four calls are `$HOME` calls, written by hand; portable]
+    for (const [label, byHand, portableFile] of [['none', 0, false], ['one', 1, false], ['half', 2, false],
+      ['all but one', 3, true], ['all', 4, true]]) {
+      test(`under ${JSON.stringify(name)}: ${label} of the calls a $HOME path`, (t) => {
+        const home = path.join(sandbox(t), name);
+        const configDir = path.join(home, '.claude');
+        const saved = [process.env.HOME, process.env.USERPROFILE];
+        process.env.HOME = home;
+        process.env.USERPROFILE = home;
+        t.after(() => {
+          for (const [i, key] of ['HOME', 'USERPROFILE'].entries()) {
+            if (saved[i] === undefined) delete process.env[key];
+            else process.env[key] = saved[i];
+          }
+        });
+        for (const file of FILES) write(path.join(configDir, 'hooks', file), '');
+        const hooks = FILES.map((file, i) => (i < byHand
+          ? { type: 'command', command: `node "$HOME/.claude/hooks/${file}"`, shell: 'powershell' }
+          : { type: 'command', command: buildHookCommand(configDir, file, WIN32), shell: 'powershell' }));
+        const settings = { hooks: { PreToolUse: [{ hooks }] } };
+
+        assert.strictEqual(keepsPortableHooks(settings, configDir), byHand === FILES.length, 'as written');
+        rewriteLegacyManagedNodeHookCommands(settings, 'runner', { ...WIN32, installDir: configDir, isGlobal: true });
+        assert.strictEqual(keepsPortableHooks(settings, configDir), portableFile, 'after the runner rewrite');
+      });
+    }
   }
 });
 
