@@ -57,7 +57,7 @@ cat "$RESEARCH_DIR/STACK.md"
 cat "$RESEARCH_DIR/FEATURES.md"
 cat "$RESEARCH_DIR/ARCHITECTURE.md"
 cat "$RESEARCH_DIR/PITFALLS.md"
-# Planning config is loaded by the commit step below, after the launcher preamble
+# Planning settings are loaded by the commit step below, after the launcher preamble
 ```
 
 Parse each to extract: **STACK.md** recommended technologies/versions/rationale · **FEATURES.md** table stakes/differentiators/anti-features · **ARCHITECTURE.md** patterns/component boundaries/data flow · **PITFALLS.md** critical/moderate/minor pitfalls, phase warnings.

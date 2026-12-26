@@ -24,6 +24,8 @@ import path from 'node:path';
 import { platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: an export= CommonJS module (withStateLock)
 import stateMod = require('./state.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7517: an export= CommonJS module (withConfigFileLock)
+import planningWorkspace = require('./planning-workspace.cjs');
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { clampPercent, renderProgressBar } from './phase-lifecycle.cjs';
@@ -531,6 +533,9 @@ function writePlanningDir(artifacts: Map<string, string>, planningRoot: string):
     if (path.basename(absPath) === 'STATE.md') {
       platformEnsureDir(path.dirname(absPath));
       stateMod.withStateLock(absPath, () => platformWriteSync(absPath, content));
+    } else if (path.basename(absPath) === 'config.json') {
+      // #7517: the lock every config.json writer takes.
+      planningWorkspace.withConfigFileLock(absPath, () => platformWriteSync(absPath, content));
     } else {
       platformWriteSync(absPath, content);
     }

@@ -989,7 +989,7 @@ describe('bug #2650 plan-phase — all five planner/plan-checker spawns dispatch
     const binds = [...`${workflow}\n${readChunkedPlanningMode()}\n${readStallHelpersDoc()}`.matchAll(/`gsd_receipt_path "\$\{PHASE_DIR\}" [^`]*`/g)].map((m) => m[0]);
     assert.ok(binds.length >= 4, `the bind sites are found (${binds.length})`);
     for (const bind of binds) assert.match(bind, /"\$\{PROJECT_ROOT\}"`$/, `${bind}: passes the project root`);
-    assert.match(workflow, /`project_root` \(`PROJECT_ROOT`\)/, 'plan-phase parses project_root from the init JSON');
+    assert.match(workflow, /`project_root` as `PROJECT_ROOT`/, 'plan-phase parses project_root from the init JSON');
     // The full binding contract lives in the lazily-loaded reference file to stay
     // under the PRE_PHASE6 cap — verify it is actually there, not just gestured at.
     // #5182 replaced the {outputFile} binding (a host transcript that already holds

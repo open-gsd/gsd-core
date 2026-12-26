@@ -1388,6 +1388,22 @@ describe('#6943: the regression gate covers a prior phase completed without a re
     });
   }
 
+  for (const shell of SHELLS) {
+    test(`${shell}: what phase remove set aside is no prior phase, with a report or with GATES.json`, (t) => {
+      if (noZsh(t, shell)) return;
+      const { root, phaseDir } = twoPhases(t, OFF);
+      assert.equal(recordGates(root, phaseDir).recorded, true);
+      const phases = path.dirname(phaseDir);
+      const report = path.join(phases, '.removed-03-gamma-0a1b2c3d');
+      fs.mkdirSync(report);
+      fs.writeFileSync(path.join(report, '03-VERIFICATION.md'), '---\nstatus: passed\n---\n');
+      assert.deepEqual(discovered(root, shell), ['01-alpha/GATES.json'], 'control: the phase that stayed is listed');
+      fs.renameSync(phaseDir, path.join(phases, '.removing-01-alpha'));
+      assert.deepEqual(discovered(root, shell), []);
+      assert.equal(admitted(root), false);
+    });
+  }
+
   test('the discovery fence survives Git Bash, which reads two backslashes in a command argument as one', (t) => {
     // On Windows the fence reaches bash as an argument, so an expansion that ends in two backslashes and `}` never closes.
     const { root, phaseDir } = twoPhases(t, ON);

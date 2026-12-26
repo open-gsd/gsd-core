@@ -17,6 +17,7 @@
  */
 
 import type { PhaseDirectoryContext } from './phase-id.cjs';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -28,6 +29,7 @@ const { output, error, ERROR_REASON, formatDiagnosticToken } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateContract = require('./state-contract.cjs');
 const { publishStateContract } = stateContract;
+import { excludeFromGit, isIgnoredByGit } from './git-info-exclude.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoaderMod = require('./config-loader.cjs');
 const { loadConfig } = configLoaderMod;
@@ -148,7 +150,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 import frontmatterMod = require('./frontmatter.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- state.cjs is an export= CommonJS module
 import stateMod = require('./state.cjs');
-import { scrubGitLocationEnv, platformEnsureDir, platformWriteSync, platformReadSync, retryRenameSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
+import { scrubGitLocationEnv, platformEnsureDir, platformWriteSync, platformReadSync, platformReadBytesSync, platformRestoreFileSync, retryRenameSync, entryTakenByAnother, contentChangedAfterNormalize, normalizeContent, markdownWritePrior } from './shell-command-projection.cjs';
 import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from './planning-document.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
@@ -190,7 +192,6 @@ import milestoneLockMod = require('./milestone-lock.cjs');
 import planDocumentMod = require('./plan-document.cjs');
 const { parsePlanDocument, planIdFromFile } = planDocumentMod;
 const {
-  readModifyWriteStateMd,
   stateExtractField,
   stateReplaceField,
   syncAndPreserveStateMd,
@@ -1962,8 +1963,16 @@ function bracketIdsInContext(
   phasesDir: string,
   context: BracketWriteContext,
 ): Array<{ dir: string; id: { project: string; milestone: string; phase: string; subphase?: string }; slug: string }> {
+  return bracketIdsAmong(readSubdirectories(phasesDir, true), context);
+}
+
+/** The names among `names` that are canonical bracket ids of the context's milestone. */
+function bracketIdsAmong(
+  names: string[],
+  context: BracketWriteContext,
+): Array<{ dir: string; id: { project: string; milestone: string; phase: string; subphase?: string }; slug: string }> {
   const found: Array<{ dir: string; id: { project: string; milestone: string; phase: string; subphase?: string }; slug: string }> = [];
-  for (const dir of readSubdirectories(phasesDir, true)) {
+  for (const dir of names) {
     try {
       const id = parsePhaseId(dir) as { project: string; milestone: string; phase: string; subphase?: string };
       if (id.project !== context.project || id.milestone !== context.milestone) continue;
@@ -2189,6 +2198,7 @@ function assertPhaseDirectoryDestinationSafe(
   dirName: string,
   operation: 'create' | 'renumber into',
   occupiedNames?: ReadonlySet<string>,
+  refuse: (message: string) => never = error,
 ): void {
   const destination = path.join(phasesDir, dirName);
   let stat: fs.Stats | null = null;
@@ -2197,20 +2207,20 @@ function assertPhaseDirectoryDestinationSafe(
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT') {
-      error(`Cannot ${operation} phase directory "${dirName}": unable to inspect the destination (${code ?? 'unknown error'})`);
+      refuse(`Cannot ${operation} phase directory "${dirName}": unable to inspect the destination (${code ?? 'unknown error'})`);
     }
   }
   if (stat?.isSymbolicLink()) {
-    error(`Cannot ${operation} phase directory "${dirName}": the destination is a symbolic link`);
+    refuse(`Cannot ${operation} phase directory "${dirName}": the destination is a symbolic link`);
   }
   const destinationOccupied = occupiedNames
     ? occupiedNames.has(dirName) || (stat !== null && !stat.isDirectory())
     : stat !== null;
   if (operation === 'renumber into' && destinationOccupied) {
-    error(`Cannot ${operation} phase directory "${dirName}": the destination already exists`);
+    refuse(`Cannot ${operation} phase directory "${dirName}": the destination already exists`);
   }
   if (tryWithinRoot(destination, phasesDir, PathAcceptance.AbsoluteInsideRoot) === null) {
-    error(`Cannot ${operation} phase directory "${dirName}": the destination resolves outside the planning phases directory`);
+    refuse(`Cannot ${operation} phase directory "${dirName}": the destination resolves outside the planning phases directory`);
   }
 }
 
@@ -3402,11 +3412,15 @@ function selectIntegerRenames(dirs: string[], removedInt: number, context: Phase
     );
 }
 
+/** How the renumbering renames one entry: `phase remove` passes one that records each rename. */
+type Mover = (from: string, to: string) => void;
+
 function renameDecimalPhases(
   phasesDir: string,
   baseInt: number,
   removedDecimal: number,
   context: PhaseDirectoryContext,
+  move: Mover,
 ): {
   renamedDirs: { from: string; to: string }[];
   renamedFiles: { from: string; to: string }[];
@@ -3423,7 +3437,7 @@ function renameDecimalPhases(
     const oldPhaseId = `${baseInt}.${item.oldDecimal}`;
     const newPhaseId = `${baseInt}.${newDecimal}`;
     const newDirName = decimalRenameDirName(item);
-    retryRenameSync(path.join(phasesDir, item.dir), path.join(phasesDir, newDirName));
+    move(path.join(phasesDir, item.dir), path.join(phasesDir, newDirName));
     renamedDirs.push({ from: item.dir, to: newDirName });
     for (const f of fs.readdirSync(path.join(phasesDir, newDirName))) {
       if (f.includes(oldPhaseId)) {
@@ -3437,13 +3451,13 @@ function renameDecimalPhases(
             renamedFileCollisions.push({ from: f, to: newFileName, displaced_to: null });
             continue;
           }
-          retryRenameSync(destPath, path.join(phasesDir, newDirName, displacedName));
-          retryRenameSync(path.join(phasesDir, newDirName, f), destPath);
+          move(destPath, path.join(phasesDir, newDirName, displacedName));
+          move(path.join(phasesDir, newDirName, f), destPath);
           renamedFiles.push({ from: f, to: newFileName });
           renamedFileCollisions.push({ from: f, to: newFileName, displaced_to: displacedName });
           continue;
         }
-        retryRenameSync(path.join(phasesDir, newDirName, f), destPath);
+        move(path.join(phasesDir, newDirName, f), destPath);
         renamedFiles.push({ from: f, to: newFileName });
       }
     }
@@ -3478,6 +3492,7 @@ function renameIntegerPhases(
   phasesDir: string,
   removedInt: number,
   context: PhaseDirectoryContext,
+  move: Mover,
 ): {
   renamedDirs: { from: string; to: string }[];
   renamedFiles: { from: string; to: string }[];
@@ -3492,41 +3507,14 @@ function renameIntegerPhases(
   for (const item of toRename) {
     const newInt = item.oldInt - 1;
     const newPadded = String(newInt).padStart(2, '0');
-    const oldPadded = String(item.oldInt).padStart(2, '0');
     const letterSuffix = item.letter || '';
     const decimalSuffix = item.decimal !== null ? `.${item.decimal}` : '';
-    const oldPrefix = `${oldPadded}${letterSuffix}${decimalSuffix}`;
     const newPrefix = `${newPadded}${letterSuffix}${decimalSuffix}`;
     const newDirName = integerRenameDirName(item);
-    // WARNING-3 (#3511 review): the directory match above accepts an
-    // UNPADDED leading number (`\d+`), so a supported rename can pair a
-    // 2-padded dir with an unpadded-numbered artifact — dir `9-slug` holding
-    // `9-VERIFICATION.md`. Renaming files by `f.startsWith(oldPrefix)` alone
-    // (oldPrefix always 2-padded) misses that file: it becomes desynced from
-    // its now-renamed directory and the phase reads `missing`. Try the
-    // UNPADDED old-prefix form as a fallback so such an artifact renames
-    // alongside its directory. A trailing-digit boundary check keeps the
-    // unpadded form from over-matching a DIFFERENT phase's file (unpadded
-    // prefix "1" must not match "10-…").
-    const oldPrefixUnpadded = `${item.oldInt}${letterSuffix}${decimalSuffix}`;
-    retryRenameSync(path.join(phasesDir, item.dir), path.join(phasesDir, newDirName));
+    move(path.join(phasesDir, item.dir), path.join(phasesDir, newDirName));
     renamedDirs.push({ from: item.dir, to: newDirName });
     for (const f of fs.readdirSync(path.join(phasesDir, newDirName))) {
-      let matchedPrefix: string | null = null;
-      if (f.startsWith(oldPrefix)) {
-        matchedPrefix = oldPrefix;
-      } else if (
-        oldPrefixUnpadded !== oldPrefix &&
-        f.startsWith(oldPrefixUnpadded) &&
-        // Token-boundary check: the character immediately after the unpadded
-        // prefix must be a separator (`-`, `.`) or end-of-name, not any
-        // non-digit. A bare `!/^\d/` test (prior form) let a LETTER through
-        // too, so unpadded prefix "2" wrongly matched "2FA-notes.md" (a
-        // wholly unrelated file whose name merely starts with the digit).
-        (f.length === oldPrefixUnpadded.length || /^[-.]/.test(f.slice(oldPrefixUnpadded.length)))
-      ) {
-        matchedPrefix = oldPrefixUnpadded;
-      }
+      const matchedPrefix = integerArtifactPrefix(item, f);
       if (matchedPrefix) {
         const newFileName = newPrefix + f.slice(matchedPrefix.length);
         const destPath = path.join(phasesDir, newDirName, newFileName);
@@ -3556,13 +3544,13 @@ function renameIntegerPhases(
             renamedFileCollisions.push({ from: f, to: newFileName, displaced_to: null });
             continue;
           }
-          retryRenameSync(destPath, path.join(phasesDir, newDirName, displacedName));
-          retryRenameSync(path.join(phasesDir, newDirName, f), destPath);
+          move(destPath, path.join(phasesDir, newDirName, displacedName));
+          move(path.join(phasesDir, newDirName, f), destPath);
           renamedFiles.push({ from: f, to: newFileName });
           renamedFileCollisions.push({ from: f, to: newFileName, displaced_to: displacedName });
           continue;
         }
-        retryRenameSync(path.join(phasesDir, newDirName, f), destPath);
+        move(path.join(phasesDir, newDirName, f), destPath);
         renamedFiles.push({ from: f, to: newFileName });
       }
     }
@@ -3665,8 +3653,9 @@ function updateRoadmapAfterPhaseRemoval(
   customTarget: boolean,
   stableIds: ReadonlySet<string>,
   warnings: string[],
-): boolean {
-  return withPlanningLock(ctx, () => {
+  beforeWrite: (text: string) => void,
+): { updated: boolean } {
+  return underCallersPlanningLock(() => {
     const originalContent = fs.readFileSync(roadmapPath, 'utf-8');
     let content = originalContent;
     const escaped = escapeRegex(targetPhase);
@@ -3771,7 +3760,6 @@ function updateRoadmapAfterPhaseRemoval(
       const deleteResult = deleteTableRow(progressSection, found.match);
       return deleteResult.ok ? deleteResult.value : progressSection;
     }, { headingless: 'skip' });
-
     const renumberToken = (token: string): string => {
       if (decimalTarget === null) return decrementRoadmapPhaseToken(token, removedInt);
       const sibling = /^(0*)(\d+)\.(\d+)$/.exec(token);
@@ -3974,7 +3962,7 @@ function updateRoadmapAfterPhaseRemoval(
       }
     }
 
-    platformWriteSync(roadmapPath, content);
+    writeRemovalRoadmap(roadmapPath, content, beforeWrite);
     // #3685 / #3691: compare NORMALIZED bytes (what platformWriteSync actually
     // persists), not the raw pre-normalize `content` string, against the raw
     // pre-mutation `originalContent` read above — a raw `!==` here reports a
@@ -3982,12 +3970,34 @@ function updateRoadmapAfterPhaseRemoval(
     // different-but-equivalent shape than the already-normalized on-disk
     // original (same normalization-order artifact #3685 fixed at
     // cmdMilestoneComplete; see contentChangedAfterNormalize's own doc).
-    return contentChangedAfterNormalize(roadmapPath, originalContent, content);
+    return { updated: contentChangedAfterNormalize(roadmapPath, originalContent, content) };
   });
+}
+
+/**
+ * #7521: writes ROADMAP.md as `platformWriteSync` does and returns the text it wrote, which `beforeWrite`
+ * gets first. It is not read back: an edit by another program in that instant would count as the
+ * command's own, and be undone.
+ */
+function writeRemovalRoadmap(roadmapPath: string, content: string, beforeWrite: (text: string) => void): string {
+  const text = normalizeContent(roadmapPath, content, { prior: markdownWritePrior(roadmapPath) }).content;
+  beforeWrite(text);
+  platformWriteSync(roadmapPath, text, { verbatim: true });
+  return text;
+}
+
+/**
+ * #7521: the body of a ROADMAP.md rewrite that `phase remove` runs under the planning lock it already
+ * holds over its checks and its renames. The lock is not re-entrant, so it is not taken again here.
+ */
+function underCallersPlanningLock<T>(rewrite: () => T): T {
+  return rewrite();
 }
 
 interface PhaseRemoveOptions {
   force?: boolean;
+  /** When the command started, in ms since the epoch; the moment of the call where none is given (#7521). */
+  startedAt?: number;
 }
 
 /**
@@ -4025,11 +4035,12 @@ function renameBracketArtifactFiles(
   newId: { project: string; milestone: string; phase: string; subphase?: string },
   renamedFiles: { from: string; to: string }[],
   renamedFileCollisions: { from: string; to: string; displaced_to: string | null }[],
+  move: Mover,
 ): void {
   const oldToken = bracketArtifactToken(oldId);
   const newToken = bracketArtifactToken(newId);
   for (const file of fs.readdirSync(phaseDir)) {
-    if (!file.startsWith(oldToken) || !/^(?:[-.]|$)/.test(file.slice(oldToken.length))) continue;
+    if (!isBracketArtifact(oldToken, file)) continue;
     const newFileName = newToken + file.slice(oldToken.length);
     const source = path.join(phaseDir, file);
     const destination = path.join(phaseDir, newFileName);
@@ -4039,16 +4050,29 @@ function renameBracketArtifactFiles(
         renamedFileCollisions.push({ from: file, to: newFileName, displaced_to: null });
         continue;
       }
-      retryRenameSync(destination, path.join(phaseDir, displaced));
+      move(destination, path.join(phaseDir, displaced));
       renamedFileCollisions.push({ from: file, to: newFileName, displaced_to: displaced });
     }
-    retryRenameSync(source, destination);
+    move(source, destination);
     renamedFiles.push({ from: file, to: newFileName });
   }
 }
 
 type BracketRoadmapPhaseId = ReturnType<typeof parsePhaseId>;
 type BracketRenumberMapping = { oldId: BracketRoadmapPhaseId; newId: BracketRoadmapPhaseId };
+
+/** Whether a bracket removal gives this identity a new number. */
+function bracketRemovalRenumbers(
+  phase: number,
+  subphase: number | undefined,
+  removedInt: number,
+  removedSubphase: number | undefined,
+): boolean {
+  if (removedSubphase !== undefined) {
+    return phase === removedInt && subphase !== undefined && subphase > removedSubphase;
+  }
+  return phase > removedInt && !isSentinelPhaseId(phase);
+}
 
 /**
  * #4304: the ONE identity mapping shared by the disk rename
@@ -4100,12 +4124,8 @@ function computeBracketRenumberMapping(
     record(Number(id.phase), id.subphase === undefined ? undefined : Number(id.subphase));
   }
 
-  const filtered = [...identities.values()].filter(({ phase, subphase }) => {
-    if (removedSubphase !== undefined) {
-      return phase === removedInt && subphase !== undefined && subphase > removedSubphase;
-    }
-    return phase > removedInt && !isSentinelPhaseId(phase);
-  });
+  const filtered = [...identities.values()]
+    .filter(({ phase, subphase }) => bracketRemovalRenumbers(phase, subphase, removedInt, removedSubphase));
 
   filtered.sort((a, b) => (a.phase - b.phase) || ((a.subphase ?? 0) - (b.subphase ?? 0)));
 
@@ -4469,6 +4489,7 @@ function renameBracketPhases(
   phasesDir: string,
   context: BracketWriteContext,
   mapping: BracketRenumberMapping[],
+  move: Mover,
 ): {
   renamedDirs: { from: string; to: string }[];
   renamedFiles: { from: string; to: string }[];
@@ -4481,8 +4502,11 @@ function renameBracketPhases(
   for (const { item, newId, newDirName } of bracketRenameCandidates(phasesDir, context, mapping)) {
     // Recheck immediately before the rename as well as cmdPhaseRemove's
     // pre-mutation pass, closing the validation-to-use gap within this loop.
-    assertPhaseDirectoryDestinationSafe(phasesDir, newDirName, 'renumber into');
-    retryRenameSync(path.join(phasesDir, item.dir), path.join(phasesDir, newDirName));
+    // #7521: thrown, not printed: the caller undoes what was renamed and reports it all in one message.
+    assertPhaseDirectoryDestinationSafe(phasesDir, newDirName, 'renumber into', undefined, (message) => {
+      throw new Error(message);
+    });
+    move(path.join(phasesDir, item.dir), path.join(phasesDir, newDirName));
     renamedDirs.push({ from: item.dir, to: newDirName });
     renameBracketArtifactFiles(
       path.join(phasesDir, newDirName),
@@ -4490,6 +4514,7 @@ function renameBracketPhases(
       newId,
       renamedFiles,
       renamedFileCollisions,
+      move,
     );
   }
 
@@ -5288,6 +5313,7 @@ interface BracketRoadmapRemovalPlan {
   roadmapLinesRewritten: number;
   keptOriginalLines: { text: string; active: boolean }[];
   survivingTargetRows: string[];
+  targetTitle: string | null;
 }
 
 /**
@@ -5502,7 +5528,9 @@ function planBracketRoadmapRemoval(
     keptOriginalLines.push({ text: line.text, active: active && !historical });
   }
   content = rewritten.join('');
-  return { content, roadmapLinesRewritten, keptOriginalLines, survivingTargetRows };
+  // #7521: the removed phase's title, as the selected heading has it.
+  const targetTitle = /:\s*(.+)$/.exec(selectedTargetHeading?.text ?? '')?.[1] ?? null;
+  return { content, roadmapLinesRewritten, keptOriginalLines, survivingTargetRows, targetTitle };
 }
 
 /**
@@ -5519,8 +5547,9 @@ function updateRoadmapAfterBracketPhaseRemoval(
   context: BracketWriteContext,
   mapping: BracketRenumberMapping[],
   ctx: ProjectContext,
+  beforeWrite: (text: string) => void,
 ): BracketRoadmapRewriteResult {
-  return withPlanningLock(ctx, () => {
+  return underCallersPlanningLock(() => {
     const originalContent = fs.readFileSync(roadmapPath, 'utf-8');
     const targetId = bracketPhaseId(context, removedInt, removedSubphase);
     const { content, roadmapLinesRewritten, keptOriginalLines } = planBracketRoadmapRemoval(
@@ -5530,7 +5559,7 @@ function updateRoadmapAfterBracketPhaseRemoval(
       ctx,
     );
 
-    platformWriteSync(roadmapPath, content);
+    const written = writeRemovalRoadmap(roadmapPath, content, beforeWrite);
     // platformWriteSync's own markdown normalization (_normalizeMd) inserts
     // blank lines around headings/fences/lists and collapses runs of 3+
     // blank lines, so a KEPT line's position here can shift from its
@@ -5539,8 +5568,7 @@ function updateRoadmapAfterBracketPhaseRemoval(
     // line's text — so the Nth non-blank kept (original) line always
     // corresponds to the Nth non-blank persisted line; blank kept lines
     // are skipped entirely since they can never contain a tracked identity.
-    const persistedContent = fs.readFileSync(roadmapPath, 'utf-8');
-    const persistedNonBlankLineNumbers = splitRoadmapLineRecords(persistedContent)
+    const persistedNonBlankLineNumbers = splitRoadmapLineRecords(written)
       .filter((line) => line.text.trim() !== '')
       .map((line) => line.lineNumber);
 
@@ -5657,21 +5685,568 @@ function stateCurrentPhaseAffectedByBracketRemoval(
   return sameNumber(targetId) || mapping.some(({ oldId }) => sameNumber(oldId)) ? String(current).trim() : null;
 }
 
+/** A name as a `phase remove` refusal shows it: printable, and unable to end its own quotation. */
+function quotedName(name: string): string {
+  return JSON.stringify(planScanMod.printableName(name));
+}
+
+/** At most five quoted names, then how many are left out. */
+function quotedNameList(names: string[]): string {
+  const shown = names.slice(0, 5).map(quotedName).join(', ');
+  return names.length > 5 ? `${shown} and ${names.length - 5} more` : shown;
+}
+
+/** A link to a folder, or to nothing. A link to a file is not a phase folder. */
+function isFolderLink(linkPath: string): boolean {
+  try {
+    return fs.statSync(linkPath).isDirectory();
+  } catch {
+    return true;
+  }
+}
+
+/** A path that a removal would fail on half way: refused even with `--force`. */
+type PathBlock = { blocked: string; how: 'could not be listed' | 'cannot be changed' | 'cannot be read'; code: string };
+
+type SummaryFilesAtRisk =
+  | { files: string[]; uncounted: string[]; instances: string[] }
+  | PathBlock
+  /** A `plans` entry that holds nothing to lose: `--force` removes it. */
+  | { broken: string; problem: string };
+
+const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? 'unknown error';
+
+/** `target` when it does not grant `mode`; null when it does, or when it is not there. */
+function accessBlock(target: string, mode: number, how: PathBlock['how']): PathBlock | null {
+  try {
+    fs.accessSync(target, mode);
+    return null;
+  } catch (err) {
+    const code = codeOf(err);
+    return code === 'ENOENT' ? null : { blocked: target, how, code };
+  }
+}
+
+/** What a folder must grant for one of its entries to be deleted or renamed. */
+const CHANGE_ENTRIES = fs.constants.W_OK | fs.constants.X_OK;
+
+/** The entries of `dir`, once it can be listed and, if it has any, changed. An empty folder is its parent's concern. */
+function listChangeableFolder(dir: string): { entries: fs.Dirent[] } | PathBlock {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    return { blocked: dir, how: 'could not be listed', code: codeOf(err) };
+  }
+  return (entries.length > 0 ? accessBlock(dir, CHANGE_ENTRIES, 'cannot be changed') : null) ?? { entries };
+}
+
+/**
+ * Every entry below `dir` that is no folder, as a `/`-separated path from `dir`, once `dir` and every
+ * folder below it can be listed and changed: a delete fails half way on one that cannot be. Links are
+ * not followed, because the delete removes them as links. A folder that vanishes during the walk has
+ * nothing left to fail on.
+ */
+function listPhaseTree(dir: string): { files: string[] } | PathBlock {
+  const folder = listChangeableFolder(dir);
+  if ('blocked' in folder) return folder;
+  const files: string[] = [];
+  for (const entry of folder.entries) {
+    if (!entry.isDirectory()) {
+      files.push(entry.name);
+      continue;
+    }
+    const below = listPhaseTree(path.join(dir, entry.name));
+    if (!('blocked' in below)) files.push(...below.files.map((file) => `${entry.name}/${file}`));
+    else if (below.code !== 'ENOENT') return below;
+  }
+  return { files };
+}
+
+/** #7521: the name prefix that says a removal is not finished. `.removed-` is the finished one. */
+const UNFINISHED = phaseLocatorMod.UNFINISHED_REMOVAL_PREFIX;
+
+/**
+ * #7521: `phase remove` sets the target folder aside, in one step, before it renumbers anything,
+ * and deletes it last. `.planning/` is tried first, where no phase reader looks. The phases folder is
+ * the second place: for a `phases` on another filesystem, and for a folder that cannot be changed,
+ * which macOS renames only within its parent.
+ */
+function setFolderAside(folder: string, parents: string[]): { aside: string } | { code: string } {
+  // No other unfinished name is there: `phase remove` refuses first.
+  const name = `${UNFINISHED}${path.basename(folder)}`;
+  let code = '';
+  for (const parent of parents) {
+    const aside = path.join(parent, name);
+    try {
+      retryRenameSync(folder, aside);
+      return { aside };
+    } catch (err) {
+      if (renameTookEffect(folder, aside)) return { aside };
+      code = codeOf(err);
+    }
+  }
+  return { code };
+}
+
+/** One rename the renumbering made, so a later failure can take it back. */
+type Move = { from: string; to: string };
+
+/** Whether a rename that threw moved the entry all the same, going by the disk. */
+function renameTookEffect(from: string, to: string): boolean {
+  const there = (target: string): boolean => fs.lstatSync(target, { throwIfNoEntry: false }) !== undefined;
+  try {
+    return !there(from) && there(to);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * How `phase remove` puts ROADMAP.md back. `written` is what it writes, `before` until that is known.
+ * `link` is the target when ROADMAP.md was a link: the write replaces a link with a regular file and
+ * leaves the file it pointed to alone, so putting the link back restores it.
+ */
+interface RoadmapRewrite {
+  path: string;
+  backup: string;
+  link: string | null;
+  before: Buffer;
+  written: Buffer;
+}
+
+/**
+ * #7521: takes back what a failed `phase remove` changed: ROADMAP.md first, then the renames newest
+ * first, then the set-aside folder. It stops at the first thing it cannot take back, which leaves
+ * ROADMAP.md and the folder numbers agreeing with each other as far as it can. A ROADMAP.md that holds
+ * neither the bytes from before nor what this run is known to have written is left alone. `moved` and
+ * `aside` are emptied of what was taken back; `aside.from` is null for the empty marker of a phase
+ * with no folder. Returns whether everything was.
+ */
+function undoRemoval(
+  roadmap: RoadmapRewrite,
+  moved: Move[],
+  aside: { from: string | null; to: string | null },
+): { roadmapRestored: boolean; complete: boolean } {
+  let roadmapRestored = false;
+  try {
+    const current = fs.readFileSync(roadmap.path);
+    const changed = !current.equals(roadmap.before);
+    if (changed && !current.equals(roadmap.written)) return { roadmapRestored, complete: false };
+    if (roadmap.link !== null) {
+      if (!fs.lstatSync(roadmap.path).isSymbolicLink()) {
+        const link = `${roadmap.backup}.link`;
+        fs.symlinkSync(roadmap.link, link);
+        retryRenameSync(link, roadmap.path);
+      }
+    } else if (changed) {
+      retryRenameSync(roadmap.backup, roadmap.path);
+    }
+    roadmapRestored = true;
+    while (moved.length > 0) {
+      const { from, to } = moved[moved.length - 1];
+      if (entryTakenByAnother(to, from)) return { roadmapRestored, complete: false };
+      retryRenameSync(to, from);
+      moved.pop();
+    }
+    if (aside.to !== null) {
+      if (aside.from === null) fs.rmdirSync(aside.to);
+      else retryRenameSync(aside.to, aside.from);
+      aside.to = null;
+    }
+  } catch {
+    return { roadmapRestored, complete: false };
+  }
+  return { roadmapRestored, complete: true };
+}
+
+/** A `.removing-ROADMAP.md`, or its record, that stayed; `record` when the copy keeps the record too. */
+type RoadmapCopyLeft = { path: string; code: string; git_ignored: boolean; record?: string };
+
+/**
+ * #7521: deletes the ROADMAP.md copy, then the record, its own step: the removal or its undo is already
+ * complete. The record stays while the copy does, so the next run can still tell the case. What stays is
+ * reported and excluded from git, so a commit of all of `.planning/` does not carry it.
+ */
+function deleteRemovalFiles(ctx: ProjectContext, copy: string, record: string): RoadmapCopyLeft | null {
+  for (const file of [copy, record]) {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (err) {
+      const kept = file === copy ? [copy, record] : [record];
+      for (const each of kept) excludeFromGit(path.dirname(each), path.basename(each));
+      const relative = (each: string): string => toPosixPath(path.relative(ctx.projectRoot, each));
+      return {
+        path: relative(file),
+        code: codeOf(err),
+        git_ignored: kept.every((each) => isIgnoredByGit(path.dirname(each), path.basename(each))),
+        ...(file === copy ? { record: relative(record) } : {}),
+      };
+    }
+  }
+  return null;
+}
+
+/** `deleteRemovalFiles` once the removal is complete, with the warning about what stayed. */
+function removeRemovalFiles(ctx: ProjectContext, targetPhase: string, copy: string, record: string): RoadmapCopyLeft | null {
+  const left = deleteRemovalFiles(ctx, copy, record);
+  if (left) process.stderr.write(`Warning: phase ${targetPhase} is removed, but ${roadmapCopyNotice(left)}\n`);
+  return left;
+}
+
+// Node's clock can lag the time a file gets by this much: on Windows it reads a coarse system time.
+const CLOCK_LAG_MS = 16;
+
+/**
+ * #7521: why ROADMAP.md or the phases/ folder keeps a command that started at `startedAt` from removing a
+ * phase, null when both are older. A command started after another one is complete is a new request. A
+ * file time on a whole second may come from a file system that keeps no finer one, so the start is then
+ * taken to that second as well.
+ */
+function changedSinceStart(ctx: ProjectContext, planning: string, startedAt: number): string | null {
+  const times = ['ROADMAP.md', 'phases'].flatMap((name) => {
+    const file = path.join(planning, name);
+    const stats = fs.statSync(file, { throwIfNoEntry: false });
+    return stats === undefined ? [] : [{ name, file, time: stats.mtimeMs }];
+  });
+  const future = times.find(({ time }) => time - Date.now() > CLOCK_LAG_MS);
+  if (future) {
+    const again = future.name === 'phases' ? 'create a file in it and delete it' : 'save the file again';
+    return `${shownPath(ctx, future.file)} was modified at ${new Date(Math.round(future.time)).toISOString()}, which is in the future, `
+      + 'so it cannot be told whether another command changed the phases after this one was started. Nothing was changed. '
+      + `A clock may differ: check that no other command is running, then ${again}.`;
+  }
+  const changed = times.some(({ time }) => (time % 1000 === 0
+    ? time >= Math.floor(startedAt / 1000) * 1000
+    : time - startedAt > CLOCK_LAG_MS));
+  return changed
+    ? 'another command changed the phases after this one was started. Nothing was changed. '
+      + 'Check ROADMAP.md, then run it again if the phase is still to be removed.'
+    : null;
+}
+
+/**
+ * #7521: the last change a removal makes under its locks: the phases/ folder, or ROADMAP.md where there is
+ * none or its time cannot be set, is given the time of now, so a command started before this refuses. Where
+ * neither time can be set, the removal that is done does not fail.
+ */
+function stampRemoval(planning: string): void {
+  for (const name of ['phases', 'ROADMAP.md']) {
+    const now = Date.now();
+    // A whole second would be read as a coarse file time.
+    const stamp = new Date(now % 1000 === 0 ? now - 1 : now);
+    try {
+      fs.utimesSync(path.join(planning, name), stamp, stamp);
+      return;
+    } catch {
+      // The next one.
+    }
+  }
+}
+
+/** Which file `file` under `dir` is and how it was last written, so a rewritten one is told apart (#7521). */
+function removalFileInstance(dir: string, file: string): string {
+  try {
+    const { dev, ino, size, mtimeNs } = fs.lstatSync(path.join(dir, file), { bigint: true });
+    return `${file}\0${dev}:${ino}:${size}:${mtimeNs}`;
+  } catch {
+    return `${file}\0`;
+  }
+}
+
+/** What a message says about a copy that stayed. */
+function roadmapCopyNotice({ path: copy, code, git_ignored: ignored, record }: RoadmapCopyLeft): string {
+  return `${quotedName(copy)} could not be deleted (${code}). \`phase remove\` refuses while it is there: delete it by hand.`
+    + (record === undefined ? '' : ` ${quotedName(record)} stays with it: delete that too.`)
+    + (ignored ? '' : ' git does not ignore it.');
+}
+
+/** Whether the integer renumbering renames `file`, and by which prefix: the padded one, else the unpadded one. */
+function integerArtifactPrefix(item: RenameIntInfo, file: string): string | null {
+  const suffix = `${item.letter || ''}${item.decimal !== null ? `.${item.decimal}` : ''}`;
+  const padded = `${String(item.oldInt).padStart(2, '0')}${suffix}`;
+  if (file.startsWith(padded)) return padded;
+  // WARNING-3 (#3511 review): the directory match accepts an UNPADDED leading number (`\d+`), so a supported
+  // rename can pair a 2-padded dir with an unpadded-numbered artifact — dir `9-slug` holding `9-VERIFICATION.md`.
+  // The character after the unpadded prefix must be a separator (`-`, `.`) or end-of-name: unpadded prefix "1"
+  // must not match "10-…", nor "2" match "2FA-notes.md".
+  const unpadded = `${item.oldInt}${suffix}`;
+  return unpadded !== padded && file.startsWith(unpadded)
+    && (file.length === unpadded.length || /^[-.]/.test(file.slice(unpadded.length))) ? unpadded : null;
+}
+
+/** Whether the bracket renumbering renames `file`. */
+function isBracketArtifact(token: string, file: string): boolean {
+  return file.startsWith(token) && /^(?:[-.]|$)/.test(file.slice(token.length));
+}
+
+/**
+ * #7521: every summary file the `phase remove` delete guard refuses over. The guard asks whether the
+ * folder holds any record of finished work, at any depth, not how many plans are summarized:
+ * scanPhasePlans pairs summaries with plans in the root and `plans/` only, so a root-style name inside
+ * `plans/` is none of its own. `uncounted` are the files found by name alone. A missing `plans/` is
+ * normal.
+ */
+function summaryFilesAtRisk(phaseDir: string): SummaryFilesAtRisk {
+  const tree = listPhaseTree(phaseDir);
+  if ('blocked' in tree) return tree;
+  const plansDir = path.join(phaseDir, 'plans');
+  let nestedNames: string[] = [];
+  try {
+    nestedNames = fs.readdirSync(plansDir);
+  } catch (err) {
+    // A real `plans` folder was walked above; what fails here is a file or a link named `plans`.
+    const code = codeOf(err);
+    if (code === 'ENOTDIR') return { broken: plansDir, problem: 'is not a folder' };
+    if (code !== 'ENOENT') return { blocked: plansDir, how: 'could not be listed', code };
+    // A listed `plans` that reads as missing is a link that leads nowhere (#7392), not an absent folder.
+    if (tree.files.includes('plans')) return { broken: plansDir, problem: 'is a link that leads nowhere' };
+  }
+  const scan = scanPhasePlans(phaseDir);
+  const counted = scan.summaryFiles;
+  // The walk does not follow a linked `plans` folder, so its names are added here.
+  const named = tree.files.concat(nestedNames.map((name) => `plans/${name}`))
+    .filter((file) => planScanMod.isNamedAsSummary(file));
+  const files = [...new Set([...counted, ...named])];
+  return {
+    files,
+    uncounted: files.filter((file) => !counted.includes(file)),
+    instances: files.map((file) => removalFileInstance(phaseDir, file)),
+  };
+}
+
+/** A path under the project as a message names it. */
+function shownPath(ctx: ProjectContext, target: string): string {
+  return quotedName(toPosixPath(path.relative(ctx.projectRoot, target)));
+}
+
+/** #7521: a path that would fail the removal half way, refused before anything changes. */
+function refuseBlockedPath(ctx: ProjectContext, targetPhase: string, { blocked, how, code }: PathBlock): void {
+  error(`Phase ${targetPhase}: ${shownPath(ctx, blocked)} ${how} (${code}). Nothing was changed. Restore access to it, then retry.`);
+}
+
+/** What the part of `phase remove` under the planning lock leaves for the part after it. */
+interface PhaseRemoval {
+  /** Where the removed phase's folder waits to be deleted; null when the phase had none. */
+  setAside: string | null;
+  /** The summary files that folder held when it was checked, each as `removalFileInstance` saw it. */
+  summaries: string[];
+  copyLeft: RoadmapCopyLeft | null;
+  /** The ROADMAP.md copy and the record, kept while the set-aside folder still has its unfinished name. */
+  pending: { copy: string; record: string } | null;
+  report: {
+    removed: string;
+    directory_deleted: string | null;
+    renamed_directories: { from: string; to: string }[];
+    renamed_files: { from: string; to: string }[];
+    renamed_file_collisions: { from: string; to: string; displaced_to: string | null }[];
+    roadmap_updated: boolean;
+    roadmap_lines_rewritten?: number;
+    references_left_untouched?: number[];
+    state_updated: boolean;
+    warnings?: string[];
+  };
+}
+
+/**
+ * `readModifyWriteStateMd` for a caller that already holds the STATE.md lock, which is not re-entrant:
+ * the same composition `phase complete` runs under `withStateLock`.
+ */
+function rewriteStateUnderLock(ctx: ProjectContext, statePath: string, transform: (content: string) => string): boolean {
+  const before = platformReadBytesSync(statePath);
+  const content = before?.toString('utf-8') ?? '';
+  const modified = transform(content);
+  if (modified === content) return false;
+  const synced = syncAndPreserveStateMd(content, modified, statePath, ctx, {
+    resync: true,
+    deriveProgressKeys: false,
+    explicitProgressField: false,
+  });
+  try {
+    platformWriteSync(statePath, synced, { atomic: true });
+  } catch (err) {
+    // A rename that took effect and then threw: the file is written.
+    const now = platformReadBytesSync(statePath);
+    if (before === null || now === null || now.equals(before)) throw err;
+  }
+  return true;
+}
+
+/**
+ * #7521: `phase remove` holds the planning and STATE.md locks, taken in that order as `phase complete`
+ * takes them, from its first look at the disk to its last rewrite, so what it refuses over is what it
+ * changes, and a busy lock is a refusal with nothing changed. The delete runs after both are released.
+ */
 function cmdPhaseRemove(
   ctx: ProjectContext,
   targetPhase: string,
   options: PhaseRemoveOptions,
   raw: boolean,
 ): void {
+  const calledAt = Date.now();
   requireProjectContext(ctx, 'cmdPhaseRemove');
+  const startedAt = options?.startedAt ?? calledAt;
   if (!targetPhase) error('phase number required for phase remove');
 
-  const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
-  const phasesDir = path.join(planningDir(ctx), 'phases');
+  const planning = planningDir(ctx);
+  const roadmapPath = path.join(planning, 'ROADMAP.md');
 
   if (!fs.existsSync(roadmapPath)) error('ROADMAP.md not found');
+  // #7521: both are read and rewritten. A folder under either name fails that half way, and a FIFO
+  // there makes the read wait for a writer. A link to a regular file is a regular file.
+  for (const file of [roadmapPath, path.join(planning, 'STATE.md')]) {
+    const stats = fs.statSync(file, { throwIfNoEntry: false });
+    if (stats === undefined || stats.isFile()) continue;
+    const what = stats.isDirectory() ? 'a folder, not a file' : 'not a regular file';
+    error(`Phase ${targetPhase}: ${shownPath(ctx, file)} is ${what}. Nothing was changed.`);
+  }
+  // The lock, the set-aside folder and the rewritten ROADMAP.md and STATE.md are new entries there.
+  const unchangeable = accessBlock(planning, CHANGE_ENTRIES, 'cannot be changed');
+  if (unchangeable) refuseBlockedPath(ctx, targetPhase, unchangeable);
 
+  const statePath = path.join(planning, 'STATE.md');
+  let removal: PhaseRemoval | null = null;
+  try {
+    removal = withPlanningLock(ctx, () => withStateLock(statePath, () => {
+      const done = removePhaseFromPlanning(ctx, targetPhase, { ...options, startedAt }, raw);
+      if (done !== null) stampRemoval(planning);
+      return done;
+    }));
+  } catch (err) {
+    // Only taking the STATE.md lock can run out of a lock budget here. A planning lock that cannot be taken
+    // says why itself, as under `phase add`.
+    if ((err as { lockBudgetExceeded?: boolean }).lockBudgetExceeded !== true) throw err;
+    error(`Phase ${targetPhase}: ${shownPath(ctx, `${statePath}.lock`)} is held by another process. Nothing was changed. Retry when it is free.`);
+  }
+  if (removal === null) return;
+
+  const leftBehind = removal.setAside === null ? null
+    : deleteSetAsideFolder(ctx, targetPhase, removal.setAside, removal.summaries, removal.pending);
+  let { copyLeft } = removal;
+  if (removal.pending !== null) {
+    const { copy, record } = removal.pending;
+    if (leftBehind === null) {
+      copyLeft = removeRemovalFiles(ctx, targetPhase, copy, record);
+    } else if (leftBehind.code !== undefined) {
+      for (const file of [copy, record]) excludeFromGit(path.dirname(file), path.basename(file));
+    }
+  }
+  const { removed, directory_deleted, ...changes } = removal.report;
+  const left = {
+    ...(leftBehind ? { directory_left_behind: leftBehind } : {}),
+    ...(copyLeft ? { roadmap_copy_left_behind: copyLeft } : {}),
+  };
+  output({ removed, directory_deleted, ...left, ...changes }, raw);
+  // #3227: unconditional here because the ROADMAP.md rewrite above always runs before this line is
+  // reached; every refusal path (bad target, missing ROADMAP.md, --force-required, renumber failure)
+  // exits via `error()`, and the ambiguous-match case returns earlier without touching any file.
+  publishStateContract(ctx);
+}
+
+/**
+ * #7521: the delete is last. The phase is already removed, so a folder that stays is reported, not
+ * refused. A summary written or rewritten since the check stops the delete. A folder that only could not be deleted
+ * is excluded from git, so a command that commits all of `.planning/` does not bring the removed phase
+ * back; one that holds an unseen summary is left for git to offer.
+ */
+function deleteSetAsideFolder(
+  ctx: ProjectContext,
+  targetPhase: string,
+  setAside: string,
+  seen: string[],
+  pending: PhaseRemoval['pending'],
+): { path: string; code?: string; reason?: string; git_ignored: boolean; kept?: string[] } | null {
+  const relative = (target: string): string => toPosixPath(path.relative(ctx.projectRoot, target));
+  const shown = relative(setAside);
+  const [parent, name] = [path.dirname(setAside), path.basename(setAside)];
+  // A folder that kept its unfinished name still counts as one, and the ROADMAP.md copy and the record stay with it.
+  const kept = pending === null ? [] : [pending.copy, pending.record].map(relative);
+  const stays = pending === null ? {} : { kept };
+  const blocking = pending === null ? ''
+    : ` \`phase remove\` refuses while it is there. ${kept.map(quotedName).join(' and ')} stay with it: delete them too.`;
+  const warn = (what: string, ignored: boolean): void => {
+    const unhidden = ignored ? '' : ' git does not ignore that folder.';
+    process.stderr.write(`Warning: phase ${targetPhase} is removed, but ${what}${unhidden}${blocking}\n`);
+  };
+  const now = summaryFilesAtRisk(setAside);
+  if ('files' in now && now.instances.some((instance) => !seen.includes(instance))) {
+    const ignored = isIgnoredByGit(parent, name);
+    warn(`${quotedName(shown)} was not deleted: a summary was written into it after the check. Move what you need out of it, then delete it by hand.`, ignored);
+    return { path: shown, reason: 'summary_written_after_check', git_ignored: ignored, ...stays };
+  }
+  try {
+    fs.rmSync(setAside, { recursive: true, force: true });
+    return null;
+  } catch (err) {
+    const code = codeOf(err);
+    excludeFromGit(parent, name);
+    const ignored = isIgnoredByGit(parent, name);
+    warn(`${quotedName(shown)} could not be deleted (${code}). Delete it by hand.`, ignored);
+    return { path: shown, code, git_ignored: ignored, ...stays };
+  }
+}
+
+/**
+ * #7521: everything `phase remove` checks and changes under the planning lock. Returns null when the
+ * phase number names more than one folder, after reporting that and changing nothing.
+ */
+function removePhaseFromPlanning(
+  ctx: ProjectContext,
+  targetPhase: string,
+  options: PhaseRemoveOptions & { startedAt: number },
+  raw: boolean,
+): PhaseRemoval | null {
+  const planning = planningDir(ctx);
+  const roadmapPath = path.join(planning, 'ROADMAP.md');
+  const phasesDir = path.join(planning, 'phases');
+  const statePath = path.join(planning, 'STATE.md');
   const force = options.force || false;
+  const shown = (target: string): string => shownPath(ctx, target);
+  const refuseBlocked = (block: PathBlock): void => refuseBlockedPath(ctx, targetPhase, block);
+
+  // #7521: while an earlier removal is unfinished, a number may name another phase than it did, so
+  // the same command could delete the next one. `--force` does not pass this.
+  const unfinished = [planning, phasesDir].flatMap((dir) => {
+    try {
+      return fs.readdirSync(dir).filter((name) => name.startsWith(UNFINISHED)).map((name) => path.join(dir, name));
+    } catch (err) {
+      // A phases folder that cannot be listed is refused below, with its own message.
+      if (dir === planning) refuseBlocked({ blocked: dir, how: 'could not be listed', code: codeOf(err) });
+      return [];
+    }
+  });
+  if (unfinished.length > 0) {
+    const names = unfinished.map((target) => toPosixPath(path.relative(ctx.projectRoot, target)));
+    error(
+      `Phase ${targetPhase}: an earlier removal did not finish and left ${phaseLocatorMod.unfinishedRemovalList(names)}. `
+      + 'Later phases may already carry new numbers. Nothing was changed. Do not commit what is named. '
+      + phaseLocatorMod.unfinishedRemovalAdvice(planning, names),
+    );
+  }
+
+  // #7521: an unlisted phases folder reads as one with no phases, so the ROADMAP entry would be
+  // dropped while its folder stayed. Only a phases folder that is not there is empty.
+  let phaseEntries: fs.Dirent[] = [];
+  const listing = lookupPhaseInDir(phasesDir, null, {
+    candidates: (entries) => {
+      phaseEntries = entries;
+      return [];
+    },
+  });
+  const readError: NodeJS.ErrnoException | null = listing.readError;
+  if (readError && readError.code !== 'ENOENT') {
+    error(
+      `Cannot remove phase ${targetPhase}: ${shown(phasesDir)} could not be listed (${readError.code}), `
+      + 'so its phase folders are not known. Restore access to it, then retry.',
+    );
+  }
+  // A link that leads nowhere reads as missing too.
+  if (readError && fs.lstatSync(phasesDir, { throwIfNoEntry: false }) !== undefined) {
+    error(`Cannot remove phase ${targetPhase}: ${shown(phasesDir)} is a link that leads nowhere. Nothing was changed. Repair it, then retry.`);
+  }
+  // #7521: the same number may name another phase than it did when this command was typed.
+  const changed = changedSinceStart(ctx, planning, options.startedAt);
+  if (changed !== null) error(`Phase ${targetPhase}: ${changed}`);
   const removeConvention = resolvePhaseIdConvention(ctx);
   const removeContext = removeConvention === 'bracket'
     ? bracketWriteContext(ctx, loadConfig(ctx))
@@ -5719,15 +6294,38 @@ function cmdPhaseRemove(
     : subdirs;
   const directoryContext = phaseDirectoryOptions(ctx);
   // One pass, no bracket context, over the names listed above.
-  let { matches: phaseDirMatches } = lookupPhaseInDir(phasesDir, {
+  const dirQuery: Parameters<typeof lookupPhaseInDir>[1] = {
     normalized: removeConvention === 'bracket' ? normalized : phaseLookupQuery(targetPhase, directoryContext),
     legacyNormalized: undefined,
     convention: removeConvention === 'bracket' ? 'bracket' : undefined,
     bracketContext: undefined,
-  }, { directoryContext, candidates: candidateDirs });
+  };
+  const hasRequestedSlug = (dir: string): boolean =>
+    requestedSlug === undefined || bracketDirSlug(dir, parsePhaseId(dir)) === requestedSlug;
+
+  // #7521: a linked phase folder is listed as no folder, so only its ROADMAP entry would be removed.
+  const links = phaseEntries
+    .filter((entry) => entry.isSymbolicLink() && isFolderLink(path.join(phasesDir, entry.name)))
+    .map((entry) => entry.name);
+  const linkedMatches = lookupPhaseInDir(phasesDir, dirQuery, {
+    directoryContext,
+    candidates: removeContext ? bracketIdsAmong(links, removeContext).map(({ dir }) => dir) : links,
+  }).matches.filter(hasRequestedSlug);
+  const refuseLinkedMatches = (): void => {
+    if (linkedMatches.length === 0) return;
+    const named = quotedNameList(linkedMatches.map((dir) => toPosixPath(path.relative(ctx.projectRoot, path.join(phasesDir, dir)))));
+    error(
+      `Cannot remove phase ${targetPhase}: ${named} is a link, not a phase folder. `
+      + 'Nothing was changed. Remove the link by hand, then retry.',
+    );
+  };
+
+  let { matches: phaseDirMatches } = lookupPhaseInDir(phasesDir, dirQuery, { directoryContext, candidates: candidateDirs });
+  // Beside a folder of the same number, a link may be what a later folder would be renamed onto:
+  // the destination checks below say that, so they answer first.
+  if (phaseDirMatches.filter(hasRequestedSlug).length === 0) refuseLinkedMatches();
   if (removeContext && requestedSlug !== undefined) {
-    phaseDirMatches = phaseDirMatches.filter((dir) =>
-      bracketDirSlug(dir, parsePhaseId(dir)) === requestedSlug);
+    phaseDirMatches = phaseDirMatches.filter(hasRequestedSlug);
     if (phaseDirMatches.length !== 1) {
       error(`Cannot remove ${targetPhase}: its slug does not exactly match a directory for phase ${normalized}.`, ERROR_REASON.USAGE);
     }
@@ -5764,7 +6362,7 @@ function cmdPhaseRemove(
       },
       raw,
     );
-    return;
+    return null;
   }
   const targetDir = phaseDirMatches[0] || null;
   const customTarget = targetDir !== null && (directoryContext.directoryIds?.[targetDir] !== undefined
@@ -5802,16 +6400,27 @@ function cmdPhaseRemove(
     }
   }
 
-  if (targetDir && !force) {
-    // #3183: canonical summary set (root+nested) from the single owner —
-    // a root-only readdirSync filter left nested (#3139 layout) summaries
-    // invisible, letting a phase with completed nested work be deleted
-    // without --force.
-    const summaryCount = scanPhasePlans(path.join(phasesDir, targetDir)).summaryFiles.length;
-    if (summaryCount > 0) {
-      error(
-        `Phase ${targetPhase} has ${summaryCount} executed plan(s). Use --force to remove anyway.`,
-      );
+  let checkedSummaries: string[] = [];
+  if (targetDir) {
+    const summaries = summaryFilesAtRisk(path.join(phasesDir, targetDir));
+    if ('files' in summaries) checkedSummaries = summaries.instances;
+    if ('blocked' in summaries) {
+      refuseBlocked(summaries);
+    } else if (!force) {
+      if ('broken' in summaries) {
+        error(
+          `Phase ${targetPhase}: ${shown(summaries.broken)} ${summaries.problem}, so no summaries can be read `
+          + 'from it. Repair it, or use --force to remove anyway.',
+        );
+      } else if (summaries.files.length > 0) {
+        // Only the summaries the scan counts are called executed plans; a name alone says no more than it does.
+        const executed = summaries.files.length - summaries.uncounted.length;
+        const byName = quotedNameList(summaries.uncounted);
+        const named = `with "summary" in their name may record finished work: ${byName}.`;
+        error(executed > 0
+          ? `Phase ${targetPhase} has ${executed} executed plan(s). Use --force to remove anyway.${byName ? ` Files ${named}` : ''}`
+          : `Phase ${targetPhase}: files ${named} Use --force to remove anyway.`);
+      }
     }
   }
 
@@ -5935,6 +6544,7 @@ function cmdPhaseRemove(
     }
   }
 
+  let bracketTitle: string | null = null;
   if (removeContext) {
     const targetId = bracketPhaseId(removeContext, removedInt, removedSubphase);
     const unrepresentable = unrepresentableBracketIdsAffectedByRemoval(
@@ -5953,6 +6563,7 @@ function cmdPhaseRemove(
     }
 
     const plan = planBracketRoadmapRemoval(roadmapContentBeforeRemoval!, targetId, bracketMapping, ctx);
+    bracketTitle = plan.targetTitle;
     if (plan.survivingTargetRows.length > 0) {
       error(
         `Cannot remove phase ${normalized}: ROADMAP.md has table row(s) keyed by ${renderPhaseId(targetId)} `
@@ -6001,14 +6612,162 @@ function cmdPhaseRemove(
 
   // #6643: plan every directory rename before the first delete, so a destination the renumbering cannot take
   // (a directory or file already there, or two sources onto one name) refuses with the planning tree untouched.
-  const renamePlan: { from: string; to: string }[] = removeContext || customTarget || milestoneRemoval ? [] : isDecimal
-    ? selectDecimalRenames(subdirs, parseInt(normalized.split('.')[0], 10), parseInt(normalized.split('.')[1], 10), directoryContext)
-      .map((item) => ({ from: item.dir, to: decimalRenameDirName(item) }))
-    : selectIntegerRenames(subdirs, parseInt(normalized, 10), directoryContext)
-      .map((item) => ({ from: item.dir, to: integerRenameDirName(item) }));
-  assertRenamesCollisionFree(phasesDir, subdirs, targetDir, renamePlan);
+  // Each entry says which files inside the folder the renumbering renames.
+  const renamePlan: { from: string; to: string; renames: (file: string) => boolean }[] =
+    removeContext || customTarget || milestoneRemoval ? [] : isDecimal
+      ? selectDecimalRenames(subdirs, parseInt(normalized.split('.')[0], 10), parseInt(normalized.split('.')[1], 10), directoryContext)
+        .map((item) => ({
+          from: item.dir,
+          to: decimalRenameDirName(item),
+          renames: (file) => file.includes(`${parseInt(normalized.split('.')[0], 10)}.${item.oldDecimal}`),
+        }))
+      : selectIntegerRenames(subdirs, parseInt(normalized, 10), directoryContext)
+        .map((item) => ({ from: item.dir, to: integerRenameDirName(item), renames: (file) => integerArtifactPrefix(item, file) !== null }));
 
-  if (targetDir) fs.rmSync(path.join(phasesDir, targetDir), { recursive: true, force: true });
+  // #7521: the renames pass over a linked phase folder, so it would keep a number that is no longer its own.
+  let renumberedLinks: string[] = [];
+  if (removeContext) {
+    renumberedLinks = bracketIdsAmong(links, removeContext)
+      .filter(({ id }) => bracketRemovalRenumbers(
+        Number(id.phase), id.subphase === undefined ? undefined : Number(id.subphase), removedInt, removedSubphase,
+      ))
+      .map(({ dir }) => dir);
+  } else if (!customTarget && !milestoneRemoval) {
+    renumberedLinks = (isDecimal
+      ? selectDecimalRenames(links, parseInt(normalized.split('.')[0], 10), parseInt(normalized.split('.')[1], 10), directoryContext)
+      : selectIntegerRenames(links, parseInt(normalized, 10), directoryContext)).map(({ dir }) => dir);
+  }
+  if (renumberedLinks.length > 0) {
+    const named = quotedNameList(renumberedLinks.map((dir) => toPosixPath(path.relative(ctx.projectRoot, path.join(phasesDir, dir)))));
+    error(
+      `Cannot remove phase ${targetPhase}: the removal renumbers ${named}, and a link keeps its old number. `
+      + 'Nothing was changed. Move the folder it points to into its place, or remove the link by hand, then retry.',
+    );
+  }
+  assertRenamesCollisionFree(phasesDir, subdirs, targetDir, renamePlan);
+  refuseLinkedMatches();
+  // #7521: whatever the delete, the renames or the rewrites would fail on is refused before the first of them.
+  const toRenumber = removeContext
+    ? bracketRenameCandidates(phasesDir, removeContext, bracketMapping).map(({ item, newDirName }) => {
+      const token = bracketArtifactToken(item.id);
+      return { from: item.dir, to: newDirName, renames: (file: string) => isBracketArtifact(token, file) };
+    })
+    : renamePlan;
+  // A renumbered folder must be listable, and changeable only when a file inside it is renamed too.
+  for (const { from, renames } of toRenumber) {
+    const dir = path.join(phasesDir, from);
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch (err) {
+      if (codeOf(err) !== 'ENOENT') refuseBlocked({ blocked: dir, how: 'could not be listed', code: codeOf(err) });
+    }
+    const block = names.some(renames) ? accessBlock(dir, CHANGE_ENTRIES, 'cannot be changed') : null;
+    if (block) refuseBlocked(block);
+  }
+  const blockedPath = [
+    targetDir || toRenumber.length > 0 ? accessBlock(phasesDir, CHANGE_ENTRIES, 'cannot be changed') : null,
+    accessBlock(roadmapPath, fs.constants.R_OK, 'cannot be read'),
+    accessBlock(statePath, fs.constants.R_OK, 'cannot be read'),
+  ].find((block) => block !== null);
+  if (blockedPath) refuseBlocked(blockedPath);
+
+  // What a failed step is taken back from. STATE.md is written last, and atomically, so a write of it
+  // that fails leaves its bytes as they were. A copy of ROADMAP.md is put in `.planning/` before the
+  // first rename, so restoring it is one rename that needs no space, and after a kill the bytes from
+  // before are there. Beside it, a record of what is about to be done tells the cases of a kill apart.
+  const backup = path.join(planning, phaseLocatorMod.UNFINISHED_REMOVAL_ROADMAP);
+  const recordPath = path.join(planning, phaseLocatorMod.UNFINISHED_REMOVAL_RECORD);
+  // The id the ROADMAP.md entry of a numbered or custom phase is found by.
+  const roadmapId = directoryContext.directoryIds?.[targetDir ?? '']
+    ?? (targetDir ? phaseIdMod.customDirectoryCandidates(targetDir, directoryContext)[0] : undefined)
+    ?? targetPhase;
+  const roadmapEntry = fs.lstatSync(roadmapPath);
+  const roadmapLink = roadmapEntry.isSymbolicLink() ? fs.readlinkSync(roadmapPath) : null;
+  const roadmapBefore = fs.readFileSync(roadmapPath);
+  const rewrite: RoadmapRewrite = { path: roadmapPath, backup, link: roadmapLink, before: roadmapBefore, written: roadmapBefore };
+  const moved: Move[] = [];
+  const move: Mover = (from, to) => {
+    try {
+      retryRenameSync(from, to);
+    } catch (err) {
+      if (renameTookEffect(from, to)) moved.push({ from, to });
+      throw err;
+    }
+    moved.push({ from, to });
+  };
+
+  // #7521: the marker: the phase's folder under its unfinished name, or an empty folder for a phase
+  // that has none. It is there from here to the last rewrite.
+  const aside: { from: string | null; to: string | null } = { from: targetDir ? path.join(phasesDir, targetDir) : null, to: null };
+  const record: Parameters<typeof phaseLocatorMod.removalRecordBytes>[0] = {
+    version: 1,
+    phase: removeContext ? renderPhaseId(bracketPhaseId(removeContext, removedInt, removedSubphase)) : targetPhase,
+    title: removeContext ? bracketTitle : roadmapParserMod.getRoadmapPhaseInternal(ctx, roadmapId)?.phase_name ?? null,
+    renames: toRenumber.map(({ from, to }) => [from, to]),
+    before: phaseLocatorMod.removalHash(roadmapBefore),
+  };
+  const mode = fs.statSync(roadmapPath).mode & 0o777;
+  const saveRecord = (): void => platformRestoreFileSync(recordPath, phaseLocatorMod.removalRecordBytes(record), { mode });
+  const giveUp = (target: string, what: string, code: string): void => {
+    deleteRemovalFiles(ctx, backup, recordPath);
+    error(`Phase ${targetPhase}: ${shown(target)} ${what} (${code}). Nothing was changed. Restore access to it, then retry.`);
+  };
+  // The record first: whatever is cut from here on, there is one to read.
+  try {
+    saveRecord();
+  } catch (err) {
+    giveUp(recordPath, 'could not be written', codeOf(err));
+  }
+  try {
+    platformRestoreFileSync(backup, roadmapBefore, { mode });
+  } catch (err) {
+    giveUp(backup, 'could not be written', codeOf(err));
+  }
+  if (aside.from !== null) {
+    const result = setFolderAside(aside.from, [planning, phasesDir]);
+    if ('aside' in result) aside.to = result.aside;
+    else giveUp(aside.from, 'could not be renamed', result.code);
+  } else {
+    const marker = path.join(planning, `${UNFINISHED}phase-${normalized.replace(/[^A-Za-z0-9.-]/g, '-')}`);
+    try {
+      fs.mkdirSync(marker);
+      aside.to = marker;
+    } catch (err) {
+      giveUp(marker, 'could not be created', codeOf(err));
+    }
+  }
+
+  let step = `Failed to renumber phase directories after removing phase ${targetPhase}`;
+  /** #7521: a failed step is undone; only when the undo fails does the command stop part way. */
+  const abandon = (failure: unknown): never => {
+    const why = `${step}: ${planScanMod.printableName(failure instanceof Error ? failure.message : String(failure))}.`;
+    const { roadmapRestored, complete } = undoRemoval(rewrite, moved, aside);
+    if (complete) {
+      const copy = deleteRemovalFiles(ctx, backup, recordPath);
+      return error(`${why} Nothing was changed.${copy ? ` ${roadmapCopyNotice(copy)}` : ''}`);
+    }
+    const renamed = moved.map(({ from, to }) => `${shown(to)} is still renamed from ${shown(from)}`);
+    const asideIs = (at: string): string => (aside.from === null
+      ? `${shown(at)} marks the unfinished removal`
+      : `the removed phase's folder is at ${shown(at)}${isIgnoredByGit(path.dirname(at), path.basename(at)) ? '' : ', and git does not ignore that folder'}`);
+    const left = [
+      ...(roadmapRestored ? [] : [
+        `${shown(roadmapPath)} was not restored`
+        + (fs.existsSync(backup) ? ` (its bytes from before are in ${shown(backup)})` : ''),
+      ]),
+      ...renamed.slice(0, 5),
+      ...(renamed.length > 5 ? [`${renamed.length - 5} more renames were not taken back`] : []),
+      ...(aside.to === null ? [] : [asideIs(aside.to)]),
+    ];
+    return error(
+      `${why} The removal stopped part way and could not be undone: ${left.join('; ')}. `
+      + 'Do not run this command again until that is put right: later phases may already carry new numbers.',
+    );
+  };
+  const attempt = <T,>(change: () => T): T => {
+    try { return change(); } catch (e) { return abandon(e); }
+  };
 
   let renamedDirs: { from: string; to: string }[] = [];
   let renamedFiles: { from: string; to: string }[] = [];
@@ -6022,6 +6781,7 @@ function cmdPhaseRemove(
         phasesDir,
         removeContext,
         bracketMapping,
+        move,
       );
       renamedDirs = renamed.renamedDirs;
       renamedFiles = renamed.renamedFiles;
@@ -6032,31 +6792,31 @@ function cmdPhaseRemove(
         parseInt(normalized.split('.')[0], 10),
         parseInt(normalized.split('.')[1], 10),
         directoryContext,
+        move,
       );
       renamedDirs = renamed.renamedDirs;
       renamedFiles = renamed.renamedFiles;
       renamedFileCollisions = renamed.renamedFileCollisions;
     } else if (!customTarget && !milestoneRemoval) {
-      const renamed = renameIntegerPhases(phasesDir, parseInt(normalized, 10), directoryContext);
+      const renamed = renameIntegerPhases(phasesDir, parseInt(normalized, 10), directoryContext, move);
       renamedDirs = renamed.renamedDirs;
       renamedFiles = renamed.renamedFiles;
       renamedFileCollisions = renamed.renamedFileCollisions;
     }
   } catch (e) {
-    // #2245 audit (was ERROR-HIDING): renameDecimalPhases/renameIntegerPhases
-    // rename subsequent phase directories ON DISK one at a time — a mid-loop
-    // failure leaves SOME directories already renumbered and others not, with
-    // no way to recover which (the callee's own renamedDirs/renamedFiles never
-    // reach this scope when it throws). Silently swallowing this and falling
-    // through to updateRoadmapAfterPhaseRemoval below used to rewrite
-    // ROADMAP.md's phase numbers assuming the ENTIRE renumbering succeeded,
-    // permanently desyncing ROADMAP.md from the actual (partially-renamed)
-    // on-disk directory names. Surface loud instead of compounding it.
-    const msg = e instanceof Error ? e.message : String(e);
-    error(`Failed to renumber phase directories after removing phase ${targetPhase}: ${msg}`);
+    // #2245 audit (was ERROR-HIDING): the renames run ON DISK one at a time, so a mid-loop
+    // failure leaves SOME directories renumbered and others not. Falling through to the ROADMAP
+    // rewrite would number it as if ALL of them were. `moved` holds what was renamed, for the undo.
+    abandon(e);
   }
 
-  const bracketRoadmapRewrite = removeContext
+  step = `Failed to remove phase ${targetPhase}`;
+  const beforeRoadmapWrite = (text: string): void => {
+    rewrite.written = Buffer.from(text);
+    record.after = phaseLocatorMod.removalHash(rewrite.written);
+    saveRecord();
+  };
+  const bracketRoadmapRewrite = attempt(() => (removeContext
     ? updateRoadmapAfterBracketPhaseRemoval(
       roadmapPath,
       removedInt,
@@ -6064,25 +6824,24 @@ function cmdPhaseRemove(
       removeContext,
       bracketMapping,
       ctx,
+      beforeRoadmapWrite,
     )
-    : null;
+    : null));
   const progressWarnings: string[] = [];
-  const roadmapUpdated = bracketRoadmapRewrite
-    ? bracketRoadmapRewrite.updated
-    : updateRoadmapAfterPhaseRemoval(
+  const roadmapRewritten: { updated: boolean } = bracketRoadmapRewrite
+    ?? attempt(() => updateRoadmapAfterPhaseRemoval(
       roadmapPath,
-      directoryContext.directoryIds?.[targetDir ?? '']
-        ?? (targetDir ? phaseIdMod.customDirectoryCandidates(targetDir, directoryContext)[0] : undefined)
-        ?? targetPhase,
+      roadmapId,
       isDecimal,
       parseInt(normalized, 10),
       ctx,
       customTarget,
       stableIds,
       progressWarnings,
-    );
+      beforeRoadmapWrite,
+    ));
+  const roadmapUpdated = roadmapRewritten.updated;
 
-  const statePath = path.join(planningDir(ctx), 'STATE.md');
   let stateUpdated = false;
   if (fs.existsSync(statePath)) {
     // #2640: report whether STATE.md content actually changed, not just file
@@ -6091,7 +6850,8 @@ function cmdPhaseRemove(
     // (#948) doesn't skip the frontmatter resync — without that, the
     // progress.* frontmatter block stays stale when the body has no
     // 'Total Phases:' or 'of N' phrase.
-    stateUpdated = readModifyWriteStateMd(
+    stateUpdated = attempt(() => rewriteStateUnderLock(
+      ctx,
       statePath,
       (stateContent: string) => {
         let modified = stateContent;
@@ -6113,6 +6873,14 @@ function cmdPhaseRemove(
             /(\bof\s+)(\d+)(\s*(?:\(|phases?))/i,
             `$1${Math.max(0, parseInt(ofMatch[2], 10) - 1)}$3`,
           );
+        }
+        // #7521: the position line may give its total with neither `(` nor `phases` after it, which the
+        // match above does not take, so it never counts this line a second time.
+        for (const field of ['Current Phase', 'Phase']) {
+          const position = /^(\S+\s+of\s+)(\d+)(?!\.?\d|\s*(?:\(|phases?))(.*)$/i.exec(stateExtractField(modified, field) ?? '');
+          if (!position) continue;
+          const [, head, total, tail] = position;
+          modified = stateReplaceField(modified, field, `${head}${Math.max(0, parseInt(total, 10) - 1)}${tail}`) || modified;
         }
         // #2640: if neither body field was found, the transform is a no-op.
         // readModifyWriteStateMd's no-op guard (#948) would then skip the
@@ -6155,12 +6923,38 @@ function cmdPhaseRemove(
         }
         return modified;
       },
-      ctx,
-    );
+    ));
   }
 
-  output(
-    {
+  // #7521: ROADMAP.md and STATE.md are written, and the record says so: a later refusal needs that where
+  // ROADMAP.md reads the same before and after. A record that cannot be rewritten does not undo a removal
+  // that is complete.
+  record.stage = 'written';
+  try { saveRecord(); } catch { /* it is deleted below */ }
+
+  // The marker gets its finished name, so it stops counting as unfinished. Should that rename fail, the
+  // removal is complete all the same: the folder is deleted under this name. Then the copy and the record go.
+  let setAside = aside.to!;
+  const finished = path.join(
+    path.dirname(setAside),
+    `.removed-${path.basename(setAside).slice(UNFINISHED.length)}-${crypto.randomBytes(4).toString('hex')}`,
+  );
+  try {
+    retryRenameSync(setAside, finished);
+    setAside = finished;
+  } catch {
+    if (renameTookEffect(setAside, finished)) setAside = finished;
+  }
+  // A folder that kept its unfinished name still counts as one, so the record stays until it is gone.
+  const pending = path.basename(setAside).startsWith(UNFINISHED) ? { copy: backup, record: recordPath } : null;
+  const copyLeft = pending === null ? removeRemovalFiles(ctx, targetPhase, backup, recordPath) : null;
+
+  return {
+    setAside,
+    summaries: checkedSummaries,
+    copyLeft,
+    pending,
+    report: {
       removed: targetPhase,
       directory_deleted: targetDir,
       renamed_directories: renamedDirs,
@@ -6180,14 +6974,7 @@ function cmdPhaseRemove(
       state_updated: stateUpdated,
       ...(progressWarnings.length > 0 ? { warnings: progressWarnings } : {}),
     },
-    raw,
-  );
-  // #3227: unconditional here because `updateRoadmapAfterPhaseRemoval` above
-  // always rewrites ROADMAP.md before this line is reached; every refusal path
-  // (bad target, missing ROADMAP.md, --force-required, renumber failure) exits
-  // via `error()`, and the ambiguous-match case exits via an earlier `return`
-  // before any file is touched.
-  publishStateContract(ctx);
+  };
 }
 
 interface WriteSpec {

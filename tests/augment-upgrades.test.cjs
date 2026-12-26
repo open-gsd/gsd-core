@@ -133,15 +133,130 @@ test('mergeGsdMcpServerIntoSettings preserves a pre-existing unrelated mcpServer
   assert.equal(Object.keys(settings.mcpServers).length, 2, 'both entries present');
 });
 
-test('mergeGsdMcpServerIntoSettings recovers a corrupted (non-object) mcpServers field', () => {
-  const settingsArrayCase = { mcpServers: ['not', 'an', 'object'] };
-  mergeGsdMcpServerIntoSettings(settingsArrayCase);
-  assert.ok(settingsArrayCase.mcpServers.gsd, 'array mcpServers must be recovered to an object with gsd set');
+// #7517: replacing it with {} lost the user's value.
+for (const value of [['not', 'an', 'object'], 'a-string', 7, false]) {
+  test(`mergeGsdMcpServerIntoSettings leaves an mcpServers of ${JSON.stringify(value)} as it is`, () => {
+    const settings = { mcpServers: structuredClone(value) };
+    mergeGsdMcpServerIntoSettings(settings);
+    assert.deepEqual(settings, { mcpServers: value });
+  });
+}
 
-  const settingsStringCase = { mcpServers: 'corrupted-string' };
-  mergeGsdMcpServerIntoSettings(settingsStringCase);
-  assert.ok(settingsStringCase.mcpServers.gsd, 'non-object mcpServers must be recovered to an object with gsd set');
+test('mergeGsdMcpServerIntoSettings fills a null mcpServers', () => {
+  const settings = { mcpServers: null };
+  mergeGsdMcpServerIntoSettings(settings);
+  assert.ok(settings.mcpServers.gsd);
 });
+
+// #7517: an event list of another kind was replaced on install, and uninstall crashed on it.
+test('augment --global uninstall leaves a hooks event that is no list, and succeeds', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7517-unhook-'));
+  t.after(() => cleanup(root));
+  const text = '{"hooks":{"SessionStart":"x"}}\n';
+  fs.writeFileSync(path.join(root, 'settings.json'), text);
+
+  const result = runNode([INSTALL_SCRIPT, '--augment', '--global', '--config-dir', root, '--uninstall'], {
+    env: installerEnv(isolatedEnv({ home: root })),
+    timeoutMs: INSTALL_TIMEOUT_MS,
+  });
+
+  assert.strictEqual(result.exitCode, 0, `uninstall failed: ${result.stderr}`);
+  assert.equal(fs.readFileSync(path.join(root, 'settings.json'), 'utf8'), text);
+});
+
+/** Run the installer for `runtime` on a config folder whose settings.json holds `text`. */
+function installOver(t, runtime, text, extraArgs = []) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7517-events-'));
+  t.after(() => cleanup(root));
+  const settingsPath = path.join(root, 'settings.json');
+  fs.writeFileSync(settingsPath, text);
+  const run = (args) => runNode([INSTALL_SCRIPT, `--${runtime}`, '--global', '--config-dir', root, ...args], {
+    env: installerEnv(isolatedEnv({ home: root })),
+    timeoutMs: INSTALL_TIMEOUT_MS,
+  });
+  const result = run(extraArgs);
+  assert.strictEqual(result.exitCode, 0, `install failed: ${result.stderr}`);
+  return { result, run, read: () => JSON.parse(fs.readFileSync(settingsPath, 'utf8')) };
+}
+
+// #7517: an event value GSD adds to that is no list is replaced, as before, and the line names the key and the kind.
+// SubagentStart is registered for qwen and codebuddy only; uninstall takes GSD's entries out of it again.
+for (const runtime of ['qwen', 'codebuddy']) {
+  test(`${runtime} install replaces a SubagentStart value that is no list, says so, and uninstall removes GSD's entry`, (t) => {
+    const { result, run, read } = installOver(t, runtime, '{"hooks":{"SubagentStart":"private-value"}}\n');
+
+    assert.ok(Array.isArray(read().hooks.SubagentStart));
+    const lines = result.stdout.split('\n').filter((line) => line.includes('hooks.SubagentStart') && line.includes('a string'));
+    assert.strictEqual(lines.length, 1, result.stdout);
+    assert.ok(!result.stdout.includes('private-value'), result.stdout);
+
+    assert.strictEqual(run(['--uninstall']).exitCode, 0);
+    assert.ok(!JSON.stringify(read().hooks ?? {}).includes('gsd-'), JSON.stringify(read()));
+  });
+}
+
+// #7517: another runtime's event name is not this install's to judge.
+test('claude install registers its hooks beside an AfterTool value that is no list', (t) => {
+  const { result, read } = installOver(t, 'claude', '{"hooks":{"AfterTool":"x"}}\n');
+
+  assert.strictEqual(read().hooks.AfterTool, 'x');
+  assert.ok(JSON.stringify(read().hooks).includes('gsd-write-guard'), result.stdout);
+});
+
+// #7517: under an event GSD never adds to, a user's command that only names a GSD script is not GSD's.
+test('uninstall keeps a user command naming a GSD script under events GSD does not add to', (t) => {
+  const hooks = Object.fromEntries(['UserPromptSubmit', 'SessionEnd', 'Notification'].map((event) =>
+    [event, [{ hooks: [{ type: 'command', command: `sha256sum /opt/audit/gsd-write-guard.js # ${event}` }] }]]));
+  const { run, read } = installOver(t, 'claude', JSON.stringify({ hooks }));
+
+  assert.strictEqual(run(['--uninstall']).exitCode, 0);
+
+  assert.deepStrictEqual(read().hooks, hooks);
+});
+
+const GUARDS_NOT_REGISTERED = /write and secret-read guards[^\n]*not registered/;
+
+test('claude install over a local settings file that cannot be parsed says the guards are not registered', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7517-local-'));
+  t.after(() => cleanup(root));
+  fs.mkdirSync(path.join(root, '.claude'));
+  fs.writeFileSync(path.join(root, '.claude', 'settings.local.json'), '{oops');
+
+  const result = runNode([INSTALL_SCRIPT, '--claude', '--local'], {
+    cwd: root,
+    env: installerEnv(isolatedEnv({ home: root })),
+    timeoutMs: INSTALL_TIMEOUT_MS,
+  });
+
+  assert.strictEqual(result.exitCode, 0, `install failed: ${result.stderr}`);
+  assert.match(result.stdout, GUARDS_NOT_REGISTERED);
+});
+
+test('claude install over a hooks value that is no object says the guards are not registered and names the key', (t) => {
+  const { result, read } = installOver(t, 'claude', '{"hooks":"x"}\n');
+
+  assert.deepStrictEqual(read(), { hooks: 'x' });
+  assert.match(result.stdout, /write and secret-read guards[^\n]*not registered[^\n]*`hooks`/);
+});
+
+// #7517: a settings.json that cannot be parsed, holds no object, or whose `hooks` is no object, is left as it is, and
+// the install says the guards are not registered; a `null` file reads as empty (readSettings).
+for (const text of ['["a"]\n', '"str"\n', '7\n', '{oops\n', '{"hooks":"x"}\n', '{"hooks":["a"]}\n', '{"hooks":7}\n']) {
+  test(`augment --global install leaves a settings.json holding ${text.trim()} as it is`, (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7517-settings-'));
+    t.after(() => cleanup(root));
+    fs.writeFileSync(path.join(root, 'settings.json'), text);
+
+    const result = runNode([INSTALL_SCRIPT, '--augment', '--global', '--config-dir', root], {
+      env: installerEnv(isolatedEnv({ home: root })),
+      timeoutMs: INSTALL_TIMEOUT_MS,
+    });
+
+    assert.strictEqual(result.exitCode, 0, `install failed: ${result.stderr}`);
+    assert.equal(fs.readFileSync(path.join(root, 'settings.json'), 'utf8'), text);
+    assert.match(result.stdout, GUARDS_NOT_REGISTERED);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // UPGRADE 3: MCP companion config — live install (both scopes) proves the
