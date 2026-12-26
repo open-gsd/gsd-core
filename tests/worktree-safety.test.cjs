@@ -3927,7 +3927,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     describe('a folder path with control characters in the messages of a blocked entry', () => {
       // Windows takes no control character in a file name.
       const folderSuffix = isWindows ? '\u202E' : '\u202E\u001b';
-      const written = (p) => p.replace('\u202E', '\\u202e').replace('\u001b', '\\u001b');
+      const written = (p) => p.replaceAll('\u202E', '\\u202e').replaceAll('\u001b', '\\u001b');
 
       function assertWritten(fx, result, rest) {
         const entry = result.entries[0];
@@ -3956,6 +3956,83 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return fs.statSync(looks > 1 ? fx.root : p);
         };
         assertWritten(fx, executeWorktreeWaveCleanupPlan(fx.plan, { statSync }), 'reappeared after being accepted as absent');
+      });
+
+      test('a folder that still exists after its half-removed teardown', (t) => {
+        const fx = buildWave(t, ['rm1'], { folderSuffix });
+        const wt = fx.entries[0].worktree_path;
+        fs.unlinkSync(path.join(wt, '.git'));
+        // The teardown removes the folder; the look after it still finds something there.
+        const statSync = (p) => fs.statSync(p === wt ? fx.root : p);
+        assertWritten(fx, executeWorktreeWaveCleanupPlan(fx.plan, { statSync }), 'still exists after its removal');
+      });
+
+      test('a folder that lost .git under the wave and is no longer registered', (t) => {
+        const fx = buildWave(t, ['rm1'], { folderSuffix });
+        const wt = fx.entries[0].worktree_path;
+        const execGit = (args, opts) => {
+          if (args.includes('--diff-filter=D')) fs.unlinkSync(path.join(wt, '.git'));
+          const real = execGitSeam(args, opts);
+          return args[1] === 'list' ? { ...real, stdout: '' } : real;
+        };
+        assertWritten(fx, executeWorktreeWaveCleanupPlan(fx.plan, { execGit }), 'lost its .git entry');
+      });
+
+      // A file name in a message: written as text, never raw.
+      function assertNamed(result, reason, text) {
+        const entry = result.entries[0];
+        assert.equal(entry.reason, reason, JSON.stringify(entry));
+        assert.ok(entry.stderr.includes(text), JSON.stringify(entry.stderr));
+        for (const raw of ['\u202E', '\u001b']) assert.equal(entry.stderr.includes(raw), false, JSON.stringify(entry.stderr));
+      }
+
+      test('a SUMMARY that cannot be rescued', (t) => {
+        const fx = buildWave(t);
+        const name = `q${folderSuffix}-SUMMARY.md`;
+        const planning = path.join(fx.entries[0].worktree_path, '.planning');
+        fs.mkdirSync(planning);
+        fs.writeFileSync(path.join(planning, name), 'only copy\n');
+        const copyFileSync = (src) => { throw new Error(`EACCES: permission denied, copyfile '${src}'`); };
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { copyFileSync });
+        assertNamed(result, 'summary_rescue_failed', `.planning/${written(name)}: EACCES`);
+      });
+
+      test('an untracked primary file at a path the branch adds', (t) => {
+        const fx = buildWave(t);
+        const wt = fx.entries[0].worktree_path;
+        const name = `new${folderSuffix}.txt`;
+        fs.writeFileSync(path.join(wt, name), 'change\n');
+        gitFixture(['add', '-A'], { cwd: wt });
+        gitFixture(['commit', '-q', '-m', 'executor: add'], { cwd: wt });
+        fs.writeFileSync(path.join(fx.plan.repoRoot, name), 'mine\n');
+        const result = executeWorktreeWaveCleanupPlan(fx.plan);
+        assertNamed(result, 'merge_failed', `untracked files at paths the branch adds: ${written(name)}`);
+      });
+
+      // With core.quotepath off git prints a non-ASCII name as it is.
+      test('a dirty file in the worktree', (t) => {
+        const fx = buildWave(t);
+        gitFixture(['config', 'core.quotepath', 'false'], { cwd: fx.plan.repoRoot });
+        const name = 'left\u202E.txt';
+        fs.writeFileSync(path.join(fx.entries[0].worktree_path, name), 'uncommitted\n');
+        assertNamed(executeWorktreeWaveCleanupPlan(fx.plan), 'worktree_dirty', `?? ${written(name)}`);
+      });
+
+      test('an undeclared deletion on the branch', (t) => {
+        const fx = buildWave(t);
+        const { repoRoot } = fx.plan;
+        const wt = fx.entries[0].worktree_path;
+        const name = 'old\u202E.txt';
+        gitFixture(['config', 'core.quotepath', 'false'], { cwd: repoRoot });
+        fs.writeFileSync(path.join(repoRoot, name), 'base\n');
+        gitFixture(['add', '-A'], { cwd: repoRoot });
+        gitFixture(['commit', '-q', '-m', 'a file to delete'], { cwd: repoRoot });
+        const base = gitFixture(['rev-parse', 'HEAD'], { cwd: repoRoot }).trim();
+        gitFixture(['merge', '-q', '--no-edit', 'main'], { cwd: wt });
+        gitFixture(['rm', '-q', name], { cwd: wt });
+        gitFixture(['commit', '-q', '-m', 'executor: delete'], { cwd: wt });
+        const plan = { ...fx.plan, entries: [{ ...fx.entries[0], expected_base: base }] };
+        assertNamed(executeWorktreeWaveCleanupPlan(plan), 'branch_contains_deletions', written(name));
       });
     });
 
