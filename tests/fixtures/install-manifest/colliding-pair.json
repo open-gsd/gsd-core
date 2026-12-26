@@ -1,0 +1,4 @@
+[
+  { "cell": "claude/global/full", "dest": "<CONFIG_DIR>/agents/gsd-pair.md", "mode": "copy", "transform": "none", "source": "pair-first.md" },
+  { "cell": "claude/global/full", "dest": "<CONFIG_DIR>/agents/gsd-pair.md", "mode": "copy", "transform": "none", "source": "pair-second.md" }
+]
