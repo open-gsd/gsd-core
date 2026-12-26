@@ -1841,9 +1841,38 @@ function resolvePhaseTargets(planDir: string, ctx: ProjectContext, phase: string
  * file — an unparseable frontmatter block is NOT an empty one, and splicing
  * over it would discard every field the author actually wrote.
  */
-function spliceAcknowledgement(content: string, fm: Parameters<typeof spliceFrontmatter>[1], fileLabel: string): string {
+/**
+ * Map an index in `normalizeLineEndings(rawContent)` back to the character at
+ * that same logical position in `rawContent`. Only the target non-newline
+ * character matters: each raw `\r\n` or lone `\r` contributes one normalized
+ * `\n`, and every other character maps one-to-one.
+ */
+function rawOffsetAtNormalizedIndex(rawContent: string, normalizedIndex: number): number {
+  let rawIndex = 0;
+  let normalizedSeen = 0;
+  while (normalizedSeen < normalizedIndex && rawIndex < rawContent.length) {
+    if (rawContent.charCodeAt(rawIndex) === 13) {
+      rawIndex += rawContent.charCodeAt(rawIndex + 1) === 10 ? 2 : 1;
+    } else {
+      rawIndex += 1;
+    }
+    normalizedSeen += 1;
+  }
+  return rawIndex;
+}
+
+/**
+ * #7418: the one splice path for all eight frontmatter-marker categories.
+ * Parse/splice the frontmatter in the normalized frame (where lone-CR files
+ * have a readable fence), then publish only that block and append the raw
+ * body bytes from the original file. The body's line endings are untouched,
+ * and an LF body containing lone CR bytes keeps them byte-for-byte.
+ */
+function spliceAcknowledgement(rawContent: string, fm: Parameters<typeof spliceFrontmatter>[1], fileLabel: string): string {
+  const normalizedContent = normalizeLineEndings(rawContent);
+  let spliced: string;
   try {
-    return spliceFrontmatter(content, fm);
+    spliced = spliceFrontmatter(normalizedContent, fm);
   } catch (err) {
     if (!isFrontmatterWriteRefusal(err)) throw err;
     if (err.code === 'FRONTMATTER_UNPARSEABLE') {
@@ -1852,6 +1881,21 @@ function spliceAcknowledgement(content: string, fm: Parameters<typeof spliceFron
     ioError(`refusing to acknowledge ${formatDiagnosticToken(fileLabel)} — ${err.message}`);
     throw err; // unreachable — ioError throws
   }
+  const splicedBlock = frontmatterBlock(spliced);
+  if (!splicedBlock) return spliced;
+  const existingBlock = frontmatterBlock(normalizedContent);
+  if (existingBlock) {
+    // The closing fence exists in the normalized frame; map its last '-' back
+    // to raw content so everything from the original newline after it onward
+    // is appended byte-for-byte.
+    const normalizedFenceEnd = existingBlock.bom.length + existingBlock.block.length;
+    const rawFenceEnd = rawOffsetAtNormalizedIndex(rawContent, normalizedFenceEnd - 1) + 1;
+    return splicedBlock.bom + splicedBlock.block + rawContent.slice(rawFenceEnd);
+  }
+  // No existing frontmatter: spliceFrontmatter prepends `block + '\n\n' +
+  // normalized body`. Keep that separator, but append the original body bytes.
+  const rawBom = rawContent.charCodeAt(0) === 0xFEFF ? rawContent.slice(0, 1) : '';
+  return splicedBlock.bom + splicedBlock.block + '\n\n' + rawContent.slice(rawBom.length);
 }
 
 /** Two names that print as one value cannot be told apart, so neither is written. */
@@ -1912,21 +1956,14 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
   const planDir = planningDir(ctx);
   const markerBase = { milestone: milestone as string, at };
 
-  // #3078-CR MEDIUM 2: every `fs.readFileSync` in this function (below, and
-  // in the flat-category branch further down) is DELIBERATELY left raw,
-  // unlike `auditOpenArtifacts`'s scan reads (which now route through
-  // `normalizeLineEndings`). This function splices frontmatter into the
-  // EXISTING content and writes the result back via `platformWriteSync` /
-  // `uat.acknowledgeDeferredItem` — both `spliceFrontmatter` and
-  // `acknowledgeDeferredItem` locate and rewrite a specific byte span
-  // (frontmatter block / matched deferred-item text) in the file exactly as
-  // it exists on disk. Normalizing first would rewrite the file's line
-  // endings as a side effect of an unrelated acknowledge operation, and a
-  // splice computed against normalized text can land at the wrong offset
-  // when written back over the RAW (un-normalized) original. The snapshot
-  // VALUE computed below IS normalized (on a separate in-memory copy, never
-  // the spliced one) so it agrees with the scanner's frame — see the comment
-  // at `normalizedContent` further down.
+  // #7418: every frontmatter-marker category below reads its status and
+  // snapshot from `normalizeLineEndings(rawContent)`, matching the scanner's
+  // frame, and `spliceAcknowledgement` rewrites ONLY the normalized
+  // frontmatter block before appending the original body bytes unchanged.
+  // That makes a lone-CR frontmatter block readable and splices one block
+  // over it without converting the body's line endings (or treating lone CRs
+  // in an LF body as new line breaks). `deferred_items` is separate: it has
+  // no frontmatter marker and keeps its matched-span writer.
   // ── The four phase-scoped categories: --phase --file [--archived-milestone] ──
   const PHASE_SCOPED = new Set(['uat_gaps', 'verification_gaps', 'context_questions', 'deferred_items']);
   if (PHASE_SCOPED.has(category as string)) {
@@ -1980,17 +2017,9 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       return;
     }
 
-    const content = fs.readFileSync(safeFilePath, 'utf-8');
-    const fm = extractFrontmatter(content, safeFilePath);
-    // Mixed-frame fix (security review, 4th instance on this branch): the
-    // splice above and below stays keyed to RAW `content` (raw byte offsets
-    // must not shift), but `scanUatGaps`/`scanContextQuestions` now derive
-    // their comparison values from `normalizeLineEndings`d content. Deriving
-    // the snapshot here from raw `content` would make a lone-CR file's
-    // stored value permanently disagree with what the scanner recomputes —
-    // `audit acknowledge` would be a silent no-op for lone-CR artifacts. Feed
-    // the derive functions a normalized COPY; never splice from it.
-    const normalizedContent = normalizeLineEndings(content);
+    const rawContent = fs.readFileSync(safeFilePath, 'utf-8');
+    const normalizedContent = normalizeLineEndings(rawContent);
+    const fm = extractFrontmatter(normalizedContent, safeFilePath);
     let snapshotKey: string;
     let currentValue: string;
     if (category === 'uat_gaps') {
@@ -2012,8 +2041,11 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       currentValue = deriveOpenQuestionsDigest(deriveOpenQuestions(normalizedContent, fm));
     }
     fm.audit_acknowledged = { ...markerBase, [snapshotKey]: currentValue };
-    const newContent = spliceAcknowledgement(content, fm, file as string);
-    platformWriteSync(safeFilePath, newContent);
+    const newContent = spliceAcknowledgement(rawContent, fm, file as string);
+    // #7418: the helper already owns the exact frontmatter block; verbatim
+    // keeps the appended body bytes byte-for-byte (no trailing-newline or
+    // CRLF conversion by the Markdown write seam).
+    platformWriteSync(safeFilePath, newContent, { verbatim: true });
     output({ acknowledged: true, category, phase, file, [snapshotKey]: currentValue }, raw, 'true');
     return;
   }
@@ -2038,12 +2070,12 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     if (!isDebugSessionFile(path.basename(safeFilePath))) {
       ioError(`refusing to acknowledge ${formatDiagnosticToken(`debug/${slug as string}.md`)}: it is not a debug session, the audit does not list it`);
     }
-    const content = fs.readFileSync(safeFilePath, 'utf-8');
+    const content = normalizeLineEndings(fs.readFileSync(safeFilePath, 'utf-8'));
     currentValue = deriveArtifactStatus(extractFrontmatter(content, safeFilePath));
   } else if (category === 'threads') {
     if (!slug) ioError('--slug is required for --category threads');
     safeFilePath = requireListedFile(path.join(planDir, 'threads'), `${slug as string}.md`, planDir, `threads/${slug as string}.md`);
-    const content = fs.readFileSync(safeFilePath, 'utf-8');
+    const content = normalizeLineEndings(fs.readFileSync(safeFilePath, 'utf-8'));
     currentValue = deriveThreadStatus(extractFrontmatter(content, safeFilePath), content);
   } else if (category === 'seeds') {
     if (!seedId) ioError('--seed-id is required for --category seeds');
@@ -2090,7 +2122,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       safeFilePath = requireSafePath(path.join(seedsAckDir, `${seedId as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
       ioError(`file not found: ${formatDiagnosticToken(`seeds/${seedId as string}.md`)}`);
     }
-    const content = fs.readFileSync(safeFilePath, 'utf-8');
+    const content = normalizeLineEndings(fs.readFileSync(safeFilePath, 'utf-8'));
     currentValue = deriveSeedStatus(extractFrontmatter(content, safeFilePath));
   } else if (category === 'todos') {
     if (!filename) ioError('--filename is required for --category todos');
@@ -2117,7 +2149,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     const summary = pickQuickTaskArtifact(safeTaskDir, entries, dirName, 'SUMMARY.md');
     if (summary !== null) {
       safeFilePath = writablePath(summary, planDir, `quick/${dirName}/${path.basename(summary)}`);
-      const content = fs.readFileSync(safeFilePath, 'utf-8');
+      const content = normalizeLineEndings(fs.readFileSync(safeFilePath, 'utf-8'));
       currentValue = deriveArtifactStatus(extractFrontmatter(content, safeFilePath));
     } else {
       // No SUMMARY.md at all — the audit's own observed status is 'missing'.
@@ -2153,17 +2185,21 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
   }
 
   const presenceOnly = category === 'todos';
-  const existingContent = createIfMissing ? '' : fs.readFileSync(safeFilePath, 'utf-8');
-  const fm = createIfMissing ? fmForCreate : extractFrontmatter(existingContent, safeFilePath);
+  const existingRawContent = createIfMissing ? '' : fs.readFileSync(safeFilePath, 'utf-8');
+  const existingNormalizedContent = normalizeLineEndings(existingRawContent);
+  const fm = createIfMissing ? fmForCreate : extractFrontmatter(existingNormalizedContent, safeFilePath);
   fm.audit_acknowledged = presenceOnly ? { ...markerBase } : { ...markerBase, [snapshotKey]: currentValue };
   // #4802: createIfMissing splices into '' (no block to refuse on); an existing
   // file with broken YAML is refused by `spliceAcknowledgement`.
-  const newContent = spliceAcknowledgement(existingContent, fm, safeFilePath);
+  const newContent = spliceAcknowledgement(existingRawContent, fm, safeFilePath);
   if (createIfMissing) {
     // Exclusive: whatever is at the path by now, a link included, is not overwritten (#7419).
     fs.writeFileSync(safeFilePath, normalizeContent(safeFilePath, newContent).content, { flag: 'wx' });
   } else {
-    platformWriteSync(safeFilePath, newContent);
+    // #7418: the helper already owns the exact frontmatter block; verbatim
+    // keeps the appended body bytes byte-for-byte (no trailing-newline or
+    // CRLF conversion by the Markdown write seam).
+    platformWriteSync(safeFilePath, newContent, { verbatim: true });
   }
   output({ acknowledged: true, category, ...(presenceOnly ? {} : { [snapshotKey]: currentValue }) }, raw, 'true');
 }
