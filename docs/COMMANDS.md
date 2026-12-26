@@ -1078,10 +1078,13 @@ Execute ad-hoc task with GSD guarantees.
 |------|-------------|
 | `--full` | Enable the complete quality pipeline — discussion + research + plan-checking + verification |
 | `--validate` | Plan-checking (max 2 iterations) + post-execution verification only; no discussion or research |
+| `--skip-validate` | Leave out, for this task, the validation that `workflow.quick_validate` adds |
 | `--discuss` | Lightweight pre-planning discussion |
 | `--research` | Spawn focused researcher before planning |
 
 Granular flags are composable: `--discuss --research --validate` is equivalent to `--full`.
+
+With [`workflow.quick_validate: true`](CONFIGURATION.md#workflow-toggles) every new quick task runs as if `--validate` had been given. `--skip-validate` removes only that default: an explicit `--validate` or `--full` wins. `resume` uses its own flags only.
 
 | Subcommand | Description |
 |------------|-------------|
@@ -1111,7 +1114,8 @@ Batch several `/gsd-quick`-shaped tasks together — one coordinator plans, disp
 | Flag | Description |
 |------|-------------|
 | `--jobs auto\|N` | `auto` (default) uses the negotiated dispatch capacity as-is; `N` caps effective concurrency at `min(task count, N, capacity)` |
-| `--validate` | Per-item plan-checker loop (max 2 iterations) + post-merge verification |
+| `--validate` | Per-item plan-checker loop (max 2 iterations) + post-merge verification. `workflow.quick_validate: true` turns it on for every new batch |
+| `--skip-validate` | Leave out, for this batch, the validation that `workflow.quick_validate` adds; an explicit `--validate` wins |
 | `--research` | Per-item researcher dispatched before planning |
 | `--resume <batch-id>` | Skip task-list parsing and batch creation; dispatch only the batch's still-eligible items |
 

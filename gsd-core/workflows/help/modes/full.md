@@ -175,7 +175,7 @@ Usage: `/gsd:progress --do "I want to start a new milestone"`
 
 ### Quick Mode
 
-**`/gsd:quick [--full] [--validate] [--discuss] [--research]`**
+**`/gsd:quick [--full] [--validate] [--skip-validate] [--discuss] [--research]`**
 Execute small, ad-hoc tasks with GSD guarantees but skip optional agents.
 
 Quick mode uses the same system with a shorter path:
@@ -185,7 +185,7 @@ Quick mode uses the same system with a shorter path:
 
 Flags enable additional quality steps:
 - `--full` — Complete quality pipeline: discussion + research + plan-checking + verification
-- `--validate` — Plan-checking (max 2 iterations) and post-execution verification only
+- `--validate` — Plan-checking (max 2 iterations) and post-execution verification only; `workflow.quick_validate: true` turns it on for every new task and batch, `--skip-validate` leaves that out for one run
 - `--discuss` — Lightweight discussion to surface gray areas before planning
 - `--research` — Focused research agent investigates approaches before planning
 
@@ -198,10 +198,10 @@ Result: Creates `.planning/quick/NNN-slug/PLAN.md`, `.planning/quick/NNN-slug/NN
 
 ---
 
-**`/gsd:quick-batch [--file <path>] [--jobs auto|N] [--validate] [--research] [--resume <batch-id>] [task list]`**
+**`/gsd:quick-batch [--file <path>] [--jobs auto|N] [--validate] [--skip-validate] [--research] [--resume <batch-id>] [task list]`**
 Batch several `/gsd:quick`-shaped tasks together (inline list or `--file <path>`) — one coordinator plans, dispatches, and merges them as one run.
 
-Flags: `--jobs auto|N` (cap concurrency at `min(tasks, N, capacity)`) · `--validate` (plan-checker + post-merge verification) · `--research` (per-item researcher) · `--resume <batch-id>` (dispatch only eligible items). `--discuss`/`--full` are rejected.
+Flags: `--jobs auto|N` (cap concurrency at `min(tasks, N, capacity)`) · `--validate` (plan-checker + post-merge verification) · `--skip-validate` (without the `workflow.quick_validate` default) · `--research` (per-item researcher) · `--resume <batch-id>` (dispatch only eligible items). `--discuss`/`--full` are rejected.
 
 Usage: `/gsd:quick-batch --jobs 3 --validate`
 Result: Per-item artifacts under `.planning/quick/`; batch state in `.planning/quick-batches/<batch-id>/BATCH.json`

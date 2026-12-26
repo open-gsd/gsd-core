@@ -4,7 +4,7 @@ title: Quick Batch Mode
 group: Planning Features
 ---
 
-**Command:** `/gsd-quick-batch [--file <path>] [--jobs auto|N] [--validate] [--research] [--resume <batch-id>]`
+**Command:** `/gsd-quick-batch [--file <path>] [--jobs auto|N] [--validate] [--skip-validate] [--research] [--resume <batch-id>]`
 
 **Purpose:** Batch several `/gsd-quick`-shaped tasks together — one coordinator plans, dispatches, and merges them as a single run, with per-item leaves and deterministic merge ordering (ADR-1239 "Quick-batch binding").
 
@@ -21,3 +21,4 @@ group: Planning Features
 - REQ-QB-10: System MUST NOT call the STATE.md completion primitive for an item routed to `human_needed`
 - REQ-QB-11: System MUST fail an item routed to `gaps_found`/`merge_failed`/`scope_violation` without rollback, without an automatic retry, and with its worktree preserved
 - REQ-QB-12: System MUST support `--resume <batch-id>` to re-derive eligibility and dispatch only still-runnable items, refusing closed on an unknown batch id or a diverged base revision
+- REQ-QB-13: With `workflow.quick_validate: true`, System MUST run every new batch as if `--validate` had been given, unless `--skip-validate` is passed without an explicit `--validate`

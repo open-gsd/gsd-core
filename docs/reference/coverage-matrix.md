@@ -10,9 +10,9 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
-| [Slash commands](#slash-commands) | 73 | 73 | 71 | 0 | 2 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 307 | 307 | 305 | 0 | 3 |
-| [Config keys](#config-keys) | 134 | 133 | 133 | 1 | 0 |
+| [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 307 | 307 | 307 | 0 | 0 |
+| [Config keys](#config-keys) | 134 | 134 | 134 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 33 | 33 | 33 | 0 | 0 |
 | [Templates](#templates) | 39 | 39 | 39 | 0 | 0 |
@@ -76,8 +76,8 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-pr-branch` | [COMMANDS.md#gsd-pr-branch](../COMMANDS.md#gsd-pr-branch) | Reference | n/a | — |
 | `/gsd-profile-user` | [COMMANDS.md#gsd-profile-user](../COMMANDS.md#gsd-profile-user) | Reference | 2/2 | — |
 | `/gsd-progress` | [COMMANDS.md#gsd-progress](../COMMANDS.md#gsd-progress) | Reference | 5/5 | — |
-| `/gsd-quick` | [COMMANDS.md#gsd-quick](../COMMANDS.md#gsd-quick) | Reference | 4/5 | `--skip-validate` |
-| `/gsd-quick-batch` | [COMMANDS.md#gsd-quick-batch](../COMMANDS.md#gsd-quick-batch) | Reference | 5/6 | `--skip-validate` |
+| `/gsd-quick` | [COMMANDS.md#gsd-quick](../COMMANDS.md#gsd-quick) | Reference | 5/5 | — |
+| `/gsd-quick-batch` | [COMMANDS.md#gsd-quick-batch](../COMMANDS.md#gsd-quick-batch) | Reference | 6/6 | — |
 | `/gsd-resume-work` | [COMMANDS.md#gsd-resume-work](../COMMANDS.md#gsd-resume-work) | Reference | n/a | — |
 | `/gsd-review` | [COMMANDS.md#gsd-review](../COMMANDS.md#gsd-review) | Reference | 12/12 | — |
 | `/gsd-review-backlog` | [COMMANDS.md#gsd-review-backlog](../COMMANDS.md#gsd-review-backlog) | Reference | n/a | — |
@@ -213,8 +213,8 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `init.phase-op` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
 | `init.plan-phase` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 10/10 | — |
 | `init.progress` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
-| `init.quick` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 5/6 | `--skip-validate` |
-| `init.quick-batch` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/4 | `--resume`, `--skip-validate` |
+| `init.quick` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 6/6 | — |
+| `init.quick-batch` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 4/4 | — |
 | `init.remove-workspace` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.resume` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.review` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
@@ -546,7 +546,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `workflow.plan_chunked` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.plan_review_convergence` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.post_merge_gate` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
-| `workflow.quick_validate` | — (none) | — | 0/3 | `type`, `default`, `effect` |
+| `workflow.quick_validate` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.research_before_questions` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.skip_discuss` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.smart_zone_tokens` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |

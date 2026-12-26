@@ -100,6 +100,7 @@ For onboarding an existing codebase before starting a new milestone, run `/gsd-o
 | `--auto` | `/gsd-new-project` | Skip interactive questions, ingest from a PRD file |
 | `--research` | `/gsd-quick` | Add a research agent to an ad-hoc task |
 | `--validate` | `/gsd-quick` | Add plan-checking and post-execution verification |
+| `--skip-validate` | `/gsd-quick` | Skip that validation for one task when `workflow.quick_validate` turns it on by default |
 | `--chain` | `/gsd-discuss-phase` | Auto-chain discuss → plan → execute without stopping |
 | `--skip-research` | `/gsd-plan-phase` | Skip research agents when the domain is already familiar |
 | `--draft` | `/gsd-ship` | Create a draft PR instead of a ready-for-review one |

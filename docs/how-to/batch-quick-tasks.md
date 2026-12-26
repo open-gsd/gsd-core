@@ -47,7 +47,8 @@ dispatched together.
 | Flag | What it does |
 |------|-------------|
 | `--jobs auto\|N` | `auto` (default) uses the negotiated dispatch capacity as-is. `N` caps effective concurrency at `min(task count, N, capacity)` — never more than the number of tasks, never more than what the runtime negotiated. A non-numeric or non-positive `N` is rejected before any dispatch. |
-| `--validate` | Enables the per-item plan-checker loop (max 2 iterations, same cap as `/gsd-quick --validate`) and post-merge verification. |
+| `--validate` | Enables the per-item plan-checker loop (max 2 iterations, same cap as `/gsd-quick --validate`) and post-merge verification. `workflow.quick_validate: true` turns it on for every new batch. |
+| `--skip-validate` | Leaves out, for this batch, the validation that `workflow.quick_validate` adds. An explicit `--validate` wins. |
 | `--research` | Dispatches a focused researcher per item before planning. |
 | `--resume <batch-id>` | Skips task-list parsing and batch creation entirely — loads the existing batch and dispatches only its still-eligible items. |
 
@@ -111,10 +112,13 @@ runnable:
 | Outcome | What happens | Recoverable via `--resume`? |
 |---|---|---|
 | Item completes normally | Marked `complete`; a `Quick Tasks Completed` STATE.md row is appended. | N/A |
-| Verifier reports `human_needed` (`--validate` only) | Terminal for that item — no STATE row is appended. Review it yourself, then fix and re-run if needed. | Yes, once resolved |
-| Verifier reports `gaps_found` (`--validate` only) | The item is marked `failed`. Its already-merged commit is **not** rolled back, and there is no automatic gap-fix retry. | Yes — resume re-evaluates it |
+| Verifier reports `human_needed` (validated batches only) | Terminal for that item — no STATE row is appended. Review it yourself, then fix and re-run if needed. | Yes, once resolved |
+| Verifier reports `gaps_found` (validated batches only) | The item is marked `failed`. Its already-merged commit is **not** rolled back, and there is no automatic gap-fix retry. | Yes — resume re-evaluates it |
 | A merge conflicts, or a committed diff includes an undeclared file deletion | The item is marked `failed` with a reason; its worktree is **preserved** (never deleted) so you can inspect what happened. | Yes, after you resolve the worktree by hand |
 | An item this item depends on failed | The dependent item is automatically marked `blocked` on the next `--resume`. | Yes, once the blocking item is resolved |
+
+A resume uses its own flags only. Add `--validate` to check the items it runs,
+even when `workflow.quick_validate` is on.
 
 Items unrelated to a failure continue normally in the same or a later batch
 run — one item's problem never blocks the rest of the batch.

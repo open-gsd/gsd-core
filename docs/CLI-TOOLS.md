@@ -2147,8 +2147,8 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `init new-project [--auto]` | `--auto` selects the auto-mode sections. |
 | `init new-milestone [--reset-phase-numbers]` | `--reset-phase-numbers` selects the phase-number reset safety section. |
 | `init progress [--forensic]` | `--forensic` selects the forensic audit section. |
-| `init quick <description> [--discuss] [--research] [--validate] [--full]` | The context for a quick task. `--full` implies the other three. |
-| `init quick-batch [--research] [--validate]` | Model profiles, the quick and quick-batches directories and roadmap existence. It allocates no batch; `quick-batch create` does. |
+| `init quick <description> [--discuss] [--research] [--validate] [--full] [--skip-validate]` | The context for a quick task. `modes` holds the modes of the run: the flags (`--full` implies the other three), plus `validate` for a new task when `workflow.quick_validate` is `true`, unless `--skip-validate` is passed. |
+| `init quick-batch [--research] [--validate] [--skip-validate] [--resume <id>]` | Model profiles, the quick and quick-batches directories, roadmap existence and `modes`, as for `init quick`. `--resume` marks a resumed batch, which takes its flags alone. It allocates no batch; `quick-batch create` does. |
 | `init debug [--diagnose]` | `debug_dir`, `debugger_model`, `tdd_mode`, and `diagnose: true` when the flag is passed. |
 | `init ingest-docs` | Whether PROJECT.md and `.planning/` exist, the git state, and the paths the ingest agents write to. |
 | `init new-workspace` | The default workspace base (`~/gsd-workspaces`), the child git repositories and whether `git worktree` is available. |
