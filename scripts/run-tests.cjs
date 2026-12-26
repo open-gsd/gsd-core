@@ -361,7 +361,7 @@ function positiveNumberEnv(raw, fallback) {
 // call site in main() (win32 arithmetic derivation, backstop citations, and
 // the count-floor-vs-weight-ceiling explanation for the conformance pool).
 function defaultMaxFilesPerChunk(platform) {
-  return platform === 'win32' ? 22 : 60;
+  return platform === 'win32' ? 21 : 60;
 }
 
 // Per-chunk UNMEASURED-file-count budget default, by platform. See the
@@ -2013,6 +2013,10 @@ async function main() {
   // CHUNK_WORKING_BUDGET_MS is defined once, above partitionIsolatedFiles,
   // and shared with the isolation threshold so both derivations target the
   // same "healthy chunk" budget). 400000 / 18122 = 22.07 -> 22.
+  //
+  // 2026-12-25: the re-measured win32 table priced one weight unit at 18395ms,
+  // dearer than the rate above: 22 units cost 404688ms, over the working budget,
+  // and 21 cost 386293ms -> 21.
   //
   // This cap is a WEIGHT floor here, not a count floor — an earlier version
   // of this comment claimed the opposite, misreading a single PACKED chunk's
