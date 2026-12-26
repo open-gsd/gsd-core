@@ -81,6 +81,8 @@ import loopResolverMod = require('./loop-resolver.cjs');
 import capabilityLoaderMod = require('./capability-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-state.cjs is an export= CommonJS module
 import capabilityStateMod = require('./capability-state.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6532 quick-batch.cjs is an export= CommonJS module
+import quickBatchMod = require('./quick-batch.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- docs.cjs is an export= CommonJS module
 import docsMod = require('./docs.cjs');
 const { detectMonorepoWorkspaces } = docsMod;
@@ -1827,6 +1829,10 @@ function cmdInitQuick(
  * `--full` are rejected by `quick-batch-dispatch.cts`'s `parseQuickBatchArgs`
  * before this init bundle is ever reached, so no `discuss`/`full` flag key is
  * accepted here (unlike `cmdInitQuick`, which still supports both).
+ *
+ * #6532: `--resume <batch_id>` loads `BATCH.json` first and gates the sections
+ * on the batch's stored `options.modes`; the result's `modes` is the set the
+ * run uses (stored, or flag-derived for a new batch or one without stored modes).
  */
 function cmdInitQuickBatch(
   ctx: ProjectContext,
@@ -1834,6 +1840,21 @@ function cmdInitQuickBatch(
   options: Record<string, unknown> = {},
 ): void {
   requireProjectContext(ctx, 'cmdInitQuickBatch');
+  // Every write of a batch run goes to its workstream's directory, so a name that is none would create it.
+  // `workstream create` and `list` use `.planning/workstreams` whatever GSD_PROJECT says, while the run reads and
+  // writes below `.planning/<GSD_PROJECT>`: a workstream in either place exists.
+  const workstream = resolveEnvWorkstream();
+  if (workstream !== null && !fs.existsSync(planningDir(ctx))
+    && !fs.existsSync(path.join(planningRoot(ctx), 'workstreams', workstream))) {
+    const bases = [...new Set([planningRoot(ctx), planningDir(ctx, null)])];
+    const available = [...new Set(bases.flatMap((base) => listAvailableWorkstreams(ctx, base)))].sort();
+    const searched = bases.map((base) => toPosixPath(path.relative(ctx.projectRoot, path.join(base, 'workstreams'))));
+    error(
+      `workstream ${workstream} does not exist in ${searched.join(' or ')} (available: ${available.join(', ') || 'none'})`,
+      ERROR_REASON.USAGE,
+      { available_workstreams: available, searched_directories: searched },
+    );
+  }
   const config = loadConfig(ctx);
 
   const result: Record<string, unknown> = {
@@ -1856,8 +1877,31 @@ function cmdInitQuickBatch(
     planning_exists: fs.existsSync(planningRoot(ctx)),
   };
 
+  // #6532: a resume uses the modes stored in BATCH.json (refusing differing
+  // flags); a new batch, or one without stored modes, uses the flags.
+  const flagModes = quickBatchMod.QUICK_BATCH_MODES.filter((mode) => options[mode] === true);
+  let modes = flagModes;
+  if (typeof options['resume'] === 'string') {
+    const resolved = quickBatchMod.resolveBatchModes(ctx, options['resume'], flagModes);
+    if (resolved.ok) {
+      modes = resolved.value.modes;
+      // An older `--ws` batch can be in another scope than the run's own.
+      result['quick_batches_dir'] = toPosixPath(path.join(planningDir(ctx, resolved.value.scope), 'quick-batches'));
+    } else {
+      const { ok: _ok, reason, ...extra } = resolved;
+      error(reason, ERROR_REASON.USAGE, extra);
+    }
+  }
+  result['modes'] = modes;
+
   // #2992 (Phase 6.1): additive, optional field — degrades to null, never throws.
-  result['section_manifest'] = buildSectionManifestField(ctx, null, options, 'quick-batch');
+  // Only the modes reach the manifest, so `--resume` never becomes a flag atom.
+  result['section_manifest'] = buildSectionManifestField(
+    ctx,
+    null,
+    { research: modes.includes('research'), validate: modes.includes('validate') },
+    'quick-batch',
+  );
 
   output(withProjectRoot(ctx, result), raw);
 }

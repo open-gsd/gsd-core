@@ -214,7 +214,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `init.plan-phase` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 10/10 | — |
 | `init.progress` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
 | `init.quick` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 5/5 | — |
-| `init.quick-batch` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
+| `init.quick-batch` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 3/3 | — |
 | `init.remove-workspace` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.resume` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.review` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |

@@ -318,7 +318,7 @@ describe('quick-batch workflow: durable worktree-recovery persistence (#3677)', 
     assert.match(content, /dispatchedWorktree/);
     assert.match(content, /dispatchedBranch/);
     assert.match(content, /dispatchedBase/);
-    assert.match(content, /quick-batch update --batch/);
+    assert.match(content, /quick-batch update \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} --batch/);
   });
 
   test('merge-wave.md falls back to the durable triple when the ephemeral manifest has no entry for a crash-recovered item', () => {
@@ -377,7 +377,7 @@ describe('quick-batch planner mode: agents/gsd-planner.md extension (rows 13-15)
 // ─── #6203: every step that moves HEAD records it, so --resume does not read the
 // batch's own commits as base divergence ─────────────────────────────────────
 describe('quick-batch workflow: the batch records the HEAD it leaves behind (#6203)', () => {
-  const RECORD = /quick-batch update --batch "\$BATCH_ID" --head-revision "\$\(git rev-parse HEAD\)"/;
+  const RECORD = /quick-batch update \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} --batch "\$BATCH_ID" --head-revision "\$\(git rev-parse HEAD\)"/;
 
   for (const [file, moves] of [
     ['worktree-dispatch.md', 'an inline executor (isolation none) commits on the primary checkout'],
@@ -390,6 +390,6 @@ describe('quick-batch workflow: the batch records the HEAD it leaves behind (#62
   }
 
   test('resume-mode.md still passes the live HEAD as --current-base-revision', () => {
-    assert.match(readStep('resume-mode.md'), /quick-batch resume --batch "\$RESUME_BATCH_ID" --current-base-revision "\$CURRENT_BASE"/);
+    assert.match(readStep('resume-mode.md'), /quick-batch resume \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} --batch "\$RESUME_BATCH_ID" --current-base-revision "\$CURRENT_BASE"/);
   });
 });

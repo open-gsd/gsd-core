@@ -457,14 +457,16 @@ function resolvePhaseIdConvention(ctx: ProjectContext, ws?: string | null): stri
   return resolvePhaseIdConventionFrom(ctx.projectRoot, ws);
 }
 
-// Sorted list of workstream directory names under `<root>/.planning/workstreams`,
-// or `[]` when the project is flat (no workstreams dir). Single source of truth
+// Sorted list of workstream directory names under `<base>/workstreams`, or `[]`
+// when there is none (a flat project). `base` is `<root>/.planning` unless given;
+// pass `planningDir(ctx, null)` for the ones `planningDir` reaches, which
+// GSD_PROJECT puts one level down. Single source of truth
 // for the "workstream mode" detection shared by the #1912/#2028 fail-safe guards
 // (init.progress, phase.complete) so the two paths cannot drift.
-function listAvailableWorkstreamsFrom(cwd: string): string[] {
+function listAvailableWorkstreamsFrom(cwd: string, base?: string): string[] {
   try {
     return fs
-      .readdirSync(path.join(planningRootFrom(cwd), 'workstreams'), { withFileTypes: true })
+      .readdirSync(path.join(base ?? planningRootFrom(cwd), 'workstreams'), { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
       .sort();
@@ -473,9 +475,9 @@ function listAvailableWorkstreamsFrom(cwd: string): string[] {
   }
 }
 
-function listAvailableWorkstreams(ctx: ProjectContext): string[] {
+function listAvailableWorkstreams(ctx: ProjectContext, base?: string): string[] {
   requireProjectContext(ctx, 'listAvailableWorkstreams');
-  return listAvailableWorkstreamsFrom(ctx.projectRoot);
+  return listAvailableWorkstreamsFrom(ctx.projectRoot, base);
 }
 
 interface PlanningPaths {
@@ -576,9 +578,10 @@ function planningPaths(ctx: ProjectContext, ws?: string | null): PlanningPaths {
  *   Pass a fake clock from tests/helpers/clock.cjs to drive timeout/stale logic
  *   without real wall-clock waits.
  */
-function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock): T {
+function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock, ws?: string | null): T {
   requireProjectContext(ctx, 'withPlanningLock');
-  return withDirLock(planningDir(ctx), ctx.projectRoot, fn, clock);
+  // `ws` as in `planningDir`: omitted is the active scope, null the root (#6532).
+  return withDirLock(planningDir(ctx, ws), ctx.projectRoot, fn, clock);
 }
 
 /**

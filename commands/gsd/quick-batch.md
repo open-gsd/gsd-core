@@ -41,7 +41,8 @@ planning.
 
 **`--resume <batch-id>` flag:** skips task-list parsing and batch creation
 entirely — loads the existing batch and dispatches only its still-eligible
-items.
+items, with the modes the batch was created with. Mode flags on a resume must
+be absent or match that set.
 
 **Not supported in v1:** `--discuss` and `--full` are rejected with a usage
 error before any dispatch. Use `/gsd:quick --discuss`/`--full` per item

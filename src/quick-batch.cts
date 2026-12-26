@@ -27,8 +27,9 @@
  *     PRE-NORMALIZED `planned_files` (normalization happens at THIS module's
  *     boundary, never inside the Phase 2 helper — its own design lock).
  *
- * `BATCH.json` lives at `.planning/quick-batches/<batch-id>/BATCH.json` — a
- * SIBLING of `.planning/quick/`, never inside it, so `scanQuickTasks`
+ * `BATCH.json` lives at `.planning/quick-batches/<batch-id>/BATCH.json`, or
+ * for a run in a workstream under `.planning/workstreams/<name>/` (ADR-1239) — a
+ * SIBLING of that scope's `quick/`, never inside it, so `scanQuickTasks`
  * (src/audit.cts) never misreads a batch manifest as a broken quick task.
  *
  * ADR-457 build-at-publish: compiled by tsc to gsd-core/bin/lib/quick-batch.cjs.
@@ -39,21 +40,24 @@ import path from 'node:path';
 import { requireSafePath, safeJsonParse, PathAcceptance } from './security.cjs';
 import {
   appendQuickTaskRow,
-  parseMarkdownTable,
-  matchTableSchema,
+  quickTaskRows,
+  ensureQuickTasksSection,
 } from './markdown-table.cjs';
 import type { Result } from './write-set.cjs';
-import { collectSections } from './markdown-sectionizer.cjs';
-import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
+import { posixNormalize, platformWriteSync, platformReadBytesSync, toPosixPath } from './shell-command-projection.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom } = planningWorkspace;
+const {
+  withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom, resolveEnvWorkstream, listAvailableWorkstreams, isPlanningSegment,
+} = planningWorkspace;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6532: `export =` module, as above
+import activeWorkstreamStore = require('./active-workstream-store.cjs');
+const { rootAccess } = activeWorkstreamStore;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: an export= CommonJS module (readModifyWriteStateMd)
 import stateMod = require('./state.cjs');
-const { readModifyWriteStateMd } = stateMod;
+const { readModifyWriteStateMd, withStateLock } = stateMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import fileOverlapPartitioner = require('./file-overlap-partitioner.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -179,7 +183,11 @@ interface QuickBatchManifest {
   schema_version: QuickBatchSchemaVersion;
   batch_id: string;
   created_at: string;
-  /** Opaque, caller-supplied batch-level options — round-tripped verbatim, never interpreted here (Phase 4's job). */
+  /**
+   * Caller-supplied batch-level options, round-tripped verbatim. #6532: only
+   * `options.modes` is interpreted (see `validateBatchModes`); every other key
+   * stays opaque.
+   */
   options: Record<string, unknown>;
   /** The git revision this batch was created against, when the caller supplies one (see `createBatch`'s `baseRevision` option). Null when not tracked. */
   base_revision: string | null;
@@ -527,10 +535,117 @@ function computeWaves(items: WaveInputItem[]): Result<string[][]> {
   return { ok: true, value: waves };
 }
 
+// ─── Batch modes (#6532) ────────────────────────────────────────────────────────
+
+/** The modes a batch can run with, in their canonical order. */
+const QUICK_BATCH_MODES: readonly string[] = Object.freeze(['research', 'validate']);
+
+/** The one `options` key core interprets; failures about it carry this as `field`. */
+const MODES_FIELD = 'options.modes';
+
+/** The field a failure about the shape of `options` itself names. */
+const OPTIONS_FIELD = 'options';
+
+/** A failure with typed facts beside its text; the CLI adds them to the `--json-errors` payload. */
+type DetailedFailure = { ok: false; reason: string; [extra: string]: unknown };
+
+/** A failure that names the field it is about. */
+type FieldFailure = DetailedFailure & { field: string };
+
+/**
+ * `options.modes` is a JSON array of distinct strings from `QUICK_BATCH_MODES`,
+ * in that order; `[]` is the empty set. Anything else is invalid.
+ */
+function validateBatchModes(value: unknown): Result<string[]> {
+  if (!Array.isArray(value)) {
+    return { ok: false, reason: `${MODES_FIELD} must be an array of modes (${QUICK_BATCH_MODES.join(', ')})` };
+  }
+  let last = -1;
+  for (const entry of value) {
+    const idx = typeof entry === 'string' ? QUICK_BATCH_MODES.indexOf(entry) : -1;
+    if (idx === -1) {
+      return { ok: false, reason: `${MODES_FIELD} holds an unknown mode; allowed: ${QUICK_BATCH_MODES.join(', ')}` };
+    }
+    if (idx <= last) {
+      return { ok: false, reason: `${MODES_FIELD} must list distinct modes in the order ${QUICK_BATCH_MODES.join(', ')}` };
+    }
+    last = idx;
+  }
+  return { ok: true, value: value as string[] };
+}
+
+/** A JSON object: not null, not an array, and no prototype other than Object's (or none). */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * The `options` a new BATCH.json holds: `{}` for none (undefined or null),
+ * otherwise the JSON round trip of a plain object, which must itself be an
+ * object. Anything else fails naming `options`.
+ */
+function storedBatchOptions(value: unknown): Result<Record<string, unknown>> | FieldFailure {
+  if (value === undefined || value === null) return { ok: true, value: {} };
+  const refused: FieldFailure = { ok: false, reason: 'options must be a JSON object', field: OPTIONS_FIELD };
+  if (!isPlainObject(value)) return refused;
+  let copy: unknown;
+  try {
+    copy = JSON.parse(JSON.stringify(value));
+  } catch {
+    return refused; // a BigInt or a cycle: not JSON
+  }
+  return isPlainObject(copy) ? { ok: true, value: copy } : refused;
+}
+
+function hasModes(options: unknown): options is Record<string, unknown> {
+  return !!options && typeof options === 'object' && !Array.isArray(options)
+    && Object.prototype.hasOwnProperty.call(options, 'modes');
+}
+
+/** The batch's stored modes, or `null` when it has none (a batch created before #6532). */
+function readBatchModes(manifest: QuickBatchManifest): string[] | null {
+  return hasModes(manifest.options) ? (manifest.options.modes as string[]) : null;
+}
+
+/**
+ * The modes a run of batch `batchId` uses (#6532 items 3-4 and 8). Loads the
+ * batch first (fails closed like `loadBatch`). With stored modes, `flagModes`
+ * (canonical order) must be empty or equal to them; any other set is refused
+ * with a failure naming the stored set. Without stored modes the flags decide.
+ */
+function resolveBatchModes(
+  ctx: ProjectContext,
+  batchId: string,
+  flagModes: string[],
+): Result<{ modes: string[]; stored: boolean; scope: string | null }> | DetailedFailure {
+  requireProjectContext(ctx, 'resolveBatchModes');
+  const found = findBatchScope(ctx, batchId);
+  if (!found.ok) return found;
+  const scope = found.value;
+  const loaded = loadBatchIn(ctx, batchId, scope);
+  if (!loaded.ok) return loaded;
+  const stored = readBatchModes(loaded.value);
+  if (stored === null) return { ok: true, value: { modes: flagModes, stored: false, scope } };
+  if (flagModes.length > 0 && flagModes.join(',') !== stored.join(',')) {
+    return {
+      ok: false,
+      reason: `batch ${batchId} was created with modes [${stored.join(', ')}]; a resume takes no mode flags or exactly those, `
+        + `not [${flagModes.join(', ')}]`,
+      field: MODES_FIELD,
+      stored_modes: stored,
+      given_modes: flagModes,
+    };
+  }
+  return { ok: true, value: { modes: stored, stored: true, scope } };
+}
+
 // ─── BATCH.json creation ────────────────────────────────────────────────────────
 
-function batchManifestPath(ctx: ProjectContext, batchId: string): string {
-  return path.join(planningDir(ctx), 'quick-batches', batchId, 'BATCH.json');
+/** `ws` as in `planningDir`: omitted is the run's scope, null the root. */
+function batchManifestPath(ctx: ProjectContext, batchId: string, ws?: string | null): string {
+  return path.join(planningDir(ctx, ws), 'quick-batches', batchId, 'BATCH.json');
 }
 
 /**
@@ -538,17 +653,31 @@ function batchManifestPath(ctx: ProjectContext, batchId: string): string {
  * collision-free quick ids (one for the batch itself, one per item) and
  * durably writes `BATCH.json` — all inside ONE `withPlanningLock` transaction,
  * so concurrent `createBatch` calls can never collide (#3675 design lock).
- * `BATCH.json` lives at `.planning/quick-batches/<batch-id>/BATCH.json`, a
- * SIBLING of `.planning/quick/` — never inside it (scanQuickTasks safety).
+ * `BATCH.json` lives at `quick-batches/<batch-id>/BATCH.json` in the run's
+ * scope (the root `.planning/`, or its workstream), a SIBLING of that scope's
+ * `quick/` — never inside it (scanQuickTasks safety).
  */
 function createBatch(
   ctx: ProjectContext,
   itemsInput: QuickBatchItemInput[],
   options: { clock?: Clock; batchOptions?: Record<string, unknown>; baseRevision?: string } = {},
-): Result<{ batchId: string; manifestPath: string; manifest: QuickBatchManifest }> {
+): Result<{ batchId: string; manifestPath: string; manifest: QuickBatchManifest }> | FieldFailure {
   requireProjectContext(ctx, 'createBatch');
   if (!Array.isArray(itemsInput) || itemsInput.length === 0) {
     return { ok: false, reason: 'createBatch requires at least one item' };
+  }
+  // The loader (`validateBatchSchema`) accepts only an object `options`, so any
+  // other value is refused here, before ids are allocated or BATCH.json is
+  // written. The value is judged as BATCH.json would hold it (a JSON round
+  // trip, so a `toJSON` cannot change it after the check) and that copy is what
+  // gets written. A class instance (a Date, a Map) is refused too: it does not
+  // serialize to the object it holds. No options (undefined or null) is stored as `{}`.
+  const stored = storedBatchOptions(options.batchOptions);
+  if (!stored.ok) return stored;
+  // #6532: an invalid `options.modes` is refused before anything is written.
+  if (hasModes(stored.value)) {
+    const modes = validateBatchModes(stored.value.modes);
+    if (!modes.ok) return { ok: false, reason: modes.reason, field: MODES_FIELD };
   }
   const dagResult = validateDag(itemsInput);
   if (!dagResult.ok) return dagResult;
@@ -601,7 +730,7 @@ function createBatch(
         schema_version: BATCH_SCHEMA_VERSION,
         batch_id: batchId,
         created_at: clock.nowIso(),
-        options: options.batchOptions ?? {},
+        options: stored.value,
         base_revision: options.baseRevision ?? null,
         head_revision: null,
         items,
@@ -624,7 +753,7 @@ function createBatch(
 const VALID_STATUSES: ReadonlySet<string> = new Set(['pending', 'complete', 'failed', 'blocked']);
 const SAFE_BATCH_ID_RE = /^[0-9a-zA-Z-]+$/;
 
-function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatchManifest> {
+function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatchManifest> | FieldFailure {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, reason: `BATCH.json for batch ${batchId} is not a JSON object` };
   }
@@ -643,6 +772,14 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
     return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid options field` };
   }
   const optionsValue = (obj.options as Record<string, unknown> | undefined) ?? {};
+  // #6532: a present but invalid `options.modes` (a hand edit) is a corrupt
+  // manifest. Never repaired or dropped here; other `options` keys stay opaque.
+  if (hasModes(optionsValue)) {
+    const modes = validateBatchModes(optionsValue.modes);
+    if (!modes.ok) {
+      return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid ${MODES_FIELD} field: ${modes.reason}`, field: MODES_FIELD };
+    }
+  }
   if (obj.base_revision !== null && obj.base_revision !== undefined && typeof obj.base_revision !== 'string') {
     return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid base_revision field` };
   }
@@ -873,12 +1010,71 @@ function serializeManifest(manifest: QuickBatchManifest): Result<string> {
  * a schema violation, an out-of-batch dependency reference, a dependency
  * cycle, or an item referencing a worktree path absent from disk.
  */
-function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManifest> {
+function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManifest> | DetailedFailure {
   requireProjectContext(ctx, 'loadBatch');
+  const scope = findBatchScope(ctx, batchId);
+  return scope.ok ? loadBatchIn(ctx, batchId, scope.value) : scope;
+}
+
+/**
+ * How an error names a scope and the way there: `--ws` for a workstream. The
+ * root has no flag, and a run without `--ws` still takes its workstream from
+ * GSD_WORKSTREAM or a stored pointer, so `access` names what is in the way.
+ */
+function scopeLabel(ws: string | null, access: ReturnType<typeof rootAccess>): string {
+  if (ws !== null) return `workstream ${ws} (run with --ws ${ws})`;
+  const first: string[] = [];
+  if (access.clear_argv) first.push(`run \`${access.clear_argv.join(' ')}\``);
+  if (access.remove_file) first.push(`delete ${access.remove_file}, the marker that sessions without a workstream of their own inherit`);
+  return `the root .planning/ (${first.map((step) => `${step}; `).join('')}`
+    + `${first.length > 0 ? 'then ' : ''}run without --ws and with ${access.unset_env.join(', ')} unset)`;
+}
+
+/**
+ * The scope that holds batch `batchId` for this run: null for the root, else a
+ * workstream. It is the run's own scope whenever the batch is there.
+ *
+ * Before #6532 the workflow's step calls did not forward `--ws`, so a batch
+ * started with `--ws foo` is in the root, or in the workstream that was active
+ * then. Such a batch has no `options.modes`, which every create in the workflow
+ * stores since. A run in a workstream therefore also finds a batch without
+ * stored modes in the one other scope that has the id and keeps it, its lock and its STATE.md rows
+ * there, as before. A batch with stored modes belongs to the scope it was
+ * created in: a run in another one is refused, with the places that hold the id
+ * as `batch_locations` and, when the root is one, the steps there as
+ * `root_access`. A batch in one other scope that does not load is refused with
+ * that failure as well (`load_error`), since the way there would only lead to it.
+ */
+function findBatchScope(ctx: ProjectContext, batchId: string): Result<string | null> | DetailedFailure {
   if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
     return { ok: false, reason: `invalid batch id: ${String(batchId)}` };
   }
-  const manifestPath = batchManifestPath(ctx, batchId);
+  const own = resolveEnvWorkstream();
+  if (fs.existsSync(batchManifestPath(ctx, batchId, own))) return { ok: true, value: own };
+
+  const others = [null, ...listAvailableWorkstreams(ctx, planningDir(ctx, null)).filter(isPlanningSegment).sort()]
+    .filter((ws) => ws !== own && fs.existsSync(batchManifestPath(ctx, batchId, ws)));
+  if (others.length === 0) return { ok: true, value: own }; // the load reports it as missing
+  const access = rootAccess(ctx);
+  const elsewhere: DetailedFailure = {
+    ok: false,
+    reason: `no BATCH.json found for batch ${batchId} in ${own === null ? 'the root .planning/' : `workstream ${own}`}; `
+      + `it is in ${others.map((ws) => scopeLabel(ws, access)).join(' and in ')}`,
+    batch_locations: others,
+    ...(others.includes(null) ? { root_access: access } : {}),
+  };
+  // More than one place is never guessed between, whatever the copies hold.
+  if (others.length > 1) return elsewhere;
+  const loaded = loadBatchIn(ctx, batchId, others[0]);
+  if (!loaded.ok) {
+    return { ...loaded, ...elsewhere, reason: `${elsewhere.reason}, and does not load there: ${loaded.reason}`, load_error: loaded.reason };
+  }
+  return own !== null && readBatchModes(loaded.value) === null ? { ok: true, value: others[0] } : elsewhere;
+}
+
+/** `loadBatch` in one scope; `batchId` has passed `findBatchScope`. */
+function loadBatchIn(ctx: ProjectContext, batchId: string, ws: string | null): Result<QuickBatchManifest> | FieldFailure {
+  const manifestPath = batchManifestPath(ctx, batchId, ws);
   let raw: string;
   try {
     raw = fs.readFileSync(manifestPath, 'utf-8');
@@ -900,28 +1096,16 @@ function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManif
 
 // ─── Exactly-once STATE.md completion ───────────────────────────────────────────
 
-const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
-
 /**
  * Idempotency check backing exactly-once STATE completion: does a "Quick
  * Tasks Completed" table row already carry this `quickId` in its `#` column?
- * Mirrors `appendQuickTaskRow`'s own section/table resolution (heading match
- * -> parseMarkdownTable -> matchTableSchema) without modifying it, so the two
- * can never silently diverge on what counts as "the" Quick Tasks table.
+ * `quickTaskRows` and `appendQuickTaskRow` share one section rule
+ * (src/markdown-table.cts), so the two cannot diverge on what counts as a
+ * Quick Tasks table.
  */
 function hasQuickTaskRow(stateContent: string, quickId: string): boolean {
   if (!stateContent) return false;
-  const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
-  for (const section of sections) {
-    const parsed = parseMarkdownTable(section.body);
-    if (!parsed.ok) continue;
-    const match = matchTableSchema(parsed.value.columns);
-    if (!match || match.id !== 'QuickTasks') continue;
-    for (const row of parsed.value.rows) {
-      if (row['#'] === quickId) return true;
-    }
-  }
-  return false;
+  return quickTaskRows(stateContent).some((row) => row['#'] === quickId);
 }
 
 interface CompleteQuickItemFields {
@@ -951,12 +1135,15 @@ function completeQuickItem(
   quickId: string,
   fields: CompleteQuickItemFields,
   options: { clock?: Clock } = {},
-): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> {
+): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[]; state_path: string }> | DetailedFailure {
   requireProjectContext(ctx, 'completeQuickItem');
   const clock = options.clock ?? realClock;
   try {
-    return withPlanningLock(ctx, (): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> => {
-      const loaded = loadBatch(ctx, batchId);
+    const scope = findBatchScope(ctx, batchId);
+    if (!scope.ok) return scope;
+    const ws = scope.value;
+    return withPlanningLock(ctx, (): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[]; state_path: string }> | DetailedFailure => {
+      const loaded = loadBatchIn(ctx, batchId, ws);
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
       const item = manifest.items.find((it) => it.quick_id === quickId);
@@ -975,13 +1162,15 @@ function completeQuickItem(
         manifestText = text.value;
       }
 
-      const statePath = planningPaths(ctx).state;
+      const statePath = planningPaths(ctx, ws).state;
       let appended = false;
       let warnings: string[] = [];
       let refused: { ok: false; reason: string } | null = null;
-      readModifyWriteStateMd(statePath, (stateContent: string): string => {
+      const appendRow = (stateContent: string): string => {
         if (hasQuickTaskRow(stateContent, quickId)) return stateContent;
-        const appendResult = appendQuickTaskRow(stateContent, {
+        // #6532: neither the STATE.md template nor `workstream create` has the
+        // section, so the first row creates it. A missing STATE.md is still refused.
+        const appendResult = appendQuickTaskRow(fs.existsSync(statePath) ? ensureQuickTasksSection(stateContent) : stateContent, {
           description: fields.description,
           date: fields.date,
           commit: fields.commit,
@@ -995,17 +1184,28 @@ function completeQuickItem(
         appended = true;
         warnings = appendResult.value.warnings;
         return appendResult.value.content;
-      }, ctx, { resync: false });
+      };
+      if (ws === resolveEnvWorkstream()) {
+        readModifyWriteStateMd(statePath, appendRow, ctx, { resync: false });
+      } else {
+        // #6532: `readModifyWriteStateMd` syncs the frontmatter from the ROADMAP.md and phases of the active
+        // scope, which are not those of this batch's STATE.md, so only the row is written here, under the same lock.
+        withStateLock(statePath, () => {
+          const before = platformReadBytesSync(statePath)?.toString('utf-8') ?? '';
+          const after = appendRow(before);
+          if (after !== before) platformWriteSync(statePath, after);
+        });
+      }
       // Assigned inside the transform, which TypeScript's narrowing does not follow.
       const refusal = refused as { ok: false; reason: string } | null;
       if (refusal) return refusal;
 
       if (manifestText !== null) {
-        platformWriteSync(batchManifestPath(ctx, batchId), manifestText);
+        platformWriteSync(batchManifestPath(ctx, batchId, ws), manifestText);
       }
 
-      return { ok: true, value: { appended, manifest, warnings } };
-    }, clock);
+      return { ok: true, value: { appended, manifest, warnings, state_path: toPosixPath(statePath) } };
+    }, clock, ws);
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
@@ -1054,12 +1254,15 @@ function updateBatchItems(
   batchId: string,
   updates: QuickBatchItemUpdate[],
   options: { clock?: Clock; headRevision?: string } = {},
-): Result<{ manifest: QuickBatchManifest }> {
+): Result<{ manifest: QuickBatchManifest }> | DetailedFailure {
   requireProjectContext(ctx, 'updateBatchItems');
   const clock = options.clock ?? realClock;
   try {
-    return withPlanningLock(ctx, (): Result<{ manifest: QuickBatchManifest }> => {
-      const loaded = loadBatch(ctx, batchId);
+    const scope = findBatchScope(ctx, batchId);
+    if (!scope.ok) return scope;
+    const ws = scope.value;
+    return withPlanningLock(ctx, (): Result<{ manifest: QuickBatchManifest }> | DetailedFailure => {
+      const loaded = loadBatchIn(ctx, batchId, ws);
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
       upgradeToSchemaTwo(manifest);
@@ -1123,10 +1326,10 @@ function updateBatchItems(
 
       const text = serializeManifest(manifest);
       if (!text.ok) return text;
-      platformWriteSync(batchManifestPath(ctx, batchId), text.value);
+      platformWriteSync(batchManifestPath(ctx, batchId, ws), text.value);
 
       return { ok: true, value: { manifest } };
-    }, clock);
+    }, clock, ws);
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
@@ -1166,12 +1369,15 @@ function resumeBatch(
   ctx: ProjectContext,
   batchId: string,
   options: { clock?: Clock; currentBaseRevision?: string } = {},
-): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> {
+): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> | DetailedFailure {
   requireProjectContext(ctx, 'resumeBatch');
   const clock = options.clock ?? realClock;
   try {
-    return withPlanningLock(ctx, (): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> => {
-    const loaded = loadBatch(ctx, batchId);
+    const scope = findBatchScope(ctx, batchId);
+    if (!scope.ok) return scope;
+    const ws = scope.value;
+    return withPlanningLock(ctx, (): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> | DetailedFailure => {
+    const loaded = loadBatchIn(ctx, batchId, ws);
     if (!loaded.ok) return loaded;
     const manifest = loaded.value;
 
@@ -1186,14 +1392,19 @@ function resumeBatch(
       && manifest.base_revision !== null
       && expectedRevision !== options.currentBaseRevision
     ) {
+      // The command must reach this batch from a shell with no active workstream (#6532).
+      const repairArgv = [
+        'quick-batch', 'update', ...(ws === null ? [] : [`--ws=${ws}`]), '--batch', batchId, '--head-revision', options.currentBaseRevision,
+      ];
       return {
         ok: false,
         reason: `batch ${batchId} base revision diverged: created against ${manifest.base_revision}, `
           + (manifest.head_revision !== null ? `last recorded batch head is ${manifest.head_revision}, ` : '')
           + `current is ${options.currentBaseRevision}. `
           + `If the commits since then are this batch's own (a step was interrupted before it recorded its head), `
-          + `record the current head with \`quick-batch update --batch ${batchId} --head-revision ${options.currentBaseRevision}\` and resume again; `
+          + `record the current head with \`${repairArgv.join(' ')}\` and resume again; `
           + `otherwise start a fresh batch.`,
+        repair_argv: repairArgv,
       };
     }
 
@@ -1202,7 +1413,7 @@ function resumeBatch(
     // plus every item this resume completes (added below).
     const plannedIfUpgraded = manifest.schema_version === 1 ? plannedAtUpgrade(manifest) : null;
 
-    const statePath = planningPaths(ctx).state;
+    const statePath = planningPaths(ctx, ws).state;
     const stateContent = fs.existsSync(statePath) ? fs.readFileSync(statePath, 'utf-8') : '';
 
     const transitions: QuickBatchTransition[] = [];
@@ -1251,11 +1462,11 @@ function resumeBatch(
       if (plannedIfUpgraded !== null) upgradeToSchemaTwo(manifest, plannedIfUpgraded);
       const text = serializeManifest(manifest);
       if (!text.ok) return text;
-      platformWriteSync(batchManifestPath(ctx, batchId), text.value);
+      platformWriteSync(batchManifestPath(ctx, batchId, ws), text.value);
     }
 
     return { ok: true, value: { eligible, transitions, manifest } };
-    }, clock);
+    }, clock, ws);
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
@@ -1274,4 +1485,7 @@ export = {
   completeQuickItem,
   hasQuickTaskRow,
   updateBatchItems,
+  QUICK_BATCH_MODES,
+  validateBatchModes,
+  resolveBatchModes,
 };

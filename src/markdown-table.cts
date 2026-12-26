@@ -14,6 +14,7 @@ import { collectSection, collectSections, replaceSection, tokenizeHeadings, head
 import type { HeadingToken, Section, FenceDelimiter } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
+import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 export type { Result } from './write-set.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -728,7 +729,8 @@ export function escapeCell(value: string): string {
  * Shared sentinel `reason` returned by both `appendQuickTaskRow` and
  * `resetQuickTaskRows` when the "Quick Tasks Completed" heading is absent
  * from `stateContent` (#2142). The section is created lazily by
- * `gsd-core/workflows/quick.md` Step 7b and is absent from
+ * `gsd-core/workflows/quick.md` Step 7b or `ensureQuickTasksSection`
+ * (`quick-batch complete`, #6532) and is absent from
  * `gsd-core/templates/state.md`, so an absent section is the common case,
  * not an anomaly — callers compare against this constant rather than
  * matching on the free-form reason string (CONTRIBUTING.md "Prohibited:
@@ -747,6 +749,9 @@ export const QUICK_TASKS_SECTION_ABSENT = 'no Quick Tasks Completed section';
  */
 const isQuickTasksHeading = (h: HeadingToken): boolean =>
   /^quick tasks completed\b/i.test(h.text.trim());
+
+/** Where the Markdown of `content` starts: a `#` line in its frontmatter is a YAML comment, not a heading (#6532). */
+const frontmatterEnd = (content: string): number => locateFrontmatterFence(content)?.closingFenceEnd ?? 0;
 
 /**
  * #3860: among ALL heading-matching sections, pick the first whose body is a
@@ -771,20 +776,30 @@ const isQuickTasksHeading = (h: HeadingToken): boolean =>
  * for which milestone is active, so document order is the pinned tie-break.
  */
 function selectQuickTasksSection(stateContent: string): Section | null {
-  const candidates = collectSections(stateContent, isQuickTasksHeading);
-  if (candidates.length === 0) return null;
+  const sections = quickTasksSections(stateContent);
+  return sections.find((section) => quickTasksTableOf(section) !== null) ?? sections[0] ?? null;
+}
 
-  const boundedOf = (cand: Section): Section | null =>
-    collectSection(stateContent, (h: HeadingToken) => h.offset === cand.heading.offset);
+/** Every heading-matching section in document order, bounded as above; none starts in the frontmatter (#6532). */
+function quickTasksSections(stateContent: string): Section[] {
+  const bodyStart = frontmatterEnd(stateContent);
+  return collectSections(stateContent, (h: HeadingToken) => h.offset >= bodyStart && isQuickTasksHeading(h))
+    .map((cand) => collectSection(stateContent, (h: HeadingToken) => h.offset === cand.heading.offset))
+    .filter((section): section is Section => section !== null);
+}
 
-  const firstBounded = boundedOf(candidates[0]);
-  for (const cand of candidates) {
-    const bounded = boundedOf(cand);
-    if (!bounded) continue;
-    const parsed = parseMarkdownTable(bounded.body);
-    if (parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks') return bounded;
-  }
-  return firstBounded;
+/** The section's table when it has a recognized Quick Tasks schema. */
+function quickTasksTableOf(section: Section): MarkdownTable | null {
+  const parsed = parseMarkdownTable(section.body);
+  return parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks' ? parsed.value : null;
+}
+
+/**
+ * The rows of every recognized Quick Tasks table, an older milestone's section
+ * included: what "STATE.md already has this task's row" is judged on (#6532).
+ */
+export function quickTaskRows(stateContent: string): Record<string, string>[] {
+  return quickTasksSections(stateContent).flatMap((section) => quickTasksTableOf(section)?.rows ?? []);
 }
 
 /** Fields needed to render one "Quick Tasks Completed" row (schema-driven). */
@@ -911,6 +926,36 @@ export function appendQuickTaskRow(
   return { ok: true, value: { content, row, variant: match.label, warnings } };
 }
 
+
+/**
+ * `stateContent` with an empty Quick Tasks Completed section, for a STATE.md
+ * that has none (#6532): the section `workflows/quick.md` Step 7b creates, in
+ * its no-Status form, after `### Blockers/Concerns` or, without such a heading,
+ * at the end. Only blank lines around it change. A file that has the section is returned
+ * unchanged, whatever its table looks like.
+ */
+export function ensureQuickTasksSection(stateContent: string): string {
+  if (selectQuickTasksSection(stateContent)) return stateContent;
+  const eol = /\r\n/.test(stateContent) ? '\r\n' : '\n';
+  const { columns } = TABLE_SCHEMAS.QuickTasks[0];
+  const block = [
+    '### Quick Tasks Completed',
+    '',
+    `| ${columns.join(' | ')} |`,
+    `|${columns.map((c) => '-'.repeat(c.length + 2)).join('|')}|`,
+  ].join(eol);
+  // Below a heading deeper than the new one, the sections that follow it would
+  // become part of the new one.
+  const bodyStart = frontmatterEnd(stateContent);
+  const after = collectSection(
+    stateContent,
+    (h: HeadingToken) => h.offset >= bodyStart && h.level <= 3 && /^blockers\/concerns$/i.test(h.text.trim()),
+  );
+  const at = after ? after.bodyEnd : stateContent.length;
+  const before = stateContent.slice(0, at).trimEnd();
+  const rest = stateContent.slice(at);
+  return `${before}${before === '' ? '' : eol + eol}${block}${eol}${rest === '' ? '' : eol + rest}`;
+}
 
 // ─── migrateQuickTasksTable (#3730 option b) ───────────────────────────────
 

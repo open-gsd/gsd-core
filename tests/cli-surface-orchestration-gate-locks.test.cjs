@@ -947,7 +947,15 @@ describe('#6089 amendment 9: batch-init reads the exit code of create', () => {
       open = null;
     } else if (open !== null) open.push(line);
   }
-  const [fromFile, fromInline, readResult] = fences;
+  // The two blocks that create the batch, and the block after them.
+  const creates = fences.filter((block) => block.includes('gsd_run quick-batch create'));
+  const [fromFile, fromInline] = creates;
+  const readResult = fences[fences.indexOf(fromInline) + 1];
+
+  test('batch-init creates a batch in two blocks, and reads the result in the next', () => {
+    assert.equal(creates.length, 2);
+    assert.match(readResult, /QB_CREATE_JSON/);
+  });
 
   for (const [name, create] of [['--file', fromFile], ['inline', fromInline]]) {
     for (const code of [0, 1]) {

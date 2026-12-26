@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { probeTty, platformWriteSync, platformReadSync, platformEnsureDir } from './shell-command-projection.cjs';
+import { probeTty, platformWriteSync, platformReadSync, platformEnsureDir, toPosixPath } from './shell-command-projection.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import {
   isValidActiveWorkstreamName,
@@ -149,9 +149,13 @@ interface WorkstreamPointerAdapter {
   clear(): void;
 }
 
+function sharedPointerPath(ctx: ProjectContext): string {
+  return path.join(planningRoot(ctx), 'active-workstream');
+}
+
 function createSharedPointerAdapter(ctx: ProjectContext): WorkstreamPointerAdapter {
   requireProjectContext(ctx, 'createSharedPointerAdapter');
-  const filePath = path.join(planningRoot(ctx), 'active-workstream');
+  const filePath = sharedPointerPath(ctx);
   return {
     read(): string | null {
       const raw = platformReadSync(filePath);
@@ -422,6 +426,36 @@ function clearActiveWorkstream(ctx: ProjectContext, opts: ActiveWorkstreamOpts =
   adapter.clear();
 }
 
+/** What brings a run that names no workstream to the root `.planning/`. A step this run does not need is absent. */
+interface RootAccess {
+  /** Set in the environment, these name a workstream. Always listed: the bootstrap has already merged every source into one. */
+  unset_env: string[];
+  /** The gsd-tools command that drops the stored pointer this run owns. */
+  clear_argv?: string[];
+  /** The shared marker, when a session would still inherit it after `clear_argv`, which drops only the session's own. */
+  remove_file?: string;
+}
+
+/** The steps to the root for a later run in this session without `--ws` (#6532). Read-only. */
+function rootAccess(ctx: ProjectContext): RootAccess {
+  requireProjectContext(ctx, 'rootAccess');
+  const [owned, inherited] = pickActiveWorkstreamAdapterChain(ctx);
+  // A pointer that cannot be read stops a run without `--ws` as well.
+  const inTheWay = (adapter: WorkstreamPointerAdapter): boolean => {
+    try {
+      return resolvesToExistingWorkstream(ctx, adapter.read());
+    } catch {
+      return true;
+    }
+  };
+  const access: RootAccess = { unset_env: ['GSD_WORKSTREAM'] };
+  if (inTheWay(owned)) access.clear_argv = ['workstream', 'set', '--clear'];
+  if (inherited && inTheWay(inherited)) {
+    access.remove_file = toPosixPath(sharedPointerPath(ctx));
+  }
+  return access;
+}
+
 interface ParsedCliWorkstream {
   value: string | null;
   source: string | null;
@@ -542,6 +576,7 @@ export = {
   diagnoseUnresolvedActiveWorkstream,
   setActiveWorkstream,
   clearActiveWorkstream,
+  rootAccess,
   parseCliWorkstream,
   resolveActiveWorkstream,
   applyResolvedWorkstreamEnv,

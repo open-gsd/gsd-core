@@ -47,7 +47,7 @@ dispatched together.
 | `--jobs auto\|N` | `auto` (default) uses the negotiated dispatch capacity as-is. `N` caps effective concurrency at `min(task count, N, capacity)` — never more than the number of tasks, never more than what the runtime negotiated. A non-numeric or non-positive `N` is rejected before any dispatch. |
 | `--validate` | Enables the per-item plan-checker loop (max 2 iterations, same cap as `/gsd-quick --validate`) and post-merge verification. |
 | `--research` | Dispatches a focused researcher per item before planning. |
-| `--resume <batch-id>` | Skips task-list parsing and batch creation entirely — loads the existing batch and dispatches only its still-eligible items. |
+| `--resume <batch-id>` | Skips task-list parsing and batch creation entirely — loads the existing batch and dispatches only its still-eligible items. The batch keeps the `--validate`/`--research` modes it was created with, so you don't repeat them; a resume with a different set of mode flags is refused. |
 
 **Not supported in v1:** `--discuss` and `--full` are rejected with a usage
 error before any dispatch. If a task genuinely needs a discussion phase, run
@@ -101,8 +101,9 @@ a dependent item's wave always comes strictly after its dependency's.
 
 ## Resuming and failure recovery
 
-A batch's `BATCH.json` (`.planning/quick-batches/<batch-id>/`) tracks every
-item's status. Re-run with `--resume <batch-id>` at any point — including
+A batch's `BATCH.json` (`.planning/quick-batches/<batch-id>/`, or
+`.planning/workstreams/<name>/quick-batches/<batch-id>/` for a batch run with
+`--ws <name>`, which its resume needs too) tracks every item's status. Re-run with `--resume <batch-id>` at any point — including
 after a crash — and the coordinator re-derives which items are still
 runnable:
 
@@ -113,6 +114,12 @@ runnable:
 | Verifier reports `gaps_found` (`--validate` only) | The item is marked `failed`. Its already-merged commit is **not** rolled back, and there is no automatic gap-fix retry. | Yes — resume re-evaluates it |
 | A merge conflicts, or a committed diff includes an undeclared file deletion | The item is marked `failed` with a reason; its worktree is **preserved** (never deleted) so you can inspect what happened. | Yes, after you resolve the worktree by hand |
 | An item this item depends on failed | The dependent item is automatically marked `blocked` on the next `--resume`. | Yes, once the blocking item is resolved |
+
+A resume that looks in the wrong place is refused, and the error says where the
+batch is and how to get there. For a batch in a workstream that is `--ws <name>`.
+A batch in the root `.planning/` has no such flag: leaving `--ws` out is not
+enough while a workstream is active, so follow the steps the error lists (clear
+the active workstream, unset `GSD_WORKSTREAM`) and resume again.
 
 Items unrelated to a failure continue normally in the same or a later batch
 run — one item's problem never blocks the rest of the batch.
@@ -125,7 +132,11 @@ gives each item room for its crash-recovery records (`planned`, `merged`,
 
 - **Upgrading** needs nothing from you. Resume the batch with the new GSD as
   usual. Its first write to a schema-1 `BATCH.json` upgrades the file in
-  place; a resume that changes nothing leaves the file as it is.
+  place; a resume that changes nothing leaves the file as it is. A batch you
+  started with `--ws <name>` may be in the root `.planning/quick-batches/`, or
+  in the workstream that was active then: older versions put it there. Resume
+  it with the same `--ws`. GSD finds it and keeps it, and its STATE.md rows,
+  where it is.
 - **Downgrading** is different: a GSD that predates schema 2 refuses to resume
   a schema-2 batch, including one it started that a newer GSD has since
   touched. Finish or abandon every batch in flight before you go back to an

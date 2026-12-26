@@ -1027,6 +1027,8 @@ describe('#6088 the shipped-call scan', () => {
     ['a bundle never assigned', [`${CALL} $Y_FLAG`], [], ['gsd-core/a.md Y_FLAG']],
     ['a quoted ${X:+"--flag"}', [`${CALL} \${X:+"--tdd"}`], ['init execute-phase 1 --tdd'], []],
     ['two echoes in one substitution', [`${CALL} $([ a ] && echo --tdd || echo --validate)`], ['init execute-phase 1 --tdd', 'init execute-phase 1 --validate'], []],
+    ['a flag and its value from one variable', [`${CALL} \${X:+--wave} \${X:+"$X"}`], ['init execute-phase 1 --wave 3'], []],
+    ['a flag and a value from another variable', [`${CALL} \${X:+--tdd} \${Y:+"$Y"}`], ['init execute-phase 1 --tdd'], []],
     ['a flag that only begins like a global one', [`${CALL} \${X:+--raw-x}`], ['init execute-phase 1 --raw-x'], []],
     ['a global flag', [`${CALL} \${X:+--raw}`], [], []],
     ['a flag and its value as two guarded expansions', [`${CALL} \${X:+--wave} \${X:+"$X"}`], ['init execute-phase 1 --wave 3'], []],

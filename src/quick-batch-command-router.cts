@@ -79,7 +79,7 @@ interface RouteQuickBatchCommandOptions {
   args: string[];
   cwd: string;
   raw: boolean;
-  error: (message: string, reason?: string) => void;
+  error: (message: string, reason?: string, extra?: Record<string, unknown>) => void;
   _quickBatch?: QuickBatchModule;
   _quickBatchDispatch?: QuickBatchDispatchModule;
   /** Test seam: replaces the default read of the process's standard input. */
@@ -123,12 +123,16 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
   /** Forward a `Result<T>` from either module straight to output()/error(). */
   function emit(result: unknown): void {
     if (result && typeof result === 'object' && 'ok' in result) {
-      const r = result as { ok: boolean; reason?: string; value?: unknown };
-      if (!r.ok) {
-        error(r.reason ?? 'quick-batch command failed', ERROR_REASON.USAGE);
+      const { ok, reason, value, ...facts } = result as { ok: boolean; reason?: string; value?: unknown; [fact: string]: unknown };
+      if (!ok) {
+        // #6532: the typed facts of a failure (`field`, `batch_locations`,
+        // `repair_argv`) go to `--json-errors` callers beside its text.
+        const message = reason ?? 'quick-batch command failed';
+        if (Object.keys(facts).length > 0) error(message, ERROR_REASON.USAGE, facts);
+        else error(message, ERROR_REASON.USAGE);
         return;
       }
-      output(r.value, raw);
+      output(value, raw);
       return;
     }
     output(result, raw);

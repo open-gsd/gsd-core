@@ -574,6 +574,18 @@ describe('#6530 hasLegacyQuickTaskRow', () => {
     assert.equal(hasLegacyQuickTaskRow(crlf, '20250101', DIR), true);
   });
 
+  test('a row in a frontmatter table, or in a table of the section after it, is no answer', () => {
+    const table = quickTasksTable([['20250101', directoryCell('link', DIR)]]);
+    const rows = table.slice(table.indexOf('|'));
+    for (const state of [
+      `---\n${table}---\n\n# STATE\n`,
+      `# STATE\n\n## Quick Tasks Completed\n\nNone yet.\n\n## Notes\n\n${rows}`,
+    ]) {
+      assert.equal(hasLegacyQuickTaskRow(state, '20250101', DIR), false);
+      assert.equal(hasQuickTaskRow(state, '20250101'), false);
+    }
+  });
+
   test('(control) a row naming the directory under another # does not match', () => {
     assert.equal(hasLegacyQuickTaskRow(doc([['20250102', directoryCell('link', DIR)]]), '20250101', DIR), false);
   });
@@ -620,10 +632,8 @@ describe('#6530 hasLegacyQuickTaskRow', () => {
   });
 });
 
-// Minor 4 of the 2026-11-27 review: hasLegacyQuickTaskRow repeats hasQuickTaskRow's section, table
-// and schema resolution (src/quick-batch.cts is frozen for this branch by row 48 of
-// tests/gsd-quick-batch-quick-regression.test.cjs). Over generated STATE.md files where every row's
-// Directory cell names `<#>-task`, the two must agree for every id.
+// hasLegacyQuickTaskRow and hasQuickTaskRow judge the same rows (`quickTaskRows`). Over generated
+// STATE.md files where every row's Directory cell names `<#>-task`, the two must agree for every id.
 describe('#6530 hasLegacyQuickTaskRow agrees with hasQuickTaskRow', () => {
   test('(control) property: same answer on any STATE.md when each row names its own directory', () => {
     const dirOf = (id) => `${id}-task`;

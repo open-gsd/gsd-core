@@ -1950,7 +1950,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `init new-milestone [--reset-phase-numbers]` | `--reset-phase-numbers` selects the phase-number reset safety section. |
 | `init progress [--forensic]` | `--forensic` selects the forensic audit section. |
 | `init quick <description> [--discuss] [--research] [--validate] [--full]` | The context for a quick task. `--full` implies the other three. |
-| `init quick-batch [--research] [--validate]` | Model profiles, the quick and quick-batches directories and roadmap existence. It allocates no batch; `quick-batch create` does. |
+| `init quick-batch [--resume <batch-id>] [--research] [--validate]` | Model profiles, the quick and quick-batches directories, roadmap existence and the run's `modes`. It allocates no batch; `quick-batch create` does. With `--resume` the modes come from that batch, and mode flags that differ from them are refused. |
 | `init debug [--diagnose]` | `debug_dir`, `debugger_model`, `tdd_mode`, and `diagnose: true` when the flag is passed. |
 | `init ingest-docs` | Whether PROJECT.md and `.planning/` exist, the git state, and the paths the ingest agents write to. |
 | `init new-workspace` | The default workspace base (`~/gsd-workspaces`), the child git repositories and whether `git worktree` is available. |

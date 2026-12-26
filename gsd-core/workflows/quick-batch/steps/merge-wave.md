@@ -77,7 +77,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 
    **Record the HEAD the merge left behind (#6203):** the merged commits are
    the batch's own, so right after each `worktree.cleanup-wave` call run
-   `gsd_run quick-batch update --batch "$BATCH_ID" --head-revision "$(git rev-parse HEAD)"`;
+   `gsd_run quick-batch update ${GSD_WS:+--ws=${GSD_WS##* }} --batch "$BATCH_ID" --head-revision "$(git rev-parse HEAD)"`;
    `/gsd:quick-batch --resume` compares the live HEAD to this recorded value, not
    to the HEAD the batch was created against.
 5. **Route each entry's result:**
@@ -88,7 +88,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      longer exists on disk, so its `dispatched_worktree`/`dispatched_branch`/
      `dispatched_base` must not keep pointing at a removed path:
      ```bash
-     gsd_run quick-batch update --batch "$BATCH_ID" --updates '[{"quickId":"'"$quick_id"'","dispatchedWorktree":null,"dispatchedBranch":null,"dispatchedBase":null}]'
+     gsd_run quick-batch update ${GSD_WS:+--ws=${GSD_WS##* }} --batch "$BATCH_ID" --updates '[{"quickId":"'"$quick_id"'","dispatchedWorktree":null,"dispatchedBranch":null,"dispatchedBase":null}]'
      ```
    - Any other status: route via
      ```bash

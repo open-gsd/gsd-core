@@ -203,7 +203,11 @@ function assignedValues(document, name) {
 // spells only half of its pair, the value being a second construct.
 const GLOBAL_RE = /^--(?:ws|cwd|project-dir|exit-contract|pick|default|raw|json-errors)(?![\w-])/;
 
-/** The segment once per flag that `${X:+--flag}` or `$(… && echo --flag)` can add, with that one written out. */
+/**
+ * The segment once per flag that `${X:+--flag}` or `$(… && echo --flag)` can add, with that one written out.
+ * In `${X:+--flag} ${X:+"$X"}` one variable adds the flag and its value (two words, since zsh does not split
+ * an unquoted expansion), so both are written out.
+ */
 function optionalVariants(source) {
   const variants = [];
   const put = (from, to, flags) => {

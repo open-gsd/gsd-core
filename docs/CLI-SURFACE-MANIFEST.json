@@ -1716,10 +1716,17 @@
       "positionals": 2,
       "flags": {
         "research": "boolean",
+        "resume": "value",
         "validate": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "resume"
+      ],
+      "single": [
+        "resume"
+      ]
     },
     {
       "verb": "init.remove-workspace",

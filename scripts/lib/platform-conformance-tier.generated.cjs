@@ -164,6 +164,7 @@ module.exports = {
   "tests/gsd-path-export-hook.test.cjs",
   "tests/gsd-pause-hook.test.cjs",
   "tests/gsd-phase-boundary-backslash-6816.test.cjs",
+  "tests/gsd-quick-batch-modes.process.test.cjs",
   "tests/gsd-resume-hook.test.cjs",
   "tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs",
   "tests/gsd-secret-read-guard-regex-escape.test.cjs",
