@@ -1056,6 +1056,7 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
   test('a folder without .git inside the main checkout is not asked for its status: remove_failed, folder kept', () => {
     const f = makeFixture(tmpBase, 'nodotgit', { lock: false });
     const inside = path.join(f.repoDir, '.claude', 'worktrees', 'wt-inside');
+    fs.mkdirSync(path.dirname(inside), { recursive: true }); // not every git makes the parent
     git(['worktree', 'move', f.wtDir, inside], f.repoDir);
     fs.writeFileSync(path.join(f.adminDir, 'locked'), LOCK_OWNER_PID);
     fs.unlinkSync(path.join(inside, '.git'));
