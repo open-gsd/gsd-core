@@ -1393,11 +1393,8 @@ const resolveNodeRunner = hooksSurface.resolveNodeRunner;
 // layouts, resolved by the shell at hook-fire time instead of bake time.
 const buildNodeRunnerChainToken = hooksSurface.buildNodeRunnerChainToken;
 const resolveBashRunner = hooksSurface.resolveBashRunner;
-// registersHook: whether a hook entry already registers a script, shared between
-// install() and finishInstall() (ADR-857 phase 5f-1b).
-const registersHook = hooksSurface.registersHook;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
-const { gsdHookCallPath, forwardSlashes, installHookFile } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
+const { gsdHookCallPath, forwardSlashes, installHookFile, callsAnotherFoldersScript } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
@@ -5024,7 +5021,7 @@ function stripEmptyManagedCodexTables(content) {
  * Strip GSD sections from Codex config.toml content.
  * Returns cleaned content, or null if file would be empty.
  */
-function stripGsdFromCodexConfig(content, configDir = undefined) {
+function stripGsdFromCodexConfig(content, configDir = undefined, uninstalling = false) {
   const eol = detectLineEnding(content);
   const lineRecords = getTomlLineRecords(content);
   const markerRecords = managedCodexMarkers(content);
@@ -5070,7 +5067,7 @@ function stripGsdFromCodexConfig(content, configDir = undefined) {
   // Older installers wrote hook tables after the managed marker. The marker
   // no longer owns marker-to-EOF, so remove those tables through their existing
   // structural owner before preserving the remaining user content (#5199 F1).
-  cleaned = stripStaleGsdHookBlocks(cleaned, true, configDir);
+  cleaned = stripStaleGsdHookBlocks(cleaned, true, configDir, uninstalling);
   // These legacy injected keys belong only to [features]. Identically named
   // user-table keys and text inside multiline values must survive cleanup.
   cleaned = stripInjectedCodexFeatureKeys(cleaned);
@@ -5861,25 +5858,17 @@ function codexHooksByEvent(targetDir) {
   try {
     content = fs.readFileSync(path.join(targetDir, 'config.toml'), 'utf8');
   } catch { /* no config.toml to name anything in */ }
-  const lineRecords = getTomlLineRecords(content);
-  for (const section of getTomlTableSections(content)) {
-    if (section.path !== 'hooks' && !section.path.startsWith('hooks.')) continue;
-    const values = {};
-    for (const record of lineRecords) {
-      if (record.startsInMultilineString || record.tableHeader || record.start < section.headerEnd
-        || record.end + record.eol.length > section.end || !record.keySegments || record.keySegments.length !== 1) continue;
-      const key = record.keySegments[0];
-      const equalsIndex = findTomlAssignmentEquals(record.text);
-      if ((key !== 'command' && key !== 'event') || equalsIndex === -1) continue;
-      try {
-        values[key] = parseTomlValue(record.text, equalsIndex + 1).value;
-      } catch { /* a value this cannot read names nothing */ }
+  // Every table with a `command` under `hooks`, however it is written: headers with quoted names, or inline tables.
+  const walk = (node, event) => {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.command === 'string') {
+      add(event || (typeof node.event === 'string' ? node.event : 'hooks'), [{ hooks: [{ command: node.command }] }]);
     }
-    if (typeof values.command === 'string') {
-      const event = section.path.split('.')[1] || (typeof values.event === 'string' ? values.event : 'hooks');
-      add(event, [{ hooks: [{ command: values.command }] }]);
-    }
-  }
+    for (const [key, value] of Object.entries(node)) walk(value, event || (Array.isArray(node) ? event : key));
+  };
+  try {
+    walk(parseTomlToObject(content).hooks, null);
+  } catch { /* a file this cannot read names nothing */ }
   return Object.fromEntries(events);
 }
 
@@ -5904,7 +5893,7 @@ function codexHooksByEvent(targetDir) {
  * Pure function, exported for test coverage. Returns the input unchanged
  * if no GSD-managed hook section is present.
  */
-function stripStaleGsdHookBlocks(configContent, preserveUserText = false, configDir = undefined) {
+function stripStaleGsdHookBlocks(configContent, preserveUserText = false, configDir = undefined, uninstalling = false) {
   const sections = getTomlTableSections(configContent);
   const lineRecords = getTomlLineRecords(configContent);
   const hookSections = sections.filter(
@@ -5943,7 +5932,7 @@ function stripStaleGsdHookBlocks(configContent, preserveUserText = false, config
         surface: 'codex-toml',
         includeLegacyAliases: true,
         installDir: configDir,
-      })) {
+      }) && !(uninstalling && configDir && callsAnotherFoldersScript({ command: parsed.value }, configDir))) {
         return true;
       }
     }
@@ -7188,7 +7177,7 @@ function writeStrippedCodexConfig(configPath, cleaned) {
  * it did not do, and without the opt-in it is not refused.
  */
 function stripGsdFromCodexConfigOnUninstall(configPath, content) {
-  const stripped = stripGsdFromCodexConfig(content, path.dirname(configPath));
+  const stripped = stripGsdFromCodexConfig(content, path.dirname(configPath), true);
   if (stripped !== content && (stripped ?? '').trim() === content.trim()
     && fs.lstatSync(configPath).isSymbolicLink()) {
     return content;
@@ -9079,14 +9068,23 @@ function cleanupOrphanedHooks(settings, { shared = false, installDir = undefined
     'gsd-intel-session.js',  // Removed in v1.9.2
     'gsd-intel-prune.js',  // Removed in v1.9.2
   ];
+  // Whether the `statusline.js` in this install's hooks folder is GSD's old file, or gone, and not the user's own.
+  const oldStatuslineIsGsds = () => {
+    try {
+      return fs.readFileSync(path.join(installDir, 'hooks', 'statusline.js'), 'utf8').includes('Claude Code Statusline - GSD Edition');
+    } catch (error) {
+      return error.code === 'ENOENT';
+    }
+  };
   // The retired `hooks/<file>` a hook calls, null otherwise: naming one is not calling it (#7539).
-  // `statusline.js` is not a `gsd-*` name, so it is retired only in this install's own hooks folder.
+  // `statusline.js` is not a `gsd-*` name, so it is retired only when it is GSD's in this install's own hooks folder.
   const retiredCall = (h) => {
     const script = gsdHookCallPath(h, { installDir });
     if (script === null) return null;
     const [dir, file] = forwardSlashes(script).split('/').slice(-2);
     if (dir !== 'hooks' || !orphanedHookFiles.includes(file)) return null;
-    return file !== 'statusline.js' || installHookFile(script, installDir, { relative: true }) === file ? file : null;
+    return file !== 'statusline.js'
+      || (installHookFile(script, installDir, { relative: true }) === file && oldStatuslineIsGsds()) ? file : null;
   };
   // #7329: the shared settings.json is the team's file. Only a hook that calls a retired `gsd-*` file is GSD's to
   // remove there (`statusline.js` is a name a project may use), its statusLine is not rewritten, and the caller
@@ -9128,11 +9126,11 @@ function cleanupOrphanedHooks(settings, { shared = false, installDir = undefined
   // Fix #330: Update statusLine if it calls the old GSD hooks/statusline.js,
   // not a third-party statusline that only happens to contain that text
   if (settings.statusLine && retiredCall(settings.statusLine) === 'statusline.js') {
-    settings.statusLine.command = settings.statusLine.command.replace(
-      /hooks([\/\\])statusline\.js/,
-      'hooks$1gsd-statusline.js'
-    );
-    console.log(`  ${green}✓${reset} Updated statusline path (hooks/statusline.js → hooks/gsd-statusline.js)`);
+    const before = settings.statusLine.command;
+    settings.statusLine.command = before.replace(/hooks([\/\\])statusline\.js/, 'hooks$1gsd-statusline.js');
+    if (settings.statusLine.command !== before) {
+      console.log(`  ${green}✓${reset} Updated statusline path (hooks/statusline.js → hooks/gsd-statusline.js)`);
+    }
   }
 
   return settings;
@@ -10292,7 +10290,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
 
   // #7539: Codex has no settings.json, so its hooks that stay and name a removed script are reported here.
   if (hostBehaviorsFor(runtime).tomlConfigInstall) {
-    hooksSurface.noteKeptHooks({ hooks: codexHooksByEvent(targetDir) }, removedHookFiles);
+    hooksSurface.noteKeptHooks({ hooks: codexHooksByEvent(targetDir) }, removedHookFiles, targetDir);
   }
 
   // 5. Remove GSD package.json (CommonJS mode marker)
@@ -10321,8 +10319,11 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
     let settingsModified = false;
 
+    // #7539: a call of a script that exists in another folder is that install's, or the user's.
+    const isThisInstalls = (h) => isManagedSettingsHook(h, targetDir) && !callsAnotherFoldersScript(h, targetDir);
+
     // Remove GSD statusline if it is a call of our hook (#7539: naming it is not enough)
-    if (settings.statusLine && isManagedSettingsHook(settings.statusLine, targetDir)
+    if (settings.statusLine && isThisInstalls(settings.statusLine)
       && gsdHookCallFile(settings.statusLine, { installDir: targetDir }) === 'gsd-statusline.js') {
       delete settings.statusLine;
       settingsModified = true;
@@ -10344,7 +10345,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
           .map(entry => {
             if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hooks)) return entry;
             // Filter out individual GSD hooks, keep user hooks
-            entry.hooks = entry.hooks.filter((h) => !isManagedSettingsHook(h, targetDir));
+            entry.hooks = entry.hooks.filter((h) => !isThisInstalls(h));
             return entry.hooks.length > 0 ? entry : null;
           })
           .filter(Boolean);
@@ -10359,7 +10360,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     if (settingsModified) {
       console.log(`  ${green}✓${reset} Removed GSD hooks from settings`);
     }
-    hooksSurface.noteKeptHooks(settings, removedHookFiles);
+    hooksSurface.noteKeptHooks(settings, removedHookFiles, targetDir);
 
     // Clean up empty hooks object
     if (settings.hooks && Object.keys(settings.hooks).length === 0) {
@@ -15314,7 +15315,8 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
       if (!settings.hooks) settings.hooks = {};
       if (!settings.hooks.SessionStart) settings.hooks.SessionStart = [];
       const alreadyRegistered = settings.hooks.SessionStart.some(entry =>
-        entry && entry.hooks && entry.hooks.some(h => registersHook(h, 'gsd-update-banner', configDir || undefined))
+        entry && entry.hooks && entry.hooks.some(h => hooksSurface.countsAsRegistered(h, 'gsd-update-banner',
+          configDir || undefined, { command: bannerCommand, ownScript: true }))
       );
       const bannerHookFile = configDir ? path.join(configDir, 'hooks', 'gsd-update-banner.js') : null;
       const bannerInstalled = bannerHookFile ? fs.existsSync(bannerHookFile) : false;

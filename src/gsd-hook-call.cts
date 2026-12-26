@@ -9,6 +9,7 @@
  * drift.
  */
 
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -56,9 +57,10 @@ export function powerShellQuote(value: string): string {
 
 /** The base folder of a `--portable-hooks` command: `$HOME/…` for a config folder under the home folder. */
 export function projectPortableHookBaseDir({ configDir, homeDir }: { configDir?: string | null; homeDir?: string | null }): string {
-  // Native separators only: a backslash is a legal POSIX file name character.
-  const normalizedConfigDir = String(configDir || '').split(path.sep).join('/');
-  const normalizedHome = String(homeDir || '').split(path.sep).join('/');
+  // A backslash is a legal POSIX file name character, so it separates only in a drive-letter or UNC path.
+  const slashed = (text: string) => (/^(?:[A-Za-z]:|\\\\)/.test(text) ? text.replace(/\\/g, '/') : text.split(path.sep).join('/'));
+  const normalizedConfigDir = slashed(String(configDir || ''));
+  const normalizedHome = slashed(String(homeDir || ''));
   if (!normalizedConfigDir || !normalizedHome) return normalizedConfigDir;
   // Boundary-checked: `/home/ux` is not under `/home/u`.
   return (normalizedConfigDir.startsWith(normalizedHome) && (normalizedConfigDir.length === normalizedHome.length || normalizedConfigDir[normalizedHome.length] === '/'))
@@ -94,18 +96,19 @@ const SHELL_WORD = '((?:"[^"]*"|\'[^\']*\'|[^\\s"\';&|<>()`])+)';
 const CHAIN_CALL_REST = new RegExp(`^[ \\t]+${SHELL_WORD}$`);
 const RESOLVER_CALL_SHAPE = new RegExp(`^((?:"[^"]*bash(?:\\.exe)?"|bash)[ \\t]+"[^"]*gsd-node-runner\\.sh"[ \\t]+"[^"]*")[ \\t]+${SHELL_WORD}$`);
 const PLAIN_CALL_SHAPE = new RegExp(`^(?:${SHELL_WORD}[ \\t]+)?${SHELL_WORD}$`);
-const ONLY_WORD_SHAPE = new RegExp(`^(?:&[ \\t]+)?${SHELL_WORD}$`);
 // #1693: a Windows rewrite JSON-encoded a `"$CLAUDE_PROJECT_DIR"/…` token, quotes and all.
 const ENCODED_PROJECT_CALL_SHAPE = new RegExp(`^${SHELL_WORD}[ \\t]+"\\\\"\\$CLAUDE_PROJECT_DIR\\\\"(/[^"\\\\$\`]+)"$`);
 
+/** A word that a shell reads as a comment, an option or an assignment, never as the file it runs. */
+const NOT_A_FILE_WORD = /^(?:[#-]|[A-Za-z_]\w*\+?=)/;
+
 /**
- * #7329: a shell word without its quotes; null when a shell would not run it as that path. It may expand only the
- * variable its path starts from (`$NAME/`, `${NAME}/`); single-quoted text and `\$` are taken as written. #7539: also
- * null for a comment, an option, an assignment, a glob or brace pattern, a quote escaped outside quotes or by the
- * closing one, another user's `~name`, a `~` or `$` that quoting keeps literal at the start, a cmd `%VAR%`, and a
- * leading `!`, `@` or `^`, which a shell or PowerShell reads as its own.
+ * #7329: a path word without its quotes; null when it is not one path. It may expand only the variable it starts from
+ * (`$NAME/`, `${NAME}/`); single-quoted text and `\$` are taken as written. #7539: also null for a comment, an option,
+ * an assignment, and a quote escaped outside quotes or by the closing one. `literal` marks a leading `~` or `$` that
+ * the quoting keeps from expanding: GSD's to rewrite, but the shell does not find the file there.
  */
-function readShellWord(word: string): string | null {
+function readPathWord(word: string): { value: string; literal: boolean } | null {
   let value = '';
   let expanding = '';
   let bare = ''; // the word with each quoted part as one `"`
@@ -121,9 +124,21 @@ function readShellWord(word: string): string | null {
     bare += double === undefined && single === undefined ? piece.replace('\\$', '_') : '"';
   }
   if (/[$`]/.test(expanding.replace(/^\$(?:\{\w+\}|\w+)(?=[\\/])/, ''))) return null;
-  if (/[*?[{]|\\"|\\$/.test(bare.replace(/^\$\{\w+\}/, '')) || /^~(?![\\/])/.test(bare)) return null;
-  if ((value.startsWith('~') && !bare.startsWith('~')) || (value.startsWith('$') && !expanding.startsWith('$'))) return null;
-  return /^(?:[#!@^-]|[A-Za-z_]\w*\+?=)|%\w+%/.test(value) ? null : value;
+  if (/\\"|\\$/.test(bare) || NOT_A_FILE_WORD.test(value)) return null;
+  const literal = (value.startsWith('~') && !bare.startsWith('~')) || (value.startsWith('$') && !expanding.startsWith('$'));
+  return { value, literal };
+}
+
+/**
+ * The file name of a runner a hook may name, however its folder is spelled or quoted (#7539: node may live under a
+ * folder with `$`, a backtick or `%X%`); null for any other program, and for a word that runs a command of its own.
+ */
+function runnerName(word: string): string | null {
+  if (substitutes(word)) return null;
+  const bare = word.replace(/["']/g, '');
+  if (NOT_A_FILE_WORD.test(bare)) return null;
+  const base = bare.split(/[\\/]/).pop() || '';
+  return HOOK_RUNNER_BASENAME.test(base) ? base : null;
 }
 
 /**
@@ -135,6 +150,7 @@ function powerShellCallPath(command: string): string | null | undefined {
   if (status) return unquotePowerShell(status[2]);
   const arg = powerShellRunnerArg(command);
   if (arg === null) return undefined;
+  // A PowerShell literal is the path as GSD meant it, `$` and all.
   const literal = arg.match(PS_LITERAL);
   if (literal) return unquotePowerShell(literal[1]);
   const anchored = arg.match(/^"\$(?:env:)?(CLAUDE_PROJECT_DIR|HOME)(\/[^"\u201C-\u201E$`]*)"$/);
@@ -145,9 +161,9 @@ function powerShellCallPath(command: string): string | null | undefined {
   return home ? `$HOME${unquotePowerShell(home[1])}` : null;
 }
 
-/** Whether shell text runs a command of its own: an unescaped `$(` or backtick. */
+/** Whether shell text runs a command of its own: an unescaped `$(` or pair of backticks. One backtick is a name. */
 export function substitutes(text: string): boolean {
-  return /\$\(|`/.test(text.replace(/\\./g, ''));
+  return /\$\(|`[^`]*`/.test(text.replace(/\\./g, ''));
 }
 
 /** The text after the installer's node runner chain, when `command` starts with exactly that chain; else null. */
@@ -166,26 +182,20 @@ export function forwardSlashes(text: string): string {
 /** The `gsd-*` file name when `scriptPath` is a path ending in `hooks/<that file>`, else null. */
 export function gsdHookFileName(scriptPath: string): string | null {
   if (/\$\(|`/.test(scriptPath)) return null;
-  const m = forwardSlashes(scriptPath).match(/(?:^|\/)hooks\/(gsd-[\w.-]+\.(?:js|sh|cmd))$/);
-  return m ? m[1] : null;
+  // The retired update check is known by its name alone: old installers put it outside a `hooks/` folder.
+  const m = forwardSlashes(scriptPath).match(/(?:^|\/)hooks\/(gsd-[\w.-]+\.(?:js|sh|cmd))$|(?:^|\/)(gsd-update-check\.js)$/);
+  return m ? m[1] ?? m[2] : null;
 }
 
 /**
- * Whether the runner `name` runs a script of this kind: node and bun a `.js`, the shells a `.sh`, and nothing named
- * here a `.cmd`. A path with another ending only asks that the runner is one a hook may name.
+ * Whether the runner `name`, null for a command that is the path alone, runs a script of this kind: node and bun a
+ * `.js`, the shells a `.sh`, and a `.cmd` runs by itself.
  */
-function runnerRuns(name: string, script: string): boolean {
-  const base = name.replace(/\\/g, '/').split('/').pop() || '';
+function runnerRuns(name: string | null, script: string): boolean {
   const kind = /\.(js|sh|cmd)$/i.exec(script)?.[1].toLowerCase();
-  if (kind === undefined) return HOOK_RUNNER_BASENAME.test(base);
-  if (kind === 'js') return JS_RUNNER_FILE.test(base);
-  return kind === 'sh' && SHELL_RUNNER_FILE.test(base);
-}
-
-/** runnerRuns for a runner as the command spells it. */
-function wordRuns(word: string, script: string): boolean {
-  const runner = readShellWord(word);
-  return runner !== null && runnerRuns(runner, script);
+  if (name === null || kind === undefined) return true;
+  if (kind === 'js') return JS_RUNNER_FILE.test(name);
+  return kind === 'sh' && SHELL_RUNNER_FILE.test(name);
 }
 
 /** The install folder as given and resolved, each also with `/` separators. */
@@ -201,15 +211,18 @@ function installDirs(installDir: string): string[] {
 function maskInstallDir(command: string, installDir: string): { masked: string; restore: (text: string) => string } {
   const values: string[] = [];
   let masked = command;
+  let marker = '__gsd';
+  while (command.includes(marker)) marker += '_';
   const swap = (written: string, opening: string, value: string): void => {
     if (!masked.includes(written)) return;
-    masked = masked.split(written).join(`${opening}/__gsd${values.push(value) - 1}__/hooks/`);
+    masked = masked.split(written).join(`${opening}/${marker}${values.push(value) - 1}__/hooks/`);
   };
   for (const dir of installDirs(installDir)) {
     const portable = projectPortableHookBaseDir({ configDir: dir, homeDir: os.homedir() });
     for (const base of new Set([dir, portable])) {
       swap(JSON.stringify(`${base}/hooks/`).slice(0, -1), '"', base);
-      swap(powerShellQuote(`${base}/hooks/`).slice(0, -1), "'", base);
+      // GSD writes no `'$HOME/…'` literal: no shell would expand it.
+      if (!base.startsWith('$')) swap(powerShellQuote(`${base}/hooks/`).slice(0, -1), "'", base);
     }
     // powerShellScriptArg's spelling of a `$HOME` path that a PowerShell double-quoted string cannot hold.
     if (portable.startsWith('$HOME/')) {
@@ -217,7 +230,7 @@ function maskInstallDir(command: string, installDir: string): { masked: string; 
       swap(`($HOME + ${powerShellQuote(`${rest}/hooks/`).slice(0, -1)}`, "($HOME + '", rest);
     }
   }
-  return { masked, restore: (text) => values.reduce((out, value, i) => out.split(`/__gsd${i}__`).join(value), text) };
+  return { masked, restore: (text) => values.reduce((out, value, i) => out.split(`/${marker}${i}__`).join(value), text) };
 }
 
 /** The path of an unquoted `node|bash <installDir>/hooks/<file>` call, with the runner; null for any other command. */
@@ -240,8 +253,8 @@ interface ReadCall {
   script: string;
   /** The same path with the install folder's text swapped out, so that only what lies below it is judged. */
   inert: string;
-  /** Whether the path is the whole command. */
-  onlyWord: boolean;
+  /** Whether a shell runs the script: the runner fits the file, and the path's `~` or `$` expands. */
+  works: boolean;
 }
 
 /** gsdHookCallPath's reading. */
@@ -254,55 +267,98 @@ function readCall(hook: HookCall, opts: HookCallOptions): ReadCall | null {
     if (hook.args.length !== 1 || typeof script !== 'string') return null;
     const file = installHookFile(script, installDir);
     const inert = file === null ? script : `/hooks/${file}`;
-    return wordRuns(command, inert) ? { script, inert, onlyWord: false } : null;
+    const runner = runnerName(command);
+    return runner === null ? null : { script, inert, works: runnerRuns(runner, inert) };
   }
   const trimmed = command.replace(/^&[ \t]+/, '');
   if (installDir) {
     const old = unquotedInstallPath(trimmed, installDir);
     if (old !== null) {
       const inert = `/hooks/${old.file}`;
-      return runnerRuns(old.runner, inert) ? { script: old.script, inert, onlyWord: false } : null;
+      return { script: old.script, inert, works: runnerRuns(old.runner, inert) };
     }
   }
   const { masked, restore } = installDir ? maskInstallDir(command, installDir) : { masked: command, restore: (text: string) => text };
-  const call = (inert: string | null | undefined, runner: string | null, onlyWord = false): ReadCall | null => {
-    if (inert === null || inert === undefined || (runner !== null && !runnerRuns(runner, inert))) return null;
-    return { script: restore(inert), inert, onlyWord };
+  // `runner` is undefined for a word that names no runner, null for a command that has none.
+  const call = (word: { value: string; literal: boolean } | null, runner: string | null | undefined): ReadCall | null => {
+    if (word === null || runner === undefined) return null;
+    return { script: restore(word.value), inert: word.value, works: !word.literal && runnerRuns(runner, word.value) };
   };
+  const runnerOf = (word: string): string | undefined => runnerName(word) ?? undefined;
+  const asWritten = (value: string | null): { value: string; literal: boolean } | null =>
+    (value === null ? null : { value, literal: false });
 
   const powerShell = powerShellCallPath(masked);
-  if (powerShell !== undefined) return call(powerShell, 'node');
+  // The mask also covers `"$HOME/…/hooks/`, which the anchored argument form reads only as written.
+  if (powerShell !== undefined) return call(asWritten(powerShell ?? powerShellCallPath(command) ?? null), 'node');
   const rest = masked.replace(/^&[ \t]+/, '');
   const chained = afterNodeChain(rest)?.match(CHAIN_CALL_REST);
-  if (chained) return call(readShellWord(chained[1]), 'node');
+  if (chained) return call(readPathWord(chained[1]), 'node');
   const resolved = rest.match(RESOLVER_CALL_SHAPE);
-  if (resolved) return substitutes(resolved[1]) ? null : call(readShellWord(resolved[2]), 'node');
+  if (resolved) return substitutes(resolved[1]) ? null : call(readPathWord(resolved[2]), 'node');
   const encoded = rest.match(ENCODED_PROJECT_CALL_SHAPE);
-  if (encoded) return call(`$CLAUDE_PROJECT_DIR${encoded[2]}`, readShellWord(encoded[1]) ?? '');
+  if (encoded) return call(asWritten(`$CLAUDE_PROJECT_DIR${encoded[2]}`), runnerOf(encoded[1]));
   const m = rest.match(PLAIN_CALL_SHAPE);
   if (!m) return null;
-  if (m[1] !== undefined) return call(readShellWord(m[2]), readShellWord(m[1]) ?? '');
-  const onlyWord = call(readShellWord(m[2]), null, ONLY_WORD_SHAPE.test(masked));
-  // `& <path>` with no runner runs a script file only for a `.cmd`.
-  return rest !== masked && !onlyWord?.inert.endsWith('.cmd') ? null : onlyWord;
+  return call(readPathWord(m[2]), m[1] === undefined ? null : runnerOf(m[1]));
 }
 
 /**
- * The path a hook calls, quotes gone, when calling it is all the hook does: an optional runner that runs that kind of
- * file and one path, or the runner with that path as its only argument. null for every other command.
+ * The path a hook calls, quotes gone, when calling it is all the hook does: an optional runner and one path, or a
+ * runner with that path as its only argument. null for every other command.
  */
 export function gsdHookCallPath(hook: HookCall, opts: HookCallOptions = {}): string | null {
   return readCall(hook, opts)?.script ?? null;
 }
 
 /**
- * #7329: the GSD hook file a hook calls; null for every other command, among them one that only names the file
- * (`sha256sum hooks/gsd-write-guard.js >> log`). A `.cmd` shim is called only as the whole command (#3426).
+ * #7329: the GSD hook file a hook calls, and so GSD's own entry, whichever runner it names; null for every other
+ * command, among them one that only names the file (`sha256sum hooks/gsd-write-guard.js >> log`).
  */
 export function gsdHookCallFile(hook: HookCall, opts: HookCallOptions = {}): string | null {
   const call = readCall(hook, opts);
-  const file = call === null ? null : gsdHookFileName(call.inert);
-  return file !== null && file.endsWith('.cmd') && !call?.onlyWord ? null : file;
+  return call === null ? null : gsdHookFileName(call.inert);
+}
+
+/** #7539: whether a hook that calls a script also runs it; `bash x.js` and `node '$HOME/x.js'` do not. */
+export function gsdHookWorks(hook: HookCall, opts: HookCallOptions = {}): boolean {
+  return readCall(hook, opts)?.works === true;
+}
+
+/** `scriptPath` with `~`, `$HOME` and, for a project install, `$CLAUDE_PROJECT_DIR` resolved. */
+function expandScript(scriptPath: string, installDir: string, relative: boolean): string {
+  const home = os.homedir();
+  const root = path.resolve(installDir);
+  // A config folder directly under the home folder is the global install: no project is its parent.
+  const project = path.dirname(root) === path.resolve(home) ? null : path.dirname(root);
+  let script = scriptPath.replace(/^(?:\$HOME|\$\{HOME\}|~)(?=[\\/])/, () => home);
+  if (project !== null) {
+    script = script.replace(/^(?:\$CLAUDE_PROJECT_DIR|\$\{CLAUDE_PROJECT_DIR\})(?=[\\/])/, () => project);
+    if (relative && !/^(?:[\\/$~]|[A-Za-z]:)/.test(script)) script = `${project}/${script}`;
+  }
+  return script;
+}
+
+const realPath = (file: string): string => {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return path.resolve(file);
+  }
+};
+
+/**
+ * #7539: whether a hook calls a GSD script that is not this install's and may well exist: another install's, or the
+ * user's. Uninstall leaves such a hook. A path that cannot be resolved here counts as existing.
+ */
+export function callsAnotherFoldersScript(hook: HookCall, installDir: string): boolean {
+  if (gsdHookCallFile(hook, { installDir }) === null) return false;
+  const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, true);
+  if (/^[$%~]/.test(script) || !(path.isAbsolute(script) || /^[A-Za-z]:/.test(script))) return true;
+  const found = [script, forwardSlashes(script)].find((file) => fs.existsSync(file));
+  if (found === undefined) return false;
+  const inside = path.relative(realPath(installDir), realPath(found));
+  return inside.startsWith('..') || path.isAbsolute(inside);
 }
 
 /**
@@ -313,15 +369,7 @@ export function gsdHookCallFile(hook: HookCall, opts: HookCallOptions = {}): str
 export function installHookFile(scriptPath: string, installDir: string | null | undefined,
   { relative = false }: { relative?: boolean } = {}): string | null {
   if (!installDir) return null;
-  const home = os.homedir();
-  const root = path.resolve(installDir);
-  // A config folder directly under the home folder is the global install: no project is its parent.
-  const project = path.dirname(root) === path.resolve(home) ? null : path.dirname(root);
-  let script = scriptPath.replace(/^(?:\$HOME|\$\{HOME\}|~)(?=[\\/])/, () => home);
-  if (project !== null) {
-    script = script.replace(/^(?:\$CLAUDE_PROJECT_DIR|\$\{CLAUDE_PROJECT_DIR\})(?=[\\/])/, () => project);
-    if (relative && !/^(?:[\\/$~]|[A-Za-z]:)/.test(script)) script = `${project}/${script}`;
-  }
+  const script = expandScript(scriptPath, installDir, relative);
   const normalize = (text: string): string => {
     const slashed = path.posix.normalize(forwardSlashes(text));
     return process.platform === 'win32' ? slashed.toLowerCase() : slashed;

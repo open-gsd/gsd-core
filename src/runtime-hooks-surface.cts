@@ -66,6 +66,8 @@ import {
   JS_RUNNER_NAME,
   powerShellQuote,
   installHookFile,
+  gsdHookWorks,
+  callsAnotherFoldersScript,
 } from './gsd-hook-call.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import shellCmdProjection = require('./shell-command-projection.cjs');
@@ -3677,10 +3679,6 @@ function hookStem(file: string): string {
                   @typescript-eslint/no-unsafe-call,
                   @typescript-eslint/no-unsafe-assignment,
                   @typescript-eslint/no-explicit-any */
-function groupRegistersHook(entry: any, stem: string, installDir: string): boolean {
-  return Boolean(entry && entry.hooks && entry.hooks.some((h: HookEntry) => registersHook(h as Record<string, unknown>, stem, installDir)));
-}
-
 function resolveRowTimeout(timeout: number | 'blocking' | undefined): number | undefined {
   return timeout === 'blocking' ? BLOCKING_GUARD_TIMEOUT_S : timeout;
 }
@@ -3783,7 +3781,20 @@ function looseScriptPath(scriptPath: string, projectDir: string | null): string 
 
 /** #7329: whether a hook is nothing but a call of the row's script. */
 function callsRowScript(h: HookEntry, stem: string, installDir: string): boolean {
-  return Boolean(h) && gsdHookCallFile(h, { installDir })?.replace(/\.(?:js|sh)$/, '') === stem;
+  return Boolean(h) && gsdHookCallFile(h, { installDir })?.replace(/\.(?:js|sh|cmd)$/, '') === stem;
+}
+
+/**
+ * #7539: whether a hook may stand in for the row's own registration: it is the command this install writes, a working
+ * call of the script, or an args or url entry of it. `ownScript` also asks that a call names this install's script,
+ * for the rows nothing later repairs: a call of another path may be dead, and only this install's is known to work.
+ */
+function countsAsRegistered(h: Record<string, unknown>, stem: string, installDir: string,
+  { command = null, ownScript = false }: { command?: string | null; ownScript?: boolean } = {}): boolean {
+  if (!registersHook(h, stem, installDir)) return Boolean(h) && command !== null && h['command'] === command;
+  if (hasArgs(h) || !callsRowScript(h, stem, installDir) || h['command'] === command) return true;
+  return gsdHookWorks(h, { installDir })
+    && (!ownScript || installHookFile(gsdHookCallPath(h, { installDir }) as string, installDir, { relative: true }) !== null);
 }
 
 /** Whether `text` holds the script name `stem` as a word of its own. */
@@ -3801,12 +3812,16 @@ function hooksOfGroups(entries: unknown): Record<string, unknown>[] {
  * #7539: after uninstall removed the scripts `removedFiles`, say which hooks and statusLine stay although they name
  * one. Never the command text: it can hold secrets. The event name is the file's, so it is printed escaped.
  */
-function noteKeptHooks(settings: any, removedFiles: readonly string[]): void {
+function noteKeptHooks(settings: any, removedFiles: readonly string[], installDir: string): void {
   const events = Object.entries((settings.hooks || {}) as Record<string, unknown>).flatMap(([event, entries]) =>
     hooksOfGroups(entries).map((h) => [event, h] as const));
   for (const [where, h] of [['statusLine', settings.statusLine] as const, ...events]) {
     if (!h || typeof h !== 'object') continue;
     const hook = h as Record<string, unknown>;
+    if (callsAnotherFoldersScript(hook, installDir)) {
+      console.log(`  ${yellow}i${reset}  ${configFileRead.printablePath(where)}: kept an entry that calls ${gsdHookCallFile(hook, { installDir })} in another folder`);
+      continue;
+    }
     const texts = [hook['command'], hook['url'], ...(Array.isArray(hook['args']) ? hook['args'] as unknown[] : [])];
     const named = removedFiles.filter((file) => texts.some((t) => typeof t === 'string'
       && new RegExp(`(?<![\\w.-])${escapeRegex(file)}(?![\\w-]|\\.\\w)`).test(t)));
@@ -3837,7 +3852,8 @@ function hasArgs(h: Record<string, unknown>): boolean {
 function noteReliedOnEntry(entries: any[], event: string, file: string, installDir: string): void {
   const stem = hookStem(file);
   const registering = hooksOfGroups(entries).filter((h) => h && registersHook(h, stem, installDir));
-  if (registering.length > 0 && !registering.some((h) => !hasArgs(h) && callsRowScript(h, stem, installDir))) {
+  if (registering.length > 0 && !registering.some((h) => !hasArgs(h) && callsRowScript(h, stem, installDir)
+    && gsdHookWorks(h, { installDir }))) {
     console.log(`  ${yellow}i${reset}  ${configFileRead.printablePath(event)}: a hook passes ${file} in args or url — GSD relies on that entry and registered none of its own`);
   }
 }
@@ -3909,12 +3925,9 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
       if (setGsdMatcher(entries, entry, stem, row.matcher, held, installDir)) repaired = true;
     }
     // Otherwise the row is unguarded (a user's matcher, a condition, another install's path): add what a fresh
-    // install adds. A command this cannot read back is left alone. An args or url entry of this script that has no
-    // condition keeps the row (#976, #1004); noteReliedOnEntry says so.
-    const guards = (h: HookEntry): boolean => Boolean(h) && ((runsEveryTime(h) && h.command === command)
-      || (!LIMITING_HOOK_FIELDS.some((field) => (h as Record<string, unknown>)[field])
-        && (hasArgs(h as Record<string, unknown>) || typeof h.command !== 'string')
-        && registersHook(h as Record<string, unknown>, stem, installDir)));
+    // install adds. A command this cannot read back is left alone. Only the command written today guards: not a call
+    // by another runner or path, and not an args or url entry.
+    const guards = (h: HookEntry): boolean => Boolean(h) && runsEveryTime(h) && h.command === command;
     if (command !== null && written !== null && !entries.some((entry) => entry && Array.isArray(entry.hooks)
       && matcherCovers(entry.matcher, row.matcher) && (entry.hooks as HookEntry[]).some(guards))) {
       pushHookGroup(entries, row.matcher, command, resolveRowTimeout(row.timeout));
@@ -3933,7 +3946,7 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
   const timeout = resolveRowTimeout(row.timeout);
   // A copy: setGsdMatcher may remove a group from `entries`.
   for (const entry of [...entries]) {
-    if (!groupRegistersHook(entry, stem, installDir)) continue;
+    if (!hooksOfGroups([entry]).some((h) => countsAsRegistered(h, stem, installDir, { command }))) continue;
     let migrated = false;
     for (const h of entry.hooks) {
       if (callsRowScript(h as HookEntry, stem, installDir) && !h.timeout) {
@@ -4084,11 +4097,15 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     }
 
     const stem = hookStem(row.file);
-    const existing = entries.find((entry) => groupRegistersHook(entry, stem, targetDir));
+    // A repair row takes up every entry of its script, since its reconcile rewrites them or adds its own beside them.
+    const repairs = row.onPresent?.kind === 'repair-matcher';
+    const existing = hooksOfGroups(entries).some((h) => (repairs
+      ? registersHook(h, stem, targetDir)
+      : countsAsRegistered(h, stem, targetDir, { command, ownScript: !row.onPresent })));
     if (existing) {
       reconcilePresentHook(row, entries, fs.existsSync(path.join(targetDir, 'hooks', row.file)) ? command : null, projectDir,
         { event: key, installDir: targetDir });
-      noteReliedOnEntry(entries, key, row.file, targetDir);
+      if (!repairs) noteReliedOnEntry(entries, key, row.file, targetDir);
       continue;
     }
     if (!fs.existsSync(path.join(targetDir, 'hooks', row.file))) {
@@ -4124,11 +4141,12 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
       settings.hooks[row.event] = [];
     }
     const entries: any[] = settings.hooks[row.event];
-    if (entries.some((entry) => groupRegistersHook(entry, hookStem(row.file), targetDir))) {
+    const command = opts[row.command.opts];
+    if (hooksOfGroups(entries).some((h) => countsAsRegistered(h, hookStem(row.file), targetDir,
+      { command: command ?? null, ownScript: true }))) {
       noteReliedOnEntry(entries, row.event, row.file, targetDir);
       continue;
     }
-    const command = opts[row.command.opts];
     if (!fs.existsSync(path.join(targetDir, 'hooks', row.file))) {
       console.warn(`  ${yellow}⚠${reset}  Skipped ${row.event} hook — ${row.file} not found at target`);
     } else if (command) {
@@ -4534,7 +4552,9 @@ function urlEndsIn(url: unknown, stem: string): boolean {
   if (typeof url !== 'string') return false;
   let pathname: string;
   try {
-    pathname = new URL(url).pathname;
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    pathname = parsed.pathname;
   } catch {
     return false;
   }
@@ -4794,6 +4814,7 @@ export = {
   SETTINGS_JSON_EXTENDED_ROWS,
   validateConfiguredEntrypoints,
   registersHook,
+  countsAsRegistered,
   noteMentioningHooks,
   noteReliedOnEntry,
   noteKeptHooks,

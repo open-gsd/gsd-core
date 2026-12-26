@@ -79,6 +79,17 @@ function skillsDirPluginPresent(configDir: string): boolean {
   return false;
 }
 
+/**
+ * #7539: whether the statusLine runs GSD's statusline, alone or as one part of a longer command (`… | cut -c1-80`):
+ * for this advisory rule that is enough, while naming the script is not.
+ */
+function runsStatusline(hook: Record<string, unknown>, installDir: string): boolean {
+  const command = typeof hook['command'] === 'string' ? hook['command'] : '';
+  const parts = command.split(/&&|\|\|?|;|\n/).map((part) => part.replace(/\s\d*>{1,2}\s*[^\s>]+/g, ''));
+  return [hook, ...parts.map((part) => ({ command: part }))]
+    .some((call) => gsdHookCallFile(call, { installDir }) === 'gsd-statusline.js');
+}
+
 function checkContextBridge(snapshot: PlanningSnapshot): Diagnostic[] {
   let pluginEnabled = false;
   let statuslineWired = false;
@@ -109,7 +120,7 @@ function checkContextBridge(snapshot: PlanningSnapshot): Diagnostic[] {
       if (value && PLUGIN_KEY_RE.test(key)) pluginEnabled = true;
     }
     if (!pluginEnabled) pluginEnabled = skillsDirPluginPresent(configDir);
-    statuslineWired = line !== null && gsdHookCallFile(line.hook, { installDir: line.installDir }) === 'gsd-statusline.js';
+    statuslineWired = line !== null && runsStatusline(line.hook, line.installDir);
   } catch {
     // Advisory rule: an unresolvable runtime or any other unexpected failure is no finding, never a thrown
     // exception that would break `/gsd-health` itself.
