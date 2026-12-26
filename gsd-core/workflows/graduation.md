@@ -46,7 +46,7 @@ Find LEARNINGS.md files from the last N completed phases (excluding the phase cu
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
-for f in "${PLANNING_ROOT}"/phases/*-LEARNINGS.md "${PLANNING_ROOT}"/phases/*/*-LEARNINGS.md; do if [ -e "$f" ]; then echo "$f"; fi; done) | sort | tail -n "$GRADUATION_WINDOW"
+for f in "${PLANNING_ROOT}"/phases/*-LEARNINGS.md "${PLANNING_ROOT}"/phases/*/*-LEARNINGS.md; do case "$f" in (*/phases/.removing-*|*/phases/.removed-*) continue ;; esac; if [ -e "$f" ]; then echo "$f"; fi; done) | sort | tail -n "$GRADUATION_WINDOW"
 ```
 
 For each file found:

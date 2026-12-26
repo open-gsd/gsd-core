@@ -32,7 +32,7 @@ PHASE_DIR="${PROJECT_ROOT}/${PHASE_REL}"
 # Find all VERIFICATION.md files from prior phases in current milestone. The shell expands the pattern, so no name is
 # split, and `|| :` keeps the search's status from deciding this block's exit status, which only the lookups above may
 # fail.
-PRIOR_VERIFICATIONS=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for f in "${PLANNING_ROOT}"/phases/*-VERIFICATION.md "${PLANNING_ROOT}"/phases/*/*-VERIFICATION.md; do if [ -e "$f" ] && ! [ "${f%/*}" -ef "$PHASE_DIR" ]; then printf '%s\n' "$f"; fi; done || :)
+PRIOR_VERIFICATIONS=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for f in "${PLANNING_ROOT}"/phases/*-VERIFICATION.md "${PLANNING_ROOT}"/phases/*/*-VERIFICATION.md; do case "$f" in (*/phases/.removing-*|*/phases/.removed-*) continue ;; esac; if [ -e "$f" ] && ! [ "${f%/*}" -ef "$PHASE_DIR" ]; then printf '%s\n' "$f"; fi; done || :)
 ```
 
 If this block exits non-zero, HALT: the regression set could not be determined, which is not "no prior phases". Do not proceed to verification.

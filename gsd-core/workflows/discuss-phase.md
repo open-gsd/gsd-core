@@ -220,7 +220,7 @@ Check `has_plans` and `plan_count` from init. **If `has_plans` is true:**
 </step>
 
 <step name="load_prior_context">
-Read project-level and prior phase context to avoid re-asking decided questions.
+Read project and prior-phase context; do not re-ask decided questions.
 
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
@@ -232,12 +232,12 @@ cat "${PLANNING_ROOT}/REQUIREMENTS.md" 2>/dev/null || true
 cat "${PLANNING_ROOT}/STATE.md" 2>/dev/null || true
 ```
 
-Read at most **3** prior CONTEXT.md files (most recent 3 phases before current). If `.planning/DECISIONS-INDEX.md` exists, read that instead — it is a bounded rolling summary that supersedes per-phase reads.
+Read at most **3** prior CONTEXT.md files (the 3 before current). If `.planning/DECISIONS-INDEX.md` exists, read it instead — a bounded summary that supersedes per-phase reads.
 
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-(shopt -s dotglob||setopt cshnullglob globdots;ls -d "$PLANNING_ROOT"/phases{,/*}/*-CONTEXT.md /dev/null/x||:) 2>/dev/null|sort -r
+(shopt -s dotglob||setopt cshnullglob globdots;ls -d "$PLANNING_ROOT"/phases{,/*}/*-CONTEXT.md /dev/null/x||:) 2>/dev/null|sed -E '/phases\/\.remov(ing|ed)-/d'|sort -r
 ```
 
 For each CONTEXT.md read: extract `<decisions>` (locked preferences), `<specifics>` (particular references), and patterns (e.g., "user prefers minimal UI", "user rejected single-key shortcuts").

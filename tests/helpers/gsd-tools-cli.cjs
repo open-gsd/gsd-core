@@ -13,6 +13,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { TEST_ENV_BASE } = require('../helpers.cjs');
 const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./timeouts.cjs');
+const { runNode } = require('./process-seam.cjs');
 
 const TOOLS_PATH = path.join(__dirname, '..', '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
@@ -39,4 +40,14 @@ function runTools(args, cwd, { preload } = {}) {
   }
 }
 
-module.exports = { runTools, TOOLS_PATH };
+/**
+ * `runTools` whose `stderr` also holds what a command that SUCCEEDED printed there (`execFileSync`
+ * returns stdout only, so `runTools` reports an empty stderr at exit 0).
+ */
+function runToolsKeepingStderr(args, cwd, { preload } = {}) {
+  const argv = [...(preload === undefined ? [] : ['--require', preload]), TOOLS_PATH, ...args];
+  const run = runNode(argv, { cwd, env: { ...process.env, ...TEST_ENV_BASE }, timeout: LOOP_HOOK_POINT_CLI_TIMEOUT_MS });
+  return { exitCode: run.exitCode, stdout: run.stdout.trim(), stderr: run.stderr.trim() };
+}
+
+module.exports = { runTools, runToolsKeepingStderr, TOOLS_PATH };
