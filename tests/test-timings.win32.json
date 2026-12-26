@@ -11,7 +11,7 @@
     "test-timings-windows-latest-job4.jsonl",
     "test-timings-windows-latest-job5.jsonl"
   ],
-  "file_count": 353,
+  "file_count": 354,
   "timings": {
     "5100-win32-bare-bash-sentinel.property.test.cjs": 35,
     "adr-612-bracket-new-project-config.test.cjs": 243,
@@ -151,6 +151,7 @@
     "gsd-check-update-worker-platform-gate.test.cjs": 1019,
     "gsd-mcp-server.test.cjs": 1545,
     "gsd-path-export-hook.test.cjs": 1159,
+    "gsd-quick-batch-modes.process.test.cjs": 61722,
     "gsd-secret-read-guard-regex-escape.test.cjs": 7195,
     "gsd-statusline.test.cjs": 45858,
     "gsd-tool-dir.platform.test.cjs": 8348,
