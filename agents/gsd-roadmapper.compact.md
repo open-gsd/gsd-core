@@ -311,6 +311,7 @@ Orchestrator presents this roadmap and collects approval/feedback; revisions app
 Orchestrator provides: PROJECT.md content, REQUIREMENTS.md content (v1 requirements with REQ-IDs), research/SUMMARY.md content (if exists). Parse and confirm understanding before proceeding. Read the two project settings with `config-get`; the config file holds API keys.
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
+Prefix each Bash call that runs `gsd_run` with `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
 ```bash
