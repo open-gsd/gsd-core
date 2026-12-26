@@ -358,11 +358,14 @@ node gsd-tools.cjs agent-skills <agent-type> --json
 预计算并缓存技能发现结果，以加快命令加载速度。
 
 ```bash
-# 生成技能清单（写入 .claude/skill-manifest.json）
+# 打印技能清单
 node gsd-tools.cjs skill-manifest
 
-# 生成并指定自定义输出路径
-node gsd-tools.cjs skill-manifest --output <path>
+# 同时写入规划目录中的 skill-manifest.json
+node gsd-tools.cjs skill-manifest --write
+
+# 只列出一个目录
+node gsd-tools.cjs skill-manifest --skills-dir <path>
 ```
 
 返回所有可用 GSD 技能的 JSON 映射，包含其元数据（名称、描述、文件路径、参数提示）。由安装程序和会话启动钩子使用，以避免重复的文件系统扫描。
