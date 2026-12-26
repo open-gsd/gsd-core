@@ -223,6 +223,23 @@ function isReadFirstReportSweepLine(file, sign, body) {
   return file === QUICK_RESEARCH_STEP_7305 && sign === '+' && body === QUICK_RESEARCH_READ_FIRST_7305_LINE;
 }
 
+// #7525: the config file holds API keys, so no shipped prompt sends the model to it. Ordinary quick's
+// Step 4 ordering check reads its one setting with config-get, and its research spawn hands the
+// researcher the workstream it now reads a setting with. That is a repository-wide security change,
+// not #3676 quick-batch phase work. Carved out as the exact removed line, the exact line that took its
+// place, and the one added line of quick/steps/research-phase.md. Any OTHER line still trips row 48.
+const QUICK_ORDERING_REMOVED_7525_LINE =
+  '**Step 4 ordering (#3894):** Check whether `workflow.research_before_questions` is enabled in `{planning_root}/config.json` (`{planning_root}`: the active scope\'s root, from `planning.inspect`) (or the config from init context) — the same check `/gsd:discuss-phase` and `/gsd:new-project` already make. When **enabled**, execute the research-phase section BELOW BEFORE the discussion-phase section: a gray-area answer given without research is written to `<quick_id>-CONTEXT.md` as a locked decision downstream agents are told not to revisit, so the evidence must come first. When **false or unset**, keep the written order (discussion, then research) — behavior unchanged.';
+const QUICK_ORDERING_ADDED_7525_LINE =
+  '**Step 4 ordering (#3894):** Run `gsd_run query config-get workflow.research_before_questions --raw --default false ${GSD_WS:+--ws=${GSD_WS##* }}` — the same check `/gsd:discuss-phase` and `/gsd:new-project` already make. When it prints `true`, execute the research-phase section BELOW BEFORE the discussion-phase section: a gray-area answer given without research is written to `<quick_id>-CONTEXT.md` as a locked decision downstream agents are told not to revisit, so the evidence must come first. When **`false`**, keep the written order (discussion, then research) — behavior unchanged.';
+const QUICK_RESEARCH_WORKSTREAM_7525_LINE = 'Workstream option: `GSD_WS=\\"${GSD_WS}\\"`';
+function isConfigNotReadSweepLine(file, sign, body) {
+  if (file === QUICK_RESEARCH_STEP_7305) return sign === '+' && body === QUICK_RESEARCH_WORKSTREAM_7525_LINE;
+  if (file !== 'gsd-core/workflows/quick.md') return false;
+  return (sign === '-' && body === QUICK_ORDERING_REMOVED_7525_LINE)
+    || (sign === '+' && body === QUICK_ORDERING_ADDED_7525_LINE);
+}
+
 /**
  * Does this path's diff say anything beyond the shared response-language
  * directive (#2529)?
@@ -259,6 +276,7 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (isScopedPlanningSweepLine(line[0], body, addedBodies)) return false;
     if (isRunKeyedRecordSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
     if (isReadFirstReportSweepLine(file, line[0], body)) return false;
+    if (isConfigNotReadSweepLine(file, line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
@@ -514,6 +532,21 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     assert.equal(isReadFirstReportSweepLine(file, '+', line.replace('Read it first', 'Read it')), false);
     assert.equal(isReadFirstReportSweepLine(file, '+', `${line} (reworded)`), false);
     assert.equal(isReadFirstReportSweepLine(file, '+', 'Spawn the researcher with --validate'), false);
+  });
+
+  test('positive control: the #7525 carve-out exempts only its own lines, per file and side', () => {
+    const quick = 'gsd-core/workflows/quick.md';
+    const rows = [
+      [quick, '-', QUICK_ORDERING_REMOVED_7525_LINE],
+      [quick, '+', QUICK_ORDERING_ADDED_7525_LINE],
+      [QUICK_RESEARCH_STEP_7305, '+', QUICK_RESEARCH_WORKSTREAM_7525_LINE],
+    ];
+    for (const [file, sign, body] of rows) {
+      assert.equal(isConfigNotReadSweepLine(file, sign, body), true, body);
+      assert.equal(isConfigNotReadSweepLine(file, sign === '+' ? '-' : '+', body), false, `other side: ${body}`);
+      assert.equal(isConfigNotReadSweepLine(file, sign, `${body} (reworded)`), false, `reworded: ${body}`);
+      assert.equal(isConfigNotReadSweepLine('gsd-core/workflows/quick/steps/quick-execution.md', sign, body), false, `other file: ${body}`);
+    }
   });
 
   test('positive control: the #5118 allowance exempts exactly one path; every other quick path in the same branch shape still trips row 48', () => {

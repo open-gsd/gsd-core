@@ -97,7 +97,7 @@ Root:    {PROJECT_ROOT}
 </step>
 
 <step name="handle_sub_repos">
-Read the sub-repo list from config using the canonical key path — `planning.sub_repos`.
+Read the sub-repo list by its canonical key path: `gsd_run query config-get planning.sub_repos`.
 A non-zero exit code means the key is absent; treat that as "no sub-repos configured".
 
 ```bash
@@ -367,10 +367,10 @@ condition is explicit and computable so no reading of it is ambiguous:
   **default** mode; **EXCLUDE** in strict mode, which has no structural carve-out
 - **Mixed planning commits (#4447)**: `NON_PLANNING == 0` and `STRUCTURAL > 0` and
   `STRUCTURAL < PLANNING_COUNT` (some but not all `.planning/` files touched are structural —
-  the rest are transient and/or the "other" bucket, e.g. `config.json`/`intel/`) → INCLUDE in
+  the rest are transient and/or the "other" bucket, e.g. the GSD settings file and `intel/`) → INCLUDE in
   **default** mode (the transient-dir subset of the non-structural paths is filtered out by
   `create_pr_branch`'s universal per-commit filter exactly as for a mixed code+planning commit;
-  any "other" non-structural, non-transient path — `config.json`, `intel/`, etc. — is simply
+  any "other" non-structural, non-transient path — the GSD settings file, `intel/`, etc. — is simply
   preserved, same as default mode already does for such paths on any commit); **EXCLUDE** in
   strict mode
 - **Transient-only planning commits**: `NON_PLANNING == 0` and `STRUCTURAL == 0` and
@@ -593,7 +593,7 @@ PR_COMMITS=$(git rev-list --count "$TARGET".."$PR_BRANCH")
 PLANNING_DELETIONS=$(printf '%s\n' "$DIFF_STATUS" | grep "^D" | grep -c "\.planning/" || true)
 
 # Default mode preserves anything under .planning/ that is neither transient nor
-# structural — config.json, intel/, workstreams/. That is deliberate and unchanged, but it
+# structural — the settings file, intel/, workstreams/. That is deliberate and unchanged, but it
 # must not be silent: report it so the user can choose strict mode knowingly.
 OTHER=$(echo "$PROJECT_PATHS" | grep "^\.planning/" | grep -Ev "$FORBIDDEN_RE" | grep -Ev "$STRUCTURAL_RE" || true)
 ```

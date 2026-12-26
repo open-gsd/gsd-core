@@ -40,7 +40,7 @@ Extract from these:
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
-for f in "${PLANNING_ROOT}"/phases/*-CONTEXT.md "${PLANNING_ROOT}"/phases/*/*-CONTEXT.md; do if [ -e "$f" ]; then echo "$f"; fi; done) | sort
+for f in "${PLANNING_ROOT}"/phases/*-CONTEXT.md "${PLANNING_ROOT}"/phases/*/*-CONTEXT.md; do case "$f" in (*/phases/.removing-*|*/phases/.removed-*) continue ;; esac; if [ -e "$f" ]; then echo "$f"; fi; done) | sort
 ```
 
 For each CONTEXT.md where phase number < current phase:

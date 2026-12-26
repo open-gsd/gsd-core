@@ -188,7 +188,7 @@ If output shows all clear (no open items) and this close wrote no row before a h
 
 Check branching strategy and offer merge options.
 
-Use `init milestone-op` for context, or load config directly:
+Use `init milestone-op` for context, or load the values directly:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true

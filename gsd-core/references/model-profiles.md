@@ -130,7 +130,7 @@ If you're using Claude Code with OpenRouter, a local model, or any non-Anthropic
 # → Select "Inherit" for model profile
 ```
 
-Or set it by hand in the project config.json (path: `gsd_run query config-path --raw`):
+Or the user sets it by hand in the project config.json (path: `gsd_run query config-path --raw`):
 
 ```json
 {
@@ -179,7 +179,7 @@ The advisor is a single session-wide setting inherited by all subagents; there i
 
 ## Dynamic Routing with Failure-Tier Escalation (#3024)
 
-When `dynamic_routing.enabled = true` in `.planning/config.json`, the resolver picks a model from a tier-mapped table based on the agent's *default tier* (light / standard / heavy) and escalates to the next tier up on orchestrator-detected soft failure.
+When `dynamic_routing.enabled = true`, the resolver picks a model from a tier-mapped table based on the agent's *default tier* (light / standard / heavy) and escalates to the next tier up on orchestrator-detected soft failure.
 
 ```json
 {
@@ -226,7 +226,7 @@ Orchestrators resolve model before spawning. The full precedence ladder
 is (highest → lowest):
 
 ```text
-1. Read .planning/config.json
+1. `gsd_run query resolve-model <agent>` loads the config and applies 2-6
 2. Check model_overrides[<agent>] (full IDs accepted; targeted exceptions)
 3. If dynamic_routing.enabled, return tier_models[escalated_tier]
    (see §Dynamic Routing — escalation steps tier up per attempt counter)
@@ -241,7 +241,7 @@ is (highest → lowest):
 
 `model` and `effort` resolve through different mechanisms at different
 times — they do not share the ladder above. `model` resolves at runtime,
-per spawn, from `.planning/config.json`; a config change takes effect on
+per spawn; GSD reads the project settings each time, so a change takes effect on
 the next spawn. `effort` (claude runtime) has its own cascade
 (`agent_overrides` → `routing_tier_defaults` → `default`; see
 `docs/CONFIGURATION.md` § "Where effort actually reaches") and is baked at
@@ -274,7 +274,7 @@ On the Claude runtime, fully-qualified Claude model IDs are honored as explicit 
 
 Runtime: `/gsd-set-profile <profile>`
 
-Per-project default: Set in `.planning/config.json`:
+Per-project default, which is stored in `.planning/config.json`:
 ```json
 {
   "model_profile": "balanced"

@@ -480,7 +480,7 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
   describe('discuss-phase fences run against the real gsd-tools (the #5861 repro)', () => {
     const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
     const discussContent = fs.readFileSync(path.join(REPO_ROOT, 'gsd-core', 'workflows', 'discuss-phase.md'), 'utf8');
-    const readFence = extractFenceContaining(discussContent, 'Read project-level and prior phase context', 'Read at most **3**', 'PROJECT_PATH');
+    const readFence = extractFenceContaining(discussContent, 'Read project and prior-phase context', 'Read at most **3**', 'PROJECT_PATH');
     const updateStateFence = extractFenceContaining(discussContent, '<step name="update_state">', '<step name="auto_advance">', 'state.record-session');
     let repo;
 
