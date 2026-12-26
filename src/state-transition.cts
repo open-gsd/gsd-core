@@ -2526,7 +2526,7 @@ function advancePlanCore(
   if (counted) {
     const position = (raw: string): string | null => renumberedPlan(raw, current, total);
     write(pairPlaces('Current Plan'), 'Current Plan', position);
-    write(pairPlaces('Total Plans in Phase'), 'Total Plans in Phase',(raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
+    write(pairPlaces('Total Plans in Phase'), 'Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
     write(home, 'Plan', (raw) => (raw === '' ? `${current} of ${total}` : position(raw)), { fillsEmpty: true, sectionNamesIt: true });
   }
   const corrected = places.length > 0;
