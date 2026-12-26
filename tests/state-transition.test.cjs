@@ -39,6 +39,17 @@ const fixedClock = Object.freeze({
   nowIso: () => '2026-06-27T12:00:00.000Z',
 });
 
+// #7460: advance-plan takes its position from the plan files, so the pure core is handed one.
+// `onPlan` is a phase whose first open plan is `ordinal` of `total`; `allDone` one with every
+// one of its `total` plans finished.
+const advancing = (state, ordinal, total, openPlans) => ({
+  kind: 'advancePlan',
+  disk: { state, dir: '01-work', ordinal, total, planName: `01-${ordinal}-PLAN.md`, openPlans, blocked: [] },
+});
+const onPlan = (ordinal, total) => advancing('position', ordinal, total,
+  Array.from({ length: total - ordinal + 1 }, (_, i) => `01-${ordinal + i}-PLAN.md`));
+const allDone = (total) => advancing('all_done', total, total, []);
+
 describe('ADR-1769 substrate: field-classification table', () => {
   const allowedSources = new Set(['body', 'disk', 'external', 'curated', 'free']);
   const allowedPreservation = new Set([
@@ -629,7 +640,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       'Status: Executing Phase 3',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(3, 5), deps);
     // #3784: was '3'. The dropped zero-padding this used to pin is the defect
     // the issue reports, not behaviour worth preserving — a fixture written
     // "02" must not come back "3". The characterization is updated rather than
@@ -650,7 +661,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       '**Last Activity:** 2026-06-26',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, allDone(5), deps);
     assert.strictEqual(result.data && result.data.advanced, false);
     assert.strictEqual(result.data && result.data.reason, 'last_plan');
     assert.strictEqual(result.data && result.data.status, 'ready_for_verification');
@@ -686,7 +697,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       'Status: Executing Phase 7',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(5, 6), deps);
     assert.strictEqual(result.data && result.data.error, undefined);
     assert.strictEqual(result.data && result.data.advanced, true);
     assert.strictEqual(result.data && result.data.current_plan, 5);
@@ -707,7 +718,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       'Current Plan: 04 of 06',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(5, 6), deps);
     assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '05 of 06');
     // Identity, not a presence proxy: assert the whole section body, so a
     // spurious extra field or a dropped line is visible rather than merely
@@ -728,7 +739,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       'Current Plan: 6 of 6',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, allDone(6), deps);
     assert.strictEqual(result.data && result.data.advanced, false);
     assert.strictEqual(result.data && result.data.reason, 'last_plan');
   });
@@ -742,7 +753,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       '**Last Activity:** 2026-06-26',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(5, 6), deps);
     assert.strictEqual(stateExtractField(result.content, 'Plan'), '05 of 06');
   });
 
@@ -755,7 +766,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       '**Last Activity:** 2026-06-26',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(10, 12), deps);
     assert.strictEqual(stateExtractField(result.content, 'Plan'), '10 of 12');
   });
 
@@ -768,7 +779,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       '**Last Activity:** 2026-06-26',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(3, 6), deps);
     assert.strictEqual(stateExtractField(result.content, 'Plan'), '3 of 6');
   });
 
@@ -792,6 +803,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
 
   // The legacy pair must keep winning when both are present: a stray "of N"
   // inside the Current Plan value must not override an explicit Total Plans.
+  // #7460 design item 6: every spelling then takes the files' number and total.
   test('legacy pair still takes precedence over an "of N" in Current Plan', () => {
     const input = [
       '# Project State',
@@ -802,7 +814,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       '**Last Activity:** 2026-06-26',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(3, 5), deps);
     assert.strictEqual(result.data && result.data.advanced, true);
     assert.strictEqual(result.data && result.data.total_plans, 5);
     // Assert the WRITE, not just the parse. Reading `data` alone cannot see a
@@ -810,7 +822,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
     // regression is not coverage. The legacy branch used to write
     // `String(newPlan)`, which turned "2 of 99" into a bare "3" — silently
     // destroying the reader's own text on a branch nobody was looking at.
-    assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '3 of 99');
+    assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '3 of 5');
     assert.strictEqual(stateExtractField(result.content, 'Total Plans in Phase'), '5');
   });
 
@@ -824,7 +836,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       '**Last Activity:** 2026-06-26',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(5, 6), deps);
     assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '05');
   });
 
@@ -848,7 +860,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       'Status: Executing Phase 7',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(5, 6), deps);
     const advanced = result.content.match(/05 of 06/g) || [];
     assert.strictEqual(advanced.length, 2, 'both sites must advance');
     assert.ok(!/04 of 06/.test(result.content), 'no site may be left behind');
@@ -874,7 +886,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       'Status: Ready to plan',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(5, 6), deps);
     const section = result.content.slice(result.content.indexOf('## Current Position'));
     assert.match(section, /\*\*Current Plan:\*\* 05 of 06/, 'the bold section line must advance');
     assert.ok(!/01 of 06/.test(result.content), 'no site may be left behind');
@@ -900,7 +912,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       'Status: Ready to plan',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(4, 5), deps);
     const section = result.content.slice(result.content.indexOf('## Current Position'));
     assert.match(section, /\*\*Plan:\*\* 4 of 5/, 'the section Plan line must advance');
     assert.ok(!/3 of 5/.test(result.content), 'no site may be left behind');
@@ -915,7 +927,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       `**Current Plan:** ${plan}`,
       `**Total Plans in Phase:** ${total}`,
       '**Status:** Executing', '',
-    ].join('\n'), { kind: 'advancePlan' }, deps);
+    ].join('\n'), onPlan(4, 5), deps);
 
     const annotatedTotal = drive('3', '5 phases');
     assert.strictEqual(annotatedTotal.data.advanced, true, '"5 phases" must still supply a total');
@@ -933,7 +945,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
     const prose = transitionCore([
       '# Project State', '', '**Current Plan:** 4 — blocked on review of 2 PRs',
       '**Status:** Executing', '',
-    ].join('\n'), { kind: 'advancePlan' }, deps);
+    ].join('\n'), onPlan(4, 5), deps);
     assert.strictEqual(prose.data.error, true, 'a total must never be read out of prose');
   });
 
@@ -941,10 +953,11 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
   test('boundary: the safe-integer limit', () => {
     const drive = (v) => transitionCore([
       '# Project State', '', `**Current Plan:** ${v}`, '**Status:** Executing', '',
-    ].join('\n'), { kind: 'advancePlan' }, deps).data;
+    ].join('\n'), onPlan(2, 3), deps).data;
     const MAX = Number.MAX_SAFE_INTEGER; // 9007199254740991
-    assert.strictEqual(drive(`${MAX - 1} of ${MAX}`).advanced, true, 'limit-1 advances');
-    assert.strictEqual(drive(`${MAX} of ${MAX}`).reason, 'last_plan', 'limit itself is readable');
+    // #7460: the text's numbers are read and named; the position itself comes from the files.
+    assert.strictEqual(drive(`${MAX - 1} of ${MAX}`).previous_plan, MAX - 1, 'limit-1 is read');
+    assert.strictEqual(drive(`${MAX} of ${MAX}`).previous_plan, MAX, 'limit itself is readable');
     assert.strictEqual(drive(`${MAX} of 9007199254740992`).error, true, 'limit+1 is refused, not rounded');
   });
 
@@ -960,7 +973,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       'Current Plan: 5 of 6',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(6, 6), deps);
     assert.strictEqual(result.data && result.data.advanced, true);
     assert.strictEqual(result.data && result.data.current_plan, 6);
     assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '6 of 6');
@@ -975,7 +988,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       'Current Plan: 7 of 6',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, allDone(6), deps);
     // Mirrors the compound branch's existing `>= totalPlans` semantics — an
     // over-limit value is past the end, not a new advance.
     assert.strictEqual(result.data && result.data.advanced, false);
@@ -995,7 +1008,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       'Status: Executing Phase 7',
       '',
     ].join('\r\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(5, 6), deps);
     assert.ok(/Current Plan: 05 of 06\r\n/.test(result.content),
       'the advanced line must keep its CRLF terminator');
     assert.ok(!/(^|[^\r])\n/.test(result.content), 'no line may be downgraded to bare LF');
@@ -1029,7 +1042,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
             '**Status:** Executing Phase 7',
             '',
           ].join('\n');
-          const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+          const result = transitionCore(input, onPlan(n + 1, total), deps);
           const expected = `${String(n + 1).padStart(planStr.length, '0')} of ${totalStr}`;
           assert.strictEqual(stateExtractField(result.content, fieldName), expected);
         },
@@ -1058,9 +1071,10 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
             '**Status:** Executing Phase 7',
             '',
           ].join('\n');
-          const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+          const result = transitionCore(input, onPlan(n + 1, total), deps);
           const bumped = String(n + 1).padStart(planStr.length, '0');
-          const expected = inlineTotal === null ? bumped : `${bumped} of ${inlineTotal}`;
+          // #7460 design item 6: an `of M` in the value takes the files' total.
+          const expected = inlineTotal === null ? bumped : `${bumped} of ${total}`;
           assert.strictEqual(stateExtractField(result.content, 'Current Plan'), expected);
         },
       ),
@@ -1072,7 +1086,8 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
   // so neither could see a document carrying both — which is where B1 and M1
   // both lived. This one crosses the two contracts, with agreeing and
   // disagreeing numbers, and asserts the per-spelling contract on each half.
-  test('property: two spellings — each keeps its own shape when they agree, and neither moves when they do not', () => {
+  // #7460 design item 6: the files say which numbers are right, so both are corrected.
+  test('property: two spellings — both take the files\' numbers, each keeping its padding', () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 1, max: 150 }),
@@ -1100,29 +1115,13 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
             `Plan: ${planStr} of ${planOwnTotal}`,
             '',
           ].join('\n');
-          const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+          const result = transitionCore(input, onPlan(n + 1, siblingTotal), deps);
 
-          if (disagreeBy !== 0) {
-            // Refused, and nothing written — not one field, not the status.
-            assert.strictEqual(result.data && result.data.error, true);
-            assert.strictEqual(result.data && result.data.reason, 'ambiguous_plan_position');
-            assert.strictEqual(stateExtractField(result.content, 'Current Plan'), legacyStr);
-            assert.strictEqual(stateExtractField(result.content, 'Plan'), `${planStr} of ${planOwnTotal}`);
-            return;
-          }
-
-          // They agree: both advance, and each keeps its OWN written shape —
-          // the legacy field its padding and bare form, the `Plan:` line its
-          // padding AND its own total, which is never the sibling's.
-          assert.strictEqual(result.data && result.data.advanced, true);
-          assert.strictEqual(
-            stateExtractField(result.content, 'Current Plan'),
-            String(n + 1).padStart(legacyStr.length, '0'),
-          );
-          assert.strictEqual(
-            stateExtractField(result.content, 'Plan'),
-            `${String(n + 1).padStart(planStr.length, '0')} of ${planOwnTotal}`,
-          );
+          // Only a zero-padded number keeps a width; `advanced` is against the Plan line.
+          const padded = (own) => String(n + 1).padStart(own.startsWith('0') ? own.length : 0, '0');
+          assert.strictEqual(result.data && result.data.advanced, disagreeBy === 0);
+          assert.strictEqual(stateExtractField(result.content, 'Current Plan'), padded(legacyStr));
+          assert.strictEqual(stateExtractField(result.content, 'Plan'), `${padded(planStr)} of ${siblingTotal}`);
         },
       ),
       { numRuns: 300 },
@@ -1136,12 +1135,12 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
   test('boundary: degenerate and malformed plan values', () => {
     const drive = (value) => {
       const input = ['# Project State', '', `**Current Plan:** ${value}`, '**Status:** Executing', ''].join('\n');
-      return transitionCore(input, { kind: 'advancePlan' }, deps).data;
+      return (disk) => transitionCore(input, disk, deps).data;
     };
-    assert.strictEqual(drive('0 of 0').reason, 'last_plan', '"0 of 0" is past the end, not an error');
-    assert.strictEqual(drive('0 of 3').advanced, true, '"0 of 3" advances to 1');
+    assert.strictEqual(drive('0 of 0')(allDone(1)).reason, 'last_plan', '"0 of 0" is past the end, not an error');
+    assert.strictEqual(drive('0 of 3')(onPlan(1, 3)).advanced, true, '"0 of 3" advances to 1');
     for (const bad of ['-1 of 6', '+2 of 6', '\u0663 of \u0665', '3 of', 'of 5', 'x of 5']) {
-      assert.strictEqual(drive(bad).error, true, `${JSON.stringify(bad)} must be refused`);
+      assert.strictEqual(drive(bad)(onPlan(1, 3)).error, true, `${JSON.stringify(bad)} must be refused`);
     }
   });
 
@@ -1154,7 +1153,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
       '**Last Activity:** 2026-06-26',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(3, 6), deps);
     const plan = stateExtractField(result.content, 'Plan');
     assert.ok(/3 of 6/.test(plan || ''), `Plan should be "3 of 6"; got ${JSON.stringify(plan)}`);
     assert.strictEqual(result.data && result.data.advanced, true);
@@ -1186,7 +1185,7 @@ describe('ADR-1769 Phase 2: advancePlan transition', () => {
 // (§8.8 "checked, not generated"), not a broken test.
 describe('#3791 review round 6 (B1/M1): every spelling advances from its own text', () => {
   const deps = { clock: fixedClock };
-  const advance = (lines) => transitionCore(lines.join('\n'), { kind: 'advancePlan' }, deps);
+  const advance = (lines, disk = onPlan(3, 5)) => transitionCore(lines.join('\n'), disk, deps);
 
   // ─── M1: a field keeps its OWN total, padding and annotation ───────────────
   //
@@ -1196,7 +1195,8 @@ describe('#3791 review round 6 (B1/M1): every spelling advances from its own tex
   // `planDisplayValue` fell back to a bare `${newPlan} of ${totalPlans}` built
   // from the sibling field.
 
-  test('the Plan line keeps its own total when it differs from the sibling field', () => {
+  // #7460 design item 6: the number and total of every spelling come from the plan files.
+  test('a Plan line with another total takes the files\' total', () => {
     const result = advance([
       '# Project State',
       '',
@@ -1211,8 +1211,7 @@ describe('#3791 review round 6 (B1/M1): every spelling advances from its own tex
       '',
     ]);
     assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '3');
-    // Was '3 of 5' — the sibling's total silently overwrote the line's own.
-    assert.strictEqual(stateExtractField(result.content, 'Plan'), '3 of 9');
+    assert.strictEqual(stateExtractField(result.content, 'Plan'), '3 of 5');
   });
 
   test('the Plan line keeps its own zero-padding when the legacy pair supplies the numbers', () => {
@@ -1228,7 +1227,7 @@ describe('#3791 review round 6 (B1/M1): every spelling advances from its own tex
       'Plan: 03 of 05',
       'Status: Executing',
       '',
-    ]);
+    ], onPlan(4, 5));
     assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '04');
     // Was '4 of 5' — the changeset's "the zero-padding width and everything
     // after it survive" was true only for the parse-source field.
@@ -1250,9 +1249,10 @@ describe('#3791 review round 6 (B1/M1): every spelling advances from its own tex
     assert.strictEqual(stateExtractField(result.content, 'Plan'), '3 of 5 in current phase');
   });
 
-  // ─── B1: two spellings, different numbers — refuse, never fabricate ────────
+  // ─── B1: two spellings, different numbers ─────────────────────────────────
+  // #7460 design item 6: the files say which number is right, so both are corrected.
 
-  test('refuses when Current Plan and Plan carry different numbers', () => {
+  test('corrects both when Current Plan and Plan carry different numbers', () => {
     const result = advance([
       '# Project State',
       '',
@@ -1264,22 +1264,13 @@ describe('#3791 review round 6 (B1/M1): every spelling advances from its own tex
       'Plan: 2 of 5',
       '',
     ]);
-    assert.strictEqual(result.data && result.data.error, true);
-    assert.strictEqual(result.data && result.data.reason, 'ambiguous_plan_position');
-    assert.deepStrictEqual(result.data && result.data.plan_candidates,
-      ['Current Plan: 7', 'Plan: 2 of 5']);
-    // Nothing is written. The previous revision advanced `Plan` to `3 of 5` and
-    // stamped `Current Plan: 3` — a number with no relationship to the 7 the
-    // author wrote.
-    assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '7');
-    assert.strictEqual(stateExtractField(result.content, 'Plan'), '2 of 5');
+    assert.strictEqual(result.data && result.data.error, undefined);
+    assert.strictEqual(result.data && result.data.previous_plan, 2);
+    assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '3');
+    assert.strictEqual(stateExtractField(result.content, 'Plan'), '3 of 5');
   });
 
-  test('the disagreement refusal runs BEFORE the phase-complete branch', () => {
-    // `Plan: 5 of 5` alone would advance=false / last_plan and write a terminal
-    // "Phase complete — ready for verification". Guarding only the normal
-    // advance path would let it do that to a document whose two spellings never
-    // agreed on where execution was.
+  test('a text that claims the last plan is not phase-complete while the files show open plans', () => {
     const result = advance([
       '# Project State',
       '',
@@ -1290,12 +1281,12 @@ describe('#3791 review round 6 (B1/M1): every spelling advances from its own tex
       '',
       'Plan: 5 of 5',
       '',
-    ]);
-    assert.strictEqual(result.data && result.data.error, true);
-    assert.strictEqual(result.data && result.data.reason, 'ambiguous_plan_position');
+    ], onPlan(2, 5));
+    assert.strictEqual(result.data && result.data.reason, 'plans_outstanding');
     assert.ok(!/Phase complete/.test(result.content),
-      'a disagreeing document must not be marked phase-complete');
-    assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '7');
+      'a phase with open plans must not be marked phase-complete');
+    assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '2');
+    assert.strictEqual(stateExtractField(result.content, 'Plan'), '2 of 5');
   });
 
   test('agreeing spellings are not a disagreement, whatever their totals say', () => {
@@ -1393,7 +1384,7 @@ describe('#3873 phase-3 rows 23/24/25: parser accepts exactly the schema-declare
     const lines = ['# Project State', '', `**Current Plan:** ${shapeValue}`];
     if (withTotalSibling) lines.push('**Total Plans in Phase:** 5');
     lines.push('**Status:** Executing Phase 3', '');
-    const result = transitionCore(lines.join('\n'), { kind: 'advancePlan' }, deps);
+    const result = transitionCore(lines.join('\n'), onPlan(2, 5), deps);
     return !(result.data && result.data.error === true);
   }
 
@@ -1503,7 +1494,7 @@ describe('ADR-1769 Phase 2: advancePlan with frontmatter (#1255 pattern — code
       'Status: Executing Phase 3',
       '',
     ].join('\n');
-    const result = transitionCore(input, { kind: 'advancePlan' }, deps);
+    const result = transitionCore(input, onPlan(3, 5), deps);
     // Body Current Plan must advance to 3, keeping the written width (#3784).
     assert.strictEqual(stateExtractField(result.content, 'Current Plan'), '03');
     // Body Status must be updated (not the YAML status key).
@@ -4064,7 +4055,7 @@ describe('state transitions do not consult a progress provider (#3118)', () => {
         'Status: Executing Phase 3',
         '',
       ].join('\n'),
-      { kind: 'advancePlan' },
+      onPlan(3, 5),
       { clock, progressProvider: exploding },
     ));
 
@@ -5797,7 +5788,7 @@ const deps = {
 // (current_phase, last_updated, progress, ...) that the sync step then added.
 // Control rows pass on the base as well and are labelled `(control)`: only the
 // two refusals this fix changes, on non-canonical frontmatter, are fail-first.
-const FIXED_REFUSALS = new Set(['ambiguous_plan_position', 'plan_position_unreadable']);
+const FIXED_REFUSALS = new Set(['plan_position_unreadable']);
 const NON_CANONICAL_FM = [
   '---',
   'gsd_state_version: 1.0',
@@ -5819,17 +5810,7 @@ const REFUSALS = {
     'Status: Executing',
     '',
   ],
-  ambiguous_plan_position: [
-    '# Project State',
-    '',
-    '**Current Plan:** 7',
-    '**Status:** Executing',
-    '',
-    '## Current Position',
-    '',
-    'Plan: 2 of 5',
-    '',
-  ],
+  // #7460 design item 6: `ambiguous_plan_position` is gone; the plan files correct both spellings.
   plan_position_unreadable: [
     '# Project State',
     '',
@@ -5901,6 +5882,11 @@ describe('#6168 state advance-plan CLI leaves STATE.md byte-identical on refusal
       const statePath = path.join(dir, '.planning', 'STATE.md');
       fs.writeFileSync(statePath, ['# Project State', '', '## Current Position', '',
         'Phase: 1 (Implementation)', 'Plan: 1 of 5', 'Status: Executing', ''].join('\n'));
+      // #7460 promise 1: five plans, the first finished, so the run has a line to write.
+      const phaseDir = path.join(dir, '.planning', 'phases', '01-impl');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      for (let i = 1; i <= 5; i += 1) fs.writeFileSync(path.join(phaseDir, `01-0${i}-PLAN.md`), `# plan ${i}\n`);
+      fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), '# summary 1\n');
       const r = runGsdTools('state advance-plan', dir);
       assert.ok(r.success, r.error);
       return fs.readFileSync(statePath, 'utf8');
@@ -5921,8 +5907,7 @@ describe('#6168 state advance-plan CLI leaves STATE.md byte-identical on refusal
       const canonical = canonicalise();
       const broken = canonical
         .replace(/^Plan: .*$/m, bodyLines.find((l) => /^Plan: /.test(l)))
-        .replace(/^(Phase: .*)$/m, reason === 'ambiguous_position_phase' ? '$1\nPhase: 1 (second)' : '$1')
-        .replace(/^Status: /m, reason === 'ambiguous_plan_position' ? 'Current Plan: 7\nStatus: ' : 'Status: ');
+        .replace(/^(Phase: .*)$/m, reason === 'ambiguous_position_phase' ? '$1\nPhase: 1 (second)' : '$1');
       const { result, before, after } = writeAndRun(broken);
       const out = JSON.parse(result.output);
       assert.ok(typeof out.error === 'string' || out.error === true, `expected an error payload: ${result.output}`);
@@ -5957,6 +5942,14 @@ describe('#6168 state advance-plan CLI leaves STATE.md byte-identical on refusal
       const statePath = path.join(tmpDir, '.planning', 'STATE.md');
       fs.writeFileSync(statePath, [...NON_CANONICAL_FM, '# Project State', '', '## Current Position', '',
         'Phase: 1 (Implementation)', `Plan: ${plan}`, 'Status: Executing', ''].join('\n'));
+      // #7460 promise 1: as many plans as the line names, all finished for the last-plan row.
+      const total = Number(plan.split(' of ')[1]);
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-impl');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      for (let i = 1; i <= total; i += 1) {
+        fs.writeFileSync(path.join(phaseDir, `01-0${i}-PLAN.md`), `# plan ${i}\n`);
+        if (i === 1 || !expectAdvanced) fs.writeFileSync(path.join(phaseDir, `01-0${i}-SUMMARY.md`), `# summary ${i}\n`);
+      }
       const before = fs.readFileSync(statePath);
       const result = runGsdTools('state advance-plan', tmpDir);
       const out = JSON.parse(result.output);

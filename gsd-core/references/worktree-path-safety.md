@@ -166,6 +166,8 @@ is silently lost.
 
 Before any Edit or Write using an absolute path:
 
+Set `ABS_PATH` to that path, single-quoted; stop if it holds a single quote.
+
 ```bash
 WT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
 # Fail fast if ABS_PATH resolves outside the worktree
@@ -191,6 +193,8 @@ not** — a green verify that verified nothing. Before executing any `<automated
 scan its text for absolute paths and halt if one is outside the worktree. Fail loud; never
 rewrite the prefix silently (#3050) — a rewritten command hides the defective plan, and the
 next executor meets it again.
+
+Set `AUTOMATED_CMD` to the command verbatim from a quoted heredoc (`AUTOMATED_CMD=$(cat <<'GSD_AUTO'`), never inside double quotes.
 
 ```bash
 # WT_ROOT as in step 0b. MAIN_ROOT is the checkout this worktree was created from — the one an

@@ -2,6 +2,8 @@
 
 Skip this step entirely if NOT `$VALIDATE_MODE`.
 
+From the caller: `QUICK_DIR`. Write its value into each block that reads it.
+
 Display banner:
 ```
 ### GSD ► VERIFYING RESULTS

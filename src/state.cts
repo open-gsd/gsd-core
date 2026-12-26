@@ -10,6 +10,7 @@ import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { escapeRegex } from './pattern.cjs';
+import { maskClosedFences } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error, declineNoOp, formatDiagnosticToken, ERROR_REASON, INVISIBLE_OR_BIDI_RE } = ioMod;
@@ -48,13 +49,14 @@ const { renderBracketPhaseDisplay } = phaseIdDisplayMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 // #3642: hasMilestoneSectioning no longer consumed here — its >=2 semantics answered sibling conflation, but this branch asks asserted-vs-section (>=1). It stays exported from roadmap-parser.cjs for its unit pins.
-const { getMilestoneInfo, extractCurrentMilestoneScoped, isMilestoneBoundedInRoadmap, hasAnyMilestoneSection, classifyMilestoneScalar, describeUnscopedMilestone } = roadmapParserMod;
+const { getMilestoneInfo, extractCurrentMilestoneScoped, isMilestoneBoundedInRoadmap, hasAnyMilestoneSection, classifyMilestoneScalar, describeUnscopedMilestone, looksLikeMilestoneName } = roadmapParserMod;
 import { platformWriteSync, platformReadSync, platformEnsureDir, retryRenameSync, toPosixPath, execGit, normalizeContent, platformRestoreFileSync, platformReadBytesSync, type FileIdentity } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, planningPaths, planningRoot, resolvePhaseIdConvention } = planningWorkspace;
 import { realClock } from './clock.cjs';
 import { maskConfigSecrets } from './secrets.cjs';
+import { samePhaseId } from './command-arg-projection.cjs';
 // #6796: leaf module; it imports nothing from state.cts, so there is no cycle.
 import {
   roleIdFromFlags,
@@ -109,6 +111,8 @@ function phaseDisplayFor(ctx: ProjectContext, phaseNumber: string | number): str
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import scanPhasePlans = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+import coreUtilsMod = require('./core-utils.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 const { isPhaseComplete, VerificationStatusError } = verificationMod;
 // #4129: the single owner of "count the ROADMAP's milestone Complete rows"
@@ -125,7 +129,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, lookupPhaseInDir, lookupPhaseInMilestone } = phaseLocatorMod;
+const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, lookupPhaseInDir, lookupPhasesInMilestone } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateTransitionMod = require('./state-transition.cjs');
 // #3873 (ADR-3473 §8.8): FRONTMATTER_KEY_TO_BODY_LABEL below is now a
@@ -202,6 +206,7 @@ const { getFieldClassification, getFrontmatterBodySource, frontmatterKeyForBodyF
 const { FIELD_CLASSIFICATION } = stateTransitionMod;
 type StateTransitionIntent = stateTransitionMod.StateTransitionIntent;
 type StateTransitionDeps = stateTransitionMod.StateTransitionDeps;
+type StateTransitionResult = stateTransitionMod.StateTransitionResult;
 type PhaseInventoryRecord = stateTransitionMod.PhaseInventoryRecord;
 type PhaseInventoryResult = stateTransitionMod.PhaseInventoryResult;
 // ADR-3473 §8.6: the state transaction type (see openStateTransaction /
@@ -525,8 +530,10 @@ const STATE_PROGRESS_RESYNC_FIELDS = new Set([
 ]);
 
 function shouldResyncStateProgress(fields: Iterable<string>): boolean {
+  // #7459: field names are read case-insensitively everywhere, here too.
+  const names = new Set([...STATE_PROGRESS_RESYNC_FIELDS].map((name) => name.toLowerCase()));
   for (const field of fields) {
-    if (STATE_PROGRESS_RESYNC_FIELDS.has(field)) {
+    if (names.has(field.toLowerCase())) {
       return true;
     }
   }
@@ -793,7 +800,7 @@ function cmdStateLoad(ctx: ProjectContext, raw: boolean): void {
 
   // For --raw, output a condensed key=value format
   if (raw) {
-    const c = config as Record<string, string | boolean | undefined>;
+    const c = maskConfigSecrets(config) as Record<string, string | boolean | undefined>;
     const lines = [
       `model_profile=${c['model_profile']}`,
       `commit_docs=${c['commit_docs']}`,
@@ -934,30 +941,37 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
   }
 
   const statePath = planningPaths(ctx).state;
+  const fields = Object.keys(patches);
+  // #7459: with no STATE.md every field declines, and no lock is taken.
+  if (!fs.existsSync(statePath)) {
+    output({ updated: [], failed: fields, reasons: Object.fromEntries(fields.map((field) => [field, explainUpdateFailure(field)])) }, raw, 'false');
+    return;
+  }
   try {
-    const shouldResync = shouldResyncStateProgress(Object.keys(patches));
+    const shouldResync = shouldResyncStateProgress(fields);
 
     // ADR-1769 Phase 6: dispatches to the STATE.md Transition Module. The
     // per-patch stateReplaceField loop is the pure `patchCore` in
-    // src/state-transition.cts. readModifyWriteStateMd still owns the lock, the
-    // #1230/#1264 post-sync preservation, AND the #1695 curated-current_phase_name
-    // delta (table-driven) that this phase adds. Field-name validation (security)
-    // and the resync-progress decision stay in this adapter.
-    let precomputed: { updated: string[]; failed: string[]; written: Record<string, string> } = { updated: [], failed: [], written: {} };
+    // src/state-transition.cts. `applyStateWriteIntent` owns the lock, the
+    // post-sync preservation and the verification (#7459). Field-name validation
+    // (security) and the resync-progress decision stay in this adapter.
     const divergedFields: string[] = [];
     // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
     // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
     const preWriteState: StatePreWriteSnapshot = {};
-    // Read after the transform runs: a named percent counts only when the write
-    // found its field (#7455).
-    const writeOptions = { resync: shouldResync, divergedFields, explicitProgressField: shouldResync, explicitPercentRefresh: Object.keys(patches).includes('Progress'), namedPercent: undefined as number | undefined, preWriteState };
-    readModifyWriteStateMd(statePath, (content) => {
-      const result = transitionCore(content, { kind: 'patch', patches }, { clock: realClock });
-      precomputed = (result.data as typeof precomputed) ?? precomputed;
-      writeOptions.namedPercent = namedProgressPercent(Object.fromEntries(
-        Object.entries(patches).filter(([field]) => !precomputed.failed.includes(field))));
-      return result.content;
-    }, ctx, writeOptions);
+    const { data } = writeStateDeclared('patch', ctx, statePath, {
+      assertions: fields.map((field) => fieldAssertion(field)),
+      subject: stateSectionSubject(statePath),
+      changes: [{ op: 'transition', transition: { kind: 'patch', patches } }],
+      expected: 'transition',
+      sync: {
+        resync: shouldResync,
+        explicitProgressField: shouldResync,
+        explicitPercentRefresh: fields.some(isProgressField),
+        namedPercent: namedProgressPercent(patches),
+      },
+    }, { divergedFields, preWriteState });
+    const precomputed = data as { updated: string[]; written: Record<string, string> };
 
     // ADR-3408 §8.4 (D4, fix(#3351) generalized — see `reconcileReportedFields`):
     // patchCore's bookkeeping says whether the stateReplaceField text-replace
@@ -980,25 +994,52 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     // did change. It is updated when the persisted value is the one patchCore
     // wrote; a value the write pipeline discarded still differs and stays
     // failed (trek-e review 5593733001, Minor 3).
-    const alreadyHeld = precomputed.updated.filter((field) => !reconciled.includes(field)
-      && !STATE_UPDATED_PROVENANCE_EXCLUSION.includes(field)
-      && persistedHoldsWritten(statePath, field, precomputed.written[field]));
-    const updated = [...reconciled, ...alreadyHeld];
+    // Two spellings of one name write one line, which holds the last one's value.
+    const lastWritten = (field: string): string => precomputed.written[
+      precomputed.updated.filter((other) => other.toLowerCase() === field.toLowerCase()).at(-1) as string];
+    // #7459: `Progress` is a recounted field, so it is judged by what the file
+    // holds rather than by whether a byte changed.
+    const recounted = new Map(precomputed.updated.filter(isProgressField)
+      .map((field) => [field, judgeProgressWrite(statePath, field, lastWritten(field))]));
+    // #7459: a named field counts only when the file holds what was written for it.
+    const held = new Set(precomputed.updated.filter((field) => (recounted.has(field)
+      ? recounted.get(field)?.reason === undefined
+      : persistedHoldsWritten(statePath, field, lastWritten(field)))));
+    const alreadyHeld = [...held].filter((field) => !STATE_UPDATED_PROVENANCE_EXCLUSION.includes(field));
+    // The named fields whose line changed come first, also where the reader does
+    // not read the line; then the reconcile's; a field held as it was goes last.
+    const persistedBody = stripFrontmatter(platformReadSync(statePath) || '');
+    const moved = precomputed.updated.filter((field) => reconciled.includes(field) || (held.has(field) && preWriteState.body !== undefined
+      && stateWriterLineValue(preWriteState.body, field, true) !== stateWriterLineValue(persistedBody, field, true)));
+    const updated = [...new Set([...moved, ...reconciled, ...alreadyHeld])]
+      .filter((field) => !fields.includes(field) || held.has(field));
     const updatedSet = new Set(updated);
-    const failed = Object.keys(patches).filter((field) => !updatedSet.has(field));
+    const failed = fields.filter((field) => !updatedSet.has(field));
     // #6506: a field that was not written says why, as `state update` does (#3699); the key is absent when nothing failed.
     const results: { updated: string[]; failed: string[]; reasons?: Record<string, string> } = { updated, failed };
     if (failed.length > 0) {
-      results.reasons = Object.fromEntries(failed.map((field) => [field, explainUpdateFailure(field)]));
+      results.reasons = Object.fromEntries(failed.map((field) => [field, recounted.get(field)?.reason ?? explainUpdateFailure(field)]));
     }
 
     output(results, raw, results.updated.length > 0 ? 'true' : 'false');
   } catch (err) {
+    // A refusal has printed its own message.
+    if (err instanceof ExitError) throw err;
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
       error(`state patch: ${err instanceof Error ? err.message : String(err)}`);
     }
     error('STATE.md not found');
   }
+}
+
+/**
+ * The value on the line the writer takes for `field`, or null. With
+ * `sessionScope`, a session field's line is taken from the session section.
+ */
+function stateWriterLineValue(body: string, field: string, sessionScope = false): string | null {
+  const lines = (sessionScope && stateTransitionMod.isSessionScopedBodyField(field)
+    ? sessionFieldScope(body) : maskFences(body).masked).split('\n');
+  return stateTransitionMod.stateReplacedFieldValue(stateLabelLines(lines, [field]).map((i) => lines[i]).join('\n'), field);
 }
 
 /**
@@ -1009,10 +1050,317 @@ function persistedHoldsWritten(statePath: string, field: string, written: string
   const persisted = platformReadSync(statePath) || '';
   const fm = extractFrontmatter(persisted, statePath) as Record<string, unknown>;
   const body = stripFrontmatter(persisted);
+  // The field reader takes no empty value, so one is read from the line the writer takes.
+  if (written.trim() === '') {
+    const line = stateWriterLineValue(body, field, true);
+    if (line !== null) return line === '';
+  }
   // The write runs with fenced blocks hidden, so the probe does too.
-  const onDisk = (stateTransitionMod.isSessionScopedBodyField(field) ? null : stateTransitionMod.stateReplacedFieldValue(maskFences(body).masked, field))
+  const onDisk = (stateTransitionMod.isSessionScopedBodyField(field) ? null : stateWriterLineValue(body, field))
     ?? readStateTarget(fm, body, field, NO_SECTION_TARGETS, true);
   return onDisk?.trim() === written.trim();
+}
+
+/**
+ * The assertion for a field the caller named. The expected value is taken from
+ * what the transition writes; `Progress` is recounted, so it may not land.
+ */
+function fieldAssertion(field: string): stateTransitionMod.StateFieldAssertion {
+  return { field, requirement: isProgressField(field) ? 'best-effort' : 'required', prior: 'none' };
+}
+
+function isProgressField(field: string): boolean {
+  return field.toLowerCase() === 'progress';
+}
+
+/**
+ * Whether the reader reads the line the writer takes for `field`, whatever that
+ * line holds: it does not read a colon outside the bold.
+ */
+function stateReadsLineForm(body: string, field: string): boolean {
+  const lines = maskFences(body).masked.split('\n');
+  const probed = stateReplaceField(stateLabelLines(lines, [field]).map((i) => lines[i]).join('\n'), field, '0%');
+  return probed === null || stateExtractField(maskClosedFences(probed), field) === '0%';
+}
+
+/** #7459: the frontmatter keys each field's line feeds, its own key first. */
+const STATE_LINE_KEYS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
+  ['current phase', ['current_phase']],
+  ['current phase name', ['current_phase_name']],
+  ['phase', ['current_phase', 'current_phase_name']],
+  ['current plan', ['current_plan']],
+  ['total phases', ['progress.total_phases']],
+  ['status', ['status']],
+  ['last activity', ['last_activity', 'last_activity_desc']],
+  ['last activity description', ['last_activity_desc']],
+  ['stopped at', ['stopped_at']],
+  ['paused at', ['paused_at']],
+]);
+
+/** The labels of the lines the sync reads a key from, where the key is a field's own. */
+const STATE_KEY_LABELS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
+  ['current_phase', ['Current Phase', 'Phase']],
+  ['current_phase_name', ['Current Phase Name', 'Phase']],
+  ['current_plan', ['Current Plan']],
+  ['progress.total_phases', ['Total Phases']],
+  ['status', ['Status']],
+  ['last_activity', ['Last Activity']],
+  ['last_activity_desc', ['Last Activity Description', 'Last Activity']],
+  ['stopped_at', ['Stopped At']],
+  ['paused_at', ['Paused At']],
+]);
+
+/** The value `body` gives each of those keys, by the owners the sync asks. */
+function stateBodyKeys(body: string, ctx: ProjectContext): ReadonlyMap<string, string | null | undefined> {
+  const fields = readSyncBodyFields(body);
+  const phase = bodyCurrentPhase(body, ctx, fields);
+  const activity = bodyLastActivity(fields);
+  return new Map([
+    ['current_phase', phase.phase],
+    ['current_phase_name', phase.name],
+    ['current_plan', fields.currentPlan],
+    ['progress.total_phases', fields.totalPhases],
+    ['status', fields.status],
+    ['last_activity', activity.date],
+    ['last_activity_desc', activity.description],
+    ['stopped_at', fields.stoppedAt],
+    ['paused_at', fields.pausedAt],
+  ]);
+}
+
+/**
+ * The lines that name one of `labels` as a label: the only ones a field reader or
+ * writer can take, so a long file is not parsed once per field.
+ */
+function stateLabelLines(lines: ReadonlyArray<string>, labels: ReadonlyArray<string>): number[] {
+  const named = new RegExp(`(?:${labels.map(escapeRegex).join('|')})[ \\t]*(?::|\\*\\*|\\|)`, 'i');
+  return lines.flatMap((line, i) => (named.test(line) ? [i] : []));
+}
+
+/** The line of `body` that a field command writes for `field`, or null; `masked` is its lines, fences blanked. */
+function stateCommandLine(body: string, masked: ReadonlyArray<string>, field: string): number | null {
+  const session = stateTransitionMod.isSessionScopedBodyField(field) ? matchSessionSpan(body) : null;
+  const lines = session === null ? masked : maskFencedLines(session.body).split('\n');
+  const named = stateLabelLines(lines, [field]);
+  const text = `\n${named.map((i) => lines[i]).join('\n')}`;
+  const marked = stateReplaceField(text, field, STATE_OWNER_MARK) ?? '';
+  const at = marked.indexOf(STATE_OWNER_MARK);
+  if (at < 0) return null;
+  const before = session === null ? 0 : body.slice(0, session.bodyStart).split('\n').length - 1;
+  // Counted in the marked text: the writer may add the blank after the label.
+  return before + named[marked.slice(0, at).split('\n').length - 2];
+}
+
+/**
+ * What a key is taken from: the sync of the copy (`sync`), the sync of the plain
+ * spelling (`plain`), or, for a phase name no line gives, the stored value while
+ * the number stays (`name`).
+ */
+type StateKeySource = 'sync' | 'plain' | 'name';
+
+type StateWrittenLines = {
+  readonly lines: ReadonlyArray<{ readonly field: string; readonly keys: ReadonlyArray<string> }>;
+  /** Each key of those lines, and where its value comes from. */
+  readonly sources: ReadonlyMap<string, StateKeySource>;
+  /** The keys two lines give two values: refused where the sync differs from the written line. */
+  readonly conflicts: ReadonlySet<string>;
+  /** The bodies the copy is made of: the written lines readable, what they outrank blank. */
+  readonly preBody: string;
+  readonly postBody: string;
+  /** The bodies as the plain spelling of the command has them: the written lines readable. */
+  readonly plainPre: string;
+  readonly plainPost: string;
+};
+
+/** #7459: `01` and `1` are one phase; only whole phase ids are read as one. */
+function stateSamePhase(a: unknown, b: unknown): boolean {
+  return samePhaseId(stateScalarString(a), stateScalarString(b));
+}
+
+/** #7459: whether two texts make the key one value, asked of the key's owner. */
+function stateSameValue(key: string, a: string | null | undefined, b: string): boolean {
+  if (a === b) return true;
+  if (!a) return false;
+  if (key === 'current_phase') return stateSamePhase(a, b);
+  if (key === 'status') return normalizeStateStatus(a, null) === normalizeStateStatus(b, null);
+  return key === 'progress.total_phases' && parseInt(a, 10) === parseInt(b, 10);
+}
+
+/**
+ * #7459: for each key of a written line, what its value is taken from, asked of
+ * what the lines say. A line is asked in the spelling the readers take, and one
+ * without a value gives nothing. `Progress` is recounted and has its own rule.
+ *
+ * | the written lines give it | another line gives it | value |
+ * |---|---|---|
+ * | yes | no, or the same value of the key | the written one |
+ * | yes | another value | the written line where the sync reads it, or where it alone stands in Current Position; else a conflict (a second key: the sync) |
+ * | no | | what the sync makes of the plain spelling |
+ *
+ * A phase name that neither the written lines nor the sync's lines give goes
+ * with its number.
+ */
+function stateWrittenLines(
+  preBody: string,
+  body: string,
+  fields: ReadonlyArray<string>,
+  emptyFields: ReadonlySet<string>,
+  ctx: ProjectContext,
+): StateWrittenLines {
+  const masked = maskFencedLines(body).split('\n');
+  const found = fields.flatMap((field) => {
+    const keys = STATE_LINE_KEYS.get(field.toLowerCase());
+    const at = keys === undefined ? null : stateCommandLine(body, masked, field);
+    return keys === undefined || at === null ? [] : [{ field, keys, at }];
+  });
+  const sources = new Map<string, StateKeySource>();
+  const conflicts = new Set<string>();
+  if (found.length === 0) return { lines: found, sources, conflicts, preBody, postBody: body, plainPre: preBody, plainPost: body };
+  const lines = body.split('\n');
+  const written = [...new Set(found.map((f) => f.at))].sort((a, b) => a - b);
+  const isWritten = new Set(written);
+  // The lines the command emptied; of two writes to one line the last stands.
+  const emptied = new Set<number>();
+  for (const f of found) {
+    if (emptyFields.has(f.field)) emptied.add(f.at);
+    else emptied.delete(f.at);
+  }
+  const saying = written.filter((at) => !emptied.has(at));
+  const readable = (line: string): string => readableEditedBoldLabel('', line);
+  // The text as the plain spelling of the command has it.
+  const plain = (text: string): string => text.split('\n')
+    .map((line, i) => (isWritten.has(i) ? readable(line) : line)).join('\n');
+  const keysOf = (text: ReadonlyArray<string>): ReadonlyMap<string, string | null | undefined> =>
+    stateBodyKeys(text.map((line) => line.trimEnd()).join('\n'), ctx);
+  const alone = (at: ReadonlyArray<number>) => keysOf(at.map((i) => readable(lines[i] ?? '')));
+  const said = alone(saying);
+  // The other lines under a label of `key`, as a reader or a writer takes them.
+  const sourcesOf = (key: string): number[] => {
+    const labels = STATE_KEY_LABELS.get(key) as ReadonlyArray<string>;
+    return stateLabelLines(lines, labels).filter((i) => !isWritten.has(i)
+      && labels.some((label) => stateExtractField(lines[i], label) !== null
+        || stateReplaceField(`\n${lines[i]}`, label, STATE_OWNER_MARK) !== null));
+  };
+  const rest = lines.map((line, i) => (isWritten.has(i) ? '' : line));
+  // With no other line under a label of these keys, no other line gives one.
+  const fed = found.some((f) => f.keys.some((key) => sourcesOf(key).length > 0));
+  const others = fed ? keysOf(rest) : null;
+  const span = stateTransitionMod.locateCurrentPosition(body);
+  const first = span === null ? -1 : body.slice(0, span.start).split('\n').length - 1;
+  const last = span === null ? -1 : first + body.slice(span.start, span.end).split('\n').length - 1;
+  const inPosition = (at: number): boolean => at >= first && at <= last;
+  const positionKeys = !fed || span === null ? null : keysOf(rest.slice(first, last + 1));
+  let asWritten: ReturnType<typeof keysOf> | undefined;
+  const read = () => (asWritten ??= keysOf(lines));
+  // What the sync reads of the file with the written lines readable.
+  let asReadable: ReturnType<typeof keysOf> | undefined;
+  const spelled = () => (asReadable ??= keysOf(lines.map((line, i) => {
+    if (emptied.has(i)) return '';
+    return isWritten.has(i) ? readable(line) : line;
+  })));
+  const blanked = new Set<number>();
+  // The `Phase:` line is read from Current Position: without the heading, a line written elsewhere is read.
+  const outside = span !== null && found.some((f) => f.field.toLowerCase() === 'phase' && !emptied.has(f.at) && !inPosition(f.at));
+  let unscoped = false;
+  for (const key of new Set(found.flatMap((f) => f.keys))) {
+    const second = !found.some((f) => f.keys[0] === key && !emptied.has(f.at))
+      && found.some((f) => f.keys.indexOf(key) > 0);
+    const value = said.get(key);
+    const other = others?.get(key);
+    if (!value) {
+      sources.set(key, key === 'current_phase_name' && !(fed && spelled().get(key)) ? 'name' : 'plain');
+      continue;
+    }
+    sources.set(key, 'sync');
+    if (other && stateSameValue(key, other, value)) continue;
+    if (!fed && !outside) continue;
+    const wins = !other || stateSameValue(key, read().get(key), value)
+      || (!positionKeys?.get(key) && saying.some((at) => inPosition(at) && Boolean(alone([at]).get(key))));
+    if (!wins) {
+      if (second) continue;
+      conflicts.add(key);
+    }
+    // The copy keeps no other source of the key where the sync would read one over the written line.
+    // Exact: a text of the same value elsewhere is not the one written.
+    if (spelled().get(key) === value) continue;
+    for (const i of sourcesOf(key)) blanked.add(i);
+    unscoped ||= outside && (key === 'current_phase' || key === 'current_phase_name');
+  }
+  const heading = unscoped
+    ? lines.reduce((at, line, i) => (i <= first && /^ {0,3}#{1,6}[ \t]/.test(line) ? i : at), -1) : -1;
+  // An emptied line says nothing, so it answers for no other line either.
+  const copy = (text: string): string => text.split('\n')
+    .map((line, i) => {
+      if (i === heading || blanked.has(i) || emptied.has(i)) return '';
+      return (isWritten.has(i) ? readable(line) : line).trimEnd();
+    })
+    .join('\n');
+  return { lines: found, sources, conflicts, preBody: copy(preBody), postBody: copy(body), plainPre: plain(preBody), plainPost: plain(body) };
+}
+
+/** `content` with no stored value for `keys`; the counters, which have their own rules, stay. */
+function stateWithoutKeys(content: string, named: Iterable<string>, statePath: string): string {
+  const fm = extractFrontmatter(content, statePath) as Record<string, unknown>;
+  const keys = [...named].filter((key) => !key.includes('.') && Object.prototype.hasOwnProperty.call(fm, key));
+  if (isUnparseableFrontmatter(fm) || keys.length === 0) return content;
+  for (const key of keys) delete fm[key];
+  return `---\n${reconstructFrontmatter(fm as unknown as Frontmatter)}\n---\n\n${stripFrontmatter(content)}`;
+}
+
+/**
+ * `content` with each of `keys` set to its value in the frontmatter, or removed
+ * where that is absent. A key `before` held goes back to its place there; a new
+ * one stands where the sync that derived it (`derived`) puts it.
+ */
+function stateSetKeys(
+  content: string,
+  keys: ReadonlyMap<string, unknown>,
+  before: Record<string, unknown>,
+  derived: Record<string, unknown>,
+  statePath: string,
+): string {
+  let fm = extractFrontmatter(content, statePath) as Record<string, unknown>;
+  for (const [key, value] of keys) {
+    const [top, leaf] = key.split('.');
+    // A counter to set goes through the sync, which composes the percent from it.
+    if (leaf !== undefined && value !== STATE_FIELD_ABSENT) continue;
+    const holder = leaf === undefined ? fm : fm[top] as Record<string, unknown> | undefined;
+    if (holder === undefined) continue;
+    if (value === STATE_FIELD_ABSENT) delete holder[leaf ?? top];
+    else holder[top] = value;
+  }
+  const placed = [...keys.keys()].filter((key) => Object.prototype.hasOwnProperty.call(fm, key));
+  for (const key of placed) {
+    const order = Object.keys(Object.prototype.hasOwnProperty.call(before, key) ? before : derived);
+    const others = Object.keys(fm).filter((other) => other !== key);
+    const previous = order.slice(0, order.indexOf(key)).reverse().find((other) => others.includes(other));
+    others.splice(previous === undefined ? 0 : others.indexOf(previous) + 1, 0, key);
+    const moved = Object.fromEntries(others.map((name) => [name, fm[name]]));
+    propagateCommentChannel(fm as unknown as Frontmatter, moved as unknown as Frontmatter);
+    fm = moved;
+  }
+  return `---\n${reconstructFrontmatter(fm as unknown as Frontmatter)}\n---\n\n${stripFrontmatter(content)}`;
+}
+
+/**
+ * #7459: whether a `Progress` write reached the file, judged by what the file
+ * holds. It did when the named percent is the frontmatter's, or when the line is
+ * the text written and names no other percent than the frontmatter's.
+ */
+function judgeProgressWrite(statePath: string, field: string, written: string): { reason?: string } {
+  const persisted = platformReadSync(statePath) || '';
+  const fm = extractFrontmatter(persisted, statePath) as Record<string, unknown>;
+  const progress = fm['progress'] as Record<string, unknown> | undefined;
+  const percent = toFiniteNumber(progress?.['percent']);
+  const named = namedProgressPercent({ [field]: written });
+  if (named !== undefined && named === percent) return {};
+  const line = stateWriterLineValue(stripFrontmatter(persisted), field);
+  const otherPercent = named !== undefined && percent !== null && named !== percent;
+  if (line?.trim() === written.trim() && !otherPercent) return {};
+  return {
+    reason: percent === null ? explainUpdateFailure(field)
+      : `Field "${field}" is recounted from the phases and shows ${percent}%, not the value given.`,
+  };
 }
 
 /** #7455: the percent a write names on the `Progress` field, if it names one. */
@@ -1036,7 +1384,11 @@ function splitRestored(
 ): { preserved: string[]; alsoUpdated: string[] } {
   const { fm: before, derivedFm } = preWriteState;
   if (before === undefined || derivedFm === undefined) return { preserved: [], alsoUpdated: changed };
-  const after = extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, unknown>;
+  const persistedContent = platformReadSync(statePath) || '';
+  const after = extractFrontmatter(persistedContent, statePath) as Record<string, unknown>;
+  const persistedBody = stripFrontmatter(persistedContent);
+  const visibleBody = maskFencedLines(persistedBody);
+  const sessionBody = sessionFieldScope(persistedBody);
   const keys = Object.entries(derivedFm).flatMap(([key, value]) => (
     key === 'progress' && typeof value === 'object' && value !== null
       ? Object.keys(value).map((leaf) => `progress.${leaf}`)
@@ -1048,7 +1400,11 @@ function splitRestored(
     return stored !== STATE_FIELD_ABSENT && persisted !== STATE_FIELD_ABSENT
       && !stateFieldValuesDiffer(stored, persisted)
       && stateFieldValuesDiffer(resolveFrontmatterPath(derivedFm, key), persisted);
-  }).map((key) => bodyLabelFor(key));
+    // #7459: the body label where the readers of the key take that line, else the key itself.
+  }).map((key) => {
+    const label = bodyLabelFor(key);
+    return stateExtractField(STATE_SESSION_FRONTMATTER_KEYS.has(key) ? sessionBody : visibleBody, label) !== null ? label : key;
+  });
   // #7455: a progress counter the write removed (a withheld percent) is not an update.
   const removed = (name: string): boolean => name.startsWith('progress.') && resolveFrontmatterPath(after, name) === STATE_FIELD_ABSENT;
   return { preserved, alsoUpdated: changed.filter((name) => !preserved.includes(name) && !removed(name)) };
@@ -1122,55 +1478,38 @@ function cmdStateUpdate(ctx: ProjectContext, field: string | undefined, value: s
   }
 
   const statePath = planningPaths(ctx).state;
+  // #7459: with no STATE.md the field declines, and no lock is taken.
+  if (!fs.existsSync(statePath)) {
+    output({ updated: false, reason: explainUpdateFailure(field as string), preserved: [] }, false, undefined);
+    return;
+  }
   try {
-    let updated = false;
     // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
     // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
     const preWriteState: StatePreWriteSnapshot = {};
-    let transitionData: Record<string, unknown> | undefined;
-    // #3699 case D: when `updateCore` falls back to writing the frontmatter key
-    // directly, the value must survive the post-sync pass — otherwise the write
-    // is silently undone. `buildStateFrontmatter` re-derives `stopped_at` from
-    // the body, finds no source, and emits nothing; `applyPreserveWhenUnchanged`
-    // then sees an unchanged (absent) body source and restores the PRE-write
-    // snapshot over the value just written. Verified: without this the command
-    // reported `updated:false` with `preserved:["Stopped At"]` and the old value
-    // stood.
-    //
-    // `authoritativeFm` is the seam built for exactly this (#2736 — "intent-first
-    // frontmatter values … so the lossy body-prose re-derivation can never
-    // destroy information the transition just resolved"), and it is re-applied
-    // AFTER preservation (`applyPostSyncPreservation`), so it wins the restore.
-    //
-    // Populated by the transform below rather than up front, because only the
-    // transition knows whether the fallback fired. Safe: `readModifyWriteStateMd`
-    // dereferences `options.authoritativeFm` after running the transform. Left
-    // empty when the fallback does not fire — an empty object iterates zero
-    // entries and is a no-op at both application sites.
-    const authoritativeFm: Record<string, unknown> = {};
     const divergedFields: string[] = [];
     const shouldResync = shouldResyncStateProgress([field as string]);
     // ADR-1769 Phase 7: dispatches to the STATE.md Transition Module. The
     // body-strip/reassemble single-field update is the pure `updateCore` in
-    // src/state-transition.cts. readModifyWriteStateMd still owns the lock, the
-    // #1230/#1264/#1695 post-sync preservation, and the no-op write guard.
+    // src/state-transition.cts. `applyStateWriteIntent` owns the lock, the
+    // post-sync preservation, the no-op write guard and the verification (#7459).
     // Preserve curated progress for body-only updates, but allow fields that
     // directly project into progress.* frontmatter to rebuild after mutation.
-    const writeOptions = { resync: shouldResync, divergedFields, authoritativeFm, explicitProgressField: shouldResync, explicitPercentRefresh: field === 'Progress', namedPercent: undefined as number | undefined, preWriteState };
-    readModifyWriteStateMd(statePath, (content) => {
-      const result = transitionCore(
-        content,
-        { kind: 'update', field: field as string, value: value as string },
-        { clock: realClock },
-      );
-      updated = (result.data as { updated: boolean } | undefined)?.updated === true;
-      transitionData = result.data;
-      if (transitionData?.wroteFrontmatter === true) {
-        authoritativeFm[field as string] = value;
-      }
-      if (updated) writeOptions.namedPercent = namedProgressPercent({ [field as string]: value });
-      return result.content;
-    }, ctx, writeOptions);
+    // #3699 case D: when `updateCore` writes the frontmatter key itself, the
+    // executor keeps that value through the post-sync pass.
+    const { data: transitionData } = writeStateDeclared('update', ctx, statePath, {
+      assertions: [fieldAssertion(field as string)],
+      subject: stateSectionSubject(statePath),
+      changes: [{ op: 'transition', transition: { kind: 'update', field: field as string, value: value as string } }],
+      expected: 'transition',
+      sync: {
+        resync: shouldResync,
+        explicitProgressField: shouldResync,
+        explicitPercentRefresh: isProgressField(field as string),
+        namedPercent: namedProgressPercent({ [field as string]: value }),
+      },
+    }, { divergedFields, preWriteState });
+    let updated = transitionData['updated'] === true;
 
     // ADR-3408 §8.4 (D4): reconcile against the bytes actually persisted —
     // `updateCore`'s own match does not know whether sync/preservation later
@@ -1181,19 +1520,18 @@ function cmdStateUpdate(ctx: ProjectContext, field: string | undefined, value: s
     // command's contract is a single-field boolean, not a per-field array.
     const reconciled = reconcileReportedFields(statePath, preWriteState, updated ? [field as string] : [], divergedFields, NO_SECTION_TARGETS, true);
     // #4488: `updateCore` itself already told us whether it matched the field
-    // (`updated`, captured above `readModifyWriteStateMd` runs it) — that is a
-    // real signal, not a guess. `reconcileReportedFields` answers a DIFFERENT
+    // (`updated`, from the write's own data) — that is a real signal, not a
+    // guess. `reconcileReportedFields` answers a DIFFERENT
     // question ("what changed on disk") and, per its own docstring, reports
     // `[]` whenever `preWriteState.fm` is `undefined`. That happens in two
     // known cases, both of which mean "no snapshot was ever captured", not
-    // "nothing happened": (a) `readModifyWriteStateMd`'s #948 no-op guard
+    // "nothing happened": (a) the #948 no-op guard
     // fires because the transform's output was byte-identical to the input —
     // the requested value already equals what's on disk, so the field WAS
     // found and there was simply nothing left to change; (b)
     // `applyPostSyncPreservation`'s `isUnparseableFrontmatter` early return —
     // the ORIGINAL frontmatter block was malformed, so preservation never
-    // runs, yet `readModifyWriteStateMd` still persists the transform's raw
-    // output via `platformWriteSync`. In neither case did preservation
+    // runs, yet the transform's raw output is still persisted. In neither case did preservation
     // discard or rewrite what the transform wrote, so trusting the
     // transform's own `updated` signal here is never a false positive.
     // Collapsing either case into the same `false` as "field not found" is
@@ -1207,14 +1545,19 @@ function cmdStateUpdate(ctx: ProjectContext, field: string | undefined, value: s
     // #6922: the value can change no byte while the sync still runs; the field
     // is then updated when the file holds what `updateCore` wrote.
     const written = (transitionData as { written?: string } | undefined)?.written ?? String(value);
-    updated = reconciled.includes(field as string) || noopBecauseAlreadyCorrect
+    // #7459: `Progress` is a recounted field, so it is judged by what the file holds.
+    const recounted = updated && isProgressField(field as string)
+      ? judgeProgressWrite(statePath, field as string, written) : null;
+    updated = recounted !== null ? recounted.reason === undefined : (reconciled.includes(field as string) || noopBecauseAlreadyCorrect
       || (updated && persistedHoldsWritten(statePath, field as string, written))
       // #7455: the body can already hold the named percent while the frontmatter takes it now.
-      || (namedProgressPercent({ [field as string]: value }) !== undefined && reconciled.includes('progress.percent'));
+      || (namedProgressPercent({ [field as string]: value }) !== undefined && reconciled.includes('progress.percent')));
     // #7455: `preserved` names what kept its earlier value over a derived one; the
     // other fields this write changed are in `also_updated`, present only when non-empty.
     const split = splitRestored(statePath, preWriteState, reconciled.filter((f) => f !== field));
-    const preserved = split.preserved.filter((f) => f !== field);
+    // Its own key is not listed, under its label or, for a line no reader takes, under its name.
+    const preserved = split.preserved.filter((f) => f !== field
+      && !(transitionData['updated'] === true && f === frontmatterKeyForBodyField(field as string)));
     const alsoUpdated = split.alsoUpdated;
     const also = (names: string[]): { also_updated?: string[] } => (names.length > 0 ? { also_updated: names } : {});
 
@@ -1244,9 +1587,11 @@ function cmdStateUpdate(ctx: ProjectContext, field: string | undefined, value: s
         }, false, undefined);
       }
     } else {
-      output({ updated: false, reason: explainUpdateFailure(field as string), preserved, ...also(alsoUpdated) }, false, undefined);
+      output({ updated: false, reason: recounted?.reason ?? explainUpdateFailure(field as string), preserved, ...also(alsoUpdated) }, false, undefined);
     }
   } catch (err) {
+    // A refusal has printed its own message.
+    if (err instanceof ExitError) throw err;
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
       error(`state update: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -1318,50 +1663,6 @@ function stateReplaceFieldWithFallback(content: string, primary: string, fallbac
 }
 
 /**
- * #4067: disk-derived plan-completion answer for advance-plan's phase-complete
- * guard.
- *
- * `advancePlanCore` decides "phase complete" purely from STATE.md's scalar plan
- * counter (`currentPlan >= totalPlans`). That counter cannot represent
- * wave-parallel execution — a stale counter carried over from the prior phase
- * (the reported trigger: `Plan: 7 of 7` surviving into a 10-plan phase) or a
- * counter raced by N concurrent executors both let the phase-complete branch
- * fire while sibling plans are mid-flight. This helper answers the completion
- * question from disk instead, exactly the way `state update-progress`
- * recalculates it: every plan in the Current Position phase's directory has a
- * SUMMARY.md.
- *
- * Single-derivation discipline: plan/summary counting is owned by
- * `scanPhasePlans` (src/plan-scan.cts, ADR-3180 §7.5) — this helper consumes
- * it, never re-derives. It deliberately does NOT consult `isPhaseComplete`
- * (§7.4): that owner answers the *verification* question (passing
- * `*-VERIFICATION.md`), a different question from "are all plans executed?".
- * Blocked summaries (#3345) are filtered from the pairing set with the same
- * shared predicate `scanPhasePlans` uses, so the named outstanding list can
- * never disagree with the count-based decision.
- *
- * FAIL-OPEN contract: returns `null` when the disk answer is UNAVAILABLE — no
- * readable phases dir, no directory matching the position phase, or a scan
- * whose scope is not COMPLETE (the scan may be blind to plans it knows exist).
- * `null` means "the caller must fall back to the counter-derived decision",
- * NOT "plans are outstanding"; worlds the seam cannot see (STATE.md with no
- * Current Position `Phase:` line, milestone-archived layouts) keep today's
- * behavior rather than being newly refused.
- *
- * Returns `{ dir, outstanding, planCount, summaryCount }` where `outstanding`
- * is empty when every plan on disk is summarized (vacuously so for a zero-plan
- * phase — #3168's zero-plan-phase posture). `planCount`/`summaryCount` are the
- * countable disk facts behind `outstanding` (live plan files; summaries after
- * the #3345 blocked filter) — #4093's recovery decline reports them to a
- * caller whose STATE.md has lost its labeled plan position, so the suggested
- * repair values are computed from the SAME set `outstanding` was, and can
- * never disagree with a count-based decision either.
- */
-type PhaseDiskAnswer = {
-  dir: string; positions: string[]; outstanding: string[]; blocked: string[]; planCount: number; summaryCount: number;
-};
-
-/**
  * The list a STATE.md `Plan: N of M` counts: the phase's live plans in file-name order, N being a
  * position in it and not a number out of a file name. `firstPlanToRun` writes N from it and
  * advance-plan reads N back.
@@ -1370,39 +1671,35 @@ function positionPlans(livePlanFiles: readonly string[]): string[] {
   return [...livePlanFiles].sort();
 }
 
-function scanOutstanding(phasesDir: string, dir: string, onUnlistable?: (dir: string) => void): PhaseDiskAnswer | null {
-  const phaseDirPath = path.join(phasesDir, dir);
-  const scan = scanPhasePlans(phaseDirPath);
-  if (scan.scope !== SCOPE.COMPLETE) {
-    onUnlistable?.(dir);
-    return null;
-  }
-  // Blocked summaries (#3345) are left out by the same rule scanPhasePlans counts
-  // with, so the named outstanding list can never disagree with a count-based decision.
-  const { completionSummaries, incompletePlans: outstanding, blockedPlans: blocked } = scanPhasePlans.planCompletion(
-    phaseDirPath, scan.planFiles, scan.summaryFiles,
-  );
-  return {
-    dir, positions: positionPlans(scan.planFiles), outstanding, blocked,
-    planCount: scan.planFiles.length, summaryCount: completionSummaries.length,
-  };
-}
+/**
+ * #7460: where a phase folder stands, from its plan files. `ordinal` is the first plan without a
+ * completion record, else the last; `total` is the number of live plans, 0 where every plan is
+ * retired. `unreadable`: the folder or its `plans/` cannot be listed, so the other fields cover
+ * only what was.
+ */
+type PhasePlanPosition = {
+  state: 'position' | 'all_done' | 'no_plans' | 'unreadable';
+  ordinal: number;
+  total: number;
+  planName: string | null;
+  openPlans: string[];
+  blocked: string[];
+};
 
-function unsummarizedPlansForPositionPhase(
-  ctx: ProjectContext,
-  positionPhase: string,
-  onUnlistable?: (dir: string) => void,
-): PhaseDiskAnswer | null {
-  const phasesDir = planningPaths(ctx).phases;
-  // The current-milestone window comes first so an archived milestone's stale
-  // `01-*` directory cannot shadow the live one (#3185).
-  const convention = resolvePhaseIdConvention(ctx);
-  const lookup = resolvePhaseDirectoryLookup(ctx, positionPhase);
-  const dir = lookupPhaseInMilestone(ctx, phasesDir, lookup, {
-    directoryContext: phaseDirectoryOptions(ctx),
-    phaseIdConvention: convention,
-  });
-  return dir === null ? null : scanOutstanding(phasesDir, dir, onUnlistable);
+/**
+ * The one position rule, for `advance-plan` and `begin-phase`. Completion is `planCompletion`'s:
+ * a `status: blocked` SUMMARY is no completion record (#3345, #7392).
+ */
+function phasePlanPosition(phaseDirPath: string): PhasePlanPosition {
+  const scan = scanPhasePlans(phaseDirPath);
+  const { incompletePlans, blockedPlans } = scanPhasePlans.planCompletion(phaseDirPath, scan.planFiles, scan.summaryFiles);
+  const positions = positionPlans(scan.planFiles);
+  const openPlans = positionPlans(incompletePlans);
+  const ordinal = openPlans.length === 0 ? positions.length : positions.indexOf(openPlans[0]) + 1;
+  let state: PhasePlanPosition['state'] = openPlans.length === 0 ? 'all_done' : 'position';
+  if (scan.scope !== SCOPE.COMPLETE) state = 'unreadable';
+  else if (scan.allPlanFiles.length === 0) state = 'no_plans';
+  return { state, ordinal, total: positions.length, planName: positions[ordinal - 1] ?? null, openPlans, blocked: blockedPlans };
 }
 
 /**
@@ -1431,281 +1728,191 @@ function readPositionPhase(ctx: ProjectContext, content: string, executingOnly =
   return current !== null && phaseIdMod.comparePhaseNum(current, id, directoryContext) !== 0 ? null : id;
 }
 
+/**
+ * #7460: the `advance-plan` change, under the STATE.md lock: the phase the document names
+ * (`Phase:` line, else `Current Phase`, else `current_phase`), its folder and plan files as they
+ * are now, and the transition that writes what they say. `data` carries the milestone claim
+ * conflict, and for a document whose position cannot be read, the folder's facts.
+ */
+function advancePlanUnderLock(content: string, statePath: string, ctx: ProjectContext): StateTransitionResult {
+  _diskScanCache.clear();
+  const body = stripFrontmatter(content);
+  const directoryContext = phaseDirectoryOptions(ctx);
+  const convention = resolvePhaseIdConvention(ctx);
+  const positionPhase = readPositionPhase(ctx, content);
+  // #3311: the milestone claim is consulted inside the lock, so the position read and the claim
+  // read cannot interleave with another session's Current Position write.
+  const conflict = positionPhase === null
+    ? null : milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, directoryContext);
+  if (conflict) milestoneLockMod.warnMilestoneConflict(conflict, 'state.advance-plan');
+  const idOf = (value: unknown): string | null => (typeof value === 'string' || typeof value === 'number'
+    ? parseProsePhaseField(String(value), convention, directoryContext).phase : null);
+  const phase = positionPhase
+    ?? idOf(stateExtractField(body, 'Current Phase'))
+    ?? idOf(extractFrontmatter(content, statePath)['current_phase']);
+
+  const declined = (reason: string, facts: Record<string, unknown> = {}): stateTransitionMod.AdvancePlanDisk => (
+    { state: 'declined', data: { reason, ...facts } });
+  let found: (PhasePlanPosition & { dir: string }) | null = null;
+  let disk: stateTransitionMod.AdvancePlanDisk;
+  if (phase === null) {
+    disk = declined('no_phase');
+  } else {
+    const phasesDir = planningPaths(ctx).phases;
+    // The current-milestone window comes first so an archived milestone's stale
+    // `01-*` directory cannot shadow the live one (#3185).
+    const dirs = lookupPhasesInMilestone(ctx, phasesDir, resolvePhaseDirectoryLookup(ctx, phase), {
+      directoryContext, phaseIdConvention: convention,
+    });
+    if (dirs.length === 0) {
+      // No match in a `phases/` that could not be listed says nothing about the plans.
+      disk = declined(listMilestonePhaseDirs(phasesDir).scope === SCOPE.COMPLETE ? 'no_plans' : 'plan_scan_incomplete');
+    } else if (dirs.length > 1) {
+      disk = declined('ambiguous_phase_directory', { phase_candidates: dirs });
+    } else {
+      const [dir] = dirs;
+      const at = phasePlanPosition(path.join(phasesDir, dir));
+      if (at.state === 'unreadable') {
+        disk = declined('plan_scan_incomplete', { phase_dir: dir });
+      } else {
+        found = { ...at, dir };
+        disk = at.state === 'no_plans' ? declined('no_plans', { phase_dir: dir }) : { ...at, state: at.state, dir };
+      }
+    }
+  }
+
+  const result = transitionCore(content, { kind: 'advancePlan', disk }, { clock: realClock, sourcePath: statePath });
+  return {
+    ...result,
+    data: {
+      ...result.data,
+      milestone_conflict: conflict,
+      ...(result.data?.['error'] && found !== null ? { disk: found } : {}),
+    },
+  };
+}
+
+/** The fields `advance-plan` may write; the lines it did write are reported by the change. */
+const ADVANCE_PLAN_FIELDS = Object.freeze(['Current Plan', 'Total Plans in Phase', 'Plan', 'Status', 'Last Activity']);
+
+/**
+ * ADR-4629 §8.4: the keys of `answered` whose value in the frontmatter the file ends with is none
+ * of the values the command says. A key the frontmatter does not hold, or one the command says
+ * nothing comparable about (an empty or unknown status, a date line without a date), is not named.
+ */
+function frontmatterDiffering(statePath: string, answered: Array<{ key: string; values: string[] }>): string[] {
+  if (answered.length === 0) return [];
+  const fm = extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, string | number | undefined>;
+  const said = (key: string, value: string): string | null => {
+    if (key === 'current_plan') return String(Number.parseInt(value, 10));
+    if (key === 'last_activity') return leadingCalendarDate(value);
+    const status = value.trim() === '' ? 'unknown' : normalizeStateStatus(value, null);
+    return status === 'unknown' ? null : status;
+  };
+  return answered.filter(({ key, values }) => {
+    const own: Array<string | null> = values.map((value) => said(key, value)).filter((value) => value !== null);
+    return fm[key] !== undefined && own.length > 0 && !own.includes(said(key, String(fm[key])));
+  }).map(({ key }) => key);
+}
+
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateAdvancePlan');
   const statePath = planningPaths(ctx).state;
   if (!fs.existsSync(statePath)) { output({ error: 'STATE.md not found' }, raw, undefined); return; }
 
-  // ADR-1769 Phase 2: dispatches to the STATE.md Transition Module. The
-  // ~80-line RMW callback that used to live here (plan parsing, advance vs
-  // phase-complete branching, template-default-aware field replacement,
-  // Current Position section mutation) is now the pure `advancePlanCore`
-  // function in src/state-transition.cts.
-  const intent: StateTransitionIntent = { kind: 'advancePlan' };
-  const deps: StateTransitionDeps = {
-    clock: realClock,
-    sourcePath: statePath,
-  };
-
-  let resultData: Record<string, unknown> | undefined;
-  let precomputedUpdated: string[] = [];
-  const divergedFields: string[] = [];
-  // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
-  // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
   const preWriteState: StatePreWriteSnapshot = {};
-  // #3311: the milestone (phase + session) claim is consulted INSIDE the
-  // STATE.md lock, so the position read and the claim read cannot interleave
-  // with another session's Current Position write.
-  let milestoneConflict: milestoneLockMod.MilestoneConflict | null = null;
-  // #4067: set when the disk-derived guard declines the phase-complete branch —
-  // named here so the post-lock output path can report it without re-deriving.
-  // Holder (not a bare let) so TypeScript's closure-unaware narrowing cannot
-  // collapse the post-lock read to `never` — the callback assigns it.
-  const outstandingRef: { value: PhaseDiskAnswer | null } = { value: null };
-  // #7392: set when the plan the position names ended with a blocked SUMMARY, so the position stays.
-  const blockedRef: { value: { dir: string; plans: string[] } | null } = { value: null };
-  // #7392: set when the phase-complete branch meets a plan directory that cannot be listed.
-  const unlistableRef: { value: string | null } = { value: null };
-  // #4093: the position phase token the callback resolved (Current Position
-  // `Phase:` line first, frontmatter `current_phase` as fallback), carried out
-  // so the generic parse-failure decline can derive recovery facts from disk
-  // without re-reading STATE.md outside the lock. Same holder idiom as above.
-  const positionPhaseRef: { value: string | null } = { value: null };
-  const wrote = readModifyWriteStateMd(statePath, (content) => {
-    // advance-plan has no phase argument of its own — the phase it advances is
-    // whatever ## Current Position names. Compare that against the milestone
-    // claim: a mismatch means another session moved the single-slot position
-    // away from the claimed phase (the #3311 flip) and must be surfaced, not
-    // silently absorbed.
-    const positionPhase = readPositionPhase(ctx, content);
-    // #4093: a Current Position section with ZERO labeled fields has no
-    // `Phase:` line either; frontmatter `current_phase` is the documented
-    // survivor of body drift (the reporter's document still carried it, and
-    // `buildStateFrontmatter` re-derives it from the body only when the body
-    // HAS the line). It feeds the recovery DECLINE only — never a write.
-    let fmPhase: string | null = null;
-    if (positionPhase === null) {
-      const fmToken = extractFrontmatter(content, statePath)['current_phase'];
-      fmPhase = typeof fmToken === 'string' && fmToken.trim() !== '' ? fmToken.trim() : null;
-    }
-    positionPhaseRef.value = positionPhase ?? fmPhase;
-    if (positionPhase !== null) {
-      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, phaseDirectoryOptions(ctx));
-      if (milestoneConflict) {
-        milestoneLockMod.warnMilestoneConflict(milestoneConflict, 'state.advance-plan');
-      }
-    }
-    const result = transitionCore(content, intent, deps);
-    // #4067: the transform's phase-complete branch is decided by STATE.md's
-    // scalar plan counter, which can neither carry a stale value across phases
-    // nor represent wave-parallel execution. Before letting that branch write
-    // "Phase complete — ready for verification", re-decide from disk (the same
-    // source state.update-progress recalculates from): every plan in the
-    // position phase's directory must have a SUMMARY.md. A non-empty
-    // outstanding list declines the ENTIRE write — STATE.md is returned
-    // byte-identical, so the decline is idempotent and safe for any number of
-    // concurrent callers (the disk answer is re-read under the STATE.md lock
-    // each call; the counter stays display-only). `null` (disk answer
-    // unavailable) fails open to the counter-derived decision, so every
-    // world this seam cannot see keeps today's behavior. A directory that
-    // cannot be listed declines instead: it may hold open plans (#7392).
-    if (
-      result.data?.['advanced'] === false
-      && result.data?.['reason'] === 'last_plan'
-      && positionPhase !== null
-    ) {
-      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase, (dir) => { unlistableRef.value = dir; });
-      if (unlistableRef.value !== null) {
-        resultData = result.data;
-        precomputedUpdated = [];
-        return content;
-      }
-      if (diskAnswer !== null && diskAnswer.outstanding.length > 0) {
-        outstandingRef.value = diskAnswer;
-        resultData = result.data;
-        precomputedUpdated = [];
-        return content;
-      }
-    }
-    // #7392: a plan that ran and ended `status: blocked` has no completion record, so the position does
-    // not move past it. A plan with no SUMMARY at all advances as before (wave-parallel execution).
-    if (result.data?.['advanced'] === true && positionPhase !== null) {
-      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase);
-      const current = diskAnswer?.positions[Number(result.data['previous_plan']) - 1];
-      if (diskAnswer && current !== undefined && diskAnswer.blocked.includes(current)) {
-        blockedRef.value = { dir: diskAnswer.dir, plans: [current] };
-        resultData = result.data;
-        precomputedUpdated = [];
-        return content;
-      }
-    }
-    resultData = result.data;
-    precomputedUpdated = result.updated;
-    return result.content;
-  }, ctx, { divergedFields, preWriteState });
+  const result = writeStateDeclared('advance-plan', ctx, statePath, {
+    assertions: ADVANCE_PLAN_FIELDS.map((field) => ({ field, requirement: 'required', prior: 'none' })),
+    subject: stateSectionSubject(statePath),
+    changes: [{ op: 'advance-plan' }],
+    expected: 'transition',
+  }, { preWriteState });
+  const report: Record<string, unknown> = { ...result.data };
+  const found = report['disk'] as (PhasePlanPosition & { dir: string }) | undefined;
+  const milestoneConflict = report['milestone_conflict'] ?? null;
+  const bodyUpdated = (report['body_updated'] ?? []) as string[];
+  const answered = (report['answered'] ?? []) as Array<{ key: string; values: string[] }>;
+  for (const key of ['places', 'disk', 'milestone_conflict', 'body_updated', 'answered']) delete report[key];
 
-  // #7392: the folder a refusal names is the one this command read; a workstream has its own `phases/`.
-  const shownPhaseDir = (dir: string): string =>
-    path.relative(ctx.projectRoot, path.join(planningPaths(ctx).phases, dir)).split(path.sep).join('/');
-
-  const unlistableDir = unlistableRef.value;
-  if (unlistableDir !== null) {
-    declineNoOp(
-      raw,
-      'advanced',
-      'plan_scan_incomplete',
-      `state advance-plan skipped — phase-complete declined: ${scanPhasePlans.unlistablePlansAdvice(shownPhaseDir(unlistableDir))} STATE.md was left unchanged.`,
-      { advanced: false, phase_dir: unlistableDir, milestone_conflict: milestoneConflict },
-    );
-    return;
-  }
-
-  const planBlocked = blockedRef.value;
-  if (planBlocked !== null) {
-    declineNoOp(
-      raw,
-      'advanced',
-      'plan_blocked',
-      `state advance-plan skipped — the current plan ended blocked: ${planBlocked.plans.map(scanPhasePlans.printableName).join(', ')} in ${scanPhasePlans.printableName(shownPhaseDir(planBlocked.dir))} has a SUMMARY with status: blocked. STATE.md was left unchanged; run the plan again, or retire it with \`status: superseded\` frontmatter.`,
-      {
-        advanced: false,
-        phase_dir: planBlocked.dir,
-        outstanding_plans: planBlocked.plans,
-        milestone_conflict: milestoneConflict,
-      },
-    );
-    return;
-  }
-
-  // #4067 decline path: plans remain unexecuted on disk. Shaped like the
-  // existing `last_plan` decline (advanced:false + machine-readable reason,
-  // exit 0) rather than a hard error — the caller did nothing wrong and
-  // STATE.md needs no repair; the remaining plans' executors will re-run this
-  // command, and the final one finds a fully-summarized phase and completes it.
-  const plansOutstanding = outstandingRef.value;
-  if (plansOutstanding !== null) {
-    declineNoOp(
-      raw,
-      'advanced',
-      'plans_outstanding',
-      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in ${scanPhasePlans.printableName(shownPhaseDir(plansOutstanding.dir))} have no completion record (no SUMMARY.md, or one with status: blocked) (${plansOutstanding.outstanding.map(scanPhasePlans.printableName).join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary, or retire a dropped plan with \`status: superseded\` frontmatter.`,
-      {
-        advanced: false,
-        phase_dir: plansOutstanding.dir,
-        outstanding_plans: plansOutstanding.outstanding,
-        milestone_conflict: milestoneConflict,
-      },
-    );
-    return;
-  }
-
-  // `!resultData` is a type guard, not a second failure mode: the callback
-  // above assigns it unconditionally and only runs once STATE.md is known to
-  // exist (the missing-file case returns "STATE.md not found" earlier), and
-  // every `advancePlanCore` return path sets `data`. So the message below is
-  // the one a caller can actually receive.
-  if (!resultData || resultData['error']) {
+  if (report['error']) {
     // #3807: a multi-`Phase:` Current Position section carries its own cause
     // and its own remedy (name the candidates; the caller resolves them).
-    if (resultData && resultData['reason'] === 'ambiguous_position_phase') {
+    if (report['reason'] === 'ambiguous_position_phase') {
       output({
         error: 'Current Position section contains more than one Phase: entry — refusing to silently advance the first. Resolve the section to a single current entry and re-run.',
-        reason: resultData['reason'],
-        phase_candidates: resultData['phase_candidates'],
+        reason: report['reason'],
+        phase_candidates: report['phase_candidates'],
       }, raw, undefined);
       return;
     }
-    // #3791 review round 6 (B1): the document carries both plan-position
-    // spellings with DIFFERENT numbers. Same posture as the case above — name
-    // the candidates and let the caller resolve them. Advancing either one
-    // would write a number into the other that nothing derived for it.
-    if (resultData && resultData['reason'] === 'ambiguous_plan_position') {
-      output({
-        error: 'STATE.md carries two plan positions with different numbers — refusing to advance either. Resolve them to a single current plan and re-run.',
-        reason: resultData['reason'],
-        plan_candidates: resultData['plan_candidates'],
-      }, raw, undefined);
-      return;
-    }
-    // #4093: the generic terminus — no accepted labeled plan-position shape
-    // parsed anywhere in the document (the reporter's case: ## Current
-    // Position drifted to pure narrative prose with zero labeled fields).
-    // Every OTHER refusal above carries a machine-readable reason and the
-    // evidence to act on; this one stranded the caller at a bare sentence
-    // with no recovery path. Give it the same posture: a `reason` the caller
-    // can branch on, plus — when the position phase can be resolved and its
-    // directory scanned — the disk-derived facts and the exact labeled lines
-    // to re-insert. Nothing is WRITTEN: STATE.md is returned byte-identical
-    // (the callback already returned the original content for this path),
-    // so the decline is idempotent and no repair is guessed into the file —
-    // the caller (human or agent) applies the suggested lines and re-runs.
-    // Disk is the recovery source per #4067's posture; the values below are
-    // computed from the SAME `scanOutstanding` counts the plans_outstanding
-    // guard uses, so the two declines can never disagree about a phase.
-    const positionToken = positionPhaseRef.value;
-    const diskFacts = positionToken !== null
-      ? unsummarizedPlansForPositionPhase(ctx, positionToken)
-      : null;
-    if (diskFacts === null) {
-      // No resolvable phase (no Phase: line, no current_phase frontmatter, or
-      // no matching phase directory / incomplete scan): keep today's shape
-      // error, plus the reason so callers can tell this refusal from the
-      // ambiguous_* ones without string-matching the sentence.
-      output({ error: advancePlanShapeError(), reason: 'plan_position_unreadable' }, raw, undefined);
-      return;
-    }
-    const planCount = diskFacts.planCount;
-    const summarized = diskFacts.summaryCount;
-    // A summarized count below the plan count means the next plan to execute
-    // is summarized+1; an equal count means the phase is done on disk and the
-    // position line should say so (current = total; the next advance-plan run
-    // takes the #4067-guarded phase-complete branch from it). Zero plan files
-    // means disk has no opinion — suggest nothing rather than `1 of 0`.
-    const payload: Record<string, unknown> = {
-      error: advancePlanShapeError(),
-      reason: 'plan_position_unreadable',
-      phase_dir: diskFacts.dir,
-      disk: { plan_count: planCount, summarized_count: summarized },
-    };
-    if (planCount > 0) {
-      const current = summarized < planCount ? summarized + 1 : planCount;
-      payload['suggested'] = {
-        current_plan: current,
-        total_plans: planCount,
-        lines: [`Current Plan: ${current}`, `Total Plans in Phase: ${planCount}`],
-      };
-      payload['error'] =
-        `${advancePlanShapeError()} Disk for phase ${diskFacts.dir}: ${summarized} of ${planCount} plan(s) summarized. ` +
-        `Re-insert a labeled plan position at the top of ## Current Position (e.g. Current Plan: ${current} with Total Plans in Phase: ${planCount}), then re-run.`;
+    // #4093: no accepted labeled plan position. Name the reason and, where the phase's folder
+    // was read, the facts and the exact lines to re-insert. Nothing is written.
+    const payload: Record<string, unknown> = { error: advancePlanShapeError(), reason: 'plan_position_unreadable' };
+    if (found !== undefined) {
+      const summarized = found.total - found.openPlans.length;
+      payload['phase_dir'] = found.dir;
+      payload['disk'] = { plan_count: found.total, summarized_count: summarized };
+      if (found.total > 0) {
+        payload['suggested'] = {
+          current_plan: found.ordinal,
+          total_plans: found.total,
+          lines: [`Current Plan: ${found.ordinal}`, `Total Plans in Phase: ${found.total}`],
+        };
+        payload['error'] =
+          `${advancePlanShapeError()} Disk for phase ${found.dir}: ${summarized} of ${found.total} plan(s) summarized. ` +
+          `Re-insert a labeled plan position at the top of ## Current Position (e.g. Current Plan: ${found.ordinal} with Total Plans in Phase: ${found.total}), then re-run.`;
+      }
     }
     output(payload, raw, undefined);
     return;
   }
 
-  // ADR-3408 §8.4 (D4): reconcile `advancePlanCore`'s own success list against
-  // the bytes actually persisted — this command previously reported none of
-  // its per-field writes at all (`updated` never left `advancePlanCore`).
-  // Generalizes fix(#3351) (closes #3351's direction) and folds in any field
-  // preservation restored that this transform never touched (#3345's
-  // direction).
-  const updated = reconcileReportedFields(statePath, preWriteState, precomputedUpdated, divergedFields);
-
-  if (resultData['advanced'] === false) {
-    output({ ...resultData, updated, milestone_conflict: milestoneConflict }, raw, 'false');
-  } else {
-    output({ ...resultData, updated, milestone_conflict: milestoneConflict }, raw, 'true');
+  // The body lines written, as the change reports them, and the frontmatter keys the write changed.
+  const updated = result.written
+    ? [...new Set([...bodyUpdated, ...reconcileReportedFields(statePath, preWriteState, [], [])])]
+    : [];
+  const differing = frontmatterDiffering(statePath, answered);
+  if (differing.length > 0) {
+    report['skipped'] = differing.map((field) => ({ field, reason: 'frontmatter_differs' }));
+    process.stderr.write(`[gsd-tools] WARNING: state advance-plan: the frontmatter key(s) ${differing.join(', ')} do not match STATE.md's own lines.\n`);
   }
-  // #3227 (design doc §40 row 26 / "Not-corruption" rule): a refreshed
-  // state.json `updated_at` must always mean something on disk actually
-  // moved, in EITHER branch above — so gate on `wrote`
-  // (readModifyWriteStateMd's own return value) rather than assuming both
-  // branches are unconditional mutations. They are not: re-running
-  // advance-plan on a phase already parked in its post-advance state (e.g.
-  // two same-day calls once a phase is "ready for verification") reproduces
-  // byte-identical content, the #948 no-op guard skips the write, and
-  // `resultData`/`updated` still populate normally from the transform's OWN
-  // (unwritten) output — so those are not safe publish signals here either.
-  if (wrote) publishStateContract(ctx);
+  const reason = report['reason'];
+  const skipped = 'state advance-plan skipped —';
+  const phaseDir = report['phase_dir'] as string | undefined;
+  // #7392: the folder a message names is the one this command read; a workstream has its own `phases/`.
+  // With no `phase_dir` it is `phases/` itself that could not be listed.
+  const folder = (): string =>
+    path.relative(ctx.projectRoot, path.join(planningPaths(ctx).phases, phaseDir ?? '')).split(path.sep).join('/');
+  const shownDir = (): string => scanPhasePlans.printableName(folder());
+  const named = (key: string): string => (report[key] as string[]).map(scanPhasePlans.printableName).join(', ');
+  const kept = 'STATE.md was left unchanged';
+  let disclosure: string | null = null;
+  if (reason === 'no_plans') {
+    disclosure = `${skipped} the phase has no plan files to take a position from. ${kept}.`;
+  } else if (reason === 'no_phase') {
+    disclosure = `${skipped} STATE.md names no phase (no \`Phase:\` line, \`Current Phase\` field or \`current_phase\` key). ${kept}.`;
+  } else if (reason === 'ambiguous_phase_directory') {
+    disclosure = `${skipped} more than one folder matches the phase (${named('phase_candidates')}). ${kept}.`;
+  } else if (reason === 'plan_scan_incomplete') {
+    disclosure = `${skipped} ${scanPhasePlans.unlistablePlansAdvice(folder())} ${kept}.`;
+  } else if (reason === 'plan_blocked') {
+    disclosure = `${skipped} the current plan ended blocked: ${named('outstanding_plans')} in ${shownDir()} has a SUMMARY with status: blocked. ${kept}; run the plan again, or retire it with \`status: superseded\` frontmatter.`;
+  } else if (reason === 'plans_outstanding') {
+    const state = result.written ? `STATE.md now names plan ${String(report['current_plan'])} of ${String(report['total_plans'])}` : kept;
+    disclosure = `${skipped} phase-complete declined: ${(report['outstanding_plans'] as string[]).length} plan(s) in ${shownDir()} have no completion record (no SUMMARY.md, or one with status: blocked) (${named('outstanding_plans')}). ${state}; re-run once every plan has executed and written its summary, or retire a dropped plan with \`status: superseded\` frontmatter.`;
+  }
+
+  if (disclosure === null) {
+    output({ ...report, updated, milestone_conflict: milestoneConflict }, raw, report['advanced'] === true ? 'true' : 'false');
+  } else {
+    declineNoOp(raw, 'advanced', reason as string, disclosure, {
+      ...report,
+      ...(reason === 'plans_outstanding' ? { updated } : {}),
+      milestone_conflict: milestoneConflict,
+    });
+  }
+  // #3227: a refreshed state.json `updated_at` means something on disk moved.
+  if (result.written) publishStateContract(ctx);
 }
 
 function cmdStateRecordMetric(ctx: ProjectContext, options: StateRecordMetricOptions, raw: boolean): void {
@@ -1766,12 +1973,10 @@ type UpdateProgressPreview =
  * Perf note: this duplicates buildStateFrontmatter's own `getMilestoneInfo`
  * (re-reads/re-parses ROADMAP.md) and `readGitHeadSha` (a `git rev-parse`
  * subprocess spawn) — neither is memoized, unlike the phase/plan disk scan
- * (`_diskScanCache`), which IS shared with the second `buildStateFrontmatter`
- * call `readModifyWriteStateMd` makes below. Both non-cached calls therefore
- * run twice per `state update-progress`.
+ * (`_diskScanCache`), which IS shared with the sync's own
+ * `buildStateFrontmatter` call in the same write.
  */
-function computeUpdateProgressPreview(statePath: string, ctx: ProjectContext): UpdateProgressPreview {
-  const preContent = fs.readFileSync(statePath, 'utf-8');
+function computeUpdateProgressPreview(preContent: string, statePath: string, ctx: ProjectContext): UpdateProgressPreview {
   const existingFm = extractFrontmatter(preContent, statePath) as Record<string, unknown>;
   const preBody = stripFrontmatter(preContent);
   const storedMilestone = typeof existingFm['milestone'] === 'string' ? existingFm['milestone'] : null;
@@ -1802,67 +2007,20 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
   const statePath = planningPaths(ctx).state;
   if (!fs.existsSync(statePath)) { output({ error: 'STATE.md not found' }, raw, undefined); return; }
 
-  // Auto-derived scan across current-milestone phases (outside lock — read-only).
-  // Gates the #3217/#3233 withholds below ONLY — the reported completed/total
-  // counts come from computeUpdateProgressPreview's differently-scoped
-  // (stored-milestone) scan instead, so percent and completed/total can never
-  // disagree (#3583, finding 1).
-  const phasesDir = planningPaths(ctx).phases;
-  let totalPlans = 0;
-  let phaseScope: Scope = SCOPE.UNREADABLE;
+  // #7459: the gates, the scan and the redraw run under the lock
+  // (`refreshProgressLine`); a gate that declines leaves the file unchanged.
+  const { data } = writeStateDeclared('update-progress', ctx, statePath, {
+    assertions: [{ field: 'Progress', requirement: 'best-effort', prior: 'none' }],
+    subject: stateSectionSubject(statePath),
+    changes: [{ op: 'refresh-progress-line' }],
+    expected: 'transition',
+  });
 
-  {
-    // #3185 (ADR-3180 Decision 1): "which phase directories belong to the
-    // CURRENT milestone" — routed through the canonical owner instead of a
-    // hand-rolled readdirSync + isDirInMilestone filter (which also never
-    // excluded sentinels, unlike the owner). The owner already handles an
-    // absent phasesDir as a real empty, so the fs.existsSync guard folds
-    // into it.
-    //
-    // #2761 (round-11 BLOCKER, single-derivation hygiene): `phaseIdConvention`
-    // threaded explicitly (resolved ambiently off `cwd` — this call site has
-    // no `ws` of its own, same contract `resolvePhaseIdConvention` uses
-    // elsewhere in this file, e.g. the `phaseConvention` ONCE-and-THREAD
-    // pattern at ~:2267/:2300) rather than left `undefined`.
-    //
-    // This does NOT change `phaseScope` — `scope` (roadmap-parser.cts
-    // `getMilestonePhaseFilter`) is assigned at :1979/:2030, both BEFORE
-    // `headingConvention` resolves at ~:2048, so the #3217 withhold gate a
-    // few lines below is convention-independent either way (verified
-    // empirically: forcing `phaseIdConvention: null` here left every
-    // `state update-progress` assertion in
-    // tests/adr-612-bracket-phase-counting.test.cjs's round-11 BLOCKER block
-    // unchanged). What DOES depend on convention is `phaseDirs`/`totalPlans`
-    // — the enumerated `.value` these two lines feed into the #3233
-    // zero-plans no-op check just below. The actual `percent` this command
-    // reports/writes comes from a separate, already-correctly-threaded scan
-    // (`computeUpdateProgressPreview` -> `buildStateFrontmatter`, which
-    // resolves its own `phaseConvention` at :2267). Threading here removes a
-    // second, silent, lazily-resolved answer for the SAME question that scan
-    // already answers explicitly — the single-derivation discipline this
-    // file's own :2300 comment states as a rule — rather than fixing an
-    // observed defect. #2761 round-12: the #3233 gate IS the one place this
-    // is observable, so it — not the reported percent — is what
-    // tests/adr-612-bracket-phase-counting.test.cjs's round-12 addition to
-    // the round-11 BLOCKER block pins: a bracket milestone with no plans on
-    // disk versus a decoy directory outside the milestone window that must
-    // not be swept in by a pass-all degrade.
-    const { value: phaseDirs, scope } = listMilestonePhaseDirs(phasesDir, {
-      ctx,
-      phaseIdConvention: cwd ? resolvePhaseIdConvention(ctx) : null,
-    });
-    phaseScope = scope;
-    for (const dir of phaseDirs) {
-      const { planCount } = scanPhasePlans(path.join(phasesDir, dir));
-      totalPlans += planCount;
-    }
-  }
-
-  // #3217 (ADR-3180 §7.6 rule 4): a non-COMPLETE scope means the counts
-  // above are not a trustworthy answer — do not write a percentage derived
-  // from them into STATE.md at all (A7). This is the write path, so
-  // "withhold" means "make no edit" rather than emitting a null value.
-  if (phaseScope !== SCOPE.COMPLETE) {
+  // #3217 (ADR-3180 §7.6 rule 4): a non-COMPLETE scope means the counts are not
+  // a trustworthy answer — no percentage derived from them is written (A7).
+  // "Withhold" means "make no edit" rather than emitting a null value.
+  if (data['declined'] === 'scope') {
+    const phaseScope = data['scope'] as Scope;
     // #3217 finding 3 (decided: surface a warning, not silent-only
     // disclosure): the JSON `reason` field alone is easy for a caller to
     // never read, and STATE.md's Progress field goes stale with no
@@ -1894,7 +2052,7 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
   // scope-withhold above and computeProgressPercent's null-for-empty contract
   // ("nothing to measure" ≠ "0% done"). The legitimate 0% case (plans exist,
   // none summarized → clampPercent(0, N>0) = 0) is unaffected: totalPlans > 0.
-  if (totalPlans === 0) {
+  if (data['declined'] === 'no plans') {
     declineNoOp(
       raw,
       'updated',
@@ -1904,29 +2062,20 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
     return;
   }
 
-  // #3583: percent AND the completed/total counts reported alongside it both
-  // come from the SAME buildStateFrontmatter call (computeUpdateProgressPreview)
-  // — never from the auto-derived scan above, which exists only to gate the
-  // #3217/#3233 withholds and is scoped differently (no stored-milestone
-  // override), so reusing its counts here could report a percent that
-  // disagrees with its own completed/total.
-  const preview = computeUpdateProgressPreview(statePath, ctx);
-  if (preview.withheld) {
-    declineNoOp(raw, 'updated', preview.reason, `state update-progress skipped — ${preview.reason}`);
+  if (data['declined'] === 'withheld') {
+    const reason = data['reason'] as string;
+    declineNoOp(raw, 'updated', reason, `state update-progress skipped — ${reason}`);
     return;
   }
-  const { percent, completedPlans: fmCompletedPlans, totalPlans: fmTotalPlans } = preview;
+  // #3583: percent AND the completed/total counts reported alongside it both
+  // come from the SAME buildStateFrontmatter call (computeUpdateProgressPreview)
+  // — never from the gate scan, which is scoped differently (no stored-milestone
+  // override), so reusing its counts could report a percent that disagrees with
+  // its own completed/total.
+  const { percent, completedPlans: fmCompletedPlans, totalPlans: fmTotalPlans } =
+    data['preview'] as Extract<UpdateProgressPreview, { withheld: false }>;
 
-  let updated = false;
-
-  readModifyWriteStateMd(statePath, (content) => {
-    const result = stateReplaceProgressPercent(content, percent);
-    if (result === null) return content;
-    updated = true;
-    return result;
-  }, ctx);
-
-  if (updated) {
+  if (data['declined'] !== 'no line') {
     // #7455: report what the file holds after the write. The preview is taken
     // before preservation, which may keep a higher completed counter.
     const written = (extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, unknown>)['progress'] as Record<string, unknown> | undefined;
@@ -2034,12 +2183,20 @@ function writeStateDeclared(
     assertions: stateTransitionMod.StateFieldAssertion[];
     subject: stateTransitionMod.StateWriteSubject;
     changes: StateDeclaredChange[];
+    expected?: 'transition';
+    /** How the sync runs, where it differs from a full resync. */
+    sync?: Omit<stateTransitionMod.StateTransactionInit, 'snapshot'>;
   },
   options: ApplyStateWriteIntentOptions = {},
 ): StateWriteIntentResult & { readonly data: Record<string, unknown> } {
   const intent = stateTransitionMod.createStateWriteIntent(
-    stateTransitionMod.openStateTransaction({ snapshot: {}, resync: true }),
-    { assertions: declaration.assertions, subject: declaration.subject, syncRefresh: 'expected' },
+    stateTransitionMod.openStateTransaction({ snapshot: {}, resync: true, ...declaration.sync }),
+    {
+      assertions: declaration.assertions,
+      subject: declaration.subject,
+      syncRefresh: 'expected',
+      ...(declaration.expected !== undefined ? { expected: declaration.expected } : {}),
+    },
   );
   const result = applyStateWriteIntent(statePath, intent, declaration.changes, ctx, options);
   if (!result.ok) refuseStateWrite(command, statePath, result);
@@ -2795,26 +2952,46 @@ interface LegacyStatusRepair {
  * field; ADR-3408 §8.3's closed exception list is not extended.
  */
 function repairLegacyPausedStatus(ctx: ProjectContext, statePath: string): LegacyStatusRepair {
-  const content = platformReadSync(statePath) || '';
-  const fm = extractFrontmatter(content) as Record<string, unknown>;
-  const before = typeof fm['status'] === 'string' ? fm['status'] : null;
+  // Read once before the lock so a file that needs no repair takes none.
+  const first = planPausedStatusRepair(platformReadSync(statePath) || '');
+  const { before } = first;
   const unchanged = (reason: string): LegacyStatusRepair => ({ before, after: before, cleared: false, reason });
-  if (before === null || before.trim().toLowerCase() !== 'paused') return unchanged('status is not paused');
-  const visible = readableBoldLabels(maskFencedLines(stripFrontmatter(content)));
-  if (fm['paused_at'] || stateExtractField(visible, 'Paused At') !== null) return unchanged('a Paused At line still claims the pause');
-  const bodyStatus = stateExtractField(visible, 'Status');
-  const after = bodyStatus === null ? null : normalizeStateStatus(bodyStatus, null);
-  const lifecycle: readonly string[] = stateMdSchemaMod.STATUS_LIFECYCLE_ENUM;
-  if (after === null || after === 'paused' || after === 'unknown' || !lifecycle.includes(after)) {
-    return unchanged('the body Status line does not name a non-paused status');
+  const fileStatus = (): string | null => {
+    const fm = extractFrontmatter(platformReadSync(statePath) || '') as Record<string, unknown>;
+    return typeof fm['status'] === 'string' ? fm['status'] : null;
+  };
+  if (first.after === undefined) return unchanged(first.reason as string);
+  // #7459: the repair never ends the resume — a refusal or a failed write is its `reason`.
+  try {
+    const intent = stateTransitionMod.createStateWriteIntent(
+      stateTransitionMod.openStateTransaction({ snapshot: {}, resync: true }),
+      {
+        assertions: [{ field: 'status', target: 'frontmatter', requirement: 'required', prior: 'none' }],
+        subject: stateSectionSubject(statePath),
+        syncRefresh: 'expected',
+        expected: 'transition',
+      },
+    );
+    const result = applyStateWriteIntent(statePath, intent, [{ op: 'clear-paused-status' }], ctx);
+    if (!result.ok && result.written) {
+      // The file was written and reads back differently: its status is what counts.
+      const after = fileStatus();
+      return {
+        before, after, cleared: after !== null && after !== 'paused',
+        reason: 'the repair was written but STATE.md differed when read again',
+      };
+    }
+    if (!result.ok) {
+      const stray = result.outOfScope.map((region) => `${region.region} ${formatDiagnosticToken(region.name)}`);
+      return unchanged(`the repair was refused: ${result.reasons.join(', ')}${stray.length > 0 ? ` (${stray.join(', ')})` : ''}`);
+    }
+    // The conditions are tested again on the locked text.
+    const reason = result.data?.['reason'];
+    if (typeof reason === 'string') return unchanged(reason);
+  } catch (err) {
+    return unchanged(`the repair failed: ${err instanceof Error ? err.message : String(err)}`);
   }
-  readModifyWriteStateMd(statePath, (current) => {
-    const { existingFm, body, reassemble } = stateTransitionMod.beginFrontmatterReassembly(current, statePath);
-    existingFm['status'] = after;
-    return reassemble(body);
-  }, ctx, { authoritativeFm: { status: after } });
-  const written = extractFrontmatter(platformReadSync(statePath) || '') as Record<string, unknown>;
-  const finalStatus = typeof written['status'] === 'string' ? written['status'] : null;
+  const finalStatus = fileStatus();
   return { before, after: finalStatus, cleared: finalStatus !== null && finalStatus !== 'paused' };
 }
 
@@ -3595,7 +3772,8 @@ function isMilestoneExplicitlyNull(existingFm: Record<string, unknown>): boolean
 function bodyPhaseLine(body: string): string | null {
   // #2956: without the scope, a historical Phase: / **Phase:** line in an
   // archive section overwrites current_phase, and the next read surfaces it.
-  return stateExtractField(matchCurrentPositionSection(body) ?? body, 'Phase');
+  const visible = maskClosedFences(body);
+  return stateExtractField(matchCurrentPositionSection(visible) ?? visible, 'Phase');
 }
 
 /**
@@ -3607,17 +3785,18 @@ function readSyncBodyFields(body: string) {
   // #2444 / #2567: the session fields are read from the ## Session section (#1101:
   // else `## Session Continuity`), so archived prose never overwrites them.
   const session = sessionFieldScope(body);
+  const visible = maskClosedFences(body);
   return {
-    currentPhase: stateExtractField(body, 'Current Phase'),
-    currentPhaseName: stateExtractField(body, 'Current Phase Name'),
+    currentPhase: stateExtractField(visible, 'Current Phase'),
+    currentPhaseName: stateExtractField(visible, 'Current Phase Name'),
     phaseLine: bodyPhaseLine(body),
-    currentPlan: stateExtractField(body, 'Current Plan'),
-    totalPhases: stateExtractField(body, 'Total Phases'),
-    totalPlans: stateExtractField(body, 'Total Plans in Phase'),
-    status: stateExtractField(body, 'Status'),
-    progress: stateExtractField(body, 'Progress'),
-    lastActivity: stateExtractField(body, 'Last Activity') ?? stateExtractField(body, 'Last activity'),
-    lastActivityDesc: stateExtractField(body, 'Last Activity Description'),
+    currentPlan: stateExtractField(visible, 'Current Plan'),
+    totalPhases: stateExtractField(visible, 'Total Phases'),
+    totalPlans: stateExtractField(visible, 'Total Plans in Phase'),
+    status: stateExtractField(visible, 'Status'),
+    progress: stateExtractField(visible, 'Progress'),
+    lastActivity: stateExtractField(visible, 'Last Activity') ?? stateExtractField(visible, 'Last activity'),
+    lastActivityDesc: stateExtractField(visible, 'Last Activity Description'),
     stoppedAt: stateExtractField(session, 'Stopped At') || stateExtractField(session, 'Stopped at'),
     pausedAt: stateExtractField(session, 'Paused At'),
   };
@@ -3627,8 +3806,11 @@ function readSyncBodyFields(body: string) {
  * The current phase the body names, as the frontmatter regeneration reads it.
  * `state sync` asks the same reader which phase it is about to write (#7205).
  */
-function bodyCurrentPhase(bodyContent: string, ctx: ProjectContext | undefined): { phase: string | null; name: string | null } {
-  const fields = readSyncBodyFields(bodyContent);
+function bodyCurrentPhase(
+  bodyContent: string,
+  ctx: ProjectContext | undefined,
+  fields: ReturnType<typeof readSyncBodyFields> = readSyncBodyFields(bodyContent),
+): { phase: string | null; name: string | null } {
   const prosePhase = parseProsePhaseField(
     fields.phaseLine,
     ctx?.projectRoot ? resolvePhaseIdConvention(ctx) : null,
@@ -3638,6 +3820,12 @@ function bodyCurrentPhase(bodyContent: string, ctx: ProjectContext | undefined):
     phase: fields.currentPhase ?? prosePhase.phase,
     name: fields.currentPhaseName ?? prosePhase.name,
   };
+}
+
+/** The last activity's date and description, as the frontmatter regeneration reads them. */
+function bodyLastActivity(fields: ReturnType<typeof readSyncBodyFields>): { date: string | null; description: string | null } {
+  const prose = parseProseLastActivityField(fields.lastActivity);
+  return { date: prose.date ?? fields.lastActivity, description: fields.lastActivityDesc ?? prose.description };
 }
 
 /**
@@ -3667,14 +3855,12 @@ function buildStateFrontmatter(
   quiet?: boolean,
 ): Record<string, unknown> {
   const cwd = ctx?.projectRoot;
-  const { phase: currentPhase, name: currentPhaseName } = bodyCurrentPhase(bodyContent, ctx);
   const fields = readSyncBodyFields(bodyContent);
+  const { phase: currentPhase, name: currentPhaseName } = bodyCurrentPhase(bodyContent, ctx, fields);
   const {
     currentPlan, status, progress: progressRaw, stoppedAt, pausedAt, totalPhases: totalPhasesRaw,
   } = fields;
-  const proseLastActivity = parseProseLastActivityField(fields.lastActivity);
-  const lastActivity = proseLastActivity.date ?? fields.lastActivity;
-  const lastActivityDesc = fields.lastActivityDesc ?? proseLastActivity.description;
+  const { date: lastActivity, description: lastActivityDesc } = bodyLastActivity(fields);
 
   let milestone: string | null = null;
   let milestoneName: string | null = null;
@@ -3720,7 +3906,9 @@ function buildStateFrontmatter(
     }
   }
 
-  let totalPhases: number | null = totalPhasesRaw ? parseInt(totalPhasesRaw, 10) : null;
+  // #7459: a body value that is no number gives no count.
+  const bodyTotalPhases = totalPhasesRaw ? parseInt(totalPhasesRaw, 10) : NaN;
+  let totalPhases: number | null = Number.isNaN(bodyTotalPhases) ? null : bodyTotalPhases;
   let completedPhases: number | null = null;
   // #4314: never seeded from the body's `Total Plans in Phase`, which is one
   // phase's count: the project total comes from the disk scan or the stored value.
@@ -4555,29 +4743,13 @@ function syncStateFrontmatter(
     derivedFm['status'] = existingFm['status'];
   }
 
-  // Bug #948: preserve `milestone_name` / `milestone` when the derived value
-  // is the template placeholder 'milestone'. getMilestoneInfo returns the
-  // literal string 'milestone' when it cannot match the version from the roadmap
-  // (e.g. no ROADMAP.md, roadmap lacks the heading for the stored version, or the
-  // milestone version read from STATE.md itself triggers the lookup before the
-  // file is fully written). A placeholder must never overwrite a real name that the
-  // existing frontmatter already holds; only an empty derived value falls through
-  // to this guard (the primary #905 preserve path below handles that).
-  const MILESTONE_NAME_PLACEHOLDER = 'milestone';
-  // #2135: widen the preserve guard. A bad derive is not always the literal
-  // placeholder — getMilestoneInfo can return a delimiter-led fragment
-  // ("— Active Milestone") when the roadmap regex mis-binds. Preserve the
-  // existing curated name unless the derived value actually looks like a name:
-  // non-empty, not the placeholder, and not punctuation-led.
-  const derivedName = derivedFm['milestone_name'];
-  const derivedLooksLikeName = typeof derivedName === 'string'
-    && derivedName.length > 0
-    && derivedName !== MILESTONE_NAME_PLACEHOLDER
-    && !/^[\s—–:-]/.test(derivedName);
+  // #948/#2135/#7459: a stored `milestone_name` and its version stay when the
+  // derive gives no name. A stored bare `milestone` is the template placeholder
+  // and is not kept.
   if (
-    !derivedLooksLikeName &&
+    !looksLikeMilestoneName(derivedFm['milestone_name']) &&
     existingFm['milestone_name'] &&
-    existingFm['milestone_name'] !== MILESTONE_NAME_PLACEHOLDER
+    existingFm['milestone_name'] !== 'milestone'
   ) {
     derivedFm['milestone_name'] = existingFm['milestone_name'];
     // Keep the stored milestone version consistent with the preserved name.
@@ -5148,7 +5320,9 @@ function applyPostSyncPreservation(
   }
 
   const preBody = stripFrontmatter(originalContent);
-  const preBodyStatus = stateExtractField(preBody, 'Status');
+  // #7459: an example line in a closed fence is not the field, here or in the sync.
+  const preFields = maskClosedFences(preBody);
+  const preBodyStatus = stateExtractField(preFields, 'Status');
   // Bug #1230 / Change B: scope stopped_at delta to the ## Session section,
   // mirroring buildStateFrontmatter's sessionBodyScope logic.
   // A stale "Stopped at:" in a non-Session section (e.g. Session Continuity
@@ -5172,13 +5346,13 @@ function applyPostSyncPreservation(
   // fallback (parseProsePhaseField, scoped to ## Current Position); paused_at
   // is session-scoped (mirrors stopped_at); last_activity_desc combines the
   // `Last Activity Description` field with the prose desc fallback.
-  const preBodyCurrentPlan = stateExtractField(preBody, 'Current Plan');
-  const preBodyCurrentPhase = stateExtractField(preBody, 'Current Phase')
+  const preBodyCurrentPlan = stateExtractField(preFields, 'Current Plan');
+  const preBodyCurrentPhase = stateExtractField(preFields, 'Current Phase')
     ?? parseProsePhaseField(preBodyPhaseSource, phaseIdConvention, directoryContext).phase;
   const preBodyPausedAt = stateExtractField(preSessionScope, 'Paused At');
-  const preBodyLastActivityRaw = stateExtractField(preBody, 'Last Activity')
-    ?? stateExtractField(preBody, 'Last activity');
-  const preBodyLastActivityDesc = stateExtractField(preBody, 'Last Activity Description')
+  const preBodyLastActivityRaw = stateExtractField(preFields, 'Last Activity')
+    ?? stateExtractField(preFields, 'Last activity');
+  const preBodyLastActivityDesc = stateExtractField(preFields, 'Last Activity Description')
     ?? parseProseLastActivityField(preBodyLastActivityRaw).description;
 
   // Post-transform body source fields used for the delta comparison (#1230).
@@ -5187,7 +5361,8 @@ function applyPostSyncPreservation(
   // need the body the transform produced. Strip frontmatter so the YAML
   // status key cannot shadow the body field we are tracking.
   const postBody = stripFrontmatter(transformedContent);
-  const postBodyStatus = stateExtractField(postBody, 'Status');
+  const postFields = maskClosedFences(postBody);
+  const postBodyStatus = stateExtractField(postFields, 'Status');
   // Bug #1230 / Change B: scope stopped_at delta to the ## Session section,
   // consistent with the pre-transform snapshot above and buildStateFrontmatter.
   const postSessionScope = sessionFieldScope(postBody);
@@ -5197,13 +5372,13 @@ function applyPostSyncPreservation(
   const postBodyPhaseSource = bodyPhaseLine(postBody);
   // #3258: post-transform body sources for the preserve-when-unchanged rows
   // added in #3258 (mirrors the pre-transform block above).
-  const postBodyCurrentPlan = stateExtractField(postBody, 'Current Plan');
-  const postBodyCurrentPhase = stateExtractField(postBody, 'Current Phase')
+  const postBodyCurrentPlan = stateExtractField(postFields, 'Current Plan');
+  const postBodyCurrentPhase = stateExtractField(postFields, 'Current Phase')
     ?? parseProsePhaseField(postBodyPhaseSource, phaseIdConvention, directoryContext).phase;
   const postBodyPausedAt = stateExtractField(postSessionScope, 'Paused At');
-  const postBodyLastActivityRaw = stateExtractField(postBody, 'Last Activity')
-    ?? stateExtractField(postBody, 'Last activity');
-  const postBodyLastActivityDesc = stateExtractField(postBody, 'Last Activity Description')
+  const postBodyLastActivityRaw = stateExtractField(postFields, 'Last Activity')
+    ?? stateExtractField(postFields, 'Last activity');
+  const postBodyLastActivityDesc = stateExtractField(postFields, 'Last Activity Description')
     ?? parseProseLastActivityField(postBodyLastActivityRaw).description;
   // #3468: single channel for every preserve-when-unchanged row. Before this
   // change, seven body-source pre/post pairs travelled in two different
@@ -5393,7 +5568,7 @@ function applyPostSyncPreservation(
   const storedProgress = preFmSnapshot?.['progress'] as Record<string, unknown> | undefined;
   const carriedOver = options.unscanned === true && persistedPercent === toFiniteNumber(storedProgress?.['percent']);
   if (persistedPercent !== null && !preservation.percentKept && !carriedOver) {
-    const reconciled = stateReplaceProgressPercent(finalContent, persistedPercent);
+    const reconciled = redrawProgressLine(finalContent, persistedPercent);
     if (reconciled !== null) finalContent = reconciled;
   }
   return finalContent;
@@ -5932,7 +6107,8 @@ function readStateTarget(
   sectionTargets: ReadonlySet<string>,
   sessionScope = false,
 ): string | null {
-  if (field === 'Current Position') {
+  // #7459: a field command (`sessionScope`) names a field line, whatever the name.
+  if (field === 'Current Position' && !sessionScope) {
     const section = stateTransitionMod.sliceCurrentPositionSection(body);
     return section !== null ? section.trim() : null;
   }
@@ -5947,7 +6123,7 @@ function readStateTarget(
   // session section) it is read there; otherwise from the whole document.
   const bodyValue = stateTransitionMod.isSessionScopedBodyField(field)
     ? stateExtractField(readableBoldLabels(sessionScope ? sessionFieldScope(body) : maskFencedLines(body)), field)
-    : stateExtractField(body, field);
+    : stateExtractField(maskClosedFences(body), field);
   if (bodyValue !== null) return bodyValue;
   if (Object.prototype.hasOwnProperty.call(fm, field)) return String(fm[field]);
   if (field.includes('.')) {
@@ -6137,7 +6313,11 @@ type StateDeclaredChange =
       readonly deps?: Partial<StateTransitionDeps>;
     }
   | StateSectionOperation
-  | { readonly op: 'set-session-fields'; readonly now: string; readonly stoppedAt?: string | null; readonly resumeFile?: string | null };
+  | { readonly op: 'set-session-fields'; readonly now: string; readonly stoppedAt?: string | null; readonly resumeFile?: string | null }
+  // #7459: these work out their change from the locked text; #7460: `advance-plan` also from the plan files.
+  | { readonly op: 'refresh-progress-line' }
+  | { readonly op: 'clear-paused-status' }
+  | { readonly op: 'advance-plan' };
 
 /** One thing a write was asked for and left alone. */
 type StateSkippedRow = { field: string; reason: string; continuation?: string };
@@ -6169,8 +6349,9 @@ const STATE_WRITE_OPTION_HOMES = Object.freeze({
 /** Frontmatter keys every write restamps: never part of a caller's prior. */
 const STATE_PRIOR_PROVENANCE_KEYS: readonly string[] = Object.freeze([...STATE_UPDATED_PROVENANCE_EXCLUSION, 'state_head']);
 
-function isSectionAssertion(a: { field: string; target?: string }): boolean {
-  return a.target === 'section' || a.field === 'Current Position';
+function isSectionAssertion(a: { field: string; target?: string; value?: string }): boolean {
+  // A value taken from a field write is that of a field line, whatever its name.
+  return a.target === 'section' || (a.field === 'Current Position' && a.value === undefined);
 }
 
 /** The body value of one declared target; null when the body does not carry it. */
@@ -6190,9 +6371,25 @@ function readAssertedTarget(
   fm: Record<string, unknown>,
   body: string,
   a: stateTransitionMod.StateFieldAssertion,
+  sessionScope = false,
 ): string | null {
   if (a.section !== undefined) return readStateSectionText(body, a.section);
-  return readStateTarget(fm, body, a.field, isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS);
+  if (a.target === 'frontmatter') {
+    const value = resolveFrontmatterPath(fm, a.field);
+    return value === STATE_FIELD_ABSENT ? null : stateScalarString(value);
+  }
+  const writerLine = (): string | null => stateWriterLineValue(body, a.field, sessionScope);
+  // The field reader takes no empty value, so one is read from the line the writer takes.
+  if (a.line === 'writer' || (a.value !== undefined && a.value.trim() === '' && (!isProgressField(a.field) || stateReadsLineForm(body, a.field)))) {
+    const line = writerLine();
+    if (line !== null) return line;
+  }
+  const read = readStateTarget(fm, body, a.field, isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS, sessionScope);
+  // #7459: the writer takes line forms the reader does not (`**Plan**:`). Where no
+  // frontmatter key is derived from the field, the writer's own line decides.
+  // `Progress` feeds the progress block, so its line must be one the reader reads.
+  return read === null && sessionScope && frontmatterKeyForBodyField(a.field) === null && !isProgressField(a.field)
+    ? writerLine() : read;
 }
 
 /** `stateTargetChanged` for one assertion, by the same reading of its target. */
@@ -6200,10 +6397,11 @@ function assertedTargetChanged(
   pre: { fm: Record<string, unknown>; body: string },
   post: { fm: Record<string, unknown>; body: string },
   a: stateTransitionMod.StateFieldAssertion,
+  sessionScope = false,
 ): boolean {
   if (a.section !== undefined) return readStateSectionText(pre.body, a.section) !== readStateSectionText(post.body, a.section);
   return stateTargetChanged(
-    pre.fm, pre.body, post.fm, post.body, a.field, isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS,
+    pre.fm, pre.body, post.fm, post.body, a.field, isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS, sessionScope,
   );
 }
 
@@ -6392,7 +6590,11 @@ function findStatePointerMoveMismatch(
   if (!moved) return null;
   const pointers = [...statePointerPhases(pre.fm, pre.body, read), ...statePointerPhases(written.fm, written.body, read)];
   if (subject.kind === 'milestone') {
-    if (declaresStatePointer(intent.assertions.map((a) => a.field))) return null;
+    const named = intent.assertions.map((a) => a.field);
+    // #7459: `statePointerValues` reads the `Plan` line, so a field command that
+    // names it names the pointer; the body check holds it to its named lines.
+    if (declaresStatePointer(named)
+      || (intent.expected === 'transition' && named.some((name) => name.toLowerCase() === 'plan'))) return null;
     return { subject: subject.ref, pointer: pointers.length > 0 ? statePhaseId(pointers[0]) : null };
   }
   const ref = stateSubjectPhase(subject.ref, read);
@@ -6402,9 +6604,10 @@ function findStatePointerMoveMismatch(
 
 /** What the transition changes say about the pointer: a write by kind, and the phases they name. */
 function stateTransitionPointers(changes: ReadonlyArray<StateDeclaredChange>): { write: boolean; phases: string[] } {
-  const rows = changes.flatMap((change) => (
-    change.op === 'transition' ? [stateTransitionMod.stateTransitionPointer(change.transition)] : []
-  ));
+  const rows = changes.flatMap((change) => {
+    if (change.op === 'advance-plan') return [stateTransitionMod.stateTransitionPointer({ kind: 'advancePlan' })];
+    return change.op === 'transition' ? [stateTransitionMod.stateTransitionPointer(change.transition)] : [];
+  });
   return { write: rows.some((row) => row.write), phases: rows.flatMap((row) => row.phase ?? []) };
 }
 
@@ -6413,6 +6616,9 @@ function declaredChangeTargets(changes: ReadonlyArray<StateDeclaredChange>): str
   return changes.flatMap((change) => {
     if (change.op === 'set-field') return [change.field];
     if (change.op === 'set-session-fields') return ['Session'];
+    if (change.op === 'refresh-progress-line') return ['Progress'];
+    if (change.op === 'clear-paused-status') return ['status'];
+    if (change.op === 'advance-plan') return ['Current Plan'];
     if (change.op === 'append-entry' || change.op === 'remove-entries' || change.op === 'insert-table-row') {
       return [stateSectionName(change.target)];
     }
@@ -6608,6 +6814,9 @@ function assertStateDeclaredChanges(changes: ReadonlyArray<StateDeclaredChange>)
     'remove-entries': ['containing'],
     'insert-table-row': [],
     'set-session-fields': ['now'],
+    'refresh-progress-line': [],
+    'clear-paused-status': [],
+    'advance-plan': [],
   };
   for (const change of changes) {
     const record = (typeof change === 'object' && change !== null ? change : {}) as unknown as Record<string, unknown>;
@@ -6696,11 +6905,158 @@ function runStateSectionOp(
   return setStateSessionFields(content, change);
 }
 
+/** Draw `percent` on the first Progress line outside a closed fence. Null when there is none. */
+function redrawProgressLine(content: string, percent: number): string | null {
+  const body = stripFrontmatter(content);
+  const at = stateTransitionMod.stateProgressLineAt(maskClosedFences(body));
+  if (at === null) return null;
+  const start = body.lastIndexOf('\n', at) + 1;
+  const newline = body.indexOf('\n', at);
+  const end = newline === -1 ? body.length : newline;
+  const line = stateReplaceProgressPercent(body.slice(start, end), percent);
+  return line === null ? null : content.slice(0, content.length - body.length) + body.slice(0, start) + line + body.slice(end);
+}
+
+/** The result of one operation worked out under the lock. */
+interface StateLockedOperationResult {
+  readonly content: string;
+  readonly data: Record<string, unknown>;
+}
+
+/**
+ * #7459: `state update-progress` on the locked text. The scan cache is cleared
+ * first, so the gates and the percent count the disk as it is now.
+ */
+function refreshProgressLine(content: string, statePath: string, ctx: ProjectContext): StateLockedOperationResult {
+  _diskScanCache.clear();
+  const phasesDir = planningPaths(ctx).phases;
+  // #3185: the one owner of which phase directories are the current milestone's.
+  const { value: phaseDirs, scope } = listMilestonePhaseDirs(phasesDir, {
+    ctx,
+    phaseIdConvention: ctx.projectRoot ? resolvePhaseIdConvention(ctx) : null,
+  });
+  // #3217: counts from a scope that is not complete are no answer.
+  if (scope !== SCOPE.COMPLETE) return { content, data: { declined: 'scope', scope } };
+  // #3233: with no plans there is nothing to measure; 0 of 0 would draw over the shipped record.
+  const plans = phaseDirs.reduce((sum, dir) => sum + scanPhasePlans(path.join(phasesDir, dir)).planCount, 0);
+  if (plans === 0) return { content, data: { declined: 'no plans' } };
+  const preview = computeUpdateProgressPreview(content, statePath, ctx);
+  if (preview.withheld) return { content, data: { declined: 'withheld', reason: preview.reason } };
+  const next = redrawProgressLine(content, preview.percent);
+  if (next === null) return { content, data: { declined: 'no line', preview } };
+  return {
+    content: next,
+    data: { preview, expected: { Progress: stateExtractField(maskClosedFences(stripFrontmatter(next)), 'Progress') ?? '' } },
+  };
+}
+
+/** #6796: whether a legacy `status: paused` in `content` can be repaired, and to what. */
+function planPausedStatusRepair(content: string): { before: string | null; after?: string; reason?: string } {
+  const fm = extractFrontmatter(content) as Record<string, unknown>;
+  const before = typeof fm['status'] === 'string' ? fm['status'] : null;
+  if (before === null || before.trim().toLowerCase() !== 'paused') return { before, reason: 'status is not paused' };
+  const visible = readableBoldLabels(maskFencedLines(stripFrontmatter(content)));
+  if (fm['paused_at'] || stateExtractField(visible, 'Paused At') !== null) {
+    return { before, reason: 'a Paused At line still claims the pause' };
+  }
+  const bodyStatus = stateExtractField(visible, 'Status');
+  const after = bodyStatus === null ? null : normalizeStateStatus(bodyStatus, null);
+  const lifecycle: readonly string[] = stateMdSchemaMod.STATUS_LIFECYCLE_ENUM;
+  if (after === null || after === 'paused' || after === 'unknown' || !lifecycle.includes(after)) {
+    return { before, reason: 'the body Status line does not name a non-paused status' };
+  }
+  return { before, after };
+}
+
+function clearPausedStatus(content: string, statePath: string): StateLockedOperationResult {
+  const plan = planPausedStatusRepair(content);
+  if (plan.after === undefined) return { content, data: { ...plan } };
+  const { existingFm, body, reassemble } = stateTransitionMod.beginFrontmatterReassembly(content, statePath);
+  existingFm['status'] = plan.after;
+  return { content: reassemble(body), data: { ...plan, expected: { status: plan.after } } };
+}
+
+/**
+ * #7459: the assertions of an `expected: 'transition'` intent, with the values
+ * the change wrote. A field it did not write is dropped, unless the file holds
+ * the field and a fence that is never closed hides it from the writer.
+ */
+function resolveExpectedAssertions(
+  assertions: ReadonlyArray<stateTransitionMod.StateFieldAssertion>,
+  change: StateDeclaredChange,
+  data: Record<string, unknown>,
+  preBody: string,
+  changedBody: string,
+): stateTransitionMod.StateFieldAssertion[] {
+  // #7460: `advance-plan` reports each line it wrote. A line the field reader reads has to
+  // hold its value afterwards; another line of the same field is held by the line check.
+  if (change.op === 'advance-plan') {
+    const places = (data['places'] ?? []) as Array<{ field: string; value: string }>;
+    return assertions.flatMap((a) => {
+      const read = readAssertedTarget({}, changedBody, a, true)?.trim();
+      return places.filter((p) => p.field.toLowerCase() === a.field.toLowerCase()).map(({ value }) => ({
+        ...a, value, place: true as const, requirement: value.trim() === read ? 'required' as const : 'best-effort' as const,
+      }));
+    });
+  }
+  const written = new Map<string, string>();
+  let requested: Record<string, string> = {};
+  if (change.op === 'transition' && change.transition.kind === 'patch') {
+    requested = change.transition.patches;
+    const values = data['written'] as Record<string, string>;
+    for (const field of data['updated'] as string[]) written.set(field.toLowerCase(), String(values[field]));
+  } else if (change.op === 'transition' && change.transition.kind === 'update') {
+    const { field, value } = change.transition;
+    requested = { [field]: value };
+    if (data['updated'] === true) written.set(field.toLowerCase(), (data['written'] as string | undefined) ?? value);
+  } else {
+    for (const [field, value] of Object.entries((data['expected'] ?? {}) as Record<string, string>)) {
+      written.set(field.toLowerCase(), value);
+    }
+  }
+  const unclosed = markdownFencedBlocks(preBody.split('\n'), {}).some((block) => block.closeLineIdx === -1);
+  return assertions.flatMap((a) => {
+    const value = written.get(a.field.toLowerCase());
+    if (value !== undefined) {
+      if (data['wroteFrontmatter'] !== true) {
+        // A named `Progress` may be recounted over. Where the reader does not read
+        // the line the writer wrote, nothing counts it, so it has to land.
+        const unread = change.op === 'transition' && isProgressField(a.field)
+          && !stateReadsLineForm(changedBody, a.field);
+        return [{ ...a, value, ...(unread ? { requirement: 'required' as const } : {}) }];
+      }
+      // The sync keeps the earlier value over an empty one, and the command says so.
+      const empty = value.trim() === '';
+      return [{ ...a, value, target: 'frontmatter' as const, ...(empty ? { requirement: 'best-effort' as const } : {}) }];
+    }
+    const asked = Object.prototype.hasOwnProperty.call(requested, a.field) ? requested[a.field] : undefined;
+    return unclosed && asked !== undefined && stateExtractField(preBody, a.field) !== null
+      ? [{ ...a, requirement: 'required' as const, value: asked }]
+      : [];
+  });
+}
+
+/** An `expected: 'transition'` intent takes its values from exactly one change that reports them. */
+function assertExpectedChange(changes: ReadonlyArray<StateDeclaredChange> | ((content: string) => string)): void {
+  const [change, ...rest] = typeof changes === 'function' ? [] : changes;
+  const reports = change !== undefined && rest.length === 0 && (change.op === 'refresh-progress-line'
+    || change.op === 'clear-paused-status' || change.op === 'advance-plan'
+    || (change.op === 'transition' && (change.transition.kind === 'patch' || change.transition.kind === 'update')));
+  if (reports) return;
+  const err = new Error(
+    'applyStateWriteIntent: expected "transition" needs one patch, update, refresh-progress-line, ' +
+    'clear-paused-status or advance-plan change (ADR-4629 §8.6).',
+  ) as Error & { code: string };
+  err.code = 'STATE_WRITE_INTENT_CHANGE_INVALID';
+  throw err;
+}
+
 /** Apply declared changes in order. A missing field or section leaves the content as it is. */
 function applyStateDeclaredChanges(
   content: string,
   statePath: string,
   changes: ReadonlyArray<StateDeclaredChange>,
+  ctx: ProjectContext,
 ): StateAppliedChanges {
   let next = content;
   const updated: string[] = [];
@@ -6718,6 +7074,17 @@ function applyStateDeclaredChanges(
       data = { ...data, ...result.data };
       if (result.entry !== undefined) declared.push(result.entry);
       if (result.unreadable === true && change.op !== 'set-session-fields') unreadable.push(stateSectionName(change.target));
+    } else if (change.op === 'refresh-progress-line' || change.op === 'clear-paused-status') {
+      const result = change.op === 'refresh-progress-line'
+        ? refreshProgressLine(next, statePath, ctx)
+        : clearPausedStatus(next, statePath);
+      next = result.content;
+      data = { ...data, ...result.data };
+    } else if (change.op === 'advance-plan') {
+      const result = advancePlanUnderLock(next, statePath, ctx);
+      next = result.content;
+      updated.push(...result.updated);
+      data = { ...data, ...result.data };
     } else if (change.op === 'set-field') {
       next = transitionCore(next, { kind: 'update', field: change.field, value: change.value }, deps).content;
     } else if (change.op === 'append-to-section') {
@@ -7067,6 +7434,218 @@ function stateSectionScopeUnits(units: Map<string, StateBodyUnit>, sectionTarget
   return covered;
 }
 
+/** A field line compared without the form of its bold label and the run of blanks after it. */
+function stateSpacedLine(line: string): string {
+  return readableBoldLabels(line).replace(/(:\*{0,2})[ \t]+/, '$1 ').trimEnd();
+}
+
+/**
+ * #7460: whether `after` is what the field writer makes of `before` with one of the lines the
+ * operation reports as written. That report is then used up.
+ */
+function stateTakePlace(before: string, after: string, places: stateTransitionMod.StateFieldAssertion[]): boolean {
+  const at = places.findIndex(({ field, value = '' }) => {
+    const next = stateReplaceField(before, field, value);
+    return next !== null && stateSpacedLine(next) === stateSpacedLine(after);
+  });
+  if (at === -1) return false;
+  places.splice(at, 1);
+  return true;
+}
+
+/**
+ * #7459: whether `after` is what the field writer makes of the line `before`
+ * with the written values. A field writes one line, so one already `spent` on
+ * another line accounts for no second one. An update-progress redraw keeps to
+ * the Progress line.
+ */
+function stateIsWrittenLine(
+  before: string,
+  after: string,
+  written: ReadonlyArray<stateTransitionMod.StateFieldAssertion>,
+  spent: Set<string>,
+): boolean {
+  // Two spellings of one name write one line twice, and the writer keeps the first
+  // write's spacing after the label.
+  const same = (a: string, b: string): boolean => stateSpacedLine(a) === stateSpacedLine(b);
+  let candidate = before;
+  const used: string[] = [];
+  for (const { field, value = '' } of written) {
+    const session = stateTransitionMod.sessionLabelsForBodyField(field);
+    for (const label of session === null ? [field] : [session.primary, session.fallback]) {
+      const next = label === null ? null : stateReplaceField(candidate, label, value);
+      if (next === null) continue;
+      candidate = next;
+      used.push(field.toLowerCase());
+      break;
+    }
+  }
+  if (used.length === 0 || used.some((name) => spent.has(name))) return false;
+  const redrawn = used.includes('progress') && stateTransitionMod.stateProgressLineAt(before) !== null
+    && stateTransitionMod.stateProgressLineAt(after) !== null
+    && written.some((a) => a.field.toLowerCase() === 'progress' && a.value === stateExtractField(after, a.field));
+  if (!same(candidate, after) && !redrawn) return false;
+  for (const name of used) spent.add(name);
+  return true;
+}
+
+/** A body line; `drawn` marks the one Progress line the sync draws. */
+type StateBodyLine = { text: string; at: number; drawn?: true };
+
+/** What two lines are compared by: the drawn line by its place, not by its text. */
+function stateLineKey(line: StateBodyLine | undefined): string | undefined {
+  if (line === undefined) return undefined;
+  return line.drawn ? 'drawn' : `text ${line.text}`;
+}
+
+/** The non-blank lines of `body`: normalizing adds and drops blank ones, which hold nothing. */
+function stateBodyLines(body: string): StateBodyLine[] {
+  const lines: StateBodyLine[] = [];
+  let at = 0;
+  for (const text of body.split('\n')) {
+    if (text.trim() !== '') lines.push({ text, at });
+    at += text.length + 1;
+  }
+  return lines;
+}
+
+/**
+ * #7459: the regions of an `expected` write that hold a line the write may not
+ * change. From `preBody` to `changedBody`, the operation's own output, only the
+ * lines the writer wrote may differ. From there to `postBody`, only the
+ * Progress line the sync draws, and what the sync makes of the unchanged file.
+ */
+function stateUnboundedLines(
+  preBody: string,
+  changedBody: string,
+  postBody: string,
+  written: ReadonlyArray<stateTransitionMod.StateFieldAssertion>,
+  unchangedBody: () => string | null,
+): StateOutOfScopeRegion[] {
+  const pre = stateBodyLines(preBody);
+  const changed = stateBodyLines(changedBody);
+  const stray = new Map<string, StateOutOfScopeRegion>();
+  // Collected once per body: a refusal may name many lines.
+  const unitsOf = new Map<string, StateBodyUnit[]>();
+  const add = (body: string, at: number): void => {
+    let units = unitsOf.get(body);
+    if (units === undefined) unitsOf.set(body, units = [...collectStateBodyUnits(body).values()]);
+    // The last unit at or before the line; units are in document order.
+    let low = 0;
+    let high = units.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (units[middle].offset <= at) low = middle;
+      else high = middle - 1;
+    }
+    const { region } = units[low];
+    stray.set(`${region.region} ${region.name}`, { ...region });
+  };
+
+  const spent = new Set<string>();
+  // #7460: reported lines account for one line each, also two of one field (header and section).
+  const places = written.filter((a) => a.place);
+  const named = written.filter((a) => !a.place);
+  for (let i = 0; i < Math.max(pre.length, changed.length); i++) {
+    if (pre[i]?.text === changed[i]?.text) continue;
+    if (pre.length === changed.length && (stateTakePlace(pre[i].text, changed[i].text, places)
+      || stateIsWrittenLine(pre[i].text, changed[i].text, named, spent))) continue;
+    if (changed[i] !== undefined) add(changedBody, changed[i].at);
+    else add(preBody, pre[i].at);
+  }
+
+  // The one line the sync draws is held to its place, not to its text.
+  const drawn = (body: string): StateBodyLine[] => {
+    const lines = stateBodyLines(body);
+    const at = stateTransitionMod.stateProgressLineAt(maskClosedFences(body));
+    const index = at === null ? -1 : lines.filter((line) => line.at <= at).length - 1;
+    if (index >= 0) lines[index] = { ...lines[index], drawn: true };
+    return lines;
+  };
+  const toSave = drawn(postBody);
+  const operated = drawn(changedBody);
+  if (stateSameLines(operated, toSave)) return [...stray.values()];
+  // Expected: what the sync alone makes of the file, with each line the operation
+  // changed in its new form. A line is known by its text and which one of that
+  // text it is.
+  const other = unchangedBody();
+  let expectedBody = changedBody;
+  let expected = operated;
+  if (other !== null) {
+    const numbered = (lines: ReadonlyArray<StateBodyLine>): string[] => {
+      const seen = new Map<string, number>();
+      return lines.map((line) => {
+        const key = stateLineKey(line) as string;
+        const n = (seen.get(key) ?? 0) + 1;
+        seen.set(key, n);
+        return `${n} ${key}`;
+      });
+    };
+    const before = drawn(preBody);
+    const rewritten = new Map(numbered(before).flatMap((id, i) => (
+      stateLineKey(operated[i]) === undefined || stateLineKey(operated[i]) === stateLineKey(before[i])
+        ? [] : [[id, operated[i]] as const])));
+    const alone = drawn(other);
+    const ids = numbered(alone);
+    expectedBody = other;
+    expected = alone.map((line, i) => {
+      const now = rewritten.get(ids[i]);
+      return now === undefined ? line : { ...now, at: line.at };
+    });
+  }
+  stateStrayLines(expected, toSave,
+    (line) => add(expectedBody, line.at),
+    (line) => add(postBody, line.at));
+  return [...stray.values()];
+}
+
+/** Whether two line lists hold the same lines in the same order. */
+function stateSameLines(a: ReadonlyArray<StateBodyLine>, b: ReadonlyArray<StateBodyLine>): boolean {
+  return a.length === b.length && a.every((line, i) => stateLineKey(line) === stateLineKey(b[i]));
+}
+
+/**
+ * Report the lines `found` lacks and the ones it holds beyond `expected`. After a
+ * difference the two are matched again at the nearest line, so one added or
+ * dropped line does not count against the lines behind it.
+ */
+function stateStrayLines(
+  expected: ReadonlyArray<StateBodyLine>,
+  found: ReadonlyArray<StateBodyLine>,
+  missing: (line: StateBodyLine) => void,
+  extra: (line: StateBodyLine) => void,
+): void {
+  const REACH = 50;
+  const same = (a: StateBodyLine | undefined, b: StateBodyLine | undefined): boolean => stateLineKey(a) === stateLineKey(b);
+  let i = 0;
+  let j = 0;
+  while (i < expected.length || j < found.length) {
+    if (same(expected[i], found[j])) {
+      i++;
+      j++;
+      continue;
+    }
+    let k = 1;
+    for (; k <= REACH; k++) {
+      if (expected[i] !== undefined && same(found[j + k], expected[i])) {
+        for (const line of found.slice(j, j + k)) extra(line);
+        j += k;
+        break;
+      }
+      if (found[j] !== undefined && same(expected[i + k], found[j])) {
+        for (const line of expected.slice(i, i + k)) missing(line);
+        i += k;
+        break;
+      }
+    }
+    if (k <= REACH) continue;
+    if (found[j] !== undefined) extra(found[j]);
+    else missing(expected[i]);
+    i++;
+    j++;
+  }
+}
+
 /**
  * ADR-4629 §8.2 + §8.3: verify one write against its declared intent. PURE —
  * it compares two document sides and never touches disk.
@@ -7094,7 +7673,8 @@ function stateSectionScopeUnits(units: Map<string, StateBodyUnit>, sectionTarget
  *    post-values of the declared fields THAT UNIT OWNS (`stateFieldOwnerUnit`)
  *    onto its pre text reproduces its post text, so any other edit in the same
  *    section, or the same label in another section, is caught. A change in
- *    section ORDER is its own out-of-scope region.
+ *    section ORDER is its own out-of-scope region. An `expected` intent knows the
+ *    written values, so its body is compared line by line (`stateUnboundedLines`).
  *  - Frontmatter: keys with a body source (`getFrontmatterBodySource`) are
  *    judged through that source, because `syncStateFrontmatter` re-derives them
  *    from the body on every write. When the seam's `bodyDeltas` show the source
@@ -7162,7 +7742,7 @@ function verifyStateWriteIntent(
   const missedRequired: string[] = [];
   for (const a of intent.assertions) {
     if (a.requirement !== 'required') continue;
-    const actual = readAssertedTarget(postFm, postBody, a);
+    const actual = readAssertedTarget(postFm, postBody, a, intent.expected !== undefined);
     const landed = a.value !== undefined
       ? actual !== null && actual.trim() === a.value.trim()
       : actual !== null && assertedTargetChanged({ fm: preFm, body: preBody }, { fm: postFm, body: postBody }, a);
@@ -7184,16 +7764,34 @@ function verifyStateWriteIntent(
         const parent = key.slice(0, dot);
         return fieldTargets.has(parent) && declaredLeavesOf(parent).includes(key);
       };
+      const schemaMaterialized = (key: string): boolean =>
+        Object.prototype.hasOwnProperty.call(FIELD_CLASSIFICATION, key)
+        && resolveFrontmatterPath(preFm, key) === STATE_FIELD_ABSENT
+        && resolveFrontmatterPath(postFm, key) !== STATE_FIELD_ABSENT;
       if (isUnparseableFrontmatter(preFm) || isUnparseableFrontmatter(postFm)) {
         // An unparseable block has no keys to diff; judge the raw region.
         if (stateFrontmatterRegion(pre) !== stateFrontmatterRegion(post)) {
           outOfScope.push({ region: 'frontmatter', name: '(unparseable block)' });
         }
+      } else if (intent.expected !== undefined) {
+        // #7459: a key may differ when a named field is it or feeds it, when the
+        // write recounts progress for a named field, or as provenance or a first
+        // materialization. The second side below adds what the sync alone does.
+        const fed = new Set([...fieldTargets].flatMap((field) => [
+          ...STATE_BODY_LABELS.filter((entry) => entry.label.toLowerCase() === field.toLowerCase()).flatMap((entry) => entry.keys),
+          frontmatterKeyForBodyField(field) ?? field,
+        ]));
+        // The paused repair names a frontmatter key alone, so it recounts nothing.
+        const recounts = intent.resync && intent.assertions.some((a) => a.target !== 'frontmatter');
+        const bodyKeys = [...new Set([...Object.keys(preFm), ...Object.keys(postFm)])].filter((key) =>
+          stateTransitionMod.getFrontmatterBodySource(key) !== null
+          && stateFieldValuesDiffer(resolveFrontmatterPath(preFm, key), resolveFrontmatterPath(postFm, key)));
+        for (const key of new Set([...computeChangedFrontmatterFields(preFm, postFm, undefined), ...bodyKeys])) {
+          if (declared(key) || fed.has(key) || schemaMaterialized(key)) continue;
+          if (recounts && /^progress(\.|$)/.test(key)) continue;
+          outOfScope.push({ region: 'frontmatter', name: key });
+        }
       } else {
-        const schemaMaterialized = (key: string): boolean =>
-          Object.prototype.hasOwnProperty.call(FIELD_CLASSIFICATION, key)
-          && resolveFrontmatterPath(preFm, key) === STATE_FIELD_ABSENT
-          && resolveFrontmatterPath(postFm, key) !== STATE_FIELD_ABSENT;
         for (const key of stateKeysFedByWrite(preBody, postBody, declaredSpans, post.slice(0, post.length - postBody.length))) {
           if (declared(key)) continue;
           // A label without a frontmatter key is named as what it is.
@@ -7267,8 +7865,8 @@ function verifyStateWriteIntent(
         const applied = writeOutsideFences(replayed, (visible) => stateReplaceField(visible, field, next));
         if (applied !== null) replayed = applied;
       }
-      if (replayed.trim() === to) return true;
-      if (fields.some((field) => restyled.has(field)) && readableBoldLabels(replayed).trim() === readableBoldLabels(to)) {
+      if (replayed.trim() === to.trim()) return true;
+      if (fields.some((field) => restyled.has(field)) && readableBoldLabels(replayed).trim() === readableBoldLabels(to).trim()) {
         return true;
       }
       // `stateReplaceField` cannot add a line: a declared field the body did not
@@ -7279,7 +7877,9 @@ function verifyStateWriteIntent(
       return lines.some((line, i) => added.some((field) => stateExtractField(line, field) !== null)
         && lines.filter((_, j) => j !== i).join('\n').trim() === replayed.trim());
     };
-    for (const key of new Set([...preUnits.keys(), ...postUnits.keys()])) {
+    // #7459: an `expected` write is bounded line by line, below.
+    const units = intent.expected === undefined ? new Set([...preUnits.keys(), ...postUnits.keys()]) : [];
+    for (const key of units) {
       const before = preUnits.get(key);
       const after = postUnits.get(key);
       if (before !== undefined && after !== undefined && before.text === after.text) continue;
@@ -7296,11 +7896,22 @@ function verifyStateWriteIntent(
     }
     const preOrder = [...preUnits.keys()].filter((k) => postUnits.has(k));
     const postOrder = [...postUnits.keys()].filter((k) => preUnits.has(k));
-    if (preOrder.join('\n') !== postOrder.join('\n')) outOfScope.push({ region: 'order', name: '' });
+    if (intent.expected === undefined && preOrder.join('\n') !== postOrder.join('\n')) outOfScope.push({ region: 'order', name: '' });
+
+    let alone: string | null = null;
+    const syncAlone = (): string | null => (seen.unchanged === undefined ? null
+      : (alone ??= normalizeContent(statePath, seen.unchanged(), { prior: preContent }).content));
+    if (intent.expected !== undefined) {
+      const written = intent.assertions.filter((a) => a.value !== undefined && a.target !== 'frontmatter');
+      outOfScope.push(...stateUnboundedLines(
+        preBody, seen.changed === undefined ? preBody : stripFrontmatter(seen.changed), postBody, written,
+        () => { const content = syncAlone(); return content === null ? null : stripFrontmatter(content); },
+      ));
+    }
 
     // The second side: what ends up as the sync alone leaves it is the sync's.
-    if (outOfScope.length > 0 && intent.syncRefresh === 'expected' && seen.unchanged !== undefined) {
-      const unchanged = normalizeContent(statePath, seen.unchanged(), { prior: preContent }).content;
+    const unchanged = outOfScope.length > 0 && intent.syncRefresh === 'expected' ? syncAlone() : null;
+    if (unchanged !== null) {
       const unchangedFm = extractFrontmatter(unchanged, statePath) as Record<string, unknown>;
       const unchangedUnits = collectStateBodyUnits(stripFrontmatter(unchanged));
       const syncs = (r: StateOutOfScopeRegion): boolean => {
@@ -7443,6 +8054,9 @@ function applyStateWriteIntent(
     }
   }
 
+  if (intent.expected !== undefined) assertExpectedChange(changes);
+  const sessionScope = intent.expected !== undefined;
+
   const lockPath = acquireStateLock(statePath, clock);
   try {
     // The non-blocking read `readModifyWriteStateMd` uses: a FIFO or device at STATE.md fails instead of blocking.
@@ -7484,8 +8098,139 @@ function applyStateWriteIntent(
 
     const applied: StateAppliedChanges = typeof changes === 'function'
       ? { content: changes(pre), updated: [], skipped: [], declared: [], unreadable: [] }
-      : applyStateDeclaredChanges(pre, statePath, changes);
+      : applyStateDeclaredChanges(pre, statePath, changes, ctx);
     const transformed = applied.content;
+    // What the write is judged by: the declaration, or with `expected` the values the change wrote.
+    let judged = intent;
+    let authoritativeFm = options.authoritativeFm;
+    if (intent.expected !== undefined && typeof changes !== 'function') {
+      const [change] = changes;
+      const data = applied.data ?? {};
+      judged = { ...intent, assertions: resolveExpectedAssertions(intent.assertions, change, data, body, stripFrontmatter(transformed)) };
+      // #3699 case D and the paused repair write a frontmatter key, which the sync would derive away.
+      if (change.op === 'transition' && change.transition.kind === 'update' && data['wroteFrontmatter'] === true) {
+        authoritativeFm = { ...authoritativeFm, [change.transition.field]: change.transition.value };
+      } else if (change.op === 'clear-paused-status') {
+        authoritativeFm = { ...authoritativeFm, ...(data['expected'] as Record<string, string> | undefined) };
+      }
+    }
+    const namesProgress = judged.assertions.some((a) => a.field.toLowerCase() === 'progress');
+    // One reading of the git head for the write, for the unchanged side and for the derivation.
+    let head: { sha: string | null } | undefined;
+    const syncOptions = () => ({
+      resync: intent.resync,
+      deriveProgressKeys: intent.deriveProgressKeys,
+      explicitProgressField: intent.explicitProgressField,
+      explicitPercentRefresh: intent.explicitPercentRefresh,
+      // A named percent counts only when the write found its field (#7455).
+      namedPercent: intent.expected !== undefined && !namesProgress ? undefined : intent.namedPercent,
+      authoritativeFm,
+      readHead: () => (head ??= { sha: readGitHeadSha(ctx) }).sha,
+    });
+    const preWriteState: StatePreWriteSnapshot = options.preWriteState ?? {};
+    // #7459: a field command brings the keys of each written line to what the line says.
+    const shadowed: string[] = [];
+    const keyed = new Map<string, unknown>();
+    // The sync of the changed text, where it was already run to compare; and what
+    // the same sync saw over the copy, which the report is made from.
+    let synced: string | undefined;
+    let compared: ReadonlyArray<string> = [];
+    let derivedOrder: Record<string, unknown> = {};
+    const real: StatePreWriteSnapshot = {};
+    const copied: StatePreWriteSnapshot = {};
+    const [first] = typeof changes === 'function' ? [] : changes;
+    if (intent.expected !== undefined && first?.op === 'transition'
+      && (first.transition.kind === 'patch' || first.transition.kind === 'update')) {
+      const named = judged.assertions.filter((a) => a.target === undefined && a.value !== undefined && !isProgressField(a.field));
+      // What a command empties is what it gave no value, whatever a line ends in.
+      const emptyFields = new Set(named.filter((a) => String(a.value).trim() === '').map((a) => a.field));
+      const lined = stateWrittenLines(body, stripFrontmatter(transformed), named.map((a) => a.field), emptyFields, ctx);
+      const written = new Set(lined.lines.map((line) => line.field));
+      judged = { ...judged, assertions: judged.assertions.map((a) => (written.has(a.field) ? { ...a, line: 'writer' as const, requirement: 'required' as const } : a)) };
+      if (lined.lines.length > 0) {
+        // The copy holds no old answer: neither the stored keys nor an outranking line's.
+        const withBody = (content: string, other: string): string =>
+          content.slice(0, content.length - stripFrontmatter(content).length) + other;
+        const copy = (content: string, copyBody: string): string =>
+          withBody(stateWithoutKeys(content, lined.sources.keys(), statePath), copyBody);
+        const keysOf = (content: string): Record<string, unknown> =>
+          extractFrontmatter(content, statePath);
+        try {
+          const sync = syncOptions();
+          synced = syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
+            ...sync, divergedFields: options.divergedFields, preWriteState: real,
+          });
+          // With no byte changed, nothing is written unless a key is set here.
+          const actual = transformed === pre ? fm : keysOf(synced);
+          const expected = keysOf(syncAndPreserveStateMd(
+            copy(read, lined.preBody), copy(transformed, lined.postBody), statePath, ctx,
+            { ...sync, divergedFields: [], preWriteState: copied },
+          ));
+          // What the sync makes of the plain spelling, every stored key in place:
+          // one more sync, and only where a written line is spelled otherwise.
+          let spelledPlain: Record<string, unknown> | undefined;
+          const plain = (): Record<string, unknown> => (spelledPlain ??= transformed === pre
+            || (lined.plainPre === body && lined.plainPost === stripFrontmatter(transformed))
+            ? actual : keysOf(syncAndPreserveStateMd(
+              withBody(read, lined.plainPre), withBody(transformed, lined.plainPost), statePath, ctx,
+              { ...sync, divergedFields: [], preWriteState: {} },
+            )));
+          const status = named.find((a) => a.field.toLowerCase() === 'status')?.value;
+          // A sentinel the guard never stores over a value is no answer of the line.
+          const sentinel = (key: string): boolean =>
+            stateTransitionMod.getFieldClassification(key)?.guard === 'non-sentinel-unknown' && expected[key] === 'unknown';
+          const wanted = (key: string): unknown => {
+            const source = lined.sources.get(key);
+            if (source === 'plain') return resolveFrontmatterPath(plain(), key);
+            const stored = resolveFrontmatterPath(fm, key);
+            if (source === 'sync') {
+              // A `status` that says what was written is not stale, whatever
+              // `Paused At` would derive.
+              if (key === 'status' && actual[key] === normalizeStateStatus(String(status), null)) return actual[key];
+              return sentinel(key) && stored !== STATE_FIELD_ABSENT ? STATE_FIELD_ABSENT : resolveFrontmatterPath(expected, key);
+            }
+            const phase = lined.sources.has('current_phase')
+              ? wanted('current_phase') : resolveFrontmatterPath(actual, 'current_phase');
+            const was = resolveFrontmatterPath(fm, 'current_phase');
+            const moved = was === STATE_FIELD_ABSENT || phase === STATE_FIELD_ABSENT
+              ? stateFieldValuesDiffer(was, phase)
+              : !stateSamePhase(was, phase);
+            return moved ? STATE_FIELD_ABSENT : stored;
+          };
+          for (const key of lined.sources.keys()) {
+            if (sentinel(key) && lined.sources.get(key) === 'sync') continue;
+            const value = wanted(key);
+            const differs = stateFieldValuesDiffer(resolveFrontmatterPath(actual, key), value);
+            // Two lines in conflict refuse, whatever the stored key already says.
+            // A recounted counter is no line's to say: only a change to it refuses.
+            if (lined.conflicts.has(key) && (differs || !key.includes('.'))) {
+              shadowed.push(...lined.lines.filter((line) => line.keys[0] === key).map((line) => line.field));
+            } else if (differs) keyed.set(key, value);
+          }
+          derivedOrder = expected;
+        } catch (err) {
+          options.onWriteFailure?.(err);
+          throw err;
+        }
+        compared = [...lined.sources.keys()].filter((key) => !key.includes('.'));
+        const total = keyed.get('progress.total_phases');
+        if (total !== undefined && total !== STATE_FIELD_ABSENT) {
+          // A counter goes through the sync, so that the percent follows it.
+          authoritativeFm = { ...authoritativeFm, progress: { ...(authoritativeFm?.['progress'] as Record<string, unknown> | undefined), total_phases: Number(total) } };
+          synced = undefined;
+        }
+        judged = {
+          ...judged,
+          assertions: [
+            ...judged.assertions,
+            ...[...keyed].flatMap(([field, value]) => (value === STATE_FIELD_ABSENT
+              ? [] : [{ field, value: stateScalarString(value), target: 'frontmatter' as const, requirement: 'required' as const }])),
+          ],
+        };
+      }
+    }
+    // A key still to set or remove is a change, also where the body keeps every byte.
+    const keysStand = keyed.size === 0;
     const result = (
       verification: StateWriteIntentVerification,
       written: boolean,
@@ -7509,19 +8254,21 @@ function applyStateWriteIntent(
     const leftAlone = (post: { fm: Record<string, unknown>; body: string }): StateSkippedRow[] => {
       const rows = [...applied.skipped];
       const named = new Set(rows.map((row) => row.field.toLowerCase()));
-      for (const a of intent.assertions) {
+      for (const a of judged.assertions) {
         if (a.requirement !== 'best-effort' || named.has(a.field.toLowerCase())) continue;
-        if (!assertedTargetChanged({ fm, body }, post, a)) rows.push({ field: a.field, reason: 'unchanged' });
+        if (!assertedTargetChanged({ fm, body }, post, a, sessionScope)) rows.push({ field: a.field, reason: 'unchanged' });
       }
       return rows;
     };
     // An addition no reader sees did not land, whatever its requirement.
+    // #7459: nor does a line whose key another line answers for (`shadowed`).
+    const unlanded = [...applied.unreadable, ...shadowed];
     const readable = (verification: StateWriteIntentVerification): StateWriteIntentVerification => (
-      applied.unreadable.length === 0 ? verification : Object.freeze({
+      unlanded.length === 0 ? verification : Object.freeze({
         ...verification,
         ok: false,
         reasons: Object.freeze([...new Set([...verification.reasons, STATE_WRITE_INTENT_FAILURE.REQUIRED_ASSERTION_MISSED])]),
-        missedRequired: Object.freeze([...new Set([...verification.missedRequired, ...applied.unreadable])]),
+        missedRequired: Object.freeze([...new Set([...verification.missedRequired, ...unlanded])]),
       })
     );
     // A refusal after the changes ran: one of them may have written a sidecar, so the caller rolls back, under the lock.
@@ -7533,14 +8280,13 @@ function applyStateWriteIntent(
       return result(verification, false, NO_UPDATED_FIELDS, mismatch);
     };
 
-    if (transformed === pre) {
-      const unchanged = readable(verifyStateWriteIntent(intent, pre, pre, statePath, undefined, phaseRead));
+    if (transformed === pre && keysStand) {
+      const unchanged = readable(verifyStateWriteIntent(judged, pre, pre, statePath, undefined, phaseRead));
       return unchanged.ok
         ? result(unchanged, false, NO_UPDATED_FIELDS, null, leftAlone({ fm, body }))
         : refused(unchanged);
     }
 
-    const preWriteState: StatePreWriteSnapshot = options.preWriteState ?? {};
     let candidate: string;
     let normalized: string;
     let verification: StateWriteIntentVerification;
@@ -7549,25 +8295,34 @@ function applyStateWriteIntent(
     try {
       const changed = normalizeContent(statePath, transformed, { prior: pre }).content;
       assertReplacedSectionsHavePrior(
-        intent, typeof changes === 'function' ? [] : changes, body, stripFrontmatter(changed),
+        judged, typeof changes === 'function' ? [] : changes, body, stripFrontmatter(changed),
       );
-      // One reading of the git head for the write and for the unchanged side.
-      let head: { sha: string | null } | undefined;
-      const sync = {
-        resync: intent.resync,
-        deriveProgressKeys: intent.deriveProgressKeys,
-        explicitProgressField: intent.explicitProgressField,
-        explicitPercentRefresh: intent.explicitPercentRefresh,
-        namedPercent: intent.namedPercent,
-        authoritativeFm: options.authoritativeFm,
-        readHead: () => (head ??= { sha: readGitHeadSha(ctx) }).sha,
-      };
-      candidate = syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
+      const sync = syncOptions();
+      candidate = synced ?? syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
         ...sync,
         divergedFields: options.divergedFields,
         preWriteState,
       });
-      verification = readable(verifyStateWriteIntent(intent, pre, candidate, statePath, preWriteState.bodyDeltas, phaseRead, {
+      if (synced !== undefined) Object.assign(preWriteState, real);
+      if (keyed.size > 0) candidate = stateSetKeys(candidate, keyed, fm, derivedOrder, statePath);
+      // The body changes are those the sync sees where it reads the written lines;
+      // of a compared key, only a new stored value is one. With no key set, the
+      // sync brought every key itself and the report is its own.
+      if (keyed.size > 0 && copied.bodyDeltas !== undefined) {
+        const stored = (values: Record<string, unknown>, key: string): string | null => {
+          const value = resolveFrontmatterPath(values, key);
+          return value === STATE_FIELD_ABSENT ? null : stateScalarString(value);
+        };
+        const after = extractFrontmatter(candidate, statePath) as Record<string, unknown>;
+        Object.assign(preWriteState, {
+          bodyDeltas: {
+            ...copied.bodyDeltas,
+            ...Object.fromEntries(compared.map((key) => [key, { pre: stored(fm, key), post: stored(after, key) }])),
+          },
+          derivedFm: copied.derivedFm,
+        });
+      }
+      verification = readable(verifyStateWriteIntent(judged, pre, candidate, statePath, preWriteState.bodyDeltas, phaseRead, {
         unchanged: () => syncAndPreserveStateMd(pre, pre, statePath, ctx, sync),
         changed,
         declared: applied.declared,
@@ -7583,7 +8338,7 @@ function applyStateWriteIntent(
         && ![...stateKeysFedByWrite(body, stripFrontmatter(changed), spans)]
           .some((key) => STATE_POINTER_FRONTMATTER_KEYS.includes(key));
       moved = findStatePointerMoveMismatch(
-        intent, { fm, body }, at(changed), at(normalized), Object.keys(options.authoritativeFm ?? {}), transitions.write, phaseRead,
+        intent, { fm, body }, at(changed), at(normalized), [...Object.keys(authoritativeFm ?? {}), ...keyed.keys()], transitions.write, phaseRead,
       );
       if (moved !== null && !transitions.write && movedByRemovalOnly()) moved = null;
       if (verification.ok && moved === null) {
@@ -7625,7 +8380,7 @@ function applyStateWriteIntent(
     const written = at(normalized);
     const headings: string[] = [];
     const named: stateTransitionMod.StateFieldAssertion[] = [];
-    for (const a of intent.assertions) {
+    for (const a of judged.assertions) {
       if (a.section === undefined) {
         named.push(a);
         continue;
@@ -7642,6 +8397,7 @@ function applyStateWriteIntent(
       [...named.map((a) => a.field), ...applied.updated],
       [],
       sectionTargets,
+      sessionScope,
     );
     const updated = [...new Set([...headings, ...reconciled, ...stateFrontmatterDifference(fm, written.fm)])];
     return result(verification, true, Object.freeze(updated), null, leftAlone(written));
@@ -7768,10 +8524,9 @@ function cmdStateJson(ctx: ProjectContext, raw: boolean): void {
 function firstPlanToRun(ctx: ProjectContext, phaseNumber: string | number): number | null {
   const located = phaseLocatorMod.findPhaseInternal(ctx, String(phaseNumber), undefined, phaseDirectoryOptions(ctx));
   if (!located || !located.found) return null;
-  const { plans, incomplete_plans: incomplete } = located;
-  if (incomplete.length === 0 || incomplete.length === plans.length) return null;
-  const index = positionPlans(plans).indexOf(positionPlans(incomplete)[0]);
-  return index === -1 ? null : index + 1;
+  // A folder that lists only in part still answers with what was listed.
+  const { ordinal, total, openPlans } = phasePlanPosition(path.resolve(ctx.projectRoot, located.directory));
+  return openPlans.length === 0 || openPlans.length === total ? null : ordinal;
 }
 
 /**
@@ -8873,6 +9628,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     entries = fs.readdirSync(phasesDir, { withFileTypes: true })
       .filter(e => e.isDirectory())
       .map(e => e.name)
+      .filter(name => !coreUtilsMod.isRemovalLeftover(name))
       .filter(name => !(syncRetiredPhaseNums.size > 0 && syncRetiredPhaseNums.has(phaseKeyFromDir(name, syncConvention, directoryContext))))
       .filter(name => syncMilestonePhaseDirs === null || syncMilestonePhaseDirs.has(name))
       .sort();
@@ -10199,6 +10955,7 @@ export = {
   cmdStatePatch,
   cmdStateUpdate,
   cmdStateAdvancePlan,
+  phasePlanPosition,
   cmdStateRecordMetric,
   cmdStateUpdateProgress,
   cmdStateAddDecision,

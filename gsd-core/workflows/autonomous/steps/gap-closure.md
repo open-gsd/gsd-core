@@ -1,5 +1,7 @@
 ## Gap Closure
 
+From the caller: `PHASE_DIR`. Write its value into each block that reads it.
+
 One gap-closure attempt:
 
 ```

@@ -6,7 +6,7 @@ Triggered by `--gaps` flag. Creates plans to address verification or UAT failure
 
 **1. Find gap sources:**
 
-Use init context (from load_project_state) which provides `phase_dir`:
+Use values from init: `phase_dir` (from load_project_state), single-quoted in the block with each `'` written `'\''`.
 
 ```bash
 # Check for VERIFICATION.md (code verification gaps)

@@ -17,6 +17,7 @@ import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
 import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, PathAcceptance } from './security.cjs';
+import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
@@ -488,7 +489,7 @@ function cmdHistoryDigest(ctx: ProjectContext, raw: boolean): void {
   if (fs.existsSync(phasesDir)) {
     try {
       const currentDirs = fs.readdirSync(phasesDir, { withFileTypes: true })
-        .filter(e => e.isDirectory())
+        .filter(e => e.isDirectory() && !coreUtilsMod.isRemovalLeftover(e.name))
         .map(e => e.name)
         .sort();
       for (const dir of currentDirs) {
@@ -969,7 +970,7 @@ function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: bool
   }
 
   if (runtime !== 'claude') {
-    output({ synced: 0, skipped: 0, changes: [], dry_run: dryRun, reason: `runtime '${runtime}' does not use effort: frontmatter` }, raw, '');
+    output({ synced: 0, skipped: 0, changes: [], dry_run: dryRun, reason: `runtime '${String(maskIfSecret('runtime', runtime))}' does not use effort: frontmatter` }, raw, '');
     return;
   }
 

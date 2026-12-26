@@ -1495,7 +1495,7 @@
     {
       "id": "SEAM.phase-resolution-lookups.owns",
       "klass": "SEAM",
-      "value": "no code under src/ outside phase-locator.cts resolves a single phase from a directory listing (ADR-7241 §5, #7254). A caller limited to one phases directory uses lookupPhaseInDir (it chooses which listed names may answer and in what order, and states its own policy for several matches and for an unreadable directory), lookupPhaseInMilestone (current-milestone window first, then the whole directory) or selectPhaseTarget (one audit target). scripts/lint-phase-resolution-drift.cjs fails on a second resolver in any shape its header lists, and the header states its limits; pairings, sweeps and picks by status are exempt per function and kind with a reason, and an unused exemption fails"
+      "value": "no code under src/ outside phase-locator.cts resolves a single phase from a directory listing (ADR-7241 §5, #7254). A caller limited to one phases directory uses lookupPhaseInDir (it chooses which listed names may answer and in what order, and states its own policy for several matches and for an unreadable directory), lookupPhasesInMilestone (every match, current-milestone window first, then the whole directory) or selectPhaseTarget (one audit target). scripts/lint-phase-resolution-drift.cjs fails on a second resolver in any shape its header lists, and the header states its limits; pairings, sweeps and picks by status are exempt per function and kind with a reason, and an unused exemption fails"
     },
     {
       "id": "SEAM.phase-resolution.enforced-by",
