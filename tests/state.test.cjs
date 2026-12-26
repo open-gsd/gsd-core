@@ -31931,6 +31931,26 @@ describe('#7460 rows P1 to P4: properties over generated plan files', () => {
     }), RUNS);
   });
 
+  test('#7460 row P6: pair lines only above and below a section without `Plan` -> a second call writes nothing', () => {
+    const pair = fcShared.array(fcShared.constantFrom(
+      'Current Plan: 1 of 3', '**Current Plan:** 1 of 3', 'Current Plan: 7', '**Current Plan:** 2',
+      'Total Plans in Phase: 5', '**Total Plans in Phase:** 3', '',
+    ), { maxLength: 3 });
+    fcShared.assert(fcShared.property(marks, pair, pair, (held, before, behind) => {
+      const state = lines7459('# Project State', '', '## Notes', '', ...before, '', '## Current Position', '', 'Phase: 1 (One)',
+        'Status: In progress', '', '## History', '', ...behind, '');
+      inProject({ state, phases: { '01-one': plans7460(held) } }, (project) => {
+        const first = call(project);
+        const second = call(project);
+        assert.strictEqual(second.after, first.after);
+        assert.notStrictEqual(second.json.advanced, true, JSON.stringify(second.json));
+        const stored = /^current_plan: ['"]?(\d+)/m.exec(first.after)?.[1];
+        if (first.json.current_plan === undefined || stored === undefined || Number(stored) === first.json.current_plan) return;
+        assert.ok((first.json.skipped ?? []).some((row) => row.field === 'current_plan'), JSON.stringify(first.json));
+      });
+    }), RUNS);
+  });
+
   test('#7460 row P4: every line but the position, Status and Last activity lines stays', () => {
     const noise = fcShared.array(fcShared.constantFrom(
       'Plan: 7 of 9', 'Progress: [██░░░░░░░░] 17%', '- [Phase 1]: keep `Plan:` as it is', 'Stopped at: here', '',
@@ -32035,12 +32055,48 @@ describe('#7460: Current Position and the text above the first heading are read 
     assert.match(after, /^Status: Blocked on legal$/m);
   });
 
-  test('#7460: a total below the section stays when the number was read above it', (t) => {
+  test('#7460: with no number in header or section, the total read below the section is corrected', (t) => {
     const state = titled('## Phase 2 prep', '', 'Current Plan: 1', '', '## Current Position', '', 'Phase: 1 (One)', 'Status: In progress', '',
       '## Previous Phase', '', 'Total Plans in Phase: 5');
     const { after } = advance7460(t, { state });
     assert.strictEqual(line7460(after, 'Current Plan'), '2');
-    assert.strictEqual(line7460(after, 'Total Plans in Phase'), '5');
+    assert.strictEqual(line7460(after, 'Total Plans in Phase'), '3');
+  });
+
+  test('#7460: an old section above stays when the bold `**Status:**` of the section is the line read', (t) => {
+    const state = titled('## Previous Phase', '', 'Status: Phase complete', '', '## Current Position', '', 'Phase: 1 (One)',
+      'Plan: 1 of 3', '**Status:** In progress');
+    const { after } = advance7460(t, { state });
+    assert.ok(after.includes('## Previous Phase\n\nStatus: Phase complete\n'), after);
+    assert.match(after, /^\*\*Status:\*\* In progress$/m);
+  });
+
+  test('#7460: with no number in header or section, the line the reader takes is written below it too', (t) => {
+    const state = titled('## Notes', '', 'Current Plan: 1 of 3', '', '## Current Position', '', 'Phase: 1 (One)', 'Status: In progress', '',
+      '## Progress', '', '**Current Plan:** 1 of 3');
+    const project = project7460(t, { state });
+    const first = cli7460(project);
+    assert.match(first.after, /^\*\*Current Plan:\*\* 2 of 3$/m);
+    assert.match(first.after, /^Current Plan: 1 of 3$/m);
+    const second = cli7460(project);
+    assert.strictEqual(second.json.reason, 'position_unchanged', JSON.stringify(second.json));
+    assert.strictEqual(second.after, first.after);
+  });
+
+  test('#7460: the template document through a whole phase -> no `skipped` on any call', (t) => {
+    const state = lines7459('---', "gsd_state_version: '1.0'", 'status: planning', 'progress:', '  total_phases: 0',
+      '  completed_phases: 0', '  total_plans: 0', '  completed_plans: 0', '  percent: 0', '---', '', '# Project State', '',
+      '## Project Reference', '', 'See: .planning/PROJECT.md (updated 2026-01-01)', '', '**Core value:** one', '**Current focus:** One', '',
+      '## Current Position', '', 'Phase: 1 of 2 (One)', 'Plan: 1 of 3 in current phase', 'Status: Ready to execute',
+      'Last activity: 2026-01-01 — planned', '', 'Progress: [░░░░░░░░░░] 0%', '');
+    const project = project7460(t, { state, phases: { '01-one': plans7460('ooo') } });
+    for (let done = 1; done <= 3; done += 1) {
+      files7460(path.join(project.base, 'phases', '01-one'), { [`01-0${done}-SUMMARY.md`]: DONE7460 });
+      for (const call of [cli7460(project), cli7460(project)]) {
+        assert.strictEqual(call.exitCode, 0, call.stderr);
+        assert.strictEqual('skipped' in call.json, false, JSON.stringify(call.json));
+      }
+    }
   });
 
   test('#7460: the header line is written beside a bold one of a later section above Current Position', (t) => {
@@ -32186,9 +32242,23 @@ describe('#7460: Current Position and the text above the first heading are read 
         `**Last activity:** ${TODAY7460} — did x`), 'doo', []],
     ['a later complete `Status` with plans open',
       lines7459(...fm('status: executing'), ...cp('Plan: 1 of 3', 'Status: Paused'), '', '## History', '',
-        '**Status:** Phase complete — ready for verification', ''), 'doo', []],
+        '**Status:** Phase complete — ready for verification', ''), 'doo', ['status']],
     ['`Paused At` and no other `Status`',
-      titled(...cp('Plan: 1 of 3', 'Status: In progress'), '', '## Session', '', 'Paused At: 2026-01-01'), 'doo', []],
+      titled(...cp('Plan: 1 of 3', 'Status: In progress'), '', '## Session', '', 'Paused At: 2026-01-01'), 'doo', ['status']],
+    ['a kept `verifying` beside `Executing`',
+      lines7459(...fm('status: verifying'), ...cp('Plan: 2 of 3', 'Status: Executing'), ''), 'doo', ['status']],
+    ['an empty `Status` line',
+      lines7459(...fm('status: executing'), ...cp('Plan: 1 of 3', 'Status:'), ''), 'ooo', []],
+    ['a stale `current_plan` beside the right body',
+      lines7459(...fm('current_plan: 9'), ...cp('Plan: 2 of 3', 'Status: In progress'), ''), 'doo', ['current_plan']],
+    ['a `current_plan` that is no number',
+      lines7459(...fm('current_plan: TBD'), ...cp('Plan: 2 of 3', 'Status: In progress'), ''), 'doo', ['current_plan']],
+    ['a stale `current_plan` on a blocked plan',
+      lines7459(...fm('current_plan: 9'), ...cp('Plan: 2 of 3', 'Status: In progress'), ''), 'dbo', ['current_plan']],
+    ['a header `Current Plan` beside another section `Plan`, every plan superseded',
+      titled('**Current Plan:** 2', '', ...cp('Plan: 1 of 1', 'Status: In progress')), 'ss', ['current_plan']],
+    ['an earlier `## History` / `Current Plan` the reader takes',
+      titled('## History', '', 'Current Plan: 7', '', ...cp('Plan: 1 of 3', 'Status: In progress')), 'doo', []],
     ['a header activity of today above an old one in the section',
       titled(`**Last Activity:** ${TODAY7460} — did it`, '', ...cp('Plan: 1 of 3', 'Status: In progress', 'Last activity: 2026-06-01')),
       'doo', []],
