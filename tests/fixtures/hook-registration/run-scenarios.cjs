@@ -115,7 +115,8 @@ function runOne(rt, spec, apply = applySettingsJsonHooks) {
     };
     const cmdFor = (f) => (spec.isGlobal ? build(f) : f.endsWith('.sh') ? localShellCmd(f) : localCmd(f));
 
-    const settings = JSON.parse(JSON.stringify(spec.seed || {}));
+    // `<TARGET>` in a seed is this install's folder: only its own scripts are repaired and reconciled (#7539).
+    const settings = JSON.parse(JSON.stringify(spec.seed || {}).split('<TARGET>').join(targetDir.split('\\').join('/')));
     let stdout = '';
     let stderr = '';
     for (let i = 0; i < (spec.runs || 1); i += 1) {
@@ -183,14 +184,14 @@ function scenarioSpecs(rt) {
     seed: {
       hooks: {
         [post]: [
-          { hooks: [{ type: 'command', command: 'node /x/hooks/gsd-context-monitor.js' }] },
+          { hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-context-monitor.js' }] },
           { matcher: 'Bash', hooks: [{ type: 'command', command: 'user-own-hook.sh' }] },
         ],
         [pre]: [
-          { matcher: 'Write', hooks: [{ type: 'command', command: 'node /x/hooks/gsd-workflow-guard.js', timeout: LEGACY_HOOK_BUDGET_S }] },
-          { matcher: 'Bash', hooks: [{ type: 'command', command: 'bash /x/hooks/gsd-validate-commit.sh', timeout: LEGACY_HOOK_BUDGET_S }] },
+          { matcher: 'Write', hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-workflow-guard.js', timeout: LEGACY_HOOK_BUDGET_S }] },
+          { matcher: 'Bash', hooks: [{ type: 'command', command: 'bash <TARGET>/hooks/gsd-validate-commit.sh', timeout: LEGACY_HOOK_BUDGET_S }] },
         ],
-        SessionStart: [{ hooks: [{ type: 'command', command: 'node /x/hooks/gsd-check-update.js' }] }],
+        SessionStart: [{ hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-check-update.js' }] }],
       },
     },
   };
@@ -198,12 +199,12 @@ function scenarioSpecs(rt) {
   // managed `.sh` hooks with legacy bash-runner-prefixed commands so the path
   // that consumes the loop's built `.sh` commands actually executes.
   const legacySh = {
-    [pre]: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'bash /x/hooks/gsd-validate-commit.sh' }] }],
+    [pre]: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'bash <TARGET>/hooks/gsd-validate-commit.sh' }] }],
     [post]: [
-      { matcher: 'Bash', hooks: [{ type: 'command', command: 'bash /x/hooks/gsd-graphify-update.sh' }] },
-      { matcher: 'Write|Edit', hooks: [{ type: 'command', command: 'bash /x/hooks/gsd-phase-boundary.sh' }] },
+      { matcher: 'Bash', hooks: [{ type: 'command', command: 'bash <TARGET>/hooks/gsd-graphify-update.sh' }] },
+      { matcher: 'Write|Edit', hooks: [{ type: 'command', command: 'bash <TARGET>/hooks/gsd-phase-boundary.sh' }] },
     ],
-    SessionStart: [{ hooks: [{ type: 'command', command: 'bash /x/hooks/gsd-session-state.sh' }] }],
+    SessionStart: [{ hooks: [{ type: 'command', command: 'bash <TARGET>/hooks/gsd-session-state.sh' }] }],
   };
   for (const isGlobal of [false, true]) {
     const scope = isGlobal ? 'global' : 'local';
@@ -219,8 +220,8 @@ function scenarioSpecs(rt) {
     present: [],
     seed: {
       hooks: {
-        [post]: [{ hooks: [{ type: 'command', command: 'node /x/hooks/gsd-context-monitor.js' }] }],
-        [pre]: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'node /x/hooks/gsd-workflow-guard.js' }] }],
+        [post]: [{ hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-context-monitor.js' }] }],
+        [pre]: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-workflow-guard.js' }] }],
       },
     },
   };
@@ -232,12 +233,12 @@ function scenarioSpecs(rt) {
     seed: {
       hooks: {
         [post]: [
-          { matcher: 'Bash', hooks: [{ type: 'command', command: 'node /x/hooks/gsd-context-monitor.js' }] },
-          { hooks: [{ type: 'command', command: 'node /x/hooks/gsd-context-monitor.js', timeout: MONITOR_BUDGET_S }] },
+          { matcher: 'Bash', hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-context-monitor.js' }] },
+          { hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-context-monitor.js', timeout: MONITOR_BUDGET_S }] },
           { matcher: 'Read' },
         ],
         [pre]: [
-          { matcher: 'Write|Edit', hooks: [{ type: 'command', command: 'node /x/hooks/gsd-prompt-guard.js', timeout: CUSTOM_BUDGET_S }] },
+          { matcher: 'Write|Edit', hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-prompt-guard.js', timeout: CUSTOM_BUDGET_S }] },
         ],
       },
     },
