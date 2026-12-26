@@ -324,3 +324,26 @@ describe('the scan of the tree', () => {
     assert.deepEqual(run(ROOT), []);
   });
 });
+
+// The expressions for a line of a code fence once matched one character in two ways (`$00`, `${$0}`), so
+// a line that failed at its end was tried 2^n ways. With these repetitions the old expressions would
+// never finish; the runner's own limit is what would report it.
+describe('a crafted line is judged at once', () => {
+  const N = 5000;
+  const assigns = 'P=".planning/config.json';
+  const commits = 'gsd_run query commit .planning/config.json ';
+  const CRAFTED = [
+    ['an assignment of braced variables', `${assigns}\${${'$0}${'.repeat(N)}\``, null],
+    ['an assignment of plain variables', `${assigns}$${'00$'.repeat(N)}\``, null],
+    ['a command with plain variables', `${commits}${'$00'.repeat(N)}\``, null],
+    ['a command with braced variables', `${commits}${'${0}'.repeat(N)}\``, null],
+    ['a command with plain variables in quotes', `${commits}"${'$00'.repeat(N)}"\``, null],
+    ['a command with braced variables in quotes', `${commits}"${'${0}'.repeat(N)}"\``, null],
+    ['a long default in braces', 'P="${GSD_WS:-$x}/config.json"', 'code-assigns-the-path'],
+    ['digits after a variable name', 'P="$ROOT00/.planning/config.json"', 'code-assigns-the-path'],
+    ['a command with variables', 'gsd_run query commit "$MSG00" ${FILE} .planning/config.json', 'code-hands-it-to-gsd'],
+  ];
+  for (const [name, line, rule] of CRAFTED) {
+    test(name, () => assert.deepEqual(rulesOf(bash(line)), [rule]));
+  }
+});
