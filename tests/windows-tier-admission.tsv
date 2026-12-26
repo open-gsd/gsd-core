@@ -54,7 +54,9 @@ tests/claude-md.test.cjs	baseline (#6551)
 tests/claude-orchestration-4747.test.cjs	baseline (#6551)
 tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compares real git status paths with the primary checkout's files, so path case and separators are real OS signal
 tests/cli-surface-host-router-locks.test.cjs	baseline (#6551)
+tests/cli-surface-last-verbs.test.cjs	#6090: joins the tier: runs the CLI against git projects with worktrees under the resolved temp directory to check that a refused call changes nothing
 tests/cli-surface-orchestration-gate-locks.test.cjs	#6089: joins the tier: runs the CLI against git projects whose printed paths differ on Windows, and branches on process.platform for rows that cannot run on win32
+tests/cli-surface-remaining-router-locks.test.cjs	#6090: joins the tier: runs the CLI against git projects under the resolved temp directory, and branches on process.platform for rows that run echo
 tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
 tests/close-phase-todos-padded-resolves.test.cjs	baseline (#6551)
@@ -380,6 +382,7 @@ tests/shell-command-projection-dispatch.test.cjs	baseline (#6551)
 tests/shell-command-projection-md-normalize.test.cjs	baseline (#6551)
 tests/shell-tool-guard-coverage.test.cjs	#6982: joins the tier: it runs the shipped commit, secret-read and workflow guards as real subprocesses (shell guard behavior only a real Windows lane proves)
 tests/ship-note-no-skip-token.test.cjs	baseline (#6551)
+tests/shipped-find-replacements.test.cjs	#7473: joins the tier: it runs the shipped file-listing snippets under real bash and zsh against real git trees with symlinks, shell, git and path behavior only a real Windows lane proves
 tests/shipped-reference-cites.test.cjs	baseline (#6551)
 tests/skill-manifest.test.cjs	baseline (#6551)
 tests/slug-derivation-drift-guard.test.cjs	baseline (#6551)
@@ -390,6 +393,7 @@ tests/state-io.test.cjs	#6146: joins the tier: its confinement cases create file
 tests/state-todos-render.test.cjs	baseline (#6551)
 tests/state-write-path-drift-guard.test.cjs	#5279: symlink-keyword matches the fs method name in fixture source text; no link is created and only node is spawned; the classifier has no per-file release and takes over-inclusion as safe (ADR-4641)
 tests/state.platform.test.cjs	baseline (#6551)
+tests/structural-pre-pass-fence.test.cjs	#7473: runs the shipped structural pre-pass fence under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/sub-repos-evaluation-scope-5867.test.cjs	baseline (#6551)
 tests/subject-first-line.platform.test.cjs	baseline (#6551)
 tests/tdd-gate-split-dispatch.test.cjs	#4696: runs the shipped execute-phase split-decision block under a real `bash` (runHook interpreter)

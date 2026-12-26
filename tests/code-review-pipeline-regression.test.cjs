@@ -2770,6 +2770,20 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
     } finally { cleanup(dir); }
   });
 
+  test('a dangling symlink at the ledger path is refused, and its target is not created',
+    { skip: process.platform === 'win32' }, () => {
+    const dir = mkPhase();
+    try {
+      const outside = path.join(dir, 'gone.txt');
+      fs.symlinkSync(outside, path.join(dir, '03-REVIEW-DISPOSITION.md'));
+      const res = runAt(dir);
+      assert.strictEqual(res.exitCode, 0);
+      assert.match(res.stdout, /not a regular file/);
+      assert.ok(!fs.existsSync(outside), 'the write does not go through the link');
+      assert.ok(fs.lstatSync(path.join(dir, '03-REVIEW-DISPOSITION.md')).isSymbolicLink());
+    } finally { cleanup(dir); }
+  });
+
   test('a FIFO at the ledger path is refused rather than blocking the phase forever', () => {
     const dir = mkPhase();
     try {

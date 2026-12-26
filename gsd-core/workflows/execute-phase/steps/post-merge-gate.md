@@ -59,7 +59,7 @@ fi
 # Resolve build command: project config > Xcode > Makefile > language sniff
 BUILD_CMD=$(gsd_run query config-get workflow.build_command --default "" --raw 2>/dev/null || true)
 if [ -z "$BUILD_CMD" ]; then
-  XCODEPROJ=$(find . -maxdepth 2 -name "*.xcodeproj" -not -path "*/node_modules/*" 2>/dev/null | head -1)
+  XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
   if [ -n "$XCODEPROJ" ]; then
     # Xcode project: get first scheme from xcodebuild -list -json
     XCODE_SCHEME=$(xcodebuild -list -json -project "$XCODEPROJ" 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('project',{}).get('schemes',[None])[0] or '')" 2>/dev/null || true)
@@ -100,7 +100,7 @@ if [ -z "$BUILD_CMD" ]; then
   elif [ -f "go.mod" ]; then
     BUILD_CMD="go build ./..."
   elif [ -f "pyproject.toml" ] || [ -f "requirements.txt" ]; then
-    BUILD_CMD="python -m py_compile $(find . -name '*.py' -not -path './.planning/*' -not -path './node_modules/*' | head -20 | tr '\n' ' ')"
+    BUILD_CMD="python -m py_compile $(git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -z -e '' -- ':(glob)**/*.py' ':(exclude,glob).planning/**' ':(exclude,glob)node_modules/**' 2>/dev/null | tr '\0' '\n' | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done | sed 's|^|./|' | head -20 | sed "s/'/'\\\\''/g; s/.*/'&'/" | tr '\n' ' ')"
   elif [ -f "package.json" ] && grep -q '"build"' package.json; then
     # #5346: the project's own package manager (packageManager field, then lockfile), npm if unresolved.
     BUILD_CMD=$(gsd_run query resolve-package-manager build --cwd . 2>/dev/null || echo "npm run build")
@@ -157,7 +157,7 @@ else
 TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw 2>/dev/null || true)
 TEST_SKIP_REASON=""  # #7190: set by an arm with nothing to run; a skip is never reported as a pass
 if [ -z "$TEST_CMD" ]; then
-  XCODEPROJ=$(find . -maxdepth 2 -name "*.xcodeproj" -not -path "*/node_modules/*" 2>/dev/null | head -1)
+  XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
   if [ -n "$XCODEPROJ" ]; then
     # Xcode project: reuse scheme + simulator resolved above (or re-detect)
     if [ -z "${XCODE_SCHEME:-}" ]; then

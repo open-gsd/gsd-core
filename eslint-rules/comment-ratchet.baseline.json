@@ -405,6 +405,9 @@
   "scripts/lib/shellcheck-fetch.cjs": {
     "block": 1
   },
+  "scripts/lib/shipped-command-scan.cjs": {
+    "block": 4
+  },
   "scripts/lint-allow-test-rule-refs.cjs": {
     "block": 8
   },
@@ -2417,9 +2420,6 @@
   "tests/helpers/shared-install-fixture.cjs": {
     "block": 2,
     "directive": 1
-  },
-  "tests/helpers/shipped-command-scan.cjs": {
-    "block": 4
   },
   "tests/helpers/spawn-timeout-recorder.cjs": {
     "block": 1

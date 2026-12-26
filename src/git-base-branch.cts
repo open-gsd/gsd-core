@@ -39,7 +39,10 @@ import { resolveProjectContext, requireProjectContext, probeGitTopLevel, type Pr
 import { sanitizeLabel } from './security.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
-const { error, ERROR_REASON } = io;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
+import cliSurface = require('./cli-surface.cjs');
+
+const { error, ERROR_REASON, printableArg } = io;
 const { loadConfig: loadConfigSeam } = configLoader;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -591,7 +594,14 @@ export function cmdGitBaseBranch(
   deps?: BaseBranchDeps
 ): string {
   requireProjectContext(ctx, 'cmdGitBaseBranch');
-  if (args[0] === '--is-protected') {
+  // `args` is the argv after `git base-branch`; the registry parse finds the flag, its value and the
+  // other words (#6090). A word before the flag, or without it, is refused by name.
+  const { flags, words } = cliSurface.readVerbArgs(['git', 'base-branch', ...args], 'git.base-branch', error);
+  const isProtected = flags['is-protected'] as string | null;
+  if (words.length > 0 && words[0] === args[0]) {
+    error(`Unknown flag for git.base-branch: ${printableArg(args[0])}`, ERROR_REASON.USAGE);
+  }
+  if (isProtected !== null) {
     if (args.length > 2) {
       error('Usage: git base-branch --is-protected [<branch>]', ERROR_REASON.USAGE);
     }
@@ -600,7 +610,7 @@ export function cmdGitBaseBranch(
     // call sites legitimately pass an explicit empty string: no protected
     // branch is named '', the answer is false, and that is not a fault worth
     // reporting. The flag with NO argument is a different thing — a caller bug
-    // that `args[1] ?? ''` used to collapse into the detached-HEAD case. Same
+    // that reading the value alone would collapse into the detached-HEAD case. Same
     // handling, but said out loud so the two can be told apart.
     //
     // This diagnostic deliberately does NOT state the answer. The empty branch
@@ -615,7 +625,7 @@ export function cmdGitBaseBranch(
       );
     }
     // git runs in the checkout; the effective config is read from the project root.
-    const status = resolveProtectedBranchStatus(resolveProjectContext(ctx.worktreeRoot, { explicit: ctx.worktreeRoot }), args[1] ?? '', deps, ctx);
+    const status = resolveProtectedBranchStatus(resolveProjectContext(ctx.worktreeRoot, { explicit: ctx.worktreeRoot }), isProtected, deps, ctx);
     if (status.rejectedProtectedBranches.length > 0) {
       writeDiagnostic(
         `⚠ git-base-branch: ignoring ${status.rejectedProtectedBranches.length} unusable ` +
@@ -638,9 +648,6 @@ export function cmdGitBaseBranch(
     const write = deps?.write ?? ((s: string) => process.stdout.write(s));
     write(rendered + '\n');
     return rendered;
-  }
-  if (args.length > 0) {
-    error(`Unknown flag for git.base-branch: ${args[0]}`, ERROR_REASON.USAGE);
   }
 
   const { baseBranch: configuredBase } = readEffectiveGitConfig(ctx, deps);

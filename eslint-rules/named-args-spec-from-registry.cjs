@@ -20,8 +20,18 @@
  *      to `.match/.matchAll/.search`
  *    - `new Set([... '--x' ...])` and `['--x', ...].includes/.indexOf(tok)`
  *
- * Not reported: the literal exactly `--` (end-of-options) and the generic
- * shape test `startsWith('--')`.
+ *    - `args|argv|rest .indexOf/.includes(x)` where `x` is an Identifier that no
+ *      `const` in scope binds to a string Literal (#6090: the flag name arrives
+ *      at run time, e.g. as a parameter of a local helper)
+ *
+ *    - `===`, `startsWith` and `case` with a `const` name, or a property of a
+ *      `const` object, that holds a `--x` string (also for the searches above)
+ *    - `args.slice(n).includes(x)` and `args.some(a => a === x)` with a name
+ *      given at run time
+ *
+ * Not reported: the literal exactly `--` (end-of-options), the generic shape test
+ * `startsWith('--')`, and a literal made only of `-` and `>` (a text marker such
+ * as `---` or `-->`, a trailing line break included).
  *
  * File scoping is done by eslint.config.mjs; the rule has no path logic.
  */
@@ -33,6 +43,11 @@ const REGEX_RECEIVER_METHODS = new Set(['test', 'exec']);
 const REGEX_ARGUMENT_METHODS = new Set(['match', 'matchAll', 'search']);
 const EQUALITY_OPS = new Set(['===', '==', '!==', '!=']);
 const FLAG_REGEX_SOURCE = /^\^--[A-Za-z]/;
+/** A text marker (`---`, `-->`), and the bare `--`: never a flag name. */
+const MARKER = /^[->]+(?:\r?\n)?$/;
+/** The names argv goes by, and the searches that read it. */
+const ARGV_NAMES = new Set(['args', 'argv', 'rest']);
+const ARGV_SEARCH_METHODS = new Set(['indexOf', 'includes']);
 
 /** Name of an Identifier callee or a non-computed member property, else null. */
 function calleeName(callee) {
@@ -56,12 +71,17 @@ function leadingText(node) {
   return null;
 }
 
+/** Whether a string Literal's text is a `--x` flag. */
+function isFlagText(text) {
+  return text !== null && text.startsWith('--') && !MARKER.test(text);
+}
+
 /** First `--x` (longer than the bare `--`) string Literal among an ArrayExpression's elements, else null. */
 function firstFlagElement(node) {
   if (!node || node.type !== 'ArrayExpression') return null;
   for (const element of node.elements) {
     const text = literalString(element);
-    if (text !== null && text.startsWith('--') && text !== '--') return text;
+    if (isFlagText(text)) return text;
   }
   return null;
 }
@@ -115,10 +135,74 @@ const rule = {
       return isSpecForCall(constInit(sourceCode.getScope(node), node));
     }
 
+    /** The string a `const` name, or a property of a `const` object, is written as. */
+    function constString(node) {
+      if (!node) return null;
+      if (node.type === 'MemberExpression' && !node.computed && node.object.type === 'Identifier') {
+        let init = constInit(sourceCode.getScope(node), node.object);
+        init = unwrap(init);
+        if (init?.type !== 'ObjectExpression') return null;
+        const property = init.properties.find((p) => p.type === 'Property' && !p.computed
+          && (p.key.name ?? p.key.value) === node.property.name);
+        return literalString(unwrap(property?.value));
+      }
+      return literalString(unwrap(constInit(sourceCode.getScope(node), node))) ?? destructuredString(node);
+    }
+
+    /** `x as const` and `Object.freeze(x)` as `x`. */
+    function unwrap(node) {
+      if (node?.type === 'TSAsExpression') return unwrap(node.expression);
+      return node?.type === 'CallExpression' && calleeName(node.callee) === 'freeze' ? unwrap(node.arguments[0]) : node;
+    }
+
+    /** `const [a, b] = LIST`, with LIST a `const` array: the string at the name's place. */
+    function destructuredString(node) {
+      const def = node.type === 'Identifier' ? findVariable(sourceCode.getScope(node), node.name)?.defs[0] : null;
+      if (def?.type !== 'Variable' || def.parent.kind !== 'const' || def.node.id.type !== 'ArrayPattern') return null;
+      const list = unwrap(constInit(sourceCode.getScope(def.node), def.node.init));
+      const index = def.node.id.elements.findIndex((element) => element?.name === node.name);
+      return list?.type === 'ArrayExpression' ? literalString(list.elements[index]) : null;
+    }
+
     function flagBoundTo(node) {
-      const init = constInit(sourceCode.getScope(node), node);
-      const text = literalString(init);
-      return text !== null && text.startsWith('--') && text !== '--' ? text : null;
+      const text = constString(node);
+      return isFlagText(text) ? text : null;
+    }
+
+    /** A flag written out here, or held in a constant. */
+    function flagOf(node) {
+      const text = literalString(node);
+      if (text !== null) return isFlagText(text) ? text : null;
+      return flagBoundTo(node);
+    }
+
+    /** `args`, `argv` or `rest`, or a `.slice(...)` of one. */
+    function isArgv(node) {
+      if (node.type === 'CallExpression' && calleeName(node.callee) === 'slice' && node.callee.type === 'MemberExpression') {
+        return isArgv(node.callee.object);
+      }
+      return node.type === 'Identifier' && ARGV_NAMES.has(node.name);
+    }
+
+    /** A name that no `const` string spells out. */
+    function isRuntimeName(node) {
+      return node?.type === 'Identifier' && constString(node) === null;
+    }
+
+    /** `args.indexOf(x)` with a name no `const` string spells out. */
+    function isRuntimeArgvSearch(node, method) {
+      return ARGV_SEARCH_METHODS.has(method) && isArgv(node.callee.object) && isRuntimeName(node.arguments[0]);
+    }
+
+    /** The name in `args.some(a => a === name)`, else null. */
+    function searchedBySome(node) {
+      const test = node.arguments[0];
+      if (!isArgv(node.callee.object) || test?.type !== 'ArrowFunctionExpression') return null;
+      const [param] = test.params;
+      const { body } = test;
+      if (param?.type !== 'Identifier' || body.type !== 'BinaryExpression' || !['===', '=='].includes(body.operator)) return null;
+      const [own, other] = body.left.name === param.name ? [body.left, body.right] : [body.right, body.left];
+      return own.name === param.name && isRuntimeName(other) ? other.name : null;
     }
 
     function checkRegexLiteral(regexNode, usage) {
@@ -151,16 +235,20 @@ const rule = {
           const text = leadingText(first);
           if (text !== null) {
             if (!text.startsWith('--')) return;
-            // A bare '--' string Literal is end-of-options; a template `--${x}` is a flag.
-            if (first.type === 'Literal' && text === '--') return;
+            // A bare '--' or a marker is no flag as a string Literal; a template `--${x}` is one.
+            if (first.type === 'Literal' && MARKER.test(text)) return;
             reportAdhoc(node, text);
             return;
           }
           const bound = flagBoundTo(first);
           if (bound !== null) reportAdhoc(node, bound);
+          else if (isRuntimeArgvSearch(node, name)) reportAdhoc(node, first.name);
         } else if (name === 'startsWith') {
-          const text = literalString(first);
-          if (text !== null && text.startsWith('--') && text.length > 2) reportAdhoc(node, text);
+          const text = flagOf(first);
+          if (text !== null) reportAdhoc(node, text);
+        } else if (name === 'some') {
+          const searched = searchedBySome(node);
+          if (searched !== null) reportAdhoc(node, searched);
         }
       },
 
@@ -171,15 +259,15 @@ const rule = {
       },
 
       SwitchCase(node) {
-        const text = literalString(node.test);
-        if (text !== null && text.startsWith('--') && text !== '--') reportAdhoc(node, text);
+        const text = flagOf(node.test);
+        if (text !== null) reportAdhoc(node, text);
       },
 
       BinaryExpression(node) {
         if (!EQUALITY_OPS.has(node.operator)) return;
         for (const side of [node.left, node.right]) {
-          const text = literalString(side);
-          if (text !== null && text.startsWith('--') && text !== '--') {
+          const text = flagOf(side);
+          if (text !== null) {
             reportAdhoc(node, text);
             return;
           }
