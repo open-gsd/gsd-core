@@ -33894,7 +33894,7 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
   }
   test('#7461: AUTH after planned-phase in the header layout stays an id', (t) => {
     // The planning `Last Activity` text is what says `AUTH` is an id.
-    const project = project7461(t, doc(...header('PAY'), '**Last Activity:** 2026-01-01'), CUSTOM);
+    const project = project7461(t, doc(...header('PAY'), '**Last Activity Description:** Working'), CUSTOM);
     state7461(project, 'planned-phase', ['--phase', 'AUTH']);
     const planned = fs.readFileSync(path.join(project.base, 'STATE.md'), 'utf8');
     assert.match(planned, /^\*\*Current Phase:\*\* AUTH$/m);

@@ -192,7 +192,7 @@ const { getFieldClassification, getFrontmatterBodySource, frontmatterKeyForBodyF
 // diffs against — see `declaredLeavesOf` below.
 const { FIELD_CLASSIFICATION } = stateTransitionMod;
 // #7461: the one reading and comparison of phase ids.
-const { statePhaseId, sameStatePhase, statePointerPhases, numberedIdAsWritten } = stateTransitionMod;
+const { statePhaseId, sameStatePhase, statePointerPhases, numberedIdAsWritten, PHASE_ACTIVITY } = stateTransitionMod;
 type StateTransitionIntent = stateTransitionMod.StateTransitionIntent;
 type StateTransitionDeps = stateTransitionMod.StateTransitionDeps;
 type StateTransitionResult = stateTransitionMod.StateTransitionResult;
@@ -8825,13 +8825,13 @@ function beginPhaseUnderLock(
   if (resolvePhaseIdConvention(ctx) === 'bracket') {
     const display = phaseDisplayFor(ctx, phase);
     if (result.updated.includes('Last Activity Description')) {
-      next = replaceStateBodyField(next, statePath, 'Last Activity Description', `${display} execution started`);
+      next = replaceStateBodyField(next, statePath, 'Last Activity Description', `${display} ${PHASE_ACTIVITY.started}`);
     }
     if (result.updated.includes('Current focus')) {
       next = replaceStateBodyField(next, statePath, 'Current focus', identity.name ? `${display} — ${identity.name}` : display);
     }
     const today = realClock.localToday();
-    const suffix = resumed ? 'execution resumed (wave continue)' : 'execution started';
+    const suffix = resumed ? `${PHASE_ACTIVITY.resumed} (wave continue)` : PHASE_ACTIVITY.started;
     next = replaceCurrentPositionFieldValue(
       next, statePath, 'Last Activity', `${today} — Phase ${phase} ${suffix}`, `${today} — ${display} ${suffix}`,
     );
@@ -8897,12 +8897,13 @@ function plannedPhaseUnderLock(
     const display = phaseDisplayFor(ctx, phase);
     if (result.updated.includes('Last Activity Description')) {
       next = replaceStateBodyField(
-        next, statePath, 'Last Activity Description', `${display} planning complete — ${change.plans || '?'} plans ready`,
+        next, statePath, 'Last Activity Description', `${display} ${PHASE_ACTIVITY.planned} — ${change.plans || '?'} plans ready`,
       );
     }
     const today = realClock.localToday();
     next = replaceCurrentPositionFieldValue(
-      next, statePath, 'Last Activity', `${today} — Phase ${phase} planning complete`, `${today} — ${display} planning complete`,
+      next, statePath, 'Last Activity', `${today} — Phase ${phase} ${PHASE_ACTIVITY.planned}`,
+      `${today} — ${display} ${PHASE_ACTIVITY.planned}`,
     );
   }
   const { hint, ...rest } = settlePhaseIdentity(content, next, statePath, phase, identity, 'READY TO EXECUTE', ctx);
@@ -8944,11 +8945,12 @@ function completePhaseUnderLock(
   };
   write('Status', `Phase ${phase} complete`);
   write('Last Activity', today);
-  write('Last Activity Description', `${display} marked complete`);
-  // A `Current Phase` line that writes the number another way takes the same text.
+  write('Last Activity Description', `${display} ${PHASE_ACTIVITY.completed}`);
+  // A `Current Phase` line whose text is not the id takes it.
   const current = stateExtractField(maskClosedFences(body), 'Current Phase');
-  const header = statePhaseId(current, read, subject);
-  if (header !== null && (numberedIdAsWritten(current, read) ?? header) !== phase) write('Current Phase', phase);
+  if (current !== null && (numberedIdAsWritten(current, read) ?? statePhaseId(current, read, subject)) !== phase) {
+    write('Current Phase', phase);
+  }
 
   const sections: string[] = [];
   let phaseLine = false;
@@ -8967,7 +8969,7 @@ function completePhaseUnderLock(
     };
     phaseLine = line(/^Phase:.*$/m, `Phase: ${phase} — COMPLETE`, 'Phase', `${phase} — COMPLETE`);
     line(/^Status:.*$/m, `Status: Phase ${phase} complete`, 'Status', `Phase ${phase} complete`);
-    const activity = `${today} — ${display} marked complete`;
+    const activity = `${today} — ${display} ${PHASE_ACTIVITY.completed}`;
     line(/^Last activity:.*$/im, `Last activity: ${activity}`, 'Last Activity', activity);
     body = body.slice(0, span.start) + position + body.slice(span.end);
     sections.push('Current Position');

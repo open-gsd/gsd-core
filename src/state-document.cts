@@ -1594,17 +1594,6 @@ export const STATUS_EXACT_TOKENS: Readonly<Record<string, string>> = Object.free
 } as const);
 
 /**
- * #4186: ANCHORED patterns for handler-written raw statuses whose text
- * carries a variable component (a phase number, a milestone version, a
- * #1070 completion glyph). Each pattern is matched against the same
- * normalized key as `STATUS_EXACT_TOKENS` (lowercased, trimmed,
- * whitespace-collapsed) and must match the WHOLE value — never a substring —
- * mirroring how `KNOWN_STATUS_PATTERNS` anchors its template-default checks.
- * `Executing Phase 5 — final stretch` (executor-appended prose) matches
- * NOTHING and passes through verbatim, the same discipline #1070 applies to
- * "Complete but needs manual QA".
- */
-/**
  * #7461: the statuses the phase commands write, the whole value, for every id
  * shape. Both lists below take them from here.
  */
@@ -1618,6 +1607,17 @@ const PHASE_STATUS_SHAPES: ReadonlyArray<readonly [RegExp, string]> = Object.fre
   [/^phase\s+\S+\s+complete$/, 'completed'],
 ] as const);
 
+/**
+ * #4186: ANCHORED patterns for handler-written raw statuses whose text
+ * carries a variable component (a phase number, a milestone version, a
+ * #1070 completion glyph). Each pattern is matched against the same
+ * normalized key as `STATUS_EXACT_TOKENS` (lowercased, trimmed,
+ * whitespace-collapsed) and must match the WHOLE value — never a substring —
+ * mirroring how `KNOWN_STATUS_PATTERNS` anchors its template-default checks.
+ * `Executing Phase 5 — final stretch` (executor-appended prose) matches
+ * NOTHING and passes through verbatim, the same discipline #1070 applies to
+ * "Complete but needs manual QA".
+ */
 export const STATUS_ANCHORED_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
   ...PHASE_STATUS_SHAPES,
   // milestoneCompleteCore writes `${version} milestone complete` (terminal,
