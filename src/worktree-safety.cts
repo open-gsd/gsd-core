@@ -1563,13 +1563,13 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
  * match as text. The folder itself is not followed when it is a link. null when that parent cannot be resolved
  * (unreadable, or a link leading nowhere), which matches no registration.
  */
-function registeredSpelling(resolved: string): string | null {
+function registeredSpelling(resolved: string, lstatSafe: (p: string) => fs.Stats | null): string | null {
   const rest = [path.basename(resolved)];
   for (let at = path.dirname(resolved); ; at = path.dirname(at)) {
     try {
       return path.join(fs.realpathSync.native(at), ...rest);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || path.dirname(at) === at || defaultLstatSafe(at) !== null) return null;
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || path.dirname(at) === at || lstatSafe(at) !== null) return null;
       rest.unshift(path.basename(at));
     }
   }
@@ -1638,27 +1638,36 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     return worktreeListSnapshot;
   };
   const resolveAgainstRepoRoot = (worktreePath: string): string => path.resolve(plan.repoRoot, worktreePath);
-  // Text first, so an entry that matches at once touches no disk.
-  const findRegistered = (listed: WorktreeListResult, target: string): WorktreeEntry | undefined => {
+  const lstatSafeWave = deps.lstatSafe || defaultLstatSafe;
+  // The entries whose removal this wave abandoned (#7318, see `pruneWave`).
+  const abandoned: { folder: string; result: WaveCleanupEntryResult; noted?: boolean }[] = [];
+  // Text first, so an entry that matches at once touches no disk. Real paths ask the disk a folder is on, and a disk
+  // that stopped answering blocks for good: only the one registration this entry can accept is resolved (same folder
+  // name, the entry's branch), and none for a branch whose removal was abandoned.
+  const findRegistered = (listed: WorktreeListResult, target: string, branch: string): WorktreeEntry | undefined => {
     if (!listed.ok) return undefined;
     const sameText = listed.entries.find((listedEntry) => resolveAgainstRepoRoot(listedEntry.path) === target);
     if (sameText) return sameText;
-    const spelled = registeredSpelling(target);
+    if (abandoned.some((left) => left.result.branch === branch)) return undefined;
+    const named = listed.entries.filter((listedEntry) =>
+      listedEntry.branch === branch && path.basename(resolveAgainstRepoRoot(listedEntry.path)) === path.basename(target));
+    if (named.length === 0) return undefined;
+    const spelled = registeredSpelling(target, lstatSafeWave);
     if (spelled === null) return undefined;
-    return listed.entries.find((listedEntry) => registeredSpelling(resolveAgainstRepoRoot(listedEntry.path)) === spelled);
+    return named.find((listedEntry) => registeredSpelling(resolveAgainstRepoRoot(listedEntry.path), lstatSafeWave) === spelled);
   };
 
   // `worktree_path` comes from the manifest verbatim and may be relative, while the
   // porcelain always reports absolute paths; git resolves the manifest form against
   // repoRoot (every call passes `-C <path>` with `cwd: plan.repoRoot`), so match it
   // the same way.
-  const registeredFor = (worktreePath: string): WorktreeEntry | undefined => {
+  const registeredFor = (worktreePath: string, branch: string): WorktreeEntry | undefined => {
     const target = resolveAgainstRepoRoot(worktreePath);
-    const fromSnapshot = findRegistered(snapshotWorktreeList(), target);
+    const fromSnapshot = findRegistered(snapshotWorktreeList(), target, branch);
     if (fromSnapshot) return fromSnapshot;
     // Absent from the snapshot: it may have been registered after the wave began.
     // A list that cannot be read yields no entry, which blocks — the fail-safe way.
-    return findRegistered(readWorktreeList(plan.repoRoot, { execGit }), target);
+    return findRegistered(readWorktreeList(plan.repoRoot, { execGit }), target, branch);
   };
 
   const statSyncRaw = deps.statSync || fs.statSync;
@@ -1679,7 +1688,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   // accepting call; callers that reject never read it.
   let lastAcceptedPrunableReason: string | null = null;
   const absentAndIdentified = (worktreePath: string, branch: string): boolean => {
-    const registered = registeredFor(worktreePath);
+    const registered = registeredFor(worktreePath, branch);
     if (!registered || registered.branch !== branch) return false;
     if (!confirmedGone(worktreePath)) return false;
     lastAcceptedPrunableReason = registered.prunable;
@@ -1726,7 +1735,6 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   // reads the ENCLOSING repository (usually the main checkout) instead of failing.
   // `lacksGitEntry` is asked before every in-folder git read; `halfRemoved` additionally
   // needs git's pre-prune registration to bind the path to the entry's branch.
-  const lstatSafeWave = deps.lstatSafe || defaultLstatSafe;
   const lacksGitEntry = (worktreePath: string): boolean => {
     const resolved = resolveAgainstRepoRoot(worktreePath);
     return lstatSafeWave(resolved) !== null && dotGitConfirmedAbsent(path.join(resolved, '.git'), lstatSafeWave);
@@ -1736,7 +1744,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     const stat = lstatSafeWave(resolved);
     if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) return false;
     if (!dotGitConfirmedAbsent(path.join(resolved, '.git'), lstatSafeWave)) return false;
-    const registered = registeredFor(worktreePath);
+    const registered = registeredFor(worktreePath, branch);
     if (!registered || registered.branch !== branch) return false;
     lastAcceptedPrunableReason = registered.prunable;
     return true;
@@ -1773,7 +1781,6 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   // entry's message. The reason starts with this process's id, which is how `reap-orphans` knows a lock's owner: a
   // wave killed before its unlock leaves a lock the reaper recovers, and a second running wave's lock is not ours.
   const abandonLockReason = `${process.pid} GSD abandoned the removal of this worktree (#7318)`;
-  const abandoned: { folder: string; result: WaveCleanupEntryResult; noted?: boolean }[] = [];
   // Whether the worktree of `branch` carries this wave's lock; null when the list does not tell. Matched by branch, so
   // that this matching does not look into the folder, which may sit on a disk that stopped answering; `git worktree
   // list` itself still looks for `.git` there.
@@ -2026,6 +2033,14 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         blockEntry(result, 'worktree_dirty', work.lines.join('\n'));
         continue; // #2852: isolate
       }
+    }
+
+    // #7318: the teardown of a half-removed folder refuses one reached through a link inside the repository. Ask before
+    // the merge, so that nothing is merged when the refusal is already certain. A folder that is gone needs no removal.
+    const linked = worktreeHalfRemoved ? linkedParentRefusal(plan.repoRoot, entry.worktree_path, lstatSafeWave) : null;
+    if (linked !== null) {
+      blockEntry(result, 'worktree_remove_failed', linked);
+      continue; // #2852: isolate
     }
 
     // #6917: read the PRIMARY's own uncommitted state before git is asked to
@@ -3839,6 +3854,12 @@ function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: Wo
 
 type HalfRemovedRemoval = { ok: true } | { ok: false; reason: string; stderr: string };
 
+/** Why a half-removed folder whose parent chain below the repository root holds a link stays, or null. */
+function linkedParentRefusal(repoRoot: string, worktreePath: string, lstatSafe: (p: string) => fs.Stats | null): string | null {
+  const linkedAt = firstNonDirectoryBelow(repoRoot, path.dirname(path.resolve(repoRoot, worktreePath)), lstatSafe);
+  return linkedAt === null ? null : `worktree ${worktreePath} kept: ${neutralizeName(linkedAt)} is not a real directory`;
+}
+
 /**
  * #6512 (ADR-5812 decision 8): remove the folder of a half-removed worktree (no `.git` entry, still registered) after
  * its branch merged. The folder is compared against the merged branch's tip with the decision 2, 3 and 4 checks (the
@@ -3867,10 +3888,8 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   const resolved = path.resolve(repoRoot, worktreePath);
   // The parent chain is checked as written, below the repository root, before it is canonicalised: the residue sweep
   // refuses a linked `.claude` or `.claude/worktrees`, and this path must not follow one either.
-  const linkedAt = firstNonDirectoryBelow(repoRoot, path.dirname(resolved), lstatSafe);
-  if (linkedAt !== null) {
-    return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree ${worktreePath} kept: ${neutralizeName(linkedAt)} is not a real directory` };
-  }
+  const linked = linkedParentRefusal(repoRoot, worktreePath, lstatSafe);
+  if (linked !== null) return { ok: false, reason: 'worktree_remove_failed', stderr: linked };
   const parentDir = canonicalPath(path.dirname(resolved));
   const dir = path.join(parentDir, path.basename(resolved));
   // The exact identity is read before the Number-typed stat, as the sweep does.
