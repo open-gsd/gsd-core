@@ -3995,9 +3995,11 @@ function pruneCore(
     (body) => {
       const keep: string[] = [], archive: string[] = [];
       for (const line of body.split('\n')) {
-        const tableRowMatch = line.match(/^\|\s*(\d+)\s*\|/);
+        // A bare phase number, or the `Phase <phase> P<plan>` label `state record-metric` writes (#7325). It writes
+        // `--phase` as given (`6`, `6A`, `06-02`, `06-api`), so only the leading number counts, as for Decisions.
+        const tableRowMatch = line.match(/^\|\s*(?:(\d+)|Phase\s+(\d+)[^\s|]*\s+P\d[^\s|]*)\s*\|/i);
         if (tableRowMatch) {
-          const rowPhase = parseInt(tableRowMatch[1], 10);
+          const rowPhase = parseInt(tableRowMatch[1] ?? tableRowMatch[2], 10);
           if (rowPhase <= cutoff) { archive.push(line); } else { keep.push(line); }
         } else {
           keep.push(line);
