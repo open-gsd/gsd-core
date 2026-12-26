@@ -554,7 +554,7 @@ function scanDebugSessions(debugPath: string): ScanOutcome<DebugSessionItem> {
     results.push({
       slug: sanitizeLabel(slug),
       status: sanitizeForDisplay(status),
-      updated: sanitizeForDisplay(fm.updated || fm.date || ''),
+      updated: sanitizeForDisplay(fmText(fm, 'updated', '').trim() || fmText(fm, 'date', '').trim()),
       hypothesis,
     });
   }
@@ -841,7 +841,7 @@ function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
     results.push({
       slug: sanitizeLabel(slug),
       status: sanitizeForDisplay(status),
-      updated: sanitizeForDisplay(fm.updated || fm.date || ''),
+      updated: sanitizeForDisplay(fmText(fm, 'updated', '').trim() || fmText(fm, 'date', '').trim()),
       title,
     });
   }
