@@ -9,6 +9,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const fc = require('fast-check');
 const { createTempDir, cleanup } = require('./helpers.cjs');
@@ -16,7 +17,8 @@ const { runMinimalInstall } = require('./helpers/install-shared.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { FIXTURE_HOOK_TIMEOUT_SECONDS } = require('./helpers/timeouts.cjs');
 const { isManagedHookCommand } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { registersHook } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
+const { buildHookCommand, registersHook } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
+const { gsdHookCallFile, gsdHookWorks } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const { cleanupOrphanedHooks } = require('../bin/install.js');
 
 const CHAIN = String.raw`"$(for n in "/usr/local/bin/node" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${'${n#/}'}" != "$n" ] || [ "${'${n#?:}'}" != "$n" ]; } && printf '%s' "$n" && break; done)"`;
@@ -63,6 +65,8 @@ const CODEX_TOML_SHAPES = [
   call('node /u/.codex/get-shit-done/hooks/gsd-update-check.js', { includeLegacyAliases: true }), // gsd-allow-legacy-name
   call('node /Users/John Doe/.codex/get-shit-done/hooks/gsd-update-check.js', // gsd-allow-legacy-name
     { includeLegacyAliases: true, installDir: '/Users/John Doe/.codex' }),
+  // The block an old installer wrote: the retired script by its name, outside a `hooks/` folder.
+  call('node /old/path/gsd-update-check.js', { includeLegacyAliases: true }),
 ];
 
 const CODEX_JSON_SHAPES = [
@@ -87,7 +91,6 @@ const OWNED_ONLY = [
   call('node /u/.claude/hooks/gsd-session-state.sh'),
   call('pwsh /u/.claude/hooks/gsd-write-guard.js'),
   call('bash', { args: ['/u/.claude/hooks/gsd-write-guard.js'] }),
-  call('node /old/path/gsd-update-check.js', { includeLegacyAliases: true }),
   call('"/home/a$b/bin/node" "/u/.claude/hooks/gsd-write-guard.js"'),
   call('"/home/a`b/bin/node" "/u/.claude/hooks/gsd-write-guard.js"'),
   call('"/home/%X%/bin/node" "/u/.codex/hooks/gsd-check-update.js"'),
@@ -589,5 +592,21 @@ describe('what else the review asked (#7539)', () => {
       const { stdout } = install(root, 'codex', ['--uninstall']);
       assert.ok(splitLines(stdout).some((line) => line.includes('kept an entry') && line.includes('gsd-check-update.js')), stdout);
     });
+  }
+});
+
+describe('what this install writes is read back as its own working call (#7539)', () => {
+  // The portable Windows form spells a folder under the home folder as `"$HOME/…"`.
+  for (const platform of ['linux', 'win32']) {
+    for (const portableHooks of [false, true]) {
+      for (const dir of [path.join(os.homedir(), '.claude'), '/srv/a b$c/.claude']) {
+        test(`${platform}, portable ${portableHooks}, ${path.basename(path.dirname(dir))}`, () => {
+          const command = buildHookCommand(dir, 'gsd-write-guard.js',
+            { platform, portableHooks, runtime: 'claude', homeDir: os.homedir() });
+          assert.strictEqual(gsdHookCallFile({ command }, { installDir: dir }), 'gsd-write-guard.js', command);
+          assert.strictEqual(gsdHookWorks({ command }, { installDir: dir }), true, command);
+        });
+      }
+    }
   }
 });
