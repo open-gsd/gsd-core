@@ -2659,6 +2659,8 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
     for (const command of [bash, `& ${bash}`]) {
       assertCalls(shared(t, `p${command.length}`).install, session(command), 'linux', 'gsd-session-state.sh', 1);
     }
+    const encoded = '"C:/Program Files/Git/bin/bash.exe" "\\"$CLAUDE_PROJECT_DIR\\"/.claude/hooks/gsd-session-state.sh"';
+    assertCalls(shared(t, 'local', { isGlobal: false }).install, session(encoded), 'win32', 'gsd-session-state.sh', 1);
     for (const platform of ['linux', 'win32']) {
       const { configDir, install } = shared(t, `a b ${platform}`);
       const command = `bash ${configDir.replace(/\\/g, '/')}/hooks/gsd-session-state.sh`;
