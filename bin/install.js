@@ -12266,8 +12266,13 @@ function antigravityInstallPreflight(isGlobal, runtime, targetDir) {
   hooksSurface.antigravityHooksJsonInstallPreflight(antigravityHooksJsonDir(isGlobal, dir), dir, path.join(__dirname, '..'), {
     platform: process.platform,
     contextWarnings: runtimeSupportsContextWarnings(runtime),
-    portableHooks: hasPortableHooks,
+    portableHooks: hasPortableHooks || hooksSurface.keepsPortableAntigravityHooks(antigravityHooksJsonDir(isGlobal, dir), dir),
   });
+}
+
+/** #7539: say that an install stays portable without the flag, and how to change that. */
+function notePortableKept(where) {
+  console.log(`  ${yellow}i${reset}  ${where} holds portable hook commands, so this install stays portable (--portable-hooks); to change that, uninstall, then install without the flag`);
 }
 
 /** The text of a clean refusal: its message, then any rollback that failed (an uncaught throw would have shown them). */
@@ -14704,8 +14709,10 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       if (removeCommonJsMarker(kimiHooksRoot)) {
         console.log(`  ${green}✓${reset} Removed stale package.json from ${kimiHooksRoot} (pre-#2544 marker)`);
       }
-      const kimiHookOpts = { portableHooks: hasPortableHooks, runtime };
       const kimiHooksTomlPath = path.join(kimiHooksRoot, 'config.toml');
+      const keptPortable = !hasPortableHooks && hooksSurface.keepsPortableKimiHooks(kimiHooksTomlPath, kimiHooksRoot);
+      if (keptPortable) notePortableKept(kimiHooksTomlPath);
+      const kimiHookOpts = { portableHooks: hasPortableHooks || keptPortable, runtime };
       const kimiHooksResult = writeKimiHooksToml(kimiHooksTomlPath, kimiHooksRoot, { hookOpts: kimiHookOpts, contextWarnings: runtimeSupportsContextWarnings(runtime) });
       configuredEntrypoints.push(...kimiHooksResult.configuredEntrypoints);
       if (kimiHooksResult.changed) {
@@ -14967,7 +14974,13 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   const settingsEntrypoints = [];
   // #7539: one decision per install, from the entries that are there: a --portable-hooks install stays portable when it
   // is reinstalled without the flag, its missing rows included (#3662).
-  const portableHooks = hasPortableHooks || (isGlobal && hooksSurface.keepsPortableHooks(settings, targetDir));
+  // Antigravity keeps its hooks in hooks.json, so that file is asked too.
+  const antigravityKept = plan.hooksSurface === 'antigravity-hooks-json'
+    && hooksSurface.keepsPortableAntigravityHooks(antigravityHooksJsonDir(isGlobal, targetDir), targetDir);
+  const keptPortable = !hasPortableHooks
+    && (antigravityKept || (isGlobal && hooksSurface.keepsPortableHooks(settings, targetDir)));
+  if (keptPortable) notePortableKept(antigravityKept ? 'hooks.json' : settingsFileName);
+  const portableHooks = hasPortableHooks || keptPortable;
   const hookOpts = {
     portableHooks,
     runtime,
@@ -14980,6 +14993,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // filter below already discards entries no hook actually references.
     configuredEntrypoints: settingsEntrypoints,
   };
+  // #7539: all or nothing: the calls that are already there take the portable command too. A local install's commands
+  // go through $CLAUDE_PROJECT_DIR and have no portable form.
+  if (portableHooks && isGlobal && hooksSurface.makeHooksPortable(settings, targetDir,
+    (hookFile, statusLine) => buildHookCommand(targetDir, hookFile, { ...hookOpts, statusLine }))) {
+    console.log(`  ${green}✓${reset} Rewrote GSD hook commands to their portable form (#7539)`);
+  }
   // #2979: local-install hook commands also use a runner GUI/minimal-PATH
   // runtimes can resolve. Bare `node` fails when the host launches the
   // runtime with a stripped PATH (Finder/Antigravity/etc) — #3662 replaces
@@ -15094,9 +15113,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   });
   // #7539: calls of GSD scripts that have no file here stay; say so on every install.
   if (plan.hooksSurface === 'settings-json') {
-    // --force-statusline replaces the statusLine below, so it is not one that stays.
-    const written = forceStatusline ? { hooks: settings.hooks } : settings;
-    hooksSurface.noteMissingScriptCalls(written, settingsFileName, { installDir: targetDir, isGlobal });
+    // The statusLine gets its line in finishInstall, once it is decided whether it is replaced.
+    hooksSurface.noteMissingScriptCalls({ hooks: settings.hooks }, settingsFileName, { installDir: targetDir, isGlobal });
     if (shared) hooksSurface.noteMissingScriptCalls(shared, 'settings.json', { installDir: targetDir, isGlobal });
   }
   if (!contextWarnings) {
@@ -15109,7 +15127,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     const antigravityResult = hooksSurface.writeAntigravityHooksJson(antigravityHooksJsonDir(isGlobal, targetDir), targetDir, src, {
       platform: process.platform,
       contextWarnings,
-      portableHooks: hasPortableHooks,
+      portableHooks,
     });
     configuredEntrypoints.push(...antigravityResult.configuredEntrypoints);
     console.log(antigravityResult.changed
@@ -15349,6 +15367,11 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
       };
       console.log(`  ${green}✓${reset} Configured statusline`);
     }
+  }
+
+  if (settings && plan.hooksSurface === 'settings-json') {
+    hooksSurface.noteMissingScriptCalls({ statusLine: settings.statusLine }, path.basename(settingsPath),
+      { installDir: configDir, isGlobal });
   }
 
   // Register the opt-in update banner (#2795) when the user accepted the

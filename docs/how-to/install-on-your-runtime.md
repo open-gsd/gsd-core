@@ -60,7 +60,7 @@ GSD registers the following Claude Code hook events automatically on install:
 
 A reinstall restores the full coverage of GSD's guard hooks. If you narrowed the matcher of one (for example the prompt guard to `Edit` only), it is widened back and a line says so. An entry GSD would not write today (with a condition such as `if` or `async`, in `args` form, or calling another path) stays, and GSD adds its own hook beside it, with a line that says the script may run twice. A wider matcher and your own `timeout` stay.
 
-GSD changes and removes only hooks that call its scripts in the folder being installed, or a script that no longer exists. A hook that calls a GSD script in another folder, or through a variable GSD cannot resolve, stays as written. In the shared `.claude/settings.json`, which GSD reads beside `settings.local.json`, an entry that calls a missing script outside that folder stays too, on install and on uninstall. A call of a GSD script at a path with no file stays as written, the `statusLine` too: the folder may have been renamed, or another machine may use the same settings file under that path. Every install that finds such calls prints one line with their number. Remove them if the folder was renamed or moved.
+GSD changes and removes only hooks that call its scripts in the folder being installed, or a script that no longer exists. A hook that calls a GSD script in another folder, or through a variable GSD cannot resolve, stays as written. In the shared `.claude/settings.json`, which GSD reads beside `settings.local.json`, an entry that calls a missing script outside that folder stays too, on install and on uninstall. A call of a GSD script at a path with no file stays as written (command, matcher and timeout), the `statusLine` too: the folder may have been renamed, or another machine may use the same settings file under that path. Every install that finds such calls prints one line with their number. Remove them from the file if the folder was renamed or moved. If another machine uses the folder under that path, remove them, then reinstall with `--portable-hooks`.
 
 One exception: a global uninstall in your home folder, for a runtime whose local install writes the same settings file (for example Qwen Code), also removes `$CLAUDE_PROJECT_DIR/<config folder>/hooks/gsd-*` calls, and prints a line for each script. If a project has its own hook spelled that way, add it again.
 
@@ -589,10 +589,20 @@ the installer (#3662): portable installs route through a staged
 node`, then the well-known layouts); non-portable installs carry an equivalent inline
 fallback chain. The install-time path is always tried first, so GUI launches with a
 minimal `PATH` keep working, and a bare `node` lookup is never depended on. Re-running
-install or update from any of the environments converges stale runner paths — no mixed
-state where some hooks work in one environment and the rest in another. A global install
-whose settings already hold a portable hook stays portable when it is re-run or updated
-without the flag, missing hooks included.
+install or update from any of the environments converges stale runner paths, for the calls
+whose script is there on that machine — no mixed state where some hooks work in one
+environment and the rest in another. A portable global install rewrites every one of GSD's
+own working calls to its portable form, the `.sh` hooks and the statusline included (on
+Windows the Claude statusline keeps an absolute path). Your own entries (with a condition or
+`args`, or doing more than calling the script), calls in another folder and calls of a path
+with no file stay as written.
+
+A global install, Kimi and Antigravity included, stays portable when it is re-run or updated
+without the flag, and says so, if its hooks already hold a command that only a portable
+install writes (the `gsd-node-runner.sh` resolver, or a PowerShell command with a `$HOME`
+path), or if there are at least two of GSD's own calls and every one of them is a `$HOME`
+path, as older versions wrote them. One `$HOME` path written by hand among absolute ones
+changes nothing. To go back to absolute paths, uninstall, then install without the flag.
 
 On Windows, Claude's managed JavaScript hooks are always PowerShell commands (carrying an
 explicit `shell: "powershell"`), portable installs included, so they work with or without Git
@@ -601,7 +611,7 @@ portable installs spell the script path `$HOME`-relative. The statusline is writ
 `powershell -NoProfile -Command "…"`, which Git Bash and PowerShell both run, because a statusline
 has no `shell` key. The bash resolver is used on POSIX hosts and for non-Claude runtimes. A config
 root shared between Windows and WSL holds the form of whichever environment ran the last install:
-re-running install or update on Linux rewrites the PowerShell entries (and drops their `shell` key)
+re-running install or update on Linux rewrites the PowerShell entries whose script is there (and drops their `shell` key)
 back to the bash form.
 
 To pin down which node a given environment picks, run the resolver directly with

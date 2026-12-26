@@ -2817,16 +2817,14 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
-         "timeout": 10
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js"
         }
-       ],
-       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task"
+       ]
       }
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "matcher": "Write",
        "hooks": [
         {
          "type": "command",
@@ -2838,7 +2836,7 @@
      "SessionStart": []
     }
    },
-   "stdout": "  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated workflow guard hook matcher",
+   "stdout": "",
    "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  PreToolUse: an entry for gsd-workflow-guard.js is there, but GSD did not find the script — the entry is left as it is and may not run\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target"
   },
   "local/seed-partial-migrations": {
@@ -11274,16 +11272,14 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
-         "timeout": 10
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js"
         }
-       ],
-       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task"
+       ]
       }
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "matcher": "Write",
        "hooks": [
         {
          "type": "command",
@@ -11299,7 +11295,7 @@
      "FileChanged": []
     }
    },
-   "stdout": "  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated workflow guard hook matcher",
+   "stdout": "",
    "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped autopause resume hook — gsd-resume-hook.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  PreToolUse: an entry for gsd-workflow-guard.js is there, but GSD did not find the script — the entry is left as it is and may not run\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target\n  ⚠  Skipped SubagentStop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped PreCompact hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-pause-hook.js not found at target\n  ⚠  Skipped FileChanged hook — gsd-config-reload.js not found at target"
   },
   "local/seed-partial-migrations": {
@@ -15861,16 +15857,14 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
-         "timeout": 10
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js"
         }
-       ],
-       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task"
+       ]
       }
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "matcher": "Write",
        "hooks": [
         {
          "type": "command",
@@ -15886,7 +15880,7 @@
      "SubagentStart": []
     }
    },
-   "stdout": "  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated workflow guard hook matcher",
+   "stdout": "",
    "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  PreToolUse: an entry for gsd-workflow-guard.js is there, but GSD did not find the script — the entry is left as it is and may not run\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target\n  ⚠  Skipped SubagentStop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped PreCompact hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped SubagentStart hook — gsd-context-monitor.js not found at target"
   },
   "local/seed-partial-migrations": {
@@ -19566,16 +19560,14 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
-         "timeout": 10
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js"
         }
-       ],
-       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task"
+       ]
       }
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "matcher": "Write",
        "hooks": [
         {
          "type": "command",
@@ -19587,7 +19579,7 @@
      "SessionStart": []
     }
    },
-   "stdout": "  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated workflow guard hook matcher",
+   "stdout": "",
    "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  PreToolUse: an entry for gsd-workflow-guard.js is there, but GSD did not find the script — the entry is left as it is and may not run\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target"
   },
   "local/seed-partial-migrations": {
@@ -23857,16 +23849,14 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
-         "timeout": 10
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js"
         }
-       ],
-       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task"
+       ]
       }
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "matcher": "Write",
        "hooks": [
         {
          "type": "command",
@@ -23882,7 +23872,7 @@
      "SubagentStart": []
     }
    },
-   "stdout": "  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated workflow guard hook matcher",
+   "stdout": "",
    "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  PreToolUse: an entry for gsd-workflow-guard.js is there, but GSD did not find the script — the entry is left as it is and may not run\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target\n  ⚠  Skipped SubagentStop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped PreCompact hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped SubagentStart hook — gsd-context-monitor.js not found at target"
   },
   "local/seed-partial-migrations": {

@@ -962,6 +962,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
         if (gsdHookCallFile(h, { installDir: opts.installDir }) === null) continue;
         // #7539: a team's script, another install's and a path that cannot be resolved here keep their runner.
         if (opts.installDir && !isThisInstallsHook(h, opts.installDir, Boolean(opts.isGlobal))) continue;
+        if (isGoneCall(h, opts.installDir, Boolean(opts.isGlobal))) continue;
 
         if (!usePowerShell && platform !== 'win32') {
           // #5850: a PowerShell entry on a POSIX host (a config root shared with
@@ -1126,6 +1127,7 @@ function reconcileManagedShellHookCommands(
         if (gsdHookCallFile(h, { installDir: opts.installDir }) === null) continue;
         // #7539: a script of another folder stays as written: it is that install's, or the user's.
         if (opts.installDir && !isThisInstallsHook(h, opts.installDir, Boolean(opts.isGlobal))) continue;
+        if (isGoneCall(h, opts.installDir, Boolean(opts.isGlobal))) continue;
         // Strict `[runner ]<script>` shape: an optional single runner token
         // (bare, 'single-quoted', or "double-quoted") followed by the script
         // token. Anything else (env prefixes, extra flags, pipelines) does not
@@ -3913,8 +3915,8 @@ function noteMissingScriptCalls(settings: any, fileName: string,
     && gsdScriptPlace(h as Record<string, unknown>, installDir, isGlobal) === 'gone';
   const say = (what: string, left: 'it' | 'them'): void => {
     const advice = isGlobal
-      ? `remove ${left} if the config folder was renamed, or reinstall with --portable-hooks if another machine uses this folder under that path`
-      : `remove ${left} if the folder was renamed or moved`;
+      ? `remove ${left} from the file; if another machine uses this folder under that path, then reinstall with --portable-hooks`
+      : `remove ${left} from the file if the folder was renamed or moved`;
     console.log(`  ${yellow}⚠${reset}  ${fileName}: ${what} at a path where there is no file here — left as ${left === 'it' ? 'it is' : 'they are'}; ${advice}`);
   };
   const count = Object.values((settings?.hooks || {}) as Record<string, unknown>)
@@ -3926,17 +3928,97 @@ function noteMissingScriptCalls(settings: any, fileName: string,
 }
 
 /**
- * #7539, #3662: whether the settings already hold a --portable-hooks install: an own JavaScript hook that runs and is
- * written as that install writes it (a `$HOME` script path, or the gsd-node-runner.sh resolver). Asked once per install,
- * so that a reinstall without the flag keeps every command portable.
+ * #7539: a call with no file on this machine is left exactly as written: another machine that shares the file may run
+ * it, so nothing here changes its command, timeout or matcher.
+ */
+function isGoneCall(h: HookEntry | undefined, installDir: string | undefined, isGlobal: boolean): boolean {
+  return Boolean(h) && Boolean(installDir)
+    && gsdScriptPlace(h as unknown as Record<string, unknown>, installDir as string, isGlobal) === 'gone';
+}
+
+/** The hooks of every event, and the statusLine. */
+function settingsCalls(settings: any): HookEntry[] {
+  const hooks = Object.values((settings?.hooks || {}) as Record<string, unknown>).flatMap(hooksOfGroups);
+  return [...hooks, settings?.statusLine].filter((h) => Boolean(h) && typeof h === 'object') as HookEntry[];
+}
+
+/** A plain, unconditional, working call of a GSD script of this global install: the file it calls, else null. */
+function ownWorkingCall(h: HookEntry, installDir: string): string | null {
+  if (!runsEveryTime(h) || hasArgs(h as unknown as Record<string, unknown>) || !gsdHookWorks(h, { installDir })
+    || gsdScriptPlace(h, installDir, true) !== 'own') return null;
+  return gsdHookCallFile(h, { installDir });
+}
+
+/**
+ * #7539, #3662: whether the settings already hold a --portable-hooks install: an own call in a form only GSD writes
+ * (the gsd-node-runner.sh resolver, or PowerShell with a `$HOME` path), or, as older versions wrote it, at least two own
+ * calls and every one of them a `$HOME` path. One hand-written `$HOME` call among others says nothing. Asked once per
+ * install, so that a reinstall without the flag keeps every command portable.
  */
 function keepsPortableHooks(settings: any, installDir: string): boolean {
-  return Object.values((settings?.hooks || {}) as Record<string, unknown>).some((entries) => hooksOfGroups(entries).some((h) => {
-    if (!h || !runsEveryTime(h) || hasArgs(h) || !gsdHookCallFile(h, { installDir })?.endsWith('.js')
-      || !gsdHookWorks(h, { installDir }) || gsdScriptPlace(h, installDir, true) !== 'own') return false;
-    return (gsdHookCallPath(h, { installDir }) as string).startsWith('$HOME/')
-      || RESOLVER_RUNNER_COMMAND.test(String(h['command']).trim());
-  }));
+  const home = settingsCalls(settings).filter((h) => ownWorkingCall(h, installDir) !== null).map((h) => {
+    const command = String(h.command).trim();
+    const spelled = (gsdHookCallPath(h, { installDir }) as string).startsWith('$HOME/');
+    return { spelled, gsdOnly: RESOLVER_RUNNER_COMMAND.test(command) || (spelled && isPowerShellRunnerCommand(command)) };
+  });
+  return home.some((call) => call.gsdOnly) || (home.length > 1 && home.every((call) => call.spelled));
+}
+
+/** keepsPortableHooks for Antigravity's hooks.json, whose commands run the adapter with arguments. */
+function keepsPortableAntigravityHooks(hooksJsonDir: string, targetDir: string): boolean {
+  let current: unknown;
+  try {
+    current = JSON.parse(fs.readFileSync(path.join(hooksJsonDir, 'hooks.json'), 'utf8'));
+  } catch {
+    return false; // no file, or one the preflight refuses
+  }
+  if (!current || typeof current !== 'object') return false;
+  return Object.entries(current as Record<string, unknown>).some(([key, value]) =>
+    isManagedAntigravityHook(key, value, path.join(targetDir, 'hooks'))
+    && antigravityHandlerCommands(value).some((command) => RESOLVER_RUNNER_COMMAND.test(command.trim())));
+}
+
+/** keepsPortableHooks for Kimi's config.toml: the commands of GSD's own block. */
+function keepsPortableKimiHooks(configPath: string, hooksRoot: string): boolean {
+  let content: string;
+  try {
+    content = fs.readFileSync(configPath, 'utf8');
+  } catch {
+    return false;
+  }
+  const begin = content.indexOf(KIMI_HOOKS_TOML_MARKER_BEGIN);
+  const end = content.indexOf(KIMI_HOOKS_TOML_MARKER_END, begin);
+  if (begin === -1 || end === -1) return false;
+  const hooks = [...content.slice(begin, end).matchAll(/^command = (".*")\r?$/gm)].flatMap((found) => {
+    try {
+      return [{ type: 'command', command: JSON.parse(found[1]) as string }]; // the escapes GSD writes are JSON's
+    } catch {
+      return [];
+    }
+  });
+  return keepsPortableHooks({ hooks: { kimi: [{ hooks }] } }, hooksRoot);
+}
+
+/**
+ * #7539: a portable install is portable throughout. Every own, unconditional, working call of a GSD script gets the
+ * command this install writes for it (`build`); timeout, matcher and position stay. Returns whether anything changed.
+ */
+function makeHooksPortable(settings: any, installDir: string,
+  build: (file: string, statusLine: boolean) => string | null): boolean {
+  let changed = false;
+  for (const h of settingsCalls(settings)) {
+    const file = ownWorkingCall(h, installDir);
+    if (file === null || !fs.existsSync(path.join(installDir, 'hooks', file))) continue;
+    const command = build(file, h === settings.statusLine);
+    if (!command) continue;
+    const shell = isPowerShellRunnerCommand(command) ? 'powershell' : undefined;
+    if (h.command === command && h.shell === shell) continue;
+    h.command = command;
+    if (shell) h.shell = shell;
+    else delete h.shell;
+    changed = true;
+  }
+  return changed;
 }
 
 function hasArgs(h: Record<string, unknown>): boolean {
@@ -3967,7 +4049,7 @@ function noteReliedOnEntry(entries: any[], event: string, file: string, installD
 function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string | undefined,
   indexOfEntries: () => ReturnType<typeof indexHooks>, installDir: string, isGlobal: boolean): boolean {
   const mine: HookEntry[] = entry.hooks.filter((h: HookEntry) => callsRowScript(h, stem, installDir)
-    && isThisInstallsHook(h, installDir, isGlobal));
+    && isThisInstallsHook(h, installDir, isGlobal) && !isGoneCall(h, installDir, isGlobal));
   if (mine.length === 0) return false;
   const rest = entry.hooks.filter((h: HookEntry) => !mine.includes(h));
   const index = indexOfEntries();
@@ -4057,7 +4139,8 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
     let migrated = false;
     for (const h of entry.hooks) {
       // `counts` takes only a call of this install's own script (ownScript).
-      if (callsRowScript(h as HookEntry, stem, installDir) && counts(h as Record<string, unknown>) && !h.timeout) {
+      if (callsRowScript(h as HookEntry, stem, installDir) && counts(h as Record<string, unknown>) && !h.timeout
+        && !isGoneCall(h as HookEntry, installDir, isGlobal)) {
         h.timeout = timeout;
         migrated = true;
       }
@@ -4181,6 +4264,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
         if (
           BLOCKING_GUARD_NAMES.some((name) => callsRowScript(h, name, targetDir)) &&
           isThisInstallsHook(h, targetDir, opts.isGlobal) &&
+          !isGoneCall(h, targetDir, opts.isGlobal) &&
           h.timeout === 5
         ) {
           h.timeout = BLOCKING_GUARD_TIMEOUT_S;
@@ -4951,6 +5035,9 @@ export = {
   noteMentioningHooks,
   noteMissingScriptCalls,
   keepsPortableHooks,
+  keepsPortableAntigravityHooks,
+  keepsPortableKimiHooks,
+  makeHooksPortable,
   noteReliedOnEntry,
   noteKeptHooks,
   rewriteLegacyManagedNodeHookCommands,
