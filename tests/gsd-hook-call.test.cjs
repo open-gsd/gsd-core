@@ -1058,7 +1058,7 @@ describe('what this install writes is read back as its own working call (#7539)'
           const command = buildHookCommand(dir, 'gsd-write-guard.js',
             { platform, portableHooks, runtime: 'claude', homeDir: os.homedir() });
           assert.strictEqual(gsdHookCallFile({ command }, { installDir: dir }), 'gsd-write-guard.js', command);
-          assert.strictEqual(gsdHookWorks({ command }, { installDir: dir, powerShell: platform === 'win32' }), true, command);
+          assert.strictEqual(gsdHookWorks({ command }, { installDir: dir }), true, command);
         });
       }
     }
@@ -1083,8 +1083,7 @@ describe('what this install writes is read back as its own working call (#7539)'
           const dir = `/srv/${name}/.${runtime}`;
           const command = buildHookCommand(dir, file, { platform, runtime, homeDir: os.homedir() });
           assert.strictEqual(gsdHookCallFile({ command }, { installDir: dir }), file, command);
-          const powerShell = runtime === 'claude' && platform === 'win32';
-          assert.strictEqual(gsdHookWorks({ command }, { installDir: dir, powerShell }), true, command);
+          assert.strictEqual(gsdHookWorks({ command }, { installDir: dir }), true, command);
         });
       }
     }
@@ -2242,16 +2241,16 @@ describe('one hand-written $HOME call among PowerShell calls does not make an in
           : { type: 'command', command: buildHookCommand(configDir, file, WIN32), shell: 'powershell' }));
         const settings = { hooks: { PreToolUse: [{ hooks }] } };
 
-        assert.strictEqual(keepsPortableHooks(settings, configDir, true), byHand === FILES.length, 'as written');
+        assert.strictEqual(keepsPortableHooks(settings, configDir), byHand === FILES.length, 'as written');
         rewriteLegacyManagedNodeHookCommands(settings, 'runner', { ...WIN32, installDir: configDir, isGlobal: true });
-        assert.strictEqual(keepsPortableHooks(settings, configDir, true), portableFile, 'after the runner rewrite');
+        assert.strictEqual(keepsPortableHooks(settings, configDir), portableFile, 'after the runner rewrite');
       });
     }
   }
 });
 
 describe('PowerShell reads a `$` or `~` in single quotes as a plain character (#7539)', () => {
-  const runs = (argument) => gsdHookWorks(call(`${PS_HEAD}${argument}${PS_TAIL}`), { powerShell: true });
+  const runs = (argument) => gsdHookWorks(call(`${PS_HEAD}${argument}${PS_TAIL}`), {});
   test('so a single-quoted $HOME, $env or ~ path does not run the script, and the expanding forms do', () => {
     for (const literal of ["'$HOME/.claude/hooks/gsd-check-update.js'", "'$env:CLAUDE_PROJECT_DIR/.claude/hooks/gsd-check-update.js'",
       "'~/.claude/hooks/gsd-check-update.js'"]) {
@@ -2283,11 +2282,11 @@ describe('PowerShell sets $HOME and $env:CLAUDE_PROJECT_DIR, not $env:HOME or $C
   test('the spellings GSD writes run the script, their mirror images are read and do not, others are not read', () => {
     for (const [argument] of RUNS) {
       assert.strictEqual(gsdHookCallFile(hook(argument), {}), 'gsd-check-update.js', argument);
-      assert.strictEqual(gsdHookWorks(hook(argument), { powerShell: true }), true, argument);
+      assert.strictEqual(gsdHookWorks(hook(argument), {}), true, argument);
     }
     for (const argument of DOES_NOT_RUN) {
       assert.strictEqual(gsdHookCallFile(hook(argument), {}), 'gsd-check-update.js', argument);
-      assert.strictEqual(gsdHookWorks(hook(argument), { powerShell: true }), false, argument);
+      assert.strictEqual(gsdHookWorks(hook(argument), {}), false, argument);
     }
     for (const [argument] of NOT_READ) assert.strictEqual(gsdHookCallFile(hook(argument), {}), null, argument);
   });
@@ -2367,7 +2366,7 @@ describe('PowerShell sets $HOME and $env:CLAUDE_PROJECT_DIR, not $env:HOME or $C
     write(path.join(configDir, 'hooks', 'gsd-check-update.js'), '');
     for (const [start, portable] of [['"$env:HOME', false], ['"$HOME', true]]) {
       const settings = { hooks: { SessionStart: [{ hooks: [hook(`${start}/${SCRIPT}"`)] }] } };
-      assert.strictEqual(keepsPortableHooks(settings, configDir, true), portable, start);
+      assert.strictEqual(keepsPortableHooks(settings, configDir), portable, start);
     }
   });
 });
@@ -2398,7 +2397,7 @@ describe('an absolute statusLine does not count against a portable install (#753
       for (const settings of [{ hooks: { PreToolUse: [{ hooks }] } }, { hooks: { PreToolUse: [{ hooks }] }, statusLine }]) {
         const copy = structuredClone(settings);
         rewriteLegacyManagedNodeHookCommands(copy, 'runner', { ...WIN32, installDir: configDir, isGlobal: true });
-        assert.strictEqual(keepsPortableHooks(copy, configDir, true), portable, `statusLine: ${Boolean(copy.statusLine)}`);
+        assert.strictEqual(keepsPortableHooks(copy, configDir), portable, `statusLine: ${Boolean(copy.statusLine)}`);
       }
     });
   }
@@ -2414,7 +2413,7 @@ describe('an absolute statusLine does not count against a portable install (#753
       statusLine: { type: 'command', command: buildHookCommand(configDir, 'gsd-statusline.js', { ...WIN32, statusLine: true }) },
     };
     rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { platform: 'linux', runtime: 'claude', installDir: configDir, isGlobal: true });
-    assert.strictEqual(keepsPortableHooks(settings, configDir, false), true);
+    assert.strictEqual(keepsPortableHooks(settings, configDir), true);
   });
 });
 
@@ -2425,14 +2424,14 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
   const hostOf = (platform) => ({ platform, runtime: 'claude', execPath: 'C:/node/node.exe' });
 
   /** A config folder under `name` with every row's script, and what one install on `platform` does to `settings`. */
-  function shared(t, name) {
-    const home = path.join(sandbox(t), name);
-    const configDir = path.join(home, '.claude');
+  function shared(t, name, { portableHooks = false } = {}) {
+    const home = portableHooks ? sandbox(t) : path.join(sandbox(t), name);
+    const configDir = portableHooks ? path.join(home, name, '.claude') : path.join(home, '.claude');
     homeAt(t, home);
     hush(t);
     for (const { file } of SETTINGS_JSON_HOOK_ROWS) write(path.join(configDir, 'hooks', file), '');
     const install = (settings, platform) => {
-      const hookOpts = hostOf(platform);
+      const hookOpts = { ...hostOf(platform), portableHooks };
       const own = (file) => buildHookCommand(configDir, file, hookOpts);
       rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...hookOpts, installDir: configDir, isGlobal: true });
       applySettingsJsonHooks(settings, {
@@ -2475,13 +2474,14 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
     });
   }
 
-  for (const [name, perRow] of [['plain', 1], ['a$b', 2]]) {
-    test(`${JSON.stringify(name)}, win32 and linux in turn: each host has one call per row, and nothing piles up`, (t) => {
+  for (const [name, perRow, first, second] of [['plain', 1, 'win32', 'linux'], ['plain', 1, 'linux', 'win32'],
+    ['a$b', 2, 'win32', 'linux'], ['a$b', 2, 'linux', 'win32']]) {
+    test(`${JSON.stringify(name)}, ${first} first, then in turn: each host has one call per row, and nothing piles up`, (t) => {
       const { configDir, install } = shared(t, name);
-      const settings = install({}, 'win32');
+      const settings = install({}, first);
       const sizes = [];
       for (let round = 0; round < 3; round++) {
-        for (const platform of ['linux', 'win32']) {
+        for (const platform of [second, first]) {
           install(settings, platform);
           for (const [file, calls, inShell] of rowCalls(settings, platform)) {
             assert.strictEqual(inShell, 1, `${platform}, ${file}`);
@@ -2493,6 +2493,15 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
       assert.deepStrictEqual(sizes.slice(2), [...sizes.slice(0, 2), ...sizes.slice(0, 2)]);
       // Uninstall asks each call whether it is this install's.
       for (const { hook } of hooksOf(settings)) assert.ok(isThisInstallsHook(hook, configDir, true), hook.command);
+    });
+  }
+
+  for (const [name, platform] of [['plain', 'linux'], ['a$b', 'win32']]) {
+    test(`a portable ${platform} file under ${JSON.stringify(name)} is portable on whichever host reads it`, (t) => {
+      const { configDir, install } = shared(t, name, { portableHooks: true });
+      const settings = install({}, platform);
+      for (const command of commandsOf(settings)) assert.ok(command.includes('$HOME'), command);
+      assert.strictEqual(keepsPortableHooks(settings, configDir), true);
     });
   }
 
