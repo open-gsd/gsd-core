@@ -68,13 +68,14 @@ The remaining jobs do not grow with the suite. A cap that fires between `npm pub
 ## Consequences
 
 - **Gained:** the time a release takes no longer depends on the number of tests. The evidence is stronger, because it includes the Windows and macOS lanes. `next` CI is the only test pipeline to maintain.
-- **Cost:** a release cannot be cut from a commit whose Tests run is red or missing. The operator fixes `next`, or waits for the run.
+- **Cost:** a release cannot be cut from a commit whose Tests run is red or missing. For a red run the operator pushes the fix to the release branch, which starts a run there, and sends the same fix to `next`. For a missing or cancelled run they start one on the release branch. For a run in progress they wait.
 - **Cost:** a dependency advisory published after the Tests run no longer stops a release. The integrity step in `rc` and `finalize` compares the lockfile with the declared ranges and looks up no advisories. The old release suite did look them up, but only failed on one that its baseline commit did not have.
 - **Risk:** a test that behaves differently at the new version string is no longer run at that version before publishing. The stamp check and the install smoke test cover the version-dependent surfaces known today: the manifests, the packed tarball and the installed CLI.
-
-- **Limit:** the gate stops mistakes, not a person with write access. They can edit `release.yml`, `test.yml` or the gate on a branch and dispatch from it, or run Tests again until a flaky failure passes. They could do the same when the release ran the suite. Protection against that belongs in the rules of the `npm-publish` environment and of `release/**`, which are repository settings.
-- **Limit:** any edit to `CHANGELOG.md` counts as bookkeeping, so its text reaches the GitHub Release without a test.
+- **Limit:** the gate stops mistakes, not a person with write access. They can edit `release.yml`, `test.yml`, the tests or the gate on a branch and dispatch from it, or run Tests again until a flaky failure passes. A push to `release/**` or `hotfix/**` needs no review. They could do the same when the release ran the suite. Protection against that belongs in the rules of the `npm-publish` environment and of `release/**`, which are repository settings.
+- **Limit:** any edit to `CHANGELOG.md` counts as bookkeeping, so its text reaches the GitHub Release, and later `main` and the update notes, without a test.
 - **Limit:** GitHub's "Re-run failed jobs" keeps the gate's first answer. A Tests run that turned red in between is not seen; a new dispatch reads the state again.
+- **Limit:** a hotfix is judged by the `test.yml` and the tests on its own branch, which come from its base tag. An old base has the lanes it had then.
+- **Limit:** without a job cap, a step that hangs holds its job, its publishing permission and the release concurrency group until GitHub's own six-hour limit, or until someone cancels it. A cap would end it sooner, but could also cut off a publish half way.
 
 ## Alternatives considered
 

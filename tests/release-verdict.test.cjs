@@ -344,6 +344,7 @@ describe('#7650: release verdict', () => {
     const redMessage = await failure(runsFor(red));
     assert.ok(redMessage.includes(red.html_url), redMessage);
     assert.ok(redMessage.includes('push the fix to release/1.1.0,'), redMessage);
+    assert.ok(redMessage.includes('pull request with it to next.'), redMessage);
     const cancelled = testsRun(green, { conclusion: 'cancelled', created_at: '2026-01-02T00:00:00Z' });
     // An older green run does not outrank it.
     const cancelledMessage = await failure(runsFor(testsRun(green), cancelled));

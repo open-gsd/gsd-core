@@ -297,8 +297,9 @@ function remedy(outcome, { head, repo }) {
           + `Find out why, then start a full Tests run on ${branch} with ${startTests}, `
           + 'and dispatch the release again when it is green.';
       }
-      return `the Tests run is red: ${url} (${outcome.reason}). Fix the cause and push the fix to ${branch}, `
-        + 'which starts a Tests run, then dispatch the release again when that is green.';
+      return `the Tests run is red: ${url} (${outcome.reason}). Fix the cause (an unstable test is one too), `
+        + `push the fix to ${branch}, which starts a Tests run, and open a pull request with it to next. `
+        + 'Dispatch the release again when that run is green.';
     case VERDICT.IN_FLIGHT:
       return `the Tests run is still in flight: ${url} (${outcome.reason}). Dispatch the release again when it is green.`;
     case VERDICT.NO_EVIDENCE:

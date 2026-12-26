@@ -43,6 +43,8 @@ const dispatchOf = (jobs) => stepRunning(jobs['start-hotfix-tests'], 'gh workflo
 const verdictOf = (jobs) => stepRunning(jobs['release-gate'], 'release-verdict.cjs');
 const rewrite = (step, from, to) => { assert.ok(step.run.includes(from), from); step.run = step.run.replace(from, to); };
 const COMPARE = '"$(git rev-parse HEAD)" != "$GATE_SHA"';
+const PUSH = 'git push --atomic origin "$BRANCH" --tags';
+const pushOf = (job) => stepRunning(job, PUSH);
 
 // [title, edit of the parsed jobs, the finding it must produce]
 const BROKEN = [
@@ -101,7 +103,16 @@ const BROKEN = [
       [`${name} exits outside the compare`, (jobs) => { rewrite(guardOf(jobs[name]), 'exit 1', 'true'); guardOf(jobs[name]).run += 'exit 1\n'; }, compare],
     ];
   }),
-  ['the dispatch job is gone', (jobs) => { delete jobs['start-hotfix-tests']; }, /expected a start-hotfix-tests job/],
+  ...['rc', 'finalize'].flatMap((name) => {
+    const atomic = new RegExp(`${name} must push its tags with git push --atomic`);
+    return [
+      [`${name} pushes its tags without --atomic`, (jobs) => rewrite(pushOf(jobs[name]), '--atomic ', ''), atomic],
+      [`${name} pushes branch and tags separately`, (jobs) => rewrite(pushOf(jobs[name]), PUSH, 'git push origin "$BRANCH"\ngit push origin --tags'), atomic],
+      [`${name} pushes tags after an atomic push on one line`, (jobs) => rewrite(pushOf(jobs[name]), PUSH, 'git push --atomic origin "$BRANCH" && git push origin --follow-tags'), atomic],
+      [`${name} drops the tag push`, (jobs) => rewrite(pushOf(jobs[name]), PUSH, 'true'), atomic],
+    ];
+  }),
+  ['the dispatch job is gone',(jobs) => { delete jobs['start-hotfix-tests']; }, /expected a start-hotfix-tests job/],
   ['create holds actions: write', (jobs) => { jobs.create.permissions.actions = 'write'; }, /must not hold actions: write \(job create holds it\)/],
   ['a job that runs npm holds actions: write', (jobs) => { jobs.rc.permissions.actions = 'write'; }, /must not hold actions: write \(job rc holds it\)/],
   ['a job that runs npm holds write-all', (jobs) => { jobs.finalize.permissions = 'write-all'; }, /must not hold actions: write \(job finalize holds it\)/],
@@ -131,7 +142,8 @@ const EQUIVALENT = [
   ['a comment line in a step names npm test', (jobs) => jobs.rc.steps.push({ run: '# npm test runs in test.yml\ntrue' })],
   ...['npm tag ls', 'npm token list', 'npm trust list', 'npm run typecheck', 'node scripts/a.cjs --test', 'node --test-reporter-check.cjs', 'echo c8 report', 'npx c8-check']
     .map((line) => [`a step runs ${line}`, (jobs) => jobs.rc.steps.push({ run: line })]),
-  ['the verdict head is braced', (jobs) => rewrite(verdictOf(jobs), '$BRANCH', '${BRANCH}')],
+  ['the tag push flags are in another order', (jobs) => { for (const name of ['rc', 'finalize']) rewrite(pushOf(jobs[name]), PUSH, 'git push --tags origin "$BRANCH" --atomic'); }],
+  ['the verdict head is braced',(jobs) => rewrite(verdictOf(jobs), '$BRANCH', '${BRANCH}')],
   ['the HEAD compare has its operands swapped in [[ ]]', (jobs) => rewrite(guardOf(jobs.rc), `[ ${COMPARE} ]`, '[[ "${GATE_SHA}" != "$(git rev-parse HEAD)" ]]')],
   ['the dispatch condition is wrapped and reordered', (jobs) => { jobs['start-hotfix-tests'].if = "${{ !inputs.dry_run && inputs.action == 'create' && needs.validate-version.outputs.is_hotfix == 'true' }}"; }],
   ['a job that runs no npm holds actions: write', (jobs) => { jobs['extra-dispatch'] = { needs: 'validate-version', permissions: { actions: 'write' }, steps: [{ run: 'echo npm' }] }; }],

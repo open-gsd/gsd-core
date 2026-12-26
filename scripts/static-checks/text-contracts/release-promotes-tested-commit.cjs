@@ -3,7 +3,7 @@
 // release.yml promotes a tested commit instead of re-running the unit suite (#7650, recurrence of #5421), read from the
 // parsed YAML: no job runs the suite; release-gate runs scripts/release-verdict.cjs, exposes its sha and cannot fail
 // softly; the install smoke, rc and finalize sit behind it and use that sha; rc and finalize refuse a moved branch and
-// an incomplete version stamp before they publish; no job or step carries timeout-minutes, which could cancel between
+// an incomplete version stamp before they publish and push tags only atomically with the branch; no job or step carries timeout-minutes, which could cancel between
 // npm publish and the GitHub Release; and start-hotfix-tests starts a Tests run for a hotfix branch, holding actions:
 // write apart from create and from every job that runs npm. A missing job is one finding that skips the checks which
 // depend on it.
@@ -32,6 +32,9 @@ const SUITE_COMMANDS = [
   ['c8', command(String.raw`(?:(?:npx|npm\s+exec)\s+(?:-\S+\s+)*)?(?:\S*/)?c8(?:@\S+)?(?![^\s;&|)])`)],
 ];
 const RUNS_NPM = command(String.raw`(?:npm|npx)(?![^\s;&|)])`);
+const GIT_PUSH = command(String.raw`git\s+(?:-c\s+\S+\s+)*push(?![\w-])`);
+const TAGS_FLAG = /(?:^|\s)--(?:follow-)?tags(?![\w-])/;
+const ATOMIC_FLAG = /(?:^|\s)--atomic(?![\w-])/;
 const DISPATCH_CONDITIONS = ["inputs.action == 'create'", "needs.validate-version.outputs.is_hotfix == 'true'", '!inputs.dry_run'];
 const STATUS_FUNCTIONS = ['always(', 'failure(', 'cancelled('];
 
@@ -113,8 +116,14 @@ function comparesGatedCommit(step) {
   return Object.keys(step.env).some((key) => step.env[key] === GATE_SHA && /^\w+$/.test(key) && exitsOnMismatch(commandsOf(step), key));
 }
 
+// The executed `git push` commands of the steps that push tags, one per command of a line.
+const tagPushes = (steps) => steps.flatMap(commandsOf)
+  .flatMap((line) => line.replace(/\s#.*$/, '').split(/&&|\|\||[;|]/))
+  .filter((part) => GIT_PUSH.test(part) && TAGS_FLAG.test(part));
+
 function checkPublishJob(doc, name, job) {
   const steps = stepsOf(job);
+  const pushes = tagPushes(steps);
   const first = steps.find((step) => step.run !== undefined);
   const stampAt = steps.findIndex((step) => commandsOf(step).includes(STAMP_CHECK) && step.if === undefined && !isSoft(step));
   const bumpAt = steps.reduce((last, step, at) => (runs(step, 'npm version ') ? at : last), -1);
@@ -124,7 +133,9 @@ function checkPublishJob(doc, name, job) {
       `${name} must compare HEAD with ${GATE}'s sha, and fail on a mismatch, before any other command`)
     .satisfies(() => (stampAt !== -1 && stampAt > bumpAt && (publishAt === -1 || stampAt < publishAt))
       || `the check is step ${stampAt}, the version bump is step ${bumpAt}, the first publish or push is step ${publishAt}`,
-    `${name} must run '${STAMP_CHECK}' after the version bump and before publishing`);
+    `${name} must run '${STAMP_CHECK}' after the version bump and before publishing`)
+    .satisfies(() => (pushes.length > 0 && pushes.every((push) => ATOMIC_FLAG.test(push))) || `the tag pushes are ${JSON.stringify(pushes.map((push) => push.trim()))}`,
+      `${name} must push its tags with git push --atomic, so no tag is pushed when the branch is refused`);
 }
 
 const grantsActionsWrite = (permissions) => permissions === 'write-all' || (isObject(permissions) && permissions.actions === 'write');
