@@ -14,6 +14,7 @@ import { realClock } from './clock.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { isBoxCharChecked, isPhaseEntryChecked, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { collectSection } from './markdown-sectionizer.cjs';
+import { isDelimiterRow } from './markdown-table.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
@@ -4242,6 +4243,12 @@ function cmdInitRemoveWorkspace(ctx: ProjectContext, name: string | undefined, r
     error('workspace name required for init remove-workspace');
   }
 
+  // #7474: remove-workspace deletes the path this returns, so the name must be one folder directly in the base:
+  // `..` is the home folder, `.` every workspace and `../x` any folder beside the base.
+  if (/[/\\]/.test(name!) || path.dirname(path.resolve(defaultBase, name!)) !== path.resolve(defaultBase)) {
+    error(`Invalid workspace name '${name}': it must name one folder directly inside the workspace folder`);
+  }
+
   const wsPath = path.join(defaultBase, name!);
   const manifestPath = path.join(wsPath, 'WORKSPACE.md');
 
@@ -4258,18 +4265,18 @@ function cmdInitRemoveWorkspace(ctx: ProjectContext, name: string | undefined, r
       const strategyMatch = manifest.match(/^Strategy:\s*(.+)$/m);
       if (strategyMatch) strategy = strategyMatch[1].trim();
 
-      const lines = manifest.split('\n');
-      for (const line of lines) {
-        const lineMatch = line.match(
-          /^\|\s*(\S+)\s*\|\s*(\S+)\s*\|\s*(\S+)\s*\|\s*(\S+)\s*\|$/,
-        );
-        if (lineMatch && lineMatch[1] !== 'Repo' && !lineMatch[1].includes('---')) {
-          repos.push({
-            name: lineMatch[1],
-            source: lineMatch[2],
-            branch: lineMatch[3],
-            strategy: lineMatch[4],
-          });
+      // #7474: the source is a path and may hold blanks; a row left out keeps its worktree from being removed. Cells
+      // are taken as written: unescaping would cost a `\\server\share` path one backslash.
+      const rows = manifest.split(/\r?\n/).map((line) =>
+        (line.startsWith('|') && line.endsWith('|') ? line.slice(1, -1).split('|').map((c) => c.trim()) : []));
+      for (const [i, cells] of rows.entries()) {
+        const [repoName, source, branch, repoStrategy] = cells;
+        // The row above the separator line is the header.
+        const next = rows[i + 1];
+        if (next?.length && isDelimiterRow(next)) continue;
+        if (cells.length === 4 && source && [repoName, branch, repoStrategy].every((c) => /^\S+$/.test(c))
+          && repoName !== 'Repo' && !repoName.includes('---')) {
+          repos.push({ name: repoName, source, branch, strategy: repoStrategy });
         }
       }
     } catch {
@@ -4277,19 +4284,41 @@ function cmdInitRemoveWorkspace(ctx: ProjectContext, name: string | undefined, r
     }
   }
 
+  // #7474: remove-workspace hands each name to `git worktree remove` under the workspace path. A symbolic link there
+  // would take that removal anywhere.
+  const outside = repos.find((r) => r.name === '.' || r.name === '..' || /[/\\]/.test(r.name));
+  if (outside) {
+    error(`Invalid repository name '${outside.name}' in WORKSPACE.md: it must name one folder directly inside the workspace`);
+  }
+  const linked = repos.find((r) => fs.lstatSync(path.join(wsPath, r.name), { throwIfNoEntry: false })?.isSymbolicLink());
+  if (linked) {
+    error(`Invalid repository name '${linked.name}' in WORKSPACE.md: the entry is a symbolic link, not a folder of the workspace`);
+  }
+
+  // #7474: the workspace is deleted with everything in it, and a manifest row can be missing or unreadable, so every
+  // folder that holds a repository is checked too. A status that fails counts as dirty.
+  const onDisk = fs.readdirSync(wsPath, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && fs.lstatSync(path.join(wsPath, e.name, '.git'), { throwIfNoEntry: false }))
+    .map((e) => e.name);
+  // A folder with an empty or broken `.git` must not be answered for by a repository further up.
+  const ceiling = [wsPath, fs.realpathSync.native(wsPath)].join(path.delimiter);
   const dirtyRepos: string[] = [];
-  for (const repo of repos) {
-    const repoPath = path.join(wsPath, repo.name);
+  for (const repoName of new Set([...repos.map((r) => r.name), ...onDisk])) {
+    const repoPath = path.join(wsPath, repoName);
     if (!fs.existsSync(repoPath)) continue;
-    const statusResult = execGit(['status', '--porcelain'], {
+    // Untracked files and submodules are asked for by name: a repository's own config would hide them. The `-c`
+    // settings reach the git that runs in each submodule. No fsmonitor program is started; a clean filter from the
+    // repository's own config still can be.
+    const config = ['-c', 'core.fsmonitor=false', '-c', 'status.showUntrackedFiles=normal'];
+    const statusArgs = ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'];
+    const statusResult = execGit([...config, ...statusArgs], {
       cwd: repoPath,
       timeout: 5000,
+      env: { GIT_CEILING_DIRECTORIES: ceiling },
     }) as unknown as Record<string, unknown>;
-    if (
-      statusResult['exitCode'] === 0 &&
-      (statusResult['stdout'] as string).length > 0
-    ) {
-      dirtyRepos.push(repo.name);
+    const changed = (statusResult['stdout'] as string).length > 0;
+    if (statusResult['exitCode'] !== 0 || changed) {
+      dirtyRepos.push(repoName);
     }
   }
 

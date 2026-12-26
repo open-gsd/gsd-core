@@ -3002,7 +3002,8 @@ describe('#2847: gsd-planner.md validate_plan step BINDS --schema to gap_closure
     // ever explains how to set, which is not meaningfully better than a literal.
     const proseOutsideBash = stripFirstBashBlock(validateStep);
     assert.ok(
-      proseOutsideBash.includes(`$${varName}`) || proseOutsideBash.includes(`\`$${varName}\``),
+      // #7474: a sentence that says `Set ... SCHEMA` binds it too; the block's shell is fresh each time.
+      proseOutsideBash.includes(`$${varName}`) || proseOutsideBash.includes(`\`${varName}\``),
       `step prose must explain how $${varName} is set — the bash block references it but nothing binds it`
     );
 

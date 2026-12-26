@@ -1,5 +1,8 @@
 When `FALLOW_ENABLED=true`:
 
+From the caller: `PHASE_DIR`, `PADDED_PHASE`, `FALLOW_SCOPE`, `FALLOW_MAX_CRAP`.
+Write their values into each block that reads them: shell variables do not survive between blocks.
+
 1) Resolve binary via `node_modules/.bin/fallow` first, then PATH.
 ```bash
 # gsd-resolve-lib begin fallow-runner.cjs (#5640): load helpers from the installed runtime, not the cwd

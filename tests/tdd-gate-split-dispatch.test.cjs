@@ -65,7 +65,7 @@ function numberedSteps(text) {
   return steps.map((lines) => lines.join('\n'));
 }
 
-function project(t, { planType = 'tdd', config = {} } = {}) {
+function project(t, { planType = 'tdd', config = {}, executorRuntime = '' } = {}) {
   const root = createHermeticRoot('tdd-split-');
   t.after(() => cleanup(root));
   fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
@@ -73,7 +73,8 @@ function project(t, { planType = 'tdd', config = {} } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
     path.join(dir, '01-01-PLAN.md'),
-    ['---', 'phase: 01-x', 'plan: 01', `type: ${planType}`, '---', '', '<objective>x</objective>', ''].join('\n'),
+    ['---', 'phase: 01-x', 'plan: 01', `type: ${planType}`, ...(executorRuntime ? [`executor_runtime: ${executorRuntime}`] : []),
+      '---', '', '<objective>x</objective>', ''].join('\n'),
   );
   return root;
 }
@@ -93,7 +94,6 @@ function decide(t, root, vars = {}, stub) {
     PHASE_NUMBER: '1',
     ISOLATION: 'harness-worktree',
     USE_WORKTREES_FOR_PLAN: 'true',
-    plan_json: '{}',
     ...vars,
   };
   const r = runHook(script, [], { cwd: root, env, interpreter: 'bash' });
@@ -170,14 +170,19 @@ describe('#4696 Part 1 decides the split', { skip: skipUnless('bash', 'node') },
   });
 
   test('an executor_runtime plan keeps one dispatch and says so', (t) => {
-    const planJson = JSON.stringify({ id: '01-01', executorRuntime: 'codex' });
-    const { out, stderr } = decide(t, project(t, { config: SPLIT_CONFIG }), { plan_json: planJson });
+    const { out, stderr } = decide(t, project(t, { config: SPLIT_CONFIG, executorRuntime: 'codex' }));
     assert.equal(out.TDD_GATE_SPLIT, 'false');
     assert.ok(stderr.includes('keeps a single dispatch'), stderr);
   });
 
   test('a plan JSON that is not JSON is read as no executor_runtime', (t) => {
-    const { out } = decide(t, project(t, { config: SPLIT_CONFIG }), { plan_json: 'not json' });
+    const stub = [
+      'gsd_run() {',
+      '  case "$*" in *phase-plan-index*) echo "not json"; return 0;; esac',
+      `  node "${GSD_TOOLS}" "$@"`,
+      '}',
+    ].join('\n');
+    const { out } = decide(t, project(t, { config: SPLIT_CONFIG }), {}, stub);
     assert.equal(out.TDD_GATE_SPLIT, 'true');
   });
 

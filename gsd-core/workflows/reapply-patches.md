@@ -143,6 +143,25 @@ after modifying any GSD workflow, command, or agent files.
 ```
 Exit.
 
+When patches were found, write the `PATCHES_DIR` value Step 1 settled on into this block and run it:
+
+```bash
+_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
+CONFIG_DIR=$(dirname "$PATCHES_DIR")
+gsd_run runtime-identity --raw >/dev/null 2>&1 || true
+# The verifier is the one that ships beside the gsd-tools the resolver found (symlinks followed).
+VERIFIER=""
+if [ -n "${GSD_TOOLS:-}" ]; then VERIFIER=$(node -e 'const p=require("path");process.stdout.write(p.join(p.dirname(require("fs").realpathSync(process.argv[1])),"verify-reapply-patches.cjs"))' "$GSD_TOOLS"); fi
+if [ -z "$VERIFIER" ] || [ ! -f "$VERIFIER" ]; then
+  echo "ERROR: verify-reapply-patches.cjs not found beside ${GSD_TOOLS:-gsd-tools.cjs}. Run: npx -y @opengsd/gsd-core@latest" >&2
+  exit 1
+fi
+echo "CONFIG_DIR=$CONFIG_DIR"
+echo "VERIFIER=$VERIFIER"
+```
+
+Shell variables do not survive between blocks: write the printed `CONFIG_DIR` and `VERIFIER` values, and `PATCHES_DIR`, into each later block that reads them.
+
 ## Step 2: Determine baseline for three-way comparison
 
 The quality of the merge depends on having a **pristine baseline** — the original unmodified version of each file from the pre-update GSD release. This enables three-way comparison:
@@ -155,15 +174,16 @@ Check for baseline sources in priority order:
 ### Option A: Pristine hash from backup-meta.json + git history (most reliable)
 If the config directory is a git repository:
 ```bash
-CONFIG_DIR=$(dirname "$PATCHES_DIR")
 if git -C "$CONFIG_DIR" rev-parse --git-dir >/dev/null 2>&1; then
   HAS_GIT=true
 fi
 ```
+Set `file_path` to each backed-up file's relative path in turn, single-quoted, each `'` written `'\''`.
+
 When `HAS_GIT=true`, use the `pristine_hashes` recorded in `backup-meta.json` to locate the correct baseline commit. For each file, iterate commits that touched it and find the one whose blob SHA-256 matches the recorded pristine hash:
 ```bash
 # Get the expected pristine SHA-256 from backup-meta.json
-PRISTINE_HASH=$(jq -r ".pristine_hashes[\"${file_path}\"] // empty" "$PATCHES_DIR/backup-meta.json")
+PRISTINE_HASH=$(jq -r --arg f "${file_path}" '.pristine_hashes[$f] // empty' "$PATCHES_DIR/backup-meta.json")
 
 BASELINE_COMMIT=""
 if [ -n "$PRISTINE_HASH" ]; then
@@ -242,7 +262,7 @@ fi
 CLASSIFY_ARGS+=(--classify --json)
 
 # Informational: exits 0. The binding gate is Step 5a's post-merge verification run.
-CLASSIFY_OUTPUT="$(node "${GSD_HOME}/gsd-core/bin/verify-reapply-patches.cjs" "${CLASSIFY_ARGS[@]}")"
+CLASSIFY_OUTPUT="$(node "$VERIFIER" "${CLASSIFY_ARGS[@]}")"
 INCORPORATED_FILES="$(echo "$CLASSIFY_OUTPUT" | node -e "const d=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));(d.incorporated_files||[]).forEach(f=>process.stdout.write(f+'\n'))")"
 ```
 
@@ -265,8 +285,8 @@ INCORPORATED_FILES="$(echo "$CLASSIFY_OUTPUT" | node -e "const d=JSON.parse(requ
 
 Files NOT in `INCORPORATED_FILES` — reported `needs_merge` (with the lines still missing
 from the new version) or `unknown` (no confirmable pristine baseline) — take the normal
-merge paths below, unchanged. If the classifier cannot run at all (e.g. `GSD_HOME`
-unset), fall back to merging every file as before; never report `Incorporated` without the
+merge paths below, unchanged. If the classifier cannot run at all (e.g. it exits
+non-zero), fall back to merging every file as before; never report `Incorporated` without the
 classifier's structured confirmation.
 
 ### Step 4 interactive review (#4435) — only when `INTERACTIVE_MODE` is not `off`
@@ -289,7 +309,7 @@ HUNKS_ARGS+=(--hunks --json)
 
 # Informational: exits 0. Each hunk carries hunk_hash, kind, stock_lines, user_lines,
 # recommendation (keep | retire | review), reasons, and exception (true/false).
-HUNKS_OUTPUT="$(node "${GSD_HOME}/gsd-core/bin/verify-reapply-patches.cjs" "${HUNKS_ARGS[@]}")"
+HUNKS_OUTPUT="$(node "$VERIFIER" "${HUNKS_ARGS[@]}")"
 ```
 
 The decisions file lives in a temp directory, never inside `gsd-local-patches/`, because the
@@ -426,7 +446,7 @@ Two layered gates. Both must pass before proceeding to cleanup.
 
 Run the deterministic verifier script. Do NOT rely solely on the free-text `verified: yes/no` Hunk Verification Table from Step 4 — bug #2969 traced repeated false-positive `verified: yes` reports to that table being filled in without an actual content-presence check. The script performs the check structurally and exits non-zero on any miss.
 
-Run the verifier as a child process (the gsd-tools binary directory is not required — the script ships under `gsd-core/bin/` in the source repo and is installed to `${GSD_HOME}/gsd-core/bin/`):
+Run the verifier as a child process (the script ships under `gsd-core/bin/`, beside `gsd-tools.cjs`; `VERIFIER` is the path Step 1 printed):
 
 ```bash
 PRISTINE_DIR="${CONFIG_DIR}/gsd-pristine"
@@ -451,7 +471,7 @@ VERIFY_ARGS+=(--json)
 # Node warnings, deprecation notices, or stack traces do not corrupt the
 # JSON parse downstream. Stderr is preserved on the controlling terminal
 # for operator visibility.
-VERIFY_OUTPUT="$(node "${GSD_HOME}/gsd-core/bin/verify-reapply-patches.cjs" "${VERIFY_ARGS[@]}")"
+VERIFY_OUTPUT="$(node "$VERIFIER" "${VERIFY_ARGS[@]}")"
 VERIFY_STATUS=$?
 ```
 

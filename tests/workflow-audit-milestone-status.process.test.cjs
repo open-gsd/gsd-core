@@ -47,7 +47,7 @@ const block = () => {
   return lines;
 };
 const summaryBlock = () => {
-  const lines = fence('shopt -s nullglob 2>/dev/null; setopt NULL_GLOB');
+  const lines = fence('shopt -s nullglob 2>/dev/null || setopt NULL_GLOB');
   assert.ok(lines.some((line) => line.trim().startsWith('for summary in "${PHASE_DIR:?}"/')), `${WORKFLOW}: step 5c must read step 2's PHASE_DIR`);
   return lines;
 };

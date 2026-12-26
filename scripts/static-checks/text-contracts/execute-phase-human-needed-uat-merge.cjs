@@ -25,7 +25,7 @@ module.exports = {
   id: 'execute-phase-human-needed-uat-merge',
   issue: '#5845',
   check(ctx) {
-    ctx.doc('gsd-core/workflows/execute-phase.md')
+    ctx.doc('gsd-core/workflows/execute-phase/steps/human-needed-uat.md')
       .slice('**Step A: Persist human verification items', '**Step B: Present to user**')
       .has('test -f', 'Step A must run a literal `test -f` existence check')
       .has('status: testing', 'Step A must still carry the template')
