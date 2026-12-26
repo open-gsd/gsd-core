@@ -3933,7 +3933,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const entry = result.entries[0];
         const wt = fx.entries[0].worktree_path;
         assert.ok(entry.stderr.startsWith(`worktree ${written(wt)} ${rest}`), JSON.stringify(entry.stderr));
-        assert.doesNotMatch(entry.stderr, /[\u202E\u001b]/);
+        for (const raw of ['\u202E', '\u001b']) assert.equal(entry.stderr.includes(raw), false, JSON.stringify(entry.stderr));
         assert.equal(entry.worktree_path, wt, 'the JSON field stays as it is');
       }
 
