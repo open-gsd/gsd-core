@@ -29991,10 +29991,14 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   // nothing beside the line that answers.
   for (const spelling of Object.keys(LABELS)) {
     for (const [field, value] of [['Phase', '01 of 02 (One)'], ['Phase', ''], ['Phase', 'Not started'], ['Current Phase', '01'], ['Current Phase', '']]) {
-      test(`#7459: update \`${field}\` to \`${value}\` on \`${LABELS[spelling](field)}\` beside the other phase line -> exit 0, phase 1, twice`, (t) => {
+      // An emptied `Current Phase` removes the key, as the plain spelling on
+      // origin/next does; its name stays with a number that did not change.
+      const phase = field === 'Current Phase' && value === '' ? undefined : 1;
+      test(`#7459: update \`${field}\` to \`${value}\` on \`${LABELS[spelling](field)}\` beside the other phase line -> exit 0, phase ${phase}, twice`, (t) => {
         const args = ['update', field, value];
         const { after, project } = run7459(t, args, { state: every(spelling, [field]) });
-        assert.deepStrictEqual([Number(fmOf7459(after).current_phase), fmOf7459(after).current_phase_name], [1, 'One']);
+        const fm = fmOf7459(after);
+        assert.deepStrictEqual([fm.current_phase === undefined ? undefined : Number(fm.current_phase), fm.current_phase_name], [phase, 'One']);
         assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
         assert.strictEqual(project.read(), after);
       });
