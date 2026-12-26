@@ -228,16 +228,16 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 | `last_plan` | every plan has a completion record | the last position, `Status: Phase complete — ready for verification` |
 | `plans_outstanding` | STATE.md claimed the last plan, but `outstanding_plans` are open | position corrected |
 | `position_corrected` | the position was ahead of the files, or only the total was wrong | position corrected |
-| `position_unchanged` | the position is right already, no plan was finished since | not written, unless `Status` said the phase was complete |
+| `position_unchanged` | the position is right already, no plan was finished since | not written, unless `Status` was outdated |
 | `plan_blocked` | the current plan ended blocked | not written |
 | `no_plans` | the phase has no folder or no plan files | not written |
 | `no_phase` | STATE.md names no phase | not written |
 | `ambiguous_phase_directory` | more than one folder matches the phase; `phase_candidates` lists them | not written |
-| `plan_scan_incomplete` | the folder or its `plans/` cannot be listed | not written |
+| `plan_scan_incomplete` | `phases/`, the folder or its `plans/` cannot be listed | not written |
 | `plan_position_unreadable` | no line holds a plan position; `suggested` has the lines to insert | not written |
 | `ambiguous_position_phase` | Current Position has more than one `Phase:` line | not written |
 
-A `Plan:` line counts only above the first `##` heading and in Current Position. `Status` is replaced only when it holds one of the standard texts; your own text stays. If the result cannot be read back from STATE.md, the command exits 1 and leaves the file unchanged.
+The command reads and writes the lines above the first `##` heading and in Current Position. `Current Plan` with its total, `Status` and `Last Activity` are looked for in other sections only when neither place has them; a `Plan:` line elsewhere is left alone. A file without a Current Position section is read as a whole. `Status` is replaced only when it holds one of the standard texts; your own text stays. If the result cannot be read back from STATE.md, the command exits 1 and leaves the file unchanged.
 
 **Field commands: what they check and report (#7459).** `state update`, `state patch` and `state update-progress` read the file again before they save it, and report from what it holds.
 

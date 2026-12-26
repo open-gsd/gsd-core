@@ -504,9 +504,12 @@ from disk, name the old and the new position, and refuse when no plan files are 
   because nothing could say which number was right. The files can. The same holds for two totals.
 - **Reversed.** Without a readable folder the phase was completed (#4067); now nothing is written. A plan without a
   SUMMARY was passed over (kept by #7392); now the position stays on it, in whatever order the plans finish.
-- **`Status`** follows the files: complete when every plan is done, `In progress` once one is and the position moves.
-  When STATE.md claimed the last plan, or nothing moved, only a `Status` that says the phase is complete is replaced.
-  Text of the user's own stays.
+- **Which lines.** With a Current Position section, the command reads and writes the text above the first level-2
+  heading and that section. `Current Plan` with its total, `Status` and `Last Activity` fall back to the first match
+  elsewhere when neither place has them; `Plan` never does. Without that section it is the whole body, as before.
+  Where the field reader and the field writer take different lines of one place, both are corrected.
+- **`Status`** follows the files: complete when every plan is done, `In progress` once one is. A `Status` that already
+  means executing stays when no finished plan moved the position. Text of the user's own always stays.
 
 ## Citation notes (symbol anchors, for the child issues)
 
