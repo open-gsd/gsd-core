@@ -14979,7 +14979,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           // #7539: a call that runs its script is compared by the file it names, so that another spelling of a call the
           // local file holds is not added beside it.
           mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks, isMoved,
-            (h) => comparedByScript(h, targetDir, isGlobal), (h) => hooksSurface.rowTimeoutOf(h, targetDir));
+            (h) => comparedByScript(h, targetDir, isGlobal, hooksSurface.usesPowerShellHookShell({ platform: process.platform, runtime })),
+            (h) => hooksSurface.rowTimeoutOf(h, targetDir));
           reportReplacedHookEvents(localNonLists, localRaw.hooks, settingsFileName);
         }
         // #5037: read-only preflight of both destinations, so a refused symlink fires before either file is written.
@@ -15064,13 +15065,15 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // check inside projectLocalHookPrefix.
   const localPrefix = projectLocalHookPrefix({ runtime, dirName, hookPathStyle: hostBehaviorsFor(runtime).hookPathStyle });
   const settingsEntrypoints = [];
+  // #7539: the shell this install writes for; a call it cannot run does not count as GSD's working one.
+  const writesPowerShell = hooksSurface.usesPowerShellHookShell({ platform: process.platform, runtime });
   // #7539: one decision per install, from the entries that are there: a --portable-hooks install stays portable when it
   // is reinstalled without the flag, its missing rows included (#3662).
   // Antigravity keeps its hooks in hooks.json, so that file is asked too.
   const antigravityKept = plan.hooksSurface === 'antigravity-hooks-json'
     && hooksSurface.keepsPortableAntigravityHooks(antigravityHooksJsonDir(isGlobal, targetDir), targetDir);
   const keptPortable = !hasPortableHooks
-    && (antigravityKept || (isGlobal && hooksSurface.keepsPortableHooks(settings, targetDir)));
+    && (antigravityKept || (isGlobal && hooksSurface.keepsPortableHooks(settings, targetDir, writesPowerShell)));
   if (keptPortable) notePortableKept(antigravityKept ? 'hooks.json' : settingsFileName);
   const portableHooks = hasPortableHooks || keptPortable;
   const hookOpts = {
@@ -15088,7 +15091,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // #7539: all or nothing: the calls that are already there take the portable command too. A local install's commands
   // go through $CLAUDE_PROJECT_DIR and have no portable form.
   if (portableHooks && isGlobal && hooksSurface.makeHooksPortable(settings, targetDir,
-    (hookFile, statusLine) => buildHookCommand(targetDir, hookFile, { ...hookOpts, statusLine }))) {
+    (hookFile, statusLine) => buildHookCommand(targetDir, hookFile, { ...hookOpts, statusLine }), writesPowerShell)) {
     console.log(`  ${green}✓${reset} Rewrote GSD hook commands to their portable form (#7539)`);
   }
   // #2979: local-install hook commands also use a runner GUI/minimal-PATH
@@ -15478,15 +15481,16 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
     } else {
       if (!settings.hooks) settings.hooks = {};
       if (!settings.hooks.SessionStart) settings.hooks.SessionStart = [];
+      const powerShell = hooksSurface.usesPowerShellHookShell({ platform: process.platform, runtime });
       const alreadyRegistered = settings.hooks.SessionStart.some(entry =>
         entry && entry.hooks && entry.hooks.some(h => hooksSurface.countsAsRegistered(h, 'gsd-update-banner',
-          configDir || undefined, { isGlobal, command: bannerCommand, ownScript: true }))
+          configDir || undefined, { isGlobal, powerShell, command: bannerCommand, ownScript: true }))
       );
       const bannerHookFile = configDir ? path.join(configDir, 'hooks', 'gsd-update-banner.js') : null;
       const bannerInstalled = bannerHookFile ? fs.existsSync(bannerHookFile) : false;
       if (alreadyRegistered) {
         // Idempotent re-install: don't double-register.
-        hooksSurface.noteReliedOnEntry(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', configDir || undefined, isGlobal);
+        hooksSurface.noteReliedOnEntry(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', configDir || undefined, isGlobal, powerShell);
       } else if (!bannerInstalled) {
         console.warn(`  ${yellow}⚠${reset}  Skipped update banner — gsd-update-banner.js not found at target`);
       } else {

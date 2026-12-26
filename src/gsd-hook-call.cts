@@ -17,6 +17,7 @@ import path from 'node:path';
 export interface HookCall {
   command?: unknown;
   args?: unknown;
+  shell?: unknown;
 }
 
 export interface HookCallOptions {
@@ -399,9 +400,20 @@ export function gsdHookCallFile(hook: HookCall, opts: HookCallOptions = {}): str
   return call === null ? null : gsdHookFileName(call.inert);
 }
 
-/** #7539: whether a hook that calls a script also runs it; `bash x.js` and `node '$HOME/x.js'` do not. */
-export function gsdHookWorks(hook: HookCall, opts: HookCallOptions = {}): boolean {
-  return readCall(hook, opts)?.works === true;
+/** The shell the install writes commands for. */
+export interface TargetShell {
+  /** What usesPowerShellHookShell says for the install's platform and runtime. */
+  powerShell: boolean;
+}
+
+/**
+ * #7539: whether a hook that calls a script also runs it; `bash x.js` and `node '$HOME/x.js'` do not. Where GSD writes
+ * no PowerShell, no PowerShell command runs, and no hook marked for that shell. Decided here alone.
+ */
+export function gsdHookWorks(hook: HookCall, opts: HookCallOptions & TargetShell): boolean {
+  const call = readCall(hook, opts);
+  if (call?.works !== true) return false;
+  return opts.powerShell || (hook.shell !== 'powershell' && powerShellCallPath(String(hook.command).trim()) === undefined);
 }
 
 export interface ScriptScope {
@@ -570,10 +582,10 @@ export function keyOf(value: unknown, self: unknown = value): unknown {
  * #7539: a hook as compared between two spellings: a call that runs its script with the script's name and file for its
  * command, every other hook as it is. Two scripts that are links to one file stay two.
  */
-export function comparedByScript<T extends HookCall>(hook: T, installDir: string, isGlobal: boolean): T {
+export function comparedByScript<T extends HookCall>(hook: T, installDir: string, isGlobal: boolean, powerShell: boolean): T {
   if (!hook || typeof hook.command !== 'string' || hook.args) return hook;
-  const call = { command: hook.command };
-  const script = gsdHookWorks(call, { installDir }) ? hookScriptFile(call, installDir, isGlobal) : null;
+  const call = { command: hook.command, shell: hook.shell };
+  const script = gsdHookWorks(call, { installDir, powerShell }) ? hookScriptFile(call, installDir, isGlobal) : null;
   if (script === null) return hook;
   const name = gsdHookCallFile(call, { installDir }) ?? '';
   return { ...hook, command: JSON.stringify([process.platform === 'win32' ? name.toLowerCase() : name, script]) };

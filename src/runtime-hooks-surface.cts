@@ -814,7 +814,8 @@ function buildPowerShellStatusLineCommand(scriptPath: string, opts?: NodeNormOpt
 /**
  * Read the script back out of a PowerShell runner or statusLine command, as the
  * POSIX path/token pair projectLegacySettingsHookCommand takes. null when the
- * command is not one of GSD's PowerShell shapes.
+ * command is not one of GSD's PowerShell shapes. A command this refuses stays in the file as written; on a host that
+ * writes no PowerShell it does not count as working (gsdHookWorks), so GSD's own call is added beside it (#7539).
  */
 function parsePowerShellScript(command: string): { scriptPath: string; scriptToken: string } | null {
   // A path bash would expand or re-quote (`$`, backtick, `"`) has no faithful POSIX
@@ -3824,10 +3825,11 @@ function callsRowScript(h: HookEntry, stem: string, installDir: string): boolean
  * for the rows nothing later repairs: a call of another path may be dead, and only this install's is known to work.
  */
 function countsAsRegistered(h: Record<string, unknown>, stem: string, installDir: string,
-  { isGlobal, command = null, ownScript = false }: { isGlobal: boolean; command?: string | null; ownScript?: boolean }): boolean {
+  { isGlobal, powerShell, command = null, ownScript = false }:
+    { isGlobal: boolean; powerShell: boolean; command?: string | null; ownScript?: boolean }): boolean {
   if (!registersHook(h, stem, installDir, isGlobal)) return Boolean(h) && command !== null && h['command'] === command;
   if (hasArgs(h) || !callsRowScript(h, stem, installDir) || h['command'] === command) return true;
-  return gsdHookWorks(h, { installDir }) && (!ownScript || callsOwnScript(h, installDir, isGlobal));
+  return gsdHookWorks(h, { installDir, powerShell }) && (!ownScript || callsOwnScript(h, installDir, isGlobal));
 }
 
 /** #7539: whether a hook that calls a script calls one in this install's hooks folder. */
@@ -3943,8 +3945,8 @@ function settingsCalls(settings: any): HookEntry[] {
 }
 
 /** A plain, unconditional, working call of a GSD script of this global install: the file it calls, else null. */
-function ownWorkingCall(h: HookEntry, installDir: string): string | null {
-  if (!runsEveryTime(h) || hasArgs(h as unknown as Record<string, unknown>) || !gsdHookWorks(h, { installDir })
+function ownWorkingCall(h: HookEntry, installDir: string, powerShell: boolean): string | null {
+  if (!runsEveryTime(h) || hasArgs(h as unknown as Record<string, unknown>) || !gsdHookWorks(h, { installDir, powerShell })
     || gsdScriptPlace(h, installDir, true) !== 'own') return null;
   return gsdHookCallFile(h, { installDir });
 }
@@ -3957,8 +3959,8 @@ function ownWorkingCall(h: HookEntry, installDir: string): string | null {
  * PowerShell `$HOME` call alone says nothing: on Windows the runner rewrite gives a hand-written `$HOME` call that
  * form. Asked once per install, so that a reinstall without the flag keeps every command portable.
  */
-function keepsPortableHooks(settings: any, installDir: string): boolean {
-  const calls = settingsCalls(settings).filter((h) => ownWorkingCall(h, installDir) !== null).map((h) => {
+function keepsPortableHooks(settings: any, installDir: string, powerShell: boolean): boolean {
+  const calls = settingsCalls(settings).filter((h) => ownWorkingCall(h, installDir, powerShell) !== null).map((h) => {
     const command = String(h.command).trim();
     const spelled = (gsdHookCallPath(h, { installDir }) as string).startsWith('$HOME/');
     return { h, spelled, resolver: RESOLVER_RUNNER_COMMAND.test(command), powerShell: spelled && isPowerShellRunnerCommand(command) };
@@ -3999,7 +4001,7 @@ function keepsPortableKimiHooks(configPath: string, hooksRoot: string): boolean 
       return [];
     }
   });
-  return keepsPortableHooks({ hooks: { kimi: [{ hooks }] } }, hooksRoot);
+  return keepsPortableHooks({ hooks: { kimi: [{ hooks }] } }, hooksRoot, usesPowerShellHookShell({ runtime: 'kimi' }));
 }
 
 /**
@@ -4007,10 +4009,10 @@ function keepsPortableKimiHooks(configPath: string, hooksRoot: string): boolean 
  * command this install writes for it (`build`); timeout, matcher and position stay. Returns whether anything changed.
  */
 function makeHooksPortable(settings: any, installDir: string,
-  build: (file: string, statusLine: boolean) => string | null): boolean {
+  build: (file: string, statusLine: boolean) => string | null, powerShell: boolean): boolean {
   let changed = false;
   for (const h of settingsCalls(settings)) {
-    const file = ownWorkingCall(h, installDir);
+    const file = ownWorkingCall(h, installDir, powerShell);
     if (file === null || !fs.existsSync(path.join(installDir, 'hooks', file))) continue;
     const command = build(file, h === settings.statusLine);
     if (!command) continue;
@@ -4032,12 +4034,13 @@ function hasArgs(h: Record<string, unknown>): boolean {
  * #7539: GSD writes neither an args nor a url entry, so a row left to one rests on the user's entry: say so, on every
  * install, without the entry's text.
  */
-function noteReliedOnEntry(entries: any[], event: string, file: string, installDir: string, isGlobal: boolean): void {
+function noteReliedOnEntry(entries: any[], event: string, file: string, installDir: string, isGlobal: boolean,
+  powerShell: boolean): void {
   const stem = hookStem(file);
   const registering = hooksOfGroups(entries).filter((h) => h && registersHook(h, stem, installDir, isGlobal));
   // A working call of this install's own script stands for the row; one of another path does not.
   if (registering.length > 0 && !registering.some((h) => !hasArgs(h) && callsRowScript(h, stem, installDir)
-    && gsdHookWorks(h, { installDir }) && callsOwnScript(h, installDir, isGlobal))) {
+    && gsdHookWorks(h, { installDir, powerShell }) && callsOwnScript(h, installDir, isGlobal))) {
     console.log(`  ${yellow}i${reset}  ${configFileRead.printablePath(event)}: a hook passes ${file} in args or url — GSD relies on that entry and registered none of its own`);
   }
 }
@@ -4078,8 +4081,8 @@ function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string
 
 /** `command` is what this install would register for the row, null when it can register none. */
 function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command: string | null, projectDir: string | null,
-  { event, installDir, isGlobal, sharedHooks }: {
-    event: string; installDir: string; isGlobal: boolean; sharedHooks?: Record<string, unknown>;
+  { event, installDir, isGlobal, powerShell, sharedHooks }: {
+    event: string; installDir: string; isGlobal: boolean; powerShell: boolean; sharedHooks?: Record<string, unknown>;
   }): void {
   const present = row.onPresent;
   if (!present) return;
@@ -4137,7 +4140,7 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
   const timeout = resolveRowTimeout(row.timeout);
   // A copy: setGsdMatcher may remove a group from `entries`.
   for (const entry of [...entries]) {
-    const counts = (h: Record<string, unknown>): boolean => countsAsRegistered(h, stem, installDir, { isGlobal, command, ownScript: true });
+    const counts = (h: Record<string, unknown>): boolean => countsAsRegistered(h, stem, installDir, { isGlobal, powerShell, command, ownScript: true });
     if (!hooksOfGroups([entry]).some(counts)) continue;
     let migrated = false;
     for (const h of entry.hooks) {
@@ -4190,7 +4193,7 @@ function pushHookGroup(entries: any[], matcher: string | undefined, command: str
  * the first. Every other hook, and everything of the user's, stays.
  */
 function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string, isGlobal: boolean,
-  written: ReadonlySet<unknown>, tables: SettingsJsonHookTables): void {
+  written: ReadonlySet<unknown>, tables: SettingsJsonHookTables, powerShell: boolean): void {
   type Group = HookGroup & { matcher?: unknown };
   type Call = { entry: Group; at: number; h: HookEntry };
   // Compared as written: the installer adds the `shell` key afterwards, so a copy without it is the same hook.
@@ -4208,7 +4211,7 @@ function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string
       const matcher = keyOf(entry.matcher);
       entry.hooks.forEach((h, at) => {
         if (!h || !isThisInstallsHook(h, installDir, isGlobal)) return;
-        const key = keyOf([matcher, { ...comparedByScript(asWritten(h), installDir, isGlobal), timeout: undefined }], h);
+        const key = keyOf([matcher, { ...comparedByScript(asWritten(h), installDir, isGlobal, powerShell), timeout: undefined }], h);
         const same = calls.get(key);
         if (same) same.push({ entry, at, h });
         else calls.set(key, [{ entry, at, h }]);
@@ -4270,6 +4273,8 @@ function stripManagedHookRegistrations(entries: any[], stem: string, installDir:
 
 function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooksOpts, tables: SettingsJsonHookTables): void {
   const { runtime, postToolEvent, hookEvents, extendedHookEvents, hooksSurface, targetDir, hookOpts } = opts;
+  // The shell this install writes its commands for: only a call that shell can run keeps GSD's own out (#7539).
+  const powerShell = usesPowerShellHookShell({ platform: hookOpts.platform, runtime, hookShell: hookOpts.hookShell });
 
   // ADR-857 phase 5f-3: extended hook events are driven by the registry
   // descriptor field rather than hardcoded runtime-name checks.
@@ -4349,12 +4354,12 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     // A call of another path counts for no other row: it may be dead, and nothing repairs its path.
     const existing = hooksOfGroups(entries).some((h) => (repairs
       ? registersHook(h, stem, targetDir, opts.isGlobal)
-      : countsAsRegistered(h, stem, targetDir, { isGlobal: opts.isGlobal, command, ownScript: true })));
+      : countsAsRegistered(h, stem, targetDir, { isGlobal: opts.isGlobal, powerShell, command, ownScript: true })));
     if (existing) {
       const present = fs.existsSync(path.join(targetDir, 'hooks', row.file));
       reconcilePresentHook(row, entries, present ? command : null, projectDir,
-        { event: key, installDir: targetDir, isGlobal: opts.isGlobal, sharedHooks: opts.sharedHooks });
-      if (!repairs) noteReliedOnEntry(entries, key, row.file, targetDir, opts.isGlobal);
+        { event: key, installDir: targetDir, isGlobal: opts.isGlobal, powerShell, sharedHooks: opts.sharedHooks });
+      if (!repairs) noteReliedOnEntry(entries, key, row.file, targetDir, opts.isGlobal, powerShell);
       if (repairs || row.timeout === 'blocking') {
         if (!present || !command) {
           const why = present ? 'cannot build its command' : 'did not find the script';
@@ -4392,7 +4397,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
       .map((row) => resolveRowCommand(row, opts)),
     ...tables.extendedRows.map((row) => opts[row.command.opts]),
   ]);
-  dropRepeatedGsdHooks((settings.hooks || {}) as Record<string, unknown>, targetDir, opts.isGlobal, written, tables);
+  dropRepeatedGsdHooks((settings.hooks || {}) as Record<string, unknown>, targetDir, opts.isGlobal, written, tables, powerShell);
 
   // Descriptor-driven (ADR-1239 / #2092): the runtime's capability title.
   const runtimeLabel = _capabilityTitle(runtime);
@@ -4405,8 +4410,8 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     const entries: any[] = settings.hooks[row.event];
     const command = opts[row.command.opts];
     if (hooksOfGroups(entries).some((h) => countsAsRegistered(h, hookStem(row.file), targetDir,
-      { isGlobal: opts.isGlobal, command: command ?? null, ownScript: true }))) {
-      noteReliedOnEntry(entries, row.event, row.file, targetDir, opts.isGlobal);
+      { isGlobal: opts.isGlobal, powerShell, command: command ?? null, ownScript: true }))) {
+      noteReliedOnEntry(entries, row.event, row.file, targetDir, opts.isGlobal, powerShell);
       continue;
     }
     if (!fs.existsSync(path.join(targetDir, 'hooks', row.file))) {
