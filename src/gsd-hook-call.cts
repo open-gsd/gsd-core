@@ -220,13 +220,16 @@ export const SHIPPED_HOOK_FILES: readonly string[] = [
 /** Removed features whose registrations the installer takes out of a settings file. */
 export const REMOVED_HOOK_FILES: readonly string[] = [
   'gsd-notify.sh', 'gsd-intel-index.js', 'gsd-intel-session.js', 'gsd-intel-prune.js',
+  'gsd-check-update.sh', // the update check before it was written in Node
 ];
+
+// Old installers wrote this one to `<config>/get-shit-done/hooks/`, not to `<config>/hooks/`. // gsd-allow-legacy-name
+const EARLIER_UPDATE_CHECK = 'gsd-update-check.js';
 
 const GSD_HOOK_FILES = new Set<string>([
   ...SHIPPED_HOOK_FILES,
   ...REMOVED_HOOK_FILES,
-  'gsd-update-check.js', // the update check's earlier name
-  'gsd-check-update.sh', // the update check before it was written in Node
+  EARLIER_UPDATE_CHECK,
 ]);
 
 /** #7539: whether `file` is the name of a hook GSD ships or has shipped. */
@@ -419,6 +422,17 @@ function isInHooksFolder(installDir: string, file: string): boolean {
   return same(folder, hooks) || same(realPath(folder), realPath(hooks));
 }
 
+// Whether `file` is where this install holds the hook `name`: directly in its hooks folder. The update check's earlier
+// name was written elsewhere below the config folder, so for that name anywhere below it counts.
+function isInstallsScript(installDir: string, file: string, name: string): boolean {
+  if (isInHooksFolder(installDir, file)) return true;
+  if (name !== EARLIER_UPDATE_CHECK) return false;
+  return [[installDir, file], [realPath(installDir), realPath(file)]].some(([dir, target]) => {
+    const below = path.relative(path.resolve(dir), path.resolve(target));
+    return below !== '..' && !below.startsWith(`..${path.sep}`) && !path.isAbsolute(below); // allow-handrolled-containment: ownership of a hook entry, no file access is decided here
+  });
+}
+
 /**
  * Where the GSD script that a hook calls is: in this install's hooks folder, elsewhere, nowhere (no such file), or at a
  * path that cannot be resolved here. null for a hook that calls no script of a name GSD ships or has shipped.
@@ -434,7 +448,7 @@ export function gsdScriptPlace(hook: HookCall, installDir: string, isGlobal: boo
   const found = spellings.find((file) => fs.existsSync(file));
   if (found === undefined) return 'gone';
   // A hooks folder a user linked elsewhere is still this install's; a plugin's `hooks/` folder below it is not.
-  return isInHooksFolder(installDir, found) ? 'own' : 'other';
+  return isInstallsScript(installDir, found, name) ? 'own' : 'other';
 }
 
 /**
@@ -448,7 +462,7 @@ export function isThisInstallsHook(hook: HookCall, installDir: string, isGlobal:
   const place = gsdScriptPlace(hook, installDir, isGlobal);
   if (place !== 'gone' || !goneOnlyInside) return place === 'own' || place === 'gone';
   const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, { isGlobal, relative: true });
-  return isInHooksFolder(installDir, forwardSlashes(script));
+  return isInstallsScript(installDir, forwardSlashes(script), gsdHookCallFile(hook, { installDir }) as string);
 }
 
 /**

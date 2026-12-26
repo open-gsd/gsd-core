@@ -60,7 +60,7 @@ GSD registers the following Claude Code hook events automatically on install:
 
 A reinstall restores the full coverage of GSD's guard hooks. If you narrowed the matcher of one (for example the prompt guard to `Edit` only), it is widened back and a line says so. An entry GSD would not write today (with a condition such as `if` or `async`, in `args` form, or calling another path) stays, and GSD adds its own hook beside it, with a line that says the script may run twice. A wider matcher and your own `timeout` stay.
 
-GSD changes and removes only hooks that call one of its own scripts in the `hooks/` folder being installed, or one that no longer exists. Its own scripts are the file names GSD ships or has shipped: a `gsd-*` file you added to that folder, and a plugin's own `hooks/` folder below the config folder, are yours. A hook that calls a GSD script in another folder, or through a variable GSD cannot resolve, stays as written. In the shared `.claude/settings.json`, which GSD reads beside `settings.local.json`, an entry that calls a missing script outside that folder stays too, on install and on uninstall. A call of a GSD script at a path with no file stays as written (command, matcher and timeout), the `statusLine` too: the folder may have been renamed, or another machine may use the same settings file under that path. Every install that finds such calls prints one line with their number. Remove them from the file if the folder was renamed or moved. If another machine uses the folder under that path, remove them, then reinstall with `--portable-hooks`.
+GSD changes and removes only hooks that call one of its own scripts in the `hooks/` folder being installed, or one that no longer exists. Its own scripts are the file names GSD ships or has shipped: a `gsd-*` file you added to that folder, and a plugin's own `hooks/` folder below the config folder, are yours. (One exception: the old `gsd-update-check.js` that earlier versions wrote elsewhere below the config folder is GSD's.) A hook that calls a GSD script in another folder, or through a variable GSD cannot resolve, stays as written. In the shared `.claude/settings.json`, which GSD reads beside `settings.local.json`, an entry that calls a missing script outside that folder stays too, on install and on uninstall. A call of a GSD script at a path with no file stays as written (command, matcher and timeout), the `statusLine` too: the folder may have been renamed, or another machine may use the same settings file under that path. Every install that finds such calls prints one line with their number. Remove them from the file if the folder was renamed or moved. If another machine uses the folder under that path, remove them, then reinstall with `--portable-hooks`.
 
 One exception: a global uninstall in your home folder, for a runtime whose local install writes the same settings file (for example Qwen Code), also removes `$CLAUDE_PROJECT_DIR/<config folder>/hooks/gsd-*` calls, and prints a line for each script. If a project has its own hook spelled that way, add it again.
 
@@ -573,7 +573,7 @@ Select the corresponding stable runtime in the installer prompt. GSD does not en
 
 ## Sharing one config root across environments
 
-When one config root (`~/.claude`, `~/.config/opencode`, …) is mounted or synced into
+When one config root (`~/.claude`, `~/.qwen`, …) is mounted or synced into
 machines with different Node.js layouts — a host plus Docker containers bind-mounting the
 same directory, or WSL and Windows sharing a drive — install with `--portable-hooks`
 (or `GSD_PORTABLE_HOOKS=1`):
@@ -582,7 +582,9 @@ same directory, or WSL and Windows sharing a drive — install with `--portable-
 npx @opengsd/gsd-core@latest --claude --global --portable-hooks
 ```
 
-Hook script paths are emitted `$HOME`-relative, and every managed JavaScript hook command
+The flag covers the hooks GSD registers in `settings.json`, and Kimi's and Antigravity's hook
+files. Codex, Cursor and Windsurf keep absolute paths with or without it. For the covered
+hooks, script paths are emitted `$HOME`-relative, and every managed JavaScript hook command
 resolves its node binary at hook-fire time instead of depending on whichever machine ran
 the installer (#3662): portable installs route through a staged
 `hooks/gsd-node-runner.sh` resolver (the install-time node path first, then `command -v
