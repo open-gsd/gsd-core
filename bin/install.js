@@ -1394,7 +1394,7 @@ const resolveNodeRunner = hooksSurface.resolveNodeRunner;
 const buildNodeRunnerChainToken = hooksSurface.buildNodeRunnerChainToken;
 const resolveBashRunner = hooksSurface.resolveBashRunner;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
-const { gsdHookCallPath, forwardSlashes, installHookFile, isThisInstallsHook, isThisInstallsSharedHook } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
+const { gsdHookCallPath, forwardSlashes, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, REMOVED_HOOK_FILES } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
@@ -9065,11 +9065,8 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
  */
 function cleanupOrphanedHooks(settings, { shared = false, installDir = undefined, isGlobal = true } = {}) {
   const orphanedHookFiles = [
-    'gsd-notify.sh',  // Removed in v1.6.x
     'statusline.js',  // Renamed to gsd-statusline.js in v1.9.0
-    'gsd-intel-index.js',  // Removed in v1.9.2
-    'gsd-intel-session.js',  // Removed in v1.9.2
-    'gsd-intel-prune.js',  // Removed in v1.9.2
+    ...REMOVED_HOOK_FILES,
   ];
   // Whether the `statusline.js` in this install's hooks folder is GSD's old file, or gone, and not the user's own.
   const oldStatuslineIsGsds = () => {
@@ -15369,7 +15366,7 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
     }
   }
 
-  if (settings && plan.hooksSurface === 'settings-json') {
+  if (settings && configDir && plan.hooksSurface === 'settings-json') {
     hooksSurface.noteMissingScriptCalls({ statusLine: settings.statusLine }, path.basename(settingsPath),
       { installDir: configDir, isGlobal });
   }

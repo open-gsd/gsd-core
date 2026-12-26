@@ -201,6 +201,40 @@ export function gsdHookFileName(scriptPath: string): string | null {
 }
 
 /**
+ * #7539: the hook files GSD ships, and the Windows shims it generates. A `gsd-*` file of any other name is the user's.
+ * This module is a leaf that runs from layouts without `scripts/` or `hooks/` beside it, so it cannot read the build's
+ * list; a test holds this one to it, to the hook registry and to the files in `hooks/`.
+ */
+export const SHIPPED_HOOK_FILES: readonly string[] = [
+  'gsd-agent-isolation-guard.js', 'gsd-antigravity-adapter.js', 'gsd-check-update-worker.js', 'gsd-check-update.js',
+  'gsd-config-reload.js', 'gsd-context-monitor.js', 'gsd-cursor-post-tool.js', 'gsd-cursor-pre-tool.js',
+  'gsd-cursor-session-start.js', 'gsd-cursor-stop.js', 'gsd-cursor-subagent-start.js', 'gsd-cursor-subagent-stop.js',
+  'gsd-ensure-canonical-path.js', 'gsd-graphify-update.sh', 'gsd-node-runner.sh', 'gsd-path-export.js',
+  'gsd-pause-hook.js', 'gsd-phase-boundary.sh', 'gsd-prompt-guard.js', 'gsd-read-guard.js',
+  'gsd-read-injection-scanner.js', 'gsd-resume-hook.js', 'gsd-secret-read-guard.js', 'gsd-session-state.sh',
+  'gsd-statusline.js', 'gsd-update-banner.js', 'gsd-validate-commit.sh', 'gsd-windsurf-pre-command.js',
+  'gsd-windsurf-pre-write.js', 'gsd-workflow-guard.js', 'gsd-worktree-path-guard.js', 'gsd-write-guard.js',
+  'gsd-check-update.cmd', 'gsd-context-monitor.cmd',
+];
+
+/** Removed features whose registrations the installer takes out of a settings file. */
+export const REMOVED_HOOK_FILES: readonly string[] = [
+  'gsd-notify.sh', 'gsd-intel-index.js', 'gsd-intel-session.js', 'gsd-intel-prune.js',
+];
+
+const GSD_HOOK_FILES = new Set<string>([
+  ...SHIPPED_HOOK_FILES,
+  ...REMOVED_HOOK_FILES,
+  'gsd-update-check.js', // the update check's earlier name
+  'gsd-check-update.sh', // the update check before it was written in Node
+]);
+
+/** #7539: whether `file` is the name of a hook GSD ships or has shipped. */
+export function isGsdHookName(file: string): boolean {
+  return GSD_HOOK_FILES.has(file);
+}
+
+/**
  * Whether the runner `name`, null for a command that is the path alone, runs a script of this kind: node and bun a
  * `.js`, the shells a `.sh`, and a `.cmd` runs by itself.
  */
@@ -377,42 +411,44 @@ const realPath = (file: string): string => {
   }
 };
 
+// Whether `file` stands directly in this install's hooks folder, as spelled or as resolved.
+function isInHooksFolder(installDir: string, file: string): boolean {
+  const hooks = path.join(path.resolve(installDir), 'hooks');
+  const folder = path.dirname(path.resolve(file));
+  const same = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  return same(folder, hooks) || same(realPath(folder), realPath(hooks));
+}
+
 /**
- * Where the GSD script that a hook calls is: under this install's folder, in another folder, nowhere (no such file), or
- * at a path that cannot be resolved here. null for a hook that calls no GSD script.
+ * Where the GSD script that a hook calls is: in this install's hooks folder, elsewhere, nowhere (no such file), or at a
+ * path that cannot be resolved here. null for a hook that calls no script of a name GSD ships or has shipped.
  */
 export function gsdScriptPlace(hook: HookCall, installDir: string, isGlobal: boolean):
   'own' | 'other' | 'gone' | 'unresolved' | null {
-  if (gsdHookCallFile(hook, { installDir }) === null) return null;
+  const name = gsdHookCallFile(hook, { installDir });
+  if (name === null || !isGsdHookName(name)) return null;
   const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, { isGlobal, relative: true });
   // A Windows command may write the path with backslashes, which a POSIX host does not read as separators.
   const spellings = [script, forwardSlashes(script)];
   if (/^[$%~]/.test(script) || !spellings.some((file) => path.isAbsolute(file) || /^[A-Za-z]:/.test(file))) return 'unresolved';
   const found = spellings.find((file) => fs.existsSync(file));
   if (found === undefined) return 'gone';
-  // Spelled under this folder, or resolving there: a hooks folder a user linked elsewhere is still this install's.
-  return isInside(path.resolve(installDir), path.resolve(found)) || isInside(realPath(installDir), realPath(found))
-    ? 'own' : 'other';
-}
-
-function isInside(folder: string, file: string): boolean {
-  const relative = path.relative(folder, file);
-  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative); // allow-handrolled-containment: this module is a leaf that imports only Node built-ins, so src/security.cts is out of reach
+  // A hooks folder a user linked elsewhere is still this install's; a plugin's `hooks/` folder below it is not.
+  return isInHooksFolder(installDir, found) ? 'own' : 'other';
 }
 
 /**
  * #7539: the question before GSD moves, prunes, rewrites, re-matches, times, dedupes or removes a hook: is it this
- * install's to change? It is when it calls a GSD script that is under this install's folder or that no longer exists.
- * Another folder's existing script, and a path that cannot be resolved here, are that install's or the user's.
- * `goneOnlyInside`: a missing script counts only when its path lies in this install's folder.
+ * install's to change? It is when it calls a script of a GSD name that is in this install's hooks folder or that no
+ * longer exists. Any other existing file, and a path that cannot be resolved here, are another install's or the user's.
+ * `goneOnlyInside`: a missing script counts only when its path lies in this install's hooks folder.
  */
 export function isThisInstallsHook(hook: HookCall, installDir: string, isGlobal: boolean,
   { goneOnlyInside = false }: { goneOnlyInside?: boolean } = {}): boolean {
   const place = gsdScriptPlace(hook, installDir, isGlobal);
   if (place !== 'gone' || !goneOnlyInside) return place === 'own' || place === 'gone';
   const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, { isGlobal, relative: true });
-  const file = forwardSlashes(script);
-  return isInside(path.resolve(installDir), path.resolve(file)) || isInside(realPath(installDir), realPath(file));
+  return isInHooksFolder(installDir, forwardSlashes(script));
 }
 
 /**

@@ -60,7 +60,7 @@ GSD registers the following Claude Code hook events automatically on install:
 
 A reinstall restores the full coverage of GSD's guard hooks. If you narrowed the matcher of one (for example the prompt guard to `Edit` only), it is widened back and a line says so. An entry GSD would not write today (with a condition such as `if` or `async`, in `args` form, or calling another path) stays, and GSD adds its own hook beside it, with a line that says the script may run twice. A wider matcher and your own `timeout` stay.
 
-GSD changes and removes only hooks that call its scripts in the folder being installed, or a script that no longer exists. A hook that calls a GSD script in another folder, or through a variable GSD cannot resolve, stays as written. In the shared `.claude/settings.json`, which GSD reads beside `settings.local.json`, an entry that calls a missing script outside that folder stays too, on install and on uninstall. A call of a GSD script at a path with no file stays as written (command, matcher and timeout), the `statusLine` too: the folder may have been renamed, or another machine may use the same settings file under that path. Every install that finds such calls prints one line with their number. Remove them from the file if the folder was renamed or moved. If another machine uses the folder under that path, remove them, then reinstall with `--portable-hooks`.
+GSD changes and removes only hooks that call one of its own scripts in the `hooks/` folder being installed, or one that no longer exists. Its own scripts are the file names GSD ships or has shipped: a `gsd-*` file you added to that folder, and a plugin's own `hooks/` folder below the config folder, are yours. A hook that calls a GSD script in another folder, or through a variable GSD cannot resolve, stays as written. In the shared `.claude/settings.json`, which GSD reads beside `settings.local.json`, an entry that calls a missing script outside that folder stays too, on install and on uninstall. A call of a GSD script at a path with no file stays as written (command, matcher and timeout), the `statusLine` too: the folder may have been renamed, or another machine may use the same settings file under that path. Every install that finds such calls prints one line with their number. Remove them from the file if the folder was renamed or moved. If another machine uses the folder under that path, remove them, then reinstall with `--portable-hooks`.
 
 One exception: a global uninstall in your home folder, for a runtime whose local install writes the same settings file (for example Qwen Code), also removes `$CLAUDE_PROJECT_DIR/<config folder>/hooks/gsd-*` calls, and prints a line for each script. If a project has its own hook spelled that way, add it again.
 
@@ -597,8 +597,8 @@ Windows the Claude statusline keeps an absolute path). Your own entries (with a 
 `args`, or doing more than calling the script), calls in another folder and calls of a path
 with no file stay as written.
 
-A global install, Kimi and Antigravity included, stays portable when it is re-run or updated
-without the flag, and says so, if its hooks already hold a command that only a portable
+A global install (Kimi included), and an Antigravity install whether global or local, stays
+portable when it is re-run or updated without the flag, and says so, if its hooks already hold a command that only a portable
 install writes (the `gsd-node-runner.sh` resolver, or a PowerShell command with a `$HOME`
 path), or if there are at least two of GSD's own calls and every one of them is a `$HOME`
 path, as older versions wrote them. One `$HOME` path written by hand among absolute ones
