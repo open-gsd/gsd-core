@@ -130,6 +130,13 @@ class LockUnavailableError extends Error {
 const LOCK_EMPTY_GRACE_MS = 5000;
 
 /**
+ * Deadman ceiling (audit M1 / R4-FIX) — set ABOVE the wait budget so a holder that reads as alive but is actually a
+ * pid-reuse alias (the body has no startTime, so liveness alone cannot detect reuse) is still recovered once its lock,
+ * or its steal guard, ages past this absolute ceiling.
+ */
+const LOCK_DEADMAN_CEILING_MS = 60000;
+
+/**
  * Take the lock: returns the body written, or throws (EEXIST when it is taken). The body goes to a file of this call's
  * own, which is then linked to `lockPath`, so the lock is never seen without it. Where links do not work the lock is
  * created and then written. Either way only a file this call made is ever removed.
@@ -585,32 +592,117 @@ function withConfigFileLock<T>(configPath: string, fn: () => T, clock?: Clock): 
 }
 
 /**
- * Remove the lock at `lockPath` when it is still the instance that was judged (`judged`, holding `body`), by an atomic
- * rename aside, so only one racer wins and a replacement made meanwhile is left. 'gone' when it vanished.
+ * What names one lock in its guard files: its token, or its file identity when it has none. The body is another
+ * process's text, so only a token of this module's own shape reaches a file name.
  */
-function _removeJudgedLock(lockPath: string, judged: fs.BigIntStats, body: string | null, stamp: number): 'removed' | 'gone' | 'taken' {
-  let confirmStat: fs.BigIntStats;
+function _lockKey(stat: fs.BigIntStats, body: string): string {
+  let token: unknown;
+  try { token = (JSON.parse(body) as { token?: unknown } | null)?.token; } catch { /* no token */ }
+  return typeof token === 'string' && /^[0-9a-f]{16}$/.test(token) ? token : `${stat.dev}.${stat.ino}.${stat.mtimeNs}`;
+}
+
+/** Whether the process that made `guard` has given up its turn: it is dead, or the guard is past the ceiling. */
+function _stealerGone(guard: string, now: number): boolean {
   try {
-    confirmStat = fs.statSync(lockPath, { bigint: true });
+    const age = now - Number(fs.lstatSync(guard).mtimeMs);
+    if (age > LOCK_DEADMAN_CEILING_MS) return true;
+    const body = readConfigFileBounded(guard);
+    if (body === '') return age > LOCK_EMPTY_GRACE_MS;
+    const pid = body === null ? null : _lockHolderPid(body);
+    return pid !== null && !_planningLockIsPidAlive(pid);
   } catch {
-    return 'gone';
+    return false; // removed or unreadable: back off and look again
   }
-  let confirmBody: string | null;
-  try { confirmBody = readConfigFileBounded(lockPath); } catch { confirmBody = null; }
-  const sameInstance =
-    typeof judged.dev === 'bigint' && typeof judged.ino === 'bigint' &&
-    confirmStat.dev === judged.dev && confirmStat.ino === judged.ino &&
-    body !== null && confirmBody === body;
-  if (!sameInstance) return 'taken';
-  if (_planningLockTestHooks.beforeRename) _planningLockTestHooks.beforeRename({ lockPath });
-  const stolen = lockPath + '.stale-' + process.pid + '-' + stamp + '-' + (_planningStealSeq++);
-  try { retryRenameSync(lockPath, stolen); } catch { return 'taken'; }
-  // #7517: the rename takes whatever is there by now. A lock that replaced the judged one goes back.
-  let moved: string | null;
-  try { moved = readConfigFileBounded(stolen); } catch { moved = null; }
-  if (moved !== null && moved !== body) _putBackLockFile(stolen, lockPath, moved);
-  try { fs.rmSync(stolen, { force: true }); } catch { /* best-effort */ }
-  return moved === body ? 'removed' : 'taken';
+}
+
+/**
+ * The one right to take over the lock that `base` names: guard `base-<n>`, made like a lock. A guard whose maker is
+ * gone is passed over for `n + 1` and never removed to be taken, which would be the same race again. Returns `n`, null
+ * when another process has the right, or throws when no guard can be made.
+ */
+function _takeStealGuard(base: string, cwd: string, now: number): number | null {
+  for (let n = 1; ; n++) {
+    const guard = `${base}-${n}`;
+    try {
+      _createLockFile(guard, cwd);
+      return n;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+    if (!_stealerGone(guard, now)) return null;
+  }
+}
+
+/**
+ * Remove the lock at `lockPath` when it is still the instance that was judged (`judged`, holding `body`). One process at
+ * a time may do so (_takeStealGuard); it confirms the instance under the guard, then renames it aside. A process that
+ * comes later may take a freed guard, and fails that confirmation. 'gone' when the lock vanished, 'taken' when it is
+ * another's to deal with.
+ *
+ * Two processes can still hold at once only past the ceiling or the empty grace, where the holder or the stealer passed
+ * over may be running: its release or rename then races this one. A lock the rename took by mistake is put back, unless
+ * `lockPath` was taken meanwhile (two holders), and may come back after its owner has tried to release it.
+ */
+function _removeJudgedLock(
+  lockPath: string, cwd: string, judged: fs.BigIntStats, body: string | null, now: number,
+): 'removed' | 'gone' | 'taken' {
+  if (body === null) return 'taken';
+  const base = `${lockPath}.steal-${_lockKey(judged, body)}`;
+  const turn = _takeStealGuard(base, cwd, now);
+  if (turn === null) return 'taken';
+  let judgedIsGone = false;
+  try {
+    let confirmStat: fs.BigIntStats;
+    try {
+      confirmStat = fs.statSync(lockPath, { bigint: true });
+    } catch {
+      judgedIsGone = true;
+      return 'gone';
+    }
+    let confirmBody: string | null;
+    try { confirmBody = readConfigFileBounded(lockPath); } catch { return 'taken'; }
+    if (confirmStat.dev !== judged.dev || confirmStat.ino !== judged.ino || confirmBody !== body) {
+      judgedIsGone = confirmBody !== body;
+      return 'taken';
+    }
+    if (_planningLockTestHooks.beforeRename) _planningLockTestHooks.beforeRename({ lockPath });
+    const stolen = lockPath + '.stale-' + process.pid + '-' + now + '-' + (_planningStealSeq++);
+    try { retryRenameSync(lockPath, stolen); } catch { return 'taken'; }
+    judgedIsGone = true;
+    // #7517: the rename takes whatever is there by now. A lock that replaced the judged one goes back.
+    let moved: string | null;
+    try { moved = readConfigFileBounded(stolen); } catch { moved = null; }
+    if (moved !== null && moved !== body) _putBackLockFile(stolen, lockPath, moved);
+    try { fs.rmSync(stolen, { force: true }); } catch { /* best-effort */ }
+    return moved === body ? 'removed' : 'taken';
+  } finally {
+    // With the judged lock gone every guard for it is spent. While it may still be there, only this turn is given up.
+    for (let n = judgedIsGone ? 1 : turn; n <= turn; n++) {
+      try { fs.unlinkSync(`${base}-${n}`); } catch { /* already removed */ }
+    }
+  }
+}
+
+/** The files a killed process can leave beside a lock: its private copy, the lock it moved aside, and a steal guard. */
+const LOCK_PRIVATE_FILE = /^\.lock(?:\.steal-(?:[0-9a-f]{16}|\d+\.\d+\.\d+)-\d+)?\.new-(\d+)-[0-9a-f]{16}$/;
+const LOCK_MOVED_FILE = /^\.lock\.stale-(\d+)-\d+-\d+$/;
+const LOCK_GUARD_FILE = /^\.lock\.steal-([0-9a-f]{16}|\d+\.\d+\.\d+)-\d+$/;
+
+/**
+ * Called with the lock of `dir` held (`body`): remove what dead processes left beside it, so `git add .planning` does not
+ * take it. A guard goes when it is for another lock than the one held. Nothing here fails the lock.
+ */
+function _removeLockLeftovers(dir: string, body: string): void {
+  try {
+    const held = _lockKey(fs.statSync(path.join(dir, '.lock'), { bigint: true }), body);
+    for (const name of fs.readdirSync(dir)) {
+      const maker = LOCK_PRIVATE_FILE.exec(name)?.[1] ?? LOCK_MOVED_FILE.exec(name)?.[1];
+      const guarded = LOCK_GUARD_FILE.exec(name)?.[1];
+      const spent = maker !== undefined ? !_planningLockIsPidAlive(Number(maker)) : guarded !== undefined && guarded !== held;
+      if (!spent) continue;
+      try { fs.unlinkSync(path.join(dir, name)); } catch { /* a folder, or already removed */ }
+    }
+  } catch { /* the folder cannot be listed */ }
 }
 
 /** Restore the lock moved to `from`, unless `lockPath` has been taken meanwhile: a lock is never overwritten. */
@@ -646,15 +738,16 @@ function tryWithConfigFileLock(configPath: string, fn: () => void): boolean {
       const judged = fs.statSync(lockPath, { bigint: true });
       const body = readConfigFileBounded(lockPath);
       const pid = body === null ? null : _lockHolderPid(body);
-      if (pid !== null && !_planningLockIsPidAlive(pid) && _removeJudgedLock(lockPath, judged, body, Date.now()) === 'removed') {
+      if (pid !== null && !_planningLockIsPidAlive(pid) && _removeJudgedLock(lockPath, dir, judged, body, Date.now()) === 'removed') {
         create();
       }
-    } catch { /* gone or unreadable: not free */ }
+    } catch { /* gone, unreadable or no guard: not free */ }
   }
   const held = own as string | null;
   if (held === null) return false;
   _heldPlanningLocks.set(lockPath, held);
   try {
+    _removeLockLeftovers(dir, held);
     fn();
   } finally {
     _heldPlanningLocks.delete(lockPath);
@@ -667,12 +760,6 @@ function withDirLock<T>(dir: string, cwd: string, fn: () => T, clock?: Clock): T
   if (clock === undefined) clock = realClock;
   const lockPath = path.join(dir, '.lock');
   const lockTimeout = 10000; // 10 seconds
-  // Deadman ceiling (audit M1 / R4-FIX) — set ABOVE lockTimeout so a holder that reads
-  // as alive but is actually a pid-reuse alias (the .lock body has no startTime, so
-  // liveness alone cannot detect reuse) is still recovered once its lock ages past this
-  // absolute ceiling. Without it, a false-alive holder would make withPlanningLock throw
-  // on every call with no self-heal. Mirrors acquireStateLock's deadmanCeilingMs.
-  const deadmanCeilingMs = 60000;
   const start = clock.now();
 
   // Ensure .planning/ exists. A genuine failure here (EACCES/ENOSPC/EROFS/EMFILE)
@@ -699,6 +786,7 @@ function withDirLock<T>(dir: string, cwd: string, fn: () => T, clock?: Clock): T
   function runWithHeldLock(body: string): T {
     _heldPlanningLocks.set(lockPath, body);
     try {
+      _removeLockLeftovers(dir, body);
       return fn();
     } finally {
       _heldPlanningLocks.delete(lockPath);
@@ -764,13 +852,23 @@ function withDirLock<T>(dir: string, cwd: string, fn: () => T, clock?: Clock): T
           const pid = decisionBody === null ? null : _lockHolderPid(decisionBody);
           const stealable = decisionBody === ''
             ? age > LOCK_EMPTY_GRACE_MS
-            : pid === null || !_planningLockIsPidAlive(pid) || age > deadmanCeilingMs;
+            : pid === null || !_planningLockIsPidAlive(pid) || age > LOCK_DEADMAN_CEILING_MS;
           if (stealable) {
             if (_planningLockTestHooks.beforeSteal) _planningLockTestHooks.beforeSteal({ lockPath });
-            // Identity re-confirm immediately before the atomic steal (_removeJudgedLock): a
-            // racer that stole + recreated a fresh lock in the decision→steal gap keeps it.
+            // One stealer at a time, and an identity re-confirm before the steal (_removeJudgedLock):
+            // a racer that stole + recreated a fresh lock in the decision→steal gap keeps it.
             // Freed or vanished retries the create at once; a lost race backs off first.
-            if (_removeJudgedLock(lockPath, decisionId, decisionBody, clock.now()) === 'taken') clock.sleep(100);
+            let outcome: 'removed' | 'gone' | 'taken';
+            try {
+              outcome = _removeJudgedLock(lockPath, cwd, decisionId, decisionBody, clock.now());
+            } catch (guardErr) {
+              // No guard could be made: waited out like any other failure to create the lock.
+              lastFailure = guardErr;
+              sawHolder = false;
+              clock.sleep(100);
+              continue;
+            }
+            if (outcome === 'taken') clock.sleep(100);
             continue;
           }
         } catch { continue; }

@@ -2406,6 +2406,14 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
     return { dryRun: true };
   }
 
+  const pDir = planningDir(ctx);
+  const configPath = path.join(pDir, 'config.json');
+  // Step 4 stamps config.json only when the plan converted something.
+  const writesConfig = plan.phases.length > 0 || plan.roadmapEdits.length > 0;
+  // #7517: a config.json the stamp cannot keep, and a lock that cannot be taken for it, are refused before the first
+  // rename or write. Ahead of the tree check, as holding the lock removes what a killed command left in `.planning/`.
+  if (writesConfig) planningWorkspace.withConfigFileLock(configPath, () => { readMigrationConfig(configPath); });
+
   // ── Real run: verify clean working tree ───────────────────────────────────
   let gitStatus: string;
   try {
@@ -2456,15 +2464,8 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
     throw new Error('Working tree is dirty. Commit or stash changes before migrating.');
   }
 
-  const pDir = planningDir(ctx);
   const phasesDir = path.join(pDir, 'phases');
   const roadmapPath = path.join(pDir, 'ROADMAP.md');
-  const configPath = path.join(pDir, 'config.json');
-  // Step 4 stamps config.json only when the plan converted something.
-  const writesConfig = plan.phases.length > 0 || plan.roadmapEdits.length > 0;
-  // #7517: a config.json the stamp cannot keep, and a lock that cannot be taken for it, are refused before the first
-  // rename or write.
-  if (writesConfig) planningWorkspace.withConfigFileLock(configPath, () => { readMigrationConfig(configPath); });
 
   const renamedDirs: string[] = [];
   const editedFiles: string[] = [];

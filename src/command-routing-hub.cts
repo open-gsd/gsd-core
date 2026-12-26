@@ -17,6 +17,7 @@
  *           | { ok: false, kind: 'HandlerRefusal',  reason: string }
  *           | { ok: false, kind: 'HandlerFailure',  message: string, cause?: Error }
  *           | { ok: false, kind: 'VerificationStatusInvalid', message: string, reason: string, file: string }
+ *           | { ok: false, kind: 'LockUnavailable', message: string, reason: string }
  *
  * Invariants:
  *   - Hub always routes through CJS handlers. There is no SDK path (#175).
