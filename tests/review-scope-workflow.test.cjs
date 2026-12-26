@@ -519,6 +519,8 @@ describe('#4863 gather_context --phase / --ws parsing', () => {
       ['--phase 03', 'query init.review 03'],
       ['--phase=03', 'query init.review 03'],
       ['--ws foo', 'query init.review --ws=foo '],
+      ['--ws=foo', 'query init.review --ws=foo '],
+      ['--ws=foo --phase 3', 'query init.review --ws=foo 3'],
       ['--phase=3.1 --ws foo --codex', 'query init.review --ws=foo 3.1'],
       ['--phase 03 --ws foo --plans 01', 'query init.review --ws=foo 03'],
       ['--codex', 'query init.review '],
@@ -552,14 +554,14 @@ describe('#4863 gather_context --phase / --ws parsing', () => {
       ['--phase --codex', '--phase'], ['--phase=', '--phase'], ['--phase', '--phase'], ['--ws --codex', '--ws'], ['--ws=', '--ws'], ['--ws', '--ws'],
       ['--phase 3 --phase 4', '--phase'], ['--phase 3 --phase=4', '--phase'], ['--phase=3\n--phase=4', '--phase'],
       ['--ws a --ws=b', '--ws'], ['--ws "a b" --phase 3', '--ws'],
-      ['--ws=foo', '--ws'], ['--ws=foo --phase 3', '--ws'], ['--ws a --ws b', '--ws'],
+      ['--ws=foo --ws bar', '--ws'], ['--ws a --ws b', '--ws'],
       // adjacent repeats (the separating space is shared), a lone or doubled `=`, a flag glued to the word before it
       ['--phase --phase 4', '--phase'], ['--ws --ws foo', '--ws'], ['--phase 3 --ws --ws foo', '--ws'],
       ['--phase =4', '--phase'], ['--phase==4', '--phase'], ['x--phase 4', '--phase'], ['--phase 4x--phase', '--phase'],
       ['--ws =foo', '--ws'], ['x--ws foo', '--ws'],
       // a value is the whole token: nothing past the first character outside letters, digits, . _ - is dropped silently
       ['--phase 4/x', '--phase'], ['--phase 4,5', '--phase'], ['--phase 4:x', '--phase'], ['--phase=4/x', '--phase'], ['--phase "4"', '--phase'],
-      ['--ws name/../etc', '--ws'], ['--ws foo:bar', '--ws'], ['--ws "name"x', '--ws'], ['--ws "name', '--ws'], ["--ws 'name\"", '--ws'],
+      ['--ws name/../etc', '--ws'], ['--ws=name/../etc', '--ws'], ['--ws foo:bar', '--ws'], ['--ws=foo:bar', '--ws'], ['--ws "name"x', '--ws'], ['--ws "name', '--ws'], ["--ws 'name\"", '--ws'],
       // a token that starts with a flag name but is neither the flag nor the flag followed by `=`
       ['--phase4', '--phase'], ['--phases 4', '--phase'], ['--phases 03', '--phase'], ['--wsname', '--ws'], ['--ws-x foo', '--ws'],
       ['--phase\n--phase 4', '--phase'], ['--ws\n--ws foo', '--ws'],
@@ -588,7 +590,7 @@ describe('#4863 gather_context --phase / --ws parsing', () => {
       ['--phase 4/x', '--phase', '"--phase 4/x" has a missing or bad value'],
       ['--phase --codex', '--phase', '"--phase --codex" has a missing or bad value'],
       ['--ws foo:bar', '--ws', '"--ws foo:bar" has a missing or bad value'],
-      ['--ws=foo', '--ws', '"--ws=foo" has a missing or bad value'],
+      ['--ws=foo:bar', '--ws', '"--ws=foo:bar" has a missing or bad value'],
       ['--phase 3 --phase 4', '--phase', 'given more than once'],
       ['--ws a --ws b', '--ws', 'given more than once'],
     ]) {
@@ -622,10 +624,10 @@ describe('#4863 gather_context --phase / --ws parsing', () => {
   }
 
   const sedFlags = (fence) => {
-    // Every flag a sed substitution of the fence reads a value for: `--flag` followed by `=`, a space class or `(=| +)`.
+    // Every flag a sed substitution of the fence reads a value for: `--flag` followed by a value delimiter (`=`, `(`, `[`, or a blank).
     const found = new Set();
     for (const line of fence.split('\n').filter((l) => l.includes('sed -nE'))) {
-      for (const m of line.matchAll(/--([a-z][a-z-]*)(?:=|\[=\[:space:\]\]|\[\[:space:\]\]\+| \+|\(=\|)/g)) found.add(`--${m[1]}`);
+      for (const m of line.matchAll(/--([a-z][a-z-]*)(?=[=( ]|\[)/g)) found.add(`--${m[1]}`);
     }
     return [...found].sort();
   };

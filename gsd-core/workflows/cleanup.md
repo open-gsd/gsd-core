@@ -31,7 +31,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}/MILESTONES.md"
@@ -46,7 +46,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 ls -d "${PLANNING_ROOT}"/milestones/v*-phases 2>/dev/null || true
@@ -73,7 +73,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}/milestones/v{X.Y}-ROADMAP.md"
@@ -88,7 +88,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 ls -d "${PLANNING_ROOT}"/phases/*/ 2>/dev/null || true
@@ -107,7 +107,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 ls -d "${PLANNING_ROOT}"/quick/*/ 2>/dev/null || true
@@ -122,7 +122,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 ls -d "${PLANNING_ROOT}"/milestones/v*-quick 2>/dev/null || true
@@ -221,7 +221,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 mkdir -p "${PLANNING_ROOT}/milestones/v{X.Y}-phases"
@@ -234,7 +234,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 mv "${PLANNING_ROOT}/phases/{dir}" "${PLANNING_ROOT}/milestones/v{X.Y}-phases/"
@@ -255,7 +255,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 gsd_run query milestone.archive-quick ${GSD_WS:+--ws=${GSD_WS##* }} "v{X.Y}"
 ```
 
@@ -288,7 +288,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "chore: archive phase directories from completed milestones" --files "${PLANNING_ROOT}/milestones/" "${PLANNING_ROOT}/STATE.md" --files-removed "${PLANNING_ROOT}/phases/" "${PLANNING_ROOT}/quick/"

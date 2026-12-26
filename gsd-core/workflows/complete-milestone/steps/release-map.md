@@ -30,7 +30,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-   GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+   GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
    gsd_run query milestone release-tags ${GSD_WS:+--ws=${GSD_WS##* }} --map "$RELEASE_MAP_DIR/tags.json" --dry-run
    gsd_run query milestone.complete ${GSD_WS:+--ws=${GSD_WS##* }} "v[X.Y]" --dry-run --release-map "$RELEASE_MAP_DIR/release-map.json"
    ```
@@ -57,7 +57,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-   GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+   GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
    gsd_run query milestone release-tags ${GSD_WS:+--ws=${GSD_WS##* }} --map "$RELEASE_MAP_DIR/tags.json"
    ```
 

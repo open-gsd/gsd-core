@@ -162,15 +162,15 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_ARGS=$(printf '%s' "$GSD_ARGS" | tr '\t\r\n' '   ')
-# `--phase N|--phase=N` and `--ws <name>`: each once, the whole value token checked below.
+# `--phase N|--phase=N` and `--ws <name>|--ws=<name>`: each once, the whole value token checked below.
 PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE 's/.*--phase(=|[[:space:]]+)([A-Za-z0-9][A-Za-z0-9._-]*).*/\2/p')
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 for _f in phase ws; do
-  read -r _k _c _t <<< "$(printf ' %s\n' "$GSD_ARGS" | awk -v f="--$_f" 'function e(c,x){if(!k){k=c;o=x}}BEGIN{N="[A-Za-z0-9][A-Za-z0-9._-]*";w="^(" N "|\"" N "\"|\047" N "\047)$";v="^" N "$"}{for(i=1;i<=NF;i++){t=$i;if(!index(t,f))continue;if(index(t,f)>1){e("glued",t);continue};if(t==f){n++;x=$(i+1);if(x!~(f=="--ws"?w:v))e("value",t" "x);else a=x}else if(index(t,f"=")==1){n++;x=substr(t,length(f)+2);if(f=="--ws"||x!~v)e("value",t);else a=x}else e("misspelt",t)}}END{if(!k&&n>1)e("repeated",f);gsub(/["\047]/,"",a);print (k?k:"ok"),n+0,(k?o:a)}')"
+  read -r _k _c _t <<< "$(printf ' %s\n' "$GSD_ARGS" | awk -v f="--$_f" 'function e(c,x){if(!k){k=c;o=x}}BEGIN{N="[A-Za-z0-9][A-Za-z0-9._-]*";w="^(" N "|\"" N "\"|\047" N "\047)$";v="^" N "$"}{for(i=1;i<=NF;i++){t=$i;if(!index(t,f))continue;if(index(t,f)>1){e("glued",t);continue};if(t==f){n++;x=$(i+1);if(x!~(f=="--ws"?w:v))e("value",t" "x);else a=x}else if(index(t,f"=")==1){n++;x=substr(t,length(f)+2);if(x!~(f=="--ws"?w:v))e("value",t);else a=x}else e("misspelt",t)}}END{if(!k&&n>1)e("repeated",f);gsub(/["\047]/,"",a);print (k?k:"ok"),n+0,(k?o:a)}')"
   if [ "$_f" = phase ]; then _v=$PHASE_ARG; else _v=${GSD_WS#--ws }; fi
   if [ "$_k" != ok ] || { [ "$_c" -eq 1 ] && [ "$_v" != "$_t" ]; }; then
     case $_k in glued|misspelt) _m="\"$_t\" is misspelt or glued to a word";; repeated) _m="given more than once";; value) _m="\"$_t\" has a missing or bad value";; *) _m="its value was not read back";; esac
-    echo "ERROR: --$_f: $_m. Each flag once; a value is letters, digits, . _ - starting with a letter or digit: --phase X or --phase=X; --ws <name> after a plain space, in one pair of quotes if you like, never --ws=name." >&2
+    echo "ERROR: --$_f: $_m. Each flag once; a value is letters, digits, . _ - starting with a letter or digit: --phase X or --phase=X; --ws X or --ws=X, in one pair of quotes if you like." >&2
     exit 1
   fi
 done
@@ -322,7 +322,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws( +|=)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
 RUN_DIR="{run_dir}"   # from gather_context
 REVIEW_HOOKS_JSON=$(gsd_run loop render-hooks review:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEW_HOOKS_JSON=""
 if [[ "$REVIEW_HOOKS_JSON" == @file:* ]]; then REVIEW_HOOKS_JSON=$(cat "${REVIEW_HOOKS_JSON#@file:}" 2>/dev/null || true); fi

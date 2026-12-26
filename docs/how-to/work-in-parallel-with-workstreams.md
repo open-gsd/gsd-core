@@ -132,7 +132,7 @@ If you need to run one command against a specific workstream without changing yo
 /gsd-plan-phase 2 --ws backend-api
 ```
 
-`--ws` takes highest priority in the resolution order and does not alter the session-scoped pointer.
+`--ws` takes highest priority in the resolution order and does not alter the session-scoped pointer. Both `--ws <name>` and `--ws=<name>` are accepted by the CLI and by the workflows that parse it.
 
 ---
 
