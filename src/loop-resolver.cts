@@ -790,7 +790,6 @@ function cmdLoopRenderHooks(
     ? { ...hook, fragment: { ...hook.fragment, inline: formatCommandsInText(hook.fragment.inline, runtime) } }
     : hook));
 
-
   const into = typeof options['into'] === 'string' ? options['into'] : undefined;
   if (into !== undefined) {
     const block = renderRoleRules(activeHooks, into);
