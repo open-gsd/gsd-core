@@ -599,6 +599,32 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     assert.ok(error.includes('Phase 2: files with "summary" in their name may record finished work: "plans/SUMMARY?x.md".'), error);
   });
 
+  test('a removal that finishes while a second one waits for the lock is not repeated on the next phase', () => {
+    fs.appendFileSync(path.join(planning, 'ROADMAP.md'), '### Phase 3: Gamma\n**Goal:** c\n');
+    fs.writeFileSync(path.join(phaseDir, '02-01-PLAN.md'), '# Plan\n');
+    fs.mkdirSync(path.join(planning, 'phases', '03-gamma'));
+    const preload = path.join(tmpDir, 'first-wins-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      "const { spawnSync } = require('node:child_process');",
+      'const real = fs.writeFileSync;',
+      'let ran = false;',
+      'fs.writeFileSync = function (p, data, opts) {',
+      "  if (!ran && opts && opts.flag === 'wx' && /[\\\\/]\\.planning[\\\\/]\\.lock$/.test(String(p))) {",
+      '    ran = true;',
+      `    const first = spawnSync(process.execPath, [${JSON.stringify(TOOLS_PATH)}, 'phase', 'remove', '2'], { cwd: process.cwd() });`,
+      '    if (first.status !== 0) process.exit(98);',
+      '  }',
+      '  return real.call(fs, p, data, opts);',
+      '};',
+      '',
+    ].join('\n'));
+    const second = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.notStrictEqual(second.exitCode, 0, second.stdout);
+    assert.ok(second.stderr.includes('another command changed the phases while this one waited. Nothing was changed.'), second.stderr);
+    assert.ok(fs.existsSync(path.join(planning, 'phases', '02-gamma')), second.stderr);
+  });
+
   test('a quote in a name does not end the quotation', {
     skip: process.platform === 'win32' && 'Windows cannot create a file name with a quote',
   }, () => {

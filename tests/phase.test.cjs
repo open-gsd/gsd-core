@@ -22120,32 +22120,6 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     assert.ok(error.includes('The removal of phase "2" "Beta" is done: delete what is named'), error);
   });
 
-  test('a removal that finishes while a second one waits for the lock is not repeated on the next phase', () => {
-    write('02-01-PLAN.md', '# Plan\n');
-    addLaterPhases('03-gamma');
-    const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
-    const preload = path.join(tmpDir, 'first-wins-preload.cjs');
-    fs.writeFileSync(preload, [
-      "const fs = require('node:fs');",
-      "const { spawnSync } = require('node:child_process');",
-      'const real = fs.writeFileSync;',
-      'let ran = false;',
-      'fs.writeFileSync = function (p, data, opts) {',
-      "  if (!ran && opts && opts.flag === 'wx' && /[\\\\/]\\.planning[\\\\/]\\.lock$/.test(String(p))) {",
-      '    ran = true;',
-      `    const first = spawnSync(process.execPath, [${JSON.stringify(tools)}, 'phase', 'remove', '2'], { cwd: process.cwd(), encoding: 'utf8' });`,
-      '    if (first.status !== 0) process.exit(98);',
-      '  }',
-      '  return real.call(fs, p, data, opts);',
-      '};',
-      '',
-    ].join('\n'));
-    const second = runTools(['phase', 'remove', '2'], tmpDir, { preload });
-    assert.notStrictEqual(second.exitCode, 0, second.stdout);
-    assert.ok(second.stderr.includes('another command changed the phases while this one waited. Nothing was changed.'), second.stderr);
-    assert.ok(fs.existsSync(path.join(tmpDir, ...PHASES.split('/'), '02-gamma')), second.stderr);
-  });
-
   test('an undo that restores everything but cannot delete the copy says nothing was changed', () => {
     write('02-01-PLAN.md', '# Plan\n');
     addLaterPhases('03-gamma');
