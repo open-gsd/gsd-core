@@ -25,8 +25,9 @@ way). Artifacts are kept for 14 days.
 ## Steps
 
 1. Pick one recent, fully completed `Tests` run that ran the conformance jobs: a
-   push to `next`, or a `workflow_dispatch` of `test.yml`. Pull-request runs
-   skip these jobs unless the change needs the full matrix.
+   push to `next`, or a `workflow_dispatch` of `test.yml`. A green merge-queue
+   run (event `merge_group`) is just as good, because it runs all six shards.
+   Pull-request runs skip these jobs unless the change needs the full matrix.
 2. Download the Windows artifacts, one per shard:
 
    ```bash
@@ -68,4 +69,4 @@ slowest run.
 | ``gen-test-timings: no `test:summary` events…`` and exit 2 | The files are empty or not run-tests exports. A shard that died before its first chunk finished uploads an empty or missing file. |
 | An artifact missing for one shard | That job never reached the upload step (cancelled before it started). Pick another run. |
 | `run-tests: WARNING: could not append per-file durations…` in a job log | The export path was not writable. That job's artifact is incomplete. |
-| `the win32 chunk budget, priced by the committed win32 table, fits the working budget` fails after regenerating | Windows has become slow enough that 22 weight units (`RUN_TESTS_MAX_FILES_PER_CHUNK` on win32) now cost more than the 400s working budget. Re-derive the win32 cap from the new table before committing it. |
+| `the win32 chunk budget, priced by the committed win32 table, fits the working budget` fails after regenerating | Windows has become slow enough that 21 weight units (`RUN_TESTS_MAX_FILES_PER_CHUNK` on win32) now cost more than the 400s working budget. Re-derive the win32 cap from the new table before committing it. If the lower cap then fails `two files over the shipped cap WOULD exceed the target`, raise `MEASURED_WORST_MS_PER_FILE` in `tests/run-tests-harness.test.cjs` to the new cost of one unit as well. |
