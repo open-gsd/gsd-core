@@ -29718,14 +29718,16 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const result = cli7459(project, args);
     if (result.exitCode !== 0) return { refused: true, got: project.read(), want: state };
     // Where the own key stays at its stored value too, neither is dropped.
-    const dropped = SILENT.has(value) ? keys.slice(0, STAYS.has(value) ? 0 : 1) : keys;
+    const silent = SILENT.has(value) ? keys.slice(0, STAYS.has(value) ? 0 : 1) : keys;
+    // #7459: a `Phase` line that stops giving a number takes the name with it.
+    const dropped = field === 'Phase' && ['', 'later'].includes(value) ? keys : silent;
     const unkeyed = dropped.reduce((text, key) => text.replace(new RegExp(`^${key}: .*\n`, 'm'), ''), file('plain', []));
     const plain = project7459(t, { state: unkeyed });
     cli7459(plain, args);
     const fed = (content) => keys.map((key) => [key, fmOf7459(content)[key]]);
-    // #7459: an emptied or silent line leaves the key to another line of its
-    // label that is read; a `Phase:` line is read from Current Position only.
-    const remaining = ['', 'later'].includes(value) && (where === 'same' || field !== 'Phase')
+    // #7459: an emptied line leaves the key to another line of its label that
+    // is read; a `Phase:` line is read from Current Position only.
+    const remaining = value === '' && (where === 'same' || field !== 'Phase')
       ? others.find(([s]) => s !== 'outer')?.[1] : undefined;
     const left = remaining === undefined || keys.length === 0 ? undefined : REMAINING[remaining];
     return { refused: false, got: fed(project.read()), want: left === undefined ? fed(plain.read()) : keys.map((key, i) => [key, left[i]]) };
@@ -30209,9 +30211,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   }
 
   // #7459 table property: begin
-  // Structured lines, and what one decision table makes of each key of a written
-  // line. Nothing here asks the program's readers. What the shipped readers do,
-  // as far as the table depends on it:
+  // Structured lines and one decision table over them; nothing here asks the
+  // program's readers. What the shipped readers do, as far as it matters:
   //
   //   `**F:**`     read; the first in the document goes before any `F:` line
   //   `F:`         read; the first in the document
@@ -30308,7 +30309,10 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const sync = gives(after.map((line, i) => (written(line, i) ? readable(line) : line)), true);
     const want = {};
     const conflicts = [];
-    for (const key of new Set(writes.flatMap((w) => FEEDS[w.label]))) {
+    // The number first: a name no line gives goes with it.
+    const keys = [...new Set(writes.flatMap((w) => FEEDS[w.label]))]
+      .sort((a, b) => Number(b === 'current_phase') - Number(a === 'current_phase'));
+    for (const key of keys) {
       const second = !writes.some((w) => FEEDS[w.label][0] === key && w.value !== '')
         && writes.some((w) => FEEDS[w.label].indexOf(key) > 0);
       if (said[key] !== undefined) {
@@ -30321,8 +30325,10 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
           want[key] = said[key];
           conflicts.push(key);
         }
-      } else if (other[key] !== undefined) {
-        want[key] = other[key];
+      } else if (sync[key] !== undefined) {
+        // Another line gives it, as the readers take the changed file: a line of
+        // a label whose earlier line holds text is not read.
+        want[key] = sync[key];
       } else if (second && key === 'current_phase_name') {
         const phase = want.current_phase;
         const stays = phase === stored.current_phase || samePhase(phase, stored.current_phase);
@@ -30380,7 +30386,9 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     else if (conflicts.length === 0) assert.strictEqual(exitCode, 0, note);
     if (exitCode === 0) {
       const fm = fmOf7459(once);
-      const got = Object.fromEntries(Object.keys(want).map((key) => [key, fm[key] === undefined ? undefined : String(fm[key])]));
+      // `status: unknown` is the sync's word for a file that gives none.
+      const got = Object.fromEntries(Object.keys(want).map((key) => [key,
+        fm[key] === undefined || (key === 'status' && fm[key] === 'unknown') ? undefined : String(fm[key])]));
       assert.deepStrictEqual(got, want, note);
     }
     cli7459(project, args);
