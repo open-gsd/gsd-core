@@ -24,6 +24,7 @@ import os from 'node:os';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import installFsAdapter = require('./install-fs-adapter.cjs');
 import { tryWithinRootLexical } from './security.cjs';
+import { formatGsdSlash } from './runtime-slash.cjs';
 const { installFs, mkInstallTempDir } = installFsAdapter;
 // Reuse the install manifest's existing parser and streamed SHA-256
 // classification instead of deriving a second integrity implementation here.
@@ -40,7 +41,7 @@ const {
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import runtimeArtifactConversion = require('./runtime-artifact-conversion.cjs');
 const conversionExports = runtimeArtifactConversion as Record<string, unknown> & {
-  readGsdCommandNames?: () => string[];
+  readGsdCommandNames: () => string[];
 };
 // #2875 Part 2 (J8): shared model-override precedence resolver — see its
 // module doc for why kilo/opencode MUST resolve through this ONE function
@@ -871,9 +872,7 @@ function skillsKind(
       // `runtime` for the claude/kimi/cline converters, so the scope-aware
       // converters (antigravity, copilot) read isGlobal from position 5 to avoid
       // colliding with `runtime` and always taking the global branch.
-      const cmdNames = conversionExports.readGsdCommandNames
-        ? conversionExports.readGsdCommandNames()
-        : [];
+      const cmdNames = conversionExports.readGsdCommandNames();
       // #2870: same judgment as convertedAgentsKind above — `scope` is this
       // function's own parameter (default `'global'`, so it is never
       // undefined here); `isGlobalScope` projects it to the boolean
@@ -893,7 +892,7 @@ function skillsKind(
       // target the RESOLVED global dir (env override / probe-picked sibling); the
       // other skill converters take at most five args and ignore it.
       const wrappedConverter = (content: string, skillName: string): string =>
-        realConverter(content, skillName, runtime, cmdNames, isGlobal, configDir);
+        realConverter(runtimeArtifactConversion.rewriteCommandForms(content, runtime, cmdNames), skillName, runtime, cmdNames, isGlobal, configDir);
       return stageSkillsForRuntimeAsSkills(sourceRootFor(sourceContext, 'commands'), resolved, wrappedConverter, prefix, nested, capabilityRegistry);
     },
   };
@@ -920,13 +919,16 @@ function convertedCommandsKind(
   prefix: string,
   converterName: string,
   sourceContext: SourceResolutionContext,
+  runtime: string,
 ): ArtifactKind {
   return {
     kind: 'commands',
     destSubpath,
     prefix,
     stage: (resolved) => {
-      const converter = _resolveNamedConverter(converterName, 'commands') as (content: string, commandName: string) => string;
+      const realConverter = _resolveNamedConverter(converterName, 'commands') as (content: string, commandName: string) => string;
+      const converter = (content: string, commandName: string): string =>
+        realConverter(runtimeArtifactConversion.rewriteCommandForms(content, runtime), commandName);
       return stageCommandsForRuntimeFlat(sourceRootFor(sourceContext, 'commands'), resolved, converter, prefix);
     },
   };
@@ -1036,7 +1038,7 @@ function dispatchKindEntry(entry: ArtifactKindDescriptor, runtime: string, confi
     case 'commands':
       result = converter == null
         ? commandsKind(destSubpath, prefix, sourceContext)
-        : convertedCommandsKind(destSubpath, prefix, converter, sourceContext);
+        : convertedCommandsKind(destSubpath, prefix, converter, sourceContext, runtime);
       break;
 
     case 'agents': {
@@ -1433,22 +1435,16 @@ function resolveTriggerSurface(runtime: string, scopes: InstallScope[], opts: Tr
 // ---------------------------------------------------------------------------
 
 /** The cross-agent default for an id GSD cannot know (ADR-5057 §5 Phase 10 amendment). */
-const DEFAULT_NEW_PROJECT_COMMAND = '/gsd-new-project';
+const DEFAULT_NEW_PROJECT_COMMAND = formatGsdSlash('new-project', null) as string;
 
 /**
- * How a host invokes a registered trigger. Presentation only — whether the
- * trigger exists is decided by the registered surface, not by this table. A
- * runtime absent here is invoked as `/<trigger>`.
+ * How a host invokes a registered trigger when it has no typed command at all.
+ * Presentation only — whether the trigger exists is decided by the registered
+ * surface. Every other runtime's form comes from its `commandStyle` through
+ * `formatGsdSlash`.
  */
-// Agent Skills hosts that start a skill with `/skill:<name>` (kimi; pi, #5547 —
-// pi never accepts a bare `/<name>` for a skill).
-const slashSkillInvocation = (trigger: string): string => `/skill:${trigger}`;
-
 const TRIGGER_INVOCATION: Readonly<Record<string, (trigger: string) => string>> = {
-  codex: (trigger) => `$${trigger}`,
   cursor: (trigger) => `${trigger} (mention the skill name)`,
-  kimi: slashSkillInvocation,
-  pi: slashSkillInvocation,
 };
 
 type AdvertisedNewProject =
@@ -1487,7 +1483,7 @@ function resolveAdvertisedNewProject(runtime: string, scope: InstallScope): Adve
   if (!registered) return { kind: 'unregistered', nativeCommand: nativePluginCommand(runtime) };
   const render = Object.prototype.hasOwnProperty.call(TRIGGER_INVOCATION, runtime)
     ? TRIGGER_INVOCATION[runtime]
-    : (trigger: string): string => `/${trigger}`;
+    : (trigger: string): string => formatGsdSlash(trigger, runtime) as string;
   return { kind: 'command', command: render(registered.trigger) };
 }
 

@@ -7,12 +7,12 @@ group: v1.40.0 Features
 **Purpose:** Replace the flat eager skill listing with a two-stage hierarchical routing layer. The model sees 6 namespace routers instead of 86 entries, selects a namespace, then routes to the sub-skill. Descriptions use pipe-separated keyword tags (≤ 60 chars) for routing density.
 
 **Commands:**
-- `/gsd-workflow` — phase pipeline router (discuss / plan / execute / verify / phase / progress / next)
-- `/gsd-project` — project lifecycle (milestones, audits, summary)
-- `/gsd-quality` — quality gates (code review, debug, audit, security, eval, ui)
-- `/gsd-context` — codebase intelligence (map, graphify, docs, learnings)
-- `/gsd-manage` — config / workspace / workstreams / thread / update / ship / inbox
-- `/gsd-ideate` — exploration & capture (explore, sketch, spike, spec, capture)
+- `/gsd-ns-workflow` — phase pipeline router (discuss / plan / execute / verify / phase / progress / next)
+- `/gsd-ns-project` — project lifecycle (milestones, audits, summary)
+- `/gsd-ns-review` — quality gates (code review, debug, audit, security, eval, ui)
+- `/gsd-ns-context` — codebase intelligence (map, graphify, docs, learnings)
+- `/gsd-ns-manage` — config / workspace / workstreams / thread / update / ship / inbox
+- `/gsd-ns-ideate` — exploration & capture (explore, sketch, spike, spec, capture)
 
 **Token cost:**
 

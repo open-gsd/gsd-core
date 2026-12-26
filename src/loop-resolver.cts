@@ -48,6 +48,7 @@ import { isContainedIn, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4030 phase-id.cjs is an `export =` module, which only `import x = require` can name
 import phaseId = require('./phase-id.cjs');
 const { isPhaseToken } = phaseId;
+import { formatCommandsInText, resolveRuntime } from './runtime-slash.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4030 phase-locator.cjs is an `export =` module, which only `import x = require` can name
@@ -957,7 +958,13 @@ function cmdLoopRenderHooks(
     return;
   }
 
-  const rendered = renderLoopHooks({ point: result.point, activeHooks: result.activeHooks });
+  // Capability fragments are authored once; the runtime's command form is filled in here (#6054).
+  const runtime = typeof options['runtime'] === 'string' ? options['runtime'] : resolveRuntime(cwd);
+  const activeHooks = result.activeHooks.map((hook) => (hook.fragment?.inline
+    ? { ...hook, fragment: { ...hook.fragment, inline: formatCommandsInText(hook.fragment.inline, runtime) } }
+    : hook));
+
+  const rendered = renderLoopHooks({ point: result.point, activeHooks });
   const envelope: {
     point: string;
     activeHooks: ActiveHook[];
@@ -970,7 +977,7 @@ function cmdLoopRenderHooks(
     phaseMore?: number; // present when an AMBIGUOUS drop lists 5 candidates and N more match
   } = {
     point: result.point,
-    activeHooks: result.activeHooks,
+    activeHooks,
     rendered,
   };
   if (result.context) envelope.context = result.context;

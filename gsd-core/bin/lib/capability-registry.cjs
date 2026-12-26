@@ -761,7 +761,6 @@ const capabilities = {
         "skillsGlobalOnboarding": true,
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
-        "hyphenNameAgentBody": true,
         "omitBashRunnerOnWindows": true,
         "powershellHooksOnWindows": true,
         "specRootSkillPass": true,
@@ -2159,7 +2158,6 @@ const capabilities = {
         "reapplyCommand": "gsd-update --reapply (mention the skill name)",
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": true,
-        "hyphenNameAgentBody": true,
         "legacyFlatSkillsCleanup": true,
         "bareStemSkillsCleanup": true,
         "categoryContainerCleanup": true,
@@ -2426,7 +2424,7 @@ const capabilities = {
         "skills",
         "commands"
       ],
-      "commandStyle": "slash-hyphen",
+      "commandStyle": "skill-slash",
       "hooksSurface": "kimi-hooks-toml",
       "hookEvents": "claude",
       "sandboxTier": "none",
@@ -2592,7 +2590,7 @@ const capabilities = {
         "unsupportedFeatures": [
           "context-warnings"
         ],
-        "reapplyCommand": "/skill:gsd-update --reapply",
+        "reapplyCommand": "/gsd-update --reapply",
         "contentRewriteProfile": "slash-lookahead-tilde-prose",
         "localInstallDeferred": true,
         "verificationStyle": "kimi-code",
@@ -3496,7 +3494,7 @@ const capabilities = {
         "skills",
         "commands"
       ],
-      "commandStyle": "slash-hyphen",
+      "commandStyle": "skill-slash",
       "hooksSurface": "none",
       "extensionEvents": "pi",
       "sandboxTier": "none",
@@ -3724,7 +3722,6 @@ const capabilities = {
         "legacyCommandsGsdCleanup": true,
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": true,
-        "hyphenNameAgentBody": true,
         "contentRewriteProfile": "branded-lookahead-own-derived"
       }
     },
@@ -6457,7 +6454,6 @@ const runtimes = {
         "skillsGlobalOnboarding": true,
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
-        "hyphenNameAgentBody": true,
         "omitBashRunnerOnWindows": true,
         "powershellHooksOnWindows": true,
         "specRootSkillPass": true,
@@ -7317,7 +7313,6 @@ const runtimes = {
         "reapplyCommand": "gsd-update --reapply (mention the skill name)",
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": true,
-        "hyphenNameAgentBody": true,
         "legacyFlatSkillsCleanup": true,
         "bareStemSkillsCleanup": true,
         "categoryContainerCleanup": true,
@@ -7530,7 +7525,7 @@ const runtimes = {
         "skills",
         "commands"
       ],
-      "commandStyle": "slash-hyphen",
+      "commandStyle": "skill-slash",
       "hooksSurface": "kimi-hooks-toml",
       "hookEvents": "claude",
       "sandboxTier": "none",
@@ -7696,7 +7691,7 @@ const runtimes = {
         "unsupportedFeatures": [
           "context-warnings"
         ],
-        "reapplyCommand": "/skill:gsd-update --reapply",
+        "reapplyCommand": "/gsd-update --reapply",
         "contentRewriteProfile": "slash-lookahead-tilde-prose",
         "localInstallDeferred": true,
         "verificationStyle": "kimi-code",
@@ -8049,7 +8044,7 @@ const runtimes = {
         "skills",
         "commands"
       ],
-      "commandStyle": "slash-hyphen",
+      "commandStyle": "skill-slash",
       "hooksSurface": "none",
       "extensionEvents": "pi",
       "sandboxTier": "none",
@@ -8200,7 +8195,6 @@ const runtimes = {
         "legacyCommandsGsdCleanup": true,
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": true,
-        "hyphenNameAgentBody": true,
         "contentRewriteProfile": "branded-lookahead-own-derived"
       }
     },

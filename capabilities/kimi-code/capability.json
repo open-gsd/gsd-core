@@ -105,7 +105,7 @@
       "unsupportedFeatures": [
         "context-warnings"
       ],
-      "reapplyCommand": "/skill:gsd-update --reapply",
+      "reapplyCommand": "/gsd-update --reapply",
       "contentRewriteProfile": "slash-lookahead-tilde-prose",
       "localInstallDeferred": true,
       "verificationStyle": "kimi-code",

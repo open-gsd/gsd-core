@@ -404,6 +404,7 @@
       "codex-agent-toml.cjs",
       "command-aliases.cjs",
       "command-arg-projection.cjs",
+      "command-names.generated.cjs",
       "command-roster.cjs",
       "command-routing-hub.cjs",
       "commands.cjs",

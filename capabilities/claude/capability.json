@@ -121,7 +121,6 @@
       "skillsGlobalOnboarding": true,
       "legacyCommandsGsdInstallMigration": true,
       "legacyCommandsGsdUninstall": "global",
-      "hyphenNameAgentBody": true,
       "omitBashRunnerOnWindows": true,
       "powershellHooksOnWindows": true,
       "specRootSkillPass": true,
