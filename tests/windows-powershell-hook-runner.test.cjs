@@ -433,7 +433,9 @@ describe('#5850 token edge cases', () => {
   });
 
   test('isManagedHookCommand undoes quote doubling only inside the single-quoted literal', () => {
-    const cmd = `& ((@('D:/n.exe') + @()) | Select-Object -First 1) 'C:/Users/O''Brien/.claude/hooks/${GUARD}'`;
+    // The builder's own text: GSD has written no shorter runner (39790698e, #5850).
+    const cmd = hooksSurface.buildHookCommand("C:/Users/O'Brien/.claude", GUARD, win());
+    assert.ok(cmd.includes("'C:/Users/O''Brien/.claude/hooks/"), cmd);
     assert.equal(shellCmdProjection.isManagedHookCommand(cmd, { surface: 'settings-json', configDir: "C:/Users/O'Brien/.claude" }), true);
     const outside = `node C:/Users/O''Brien/.claude/hooks/${GUARD}`;
     assert.equal(shellCmdProjection.isManagedHookCommand(outside, { surface: 'settings-json', configDir: "C:/Users/O'Brien/.claude" }), false);

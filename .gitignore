@@ -75,6 +75,7 @@ build/
 /gsd-core/bin/lib/config-schema-defaults.cjs
 /gsd-core/bin/lib/settings-jsonc.cjs
 /gsd-core/bin/lib/commonjs-marker.cjs
+/gsd-core/bin/lib/gsd-hook-call.cjs
 /gsd-core/bin/lib/broken-windows.cjs
 /gsd-core/bin/lib/complexity-trigger.cjs
 /gsd-core/bin/lib/refactor-trigger-command-router.cjs

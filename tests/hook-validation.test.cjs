@@ -21,7 +21,7 @@ const {
   gsdHookCallFile, buildNodeRunnerChainToken, buildPowerShellHookCommand,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const {
-  validateHookFields, mergeSharedGsdHooks, pruneManagedSettingsHooks, isSharedGsdHook, cleanupOrphanedHooks,
+  validateHookFields, mergeSharedGsdHooks, pruneManagedSettingsHooks, cleanupOrphanedHooks,
 } = require('../bin/install.js');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -478,8 +478,8 @@ describe('#338 move: every hook that leaves settings.json is in settings.local.j
       cleanupOrphanedHooks(shared, { shared: true });
       const cleaned = structuredClone(shared.hooks || {});
       mergeSharedGsdHooks(shared.hooks || {}, local.hooks);
-      // The predicate the move prunes with; the default is uninstall's, which also takes commands that only name a script.
-      pruneManagedSettingsHooks(shared, isSharedGsdHook);
+      // The default predicate is the one the move prunes with.
+      pruneManagedSettingsHooks(shared);
       const once = structuredClone(local);
       mergeSharedGsdHooks(cleaned, local.hooks);
 
@@ -555,9 +555,10 @@ describe('gsdHookCallFile — a call of a GSD hook and nothing else (#7329)', ()
     assert.strictEqual(call(command), 'gsd-write-guard.js');
   });
 
-  const runner = buildPowerShellHookCommand("'/h/.claude/hooks/gsd-notify.sh'", POWERSHELL);
+  const runner = buildPowerShellHookCommand("'/h/.claude/hooks/gsd-intel-index.js'", POWERSHELL);
 
   test('a command with a statement of its own in the runner is not a pure call and stays', () => {
+    assert.strictEqual(call(runner), 'gsd-intel-index.js', 'the runner itself is read, or nothing below is tested');
     for (const command of [
       runner.replace('-ErrorAction SilentlyContinue', '-ErrorAction SilentlyContinue; team-audit'),
       runner.replace('-First 1)', '-First 1; team-audit)'),

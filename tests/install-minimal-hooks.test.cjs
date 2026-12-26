@@ -3457,7 +3457,10 @@ describe('bug #3981: blocking-guard timeout budget + migration', () => {
     // Same shape as the context-monitor backfill: raising the source constant
     // alone never reaches an existing settings.json, because registration
     // skips entries whose command is already referenced.
+    fs.mkdirSync(path.join(targetDir, 'hooks'), { recursive: true });
     for (const guard of BLOCKING_GUARDS) {
+      // The install stages the scripts first; a call with no file stays as written (#7539).
+      fs.writeFileSync(path.join(targetDir, 'hooks', guard), '// stub\n');
       const settings = {
         hooks: {
           PreToolUse: [{
