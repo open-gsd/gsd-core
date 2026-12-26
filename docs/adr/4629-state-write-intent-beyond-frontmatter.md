@@ -504,16 +504,17 @@ from disk, name the old and the new position, and refuse when no plan files are 
   because nothing could say which number was right. The files can. The same holds for two totals.
 - **Reversed.** Without a readable folder the phase was completed (#4067); now nothing is written. A plan without a
   SUMMARY was passed over (kept by #7392); now the position stays on it, in whatever order the plans finish.
-- **Which lines.** With a Current Position section, the command reads and writes the text above the first level-2
-  heading and that section. `Status` and `Last Activity` fall back to the first match elsewhere when neither place has
-  them, `Current Plan` when neither has a line for the current plan; `Plan` never does. A total found only elsewhere is
-  read, not written. Without that section it is the whole body, as before.
+- **Which lines.** With a Current Position section, the position is read above the first level-2 heading and in that
+  section, elsewhere only when neither has a line for the current plan. A total found only elsewhere makes the position
+  readable and claims nothing. `Current Plan`, its total, `Status` and `Last Activity` are written above the section and
+  in it (#397), below it only when the label stands nowhere above or in it; `Plan` only where it is read. Without that
+  section it is the whole body, as before.
   Where the field reader and the field writer take different lines of one place, both are corrected.
 - **`Status`** follows the files: complete when every plan is done, `In progress` once one is. A `Status` that means
   executing or paused stays when no finished plan moved the position. Text of the user's own always stays.
-- **Another line that is read first.** The field reader (#2177, ADR-3180 §7.7) can take a line of another section, and
-  the frontmatter follows it. The write stands; the key is listed in `skipped` (§8.4) as `overridden_by_other_line`,
-  with a warning.
+- **A frontmatter that says something else.** The field reader (#2177, ADR-3180 §7.7) can take a line of another
+  section, or miss a spelling, and the frontmatter follows it. The write stands. Each call compares the frontmatter it
+  ends with to its own lines and lists the key in `skipped` (§8.4) as `frontmatter_differs`, with a warning.
 
 ## Citation notes (symbol anchors, for the child issues)
 
