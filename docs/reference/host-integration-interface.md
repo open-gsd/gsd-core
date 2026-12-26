@@ -27,7 +27,7 @@ value (or the `undocumented` sentinel):
 |---|---|
 | `embeddingMode` | `imperative` \| `declarative` |
 | `commandSurface` | `slash-file` \| `slash-programmatic` \| `slash-toml` \| `palette` \| `prose-only` |
-| `dispatch` | struct: `{ namedDispatch, nested, maxDepth, background, subagentToolkit, backgroundDispatch, isolation, maxConcurrency }` |
+| `dispatch` | struct: `{ namedDispatch, nested, maxDepth, background, subagentToolkit, backgroundDispatch, backgroundSurvivesHeadless?, isolation, maxConcurrency }` |
 | `modelMode` | `active` \| `passive` |
 | `hookBus` | `host` \| `engine` \| `none` |
 | `stateIO` | `filesystem` \| `sandboxed-storage` \| `session-log-append` |
@@ -37,8 +37,8 @@ value (or the `undocumented` sentinel):
 
 `dispatch.isolation` (`harness-worktree` \| `orchestrator-worktree` \| `none`, added #2584)
 and `dispatch.maxConcurrency` (a positive integer, added #3673) are two dispatch
-sub-fields with their own per-field fail-closed floors — unlike the other five
-dispatch fields, they are not gated on `namedDispatch`. `dispatch.maxConcurrency`
+sub-fields with their own per-field fail-closed floors — unlike `nested`, `maxDepth`,
+`background` and `backgroundDispatch`, they are not gated on `namedDispatch`. `dispatch.maxConcurrency`
 degrades to `1` (strictly sequential) on anything other than a positive safe
 integer (missing, the `undocumented` sentinel, zero, negative, fractional, an
 unsafe integer, or a non-numeric type); there is no negotiated host/engine
@@ -47,6 +47,15 @@ unchanged. Its live transport (`GSD_DISPATCH_MAX_CONCURRENCY`) is read only at
 the CLI query layer (`gsd-tools query dispatch-capacity`), never inside this
 pure negotiation module, and takes precedence over the descriptor value, which
 in turn takes precedence over the `1` fallback.
+
+`dispatch.backgroundSurvivesHeadless` (`true` \| `false` \| `undocumented`,
+added #6119) is optional. Negotiation keeps `true`, turns any other declared
+value into `false`, and leaves an undeclared field absent, so the field has the
+same effect in the declared `dispatch` and in `effective.dispatch`. In
+`shouldFlattenDispatch`, any present value other than `true` returns `true`
+(inline) in every session, because GSD reads no signal, for any host, that says
+whether the session is a one-shot run. An absent value leaves the verdict to the
+other fields.
 
 ## Classification + negotiation
 

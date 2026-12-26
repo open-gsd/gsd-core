@@ -448,3 +448,25 @@ Recorded as a dated section, since ADRs here are append-only. The **OpenCode bin
 ## Amendment (2026-11-24): quick-batch recovery records — `BATCH.json` schema 2 and `head_revision` by ancestry ([#6531](https://github.com/open-gsd/gsd-core/issues/6531))
 
 Recorded as a dated section, since ADRs here are append-only. It refines the quick-batch binding's **Interruption and resume** and **Base divergence** rules above and keeps both. `BATCH.json` schema 2 adds the crash-recovery records as fields of `BATCH.json` itself, never a second file, so it stays the sole source of truth for completion: a merge-in-flight record per merge entry (its branch tip and the HEAD at the call), a merged record holding the item's `commit`, a per-item `verifier_status`, and a per-item `planned` mark. Every batch a core with this change writes is schema 2, and a v1 batch is upgraded in place by its first write; no recovery record is ever stored under schema 1, and an older core refuses a v2 batch as it refuses any unknown schema, which fails closed. Every recovery write also sets `head_revision` to the current HEAD in the same `withPlanningLock` write. Resume then accepts a HEAD that is `head_revision ?? base_revision` or descends from it, where it required equality before (#6203, #6296), and a v1 batch is checked the same way before its first write; the commits after it are attributed to no one, because the batch reconciles from its records, never from which commits exist, and merges keep their own per-entry `--expected-base` check. A HEAD that does not descend from it (a reset, a rebase, a switch to another branch) is the "diverged in a way the coordinator cannot reconcile" case and is refused with the recoverable diagnostic above, while the batch's merged base keeps moving forward. An interrupted merge is never replayed; it is resolved under #6531's ancestry and refusal rules. The records, the verbs that write them, their routing and the write-size guard are specified in #6531; ADR-6178's quick-batch increment ([PR #6184](https://github.com/open-gsd/gsd-core/pull/6184)) builds on them.
+
+## Amendment (2026-12-24): `dispatch.backgroundSurvivesHeadless` (#6119)
+
+`dispatch` gains an optional sub-field, `backgroundSurvivesHeadless` (`true` | `false` |
+`undocumented`). It records whether background-dispatched work outlives a one-shot (headless,
+non-interactive) run. It is a sub-field for the same reason `isolation` and `maxConcurrency` are:
+only the fan-out decision reads it.
+
+- **Consumer.** `shouldFlattenDispatch` reads it after the background, nesting and depth gates.
+  Any present value other than `true` returns `true` (inline), because GSD reads no signal, for
+  any host, that tells a one-shot run from an interactive one.
+- **Negotiation.** `negotiateHostCapabilities` keeps `true`, turns any other declared value into
+  `false`, and leaves an undeclared field absent, so the field has the same effect in the declared
+  and the negotiated struct. `SAFE_DEFAULTS` is unchanged.
+- **Absent is not a claim.** Unlike the other dispatch sub-fields, an absent value is not
+  fail-closed: it leaves the verdict to the other sub-fields. Only a descriptor that predates the
+  field may omit it; a new one writes `undocumented` when the docs do not say. Making absence flatten
+  would flip `cursor`, the one host that backgrounds today, without a source for it.
+- **Declared by.** `claude` only: `false`, from the documented `claude -p` background-wait ceiling
+  (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`). The value and its sources are in the
+  [capability matrix §claude](../reference/host-integration-capability-matrix.md#claude), and the spike is in
+  [2026-11-19-claude-code-survivability-signal.md](../research/2026-11-19-claude-code-survivability-signal.md).

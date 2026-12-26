@@ -105,6 +105,9 @@ interface DispatchCapability {
   background: boolean;
   subagentToolkit: SubagentToolkit;
   backgroundDispatch: boolean;
+  // #6119: optional. Absent means the host did not declare it, which is not the same as `false`;
+  // see shouldFlattenDispatch below.
+  backgroundSurvivesHeadless?: boolean;
   isolation: DispatchIsolation;
   // ADR-1239 Phase 1 (#3673): a numeric dispatch sub-field — not an enum axis
   // member (same "numeric dispatch sub-field, excluded from
@@ -453,6 +456,7 @@ function negotiateHostCapabilities(
   let effectiveMaxDepth: number;
   let effectiveIsolation: DispatchIsolation;
   let effectiveMaxConcurrency: number;
+  let effectiveSurvivesHeadless: boolean | undefined;
 
   if (hostDispatch === null) {
     // Host didn't declare dispatch at all — fail-closed to most-restrictive values
@@ -482,6 +486,9 @@ function negotiateHostCapabilities(
     if (hostDispatch.backgroundDispatch === 'undocumented') {
       warnings.push(`dispatch.backgroundDispatch is undocumented — degraded closed`);
     }
+    if (hostDispatch.backgroundSurvivesHeadless === 'undocumented') {
+      warnings.push(`dispatch.backgroundSurvivesHeadless is undocumented — degraded closed`);
+    }
     if (hostDispatch.isolation === 'undocumented') {
       warnings.push(`dispatch.isolation is undocumented — degraded closed (none)`);
     }
@@ -497,6 +504,13 @@ function negotiateHostCapabilities(
     effectiveNested             = (hostDispatch.nested === true) && engineDispatch.nested;
     effectiveBackground         = (hostDispatch.background === true) && engineDispatch.background;
     effectiveBackgroundDispatch = (hostDispatch.backgroundDispatch === true) && engineDispatch.backgroundDispatch;
+
+    // backgroundSurvivesHeadless (#6119): any declared value other than `true` degrades to
+    // `false`. An undeclared one stays absent, so the field has the same effect on
+    // shouldFlattenDispatch in the negotiated struct as in the declared one.
+    if (hostDispatch.backgroundSurvivesHeadless !== undefined) {
+      effectiveSurvivesHeadless = hostDispatch.backgroundSurvivesHeadless === true;
+    }
 
     // subagentToolkit: fail closed to read-only unless explicitly 'full'
     // (an 'undocumented' or 'read-only' value → read-only)
@@ -578,6 +592,7 @@ function negotiateHostCapabilities(
     background:         effectiveBackground,
     subagentToolkit:    effectiveSubagentToolkit,
     backgroundDispatch: effectiveBackgroundDispatch,
+    ...(effectiveSurvivesHeadless === undefined ? {} : { backgroundSurvivesHeadless: effectiveSurvivesHeadless }),
     isolation:          effectiveIsolation,
     maxConcurrency:     effectiveMaxConcurrency,
   };
@@ -643,6 +658,15 @@ function negotiateHostCapabilities(
  * (the live Codex capability) was told it may background a nesting orchestrator that then
  * produced a depth-2 tree its declared contract cannot support.
  *
+ * #6119: a host that passes all three may still have to flatten. `backgroundSurvivesHeadless`
+ * records whether background-dispatched work outlives a one-shot (headless) run. Claude Code
+ * documents that under `claude -p` it stops background work at a ceiling after the final turn
+ * (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) while the process still exits 0. GSD reads no signal,
+ * for any host, that tells a one-shot run from an interactive one. So any present value other than
+ * `true` (`false`, `'undocumented'`, or a malformed one) flattens in every session. The axis is
+ * optional: a descriptor that does not declare it keeps the verdict the other axes give (cursor
+ * stays background-eligible). See docs/research/2026-11-19-claude-code-survivability-signal.md.
+ *
  * The depth-budget test mirrors the convention already used elsewhere in the codebase:
  * `degradationFor` (same file) treats `nested && depth >= 2` as full-depth, `maxDepth === 1`
  * as flat, and any `maxDepth < 0` as unbounded; `negotiateHostCapabilities` (same file) also
@@ -664,7 +688,7 @@ function negotiateHostCapabilities(
  * Null-safety: if dispatch is null, undefined, or not an object, returns true
  * (inline, fail-closed) instead of throwing.
  */
-type UnvalidatedDispatch = (Partial<DispatchCapability> & { background?: unknown; backgroundDispatch?: unknown }) | null | undefined;
+type UnvalidatedDispatch = (Partial<DispatchCapability> & { background?: unknown; backgroundDispatch?: unknown; backgroundSurvivesHeadless?: unknown }) | null | undefined;
 
 function shouldFlattenDispatch(dispatch: UnvalidatedDispatch): boolean {
   if (!dispatch || typeof dispatch !== 'object') return true;
@@ -679,7 +703,11 @@ function shouldFlattenDispatch(dispatch: UnvalidatedDispatch): boolean {
   if (!canNest) return true;
   const depth = typeof dispatch.maxDepth === 'number' && Number.isFinite(dispatch.maxDepth) ? dispatch.maxDepth : 0;
   const depthSufficient = depth < 0 || depth > 1;
-  return !depthSufficient;
+  if (!depthSufficient) return true;
+  // #6119: background work that a one-shot run can stop must not be backgrounded, since GSD
+  // reads no signal that says which kind of session this is. Absent: the other axes decide.
+  const survival = dispatch.backgroundSurvivesHeadless;
+  return survival !== undefined && survival !== true;
 }
 
 // ---------------------------------------------------------------------------
