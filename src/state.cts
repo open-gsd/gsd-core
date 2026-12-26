@@ -7987,7 +7987,10 @@ function verifyStateWriteIntent(
         if (refreshed === written) return true;
         return refreshed !== undefined && written !== undefined && replays(key, refreshed, written);
       };
-      const stray = outOfScope.filter((r) => fedRegions.has(r) || !syncs(r));
+      // A write that names fields and recounts (`resync`, `deriveProgressKeys`) has every `progress.*` key composed
+      // by its sync, also where a line it wrote is one the count reads. The value is still the sync's alone.
+      const recounts = (intent.resync || intent.deriveProgressKeys) && declaredSpans.length < intent.assertions.length;
+      const stray = outOfScope.filter((r) => (fedRegions.has(r) && !(recounts && /^progress(\.|$)/.test(r.name))) || !syncs(r));
       outOfScope.length = 0;
       for (const r of stray) outOfScope.push(r);
     }
@@ -8202,7 +8205,10 @@ function applyStateWriteIntent(
     const [first] = typeof changes === 'function' ? [] : changes;
     // #7461: what a phase operation settled under the lock. A null value removes its key.
     const { settled } = applied;
-    const settledFm = Object.entries(settled?.authoritativeFm ?? {});
+    // #3881: no key can land in a block that does not parse, and setting one would rewrite the block, so none is
+    // set or required there.
+    const blockKept = isUnparseableFrontmatter(fm);
+    const settledFm = blockKept ? [] : Object.entries(settled?.authoritativeFm ?? {});
     if (settled !== undefined) {
       for (const [key, value] of settledFm) {
         if (value === null) keyed.set(key, STATE_FIELD_ABSENT);
@@ -8210,7 +8216,10 @@ function applyStateWriteIntent(
       }
       judged = {
         ...judged,
-        assertions: [...judged.assertions, ...(settled.required ?? [])],
+        assertions: [
+          ...judged.assertions,
+          ...(settled.required ?? []).filter((a) => !(blockKept && a.target === 'frontmatter')),
+        ],
         ...(settled.pointerMove === null ? { pointerMove: undefined } : {}),
       };
     }
