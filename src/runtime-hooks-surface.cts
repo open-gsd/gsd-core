@@ -68,6 +68,7 @@ import {
   installHookFile,
   gsdHookWorks,
   gsdScriptPlace,
+  isThisInstallsHook,
 } from './gsd-hook-call.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import shellCmdProjection = require('./shell-command-projection.cjs');
@@ -852,6 +853,9 @@ function isPowerShellRunnerCommand(command: unknown): boolean {
  * Set the explicit `shell: "powershell"` on every hook whose command is the
  * PowerShell runner, so Claude Code does not depend on its own Git Bash
  * detection to pick the shell. Returns true when a hook changed. Idempotent.
+ *
+ * #7539: deliberately not limited to this install's hooks (isThisInstallsHook): the key only names the shell the
+ * command is already written in, whichever script it calls.
  */
 function projectPowerShellHookShell(settings: Settings): boolean {
   if (!settings || !settings.hooks) return false;
@@ -955,6 +959,8 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
         // #7329: the question the move and the prune ask. A command that does more than call a GSD script
         // (`team-audit;node hooks/gsd-write-guard.js`) stays as written.
         if (gsdHookCallFile(h, { installDir: opts.installDir }) === null) continue;
+        // #7539: a team's script, another install's and a path that cannot be resolved here keep their runner.
+        if (opts.installDir && !isThisInstallsHook(h, opts.installDir, Boolean(opts.isGlobal))) continue;
 
         if (!usePowerShell && platform !== 'win32') {
           // #5850: a PowerShell entry on a POSIX host (a config root shared with
@@ -1118,8 +1124,7 @@ function reconcileManagedShellHookCommands(
         // #7329: a call of a GSD script and nothing more, the question the move and the prune ask.
         if (gsdHookCallFile(h, { installDir: opts.installDir }) === null) continue;
         // #7539: a script of another folder stays as written: it is that install's, or the user's.
-        if (opts.installDir && installHookFile(gsdHookCallPath(h, { installDir: opts.installDir }) as string, opts.installDir,
-          { isGlobal: Boolean(opts.isGlobal), relative: true }) === null) continue;
+        if (opts.installDir && !isThisInstallsHook(h, opts.installDir, Boolean(opts.isGlobal))) continue;
         // Strict `[runner ]<script>` shape: an optional single runner token
         // (bare, 'single-quoted', or "double-quoted") followed by the script
         // token. Anything else (env prefixes, extra flags, pipelines) does not
@@ -1196,6 +1201,7 @@ interface RewriteLegacyResult {
   changed: boolean;
 }
 
+// #7539: deliberately not limited to this install's hooks: no installer path calls this.
 function rewriteLegacyCodexHookBlock(content: string, absoluteRunner: string | null, opts?: { platform?: string }): RewriteLegacyResult {
   if (!content || !absoluteRunner) return { content, changed: false };
   const platform = (opts && opts.platform) || process.platform;
@@ -1430,6 +1436,8 @@ function planCodexHooksJsonEvent(targetDir: string, eventName: string, opts: Rec
       sanitizedEntries.push(entry);
       continue;
     }
+    // #7539: deliberately narrower than isThisInstallsHook: `configDir` takes only a call whose path lies in this
+    // install's hooks folder, so another folder's script, dead or not, and an unreadable path always stay.
     const keptHooks = originalHooks.filter((hook) => {
       const cmd = hook && typeof hook === 'object' ? (hook as Record<string, unknown>)['command'] : null;
       const managed = isManagedHookCommand(cmd as string | null | undefined, {
@@ -2253,6 +2261,8 @@ function buildCursorHookEntry(scriptPath: string): Record<string, unknown> {
   };
 }
 
+// #7539: these three surfaces own an entry by a marker or a name GSD wrote, not by the path it calls, so
+// isThisInstallsHook is deliberately not asked (Cursor here, Windsurf and Antigravity below).
 function isManagedCursorHookEntry(entry: unknown): boolean {
   return Boolean(entry && typeof entry === 'object' && (entry as Record<string, unknown>)[GSD_CURSOR_HOOK_MARKER]);
 }
@@ -3875,6 +3885,7 @@ function noteMentioningHooks(entries: any[], event: string, file: string, instal
     } else {
       const place = gsdScriptPlace(h, installDir, isGlobal);
       if (place === 'other' || place === 'unresolved') say(`a hook calls ${file} ${PLACE_WORDS[place]}`);
+      else if (!runsEveryTime(h)) say(`a hook runs ${file} only under a condition or in the background`);
     }
   }
 }
@@ -3901,11 +3912,13 @@ function noteReliedOnEntry(entries: any[], event: string, file: string, installD
  * Give the row's hook the row's matcher. #7329: the group's matcher changes only when every hook in it calls this
  * row's script; otherwise this row's hook moves to a group of its own and the others keep their matcher. A hook that
  * already stands under that matcher elsewhere in the event is removed instead of being registered twice. A command
- * that does more than call the script is left where it is. Returns whether anything changed.
+ * that does more than call the script is left where it is, and so is a call that is not this install's to change.
+ * Returns whether anything changed.
  */
 function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string | undefined,
-  indexOfEntries: () => ReturnType<typeof indexHooks>, installDir: string): boolean {
-  const mine: HookEntry[] = entry.hooks.filter((h: HookEntry) => callsRowScript(h, stem, installDir));
+  indexOfEntries: () => ReturnType<typeof indexHooks>, installDir: string, isGlobal: boolean): boolean {
+  const mine: HookEntry[] = entry.hooks.filter((h: HookEntry) => callsRowScript(h, stem, installDir)
+    && isThisInstallsHook(h, installDir, isGlobal));
   if (mine.length === 0) return false;
   const rest = entry.hooks.filter((h: HookEntry) => !mine.includes(h));
   const index = indexOfEntries();
@@ -3941,7 +3954,8 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
     const stem = hookStem(row.file);
     let repaired = false;
     // #7329: nobody judges whether an older or hand-made call still works. A call of this install's script is rewritten
-    // to the command written today, and only that exact command guards the row.
+    // to the command written today, and only that exact command guards the row. #7539: isThisInstallsHook is not asked
+    // here: a call is rewritten only when it names the very file the written command names.
     const written = command === null ? null : gsdHookCallPath({ command }, { installDir });
     if (command !== null && written !== null) {
       const shell = isPowerShellRunnerCommand(command) ? 'powershell' : undefined;
@@ -3961,7 +3975,7 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
     for (const entry of [...entries]) {
       if (!entry || !Array.isArray(entry.hooks) || matcherCovers(entry.matcher, row.matcher)
         || !matcherCovers(row.matcher, entry.matcher)) continue;
-      if (setGsdMatcher(entries, entry, stem, row.matcher, held, installDir)) repaired = true;
+      if (setGsdMatcher(entries, entry, stem, row.matcher, held, installDir, isGlobal)) repaired = true;
     }
     // Otherwise the row is unguarded (a user's matcher, a condition, another install's path): add what a fresh
     // install adds. A command this cannot read back is left alone. Only the command written today guards: not a call
@@ -3989,12 +4003,13 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
     if (!hooksOfGroups([entry]).some(counts)) continue;
     let migrated = false;
     for (const h of entry.hooks) {
+      // `counts` takes only a call of this install's own script (ownScript).
       if (callsRowScript(h as HookEntry, stem, installDir) && counts(h as Record<string, unknown>) && !h.timeout) {
         h.timeout = timeout;
         migrated = true;
       }
     }
-    if (!entry.matcher && setGsdMatcher(entries, entry, stem, row.matcher, held, installDir)) migrated = true;
+    if (!entry.matcher && setGsdMatcher(entries, entry, stem, row.matcher, held, installDir, isGlobal)) migrated = true;
     if (migrated) console.log(`  ${green}✓${reset} ${present.message}`);
   }
 }
@@ -4005,9 +4020,10 @@ function noteShortTimeout(row: SettingsJsonHookRow, entries: any[], command: str
   if (command === null || own === undefined) return;
   for (const h of hooksOfGroups(entries)) {
     const set = h?.['timeout'];
-    if (h?.['command'] === command && typeof set === 'number' && set < own) {
-      console.log(`  ${yellow}⚠${reset}  ${configFileRead.printablePath(event)}: the ${row.file} entry has a timeout of ${set} s, below GSD's ${own} s — left as it is`);
-    }
+    if (h?.['command'] !== command || set === undefined || (typeof set === 'number' && set >= own)) continue;
+    // A value that is not a number is not printed: it can hold anything.
+    const has = typeof set === 'number' ? `a timeout of ${set} s, below GSD's ${own} s` : `a timeout that is not a number (GSD writes ${own} s)`;
+    console.log(`  ${yellow}⚠${reset}  ${configFileRead.printablePath(event)}: the ${row.file} entry has ${has} — left as it is`);
   }
 }
 
@@ -4022,7 +4038,7 @@ function pushHookGroup(entries: any[], matcher: string | undefined, command: str
  * old command can produce such a pair. A hook that differs in any field stays, and so does everything of the user's.
  * Two that differ only in `timeout` both stay on purpose: dropping one could keep the shorter timeout.
  */
-function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string): void {
+function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string, isGlobal: boolean): void {
   for (const entries of Object.values(hooks)) {
     if (!Array.isArray(entries)) continue;
     const seen = new Map<unknown, Set<unknown>>();
@@ -4033,7 +4049,7 @@ function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string
       const under = seen.get(matcher) ?? new Set<unknown>();
       seen.set(matcher, under);
       const kept = (entry.hooks as HookEntry[]).filter((h) => {
-        if (!h || gsdHookCallFile(h, { installDir }) === null) return true;
+        if (!h || !isThisInstallsHook(h, installDir, isGlobal)) return true;
         // Compared as written: the installer adds the `shell` key afterwards, so a copy without it is the same hook.
         const written = { ...h };
         projectPowerShellHookShell({ hooks: { PreToolUse: [{ hooks: [written] }] } });
@@ -4064,6 +4080,7 @@ function stripManagedHookRegistrations(entries: any[], stem: string, installDir:
     if (!entry || !Array.isArray(entry.hooks)) continue;
     const kept = entry.hooks.filter((h: HookEntry) => {
       const managed = registersHook(h as Record<string, unknown>, stem, installDir, isGlobal)
+        && isThisInstallsHook(h, installDir, isGlobal)
         && isManagedHookCommand(h.command, { surface: 'settings-json', includeLegacyAliases: true, installDir, args: h.args });
       if (managed) removed = true;
       return !managed;
@@ -4110,6 +4127,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
       for (const h of entry.hooks) {
         if (
           BLOCKING_GUARD_NAMES.some((name) => callsRowScript(h, name, targetDir)) &&
+          isThisInstallsHook(h, targetDir, opts.isGlobal) &&
           h.timeout === 5
         ) {
           h.timeout = BLOCKING_GUARD_TIMEOUT_S;
@@ -4192,7 +4210,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     { platform: hookOpts.platform, runtime, installDir: targetDir, isGlobal: opts.isGlobal })) {
     console.log(`  ${green}✓${reset} Reconciled managed .sh hook commands to current format (#3329)`);
   }
-  dropRepeatedGsdHooks((settings.hooks || {}) as Record<string, unknown>, targetDir);
+  dropRepeatedGsdHooks((settings.hooks || {}) as Record<string, unknown>, targetDir, opts.isGlobal);
 
   // Descriptor-driven (ADR-1239 / #2092): the runtime's capability title.
   const runtimeLabel = _capabilityTitle(runtime);

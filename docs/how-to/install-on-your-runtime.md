@@ -60,6 +60,8 @@ GSD registers the following Claude Code hook events automatically on install:
 
 A reinstall restores the full coverage of GSD's guard hooks. If you narrowed the matcher of one (for example the prompt guard to `Edit` only), it is widened back and a line says so. An entry GSD would not write today (with a condition such as `if` or `async`, in `args` form, or calling another path) stays, and GSD adds its own hook beside it, with a line that says the script may run twice. A wider matcher and your own `timeout` stay.
 
+GSD changes and removes only hooks that call its scripts in the folder being installed, or a script that no longer exists. A hook that calls a GSD script in another folder, or through a variable GSD cannot resolve, stays as written. In the shared `.claude/settings.json`, an entry that calls a missing script outside that folder stays too.
+
 The `FileChanged` hook is always-on and a no-op when `.planning/config.json` does not exist in the project. Editing that file while a session is running injects an `additionalContext` summary of the new configuration so the agent picks up model overrides, workflow toggles, and hook settings immediately.
 
 ---

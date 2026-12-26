@@ -94,7 +94,8 @@ const SHELL_RUNNER_FILE = /^(?:bash|sh|zsh)(?:\.exe)?$/i;
 // tabs only: a newline ends a command. readShellWord says what a word may hold.
 const SHELL_WORD = '((?:"[^"]*"|\'[^\']*\'|[^\\s"\';&|<>()`])+)';
 const CHAIN_CALL_REST = new RegExp(`^[ \\t]+${SHELL_WORD}$`);
-const RESOLVER_CALL_SHAPE = new RegExp(`^((?:"[^"]*bash(?:\\.exe)?"|bash)[ \\t]+"[^"]*gsd-node-runner\\.sh"[ \\t]+"[^"]*")[ \\t]+${SHELL_WORD}$`);
+// Each quoted word is a whole double-quoted shell word, `\"` and all: a baked node path or config folder may hold one.
+const RESOLVER_CALL_SHAPE = new RegExp(`^((?:"(?:\\\\.|[^"\\\\])*bash(?:\\.exe)?"|bash)[ \\t]+"(?:\\\\.|[^"\\\\])*gsd-node-runner\\.sh"[ \\t]+"(?:\\\\.|[^"\\\\])*")[ \\t]+${SHELL_WORD}$`);
 const PLAIN_CALL_SHAPE = new RegExp(`^(?:${SHELL_WORD}[ \\t]+)?${SHELL_WORD}$`);
 // #1693: a Windows rewrite JSON-encoded a `"$CLAUDE_PROJECT_DIR"/…` token, quotes and all.
 const ENCODED_PROJECT_CALL_SHAPE = new RegExp(`^${SHELL_WORD}[ \\t]+"\\\\"\\$CLAUDE_PROJECT_DIR\\\\"(/[^"\\\\$\`]+)"$`);
@@ -309,7 +310,7 @@ function readCall(hook: HookCall, opts: HookCallOptions): ReadCall | null {
   const chained = afterNodeChain(rest)?.match(CHAIN_CALL_REST);
   if (chained) return call(readPathWord(chained[1]), 'node');
   const resolved = rest.match(RESOLVER_CALL_SHAPE);
-  if (resolved) return substitutes(resolved[1]) || escapesAQuote(resolved[1]) ? null : call(readPathWord(resolved[2]), 'node');
+  if (resolved) return substitutes(resolved[1]) ? null : call(readPathWord(resolved[2]), 'node');
   const encoded = rest.match(ENCODED_PROJECT_CALL_SHAPE);
   if (encoded) return call(asWritten(`$CLAUDE_PROJECT_DIR${encoded[2]}`), runnerOf(encoded[1]));
   const m = rest.match(PLAIN_CALL_SHAPE);
@@ -381,20 +382,33 @@ export function gsdScriptPlace(hook: HookCall, installDir: string, isGlobal: boo
   'own' | 'other' | 'gone' | 'unresolved' | null {
   if (gsdHookCallFile(hook, { installDir }) === null) return null;
   const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, { isGlobal, relative: true });
-  if (/^[$%~]/.test(script) || !(path.isAbsolute(script) || /^[A-Za-z]:/.test(script))) return 'unresolved';
-  const found = [script, forwardSlashes(script)].find((file) => fs.existsSync(file));
+  // A Windows command may write the path with backslashes, which a POSIX host does not read as separators.
+  const spellings = [script, forwardSlashes(script)];
+  if (/^[$%~]/.test(script) || !spellings.some((file) => path.isAbsolute(file) || /^[A-Za-z]:/.test(file))) return 'unresolved';
+  const found = spellings.find((file) => fs.existsSync(file));
   if (found === undefined) return 'gone';
-  const inside = path.relative(realPath(installDir), realPath(found));
-  return inside.startsWith('..') || path.isAbsolute(inside) ? 'other' : 'own';
+  // Spelled under this folder, or resolving there: a hooks folder a user linked elsewhere is still this install's.
+  return isInside(path.resolve(installDir), path.resolve(found)) || isInside(realPath(installDir), realPath(found))
+    ? 'own' : 'other';
+}
+
+function isInside(folder: string, file: string): boolean {
+  const relative = path.relative(folder, file);
+  return !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
 /**
- * #7539: whether a hook calls a GSD script that is not this install's and may well exist: another install's, or the
- * user's. Uninstall leaves such a hook. A path that cannot be resolved here counts as existing.
+ * #7539: the question before GSD moves, prunes, rewrites, re-matches, times, dedupes or removes a hook: is it this
+ * install's to change? It is when it calls a GSD script that is under this install's folder or that no longer exists.
+ * Another folder's existing script, and a path that cannot be resolved here, are that install's or the user's.
+ * `goneOnlyInside`: a missing script counts only when its path lies in this install's folder.
  */
-export function callsAnotherFoldersScript(hook: HookCall, installDir: string, isGlobal: boolean): boolean {
+export function isThisInstallsHook(hook: HookCall, installDir: string, isGlobal: boolean,
+  { goneOnlyInside = false }: { goneOnlyInside?: boolean } = {}): boolean {
   const place = gsdScriptPlace(hook, installDir, isGlobal);
-  return place === 'other' || place === 'unresolved';
+  if (place !== 'gone' || !goneOnlyInside) return place === 'own' || place === 'gone';
+  const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, { isGlobal, relative: true });
+  return isInside(path.resolve(installDir), path.resolve(forwardSlashes(script)));
 }
 
 /**
