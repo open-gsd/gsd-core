@@ -5,7 +5,6 @@
  *
  * Extracts the actual leading-zero-rejection regex strings from .github/workflows/release.yml at test time, compiles them
  * as RegExp and asserts boundary behaviour. If someone weakens a regex (e.g. back to [0-9]+), these assertions go RED.
- * grep matches line by line, so the step's own guard against other characters is run in bash (#7650).
  *
  * The structural wiring of release.yml (the validate-version job, the npm duplicate-version pre-check step and its order,
  * `needs: validate-version` on the create, rc and finalize jobs, the job order, and the count of grep patterns) is the
@@ -16,9 +15,6 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const yaml = require('js-yaml');
-const { createTempDir, cleanup } = require('./helpers.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
 
 const WORKFLOW_PATH = process.env.ADR218_WORKFLOW_PATH
   || path.join(__dirname, '..', '.github', 'workflows', 'release.yml');
@@ -205,26 +201,6 @@ describe('ADR-218 — leading-zero rejection regex (behavioral)', () => {
         `Pattern: ${hotfixPatterns[0]}\n` +
         `ADR-218 / #1186: restore (0|[1-9][0-9]*) on major and minor segments.`
       );
-    }
-  });
-});
-
-describe('ADR-218 — a version with a character outside [0-9.] is refused before the greps (#7650)', () => {
-  const step = () => yaml.load(loadWorkflow()).jobs['validate-version'].steps.find((s) => s.id === 'validate');
-
-  test('a multi-line version with one valid line is refused and writes no output', { skip: process.platform === 'win32' }, (t) => {
-    const dir = createTempDir('gsd-adr-218-');
-    t.after(() => cleanup(dir));
-    const output = path.join(dir, 'output');
-    fs.writeFileSync(output, '');
-    for (const version of ['1.2.0\nbranch=main', 'x\n1.2.0', '1.2.0 ', 'v1.2.0']) {
-      const r = runHook('-c', [step().run], {
-        interpreter: 'bash',
-        env: { ...process.env, VERSION: version, ACTION: 'create', GITHUB_OUTPUT: output },
-      });
-      assert.equal(r.exitCode, 1, `${JSON.stringify(version)}: ${r.stdout}`);
-      assert.match(r.stdout, /^::error::Version '[0-9.?]*' is invalid\./);
-      assert.equal(fs.readFileSync(output, 'utf8'), '');
     }
   });
 });

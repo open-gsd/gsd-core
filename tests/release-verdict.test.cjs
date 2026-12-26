@@ -96,11 +96,11 @@ function testsRun(sha, overrides = {}) {
   };
 }
 
-/** fetchRuns over a fixed list, filtered by sha as the API's head_sha filter does. */
-const runsFor = (...runs) => async (sha) => ({
-  total_count: runs.length,
-  workflow_runs: runs.filter((r) => r.head_sha === sha),
-});
+/** fetchRuns over a fixed list; the API's head_sha filter narrows total_count too. */
+const runsFor = (...runs) => async (sha) => {
+  const matching = runs.filter((r) => r.head_sha === sha);
+  return { total_count: matching.length, workflow_runs: matching };
+};
 
 function sink() {
   return { buf: '', write(s) { this.buf += s; } };
