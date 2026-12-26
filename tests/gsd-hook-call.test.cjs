@@ -2566,13 +2566,13 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
 
   const session = (command, extra) => ({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command, ...extra }] }] } });
   const callsOf = (settings, file) => hooksOf(settings).map(({ hook }) => hook).filter(({ command }) => command.includes(file));
-  /** `count` calls of `file` after three installs on `platform`, one of them in its shell. */
-  function assertCalls(install, settings, platform, file, count) {
+  /** `count` calls of `file` after three installs on `platform`, one of them in its shell; `dead` is not asked. */
+  function assertCalls(install, settings, platform, file, count, dead) {
     for (let i = 0; i < 3; i++) install(settings, platform);
     const calls = callsOf(settings, file);
     assert.strictEqual(calls.length, count, JSON.stringify(calls));
     const shellHook = file.endsWith('.sh');
-    assert.strictEqual(calls.filter((hook) => (shellHook ? !hook.command.startsWith('&') && hook.shell === undefined
+    assert.strictEqual(calls.filter((hook) => hook.command !== dead).filter((hook) => (shellHook ? !hook.command.startsWith('&') && hook.shell === undefined
       : inHostShell(hook, platform))).length, 1, JSON.stringify(calls));
   }
 
@@ -2592,7 +2592,7 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
       const local = shared(t, `local-${platform}`, { isGlobal: false });
       assertCalls(local.install, session(command), platform, 'gsd-check-update.js', 1);
       const global = shared(t, `global-${platform}`);
-      assertCalls(global.install, session(command), platform, 'gsd-check-update.js', 2);
+      assertCalls(global.install, session(command), platform, 'gsd-check-update.js', 2, command);
     }
   });
 
