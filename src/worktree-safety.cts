@@ -1123,7 +1123,7 @@ function uncommittedWork(worktreePath: string, repoRoot: string, deps: WorktreeD
   // Safety net: the executor leaves <quick_id>-SUMMARY.md uncommitted by contract, and the orchestrator commits it
   // (#2296, #2070, #2838, #3804).
   const { rescuedRelPaths, failures } = rescueSummaryArtifacts(worktreePath, repoRoot, deps);
-  if (failures.length > 0) return { kind: 'rescue_failed', detail: failures.map((f) => `${f.relPath}: ${f.error}`).join('; ') };
+  if (failures.length > 0) return { kind: 'rescue_failed', detail: failures.map((f) => neutralizeName(`${f.relPath}: ${f.error}`)).join('; ') };
   return statusLines(worktreePath, repoRoot, deps.execGit || execGitDefault, rescuedRelPaths);
 }
 
@@ -1821,7 +1821,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       return false;
     }
     if (!confirmedGone(entry.worktree_path)) {
-      blockEntry(result, 'worktree_remove_failed', `worktree ${entry.worktree_path} still exists after its removal; refusing to prune or delete its branch`);
+      blockEntry(result, 'worktree_remove_failed', `worktree ${neutralizeName(entry.worktree_path)} still exists after its removal; refusing to prune or delete its branch`);
       return false;
     }
     const prune = pruneWave();
@@ -1994,7 +1994,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     // harness runs while the gauntlet does). Ask again before the in-folder reads below.
     if (!worktreeAbsent && !worktreeHalfRemoved && lacksGitEntry(entry.worktree_path)) {
       if (!halfRemoved(entry.worktree_path, entry.branch)) {
-        blockEntry(result, 'worktree_dirty', `worktree ${entry.worktree_path} lost its .git entry and is not registered to ${entry.branch}; refusing to read it`);
+        blockEntry(result, 'worktree_dirty', `worktree ${neutralizeName(entry.worktree_path)} lost its .git entry and is not registered to ${neutralizeName(entry.branch)}; refusing to read it`);
         continue; // #2852: isolate
       }
       worktreeHalfRemoved = true;
@@ -2033,14 +2033,6 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         blockEntry(result, 'worktree_dirty', work.lines.join('\n'));
         continue; // #2852: isolate
       }
-    }
-
-    // #7318: the teardown of a half-removed folder refuses one reached through a link inside the repository. Ask before
-    // the merge, so that nothing is merged when the refusal is already certain. A folder that is gone needs no removal.
-    const linked = worktreeHalfRemoved ? linkedParentRefusal(plan.repoRoot, entry.worktree_path, lstatSafeWave) : null;
-    if (linked !== null) {
-      blockEntry(result, 'worktree_remove_failed', linked);
-      continue; // #2852: isolate
     }
 
     // #6917: read the PRIMARY's own uncommitted state before git is asked to
@@ -2170,7 +2162,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       // the check costs no subprocess.
       if (!confirmedGone(entry.worktree_path)) {
         blockEntry(result, 'worktree_remove_failed',
-          `worktree ${entry.worktree_path} reappeared after being accepted as absent; refusing to prune or delete its branch`);
+          `worktree ${neutralizeName(entry.worktree_path)} reappeared after being accepted as absent; refusing to prune or delete its branch`);
         continue; // #2852: isolate — the merge already landed on repoRoot
       }
       // Prune only: it clears the admin entry when the directory really is gone.
@@ -3854,12 +3846,6 @@ function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: Wo
 
 type HalfRemovedRemoval = { ok: true } | { ok: false; reason: string; stderr: string };
 
-/** Why a half-removed folder whose parent chain below the repository root holds a link stays, or null. */
-function linkedParentRefusal(repoRoot: string, worktreePath: string, lstatSafe: (p: string) => fs.Stats | null): string | null {
-  const linkedAt = firstNonDirectoryBelow(repoRoot, path.dirname(path.resolve(repoRoot, worktreePath)), lstatSafe);
-  return linkedAt === null ? null : `worktree ${worktreePath} kept: ${neutralizeName(linkedAt)} is not a real directory`;
-}
-
 /**
  * #6512 (ADR-5812 decision 8): remove the folder of a half-removed worktree (no `.git` entry, still registered) after
  * its branch merged. The folder is compared against the merged branch's tip with the decision 2, 3 and 4 checks (the
@@ -3872,7 +3858,9 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   const identitySafe = deps.identitySafe || defaultIdentitySafe;
   const walkLimit = deps.residueWalkLimit ?? RESIDUE_WALK_LIMIT;
   const readDirSafe = deps.readDirSafe || ((d: string): string[] | null => readDirBounded(d, walkLimit + 1));
-  const unverified = (what: string): HalfRemovedRemoval => ({ ok: false, reason: 'worktree_has_work', stderr: `worktree ${worktreePath} kept: ${what} could not be verified` });
+  // Messages reach the console and an agent's context: see `neutralizeName`.
+  const shownPath = neutralizeName(worktreePath);
+  const unverified = (what: string): HalfRemovedRemoval => ({ ok: false, reason: 'worktree_has_work', stderr: `worktree ${shownPath} kept: ${what} could not be verified` });
   // At most RESIDUE_CONTENTS_LIMIT paths are named; the rest are counted.
   const holds = (what: string, paths: string[]): HalfRemovedRemoval => {
     const named = paths.slice(0, RESIDUE_CONTENTS_LIMIT).map(neutralizeName).join(', ');
@@ -3880,7 +3868,7 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
     return {
       ok: false,
       reason: 'worktree_has_work',
-      stderr: `worktree ${worktreePath} kept: ${what}${paths.length > 0 ? `: ${named}${more}` : ''}`,
+      stderr: `worktree ${shownPath} kept: ${what}${paths.length > 0 ? `: ${named}${more}` : ''}`,
     };
   };
 
@@ -3888,8 +3876,10 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   const resolved = path.resolve(repoRoot, worktreePath);
   // The parent chain is checked as written, below the repository root, before it is canonicalised: the residue sweep
   // refuses a linked `.claude` or `.claude/worktrees`, and this path must not follow one either.
-  const linked = linkedParentRefusal(repoRoot, worktreePath, lstatSafe);
-  if (linked !== null) return { ok: false, reason: 'worktree_remove_failed', stderr: linked };
+  const linkedAt = firstNonDirectoryBelow(repoRoot, path.dirname(resolved), lstatSafe);
+  if (linkedAt !== null) {
+    return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree ${shownPath} kept: ${neutralizeName(linkedAt)} is not a real directory` };
+  }
   const parentDir = canonicalPath(path.dirname(resolved));
   const dir = path.join(parentDir, path.basename(resolved));
   // The exact identity is read before the Number-typed stat, as the sweep does.
@@ -3898,7 +3888,7 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   if (stat === null || stat.isSymbolicLink() || !stat.isDirectory() || !dotGitConfirmedAbsent(path.join(dir, '.git'), lstatSafe)) return unverified('its folder state');
 
   const tip = execGit(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: top });
-  if (!gitResultOk(tip) || tip.stdout.trim() === '') return unverified(`branch ${branch}`);
+  if (!gitResultOk(tip) || tip.stdout.trim() === '') return unverified(`branch ${neutralizeName(branch)}`);
 
   // D3 disqualifiers, except the age guard.
   const rel = path.relative(top, dir);
@@ -3930,7 +3920,7 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   const parentExact = identitySafe(parentDir);
   const parentStat = lstatSafe(parentDir);
   if (parentStat === null || parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
-    return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree ${worktreePath} kept: its parent directory is not a real directory` };
+    return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree ${shownPath} kept: its parent directory is not a real directory` };
   }
   const outcome = reapDirectory(
     { dirs: [parentDir], root: parentDir, rootIdent: { dev: parentStat.dev, ino: parentStat.ino, birthtimeMs: parentStat.birthtimeMs }, rootExact: parentExact },
