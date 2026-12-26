@@ -6788,6 +6788,31 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
       });
     }
 
+    test('a lock that cannot be looked at once is not taken for gone: the first guard stays', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, [process.pid]);
+      fs.writeFileSync(lockPath, deadLock());
+      fs.writeFileSync(`${lockPath}.steal-${HEX}-1`, deadLock(1111, 'b'.repeat(16)));
+      let steals = 0;
+      let armed = false;
+      planningWorkspace._setPlanningLockTestHooks({ beforeSteal: () => { if (steals++ === 0) armed = true; } });
+      intercept(t, 'statSync', (real, file, ...rest) => {
+        if (armed && file === lockPath) {
+          armed = false;
+          throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        }
+        return real(file, ...rest);
+      });
+      const waiting = [];
+      let now = Date.now();
+      const clock = { now: () => now, sleep(ms) { now += ms; waiting.push(lockNames(planning)); } };
+
+      assert.equal(withConfigFileLock(configPath, () => 'ran', clock), 'ran');
+
+      assert.deepEqual(waiting, [['.lock', `.lock.steal-${HEX}-1`]]);
+      assert.deepEqual(lockNames(planning), []);
+    });
+
     for (const [age, taken] of [[59999, false], [60000, false], [60001, true]]) {
       test(`a live stealer's guard ${age} ms old ${taken ? 'is passed over' : 'is respected'}`, (t) => {
         const { configPath, lockPath } = lockProject(t, '{}\n');
