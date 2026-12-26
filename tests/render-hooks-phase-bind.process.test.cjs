@@ -134,6 +134,11 @@ describe('[4030] positional-token extractor under a real bash, because the bind 
     assert.strictEqual(run('* 5'), '*');
   });
 
+  // The shared PHASE_ARG lines of the hosts skip the word "phase" and strip quotes; the bind must agree.
+  test('the word "phase" and quotes around the phase are not the phase', () => {
+    for (const gsdArgs of ['phase 4', 'Phase 4 --auto', '"4"', "--auto '4'", 'phase "4"']) assert.strictEqual(run(gsdArgs), '4', gsdArgs);
+  });
+
   test('a lowercase phase id wins over the --batch size', () => {
     assert.strictEqual(run('--batch 3 setup'), 'setup');
   });

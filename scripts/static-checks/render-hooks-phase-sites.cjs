@@ -212,11 +212,12 @@ function firstMissing(own, need) {
 // Each fence runs as its own shell, so every site binds its phase variable in the call's own fence
 // (a missed bind drops `--phase`, so the render has no context, ADR-4030). A bind that
 // reads `${1}` takes the first positional token of $GSD_ARGS: ARGS_BIND drops every flag, the value
-// of --ws, --wave and --force-mvp-gate, and a --batch size when a later token can be the phase. A file
+// of --ws, --wave and --force-mvp-gate, a --batch size when a later token can be the phase, the word
+// "phase" and quotes, as the hosts' shared PHASE_ARG lines do. A file
 // that can run with no phase argument falls back to CALLER_PHASE_LINE. The variables a binding reads from an earlier fence
-// are pinned in SRC_CROSS_FENCE. `sed` and a scalar `read` behave the same in bash and zsh.
+// are pinned in SRC_CROSS_FENCE. `sed`, `tr`, `grep` and a scalar `read` behave the same in bash and zsh.
 const ARGS_BIND = [
-  'read -r _p _x <<<"$(sed -E \'s/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[^ ]+)//g;s/--batch +[0-9]+(.* [0-9A-Za-z])/\\1/;s/(^|[[:space:]])-[^ ]*//g\' <<<"$GSD_ARGS")"; set -- "$_p"',
+  String.raw`read -r _p _x <<<"$(sed -E 's/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|'\''[^'\'']*'\''|[^ ]+)//g;s/--batch +[0-9]+(.* [0-9A-Za-z])/\1/' <<<"$GSD_ARGS" | tr " \t\"'" '\n\n\n\n' | grep -viE '^(-.*|phase)?$')"; set -- "$_p"`,
 ];
 
 // Sites that pass the autonomous driver's own loop variable. It is never
