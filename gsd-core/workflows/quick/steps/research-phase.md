@@ -37,6 +37,8 @@ ${DISCUSS_MODE ? '- ' + QUICK_DIR + '/' + quick_id + '-CONTEXT.md (User decision
 
 ${AGENT_SKILLS_RESEARCHER}
 
+Workstream option: `GSD_WS=\"${GSD_WS}\"`
+
 </research_context>
 
 <focus>

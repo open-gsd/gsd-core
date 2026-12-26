@@ -5,7 +5,6 @@
 module.exports = [
   'docs-state-md-locale-parity',
   'spawn-liveness-banner',
-  'release-shard-lane-sharding',
   'model-routing-spawn-threading',
   'context-enrichment',
   'kimi-guard-typed-payload-reads',

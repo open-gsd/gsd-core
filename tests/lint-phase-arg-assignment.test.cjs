@@ -307,6 +307,19 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
       ['v1.1 Notifications', 'v1.1 Notifications'],
       ['v1.1 Notifications\nnext step one', 'v1.1 Notifications'],
       ["v1.1 Notifications --ws foo\ndon't stop", 'v1.1 Notifications'],
+      // #7474: the flag leaves the name in every spelling the workstream line reads.
+      ['--ws=foo v1.1 Notifications', 'v1.1 Notifications'],
+      ['v1.1 Notifications --ws="foo"', 'v1.1 Notifications'],
+      ["v1.1 Notifications --ws 'foo'", 'v1.1 Notifications'],
+      ['"--ws=foo" v1.1 Notifications', 'v1.1 Notifications'],
+      ['v1.1 Notifications "--ws" "foo"', 'v1.1 Notifications'],
+      ['v1.1 Notifications "--ws foo"', 'v1.1 Notifications'],
+      // Only a flag that starts a word goes, a quoted title stays balanced, and backslashes stay as typed.
+      ['"Name --ws foo"', 'Name'],
+      ["'Name --ws=foo'", 'Name'],
+      ['v1.1 the--ws switch', 'v1.1 the--ws switch'],
+      ['"Name" --ws foo', '"Name"'],
+      ['v1.1 a\\cb --ws foo', 'v1.1 a\\cb'],
     ]) {
       const { value, stderr } = derive(line, 'MILESTONE_ARG', typed);
       assert.equal(value, want, JSON.stringify(typed));
@@ -324,7 +337,7 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
   test('each workflow prints the ignored-text notice for extra text and stays silent for a lone argument', () => {
     for (const [rel, notice] of [...PHASE_WORKFLOWS.map((r) => [r, 'phase']), [MILESTONE_WORKFLOW, 'milestone']]) {
       const text = fs.readFileSync(path.join(DEFAULT_ROOT, rel), 'utf8');
-      const noticeLine = text.split(/\r?\n/).find((l) => l.startsWith('if [ "$(echo "$') && l.includes('ignored.'));
+      const noticeLine = text.split(/\r?\n/).find((l) => l.startsWith('if [ "$(') && l.includes('ignored.'));
       assert.ok(noticeLine, `${rel}: no notice line`);
       assert.equal(normalizeForParity(noticeLine), normalizeForParity(NOTICE_FORMS[notice]), rel);
       const lone = notice === 'phase' ? '6' : 'v1.1 Notifications';

@@ -108,14 +108,22 @@ const bareCommandName = (t) => {
 // `{ shell: true }` (#7473) reads a whole script: newlines, parentheses and
 // `;;` are operators, a comment ends at its line, substitutions are lexed into
 // `token.subs`, heredoc bodies are consumed, and what never closes is listed in
-// `tokens.errors`.
+// `tokens.errors`. Every variable the script expands is listed in `tokens.reads`
+// as `{ name, at, op, guarded }` (#7474).
 const tokenize = (str, { shell = false } = {}) => {
-  const ctx = { str, shell, errors: [], heredocs: [] };
+  const ctx = { str, shell, errors: [], heredocs: [], reads: [] };
   const tokens = [];
-  lex(ctx, 0, null, tokens);
+  try {
+    lex(ctx, 0, null, tokens);
+  } catch (error) {
+    // Substitutions are lexed by recursion: a script can nest past the stack.
+    if (!shell || !(error instanceof RangeError)) throw error;
+    ctx.errors.push({ at: 0, what: 'nesting' });
+  }
   if (shell) {
     for (const doc of ctx.heredocs) ctx.errors.push({ at: doc.at, what: 'heredoc' });
     tokens.errors = ctx.errors;
+    tokens.reads = ctx.reads;
   }
   return tokens;
 };
@@ -134,22 +142,26 @@ const lexSubstitution = (ctx, from, closer, subs) => {
 };
 
 // Returns the index of the character that closes a construct opened just
-// before `from`, lexing the substitutions met on the way.
-const skipBalanced = (ctx, from, opener, closer, subs) => {
+// before `from`, lexing the substitutions met on the way. With `literal` (the
+// construct stands in an unquoted heredoc body) `'` quotes nothing.
+const skipBalanced = (ctx, from, opener, closer, subs, literal = false) => {
   const { str } = ctx;
   let depth = 1;
   for (let i = from; i < str.length; i += 1) {
     const ch = str[i];
     if (ch === '\\') { i += 1; continue; }
-    if (ch === "'" && closer !== '"') {
+    if (ch === "'" && closer !== '"' && !literal) {
       const end = str.indexOf("'", i + 1);
       if (end === -1) break;
       i = end;
       continue;
     }
-    if (ch === '"' && closer !== '"') { i = skipBalanced(ctx, i + 1, null, '"', subs); continue; }
+    if (ch === '"' && closer !== '"') { i = skipBalanced(ctx, i + 1, null, '"', subs, literal); continue; }
     if (ch === '`') { i = lexSubstitution(ctx, i + 1, '`', subs); continue; }
-    if (ch === '$' && str[i + 1] === '(' && str[i + 2] !== '(') { i = lexSubstitution(ctx, i + 2, ')', subs); continue; }
+    if (ch === '$') {
+      const end = skipExpansion(ctx, i, subs, literal);
+      if (end !== -1) { i = end; continue; }
+    }
     if (ch === '#' && closer === ')' && /\s/.test(str[i - 1])) {
       const end = str.indexOf('\n', i);
       i = end === -1 ? str.length : end;
@@ -165,16 +177,64 @@ const skipBalanced = (ctx, from, opener, closer, subs) => {
   return str.length;
 };
 
+const NAME_RE = /[A-Za-z_][A-Za-z0-9_]*/y;
+const OPERATOR_RE = /:?[-=+?]/y;
+const match = (re, str, at) => {
+  re.lastIndex = at;
+  return re.exec(str)?.[0] ?? '';
+};
+
+// Index after the `[…]` subscript at `at`.
+const afterSubscript = (str, at) => {
+  let depth = 0;
+  for (let i = at; i < str.length; i += 1) {
+    if (str[i] === '[') depth += 1;
+    else if (str[i] === ']' && (depth -= 1) === 0) return i + 1;
+  }
+  return str.length;
+};
+
+// Records the variable the `$` at `i` expands, if it names one. Positional and
+// special parameters, `$_`, `$$name` and the template text `${a.b}` name none.
+const noteRead = (ctx, i) => {
+  const { str } = ctx;
+  let dollars = 0;
+  while (str[i - 1 - dollars] === '$') dollars += 1;
+  if (dollars % 2) return null;
+  const braced = str[i + 1] === '{';
+  let at = i + (braced ? 2 : 1);
+  if (braced && (str[at] === '#' || str[at] === '!')) at += 1;
+  const name = match(NAME_RE, str, at);
+  if (!name || name === '_') return null;
+  let after = at + name.length;
+  if (braced && str[after] === '.') return null;
+  if (braced && str[after] === '[') after = afterSubscript(str, after);
+  const op = braced ? match(OPERATOR_RE, str, after) : '';
+  const read = { name, at: i, op, guarded: op !== '' };
+  ctx.reads.push(read);
+  return read;
+};
+
 // Returns the last index of the `$(…)`, `$((…))`, `${…}` or backquote
-// expansion that opens at `i`, or -1 when none does.
-const skipExpansion = (ctx, i, subs) => {
+// expansion that opens at `i`, or -1 when none does. A plain `$name` is recorded
+// and is no expansion of its own.
+const skipExpansion = (ctx, i, subs, literal = false) => {
   const { str } = ctx;
   if (str[i] === '`') return lexSubstitution(ctx, i + 1, '`', subs);
   if (str[i] !== '$') return -1;
-  if (str[i + 1] === '{') return skipBalanced(ctx, i + 2, '{', '}', subs);
-  if (str[i + 1] !== '(') return -1;
+  if (str[i + 1] !== '(') {
+    const read = noteRead(ctx, i);
+    if (str[i + 1] !== '{') return -1;
+    const first = ctx.reads.length;
+    const end = skipBalanced(ctx, i + 2, '{', '}', subs, literal);
+    // `${X:+--flag "$X"}`: a read of the same name inside a guard is guarded.
+    if (read?.guarded) {
+      for (const inner of ctx.reads.slice(first)) inner.guarded ||= inner.name === read.name;
+    }
+    return end;
+  }
   if (str[i + 2] !== '(') return lexSubstitution(ctx, i + 2, ')', subs);
-  const end = skipBalanced(ctx, i + 3, '(', ')', subs);
+  const end = skipBalanced(ctx, i + 3, '(', ')', subs, literal);
   return str[end + 1] === ')' ? end + 1 : end;
 };
 
@@ -201,11 +261,22 @@ const readHeredocs = (ctx, from, tokens) => {
     // The delimiter word keeps its body, for a reader whose command runs it.
     doc.token.heredoc = { body: str.slice(start, bodyEnd), at: start, quoted: doc.quoted };
     if (doc.quoted) continue;
+    // The body is a text of its own: what it opens ends with it. Offsets in this
+    // prefix of the script are offsets in the script.
+    const body = { ...ctx, str: str.slice(0, bodyEnd), heredocs: [] };
     const subs = [];
     for (let i = start; i < bodyEnd; i += 1) {
       if (str[i] === '\\') { i += 1; continue; }
-      if (str[i] === '`' || (str[i] === '$' && str[i + 1] === '(')) i = skipExpansion(ctx, i, subs);
+      if (str[i] !== '`' && str[i] !== '$') continue;
+      const errors = ctx.errors.length;
+      const end = skipExpansion(body, i, subs, true);
+      // A `${` that does not close inside the body is data, not an error.
+      if (str[i + 1] === '{' && end >= bodyEnd) {
+        ctx.errors.push(...ctx.errors.splice(errors).filter((error) => error.what !== '}'));
+      }
+      if (end !== -1) i = end;
     }
+    for (const unread of body.heredocs) ctx.errors.push({ at: unread.at, what: 'heredoc' });
     tokens.push({ value: '', start, end: bodyEnd, redir: true, subs });
   }
   return Math.min(pos, str.length);

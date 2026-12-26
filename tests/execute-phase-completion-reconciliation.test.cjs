@@ -17,6 +17,12 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { cleanup, createTempDir, createTempGitProject, readFileNormalized, TOOLS_PATH } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { extractFencedBashBlockContaining } = require('./qa/tdd-walk.cjs');
 
 const WORKFLOW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
 const FRAGMENT_PATH = path.join(
@@ -262,5 +268,244 @@ describe('execute-phase completion reconciliation (#4217 — split A of #3754)',
       assert.match(fragment, /--since="\$\{DISPATCH_TS\}"/, 'probe keeps the dispatch-time bound');
       assert.match(fragment, /SUMMARY_EXISTS/, 'probe keeps the SUMMARY existence check');
     });
+  });
+
+});
+
+// #7474: the deletions a plan declared are written down before the dispatch, because the executor can
+// edit its plan later. These cases run the two blocks of execute-phase.md, each in a shell of its own.
+describe('#7474: the recorded deletion list is the one from before the dispatch', {
+  skip: (process.platform === 'win32' && 'bash-fence harness runs on POSIX hosts') || skipUnless('bash', 'jq'),
+}, () => {
+  /** Run the block holding `marker` with a plan index that declares `deleted`. */
+  function run(dir, marker, deleted) {
+    const block = extractFencedBashBlockContaining(readFileNormalized(WORKFLOW_PATH), marker)
+      .replaceAll('{phase_number}', '05').replace(/(?<!\$)\{plan_id\}/g, '05-02').replaceAll('{GSD_WS}', '')
+      .replaceAll('{wave_plan_ids}', "'05-02'");
+    const stub = [
+      'gsd_run() { case "$2" in',
+      '  phase-plan-index) printf \'%s\' "$PLANS" ;;',
+      '  worktree.record-agent) while [ $# -gt 0 ]; do [ "$1" = --deletions ] && printf \'DELETIONS=%s\\n\' "$2"; shift; done ;;',
+      'esac; }',
+    ].join('\n');
+    const env = isolatedEnv({ home: dir, override: {
+      WAVE_WORKTREE_MANIFEST: path.join(dir, 'wave.json'),
+      PLANS: JSON.stringify([{ id: '05-02', files_modified: [], files_deleted: deleted }]),
+    } });
+    const r = runHook('-c', [`${stub}\n${block}`], { interpreter: 'bash', cwd: dir, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
+    return r;
+  }
+  const DISPATCH = 'set -- {wave_plan_ids}';
+  const RECORD = 'worktree.record-agent --manifest';
+
+  function dispatched(t, deleted) {
+    const dir = createTempDir('gsd-7474-deletions-');
+    t.after(() => cleanup(dir));
+    if (deleted) {
+      const r = run(dir, DISPATCH, deleted);
+      assert.equal(r.exitCode, 0, r.stderr);
+    }
+    return dir;
+  }
+
+  test('an unchanged list is recorded', (t) => {
+    const r = run(dispatched(t, ['a.js', 'b.js']), RECORD, ['a.js', 'b.js']);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(r.stdout, /^DELETIONS=a\.js b\.js$/m);
+  });
+
+  test('a list that shrank since the dispatch records what was declared then', (t) => {
+    const r = run(dispatched(t, ['a.js', 'b.js']), RECORD, ['a.js']);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(r.stdout, /^DELETIONS=a\.js b\.js$/m);
+  });
+
+  test('a second recording does not overwrite the list of the first', (t) => {
+    const dir = dispatched(t, ['a.js']);
+    assert.equal(run(dir, DISPATCH, ['a.js', 'b.js']).exitCode, 0);
+    const r = run(dir, RECORD, ['a.js', 'b.js']);
+    assert.equal(r.exitCode, 1, r.stdout);
+    assert.match(r.stderr, /FATAL: plan 05-02/);
+  });
+
+  test('a plan that is not in the index stops and leaves no list', (t) => {
+    const dir = createTempDir('gsd-7474-deletions-');
+    t.after(() => cleanup(dir));
+    const block = extractFencedBashBlockContaining(readFileNormalized(WORKFLOW_PATH), DISPATCH)
+      .replaceAll('{phase_number}', '05').replaceAll('{GSD_WS}', '').replaceAll('{wave_plan_ids}', "'05-09'");
+    const env = isolatedEnv({ home: dir, override: { WAVE_WORKTREE_MANIFEST: path.join(dir, 'wave.json') } });
+    const r = runHook('-c', [`gsd_run() { echo '[]'; }\n${block}`], { interpreter: 'bash', cwd: dir, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    assert.equal(r.exitCode, 1, r.stdout);
+    assert.ok(!fs.existsSync(path.join(dir, 'wave.json.05-09.deletions')));
+  });
+
+  for (const [name, before, after] of [
+    ['a list that grew since the dispatch', ['a.js'], ['a.js', 'b.js']],
+    ['a list that was never written', null, ['a.js']],
+  ]) {
+    test(`${name} stops with FATAL and records nothing`, (t) => {
+      const r = run(dispatched(t, before), RECORD, after);
+      assert.equal(r.exitCode, 1, r.stdout);
+      assert.match(r.stderr, /FATAL: plan 05-02/);
+      assert.doesNotMatch(r.stdout, /DELETIONS=/);
+    });
+  }
+
+  // The orchestrator-worktree path has its own two blocks: the whole wave is recorded before the first
+  // worktree, and the create block takes each plan's list from that record.
+  const ISOLATION = path.join(path.dirname(WORKFLOW_PATH), 'execute-phase', 'steps', 'executor-isolation-dispatch.md');
+
+  function isolation(dir, marker, plans, planId = '05-02') {
+    const block = extractFencedBashBlockContaining(readFileNormalized(ISOLATION), marker)
+      .replaceAll('{phase_number}', '05').replaceAll('{plan_number}', '02').replace(/(?<!\$)\{plan_id\}/g, planId)
+      .replaceAll('{GSD_WS}', '').replaceAll('{wave_plan_ids}', "'05-01' '05-02'");
+    const stub = [
+      'gsd_run() { case "$2" in',
+      '  phase-plan-index) printf \'%s\' "$PLANS" ;;',
+      '  worktree.create) while [ $# -gt 0 ]; do [ "$1" = --deletions ] && printf \'%s\' "$2" > created-deletions; shift; done ;;',
+      '  dispatch-isolation) printf \'{"isolation":"orchestrator-worktree","exec":{"command":"x","stdinFile":"p"}}\' ;;',
+      'esac; }',
+    ].join('\n');
+    fs.mkdirSync(path.join(dir, '.claude', 'worktrees'), { recursive: true });
+    const env = isolatedEnv({ home: dir, override: {
+      WAVE_WORKTREE_MANIFEST: path.join(dir, 'wave.json'), ORCH_ROOT: dir, EXPECTED_BASE: 'base', EXECUTOR_PROMPT: 'go',
+      PLANS: JSON.stringify(plans),
+    } });
+    const r = runHook('-c', [`${stub}\n${block}`], { interpreter: 'bash', cwd: dir, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
+    return r;
+  }
+  const waveOf = (second) => [
+    { id: '05-01', files_modified: [], files_deleted: [] },
+    { id: '05-02', files_modified: [], files_deleted: second },
+  ];
+  const created = (dir) => (fs.existsSync(path.join(dir, 'created-deletions')) ? fs.readFileSync(path.join(dir, 'created-deletions'), 'utf8') : null);
+
+  test('orchestrator-worktree: the wave is recorded, and a plan that grew stops before its worktree', (t) => {
+    const dir = dispatched(t);
+    const recorded = isolation(dir, DISPATCH, waveOf(['a.js']));
+    assert.equal(recorded.exitCode, 0, recorded.stderr);
+    for (const id of ['05-01', '05-02']) assert.ok(fs.existsSync(path.join(dir, `wave.json.${id}.deletions`)), id);
+    const r = isolation(dir, 'worktree.create', waveOf(['a.js', 'b.js']));
+    assert.equal(r.exitCode, 1, r.stdout);
+    assert.match(r.stderr, /FATAL: plan 05-02/);
+    assert.equal(created(dir), null);
+  });
+
+  test('orchestrator-worktree: the worktree gets the recorded list, not the list of the plan now', (t) => {
+    const dir = dispatched(t);
+    assert.equal(isolation(dir, DISPATCH, waveOf(['a.js', 'b.js'])).exitCode, 0);
+    const r = isolation(dir, 'worktree.create', waveOf(['a.js']));
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(created(dir), 'a.js b.js');
+  });
+
+  test('orchestrator-worktree: a plan with no record gets no worktree', (t) => {
+    const dir = dispatched(t);
+    const r = isolation(dir, 'worktree.create', waveOf(['a.js']));
+    assert.equal(r.exitCode, 1, r.stdout);
+    assert.equal(created(dir), null);
+  });
+});
+
+// #7474: a dead worker committed on the branch of its own worktree. These cases run the verdict
+// block of the resume-first guard against a real repository and the real CLI.
+describe('#7474: the verdict on a dead worker is read from its own worktree', {
+  skip: (process.platform === 'win32' && 'bash-fence harness runs on POSIX hosts') || skipUnless('bash', 'jq', 'node'),
+}, () => {
+  const HOUR = 3600 * 1000;
+  const ago = (hours) => new Date(Date.now() - hours * HOUR).toISOString().replace(/\.\d+Z$/, 'Z');
+  const SUMMARY = '---\nstatus: complete\n---\n# Done\n';
+
+  function bash(cwd, script, env) {
+    const r = runHook('-c', [script], { interpreter: 'bash', cwd, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
+    assert.equal(r.exitCode, 0, r.stderr);
+    return r.stdout;
+  }
+
+  /**
+   * A repository with one dead worker on record, then the block run in it.
+   * `after` is bash run in the worktree after its commit; `summary: null` and `commit: false` leave them out.
+   */
+  function verdict(t, { startedAt = ago(1), committedAt, summary = SUMMARY, commit = true, after = '', agentId = 'agent-x', outside = false } = {}) {
+    const root = createTempGitProject('gsd-7474-verdict-');
+    t.after(() => cleanup(root));
+    const phase = path.join(root, '.planning', 'phases', '05-x');
+    fs.mkdirSync(phase, { recursive: true });
+    fs.writeFileSync(path.join(phase, '05-02-PLAN.md'), '---\nphase: 05-x\nplan: 02\n---\n');
+    const env = isolatedEnv({ home: root, override: { AGENT_ID: agentId } });
+    bash(root, 'git add -A && git commit -qm "docs: plan" && git worktree add -q .claude/worktrees/agent-x -b worktree-agent-x', env);
+    const worktree = path.join(root, '.claude', 'worktrees', 'agent-x');
+    if (summary !== null) {
+      fs.mkdirSync(path.join(worktree, '.planning', 'phases', '05-x'), { recursive: true });
+      fs.writeFileSync(path.join(worktree, '.planning', 'phases', '05-x', '05-02-SUMMARY.md'), summary);
+    }
+    if (commit) {
+      const date = committedAt ? `GIT_COMMITTER_DATE=${committedAt} GIT_AUTHOR_DATE=${committedAt} ` : '';
+      bash(worktree, `${date}git commit -qm "feat(05-02): work" --allow-empty`, env);
+    }
+    if (after) bash(worktree, after, env);
+    let recorded = worktree;
+    if (outside) {
+      recorded = path.join(root, 'elsewhere');
+      bash(root, 'git worktree add -q elsewhere -b elsewhere', env);
+    }
+    const dead = runHook('-c', ['echo $$'], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).stdout.trim();
+    fs.writeFileSync(`${worktree}.worker.json`, JSON.stringify({
+      agentId: 'agent-x', pid: Number(dead), plan: '02', worktreePath: recorded,
+      summaryPath: path.join(phase, '02-SUMMARY.md'), logFile: '', startedAt, state: 'running',
+      exitCode: null, note: '', completedAt: null,
+    }));
+    const block = extractFencedBashBlockContaining(
+      readFileNormalized(path.join(path.dirname(FRAGMENT_PATH), 'executor-isolation-dispatch.md')), 'VERDICT="preserve"',
+    ).replaceAll('{phase_number}', '05').replaceAll('{plan_padded}', '02');
+    // The step defines gsd_run once, in its first block; here it is bound to this checkout's CLI.
+    const out = bash(root, `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }\n${block}`, env);
+    return Object.fromEntries(out.split('\n').filter((l) => /^[A-Z_]+=/.test(l))
+      .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  }
+
+  test('a SUMMARY and a commit on the worktree branch are merged', (t) => {
+    const out = verdict(t);
+    assert.equal(out.VERDICT, 'merge', JSON.stringify(out));
+    assert.equal(out.EXPECTED_BRANCH, 'worktree-agent-x');
+  });
+
+  test('a commit made hours after the start and hours ago still counts', (t) => {
+    const out = verdict(t, { startedAt: ago(4), committedAt: ago(2) });
+    assert.equal(out.VERDICT, 'merge', JSON.stringify(out));
+  });
+
+  for (const [name, options] of [
+    ['no SUMMARY', { summary: null }],
+    ['no commit since the start', { commit: false }],
+    ['a SUMMARY with status blocked', { summary: '---\nstatus: blocked\n---\n' }],
+    ['a failed self-check', { summary: `${SUMMARY}\n## Self-Check: FAILED\n` }],
+  ]) {
+    test(`${name} preserves the worktree`, (t) => {
+      const out = verdict(t, options);
+      assert.equal(out.VERDICT, 'preserve', JSON.stringify(out));
+    });
+  }
+
+  for (const [name, options] of [
+    ['an id that no record carries', { agentId: 'agent-nope' }],
+    ['a worktree that lost its .git entry', { after: 'rm .git' }],
+    ['a worktree outside .claude/worktrees', { outside: true }],
+    ['a branch name with a shell character', { after: "git branch -m 'a$b'" }],
+  ]) {
+    test(`${name} preserves, with no expected branch`, (t) => {
+      const out = verdict(t, options);
+      assert.equal(out.VERDICT, 'preserve', JSON.stringify(out));
+      assert.equal(out.EXPECTED_BRANCH, '', JSON.stringify(out));
+    });
+  }
+
+  test('a start time that is not an ISO time preserves, with no dispatch time', (t) => {
+    const out = verdict(t, { startedAt: 'yesterday' });
+    assert.equal(out.VERDICT, 'preserve', JSON.stringify(out));
+    assert.equal(out.DISPATCH_TS, '');
   });
 });

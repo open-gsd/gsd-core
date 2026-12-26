@@ -947,9 +947,12 @@ describe('#6089 amendment 9: batch-init reads the exit code of create', () => {
       open = null;
     } else if (open !== null) open.push(line);
   }
-  const [fromFile, fromInline, readResult] = fences;
+  // One block calls `create`, for a list file the step wrote and for one named with --file; the next reads the result.
+  const creates = fences.filter((fence) => fence.includes('quick-batch create '));
+  assert.equal(creates.length, 1, 'one block creates the batch');
+  const readResult = fences[fences.indexOf(creates[0]) + 1];
 
-  for (const [name, create] of [['--file', fromFile], ['inline', fromInline]]) {
+  for (const [name, create] of [['--file', creates[0].replace('\n$ARGUMENTS\n', '\n--file tasks.md\n')], ['inline', creates[0]]]) {
     for (const code of [0, 1]) {
       test(`the ${name} block leaves QB_CREATE_RC=${code} when create exits ${code}`, { skip: process.platform === 'win32' }, () => {
         const root = makeLockProject();

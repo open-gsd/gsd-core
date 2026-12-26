@@ -22,7 +22,7 @@ const QUICK_BATCH_DISPATCH = 'gsd-core/workflows/quick-batch/steps/worktree-disp
 const INCLUDE = '@~/.claude/gsd-core/references/executor-state-sections.md';
 const BLOCK_START = '# #6388: load only the STATE.md sections execution uses (Current Position, Decisions, Blockers), never the whole file.';
 const BLOCK_END_PREFIX = '  "$STATE_STATUS" ';
-const WS_PARSE = 'GSD_WS=$(echo " $GSD_ARGS"';
+const WS_PARSE = 'GSD_WS=$(echo -E " $GSD_ARGS "';
 const AT_REFERENCE_RULE = 'STATE.md `@`-reference is covered by the #6388 section reads';
 const WORKSTREAM_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
 const WS_FLAG = '${GSD_WS:+--ws=${GSD_WS##* }}';

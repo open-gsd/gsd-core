@@ -15,6 +15,7 @@
  * which shape to emit.
  *
  *   - codex:                                   $gsd-<cmd>   (shell-var syntax)
+ *   - pi, kimi:                                /skill:gsd-<cmd>   (skill-slash)
  *   - claude, cursor, opencode, kilo, etc.:    /gsd-<cmd>
  *
  * The colon form is never emitted.
@@ -26,6 +27,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { escapeRegex } from './pattern.cjs';
 import { canonicalizeRuntimeName, resolveRuntimeNameFromCandidates } from './runtime-name-policy.cjs';
 
 export function formatGsdSlash(commandName: unknown, runtime: unknown): unknown {
@@ -34,8 +36,8 @@ export function formatGsdSlash(commandName: unknown, runtime: unknown): unknown 
 
   // Strip any existing leading prefix so the helper is idempotent and accepts
   // both legacy `/gsd:<name>` and canonical hyphen-form input (plus the bare
-  // `gsd:<name>` shorthand and codex `$gsd-<name>` shell-var input).
-  const stripped = commandName.replace(/^[/$]?gsd[-:]/i, '');
+  // `gsd:<name>` shorthand, codex `$gsd-<name>` and `/skill:gsd-<name>`).
+  const stripped = commandName.replace(/^(?:\/skill:|[/$])?gsd[-:]/i, '');
   // If the regex matched nothing (no prefix), the input is already a bare name.
   const bare = stripped === commandName ? commandName : stripped;
   // Defensive: a degenerate input like `/gsd:`, `gsd-`, or whitespace-only
@@ -70,7 +72,78 @@ export function formatGsdSlash(commandName: unknown, runtime: unknown): unknown 
     // lowercase; matches the convertCodexSlash() projection in bin/install.js.
     return `$gsd-${token.toLowerCase()}${tail}`;
   }
+  // skill-slash hosts (pi, kimi) start an Agent Skill as `/skill:<name>` and register no `/<name>` for it.
+  if (style === 'skill-slash') return `/skill:gsd-${token}${tail}`;
   return `/gsd-${token}${tail}`;
+}
+
+/** The known command names, read when first needed: command-roster.cjs walks the package tree. */
+function rosterNames(): string[] {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6054 lazy: this module is a leaf of the load order
+  const roster = require('./command-roster.cjs') as { readGsdCommandNames: () => string[] };
+  return roster.readGsdCommandNames();
+}
+
+/** An alternation of the names, longest first, so `quick-batch` is not read as `quick`. */
+function nameAlternation(cmdNames: string[]): string {
+  // An empty alternation matches a bare `gsd:`, which names no command (#6054).
+  if (cmdNames.length === 0) throw new Error('runtime-slash: the command list is empty');
+  return [...cmdNames].sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
+}
+
+/**
+ * The one rewrite of installed text (ADR-4909 D5, #6054). Sources name a command
+ * as `/gsd:<cmd>`; every installed artifact of every runtime names it in the form
+ * that runtime registers. `/gsd:<cmd>` becomes `formatGsdSlash`'s answer, and the
+ * bare `gsd:<cmd>` (a `name:` field, `Skill(skill="gsd:x")`) becomes the skill
+ * name `gsd-<cmd>`. Known command names only, longest first, so a mark such as
+ * `[gsd:dispatch` or `<!-- gsd:section` keeps its colon. Idempotent.
+ */
+export function rewriteCommandForms(content: string, runtime: string, cmdNames: string[] = rosterNames()): string {
+  const authored = new RegExp(`(?<![A-Za-z0-9_-])(/?)gsd:(${nameAlternation(cmdNames)})(?![A-Za-z0-9_-])`, 'g');
+  return content.replace(authored, (_, slash: string, cmd: string) =>
+    slash ? (formatGsdSlash(cmd, runtime) as string) : `gsd-${cmd}`);
+}
+
+/** Elements after whose tag a name is still a command; any other `<name>` is a path placeholder. */
+export const HTML_ELEMENTS = 'b|i|u|em|strong|code|kbd|p|li|td|th|br|sub|sup|summary|details|span|div|h[1-6]';
+const PATH_BEFORE = 'A-Za-z0-9_./~}$@)\\]%?\\\\-';
+/**
+ * The boundaries of a command name in text, for the rewrite below and the install check
+ * (scripts/lint-install-rewrite.cjs). Not directly after path text or a placeholder, with or
+ * without a quote; not before a file name, a glob or a brace. Each user decides about a `/`
+ * behind the name, and about a `*` before it.
+ */
+export const COMMAND_START =
+  `(?<![${PATH_BEFORE}])(?<![${PATH_BEFORE}]["'])`
+  + `(?<!>(?<!(?:<\\/[a-z][a-z0-9-]*|<(?:${HTML_ELEMENTS}))>)["']?)`;
+export const COMMAND_END = '(?![A-Za-z0-9_{-]|\\.[A-Za-z0-9*]|\\*(?=[/A-Za-z0-9]|\\.[A-Za-z0-9]))';
+
+/**
+ * A position behind a `*` that stands behind path text (`skills/<star>`), so the star is a glob.
+ * Fixed widths: a longer run of stars counts as one, and no search grows with the text.
+ */
+export const BEHIND_PATH_STAR = `(?<=[${PATH_BEFORE}]["']?\\*{1,3}["']?|\\*{4}["']?)`;
+
+/**
+ * Name every command in authored text (capability fragments, the codex, kimi and pi
+ * converters) in the runtime's form (#6054): the authoring token, the `/gsd-<cmd>` such
+ * text may also hold, and for a `/skill:` runtime the `$gsd-<cmd>` too. Known command
+ * names only, so `gsd-tools` and a folder such as `/gsd-data` stay; so does a `/gsd-x`
+ * directly after path text (`"$X"/gsd-x` included), or before an extension, a glob or `/`.
+ * A `*` may be a glob, so directly behind one, quoted or not, only `**<name>**` converts.
+ */
+export function formatCommandsInText(text: string, runtime: string, cmdNames: string[] = rosterNames()): string {
+  const prefix = String(formatGsdSlash('help', runtime)).startsWith('/skill:') ? '[/$]' : '/';
+  const names = nameAlternation(cmdNames);
+  const noStar = '(?<!\\*["\']?)';
+  const betweenTwoStars = `(?<=(?<![*${PATH_BEFORE}])(?<![${PATH_BEFORE}]["'])\\*\\*)(?=${prefix}gsd-(?:${names})\\*\\*(?![*A-Za-z0-9_/{-]|\\.[A-Za-z0-9*]))`;
+  const hyphen = new RegExp(
+    `${COMMAND_START}(?:${noStar}|${betweenTwoStars})${prefix}gsd-(${names})(?!\\/)${COMMAND_END}`,
+    'g',
+  );
+  return rewriteCommandForms(text, runtime, cmdNames)
+    .replace(hyphen, (_, name: string) => formatGsdSlash(name, runtime) as string);
 }
 
 // ─── #3897 rung 2: the per-install `.gsd-runtime` marker, promoted from ──────

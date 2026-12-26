@@ -1328,6 +1328,14 @@ fix(03-01): correct auth token expiry
 | Hook events | `SessionStart`, `PreToolUse`, `PostToolUse`, `SubagentStop`, `Stop`, `PreCompact`, `FileChanged` | N/A | N/A | `SessionStart`, `SubagentStart`, `Stop`, `PostToolUse` | `sessionStart` | N/A | `sessionStart`, `postToolUse` | N/A | `PreToolUse` | N/A | N/A | `SessionStart`, `PreToolUse`, `PostToolUse`, `SubagentStop`, `Stop`, `PreCompact` |
 | Config | `settings.json` | `opencode.json(c)` | `kilo.json(c)` | TOML | Instructions | Config | Config | Config | `.clinerules` | Config | Config | Config |
 
+**Command form:** installed text and runtime messages name a command in the form the runtime registers.
+
+| Runtime | Form |
+|---------|------|
+| Codex | `$gsd-<command>` |
+| pi, Kimi CLI | `/skill:gsd-<command>` |
+| Every other runtime | `/gsd-<command>` |
+
 **Cursor artifact surfaces:** `gsd install --cursor` writes two artifact kinds:
 - `~/.cursor/skills/gsd-<name>/SKILL.md` — rich skills with YAML frontmatter, Cursor tool-name mapping, and adapter context header (existing surface)
 - `~/.cursor/commands/gsd-<name>.md` — plain markdown slash commands (no frontmatter) invocable via `/` in the Agent input (Cursor 1.6+)
@@ -1354,7 +1362,7 @@ fix(03-01): correct auth token expiry
 - Codex emits `service_tier: flex` for light-tier agents; GSD skills appear in the Codex `/skills` picker via `SKILL.md` (no `agents/openai.yaml` sidecar is emitted — doing so caused duplicate autocomplete entries, #1326)
 
 **Native packaging:**
-- **Claude Code:** GSD Core ships a `.claude-plugin/plugin.json` manifest, enabling installation and lifecycle management via `claude plugin install|enable|disable|update gsd-core`. Workflows load as skills under the `/gsd-core:` namespace (e.g. `/gsd-core:gsd-plan-phase`), avoiding slash-command collisions with the classic npm installer which uses `/gsd:`. Each workflow is registered once, as its `gsd-<name>` skill — the same name workflows use to invoke one another — so the always-on listing carries no duplicate entries (#4860). Always-on guard and update hooks are wired automatically via `hooks/hooks.json`. The plugin path is additive — the npm installer (`npx @opengsd/gsd-core`) remains fully supported.
+- **Claude Code:** GSD Core ships a `.claude-plugin/plugin.json` manifest, enabling installation and lifecycle management via `claude plugin install|enable|disable|update gsd-core`. Workflows load as skills under the `/gsd-core:` namespace (e.g. `/gsd-core:gsd-plan-phase`), avoiding slash-command collisions with the classic npm installer which uses `/gsd-`. Each workflow is registered once, as its `gsd-<name>` skill — the same name workflows use to invoke one another — so the always-on listing carries no duplicate entries (#4860). Always-on guard and update hooks are wired automatically via `hooks/hooks.json`. The plugin path is additive — the npm installer (`npx @opengsd/gsd-core`) remains fully supported.
 
 ---
 
@@ -3234,12 +3242,12 @@ including license notices, so installed runtimes need no `node_modules`.
 **Purpose:** Replace the flat eager skill listing with a two-stage hierarchical routing layer. The model sees 6 namespace routers instead of 86 entries, selects a namespace, then routes to the sub-skill. Descriptions use pipe-separated keyword tags (≤ 60 chars) for routing density.
 
 **Commands:**
-- `/gsd-workflow` — phase pipeline router (discuss / plan / execute / verify / phase / progress / next)
-- `/gsd-project` — project lifecycle (milestones, audits, summary)
-- `/gsd-quality` — quality gates (code review, debug, audit, security, eval, ui)
-- `/gsd-context` — codebase intelligence (map, graphify, docs, learnings)
-- `/gsd-manage` — config / workspace / workstreams / thread / update / ship / inbox
-- `/gsd-ideate` — exploration & capture (explore, sketch, spike, spec, capture)
+- `/gsd-ns-workflow` — phase pipeline router (discuss / plan / execute / verify / phase / progress / next)
+- `/gsd-ns-project` — project lifecycle (milestones, audits, summary)
+- `/gsd-ns-review` — quality gates (code review, debug, audit, security, eval, ui)
+- `/gsd-ns-context` — codebase intelligence (map, graphify, docs, learnings)
+- `/gsd-ns-manage` — config / workspace / workstreams / thread / update / ship / inbox
+- `/gsd-ns-ideate` — exploration & capture (explore, sketch, spike, spec, capture)
 
 **Token cost:**
 
@@ -3712,7 +3720,7 @@ The resolved edges populate a `## Edge Coverage` section in `SPEC.md`. Unresolve
 
 **Behavior:** A default-off capability owns two boolean keys, one agent and one additive step. When `workflow.deep_verify` is on, `gsd-behavior-verifier` runs at `verify:pre`, enumerates behaviors as `action → expected observable outcome` from the plan's `must_haves` / acceptance criteria, the SUMMARY "Files Changed" list and the files it names, and executes each machine-observable one through a browser MCP server. It writes the full run to `{phase}-DEEP-VERIFY.md` and hands `extract_tests` only what a human must still confirm in `DEEP-VERIFY-CHECKPOINTS.md`: judgment items, failed behaviors and anything it could not run. Failures then enter diagnose-issues and gap-closure planning unchanged. With no browser MCP the step degrades to printing the enumerated list and routing every item to the human.
 
-**Design points (the arguments are in [Deep verify capability](explanation/deep-verify-capability.md)):** it is a capability with a `verify:pre` `step` hook, not a `verify-work` edit; only the checkpoint artifact (`DEEP-VERIFY-CHECKPOINTS.md`, rewritten on every run) is produced; it runs on UI phases (a phase-scoped `{phase}-UI-SPEC.md`) unless `workflow.deep_verify_all_phases` widens it; `mcp__playwright__*` is driven whenever it responds and the Chrome-family servers only while `workflow.live_dom_uat` is also `true`; and the results artifact carries a closed `reason` enum so `nothing_to_report` and `could_not_look` stay distinguishable.
+**Design points (the arguments are in [Deep verify capability](explanation/deep-verify-capability.md)):** it is a capability with a `verify:pre` `step` hook, not a `verify-work` edit; only the checkpoint artifact (`DEEP-VERIFY-CHECKPOINTS.md`, rewritten on every run) is produced; it runs on UI phases (a phase-scoped `{phase}-UI-SPEC.md`) unless `workflow.deep_verify_all_phases` widens it; `mcp__playwright__*` is driven whenever it responds and the Chrome-family servers only while `workflow.live_dom_uat` is also `true`; the agent takes both widening keys with a `Grep` that prints file names only, so it never opens the config file; and the results artifact carries a closed `reason` enum so `nothing_to_report` and `could_not_look` stay distinguishable.
 
 **Known limits:** the browser-family gate, the phase-directory boundary and the scope gate are instructions the agent follows, not permissions the runtime enforces; the "diff" is the SUMMARY's changed-file list read with `Read`, not a VCS diff; enumeration is best-effort and not a coverage claim; DOM observation only; #1602 coverage metadata does not reach `{phase}-UAT.md`; no sandbox constrains which origins are reached once browser reach is on ([ADR-1244](adr/1244-capability-ecosystem.md) D5).
 

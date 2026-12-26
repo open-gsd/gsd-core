@@ -106,7 +106,7 @@ describe('E002 — PROJECT.md not found', () => {
       remedy: {
         action: REMEDY_ACTION.ADVISE,
         risk: REMEDY_RISK.NONE,
-        args: { command: '/gsd-new-project' },
+        args: { command: '{cmd:new-project}' },
       },
     });
   });
@@ -140,7 +140,7 @@ describe('E003 — ROADMAP.md not found', () => {
       remedy: {
         action: REMEDY_ACTION.ADVISE,
         risk: REMEDY_RISK.NONE,
-        args: { command: '/gsd-new-milestone' },
+        args: { command: '{cmd:new-milestone}' },
       },
     });
   });
