@@ -737,13 +737,18 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
       const { configDir, own, run } = tables(t);
       const installed = run({}).settings;
       const clean = structuredClone(installed);
-      for (const { event, matcher, hook } of hooksOf(clean)) {
-        const file = SETTINGS_JSON_HOOK_ROWS.find((row) => hook.command.includes(row.file)).file;
-        const group = { ...(matcher === undefined ? {} : { matcher }), hooks: [secondSpelling(configDir, file)] };
-        installed.hooks[event][before ? 'unshift' : 'push'](group);
+      // Each copy under the matcher of the row it repeats: under another one it is another registration.
+      for (const [event, groups] of Object.entries(clean.hooks)) {
+        for (const { matcher, hooks } of groups) {
+          for (const hook of hooks) {
+            const file = SETTINGS_JSON_HOOK_ROWS.find((row) => hook.command.includes(row.file)).file;
+            const group = { ...(matcher === undefined ? {} : { matcher }), hooks: [secondSpelling(configDir, file)] };
+            installed.hooks[event][before ? 'unshift' : 'push'](group);
+          }
+        }
       }
       const after = run(installed.hooks).settings;
-      assert.deepStrictEqual(hooksOf(after), hooksOf(clean));
+      assert.deepStrictEqual(after, clean);
       assert.ok(ofFile(after, UPDATE).every((h) => h.command === own(UPDATE)));
       assert.deepStrictEqual(run(after.hooks).settings, after);
     });
