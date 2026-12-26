@@ -23,7 +23,7 @@ import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { matchLines, writeScope, type WriteScope } from './markdown-line-diff.cjs';
 import { hostBehaviorsFor } from './runtime-name-policy.cjs';
 import { readOnlyGitEnv } from './read-only-git-env.cjs';
-import { forwardSlashes, gsdHookCallFile, gsdHookCallPath, projectPortableHookBaseDir } from './gsd-hook-call.cjs';
+import { gsdHookCallFile, gsdHookCallPath, installHookFile, projectPortableHookBaseDir } from './gsd-hook-call.cjs';
 
 /**
  * Convert a filesystem path to POSIX form (forward slashes) by translating the
@@ -334,10 +334,7 @@ export function isManagedHookCommand(commandText: unknown, opts: { surface?: str
   const file = gsdHookCallFile(hook, reading);
   if (file === null || !managedBasenames.has(file)) return false;
   if (!opts.configDir) return true;
-  const script = forwardSlashes(gsdHookCallPath(hook, reading) as string);
-  // Codex writes the resolved path, also when the config folder is given as a relative one.
-  return [path.join(opts.configDir, 'hooks'), path.resolve(opts.configDir, 'hooks')]
-    .some((dir) => script.startsWith(`${forwardSlashes(dir)}/`)); // allow-handrolled-containment: ownership matching of command text, no file access is decided here
+  return installHookFile(gsdHookCallPath(hook, reading) as string, opts.configDir, { isGlobal: true }) !== null;
 }
 
 /**

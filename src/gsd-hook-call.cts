@@ -396,9 +396,11 @@ export interface ScriptScope {
  * install, `$CLAUDE_PROJECT_DIR` resolved. For a global install the project is not known.
  */
 function expandScript(scriptPath: string, installDir: string, { isGlobal, relative = false }: ScriptScope): string {
-  const home = os.homedir();
+  // Each is followed by a separator below: a home or project at `/` must not give `//…`, which names a server.
+  const bare = (dir: string): string => dir.replace(/[\\/]+$/, '');
+  const home = bare(os.homedir());
   const root = path.resolve(installDir);
-  const project = isGlobal ? null : path.dirname(root);
+  const project = isGlobal ? null : bare(path.dirname(root));
   let script = scriptPath.replace(/^(?:\$HOME|\$\{HOME\}|~)(?=[\\/])/, () => home);
   if (project !== null) {
     script = script.replace(/^(?:\$CLAUDE_PROJECT_DIR|\$\{CLAUDE_PROJECT_DIR\})(?=[\\/])/, () => project);
@@ -406,7 +408,7 @@ function expandScript(scriptPath: string, installDir: string, { isGlobal, relati
   }
   return script.replace(/^\$(?:\{(\w+)\}|(\w+))(?=[\\/])/, (spelled, braced: string | undefined, plain: string | undefined) => {
     const value = process.env[(braced ?? plain) as string];
-    return value && path.resolve(value) === root ? root : spelled;
+    return value && path.resolve(value) === root ? bare(root) : spelled;
   });
 }
 
@@ -423,9 +425,12 @@ function hostShare(file: string): string | null {
  * only on the server and share of the install folder. The same on every platform, so that it is testable on each.
  */
 function mayLookUp(file: string, installDir: string): boolean {
-  if (!/^[\\/]{2}/.test(file)) return true;
-  const named = hostShare(file);
-  return named !== null && named === (hostShare(installDir) ?? hostShare(path.resolve(installDir)));
+  // `fs` gets the path resolved, where `..` may lead to another server or share than the text starts with.
+  return [file, path.win32.normalize(file)].every((spelled) => {
+    if (!/^[\\/]{2}/.test(spelled)) return true;
+    const named = hostShare(spelled);
+    return named !== null && named === (hostShare(installDir) ?? hostShare(path.resolve(installDir)));
+  });
 }
 
 // Links followed as far as the path exists, so that a removed file under a linked folder still reads as below it. Down
