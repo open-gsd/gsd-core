@@ -2252,7 +2252,7 @@ describe('PowerShell reads a `$` or `~` in single quotes as a plain character (#
 describe('PowerShell sets $HOME and $env:CLAUDE_PROJECT_DIR, not $env:HOME or $CLAUDE_PROJECT_DIR (#7539)', () => {
   const WIN32 = { platform: 'win32', runtime: 'claude', execPath: 'C:/node/node.exe' };
   const SCRIPT = '.claude/hooks/gsd-check-update.js';
-  const hook = (argument) => ({ type: 'command', command: `& ${PS_HEAD.slice(2)}${argument}${PS_TAIL}`, shell: 'powershell' });
+  const hook = (argument) => ({ type: 'command', command: `${PS_HEAD}${argument}${PS_TAIL}`, shell: 'powershell' });
   const RUNS = [`"$HOME/${SCRIPT}"`, `"\${HOME}/${SCRIPT}"`, `"$home/${SCRIPT}"`, `"$env:CLAUDE_PROJECT_DIR/${SCRIPT}"`,
     `"\${env:CLAUDE_PROJECT_DIR}/${SCRIPT}"`, `"$Env:claude_project_dir/${SCRIPT}"`, `($HOME + '/${SCRIPT}')`,
     `(\${Home} + '/${SCRIPT}')`, `($env:CLAUDE_PROJECT_DIR + '/${SCRIPT}')`, `(\${env:CLAUDE_PROJECT_DIR} + '/${SCRIPT}')`];

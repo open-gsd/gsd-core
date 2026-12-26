@@ -154,24 +154,33 @@ function runnerName(word: string): string | null {
   return HOOK_RUNNER_BASENAME.test(base) ? base : null;
 }
 
+// `"$HOME/…"` and `"$env:CLAUDE_PROJECT_DIR/…"`, in any letter case and with or without braces, and their mirror images.
+const PS_ANCHORED = /^"\$(\{?)(env:)?(CLAUDE_PROJECT_DIR|HOME)(\}?)(\/[^"\u201C-\u201E$`]*)"$/i;
+const PS_JOINED = new RegExp(`^\\(\\$(\\{?)(env:)?(CLAUDE_PROJECT_DIR|HOME)(\\}?) \\+ '(${PS_LITERAL_BODY})'\\)$`, 'i');
+
 /**
  * The script a PowerShell runner or statusLine command names; undefined when the command is neither, null when its
- * argument is none this can read. A literal may hold a `$`, which parsePowerShellScript cannot spell for bash.
+ * argument is none this can read. `literal` as in readPathWord: PowerShell does not expand the path's start. A path
+ * may hold a `$`, which parsePowerShellScript cannot spell for bash.
  */
-function powerShellCallPath(command: string): string | null | undefined {
+function powerShellCallPath(command: string): { value: string; literal: boolean } | null | undefined {
   const status = command.match(POWERSHELL_STATUSLINE_COMMAND);
-  if (status) return unquotePowerShell(status[2]);
+  if (status) return { value: unquotePowerShell(status[2]), literal: false };
   const arg = powerShellRunnerArg(command);
   if (arg === null) return undefined;
-  // A PowerShell literal is the path as GSD meant it, `$` and all.
-  const literal = arg.match(PS_LITERAL);
-  if (literal) return unquotePowerShell(literal[1]);
-  const anchored = arg.match(/^"\$(?:env:)?(CLAUDE_PROJECT_DIR|HOME)(\/[^"\u201C-\u201E$`]*)"$/);
-  if (anchored) return `$${anchored[1]}${anchored[2]}`;
-  const project = arg.match(PS_PROJECT_EXPR);
-  if (project) return `$CLAUDE_PROJECT_DIR${unquotePowerShell(project[1])}`;
-  const home = arg.match(PS_HOME_EXPR);
-  return home ? `$HOME${unquotePowerShell(home[1])}` : null;
+  const quoted = arg.match(PS_LITERAL);
+  if (quoted) {
+    // In single quotes a `$` or `~` is a plain character.
+    const value = unquotePowerShell(quoted[1]);
+    return { value, literal: /^[$~]/.test(value) };
+  }
+  const joined = arg.match(PS_JOINED);
+  const found = joined ?? arg.match(PS_ANCHORED);
+  if (!found || Boolean(found[1]) !== Boolean(found[4])) return null;
+  const name = found[3].toUpperCase();
+  // PowerShell sets `$HOME` and `$env:CLAUDE_PROJECT_DIR`: not `$CLAUDE_PROJECT_DIR`, nor on Windows `$env:HOME`.
+  const literal = Boolean(found[2]) !== (name === 'CLAUDE_PROJECT_DIR');
+  return { value: `$${name}${joined ? unquotePowerShell(found[5]) : found[5]}`, literal };
 }
 
 /** Whether shell text runs a command of its own: an unescaped `$(` or pair of backticks. One backtick is a name. */
@@ -349,12 +358,7 @@ function readCall(hook: HookCall, opts: HookCallOptions): ReadCall | null {
 
   const powerShell = powerShellCallPath(masked);
   // The mask also covers `"$HOME/…/hooks/`, which the anchored argument form reads only as written.
-  if (powerShell !== undefined) {
-    const found = asWritten(powerShell ?? powerShellCallPath(command) ?? null);
-    // In single quotes a `$` or `~` is a plain character, as readPathWord says for a shell.
-    const quoted = powerShellRunnerArg(command)?.match(PS_LITERAL);
-    return call(found && { ...found, literal: Boolean(quoted) && /^[$~]/.test(unquotePowerShell((quoted as RegExpMatchArray)[1])) }, 'node');
-  }
+  if (powerShell !== undefined) return call(powerShell ?? powerShellCallPath(command) ?? null, 'node');
   const rest = masked.replace(/^&[ \t]+/, '');
   const chained = afterNodeChain(rest)?.match(CHAIN_CALL_REST);
   if (chained) return call(readPathWord(chained[1]), 'node');

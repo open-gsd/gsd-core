@@ -600,11 +600,11 @@ Windows the Claude statusline keeps an absolute path). Your own entries (with a 
 with no file stay as written.
 
 A global install (Kimi included), and an Antigravity install whether global or local, stays
-portable when it is re-run or updated without the flag, and says so, if its hooks already hold a command that only a portable
-install writes (the `gsd-node-runner.sh` resolver, or a PowerShell command with a `$HOME`
-path), or if there are at least two of GSD's own calls and every one of them is a `$HOME`
-path, as older versions wrote them. One `$HOME` path written by hand among absolute ones
-changes nothing. To go back to absolute paths, uninstall, then install without the flag.
+portable when it is re-run or updated without the flag, and says so, if its hooks already hold the
+`gsd-node-runner.sh` resolver command, or if more than half of GSD's own calls are PowerShell
+commands with a `$HOME` path, or if there are at least two of them and every one is a `$HOME`
+path. A statusline with an absolute path is not counted: Claude's on Windows always has one. One
+`$HOME` path written by hand among several absolute ones changes nothing. To go back to absolute paths, uninstall, then install without the flag.
 
 On Windows, Claude's managed JavaScript hooks are always PowerShell commands (carrying an
 explicit `shell: "powershell"`), portable installs included, so they work with or without Git
