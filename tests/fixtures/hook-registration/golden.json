@@ -1427,7 +1427,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -1479,11 +1479,6 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-workflow-guard.js",
-         "timeout": 120
-        },
-        {
-         "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-workflow-guard.js",
          "timeout": 120
         }
@@ -1492,11 +1487,6 @@
       {
        "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
-        {
-         "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh",
-         "timeout": 120
-        },
         {
          "type": "command",
          "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
@@ -1570,15 +1560,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-check-update.js"
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/node <TARGET>/hooks/gsd-check-update.js"
+         "command": "node <TARGET>/hooks/gsd-check-update.js"
         }
        ]
       },
@@ -1602,7 +1584,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -1614,12 +1596,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
-         "timeout": 120
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -1700,7 +1677,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -1709,7 +1686,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -1732,26 +1709,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -1759,7 +1716,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -1779,19 +1736,11 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
-        }
-       ]
       }
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -1803,12 +1752,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
-         "timeout": 120
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -1889,7 +1833,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -1898,7 +1842,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -1921,26 +1865,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -1948,7 +1872,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -1968,19 +1892,11 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
-        }
-       ]
       }
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -2310,7 +2226,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
+         "command": "bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -2391,7 +2307,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -2400,7 +2316,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -2430,7 +2346,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -2455,7 +2371,7 @@
     }
    },
    "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
-   "stderr": "  ⚠  Skipped graphify auto-update hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped session state hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped phase boundary hook — Bash executable path unavailable (#3393)"
+   "stderr": "  ⚠  PreToolUse: an entry for gsd-validate-commit.sh is there, but GSD cannot build its command — the entry is left as it is and may not run"
   },
   "global/linux-reconcile-legacy-sh": {
    "settings": {
@@ -2466,12 +2382,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
-         "timeout": 120
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\""
         }
        ]
       },
@@ -2552,7 +2463,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -2561,7 +2472,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -2584,26 +2495,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\"",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\"",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -2611,7 +2502,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -2631,19 +2522,11 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
-        }
-       ]
       }
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -2934,7 +2817,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -2947,7 +2830,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-workflow-guard.js"
+         "command": "node <TARGET>/hooks/gsd-workflow-guard.js"
         }
        ]
       }
@@ -2956,7 +2839,7 @@
     }
    },
    "stdout": "  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated workflow guard hook matcher",
-   "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target"
+   "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  PreToolUse: an entry for gsd-workflow-guard.js is there, but GSD did not find the script — the entry is left as it is and may not run\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target"
   },
   "local/seed-partial-migrations": {
    "settings": {
@@ -2967,7 +2850,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ]
@@ -2976,7 +2859,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -3022,13 +2905,8 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-prompt-guard.js",
-         "timeout": 90
-        },
-        {
-         "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-prompt-guard.js",
-         "timeout": 120
+         "timeout": 90
         }
        ]
       },
@@ -3132,7 +3010,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ⚠  PreToolUse: the gsd-prompt-guard.js entry has a timeout of 90 s, below GSD's 120 s — left as it is\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
    "stderr": ""
   },
   "local/seed-user-hooks-only": {
@@ -9052,7 +8930,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -9104,11 +8982,6 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-workflow-guard.js",
-         "timeout": 120
-        },
-        {
-         "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-workflow-guard.js",
          "timeout": 120
         }
@@ -9117,11 +8990,6 @@
       {
        "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
-        {
-         "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh",
-         "timeout": 120
-        },
         {
          "type": "command",
          "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
@@ -9195,15 +9063,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-check-update.js"
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/node <TARGET>/hooks/gsd-check-update.js"
+         "command": "node <TARGET>/hooks/gsd-check-update.js"
         }
        ]
       },
@@ -9291,7 +9151,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -9303,12 +9163,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
-         "timeout": 120
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -9421,26 +9276,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -9536,7 +9371,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Reconciled managed .sh hook commands to current format (#3329)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Reconciled managed .sh hook commands to current format (#3329)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -9548,12 +9383,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
-         "timeout": 120
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -9634,7 +9464,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -9643,7 +9473,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -9666,26 +9496,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -9693,7 +9503,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -9721,14 +9531,6 @@
          "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-resume-hook.js",
          "timeout": 30
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       }
@@ -9789,7 +9591,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -10247,12 +10049,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "\"<TARGET>/hooks/gsd-validate-commit.sh\"",
-         "timeout": 120
+         "command": "\"<TARGET>/hooks/gsd-validate-commit.sh\""
         }
        ]
       },
@@ -10365,26 +10162,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "\"<TARGET>/hooks/gsd-graphify-update.sh\"",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "\"<TARGET>/hooks/gsd-phase-boundary.sh\"",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -10480,7 +10257,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Reconciled managed .sh hook commands to current format (#3329)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Reconciled managed .sh hook commands to current format (#3329)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "global/linux-reconcile-legacy-sh": {
@@ -10492,12 +10269,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
-         "timeout": 120
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\""
         }
        ]
       },
@@ -10578,7 +10350,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -10587,7 +10359,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -10610,26 +10382,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\"",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\"",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -10637,7 +10389,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -10665,14 +10417,6 @@
          "type": "command",
          "command": "/GLOBAL/node <TARGET>/hooks/gsd-resume-hook.js",
          "timeout": 30
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       }
@@ -10733,7 +10477,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -11190,7 +10934,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -11203,7 +10947,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-workflow-guard.js"
+         "command": "node <TARGET>/hooks/gsd-workflow-guard.js"
         }
        ]
       }
@@ -11216,7 +10960,7 @@
     }
    },
    "stdout": "  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated workflow guard hook matcher",
-   "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped autopause resume hook — gsd-resume-hook.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target\n  ⚠  Skipped SubagentStop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped PreCompact hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-pause-hook.js not found at target\n  ⚠  Skipped FileChanged hook — gsd-config-reload.js not found at target"
+   "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped autopause resume hook — gsd-resume-hook.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  PreToolUse: an entry for gsd-workflow-guard.js is there, but GSD did not find the script — the entry is left as it is and may not run\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target\n  ⚠  Skipped SubagentStop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped PreCompact hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-pause-hook.js not found at target\n  ⚠  Skipped FileChanged hook — gsd-config-reload.js not found at target"
   },
   "local/seed-partial-migrations": {
    "settings": {
@@ -11227,7 +10971,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ]
@@ -11236,7 +10980,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -11282,13 +11026,8 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-prompt-guard.js",
-         "timeout": 90
-        },
-        {
-         "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-prompt-guard.js",
-         "timeout": 120
+         "timeout": 90
         }
        ]
       },
@@ -11456,7 +11195,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ⚠  PreToolUse: the gsd-prompt-guard.js entry has a timeout of 90 s, below GSD's 120 s — left as it is\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "local/seed-user-hooks-only": {
@@ -13490,7 +13229,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -13542,11 +13281,6 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-workflow-guard.js",
-         "timeout": 120
-        },
-        {
-         "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-workflow-guard.js",
          "timeout": 120
         }
@@ -13555,11 +13289,6 @@
       {
        "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
-        {
-         "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh",
-         "timeout": 120
-        },
         {
          "type": "command",
          "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
@@ -13633,15 +13362,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-check-update.js"
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/node <TARGET>/hooks/gsd-check-update.js"
+         "command": "node <TARGET>/hooks/gsd-check-update.js"
         }
        ]
       },
@@ -13709,7 +13430,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -13721,12 +13442,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
-         "timeout": 120
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -13807,7 +13523,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -13816,7 +13532,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -13839,26 +13555,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -13866,7 +13562,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -13884,14 +13580,6 @@
          "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-path-export.js",
          "timeout": 5
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       }
@@ -13942,7 +13630,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -13954,12 +13642,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
-         "timeout": 120
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -14040,7 +13723,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -14049,7 +13732,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -14072,26 +13755,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -14099,7 +13762,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -14117,14 +13780,6 @@
          "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-path-export.js",
          "timeout": 5
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       }
@@ -14175,7 +13830,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -14593,7 +14248,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
+         "command": "bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -14674,7 +14329,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -14683,7 +14338,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -14713,7 +14368,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -14782,7 +14437,7 @@
     }
    },
    "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
-   "stderr": "  ⚠  Skipped graphify auto-update hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped session state hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped phase boundary hook — Bash executable path unavailable (#3393)"
+   "stderr": "  ⚠  PreToolUse: an entry for gsd-validate-commit.sh is there, but GSD cannot build its command — the entry is left as it is and may not run"
   },
   "global/linux-reconcile-legacy-sh": {
    "settings": {
@@ -14793,12 +14448,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
-         "timeout": 120
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\""
         }
        ]
       },
@@ -14879,7 +14529,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -14888,7 +14538,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -14911,26 +14561,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\"",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\"",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -14938,7 +14568,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -14956,14 +14586,6 @@
          "type": "command",
          "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-path-export.js\"",
          "timeout": 5
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       }
@@ -15014,7 +14636,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -15393,7 +15015,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -15406,7 +15028,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-workflow-guard.js"
+         "command": "node <TARGET>/hooks/gsd-workflow-guard.js"
         }
        ]
       }
@@ -15419,7 +15041,7 @@
     }
    },
    "stdout": "  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated workflow guard hook matcher",
-   "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target\n  ⚠  Skipped SubagentStop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped PreCompact hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped SubagentStart hook — gsd-context-monitor.js not found at target"
+   "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  PreToolUse: an entry for gsd-workflow-guard.js is there, but GSD did not find the script — the entry is left as it is and may not run\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target\n  ⚠  Skipped SubagentStop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped PreCompact hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped SubagentStart hook — gsd-context-monitor.js not found at target"
   },
   "local/seed-partial-migrations": {
    "settings": {
@@ -15430,7 +15052,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ]
@@ -15439,7 +15061,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -15485,13 +15107,8 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-prompt-guard.js",
-         "timeout": 90
-        },
-        {
-         "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-prompt-guard.js",
-         "timeout": 120
+         "timeout": 90
         }
        ]
       },
@@ -15639,7 +15256,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ⚠  PreToolUse: the gsd-prompt-guard.js entry has a timeout of 90 s, below GSD's 120 s — left as it is\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
   "local/seed-user-hooks-only": {
@@ -17285,7 +16902,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -17337,11 +16954,6 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-workflow-guard.js",
-         "timeout": 120
-        },
-        {
-         "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-workflow-guard.js",
          "timeout": 120
         }
@@ -17350,11 +16962,6 @@
       {
        "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
-        {
-         "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh",
-         "timeout": 120
-        },
         {
          "type": "command",
          "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
@@ -17428,15 +17035,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-check-update.js"
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/node <TARGET>/hooks/gsd-check-update.js"
+         "command": "node <TARGET>/hooks/gsd-check-update.js"
         }
        ]
       },
@@ -17460,7 +17059,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -17472,12 +17071,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
-         "timeout": 120
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -17558,7 +17152,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -17567,7 +17161,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -17590,26 +17184,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -17617,7 +17191,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -17637,19 +17211,11 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
-        }
-       ]
       }
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -17661,12 +17227,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
-         "timeout": 120
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -17747,7 +17308,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -17756,7 +17317,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -17779,26 +17340,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -17806,7 +17347,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -17826,19 +17367,11 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
-        }
-       ]
       }
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -18168,7 +17701,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
+         "command": "bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -18249,7 +17782,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -18258,7 +17791,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -18288,7 +17821,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -18313,7 +17846,7 @@
     }
    },
    "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
-   "stderr": "  ⚠  Skipped graphify auto-update hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped session state hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped phase boundary hook — Bash executable path unavailable (#3393)"
+   "stderr": "  ⚠  PreToolUse: an entry for gsd-validate-commit.sh is there, but GSD cannot build its command — the entry is left as it is and may not run"
   },
   "global/linux-reconcile-legacy-sh": {
    "settings": {
@@ -18324,12 +17857,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
-         "timeout": 120
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\""
         }
        ]
       },
@@ -18410,7 +17938,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -18419,7 +17947,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -18442,26 +17970,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\"",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\"",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -18469,7 +17977,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -18489,19 +17997,11 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
-        }
-       ]
       }
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -18792,7 +18292,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -18805,7 +18305,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-workflow-guard.js"
+         "command": "node <TARGET>/hooks/gsd-workflow-guard.js"
         }
        ]
       }
@@ -18814,7 +18314,7 @@
     }
    },
    "stdout": "  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated workflow guard hook matcher",
-   "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target"
+   "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  PreToolUse: an entry for gsd-workflow-guard.js is there, but GSD did not find the script — the entry is left as it is and may not run\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target"
   },
   "local/seed-partial-migrations": {
    "settings": {
@@ -18825,7 +18325,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ]
@@ -18834,7 +18334,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -18880,13 +18380,8 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-prompt-guard.js",
-         "timeout": 90
-        },
-        {
-         "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-prompt-guard.js",
-         "timeout": 120
+         "timeout": 90
         }
        ]
       },
@@ -18990,7 +18485,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ⚠  PreToolUse: the gsd-prompt-guard.js entry has a timeout of 90 s, below GSD's 120 s — left as it is\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
    "stderr": ""
   },
   "local/seed-user-hooks-only": {
@@ -20962,7 +20457,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -21014,11 +20509,6 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-workflow-guard.js",
-         "timeout": 120
-        },
-        {
-         "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-workflow-guard.js",
          "timeout": 120
         }
@@ -21027,11 +20517,6 @@
       {
        "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
-        {
-         "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh",
-         "timeout": 120
-        },
         {
          "type": "command",
          "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
@@ -21105,15 +20590,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-check-update.js"
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/node <TARGET>/hooks/gsd-check-update.js"
+         "command": "node <TARGET>/hooks/gsd-check-update.js"
         }
        ]
       },
@@ -21181,7 +20658,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -21193,12 +20670,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
-         "timeout": 120
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -21279,7 +20751,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -21288,7 +20760,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -21311,26 +20783,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -21338,7 +20790,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -21356,14 +20808,6 @@
          "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-path-export.js",
          "timeout": 5
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       }
@@ -21414,7 +20858,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -21426,12 +20870,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
-         "timeout": 120
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -21512,7 +20951,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -21521,7 +20960,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -21544,26 +20983,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -21571,7 +20990,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -21589,14 +21008,6 @@
          "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-path-export.js",
          "timeout": 5
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       }
@@ -21647,7 +21058,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -22065,7 +21476,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
+         "command": "bash <TARGET>/hooks/gsd-validate-commit.sh"
         }
        ]
       },
@@ -22146,7 +21557,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -22155,7 +21566,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -22185,7 +21596,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -22254,7 +21665,7 @@
     }
    },
    "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
-   "stderr": "  ⚠  Skipped graphify auto-update hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped session state hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped phase boundary hook — Bash executable path unavailable (#3393)"
+   "stderr": "  ⚠  PreToolUse: an entry for gsd-validate-commit.sh is there, but GSD cannot build its command — the entry is left as it is and may not run"
   },
   "global/linux-reconcile-legacy-sh": {
    "settings": {
@@ -22265,12 +21676,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-validate-commit.sh"
-        },
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
-         "timeout": 120
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\""
         }
        ]
       },
@@ -22351,7 +21757,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-graphify-update.sh"
+         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -22360,7 +21766,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-phase-boundary.sh"
+         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -22383,26 +21789,6 @@
          "timeout": 5
         }
        ]
-      },
-      {
-       "matcher": "Bash",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\"",
-         "timeout": 5
-        }
-       ]
-      },
-      {
-       "matcher": "Write|Edit",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\"",
-         "timeout": 5
-        }
-       ]
       }
      ],
      "SessionStart": [
@@ -22410,7 +21796,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash /x/hooks/gsd-session-state.sh"
+         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -22428,14 +21814,6 @@
          "type": "command",
          "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-path-export.js\"",
          "timeout": 5
-        }
-       ]
-      },
-      {
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       }
@@ -22486,7 +21864,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -22865,7 +22243,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -22878,7 +22256,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-workflow-guard.js"
+         "command": "node <TARGET>/hooks/gsd-workflow-guard.js"
         }
        ]
       }
@@ -22891,7 +22269,7 @@
     }
    },
    "stdout": "  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated workflow guard hook matcher",
-   "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target\n  ⚠  Skipped SubagentStop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped PreCompact hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped SubagentStart hook — gsd-context-monitor.js not found at target"
+   "stderr": "  ⚠  Skipped update check hook — gsd-check-update.js not found at target\n  ⚠  Skipped PATH persistence hook — gsd-path-export.js not found at target\n  ⚠  Skipped prompt guard hook — gsd-prompt-guard.js not found at target\n  ⚠  Skipped read guard hook — gsd-read-guard.js not found at target\n  ⚠  Skipped read injection scanner hook — gsd-read-injection-scanner.js not found at target\n  ⚠  PreToolUse: an entry for gsd-workflow-guard.js is there, but GSD did not find the script — the entry is left as it is and may not run\n  ⚠  Skipped worktree path guard hook — gsd-worktree-path-guard.js not found at target\n  ⚠  Skipped agent isolation guard hook — gsd-agent-isolation-guard.js not found at target\n  ⚠  Skipped write guard hook — gsd-write-guard.js not found at target\n  ⚠  Skipped secret read guard hook — gsd-secret-read-guard.js not found at target\n  ⚠  Skipped commit validation hook — gsd-validate-commit.sh not found at target\n  ⚠  Skipped graphify auto-update hook — gsd-graphify-update.sh not found at target\n  ⚠  Skipped session state hook — gsd-session-state.sh not found at target\n  ⚠  Skipped phase boundary hook — gsd-phase-boundary.sh not found at target\n  ⚠  Skipped SubagentStop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped Stop hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped PreCompact hook — gsd-context-monitor.js not found at target\n  ⚠  Skipped SubagentStart hook — gsd-context-monitor.js not found at target"
   },
   "local/seed-partial-migrations": {
    "settings": {
@@ -22902,7 +22280,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ]
@@ -22911,7 +22289,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-context-monitor.js",
+         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
          "timeout": 10
         }
        ],
@@ -22957,13 +22335,8 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node /x/hooks/gsd-prompt-guard.js",
-         "timeout": 90
-        },
-        {
-         "type": "command",
          "command": "/LOCAL/node <TARGET>/hooks/gsd-prompt-guard.js",
-         "timeout": 120
+         "timeout": 90
         }
        ]
       },
@@ -23111,7 +22484,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ⚠  PreToolUse: the gsd-prompt-guard.js entry has a timeout of 90 s, below GSD's 120 s — left as it is\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
   },
   "local/seed-user-hooks-only": {

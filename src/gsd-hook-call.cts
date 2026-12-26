@@ -103,29 +103,41 @@ const ENCODED_PROJECT_CALL_SHAPE = new RegExp(`^${SHELL_WORD}[ \\t]+"\\\\"\\$CLA
 const NOT_A_FILE_WORD = /^(?:[#-]|[A-Za-z_]\w*\+?=)/;
 
 /**
+ * Whether a word escapes a quote, outside quotes or with the `\` that would close a double-quoted part, or ends in a
+ * `\`: a shell does not part it where the quotes seem to.
+ */
+function escapesAQuote(word: string): boolean {
+  let bare = ''; // the word with each quoted part as one `"`
+  for (const [piece, double, single] of word.matchAll(/"([^"]*)"|'([^']*)'|\\\$|[^]/g)) {
+    if (double !== undefined) {
+      let backslashes = 0;
+      while (double[double.length - 1 - backslashes] === '\\') backslashes += 1;
+      if (backslashes % 2 === 1) return true; // `"…\"` does not end there
+    }
+    bare += double === undefined && single === undefined ? piece.replace('\\$', '_') : '"';
+  }
+  return /\\"|\\$/.test(bare);
+}
+
+/**
  * #7329: a path word without its quotes; null when it is not one path. It may expand only the variable it starts from
  * (`$NAME/`, `${NAME}/`); single-quoted text and `\$` are taken as written. #7539: also null for a comment, an option,
  * an assignment, and a quote escaped outside quotes or by the closing one. `literal` marks a leading `~` or `$` that
  * the quoting keeps from expanding: GSD's to rewrite, but the shell does not find the file there.
  */
 function readPathWord(word: string): { value: string; literal: boolean } | null {
+  if (escapesAQuote(word)) return null;
   let value = '';
   let expanding = '';
-  let bare = ''; // the word with each quoted part as one `"`
   for (const [piece, double, single] of word.matchAll(/"([^"]*)"|'([^']*)'|\\\$|[^]/g)) {
-    if (double !== undefined) {
-      let backslashes = 0;
-      while (double[double.length - 1 - backslashes] === '\\') backslashes += 1;
-      if (backslashes % 2 === 1) return null; // `"…\"` does not end there
-    }
     const text = double ?? single ?? piece.slice(-1);
     value += text.replace(/\\\$/g, '$');
     expanding += single === undefined && piece !== '\\$' ? text.replace(/\\\$/g, '_') : '_';
-    bare += double === undefined && single === undefined ? piece.replace('\\$', '_') : '"';
   }
   if (/[$`]/.test(expanding.replace(/^\$(?:\{\w+\}|\w+)(?=[\\/])/, ''))) return null;
-  if (/\\"|\\$/.test(bare) || NOT_A_FILE_WORD.test(value)) return null;
-  const literal = (value.startsWith('~') && !bare.startsWith('~')) || (value.startsWith('$') && !expanding.startsWith('$'));
+  if (NOT_A_FILE_WORD.test(value)) return null;
+  // A quoted `~` or `$` is not the word's own first character.
+  const literal = (value.startsWith('~') && !word.startsWith('~')) || (value.startsWith('$') && !expanding.startsWith('$'));
   return { value, literal };
 }
 
@@ -134,7 +146,7 @@ function readPathWord(word: string): { value: string; literal: boolean } | null 
  * folder with `$`, a backtick or `%X%`); null for any other program, and for a word that runs a command of its own.
  */
 function runnerName(word: string): string | null {
-  if (substitutes(word)) return null;
+  if (substitutes(word) || escapesAQuote(word)) return null;
   const bare = word.replace(/["']/g, '');
   if (NOT_A_FILE_WORD.test(bare)) return null;
   const base = bare.split(/[\\/]/).pop() || '';
@@ -211,8 +223,9 @@ function installDirs(installDir: string): string[] {
 function maskInstallDir(command: string, installDir: string): { masked: string; restore: (text: string) => string } {
   const values: string[] = [];
   let masked = command;
-  let marker = '__gsd';
-  while (command.includes(marker)) marker += '_';
+  // One underscore more than any `__gsd…` of the command has: found in one pass, however long a run is.
+  const taken = (command.match(/(?<=__gsd)_*/g) ?? []).reduce((most, run) => Math.max(most, run.length + 1), 0);
+  const marker = `__gsd${'_'.repeat(taken)}`;
   const swap = (written: string, opening: string, value: string): void => {
     if (!masked.includes(written)) return;
     masked = masked.split(written).join(`${opening}/${marker}${values.push(value) - 1}__/hooks/`);
@@ -265,7 +278,8 @@ function readCall(hook: HookCall, opts: HookCallOptions): ReadCall | null {
   if (Array.isArray(hook.args) && hook.args.length > 0) {
     const [script] = hook.args as unknown[];
     if (hook.args.length !== 1 || typeof script !== 'string') return null;
-    const file = installHookFile(script, installDir);
+    // Only the install folder's own text is swapped out here, so no project is assumed.
+    const file = installHookFile(script, installDir, { isGlobal: true });
     const inert = file === null ? script : `/hooks/${file}`;
     const runner = runnerName(command);
     return runner === null ? null : { script, inert, works: runnerRuns(runner, inert) };
@@ -295,7 +309,7 @@ function readCall(hook: HookCall, opts: HookCallOptions): ReadCall | null {
   const chained = afterNodeChain(rest)?.match(CHAIN_CALL_REST);
   if (chained) return call(readPathWord(chained[1]), 'node');
   const resolved = rest.match(RESOLVER_CALL_SHAPE);
-  if (resolved) return substitutes(resolved[1]) ? null : call(readPathWord(resolved[2]), 'node');
+  if (resolved) return substitutes(resolved[1]) || escapesAQuote(resolved[1]) ? null : call(readPathWord(resolved[2]), 'node');
   const encoded = rest.match(ENCODED_PROJECT_CALL_SHAPE);
   if (encoded) return call(asWritten(`$CLAUDE_PROJECT_DIR${encoded[2]}`), runnerOf(encoded[1]));
   const m = rest.match(PLAIN_CALL_SHAPE);
@@ -325,18 +339,30 @@ export function gsdHookWorks(hook: HookCall, opts: HookCallOptions = {}): boolea
   return readCall(hook, opts)?.works === true;
 }
 
-/** `scriptPath` with `~`, `$HOME` and, for a project install, `$CLAUDE_PROJECT_DIR` resolved. */
-function expandScript(scriptPath: string, installDir: string, relative: boolean): string {
+export interface ScriptScope {
+  /** The install's scope, as the installer was run: a local install's project is the parent of its config folder. */
+  isGlobal: boolean;
+  /** Also read a path relative to the project folder. */
+  relative?: boolean;
+}
+
+/**
+ * `scriptPath` with `~`, `$HOME`, a variable that names the config folder here (`$CLAUDE_CONFIG_DIR`) and, for a local
+ * install, `$CLAUDE_PROJECT_DIR` resolved. For a global install the project is not known.
+ */
+function expandScript(scriptPath: string, installDir: string, { isGlobal, relative = false }: ScriptScope): string {
   const home = os.homedir();
   const root = path.resolve(installDir);
-  // A config folder directly under the home folder is the global install: no project is its parent.
-  const project = path.dirname(root) === path.resolve(home) ? null : path.dirname(root);
+  const project = isGlobal ? null : path.dirname(root);
   let script = scriptPath.replace(/^(?:\$HOME|\$\{HOME\}|~)(?=[\\/])/, () => home);
   if (project !== null) {
     script = script.replace(/^(?:\$CLAUDE_PROJECT_DIR|\$\{CLAUDE_PROJECT_DIR\})(?=[\\/])/, () => project);
     if (relative && !/^(?:[\\/$~]|[A-Za-z]:)/.test(script)) script = `${project}/${script}`;
   }
-  return script;
+  return script.replace(/^\$(?:\{(\w+)\}|(\w+))(?=[\\/])/, (spelled, braced: string | undefined, plain: string | undefined) => {
+    const value = process.env[(braced ?? plain) as string];
+    return value && path.resolve(value) === root ? root : spelled;
+  });
 }
 
 const realPath = (file: string): string => {
@@ -348,28 +374,37 @@ const realPath = (file: string): string => {
 };
 
 /**
+ * Where the GSD script that a hook calls is: under this install's folder, in another folder, nowhere (no such file), or
+ * at a path that cannot be resolved here. null for a hook that calls no GSD script.
+ */
+export function gsdScriptPlace(hook: HookCall, installDir: string, isGlobal: boolean):
+  'own' | 'other' | 'gone' | 'unresolved' | null {
+  if (gsdHookCallFile(hook, { installDir }) === null) return null;
+  const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, { isGlobal, relative: true });
+  if (/^[$%~]/.test(script) || !(path.isAbsolute(script) || /^[A-Za-z]:/.test(script))) return 'unresolved';
+  const found = [script, forwardSlashes(script)].find((file) => fs.existsSync(file));
+  if (found === undefined) return 'gone';
+  const inside = path.relative(realPath(installDir), realPath(found));
+  return inside.startsWith('..') || path.isAbsolute(inside) ? 'other' : 'own';
+}
+
+/**
  * #7539: whether a hook calls a GSD script that is not this install's and may well exist: another install's, or the
  * user's. Uninstall leaves such a hook. A path that cannot be resolved here counts as existing.
  */
-export function callsAnotherFoldersScript(hook: HookCall, installDir: string): boolean {
-  if (gsdHookCallFile(hook, { installDir }) === null) return false;
-  const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, true);
-  if (/^[$%~]/.test(script) || !(path.isAbsolute(script) || /^[A-Za-z]:/.test(script))) return true;
-  const found = [script, forwardSlashes(script)].find((file) => fs.existsSync(file));
-  if (found === undefined) return false;
-  const inside = path.relative(realPath(installDir), realPath(found));
-  return inside.startsWith('..') || path.isAbsolute(inside);
+export function callsAnotherFoldersScript(hook: HookCall, installDir: string, isGlobal: boolean): boolean {
+  const place = gsdScriptPlace(hook, installDir, isGlobal);
+  return place === 'other' || place === 'unresolved';
 }
 
 /**
  * The name of the file in this install's hooks folder that `scriptPath` is, as GSD or a user spells it: absolute,
- * `$HOME/…`, `~/…`, or under `$CLAUDE_PROJECT_DIR` for a project install; `relative` also reads a path from the project
+ * `$HOME/…`, `~/…`, or under `$CLAUDE_PROJECT_DIR` for a local install; `relative` also reads a path from the project
  * folder. null for a path anywhere else.
  */
-export function installHookFile(scriptPath: string, installDir: string | null | undefined,
-  { relative = false }: { relative?: boolean } = {}): string | null {
+export function installHookFile(scriptPath: string, installDir: string | null | undefined, scope: ScriptScope): string | null {
   if (!installDir) return null;
-  const script = expandScript(scriptPath, installDir, relative);
+  const script = expandScript(scriptPath, installDir, scope);
   const normalize = (text: string): string => {
     const slashed = path.posix.normalize(forwardSlashes(text));
     return process.platform === 'win32' ? slashed.toLowerCase() : slashed;

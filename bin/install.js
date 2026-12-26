@@ -961,7 +961,7 @@ function preflightInstallSymlinkDestinations(runtime, configDir, scope, installM
       // If that changes, pass the writer's selected roster to both projections.
       configContent = mergeCodexConfigContent(configContent, generateCodexConfigBlock([], configDir));
     }
-    const prepared = prepareCodexHooksConfig(configContent, configDir);
+    const prepared = prepareCodexHooksConfig(configContent, configDir, scope === 'global');
     // Extended-event cleanup reconciles hooks.json even when SessionStart has
     // no script/runner. Inline/scalar features may leave reconciliation off.
     if (hasEnabledCodexHooksFeature(prepared.content)) {
@@ -5021,7 +5021,7 @@ function stripEmptyManagedCodexTables(content) {
  * Strip GSD sections from Codex config.toml content.
  * Returns cleaned content, or null if file would be empty.
  */
-function stripGsdFromCodexConfig(content, configDir = undefined, uninstalling = false) {
+function stripGsdFromCodexConfig(content, configDir = undefined, isGlobal = true) {
   const eol = detectLineEnding(content);
   const lineRecords = getTomlLineRecords(content);
   const markerRecords = managedCodexMarkers(content);
@@ -5067,7 +5067,7 @@ function stripGsdFromCodexConfig(content, configDir = undefined, uninstalling = 
   // Older installers wrote hook tables after the managed marker. The marker
   // no longer owns marker-to-EOF, so remove those tables through their existing
   // structural owner before preserving the remaining user content (#5199 F1).
-  cleaned = stripStaleGsdHookBlocks(cleaned, true, configDir, uninstalling);
+  cleaned = stripStaleGsdHookBlocks(cleaned, true, configDir, isGlobal);
   // These legacy injected keys belong only to [features]. Identically named
   // user-table keys and text inside multiline values must survive cleanup.
   cleaned = stripInjectedCodexFeatureKeys(cleaned);
@@ -5885,7 +5885,7 @@ function codexHooksByEvent(targetDir) {
  *
  * The structural approach: find every `hooks*` table whose body contains a
  * `command` that is a call of `gsd-(check-update|update-check).js` (one that
- * only names it is the user's, #7539), remove its exact byte range, and additionally remove any orphaned parent
+ * only names it, or calls an existing script of another folder, is the user's, #7539), remove its exact byte range, and additionally remove any orphaned parent
  * `[[hooks.SessionStart]]` whose body becomes empty as a result (Shape 4).
  * The leading `# GSD Hooks` header line is swallowed by extending the
  * removal range backward through any single preceding comment line.
@@ -5893,7 +5893,7 @@ function codexHooksByEvent(targetDir) {
  * Pure function, exported for test coverage. Returns the input unchanged
  * if no GSD-managed hook section is present.
  */
-function stripStaleGsdHookBlocks(configContent, preserveUserText = false, configDir = undefined, uninstalling = false) {
+function stripStaleGsdHookBlocks(configContent, preserveUserText = false, configDir = undefined, isGlobal = true) {
   const sections = getTomlTableSections(configContent);
   const lineRecords = getTomlLineRecords(configContent);
   const hookSections = sections.filter(
@@ -5932,7 +5932,7 @@ function stripStaleGsdHookBlocks(configContent, preserveUserText = false, config
         surface: 'codex-toml',
         includeLegacyAliases: true,
         installDir: configDir,
-      }) && !(uninstalling && configDir && callsAnotherFoldersScript({ command: parsed.value }, configDir))) {
+      }) && !(configDir && callsAnotherFoldersScript({ command: parsed.value }, configDir, isGlobal))) {
         return true;
       }
     }
@@ -7176,8 +7176,8 @@ function writeStrippedCodexConfig(configPath, cleaned) {
  * blank space the strip would trim. A rerun neither rewrites such a file nor reports work
  * it did not do, and without the opt-in it is not refused.
  */
-function stripGsdFromCodexConfigOnUninstall(configPath, content) {
-  const stripped = stripGsdFromCodexConfig(content, path.dirname(configPath), true);
+function stripGsdFromCodexConfigOnUninstall(configPath, content, isGlobal = true) {
+  const stripped = stripGsdFromCodexConfig(content, path.dirname(configPath), isGlobal);
   if (stripped !== content && (stripped ?? '').trim() === content.trim()
     && fs.lstatSync(configPath).isSymbolicLink()) {
     return content;
@@ -7457,11 +7457,11 @@ function ensureCodexHooksFeature(configContent) {
   return { content: configContent + (needsGap ? eol : '') + featuresBlock, ownership: 'section' };
 }
 
-function prepareCodexHooksConfig(configContent, configDir = undefined) {
+function prepareCodexHooksConfig(configContent, configDir = undefined, isGlobal = true) {
   // Strip GSD-owned legacy blocks before migrating user hooks (#2698).
   // Share this exact projection with preflight, including inline/scalar
   // features values that ensureCodexHooksFeature deliberately preserves.
-  const stripped = stripStaleGsdHookBlocks(configContent, false, configDir);
+  const stripped = stripStaleGsdHookBlocks(configContent, false, configDir, isGlobal);
   const migrated = migrateCodexHooksMapFormat(stripped);
   const feature = ensureCodexHooksFeature(migrated);
   return {
@@ -9060,7 +9060,7 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
 /**
  * Clean up orphaned hook registrations from settings.json
  */
-function cleanupOrphanedHooks(settings, { shared = false, installDir = undefined } = {}) {
+function cleanupOrphanedHooks(settings, { shared = false, installDir = undefined, isGlobal = true } = {}) {
   const orphanedHookFiles = [
     'gsd-notify.sh',  // Removed in v1.6.x
     'statusline.js',  // Renamed to gsd-statusline.js in v1.9.0
@@ -9084,7 +9084,7 @@ function cleanupOrphanedHooks(settings, { shared = false, installDir = undefined
     const [dir, file] = forwardSlashes(script).split('/').slice(-2);
     if (dir !== 'hooks' || !orphanedHookFiles.includes(file)) return null;
     return file !== 'statusline.js'
-      || (installHookFile(script, installDir, { relative: true }) === file && oldStatuslineIsGsds()) ? file : null;
+      || (installHookFile(script, installDir, { isGlobal, relative: true }) === file && oldStatuslineIsGsds()) ? file : null;
   };
   // #7329: the shared settings.json is the team's file. Only a hook that calls a retired `gsd-*` file is GSD's to
   // remove there (`statusline.js` is a name a project may use), its statusLine is not rewritten, and the caller
@@ -9578,7 +9578,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     const codexConfigPath = path.join(targetDir, 'config.toml');
     if (fs.existsSync(codexConfigPath)) {
       const content = fs.readFileSync(codexConfigPath, 'utf8');
-      if (stripGsdFromCodexConfigOnUninstall(codexConfigPath, content) !== content
+      if (stripGsdFromCodexConfigOnUninstall(codexConfigPath, content, isGlobal) !== content
         && assertCodexConfigLinkAllowed(codexConfigPath)) {
         assertCodexConfigLinkTargetWritable(codexConfigPath);
       }
@@ -9667,7 +9667,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     const codexConfigPath = path.join(targetDir, 'config.toml');
     if (fs.existsSync(codexConfigPath)) {
       const content = fs.readFileSync(codexConfigPath, 'utf8');
-      const cleaned = stripGsdFromCodexConfigOnUninstall(codexConfigPath, content);
+      const cleaned = stripGsdFromCodexConfigOnUninstall(codexConfigPath, content, isGlobal);
       if (cleaned === null) {
         const removed = writeStrippedCodexConfig(codexConfigPath, cleaned);
         removedCount++;
@@ -10290,7 +10290,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
 
   // #7539: Codex has no settings.json, so its hooks that stay and name a removed script are reported here.
   if (hostBehaviorsFor(runtime).tomlConfigInstall) {
-    hooksSurface.noteKeptHooks({ hooks: codexHooksByEvent(targetDir) }, removedHookFiles, targetDir);
+    hooksSurface.noteKeptHooks({ hooks: codexHooksByEvent(targetDir) }, removedHookFiles, targetDir, isGlobal);
   }
 
   // 5. Remove GSD package.json (CommonJS mode marker)
@@ -10320,7 +10320,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     let settingsModified = false;
 
     // #7539: a call of a script that exists in another folder is that install's, or the user's.
-    const isThisInstalls = (h) => isManagedSettingsHook(h, targetDir) && !callsAnotherFoldersScript(h, targetDir);
+    const isThisInstalls = (h) => isManagedSettingsHook(h, targetDir) && !callsAnotherFoldersScript(h, targetDir, isGlobal);
 
     // Remove GSD statusline if it is a call of our hook (#7539: naming it is not enough)
     if (settings.statusLine && isThisInstalls(settings.statusLine)
@@ -10360,7 +10360,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     if (settingsModified) {
       console.log(`  ${green}✓${reset} Removed GSD hooks from settings`);
     }
-    hooksSurface.noteKeptHooks(settings, removedHookFiles, targetDir);
+    hooksSurface.noteKeptHooks(settings, removedHookFiles, targetDir, isGlobal);
 
     // Clean up empty hooks object
     if (settings.hooks && Object.keys(settings.hooks).length === 0) {
@@ -13618,7 +13618,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // before the install's first write (writeStrippedCodexConfig still checks at the write).
     if (fs.existsSync(codexConfigPath)) {
       const existing = fs.readFileSync(codexConfigPath, 'utf8');
-      const cleaned = stripGsdFromCodexConfig(existing, targetDir);
+      const cleaned = stripGsdFromCodexConfig(existing, targetDir, isGlobal);
       if (cleaned !== existing) {
         writeStrippedCodexConfig(codexConfigPath, cleaned);
       }
@@ -14402,7 +14402,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     const preWriteBackup = codexConfigPreInstallSnapshot;
     try {
       const existingConfigContent = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf-8') : '';
-      const prepared = prepareCodexHooksConfig(existingConfigContent, targetDir);
+      const prepared = prepareCodexHooksConfig(existingConfigContent, targetDir, isGlobal);
       const configContent = prepared.content;
       if (prepared.migrated) {
         console.log(`  ${green}✓${reset} Migrated legacy Codex [hooks] format to two-level nested AoT`);
@@ -14463,13 +14463,16 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
             platform: process.platform,
           });
           configuredEntrypoints.push(...(hookWrite.configuredEntrypoints || []));
-          if (hookWrite.wrote) {
-            console.log(`  ${green}✓${reset} Configured Codex hooks (SessionStart via hooks.json)`);
-          } else {
-            console.log(`  ${green}✓${reset} Verified Codex hooks (SessionStart via hooks.json)`);
+          // No entry point: nothing was registered (the Windows shim write failed, which was said above).
+          if ((hookWrite.configuredEntrypoints || []).length > 0) {
+            if (hookWrite.wrote) {
+              console.log(`  ${green}✓${reset} Configured Codex hooks (SessionStart via hooks.json)`);
+            } else {
+              console.log(`  ${green}✓${reset} Verified Codex hooks (SessionStart via hooks.json)`);
+            }
+            // #7539: a user's hook that only names the script stands beside the one just registered.
+            hooksSurface.noteMentioningHooks(codexHooksByEvent(targetDir).SessionStart || [], 'SessionStart', 'gsd-check-update.js', targetDir, isGlobal);
           }
-          // #7539: a user's hook that only names the script stands beside the one just registered.
-          hooksSurface.noteMentioningHooks(codexHooksByEvent(targetDir).SessionStart || [], 'SessionStart', 'gsd-check-update.js', targetDir);
         }
 
         // #2586: Codex's hook payload carries no context/token-usage field
@@ -14903,7 +14906,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // field there silently skips this runtime's rollback on a finalize-stage failure.
     return { settingsPath: null, settings: null, statuslineCommand: null, updateBannerCommand: null, runtime, configDir: targetDir, configuredEntrypoints: [], rollbackInstallerMigrations };
   }
-  const settings = validateHookFields(cleanupOrphanedHooks(rawSettings, { installDir: targetDir }));
+  const settings = validateHookFields(cleanupOrphanedHooks(rawSettings, { installDir: targetDir, isGlobal }));
   // #6648: an earlier version registered Antigravity's managed hooks under settings.json `hooks`, a key Antigravity
   // never loads. They live in hooks.json now, so the dead entries go; user entries and every other key stay.
   if (plan.hooksSurface === 'antigravity-hooks-json'
@@ -15316,13 +15319,13 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
       if (!settings.hooks.SessionStart) settings.hooks.SessionStart = [];
       const alreadyRegistered = settings.hooks.SessionStart.some(entry =>
         entry && entry.hooks && entry.hooks.some(h => hooksSurface.countsAsRegistered(h, 'gsd-update-banner',
-          configDir || undefined, { command: bannerCommand, ownScript: true }))
+          configDir || undefined, { isGlobal, command: bannerCommand, ownScript: true }))
       );
       const bannerHookFile = configDir ? path.join(configDir, 'hooks', 'gsd-update-banner.js') : null;
       const bannerInstalled = bannerHookFile ? fs.existsSync(bannerHookFile) : false;
       if (alreadyRegistered) {
         // Idempotent re-install: don't double-register.
-        hooksSurface.noteReliedOnEntry(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', configDir || undefined);
+        hooksSurface.noteReliedOnEntry(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', configDir || undefined, isGlobal);
       } else if (!bannerInstalled) {
         console.warn(`  ${yellow}⚠${reset}  Skipped update banner — gsd-update-banner.js not found at target`);
       } else {
@@ -15330,7 +15333,7 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
         if (entry) {
           settings.hooks.SessionStart.push(entry);
           console.log(`  ${green}✓${reset} Configured update banner hook (opt-in)`);
-          hooksSurface.noteMentioningHooks(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', configDir || undefined);
+          hooksSurface.noteMentioningHooks(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', configDir || undefined, isGlobal);
         }
       }
     }
