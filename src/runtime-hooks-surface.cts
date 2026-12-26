@@ -3948,18 +3948,21 @@ function ownWorkingCall(h: HookEntry, installDir: string): string | null {
 }
 
 /**
- * #7539, #3662: whether the settings already hold a --portable-hooks install: an own call in a form only GSD writes
- * (the gsd-node-runner.sh resolver, or PowerShell with a `$HOME` path), or, as older versions wrote it, at least two own
- * calls and every one of them a `$HOME` path. One hand-written `$HOME` call among others says nothing. Asked once per
- * install, so that a reinstall without the flag keeps every command portable.
+ * #7539, #3662: whether the settings already hold a --portable-hooks install. The calls counted are GSD's own plain,
+ * working ones. It does when one is the gsd-node-runner.sh resolver, which only GSD writes; or when the PowerShell
+ * calls with a `$HOME` path are more than half of them; or when there are at least two and every one is a `$HOME` path,
+ * as older versions wrote it. A PowerShell `$HOME` call alone says nothing: on Windows the runner rewrite gives a
+ * hand-written `$HOME` call that form. Asked once per install, so that a reinstall without the flag keeps every command
+ * portable.
  */
 function keepsPortableHooks(settings: any, installDir: string): boolean {
-  const home = settingsCalls(settings).filter((h) => ownWorkingCall(h, installDir) !== null).map((h) => {
+  const calls = settingsCalls(settings).filter((h) => ownWorkingCall(h, installDir) !== null).map((h) => {
     const command = String(h.command).trim();
     const spelled = (gsdHookCallPath(h, { installDir }) as string).startsWith('$HOME/');
-    return { spelled, gsdOnly: RESOLVER_RUNNER_COMMAND.test(command) || (spelled && isPowerShellRunnerCommand(command)) };
+    return { spelled, resolver: RESOLVER_RUNNER_COMMAND.test(command), powerShell: spelled && isPowerShellRunnerCommand(command) };
   });
-  return home.some((call) => call.gsdOnly) || (home.length > 1 && home.every((call) => call.spelled));
+  return calls.some((call) => call.resolver) || calls.filter((call) => call.powerShell).length * 2 > calls.length
+    || (calls.length > 1 && calls.every((call) => call.spelled));
 }
 
 /** keepsPortableHooks for Antigravity's hooks.json, whose commands run the adapter with arguments. */
