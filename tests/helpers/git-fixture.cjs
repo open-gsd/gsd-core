@@ -37,7 +37,7 @@
  * underneath.
  */
 
-const { runGit, OUTCOME } = require('./process-seam.cjs');
+const { runGit, runGitAsync, OUTCOME } = require('./process-seam.cjs');
 
 /**
  * The git plumbing class norm, in milliseconds, for call sites that pass a
@@ -138,6 +138,23 @@ function gitOrThrow(args, options = {}) {
 }
 
 /**
+ * `gitOrThrow` over `runGitAsync`: no kill bound (#7259), for rows that assert
+ * results and must not fail on a loaded host.
+ *
+ * @param {string[]} args - argv passed to git (never shell-interpreted).
+ * @param {{cwd?:string, env?:object, input?:string}} [options] - forwarded to
+ *   `runGitAsync`, which rejects `timeoutMs`.
+ * @returns {Promise<string>} `stdout` on a clean (exit 0) run.
+ * @throws {Error} Rejects as `throwIfFailed` throws.
+ */
+async function gitOrThrowAsync(args, options = {}) {
+  const r = await runGitAsync(args, options);
+
+  throwIfFailed(r, `gitOrThrowAsync: \`${['git', ...args].join(' ')}\``);
+  return r.stdout;
+}
+
+/**
  * The NON-throwing counterpart to `throwIfFailed`: maps any process-seam
  * result onto the legacy `execSync`/`execFileSync` `{ status, stdout,
  * stderr }` shape, without ever throwing. For call sites that already read
@@ -167,6 +184,7 @@ function toLegacyResult(result) {
 
 module.exports = {
   gitOrThrow,
+  gitOrThrowAsync,
   throwIfFailed,
   toLegacyResult,
   DEFAULT_GIT_TIMEOUT_MS,

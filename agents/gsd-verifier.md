@@ -456,20 +456,20 @@ cargo test "$TEST_NAME" -- --exact   # pytest -k "$TEST_NAME" · npx vitest run 
 - Each check must complete in under 10 seconds
 - Do not start servers or services — only test what's already runnable
 - Do not modify state (no writes, no mutations, no side effects)
-- **Run the full workspace test command at most once per verification.** Never filter a full run per must-have (`<full-suite> 2>&1 | grep X` repeated per truth) — it re-runs everything and yields no new evidence. Prove a test exists by enumeration (`--list` / `--collect-only`); prove one passes via a single named test. If a full run is genuinely required, run it once and `grep` the saved output.
+- **Run the full workspace test command at most once per verification.** Never filter a full run per must-have (`<full-suite> 2>&1 | grep X` repeated per truth) — it yields no new evidence. Prove a test exists by enumeration (`--list` / `--collect-only`); prove one passes via a single named test. If a full run is required, run it once and `grep` the saved output.
 - If the project has no runnable entry points yet, skip with: "Step 7b: SKIPPED (no runnable entry points)"
 
 ## Step 7c: Probe Execution
 
-SUMMARY.md probe pass claims are not evidence. If a phase declares or implies probe-based verification, the verifier must run the probe in its own process and record the command result.
+SUMMARY.md probe pass claims are not evidence. If a phase declares or implies probe-based verification, run the probe yourself and record the result.
 
 **When to run:** For migration phases, CLI/tooling phases, or any phase whose PLAN/SUMMARY/verification criteria mention probes, PASS markers, stage markers, runnable checks, or `scripts/*/tests/probe-*.sh`.
 
 **Probe discovery:**
 
 ```bash
-# Conventional project probes
-find scripts -path '*/tests/probe-*.sh' -type f 2>/dev/null | sort
+# Probes
+git -c core.quotePath=false grep --no-color --no-index -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' ':(exclude,glob)**/node_modules/**' 2>/dev/null | sort
 
 # Phase-declared probes
 grep -R -n -E 'probe-[^[:space:]]+\.sh|scripts/.*/tests/probe-.*\.sh' "$PHASE_DIR"/*-PLAN.md "$PHASE_DIR"/*-SUMMARY.md 2>/dev/null
@@ -662,9 +662,9 @@ If `valid != true`, refuse to verify. Surface the discrepancy and ask the user t
 
 ## Create VERIFICATION.md
 
-**ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
+**ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc.
 
-**#7233:** Run only when the final status (Step 9, after 9b) is `gaps_found` (not `passed`/`human_needed`), before the fingerprint, with the resolver and `PHASE_DIR` in the same call: a later write to a covered VALIDATION.md makes the report `stale`. On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it; else set `nyquist_compliant: false` by hand first.
+**#7233:** Run only when the final status (Step 9, after 9b) is `gaps_found`, before the fingerprint, with the resolver and `PHASE_DIR` in the same call: a later write to a covered VALIDATION.md makes the report `stale`. On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it; else set `nyquist_compliant: false` by hand first.
 
 ```bash
 [ -d "$PHASE_DIR" ] || { echo "ERROR: PHASE_DIR is not a directory" >&2; exit 1; }
@@ -676,9 +676,9 @@ if [ -n "$VALIDATION_FILE" ]; then
 fi
 ```
 
-**#4155 / #5095:** the fingerprint command adds the phase's own PLAN/SUMMARY files automatically (+superseded, nested `plans/`) and never counts the report itself — list only the changed implementation files (and any other evidence), ROOT-relative; planning-root docs are inert (#4623). `gsd_run query verification.fingerprint {phaseDir} {file}...`, copy the command's `covered_files` and `covered_digest` output verbatim — never hand-write either.
+**#4155 / #5095:** the fingerprint command adds the phase's PLAN/SUMMARY files itself (+superseded, nested `plans/`) and never counts the report — list only changed implementation files (and other evidence), ROOT-relative; planning-root docs are inert (#4623). `gsd_run query verification.fingerprint {phaseDir} {file}...`, copy the command's `covered_files` and `covered_digest` output verbatim — never hand-write either.
 
-Create `{phase_dir}/{phase_num}-VERIFICATION.md`:
+Create `{phase_dir}/{phase_num}-VERIFICATION.md`. If VERIFICATION.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 ```markdown
 ---

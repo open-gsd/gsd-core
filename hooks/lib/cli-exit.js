@@ -200,6 +200,7 @@ const EXIT_CONTRACT_FLAG_PREFIX = '--exit-contract=';
 /** Scan argv for the FIRST `--exit-contract=<value>` token; undefined if absent. */
 function findExitContractFlag(argv) {
     for (const arg of argv) {
+        // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the global flag of the exit contract (GLOBAL_FLAGS), read here for every entry point, before and without the registry
         if (typeof arg === 'string' && arg.startsWith(EXIT_CONTRACT_FLAG_PREFIX)) {
             return arg.slice(EXIT_CONTRACT_FLAG_PREFIX.length);
         }
@@ -419,6 +420,8 @@ function settleMainResult(result) {
 }
 /** The rejection arm of runMainAsync and runMainSync: an ExitError is its code; anything else is 1, reported. */
 function settleMainError(err) {
+    // #7392: an outcome declared before the throw is dropped, or the next run in this process takes it.
+    setPendingOutcome(undefined);
     if (err instanceof ExitError) {
         if (err.hasUserMessage && err.code !== 0)
             process.stderr.write(`${err.message}\n`);

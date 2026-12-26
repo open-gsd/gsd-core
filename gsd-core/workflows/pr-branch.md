@@ -313,22 +313,21 @@ else
   # needs concrete paths to `git rm`, so resolve which `<milestone>-phases/`
   # directories actually exist in this worktree (#4605). A project with no
   # milestones yet (`.planning/milestones/` absent) yields nothing here, same as
-  # any other empty FILTER_PATHS entry. `-exec printf ... \;` rather than
-  # `for D in $(find ...)`: a `for` over unquoted `find` output word-splits a
-  # milestone slug containing a space into two spurious entries (ShellCheck
-  # SC2044) — the exact class of bug #4109 already fixed once in this file.
-  # `2>/dev/null` also swallows a genuine `find` failure (e.g. an unreadable
-  # `.planning/milestones/`), not just the expected-absent case — the unsafe
-  # direction, since a real failure then silently leaves those paths
-  # unfiltered rather than aborting. Accepted here because `$FORBIDDEN_RE`
-  # still asserts their absence downstream in `verify`, catching what this
-  # step misses.
+  # any other empty FILTER_PATHS entry. A glob loop with `printf` per name: a
+  # slug containing a space stays one entry, with no word splitting (ShellCheck
+  # SC2044) — the class of bug #4109 already fixed once in this file. An
+  # unreadable `.planning/milestones/` gives no match, the unsafe direction:
+  # those paths are left unfiltered rather than aborting. Accepted here because
+  # `$FORBIDDEN_RE` still asserts their absence downstream in `verify`,
+  # catching what this step misses. Only a real directory is printed: `-d` drops
+  # the pattern left literal where neither `shopt` nor `setopt` exists, and `-L`
+  # skips a link. `dotglob` takes in a slug that starts with a dot.
   if [ -z "${PROJECT_ROOT:-}" ]; then
     echo "PROJECT_ROOT is not set: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
     exit 1
   fi
   cd "$PROJECT_ROOT" || exit 1
-  MILESTONE_PHASE_DIRS=$(find .planning/milestones -mindepth 1 -maxdepth 1 -type d -name '*-phases' -exec printf '%s/\n' {} \; 2>/dev/null)
+  MILESTONE_PHASE_DIRS=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in .planning/milestones/*-phases/; do [ ! -d "$d" ] || [ -L "${d%/}" ] || printf '%s\n' "$d"; done)
   # Appended as its own LINE, and only when non-empty so no blank entry is
   # introduced. The separator is a literal newline inside the quotes — `$(...)`
   # has already stripped the trailing one off each side.

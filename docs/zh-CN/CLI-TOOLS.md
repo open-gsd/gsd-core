@@ -358,11 +358,14 @@ node gsd-tools.cjs agent-skills <agent-type> --json
 预计算并缓存技能发现结果，以加快命令加载速度。
 
 ```bash
-# 生成技能清单（写入 .claude/skill-manifest.json）
+# 打印技能清单
 node gsd-tools.cjs skill-manifest
 
-# 生成并指定自定义输出路径
-node gsd-tools.cjs skill-manifest --output <path>
+# 同时写入规划目录中的 skill-manifest.json
+node gsd-tools.cjs skill-manifest --write
+
+# 只列出一个目录
+node gsd-tools.cjs skill-manifest --skills-dir <path>
 ```
 
 返回所有可用 GSD 技能的 JSON 映射，包含其元数据（名称、描述、文件路径、参数提示）。由安装程序和会话启动钩子使用，以避免重复的文件系统扫描。
@@ -434,7 +437,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 node gsd-tools.cjs graphify build
 
 # 在图谱中搜索某个词
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # 显示图谱新鲜度和统计数据
 node gsd-tools.cjs graphify status
@@ -442,8 +445,8 @@ node gsd-tools.cjs graphify status
 # 显示自上次构建以来的变更
 node gsd-tools.cjs graphify diff
 
-# 写入当前图谱的命名快照
-node gsd-tools.cjs graphify snapshot [name]
+# 写入当前图谱的快照
+node gsd-tools.cjs graphify build snapshot
 ```
 
 用户入口：`/gsd-graphify`（参见[命令参考](COMMANDS.md#gsd-graphify)）。

@@ -94,6 +94,8 @@ const { gitWorktreeInfoInternal } = gitBaseBranch;
 import { makeResolution } from './resolution.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- onboard-projection.cjs is an export= CommonJS module
 import onboardProjection = require('./onboard-projection.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cjs is an export= CommonJS module
+import cliSurface = require('./cli-surface.cjs');
 const {
   REQUIRED_CODEBASE_MAP_FILES,
   buildOnboardProjection,
@@ -1095,8 +1097,8 @@ function cmdInitExecutePhase(
     threat_id_duplicate_count: threatIdDuplicates.length,
 
     // #2830: the halt-aware view, forwarded from the shared computation in
-    // phase-locator. Additive — `incomplete_plans`/`incomplete_count` above keep
-    // their exact name, type and semantics. Without this passthrough the shared
+    // phase-locator. Additive — `incomplete_plans`/`incomplete_count` above list
+    // the plans with no completion record, halted or not. Without this passthrough the shared
     // truth is computed and then dropped at this consumer, which is the path the
     // issue reports as regressed.
     halted_plans: phaseInfo?.['halted_plans'] || [],
@@ -4935,13 +4937,12 @@ function buildSkillManifest(ctx: ProjectContext, skillsDir: string | null = null
 
 function cmdSkillManifest(ctx: ProjectContext, args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdSkillManifest');
-  const skillsDirIdx = args.indexOf('--skills-dir');
-  const skillsDir =
-    skillsDirIdx >= 0 && args[skillsDirIdx + 1] ? args[skillsDirIdx + 1] : null;
+  const { flags } = cliSurface.readVerbArgs(args, 'skill-manifest', error, 1);
+  const skillsDir = (flags['skills-dir'] as string | null) || null;
 
   const manifest = buildSkillManifest(ctx, skillsDir);
 
-  if (args.includes('--write')) {
+  if (flags.write) {
     // #3964: write beside the project's own artifacts (planningDir is
     // project- and workstream-aware), not the flat root.
     const planDir = planningDir(ctx);

@@ -43,6 +43,8 @@ On a non-`converged` exit, everything above that line is for the person: the fin
 
 **A research stop also ends the run with no status line.** If plan-phase prints `PLANNING STOPPED: research questions need a user ruling`, when the loop first plans or when it replans, a research question needs a user ruling that no review cycle can supply: the run displays that line and a replan line, then exits without converging. The plans stay on disk, and a re-run skips initial planning while they exist, so it can converge without the plan checker raising the question again. Rule the question, then run `/gsd-plan-phase 3` and choose Replan from scratch before you run `/gsd-plan-review-convergence` again.
 
+**A stopped execution ends it the same way.** With auto-advance on, plan-phase can go on to execute the phase. If that execution stops before verification, its report is headed `Execution Stopped`, or it says that the phase is stuck on a halted plan or waits on incomplete predecessors. The run displays the report and exits without converging.
+
 ---
 
 ## Assembling the cycle yourself
