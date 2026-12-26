@@ -1123,12 +1123,12 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
   // command on a worker thread (countOnWorker) and bounds what that leaves:
   // - A copy is made by an array builtin, so the first row bounds the array
   //   elements the builtins return or walk at 256 a character. The fixed hook
-  //   uses about 56.8 (Node 26.13.1); the copy put back through slice, concat,
+  //   uses about 67.8 (Node 22, 24 and 26); the copy put back through slice, concat,
   //   spread, Array.from, flat, toSpliced or structuredClone reaches the bound.
   // - The flattening happens inside V8 when a character is read from a string
   //   built by `+=`, with no builtin call to count, but each one copies the whole
   //   word. The second row bounds the bytes allocated at 4,096 a character; with
-  //   the fix it measured about 3,230 on Node 26.13.1. Neither bound is a time,
+  //   the fix it measured about 3,600 to 3,720 on Node 22, 24 and 26. Neither bound is a time,
   //   and the worker thread is awaited to its exit, with no spawn bound. Both
   //   rows also hold the verdict at the size cap: a throw on either path, which
   //   the hook would turn into an allow, still fails them.
@@ -1161,6 +1161,14 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
     const counted = await countOnWorker(globCommand, 256 * cmd.length);
     assert.ok(counted.allocated <= 4096 * cmd.length, `${counted.allocated} bytes allocated for ${cmd.length} characters`);
     assert.deepEqual(counted.verdict, { code: 'secret-read', text: '.env' });
+  });
+
+  // The rows above lift every budget. This one keeps the work budget the hook ships with (#5492) and lifts the
+  // others, so only MAX_SCAN_WORK can stop it; without that bound the read at the end is what blocks.
+  test('shells named after an unknown command: the shipped work budget blocks them, and only it does', async () => {
+    const shellsCommand = () => `caffeinate ${'sh '.repeat(5000)}; cat .env`;
+    assert.deepEqual((await countOnWorker(shellsCommand, Infinity, true)).verdict, { code: 'command-too-complex', text: '' });
+    assert.deepEqual((await countOnWorker(shellsCommand, Infinity)).verdict, { code: 'secret-read', text: '.env' });
   });
 
   test('the measurement runs on a worker thread of this process, so no spawn bound applies (#7257)', async () => {
@@ -1604,6 +1612,25 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     // the plain reading takes `'; mv a b` as an open quote and sees only `cat`.
     assertBlocked(run(bash(`cat ${pq} $'\\''; mv a b`)), "a $'…' span hiding mv", { tool: 'Bash', path: p });
     assertAllowed(run(bash(`cat ${pq} $'x'`)), "a $'…' word on a read-only line");
+  });
+
+  // A read-write redirect (`<>`) can write its target, so it withdraws the exemption whatever it opens, `/dev/null`
+  // included, as it did while `<>` was read as `<` then `>` (#5492).
+  test('a read-write redirect keeps the exemption withdrawn', () => {
+    listed('.env.production');
+    const p = abs('.env.production');
+    const pq = absq('.env.production');
+    assertBlocked(run(bash(`cat ${pq} <> /dev/null`)), 'cat with <> /dev/null', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} 3<>/dev/null`)), 'cat with 3<>/dev/null', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat <> ${pq}`)), 'cat <> the exempt file', { tool: 'Bash', path: p });
+  });
+
+  // `time X=1 cat` was read as the unknown command `X=1`, which withdraws the exemption; reading `X=1` as the
+  // prefix `time` takes (#5492) must not bring it back.
+  test('a time prefix holding an assignment keeps the exemption withdrawn', () => {
+    listed('.env.production');
+    const p = abs('.env.production');
+    assertBlocked(run(bash(`time X=1 cat ${absq('.env.production')}`)), 'time X=1 cat', { tool: 'Bash', path: p });
   });
 
   // #5267: the grammar scan does not grant the exemption. It reads a heredoc
@@ -2204,10 +2231,17 @@ describe('gsd-secret-read-guard: an xargs replace string inside an option cluste
     "echo x | xargs -0n 1 sh -c 'cat notes.txt'",
     "echo x | xargs --max-args 1 sh -c 'cat notes.txt'",
     // --max-lines takes its count attached, so `1` is the command.
-    "echo x | xargs --max-lines 1 sh -c 'cat .env'",
+    "echo x | xargs --max-lines 1 sh -c 'cat notes.txt'",
     // After `--`, `-0I` is the command GNU xargs runs, not an option.
-    "echo x | xargs -- -0I {} sh -c 'cat .env'",
+    "echo x | xargs -- -0I {} sh -c 'cat notes.txt'",
   ];
+  // The same two commands, `1` and `-0I`, are ones the guard has no rule for, so the shell among their operands is
+  // read as one they launch (#5492).
+  for (const cmd of ["echo x | xargs --max-lines 1 sh -c 'cat .env'", "echo x | xargs -- -0I {} sh -c 'cat .env'"]) {
+    test(`denies ${JSON.stringify(cmd)}`, () => {
+      assertBashBlocked(cmd, '.env');
+    });
+  }
   for (const cmd of ALLOWED) {
     test(`allows ${JSON.stringify(cmd)}`, () => {
       assertBashAllowed(cmd);
@@ -2282,6 +2316,11 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779, #62
     "bash -noprofile -ce 'cat .env'",
     "bash -verbose -ce 'cat .env'",
     "bash -noediting -ce 'cat .env'",
+    // bash takes `-restricted` as its long option and runs a file of the next word's name; a shell that takes it as
+    // a cluster holding `c` runs that word, so the guard, which reads both (#5492), denies it.
+    "bash -restricted 'cat .env'",
+    // Past the options after a `-c` that is not among the leading ones (#5492's reader of `su`).
+    "su root -c -- 'cat .env'",
     // A cluster -c read for xargs's shell scripts.
     "printf .e | xargs -I{} sh -ce 'cat {}nv'",
     // Pin next's verdicts, though neither reads anything when run: a -c ending a
@@ -2345,9 +2384,6 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779, #62
     // A script file's arguments are not its shell's options, `c` or not.
     "bash notify.sh -channel 'do not commit .env'",
     "sh ./release.sh -commit 'stop reading .env'",
-    // bash takes a long option after one dash: `-restricted` is not a cluster,
-    // and bash runs a file of the next word's name.
-    "bash -restricted 'cat .env'",
     // #6202: a word after the script is the script's argument, not a script.
     "bash -c -- 'echo hi'",
     "bash -c -- 'echo hi' 'cat .env'",

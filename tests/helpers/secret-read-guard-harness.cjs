@@ -113,7 +113,7 @@ function measureInChild(hookPath, cmd, cap) {
   let verdict = null;
   let capped = false;
   try {
-    verdict = hook.scanBashCommand(cmd, big, big) || hook.scanDebuggerSpawn(cmd) || hook.scanBashByGrammar(cmd);
+    verdict = hook.scanBashCommand(cmd, big, big, big) || hook.scanDebuggerSpawn(cmd) || hook.scanBashByGrammar(cmd);
   } catch (e) {
     if (e !== CAP) throw e;
     capped = true;
@@ -144,7 +144,7 @@ function measureInChild(hookPath, cmd, cap) {
 // inspector session before it measures and starts it again before it writes the result (v8.stopCoverage()
 // leaves it off at exit, and Node prints two "Precise coverage has not been started" lines). A failed
 // post reaches only its callback, where a throw becomes a warning, so `post` throws it after post returns.
-function measureOnWorker(hookPath, cmd, cap) {
+function measureOnWorker(hookPath, cmd, cap, shippedWork) {
   const v8 = require('node:v8');
   let session = null;
   const post = (method, params) => {
@@ -212,7 +212,7 @@ function measureOnWorker(hookPath, cmd, cap) {
   let verdict = null;
   let capped = false;
   try {
-    verdict = hook.scanBashCommand(cmd, big, big) || hook.scanDebuggerSpawn(cmd) || hook.scanBashByGrammar(cmd);
+    verdict = hook.scanBashCommand(cmd, big, big, shippedWork ? hook.MAX_SCAN_WORK : big) || hook.scanDebuggerSpawn(cmd) || hook.scanBashByGrammar(cmd);
   } catch (e) {
     if (e !== CAP) throw e;
     capped = true;
@@ -259,9 +259,9 @@ const runInWorker = (src) =>
   });
 // The command `build` returns, measured by measureOnWorker on a worker thread awaited to its exit,
 // with no spawn bound. The worker's heap and array builtins are its own, so the patches never
-// reach this thread.
-const countOnWorker = (build, cap) =>
-  runInWorker(`(${measureOnWorker})(${JSON.stringify(HOOK_PATH)}, (${build})(), ${cap});`);
+// reach this thread. `shippedWork` keeps the hook's own MAX_SCAN_WORK (#5492).
+const countOnWorker = (build, cap, shippedWork = false) =>
+  runInWorker(`(${measureOnWorker})(${JSON.stringify(HOOK_PATH)}, (${build})(), ${cap}, ${shippedWork});`);
 // The command `build` returns, measured by measureInChild in a child process with coverage off
 // (an inherited NODE_V8_COVERAGE slows the scan and adds to what it allocates).
 const measureProgram = (build, cap) => `(${measureInChild})(${JSON.stringify(HOOK_PATH)}, (${build})(), ${cap});`;
@@ -398,7 +398,8 @@ const assertBashAllowed = (cmd) => assert.equal(checkedBashVerdict(cmd), null, c
 // `expected` is the path a secret-read reports, or `{ code }` where another reading of the
 // command blocks it first with a code of its own (next's xargs reading, #6408).
 function assertVerdict(v, expected, cmd) {
-  if (typeof expected === 'string') assert.deepEqual(v, { code: 'secret-read', text: expected }, cmd);
+  // `via` lists the git steps a read was reached through (#5492); these rows pin the read alone.
+  if (typeof expected === 'string') assert.deepEqual(v && { code: v.code, text: v.text }, { code: 'secret-read', text: expected }, cmd);
   else assert.equal(v && v.code, expected.code, cmd);
 }
 const assertBashBlocked = (cmd, expected) => assertVerdict(checkedBashVerdict(cmd), expected, cmd);
