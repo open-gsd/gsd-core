@@ -3924,6 +3924,41 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       });
     }
 
+    describe('a folder path with control characters in the messages of a blocked entry', () => {
+      // Windows takes no control character in a file name.
+      const folderSuffix = isWindows ? '\u202E' : '\u202E\u001b';
+      const written = (p) => p.replace('\u202E', '\\u202e').replace('\u001b', '\\u001b');
+
+      function assertWritten(fx, result, rest) {
+        const entry = result.entries[0];
+        const wt = fx.entries[0].worktree_path;
+        assert.ok(entry.stderr.startsWith(`worktree ${written(wt)} ${rest}`), JSON.stringify(entry.stderr));
+        assert.doesNotMatch(entry.stderr, /[\u202E\u001b]/);
+        assert.equal(entry.worktree_path, wt, 'the JSON field stays as it is');
+      }
+
+      test('a kept half-removed folder', (t) => {
+        const fx = buildWave(t, ['rm1'], { folderSuffix });
+        const wt = fx.entries[0].worktree_path;
+        fs.unlinkSync(path.join(wt, '.git'));
+        fs.writeFileSync(path.join(wt, 'extra.txt'), 'only copy\n');
+        assertWritten(fx, executeWorktreeWaveCleanupPlan(fx.plan), 'kept:');
+      });
+
+      test('a folder that reappeared after being accepted as absent', (t) => {
+        const fx = buildWave(t, ['rm1'], { folderSuffix });
+        const wt = fx.entries[0].worktree_path;
+        cleanup(wt);
+        let looks = 0;
+        // Gone at identification, there again at the look before the prune.
+        const statSync = (p) => {
+          if (p === wt) looks += 1;
+          return fs.statSync(looks > 1 ? fx.root : p);
+        };
+        assertWritten(fx, executeWorktreeWaveCleanupPlan(fx.plan, { statSync }), 'reappeared after being accepted as absent');
+      });
+    });
+
     describe('a manifest path that reaches the worktree through a linked parent', () => {
       const halfRemove = (wt) => fs.unlinkSync(path.join(wt, '.git'));
 
@@ -3996,11 +4031,20 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const add = (branch, ...at) => gitFixture(['worktree', 'add', '-q', '-b', branch, path.join(fx.root, ...at)], { cwd: fx.plan.repoRoot });
         add('stray', 'far', 'stray');
         add('namesake', 'near', 'rm1');
+        // git checks a branch out once, so a second folder on the entry's own branch is added to the list it prints.
+        const renamed = path.join(fs.realpathSync.native(fx.root), 'other-place', 'renamed');
+        fs.mkdirSync(renamed, { recursive: true });
+        const block = `worktree ${renamed}\nHEAD ${fx.entries[0].expected_base}\nbranch refs/heads/${fx.entries[0].branch}`;
+        const execGit = (args, opts) => {
+          const real = execGitSeam(args, opts);
+          return args[1] === 'list' ? { ...real, stdout: `${block}\n\n${real.stdout}` } : real;
+        };
         cleanup(fx.entries[0].worktree_path);
         const asked = recordRealpath(t);
-        assertMergedRemoved(fx);
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+        assert.equal(result.entries[0].status, 'merged_removed', JSON.stringify(result.entries[0]));
         assert.notEqual(askedIn(asked, 'real', 'pool').length, 0, asked.join('\n'));
-        assert.deepEqual([...askedIn(asked, 'far'), ...askedIn(asked, 'near')], []);
+        assert.deepEqual([...askedIn(asked, 'far'), ...askedIn(asked, 'near'), ...askedIn(asked, 'other-place')], []);
       });
 
       test('a later entry does not ask the disk of an abandoned removal', (t) => {
@@ -4030,14 +4074,14 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         assert.ok(looked.includes(pool), looked.join('\n'));
       });
 
-      test('a half-removed folder under a linked parent inside the repository is blocked before the merge', (t) => {
+      test('a half-removed folder under a linked parent inside the repository is merged, then kept with its branch', (t) => {
         const fx = buildWave(t, ['rm1'], { linked: true, inside: true });
         const wt = fx.entries[0].worktree_path;
         halfRemove(wt);
         const result = executeWorktreeWaveCleanupPlan(fx.plan);
         assert.equal(result.entries[0].reason, 'worktree_remove_failed', JSON.stringify(result.entries[0]));
         assert.match(result.entries[0].stderr, /is not a real directory/);
-        assert.equal(gitFixture(['rev-parse', 'HEAD'], { cwd: fx.plan.repoRoot }).trim(), fx.entries[0].expected_base, 'nothing merged');
+        assert.equal(fs.readFileSync(path.join(fx.plan.repoRoot, 'rm1.txt'), 'utf8'), 'change\n', 'the branch is merged');
         assert.ok(fs.existsSync(path.join(wt, 'rm1.txt')));
         assert.ok(fx.branches().includes(fx.entries[0].branch));
       });
