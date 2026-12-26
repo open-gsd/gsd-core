@@ -26,7 +26,7 @@ const {
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const {
   gsdHookCallFile, gsdHookCallPath, gsdHookWorks, gsdScriptPlace, hookScriptFile, installHookFile, isGsdHookName,
-  SHIPPED_HOOK_FILES, comparedByScript,
+  SHIPPED_HOOK_FILES, comparedByScript, isThisInstallsHook,
 } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const { cleanupOrphanedHooks, mergeSharedGsdHooks } = require('../bin/install.js');
 
@@ -519,16 +519,30 @@ function write(file, content) {
   fs.writeFileSync(file, content);
   return slashed(file);
 }
+// Once per test: node restores in the order things were made, so a second mock or saved value would outlast the test.
+const homeKept = new WeakSet();
+const consoleHushed = new WeakSet();
 /** `os.homedir()` is `home` until the test ends. */
 function homeAt(t, home) {
-  const saved = ['HOME', 'USERPROFILE'].map((key) => [key, process.env[key]]);
-  for (const [key] of saved) process.env[key] = home;
-  t.after(() => {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
+  if (!homeKept.has(t)) {
+    homeKept.add(t);
+    const saved = ['HOME', 'USERPROFILE'].map((key) => [key, process.env[key]]);
+    t.after(() => {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+  }
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+}
+/** No console output until the test ends. */
+function hush(t) {
+  if (consoleHushed.has(t)) return;
+  consoleHushed.add(t);
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
 }
 const otherScript = (root, file) => write(path.join(root, 'other', 'hooks', file), '// another install\n');
 
@@ -802,7 +816,7 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
 
   // #338: what the move leaves in the local file, and then the install over it, twice.
   const moveAndInstall = ({ configDir, run }, shared, local) => {
-    mergeSharedGsdHooks(shared, local, () => true, (h) => comparedByScript(h, configDir, true));
+    mergeSharedGsdHooks(shared, local, () => true, (h) => comparedByScript(h, configDir, true, false));
     const after = run(local).settings;
     assert.deepStrictEqual(run(after.hooks).settings, after, 'a second install changes nothing');
     return after;
@@ -904,7 +918,7 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
       const shared = () => ({ PreToolUse: [{ matcher: 'Write',
         hooks: [secondSpelling(configDir, GUARD, { timeout: JSON.parse(text) })] }] });
       const local = {};
-      for (let i = 0; i < 2; i++) mergeSharedGsdHooks(shared(), local, () => true, (h) => comparedByScript(h, configDir, true));
+      for (let i = 0; i < 2; i++) mergeSharedGsdHooks(shared(), local, () => true, (h) => comparedByScript(h, configDir, true, false));
       assert.strictEqual(hooksOf({ hooks: local }).length, 1);
     });
 
@@ -940,7 +954,7 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
     linkRowsToOneFile(configDir);
     const local = { SessionStart: [{ hooks: [hookOf(own(UPDATE))] }] };
     mergeSharedGsdHooks({ SessionStart: [{ hooks: [hookOf(own('gsd-session-state.sh'))] }] }, local, () => true,
-      (h) => comparedByScript(h, configDir, true));
+      (h) => comparedByScript(h, configDir, true, false));
     assert.deepStrictEqual(commandsOf({ hooks: local }), [own(UPDATE), own('gsd-session-state.sh')]);
   });
 
@@ -1044,7 +1058,7 @@ describe('what this install writes is read back as its own working call (#7539)'
           const command = buildHookCommand(dir, 'gsd-write-guard.js',
             { platform, portableHooks, runtime: 'claude', homeDir: os.homedir() });
           assert.strictEqual(gsdHookCallFile({ command }, { installDir: dir }), 'gsd-write-guard.js', command);
-          assert.strictEqual(gsdHookWorks({ command }, { installDir: dir }), true, command);
+          assert.strictEqual(gsdHookWorks({ command }, { installDir: dir, powerShell: platform === 'win32' }), true, command);
         });
       }
     }
@@ -1069,7 +1083,8 @@ describe('what this install writes is read back as its own working call (#7539)'
           const dir = `/srv/${name}/.${runtime}`;
           const command = buildHookCommand(dir, file, { platform, runtime, homeDir: os.homedir() });
           assert.strictEqual(gsdHookCallFile({ command }, { installDir: dir }), file, command);
-          assert.strictEqual(gsdHookWorks({ command }, { installDir: dir }), true, command);
+          const powerShell = runtime === 'claude' && platform === 'win32';
+          assert.strictEqual(gsdHookWorks({ command }, { installDir: dir, powerShell }), true, command);
         });
       }
     }
@@ -2227,16 +2242,16 @@ describe('one hand-written $HOME call among PowerShell calls does not make an in
           : { type: 'command', command: buildHookCommand(configDir, file, WIN32), shell: 'powershell' }));
         const settings = { hooks: { PreToolUse: [{ hooks }] } };
 
-        assert.strictEqual(keepsPortableHooks(settings, configDir), byHand === FILES.length, 'as written');
+        assert.strictEqual(keepsPortableHooks(settings, configDir, true), byHand === FILES.length, 'as written');
         rewriteLegacyManagedNodeHookCommands(settings, 'runner', { ...WIN32, installDir: configDir, isGlobal: true });
-        assert.strictEqual(keepsPortableHooks(settings, configDir), portableFile, 'after the runner rewrite');
+        assert.strictEqual(keepsPortableHooks(settings, configDir, true), portableFile, 'after the runner rewrite');
       });
     }
   }
 });
 
 describe('PowerShell reads a `$` or `~` in single quotes as a plain character (#7539)', () => {
-  const runs = (argument) => gsdHookWorks(call(`${PS_HEAD}${argument}${PS_TAIL}`), {});
+  const runs = (argument) => gsdHookWorks(call(`${PS_HEAD}${argument}${PS_TAIL}`), { powerShell: true });
   test('so a single-quoted $HOME, $env or ~ path does not run the script, and the expanding forms do', () => {
     for (const literal of ["'$HOME/.claude/hooks/gsd-check-update.js'", "'$env:CLAUDE_PROJECT_DIR/.claude/hooks/gsd-check-update.js'",
       "'~/.claude/hooks/gsd-check-update.js'"]) {
@@ -2268,11 +2283,11 @@ describe('PowerShell sets $HOME and $env:CLAUDE_PROJECT_DIR, not $env:HOME or $C
   test('the spellings GSD writes run the script, their mirror images are read and do not, others are not read', () => {
     for (const [argument] of RUNS) {
       assert.strictEqual(gsdHookCallFile(hook(argument), {}), 'gsd-check-update.js', argument);
-      assert.strictEqual(gsdHookWorks(hook(argument), {}), true, argument);
+      assert.strictEqual(gsdHookWorks(hook(argument), { powerShell: true }), true, argument);
     }
     for (const argument of DOES_NOT_RUN) {
       assert.strictEqual(gsdHookCallFile(hook(argument), {}), 'gsd-check-update.js', argument);
-      assert.strictEqual(gsdHookWorks(hook(argument), {}), false, argument);
+      assert.strictEqual(gsdHookWorks(hook(argument), { powerShell: true }), false, argument);
     }
     for (const [argument] of NOT_READ) assert.strictEqual(gsdHookCallFile(hook(argument), {}), null, argument);
   });
@@ -2283,8 +2298,7 @@ describe('PowerShell sets $HOME and $env:CLAUDE_PROJECT_DIR, not $env:HOME or $C
     const configDir = path.join(root, '.claude');
     homeAt(t, root);
     write(path.join(configDir, 'hooks', 'gsd-check-update.js'), '');
-    t.mock.method(console, 'log', () => {});
-    t.mock.method(console, 'warn', () => {});
+    hush(t);
     const hookOpts = { platform, runtime: 'claude', execPath: 'C:/node/node.exe' };
     const own = buildHookCommand(configDir, 'gsd-check-update.js', hookOpts);
     const run = (settings) => {
@@ -2353,7 +2367,7 @@ describe('PowerShell sets $HOME and $env:CLAUDE_PROJECT_DIR, not $env:HOME or $C
     write(path.join(configDir, 'hooks', 'gsd-check-update.js'), '');
     for (const [start, portable] of [['"$env:HOME', false], ['"$HOME', true]]) {
       const settings = { hooks: { SessionStart: [{ hooks: [hook(`${start}/${SCRIPT}"`)] }] } };
-      assert.strictEqual(keepsPortableHooks(settings, configDir), portable, start);
+      assert.strictEqual(keepsPortableHooks(settings, configDir, true), portable, start);
     }
   });
 });
@@ -2384,7 +2398,7 @@ describe('an absolute statusLine does not count against a portable install (#753
       for (const settings of [{ hooks: { PreToolUse: [{ hooks }] } }, { hooks: { PreToolUse: [{ hooks }] }, statusLine }]) {
         const copy = structuredClone(settings);
         rewriteLegacyManagedNodeHookCommands(copy, 'runner', { ...WIN32, installDir: configDir, isGlobal: true });
-        assert.strictEqual(keepsPortableHooks(copy, configDir), portable, `statusLine: ${Boolean(copy.statusLine)}`);
+        assert.strictEqual(keepsPortableHooks(copy, configDir, true), portable, `statusLine: ${Boolean(copy.statusLine)}`);
       }
     });
   }
@@ -2400,7 +2414,94 @@ describe('an absolute statusLine does not count against a portable install (#753
       statusLine: { type: 'command', command: buildHookCommand(configDir, 'gsd-statusline.js', { ...WIN32, statusLine: true }) },
     };
     rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { platform: 'linux', runtime: 'claude', installDir: configDir, isGlobal: true });
-    assert.strictEqual(keepsPortableHooks(settings, configDir), true);
+    assert.strictEqual(keepsPortableHooks(settings, configDir, false), true);
+  });
+});
+
+// A call counts as there only when the shell this install writes for can run it: a PowerShell call that stays on a
+// POSIX host (GSD's own, under a folder parsePowerShellScript cannot spell for bash) does not keep GSD's call out.
+describe('a call counts only in the shell this install writes for (#7539)', () => {
+  const inHostShell = (command, platform) => command.startsWith('& ') === (platform === 'win32');
+  const hostOf = (platform) => ({ platform, runtime: 'claude', execPath: 'C:/node/node.exe' });
+
+  /** A config folder under `name` with every row's script, and what one install on `platform` does to `settings`. */
+  function shared(t, name) {
+    const home = path.join(sandbox(t), name);
+    const configDir = path.join(home, '.claude');
+    homeAt(t, home);
+    hush(t);
+    for (const { file } of SETTINGS_JSON_HOOK_ROWS) write(path.join(configDir, 'hooks', file), '');
+    const install = (settings, platform) => {
+      const hookOpts = hostOf(platform);
+      const own = (file) => buildHookCommand(configDir, file, hookOpts);
+      rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...hookOpts, installDir: configDir, isGlobal: true });
+      applySettingsJsonHooks(settings, {
+        runtime: 'claude', isGlobal: true, targetDir: configDir, postToolEvent: 'PostToolUse', hookEvents: 'claude',
+        extendedHookEvents: [], hooksSurface: 'settings-json', hookOpts, localCmd: own,
+        localShellCmd: (file) => `bash "$HOME/.claude/hooks/${file}"`, updateCheckCommand: own('gsd-check-update.js'),
+        contextMonitorCommand: own('gsd-context-monitor.js'), promptGuardCommand: own('gsd-prompt-guard.js'),
+        readGuardCommand: own('gsd-read-guard.js'), readInjectionScannerCommand: own('gsd-read-injection-scanner.js'),
+        configReloadCommand: own('gsd-config-reload.js'),
+      });
+      projectPowerShellHookShell(settings, configDir);
+      return settings;
+    };
+    return { configDir, install };
+  }
+
+  /** The JavaScript rows: how many calls each has, and how many of them are in the shell of `platform`. */
+  function rowCalls(settings, platform) {
+    const commands = commandsOf(settings);
+    return SETTINGS_JSON_HOOK_ROWS.filter(({ file }) => file.endsWith('.js')).map(({ file }) => {
+      const calls = commands.filter((command) => command.includes(file));
+      return [file, calls.length, calls.filter((command) => inHostShell(command, platform)).length];
+    }).filter(([, calls]) => calls > 0);
+  }
+
+  // Windows cannot create a `"`.
+  const UNSPELLABLE = ['a$b', 'a$(touch x)b', 'a`id`b', ...(process.platform === 'win32' ? [] : ['a"b'])];
+
+  for (const name of UNSPELLABLE) {
+    test(`linux under ${JSON.stringify(name)}: every row gets a call of GSD's beside the PowerShell one`, (t) => {
+      const { install } = shared(t, name);
+      const settings = install({}, 'win32');
+      const windows = commandsOf(settings).filter((command) => command.startsWith('& '));
+      install(settings, 'linux');
+      for (const [file, , inShell] of rowCalls(settings, 'linux')) assert.strictEqual(inShell, 1, file);
+      for (const command of windows) assert.ok(commandsOf(settings).includes(command), command);
+    });
+  }
+
+  for (const [name, perRow] of [['plain', 1], ['a$b', 2]]) {
+    test(`${JSON.stringify(name)}, win32 and linux in turn: each host has one call per row, and nothing piles up`, (t) => {
+      const { configDir, install } = shared(t, name);
+      const settings = install({}, 'win32');
+      const sizes = [];
+      for (let round = 0; round < 3; round++) {
+        for (const platform of ['linux', 'win32']) {
+          install(settings, platform);
+          for (const [file, calls, inShell] of rowCalls(settings, platform)) {
+            assert.strictEqual(inShell, 1, `${platform}, ${file}`);
+            assert.ok(calls <= perRow, `${platform}, ${file}: ${calls} calls`);
+          }
+          sizes.push(commandsOf(settings).length);
+        }
+      }
+      assert.deepStrictEqual(sizes.slice(2), [...sizes.slice(0, 2), ...sizes.slice(0, 2)]);
+      // Uninstall asks each call whether it is this install's.
+      for (const { hook } of hooksOf(settings)) assert.ok(isThisInstallsHook(hook, configDir, true), hook.command);
+    });
+  }
+
+  test('linux: an entry of the user marked for PowerShell stays, and GSD\'s call is added beside it', (t) => {
+    const { install } = shared(t, 'plain');
+    const theirs = 'bash "$HOME/.claude/hooks/gsd-node-runner.sh" "node" "$HOME/.claude/hooks/gsd-check-update.js"';
+    for (const [extra, count] of [[{ shell: 'powershell' }, 2], [{}, 1]]) {
+      const settings = install({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: theirs, ...extra }] }] } }, 'linux');
+      const calls = commandsOf(settings).filter((command) => command.includes('gsd-check-update.js'));
+      assert.ok(calls.includes(theirs), 'the entry stays');
+      assert.strictEqual(calls.length, count, JSON.stringify(extra));
+    }
   });
 });
 
