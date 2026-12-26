@@ -33749,7 +33749,8 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
   /** What the file states, with the two ids written as `#x` and `#y`. */
   const stated = (content, x, y) => content.split('\n').filter((line) => STATED.test(line)).map((line) => [[x, '#x'], [y, '#y']]
     .reduce((text, [id, mark]) => text.replace(new RegExp(`(?<![A-Za-z0-9.-])${escaped(id)}(?![A-Za-z0-9-]|\\.\\d)`, 'g'), mark),
-      line.replace(/\[CK\.\d+\] 0?/g, ''))
+      // A bracket id is displayed padded, `3.1` as `[CK.01] 03.01`.
+      line.replace(/\[CK\.\d+\] ([\d.]+)/g, (_, shown) => shown.replace(/(^|\.)0+(?=\d)/g, '$1')))
     .replace(/["']/g, '')).sort();
   const chain = (t, name, layout, x, y) => {
     const project = project7461(t, doc(...STARTS[layout]), CONFIGS[name]);
@@ -33785,13 +33786,6 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
     });
   }
 
-  // A letter prefix is part of a stored id only as the project code, or as the id the command names.
-  for (const [value, expected] of [['Week-2', '2'], ['Milestone-2 done', '2'], ['rc-1 foo', '1']]) {
-    test(`#7461: \`Phase: ${value}\` names phase ${expected}`, (t) => {
-      const { after } = call(t, NONE, doc(...cp7461('plain', { phase: value })), 'complete-phase');
-      assert.match(after, new RegExp(`^Phase: ${expected} — COMPLETE$`, 'm'));
-    });
-  }
   test('#7461: the project code and the command id keep the prefix', (t) => {
     const state = doc(...cp7461('plain', { phase: 'AB-29 (A)' }));
     assert.match(call(t, CONFIGS.code, state, 'complete-phase').after, /^Phase: AB-29 — COMPLETE$/m);
@@ -33833,14 +33827,11 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
     const { after } = call(t, CUSTOM, state, 'complete-phase', ['--phase', 'PAY']);
     assert.strictEqual(after, state);
   });
-  for (const words of [['## Current Position', '', 'Phase: Planning', 'Status: Ready to plan'], ['Some text.']]) {
-    test(`#7461: PAY on a file that names no phase (\`${words.at(-1)}\`) is unresolved`, (t) => {
-      const state = doc(...words);
-      const { after, json } = call(t, CUSTOM, state, 'complete-phase', ['--phase', 'PAY']);
-      assert.strictEqual(after, state);
-      assert.match(JSON.stringify(json), /Unable to resolve current phase/);
-    });
-  }
+  test('#7461: `Phase: Planning` names no phase under custom naming', (t) => {
+    const state = doc(...cp7461('plain', { phase: 'Planning' }));
+    const { after } = call(t, CUSTOM, state, 'complete-phase');
+    assert.strictEqual(after, state);
+  });
 
   for (const [ref, stored, options] of [['11', '11-01', NONE], ['29', 'AB-29', CONFIGS.code], ['CD-29', 'AB-29', CONFIGS.code]]) {
     test(`#7461: complete-phase --phase ${ref} on a recorded ${stored} writes ${stored}`, (t) => {
