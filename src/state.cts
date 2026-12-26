@@ -1762,8 +1762,11 @@ function advancePlanUnderLock(content: string, statePath: string, ctx: ProjectCo
     const dirs = lookupPhasesInMilestone(ctx, phasesDir, resolvePhaseDirectoryLookup(ctx, phase), {
       directoryContext, phaseIdConvention: convention,
     });
-    if (dirs.length !== 1) {
-      disk = dirs.length === 0 ? declined('no_plans') : declined('ambiguous_phase_directory', { phase_candidates: dirs });
+    if (dirs.length === 0) {
+      // No match in a `phases/` that could not be listed says nothing about the plans.
+      disk = declined(listMilestonePhaseDirs(phasesDir).scope === SCOPE.COMPLETE ? 'no_plans' : 'plan_scan_incomplete');
+    } else if (dirs.length > 1) {
+      disk = declined('ambiguous_phase_directory', { phase_candidates: dirs });
     } else {
       const [dir] = dirs;
       const at = phasePlanPosition(path.join(phasesDir, dir));
@@ -1781,8 +1784,6 @@ function advancePlanUnderLock(content: string, statePath: string, ctx: ProjectCo
     ...result,
     data: {
       ...result.data,
-      // A section is no field the executor reads back, so the command adds it to `updated`.
-      section_written: result.updated.includes('Current Position'),
       milestone_conflict: conflict,
       ...(result.data?.['error'] && found !== null ? { disk: found } : {}),
     },
@@ -1806,8 +1807,8 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   const report: Record<string, unknown> = { ...result.data };
   const found = report['disk'] as (PhasePlanPosition & { dir: string }) | undefined;
   const milestoneConflict = report['milestone_conflict'] ?? null;
-  const sectionWritten = result.written && report['section_written'] === true;
-  for (const key of ['places', 'disk', 'milestone_conflict', 'section_written']) delete report[key];
+  const bodyUpdated = (report['body_updated'] ?? []) as string[];
+  for (const key of ['places', 'disk', 'milestone_conflict', 'body_updated']) delete report[key];
 
   if (report['error']) {
     // #3807: a multi-`Phase:` Current Position section carries its own cause
@@ -1842,17 +1843,15 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     return;
   }
 
-  // `Plan` lines are reported through `Current Position`, as before.
-  const updated = [
-    ...result.updated.filter((field) => field !== 'Plan'),
-    ...(sectionWritten ? ['Current Position'] : []),
-  ];
+  // The body lines written, as the change reports them; no line written, no field named.
+  const updated = result.written ? bodyUpdated : [];
   const reason = report['reason'];
   const skipped = 'state advance-plan skipped —';
   const phaseDir = report['phase_dir'] as string | undefined;
   // #7392: the folder a message names is the one this command read; a workstream has its own `phases/`.
+  // With no `phase_dir` it is `phases/` itself that could not be listed.
   const folder = (): string =>
-    path.relative(ctx.projectRoot, path.join(planningPaths(ctx).phases, phaseDir as string)).split(path.sep).join('/');
+    path.relative(ctx.projectRoot, path.join(planningPaths(ctx).phases, phaseDir ?? '')).split(path.sep).join('/');
   const shownDir = (): string => scanPhasePlans.printableName(folder());
   const named = (key: string): string => (report[key] as string[]).map(scanPhasePlans.printableName).join(', ');
   const kept = 'STATE.md was left unchanged';
@@ -1864,7 +1863,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   } else if (reason === 'ambiguous_phase_directory') {
     disclosure = `${skipped} more than one folder matches the phase (${named('phase_candidates')}). ${kept}.`;
   } else if (reason === 'plan_scan_incomplete') {
-    disclosure = `${skipped} phase-complete declined: ${scanPhasePlans.unlistablePlansAdvice(folder())} ${kept}.`;
+    disclosure = `${skipped} ${scanPhasePlans.unlistablePlansAdvice(folder())} ${kept}.`;
   } else if (reason === 'plan_blocked') {
     disclosure = `${skipped} the current plan ended blocked: ${named('outstanding_plans')} in ${shownDir()} has a SUMMARY with status: blocked. ${kept}; run the plan again, or retire it with \`status: superseded\` frontmatter.`;
   } else if (reason === 'plans_outstanding') {

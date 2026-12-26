@@ -16,7 +16,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, stateCurrentPositionSection, isStateTemplateDefault, leadingCalendarDate } from './state-document.cjs';
+import { stateReplaceField, stateExtractField, stateFieldRead, stateFieldWriteTarget,stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, stateCurrentPositionSection, isStateTemplateDefault, leadingCalendarDate } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
 import { isStateSectionTarget, type StateSectionTarget } from './state-document.cjs';
@@ -2186,9 +2186,6 @@ function mutateCurrentPositionResume(
  * reach here, and `\s` matching CR is why it works. It is belt-and-braces, not
  * the primary defence.
  */
-/** The two body field names a plan position is ever written under. */
-type PlanFieldName = 'Plan' | 'Current Plan';
-
 const PLAN_SHAPE_N = /^(\d+)(?:\s.*)?$/;
 const PLAN_SHAPE_N_OF_M = /^(\d+)\s+of\s+(\d+)(?:\s.*)?$/;
 
@@ -2319,11 +2316,10 @@ function renumberedPlan(raw: string, current: number, total: number): string | n
 }
 
 /**
- * Update fields within the ## Current Position section for advancePlan.
- * Mirrors `updateCurrentPositionFields` (state.cts:496) byte-for-behaviour:
+ * Update fields within the ## Current Position section, for plannedPhase:
  * only replaces Status / Last Activity when the existing value is a known
  * template default (Knuth invariant: preserve executor-authored values).
- * Plan is always replaced (system-derived, never executor-authored).
+ * Phase is always replaced (system-derived, never executor-authored).
  *
  * Cannot import `updateCurrentPositionFields` from state.cjs directly (circular
  * dep: state.cjs → state-transition.cjs → state.cjs), so the mutation is
@@ -2335,10 +2331,6 @@ function mutateCurrentPositionForAdvance(
     phase?: string;
     status?: string;
     lastActivity?: string;
-    /** Value for a section line spelled `Plan:`. */
-    plan?: string;
-    /** Value for a section line spelled `Current Plan:`. */
-    currentPlan?: string;
   },
   statusDefaults: string[] | null | undefined,
   lastActivityDefaults: string[] | null | undefined,
@@ -2350,7 +2342,7 @@ function mutateCurrentPositionForAdvance(
   let mutated = false;
 
   // #3395: Phase is always replaced when a caller passes it — system-derived,
-  // not executor-authored (same rule as Plan below). plannedPhaseCore uses
+  // not executor-authored. plannedPhaseCore uses
   // this so the transition that declares phase N planned also owns the `Phase:`
   // line the frontmatter resync and `state json` re-derive current_phase from;
   // before, the line survived stale from a previous phase and every
@@ -2377,74 +2369,6 @@ function mutateCurrentPositionForAdvance(
     if (replaced !== null && replaced !== sectionBody) { sectionBody = replaced; mutated = true; }
   }
 
-  if (fields.plan || fields.currentPlan) {
-    // Plan is always replaced — system-derived, not executor-authored.
-    //
-    // Which NAME to write is decided by what the SECTION carries, not by which
-    // header field the value was read from. Mirroring the header was wrong in
-    // both directions: a legacy header with a `Current Plan:` section line left
-    // the section a plan behind, and a hybrid header with a `Plan:` section line
-    // mutated nothing at all. The invariant is per-name — every site spelled
-    // `Current Plan` gets the `Current Plan` value, every `Plan` site gets the
-    // `Plan` value — so both are passed in and each is written where its own
-    // name appears.
-    //
-    // Title-Case LITERALS reach both the regex and stateReplaceField
-    // (ADR-3408 §8.3(b)): a literal cannot collide with a lowercase/snake_case
-    // frontmatter key, whatever the caller passed.
-    //
-    // The replacements go through a replacer FUNCTION, never a replacement
-    // string. `fields.plan` is derived from file content, and `String.replace`
-    // expands `$&`, `` $` `` and `$'` in a replacement string — a STATE.md
-    // carrying `Current Plan: 04 of 06 $&` would splice part of itself into the
-    // document. `stateReplaceField` already uses a function for this reason;
-    // these arms now agree with it.
-    // Each name is written INDEPENDENTLY, and each falls back on its own.
-    //
-    // Two defects lived in the previous shape, both of which produced the
-    // split-brain document this arm exists to prevent:
-    //
-    //   - The fallback was guarded by `!mutated`, and `mutated` is FUNCTION-wide
-    //     — already set by the `phase`/`status`/`lastActivity` arms above, which
-    //     `advancePlanCore` always populates. A section spelled `**Current
-    //     Plan:**` (bold) or as a pipe-table row therefore skipped its fallback
-    //     because an UNRELATED field had been refreshed, and the section stayed a
-    //     plan behind the header.
-    //   - The fallback then picked ONE name by ternary. In the legacy shape both
-    //     values are populated, so it always chose `Current Plan` and a
-    //     `**Plan:**` section line — which base did write — got nothing.
-    //
-    // `planWritten` is local, so nothing outside this arm can satisfy its guard.
-    let planWritten = false;
-    const writePlanField = (name: PlanFieldName, value: string | undefined): void => {
-      if (!value) return;
-      // Plain `Name:` line first. Title-Case LITERALS reach both the regex and
-      // stateReplaceField (ADR-3408 §8.3(b)), and the replacement goes through a
-      // replacer FUNCTION so a `$&` / `` $` `` / `$'` in the author's text is not
-      // expanded into the document.
-      if (name === 'Current Plan') {
-        if (/^Current Plan:/m.test(sectionBody)) {
-          sectionBody = sectionBody.replace(/^Current Plan:.*$/m, () => `Current Plan: ${value}`);
-          planWritten = true;
-          return;
-        }
-        const replaced = stateReplaceField(sectionBody, 'Current Plan', value);
-        if (replaced !== null) { sectionBody = replaced; planWritten = true; }
-        return;
-      }
-      if (/^Plan:/m.test(sectionBody)) {
-        sectionBody = sectionBody.replace(/^Plan:.*$/m, () => `Plan: ${value}`);
-        planWritten = true;
-        return;
-      }
-      const replaced = stateReplaceField(sectionBody, 'Plan', value);
-      if (replaced !== null) { sectionBody = replaced; planWritten = true; }
-    };
-    writePlanField('Current Plan', fields.currentPlan);
-    writePlanField('Plan', fields.plan);
-    if (planWritten) mutated = true;
-  }
-
   if (!mutated) return content;
   const restored = fenceMask.restore(sectionBody);
   if (restored === null) return content;
@@ -2456,7 +2380,18 @@ function mutateCurrentPositionForAdvance(
 // ----------------------------------------------------------------------------
 
 /** A `Status` value that says the phase is complete. */
-const PHASE_COMPLETE_STATUS = /^phase\b.*\bcomplete\b/i;
+const PHASE_COMPLETE_STATUS = /^(?:phase\b.*\bcomplete\b|(?:completed?|done)\s*[✓✔✅☑]?\s*$)/i;
+
+/** Which lines of a document, by index, make up one place in it. */
+type LineSet = (line: number) => boolean;
+
+/** The lines of `set` that hold `field`: the one the field reader reads and the one the writer takes. */
+function fieldLines(lines: string[], set: LineSet, field: string): number[] {
+  const view = lines.map((line, i) => (set(i) ? line : '')).join('\n');
+  const found = [stateFieldRead(view, field)?.at, stateFieldWriteTarget(view, field)?.at]
+    .flatMap((at) => (at === undefined ? [] : [view.slice(0, at).split('\n').length - 1]));
+  return [...new Set(found)];
+}
 
 /**
  * Apply an `advancePlan` transition to STATE.md content.
@@ -2464,10 +2399,11 @@ const PHASE_COMPLETE_STATUS = /^phase\b.*\bcomplete\b/i;
  * The plan position and the total come from the plan files (`disk`), never from
  * a count in STATE.md. The document supplies the spelling of each position line
  * and the position it claimed, which the result names beside the new one.
- * `Current Plan` and `Total Plans in Phase` are read and written wherever the
- * document has them; `Plan` only above the first level-2 heading and inside
- * `## Current Position`. `Status` is written only over a template value.
- * `data.places` lists every line written, for the write's verification.
+ * Fields are read and written above the first level-2 heading and inside
+ * `## Current Position`; `Current Plan` with its total, `Status` and `Last
+ * Activity` are looked for elsewhere only when neither has them, `Plan` never.
+ * With no section, the whole body. `Status` is written only over a template
+ * value. `data.places` lists every line written, for the write's verification.
  */
 function advancePlanCore(
   content: string,
@@ -2506,17 +2442,32 @@ function advancePlanCore(
     }
   }
 
-  // The body in four parts: above the first level-2 heading, then up to the
-  // Current Position section, the section, and the rest.
+  // With a Current Position section, the text above the first level-2 heading and the section are
+  // HOME, and the rest of the body answers only for a field HOME does not have. With no section
+  // the whole body is one place.
   const section = stateCurrentPositionSection(body);
-  const start = section?.bodyStart ?? body.length;
-  const end = section?.bodyEnd ?? body.length;
-  const preamble = Math.min(start, tokenizeHeadings(body).find((h) => h.level === 2)?.offset ?? body.length);
-  const parts = [body.slice(0, preamble), body.slice(preamble, start), body.slice(start, end), body.slice(end)];
-  const ABOVE = 0;
-  const SECTION = 2;
+  const lines = body.split('\n');
+  const offsets: number[] = [];
+  lines.reduce((at, line) => (offsets.push(at), at + line.length + 1), 0);
+  const between = (from: number, to: number): LineSet => (i) => offsets[i] >= from && offsets[i] < to;
+  const inSection: LineSet = section === null ? () => false : between(section.bodyStart, section.bodyEnd);
+  const above: LineSet = section === null ? () => true : between(0, Math.min(
+    section.bodyStart,
+    tokenizeHeadings(body).find((h) => h.level === 2)?.offset ?? body.length,
+  ));
+  const home = section === null ? [above] : [above, inSection];
+  const rest: LineSet = (i) => !above(i) && !inSection(i);
+  const placesFor = (...fields: string[]): LineSet[] => (
+    home.some((set) => fields.some((field) => fieldLines(lines, set, field).length > 0)) ? home : [rest]
+  );
+  const textOf = (set: LineSet): string => lines.filter((_, i) => set(i)).join('\n');
+  // A position in any spelling keeps `Current Plan` and its total in HOME.
+  const pair = placesFor('Current Plan', 'Total Plans in Phase', 'Plan');
+  const homeText = home.map(textOf).join('\n');
 
-  const recorded = parsePlanFields(body, `${parts[ABOVE]}\n${parts[SECTION]}`);
+  const recorded = section === null
+    ? parsePlanFields(body)
+    : parsePlanFields(pair === home ? homeText : textOf(rest), homeText);
   if (recorded.current === null || recorded.total === null) {
     // #6168: a refusal returns the INPUT document, not `reassemble(body)`.
     // The rebuild re-serializes the frontmatter (re-quoting scalars), so the
@@ -2532,9 +2483,9 @@ function advancePlanCore(
   if (disk.state === 'declined') return { content, updated: [], data: { advanced: false, ...disk.data } };
 
   // What the document claimed: the Current Position line, else the first spelling.
-  const inSection = section === null ? null : parsePlanFields(parts[SECTION]);
-  const previous = inSection?.current ?? recorded.current;
-  const previousTotal = inSection?.total ?? recorded.total;
+  const stated = section === null ? null : parsePlanFields(textOf(inSection));
+  const previous = stated?.current ?? recorded.current;
+  const previousTotal = stated?.total ?? recorded.total;
   // With every plan retired the files count none, and the position lines stay.
   const counted = disk.total > 0;
   const current = counted ? disk.ordinal : previous;
@@ -2542,28 +2493,36 @@ function advancePlanCore(
   const claimsLast = previous >= previousTotal;
 
   const places: Array<{ field: string; value: string }> = [];
-  const write = (at: number, field: string, next: (raw: string) => string | null): void => {
-    const raw = stateExtractField(parts[at], field);
-    const value = raw === null ? null : next(raw);
-    if (value === null || value === raw) return;
-    const replaced = stateReplaceField(parts[at], field, value);
-    if (replaced === null || replaced === parts[at]) return;
-    parts[at] = replaced;
-    places.push({ field, value });
-  };
-  // The first line outside the section, and the section's own.
-  const writeBoth = (field: string, next: (raw: string) => string | null): void => {
-    const outside = [ABOVE, 1, 3].find((at) => stateExtractField(parts[at], field) !== null);
-    if (outside !== undefined) write(outside, field, next);
-    write(SECTION, field, next);
+  // The body lines the command names in `updated`: a `Plan` line of the section is named by
+  // `Current Position` alone.
+  const named = new Set<string>();
+  let sectionWritten = false;
+  // `next` judges the value of the very line it changes. `rule` is what the caller's field allows:
+  // an empty line filled, and a section line left for `Current Position` to name.
+  const write = (
+    sets: LineSet[],
+    field: string,
+    next: (raw: string) => string | null,
+    rule: { fillsEmpty?: boolean; sectionNamesIt?: boolean } = {},
+  ): void => {
+    for (const i of sets.flatMap((set) => fieldLines(lines, set, field))) {
+      const raw = stateReplacedFieldValue(lines[i], field);
+      const value = raw === null || (raw === '' && !rule.fillsEmpty) ? null : next(raw);
+      if (value === null || value === raw) continue;
+      const replaced = stateReplaceField(lines[i], field, value);
+      if (replaced === null || replaced === lines[i]) continue;
+      lines[i] = replaced;
+      places.push({ field, value });
+      if (inSection(i)) sectionWritten = true;
+      if (!(rule.sectionNamesIt && inSection(i))) named.add(field);
+    }
   };
 
   if (counted) {
     const position = (raw: string): string | null => renumberedPlan(raw, current, total);
-    writeBoth('Current Plan', position);
-    writeBoth('Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
-    write(ABOVE, 'Plan', position);
-    write(SECTION, 'Plan', position);
+    write(pair, 'Current Plan', position);
+    write(pair, 'Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
+    write(home, 'Plan', (raw) => (raw === '' ? `${current} of ${total}` : position(raw)), { fillsEmpty: true, sectionNamesIt: true });
   }
   const corrected = places.length > 0;
 
@@ -2576,24 +2535,22 @@ function advancePlanCore(
     };
   }
 
-  // #7130: a finished plan means the phase is executing. While plans are open, `Status` moves only
-  // with the position (so a second call writes nothing), and #6168: where the text claimed the last
-  // plan, or the position stays, only a `Status` that says complete is rewritten.
+  // #7130: a finished plan means the phase is executing. #6168: where plans are open and the text
+  // claimed the last one, only a `Status` that says complete is rewritten.
   const summarized = disk.total - disk.openPlans.length;
   const status = disk.state === 'all_done'
     ? 'Phase complete — ready for verification'
     : summarized > 0 ? 'In progress' : null;
   if (status !== null) {
-    writeBoth('Status', (raw) => (
-      (disk.state === 'position' && (claimsLast || !corrected) && !PHASE_COMPLETE_STATUS.test(raw))
+    write(placesFor('Status'), 'Status', (raw) => (
+      (disk.state === 'position' && claimsLast && !PHASE_COMPLETE_STATUS.test(raw))
         || !isStateTemplateDefault('Status', raw)
         ? null : status
     ));
   }
   if (places.length > 0) {
-    for (const label of ['Last Activity', 'Last activity']) {
-      writeBoth(label, (raw) => (isStateTemplateDefault('Last Activity', raw) ? today : null));
-    }
+    // The field reader and writer take either case of the label.
+    write(placesFor('Last Activity'), 'Last Activity', (raw) => (isStateTemplateDefault('Last Activity', raw) ? today : null));
   }
 
   const advanced = disk.state === 'position' && !claimsLast && current > previous;
@@ -2602,12 +2559,11 @@ function advancePlanCore(
   else if (claimsLast) reason = 'plans_outstanding';
   else if (!advanced) reason = corrected ? 'position_corrected' : 'position_unchanged';
 
-  const updated = [...new Set(places.map((place) => place.field))];
-  if (section !== null && parts[SECTION] !== section.body) updated.push('Current Position');
+  const sectionName = sectionWritten ? ['Current Position'] : [];
 
   return {
-    content: places.length > 0 ? reassemble(parts.join('')) : content,
-    updated,
+    content: places.length > 0 ? reassemble(lines.join('\n')) : content,
+    updated: [...new Set(places.map((place) => place.field)), ...sectionName],
     data: {
       advanced,
       ...(reason === null ? {} : { reason }),
@@ -2618,6 +2574,7 @@ function advancePlanCore(
       ...(disk.state === 'all_done' ? { status: 'ready_for_verification' } : {}),
       ...(reason === 'plans_outstanding' ? { phase_dir: disk.dir, outstanding_plans: disk.openPlans } : {}),
       places,
+      body_updated: [...named, ...sectionName],
     },
   };
 }

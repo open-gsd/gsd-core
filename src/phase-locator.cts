@@ -332,16 +332,6 @@ function lookupPhasesInMilestone(
   return matchPhaseDirsForLookup(unscoped.value, lookup, undefined, directoryContext).matches;
 }
 
-/** The first of `lookupPhasesInMilestone`, or null. */
-function lookupPhaseInMilestone(
-  ctx: ProjectContext,
-  phasesDir: string,
-  lookup: PhaseDirectoryLookup,
-  opts: { directoryContext?: PhaseDirectoryContext; phaseIdConvention?: string | null } = {},
-): string | null {
-  return lookupPhasesInMilestone(ctx, phasesDir, lookup, opts)[0] ?? null;
-}
-
 /** The number a phase folder starts with; a folder without one goes by its own name. */
 function auditPhaseNumber(dir: string): string {
   const match = dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));
@@ -1511,7 +1501,6 @@ export = {
   resolvePhaseDirectoryLookup,
   matchPhaseDirsForLookup,
   lookupPhaseInDir,
-  lookupPhaseInMilestone,
   lookupPhasesInMilestone,
   labelPhaseTargets,
   selectPhaseTarget,
