@@ -192,6 +192,9 @@ export function forwardSlashes(text: string): string {
   return text.replace(/[\\/]+/g, '/');
 }
 
+// `forwardSlashes` for a path that goes to `fs`: the two separators that start a network path stay two.
+const slashed = (text: string): string => text.replace(/\\/g, '/');
+
 /** The `gsd-*` file name when `scriptPath` is a path ending in `hooks/<that file>`, else null. */
 export function gsdHookFileName(scriptPath: string): string | null {
   if (/\$\(|`/.test(scriptPath)) return null;
@@ -334,7 +337,11 @@ function readCall(hook: HookCall, opts: HookCallOptions): ReadCall | null {
   // `runner` is undefined for a word that names no runner, null for a command that has none.
   const call = (word: { value: string; literal: boolean } | null, runner: string | null | undefined): ReadCall | null => {
     if (word === null || runner === undefined) return null;
-    return { script: restore(word.value), inert: word.value, works: !word.literal && runnerRuns(runner, word.value) };
+    const script = restore(word.value);
+    // A hooks folder that is a link may be spelled by its target, which need not be named `hooks`.
+    const file = substitutes(word.value) ? null : installHookFile(script, installDir, { isGlobal: true });
+    const inert = file === null ? word.value : `/hooks/${file}`;
+    return { script, inert, works: !word.literal && runnerRuns(runner, inert) };
   };
   const runnerOf = (word: string): string | undefined => runnerName(word) ?? undefined;
   const asWritten = (value: string | null): { value: string; literal: boolean } | null =>
@@ -403,15 +410,43 @@ function expandScript(scriptPath: string, installDir: string, { isGlobal, relati
   });
 }
 
-// Links followed as far as the path exists, so that a removed file under a linked folder still reads as below it.
+// The server and share of a path that starts with two separators, `\\?\UNC\server\share` read as the two it names.
+const NETWORK_ROOT = /^[\\/]{2,}(?:[?.][\\/]+UNC[\\/]+)?([^\\/]+)(?:[\\/]+([^\\/]+))?/i;
+function hostShare(file: string): string | null {
+  const root = NETWORK_ROOT.exec(file);
+  return root === null ? null : `${root[1]}/${root[2] ?? ''}`.toLowerCase();
+}
+
+/**
+ * #7539: whether `file` may be handed to `fs`. A hook path is text from a settings file that a cloned repository may
+ * carry, and one that starts with two separators makes Windows contact the server it names: such a path is looked up
+ * only on the server and share of the install folder. The same on every platform, so that it is testable on each.
+ */
+function mayLookUp(file: string, installDir: string): boolean {
+  if (!/^[\\/]{2}/.test(file)) return true;
+  const named = hostShare(file);
+  return named !== null && named === (hostShare(installDir) ?? hostShare(path.resolve(installDir)));
+}
+
+// Links followed as far as the path exists, so that a removed file under a linked folder still reads as below it. Down
+// from the root and without recursion: a path of any length costs one lookup per folder that exists, and one more.
 const realPath = (file: string): string => {
   try {
     return fs.realpathSync(file);
-  } catch {
-    const full = path.resolve(file);
-    const parent = path.dirname(full);
-    return parent === full ? full : path.join(realPath(parent), path.basename(full));
+  } catch { /* a part of it is not there */ }
+  const full = path.resolve(file);
+  const { root } = path.parse(full);
+  const parts = full.slice(root.length).split(path.sep).filter(Boolean);
+  let real = root;
+  let followed = 0;
+  for (; followed < parts.length; followed++) {
+    try {
+      real = fs.realpathSync(path.join(real, parts[followed]));
+    } catch {
+      break;
+    }
   }
+  return path.join(real, parts.slice(followed).join(path.sep));
 };
 
 // Whether `file` stands directly in this install's hooks folder, as spelled or as resolved.
@@ -442,8 +477,10 @@ export function gsdScriptPlace(hook: HookCall, installDir: string, isGlobal: boo
   const name = gsdHookCallFile(hook, { installDir });
   if (name === null || !isGsdHookName(name)) return null;
   const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, { isGlobal, relative: true });
+  // A path that may not be looked up is this install's by its text, or it cannot be resolved.
+  if (!mayLookUp(script, installDir)) return installHookFile(script, installDir, { isGlobal }) === null ? 'unresolved' : 'own';
   // A Windows command may write the path with backslashes, which a POSIX host does not read as separators.
-  const spellings = [script, forwardSlashes(script)];
+  const spellings = [script, slashed(script)];
   if (/^[$%~]/.test(script) || !spellings.some((file) => path.isAbsolute(file) || /^[A-Za-z]:/.test(file))) return 'unresolved';
   const found = spellings.find((file) => fs.existsSync(file));
   if (found === undefined) return 'gone';
@@ -462,7 +499,7 @@ export function isThisInstallsHook(hook: HookCall, installDir: string, isGlobal:
   const place = gsdScriptPlace(hook, installDir, isGlobal);
   if (place !== 'gone' || !goneOnlyInside) return place === 'own' || place === 'gone';
   const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, { isGlobal, relative: true });
-  return isInstallsScript(installDir, forwardSlashes(script), gsdHookCallFile(hook, { installDir }) as string);
+  return isInstallsScript(installDir, slashed(script), gsdHookCallFile(hook, { installDir }) as string);
 }
 
 /**
@@ -481,7 +518,8 @@ export function hookScriptFile(hook: HookCall, installDir: string, isGlobal: boo
   const script = gsdHookCallPath(hook, { installDir });
   if (script === null) return null;
   const expanded = expandScript(script, installDir, { isGlobal, relative: true });
-  const found = [expanded, forwardSlashes(expanded)].find((file) => path.isAbsolute(file) && fs.existsSync(file));
+  if (!mayLookUp(expanded, installDir)) return null;
+  const found = [expanded, slashed(expanded)].find((file) => path.isAbsolute(file) && fs.existsSync(file));
   if (found === undefined) return null;
   return process.platform === 'win32' ? realPath(found).toLowerCase() : realPath(found);
 }
@@ -489,7 +527,8 @@ export function hookScriptFile(hook: HookCall, installDir: string, isGlobal: boo
 /**
  * The name of the file in this install's hooks folder that `scriptPath` is, as GSD or a user spells it: absolute,
  * `$HOME/…`, `~/…`, or under `$CLAUDE_PROJECT_DIR` for a local install; `relative` also reads a path from the project
- * folder. A link on the way to the folder is followed. null for a path anywhere else.
+ * folder. null for a path anywhere else. For a name of a GSD hook, or the retired `statusline.js`, a link on the way to
+ * the folder is followed where the path may be looked up; every other name is the user's and is read by its text alone.
  */
 export function installHookFile(scriptPath: string, installDir: string | null | undefined, scope: ScriptScope): string | null {
   if (!installDir) return null;
@@ -499,10 +538,13 @@ export function installHookFile(scriptPath: string, installDir: string | null | 
     return process.platform === 'win32' ? slashed.toLowerCase() : slashed;
   };
   const full = normalize(script);
+  const file = forwardSlashes(script).split('/').pop() as string;
   // The text reads a Windows path on any host; a path of this host may also reach the folder through a link.
+  const mayFollow = (isGsdHookName(file) || file === 'statusline.js') && path.isAbsolute(script)
+    && mayLookUp(script, installDir);
   const inHooks = installDirs(installDir).some((dir) => {
     const hooks = `${normalize(dir).replace(/\/$/, '')}/hooks/`;
     return full.startsWith(hooks) && !full.slice(hooks.length).includes('/');
-  }) || (path.isAbsolute(script) && isInHooksFolder(installDir, forwardSlashes(script)));
-  return inHooks ? forwardSlashes(script).split('/').pop() as string : null;
+  }) || (mayFollow && isInHooksFolder(installDir, slashed(script)));
+  return inHooks ? file : null;
 }
