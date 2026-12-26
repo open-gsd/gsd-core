@@ -30,6 +30,8 @@ Quick mode is the same system with a shorter path:
 
 **`--validate` flag:** Enables plan-checking (max 2 iterations) and post-execution verification only. Use when you want quality guarantees without discussion or research.
 
+**`--skip-validate` flag:** Leaves out, for one task, the validation that `workflow.quick_validate: true` adds to every new quick task. An explicit `--validate` or `--full` wins, and a resume uses its own flags only.
+
 **`--research` flag:** Spawns a focused research agent before planning. Investigates implementation approaches, library options, and pitfalls for the task. Use when you're unsure of the best approach.
 
 Granular flags are composable: `--discuss --research --validate` gives the same result as `--full`.

@@ -1866,6 +1866,14 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
     }
   }
 
+  // Validation of quick tasks by default (#7297) — boolean only. Init honours only a real
+  // `true`, so any other stored value would be silently ignored.
+  if (kp === 'workflow.quick_validate') {
+    if (typeof parsedValue !== 'boolean') {
+      error(`Invalid workflow.quick_validate '${val}'. Must be a boolean (true or false).`);
+    }
+  }
+
   // Per-plan executor routing via agent_hint frontmatter (#1689)
   if (kp === 'workflow.agent_hint_routing') {
     if (typeof parsedValue !== 'boolean') {

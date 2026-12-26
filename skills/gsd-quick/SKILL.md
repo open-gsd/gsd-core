@@ -1,7 +1,7 @@
 ---
 name: gsd-quick
 description: "Execute a quick task with GSD guarantees (atomic commits, state tracking) but skip optional agents"
-argument-hint: "[list | status <slug> | resume <slug> | --full] [--validate] [--discuss] [--research] [task description]"
+argument-hint: "[list | status <slug> | resume <slug> | --full] [--validate] [--skip-validate] [--discuss] [--research] [task description]"
 allowed-tools:
   - Read
   - Write
@@ -33,6 +33,8 @@ Quick mode is the same system with a shorter path:
 **`--full` flag:** Enables the complete quality pipeline — discussion + research + plan-checking + verification. One flag for everything.
 
 **`--validate` flag:** Enables plan-checking (max 2 iterations) and post-execution verification only. Use when you want quality guarantees without discussion or research.
+
+**`--skip-validate` flag:** Leaves out, for one task, the validation that `workflow.quick_validate: true` adds to every new quick task. An explicit `--validate` or `--full` wins, and a resume uses its own flags only.
 
 **`--research` flag:** Spawns a focused research agent before planning. Investigates implementation approaches, library options, and pitfalls for the task. Use when you're unsure of the best approach.
 

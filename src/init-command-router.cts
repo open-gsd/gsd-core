@@ -169,20 +169,24 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
           research: flags['research'],
           validate: flags['validate'],
           full: flags['full'],
+          'skip-validate': flags['skip-validate'],
         });
       },
       // #3676 (Phase 4, epic #3344): `init.quick-batch` supplies model
       // profiles/commit_docs/roadmap-existence/section_manifest — batch
       // creation itself is the `quick-batch create` verb's job (wraps
       // `createBatch`, src/quick-batch.cts). No free-text description to
-      // strip: `--research`/`--validate` are the only recognized flags
+      // strip: beside `--research`/`--validate` it takes `--skip-validate` and
+      // `--resume <id>`, which only says that the batch is not new (#7297)
       // (`--discuss`/`--full` are rejected upstream by `parseQuickBatchArgs`
       // before this init bundle is ever reached).
       'quick-batch': () => {
         const { flags } = read('init.quick-batch');
         init.cmdInitQuickBatch(ctx, raw, {
+          resume: flags['resume'],
           research: flags['research'],
           validate: flags['validate'],
+          'skip-validate': flags['skip-validate'],
         });
       },
       // A verb that takes no flag is still read, so a flag or stray word is refused (ADR-3473 §8.4).

@@ -41,6 +41,8 @@ const { parsePlanDocument } = planDocumentMod;
 interface QuickBatchArgs {
   jobs: 'auto' | number;
   validate: boolean;
+  /** `--skip-validate`: this run opts out of the project's `workflow.quick_validate` (#7297). */
+  skip_validate: boolean;
   research: boolean;
   /** `--resume <batch-id>`, or null when omitted. */
   resume: string | null;
@@ -89,6 +91,8 @@ function parseQuickBatchArgs(args: string[]): Result<QuickBatchArgs> {
   // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
   const validate = args.includes('--validate');
   // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
+  const skipValidate = args.includes('--skip-validate');
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
   const research = args.includes('--research');
 
   let resume: string | null = null;
@@ -102,7 +106,7 @@ function parseQuickBatchArgs(args: string[]): Result<QuickBatchArgs> {
     resume = raw;
   }
 
-  return { ok: true, value: { jobs, validate, research, resume } };
+  return { ok: true, value: { jobs, validate, skip_validate: skipValidate, research, resume } };
 }
 
 // ─── Effective concurrency (design rows 3-4,6,12) ───────────────────────────

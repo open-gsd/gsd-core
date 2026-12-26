@@ -42,7 +42,7 @@ them. No STATE row, no `complete` status, worktree preserved where
 applicable.
 
 **Final commit.** Stage every artifact produced this run (PLAN.md, SUMMARY.md,
-`--research` RESEARCH.md, `--validate` VERIFICATION.md, per item, plus
+`--research` RESEARCH.md, `$VALIDATE_MODE` VERIFICATION.md, per item, plus
 `{planning_root}/STATE.md` (`{planning_root}`: the active scope's root, from `planning.inspect`)) and commit:
 `$BATCH_ARTIFACT_FILES` is a bash ARRAY (not a plain string — a plain
 space-joined string re-splits unpredictably under `set -f`/globbing and

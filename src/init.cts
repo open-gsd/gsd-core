@@ -1721,6 +1721,31 @@ function cmdInitNewMilestone(ctx: ProjectContext, raw: boolean, options: Record<
   output(withProjectRoot(ctx, result), raw);
 }
 
+const QUICK_MODES = ['discuss', 'research', 'validate'] as const;
+
+/**
+ * The modes a quick run or quick batch uses, in `QUICK_MODES` order: its own flags, plus `validate`
+ * when the project sets `workflow.quick_validate` (#7297). The key decides only how a NEW run starts,
+ * so a resume keeps to its own flags, and `--skip-validate` removes only what the key adds.
+ *
+ * #2994: `--full` IMPLIES `--discuss`/`--research`/`--validate`. Both that and the key are resolved
+ * HERE, in fact computation, never in the `when=` grammar (mirrors `state:chunked-mode`): each marker
+ * still sees one `flag:--<mode>` atom and no OR.
+ */
+function quickRunModes(ctx: ProjectContext, options: Record<string, unknown>): string[] {
+  const validateByDefault = typeof options['resume'] !== 'string'
+    && options['skip-validate'] !== true
+    && readConfigJsonBoolean(ctx, ['workflow', 'quick_validate']);
+  return QUICK_MODES.filter((mode) => options['full'] === true
+    || options[mode] === true
+    || (mode === 'validate' && validateByDefault));
+}
+
+/** The section-manifest facts of `quickRunModes`: one truthy key per mode that runs. */
+function quickModeFlags(modes: string[]): Record<string, unknown> {
+  return Object.fromEntries(modes.map((mode) => [mode, true]));
+}
+
 function cmdInitQuick(
   ctx: ProjectContext,
   description: string | undefined,
@@ -1792,22 +1817,11 @@ function cmdInitQuick(
     result['resume'] = resumed.resume;
   }
 
-  // #2994: `--full` IMPLIES `--discuss`/`--research`/`--validate` — resolved to
-  // ONE set of facts HERE, in fact computation, never in the `when=` grammar
-  // itself (mirrors `state:chunked-mode`'s disjunction fold at
-  // `buildSectionManifestField`'s `chunkedMode` computation above). The three
-  // implied tokens are folded into the flags BEFORE `buildSectionManifestField`
-  // builds its `InvocationFacts.flags` Set, so `discussion-phase`/`research-phase`/
-  // `plan-checker-loop`/`quick-verification` (all gated on their own single
-  // `flag:--discuss`/`flag:--research`/`flag:--validate` atom) include correctly
-  // for a bare `/gsd:quick --full` invocation that never passed the individual
-  // tokens — the grammar still sees exactly one atom per marker, no OR.
-  const sectionManifestOptions: Record<string, unknown> = options['full']
-    ? { ...options, discuss: true, research: true, validate: true }
-    : options;
+  const modes = quickRunModes(ctx, options);
+  result['modes'] = modes;
 
   // #2992 (Phase 6.1): additive, optional field — degrades to null, never throws.
-  result['section_manifest'] = buildSectionManifestField(ctx, null, sectionManifestOptions, 'quick');
+  result['section_manifest'] = buildSectionManifestField(ctx, null, quickModeFlags(modes), 'quick');
 
   output(withProjectRoot(ctx, result), raw);
 }
@@ -1821,8 +1835,9 @@ function cmdInitQuick(
  * `src/quick-batch.cts`). This bundle supplies the per-role model profiles,
  * `commit_docs`, the roadmap/planning existence checks `quick-batch.md`'s
  * ROADMAP.md gate needs (same check `cmdInitQuick` runs), the `.planning/quick`
- * directory path, and the `section_manifest` field gating the optional
- * `--research`/`--validate` step fragments — the same `flag:--research`/
+ * directory path, the `modes` of the run (`quickRunModes`), and the
+ * `section_manifest` field gating the optional
+ * `--research`/`--validate` step fragments on them — the same `flag:--research`/
  * `flag:--validate` atoms `quick`'s own section manifest already uses
  * (`WHEN_VOCABULARY` is workflow-agnostic; no new atom is needed). `--discuss`/
  * `--full` are rejected by `quick-batch-dispatch.cts`'s `parseQuickBatchArgs`
@@ -1857,8 +1872,11 @@ function cmdInitQuickBatch(
     planning_exists: fs.existsSync(planningRoot(ctx)),
   };
 
+  const modes = quickRunModes(ctx, options);
+  result['modes'] = modes;
+
   // #2992 (Phase 6.1): additive, optional field — degrades to null, never throws.
-  result['section_manifest'] = buildSectionManifestField(ctx, null, options, 'quick-batch');
+  result['section_manifest'] = buildSectionManifestField(ctx, null, quickModeFlags(modes), 'quick-batch');
 
   output(withProjectRoot(ctx, result), raw);
 }
