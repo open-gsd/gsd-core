@@ -336,7 +336,7 @@ Every remaining command is declared since #6090 and refuses an undeclared flag, 
 
 | Code | When emitted |
 |------|-------------|
-| `estimate_phases_unreadable` | `estimate-calibrate` when `.planning/phases/` exists but could not be read (EACCES/EIO) — refused rather than silently rebuilding calibration from a phantom empty sample set (#3882, ADR-3473 §8.5) |
+| `estimate_phases_unreadable` | `estimate-calibrate` when phase history exists but could not be read (EACCES/EIO): `.planning/phases/`, `.planning/milestones/` or an archive in it, a phase directory, or the PLAN or SUMMARY of a pair — refused rather than silently rebuilding calibration from a phantom empty or partial sample set, and the saved calibration is left unchanged (#3882, #7208, ADR-3473 §8.5) |
 
 ### Graphify errors
 

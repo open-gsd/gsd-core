@@ -47,7 +47,7 @@ function readEstimateCheck(args: string[]) {
 const { planningDir } = planningWorkspace;
 const { CONFIG_DEFAULTS } = configLoader;
 const { resolveConfigValue } = configValueResolver;
-const { listMilestonePhaseDirs } = phaseLocator;
+const { listArchiveRoots, listMilestonePhaseDirs, readIfPresent } = phaseLocator;
 const { SCOPE } = planningScopeMod;
 
 // WIN-1 parity (DEFECT.WINDOWS-FS-OPS): on Windows a concurrent reader, indexer,
@@ -216,18 +216,28 @@ export function cmdEstimateCheck(ctx: ProjectContext, args: string[], raw: boole
 }
 
 /**
- * Thrown by `collectCalibrationSamples` when the phases directory EXISTS but
- * could not be read (EACCES/EIO, `scope: SCOPE.UNREADABLE`). #3882/ADR-3473
- * §8.5: that is a NON-answer, not "zero completed phases" — silently
- * returning `[]` here would make an unreadable directory output-identical to
- * a genuinely empty one, which is exactly the defect class §8.5 exists to
- * end. `cmdEstimateCalibrate` catches this and refuses the rebuild instead
- * of persisting a phantom empty calibration.
+ * Thrown by `collectCalibrationSamples` when phase history EXISTS but could
+ * not be read (EACCES/EIO, `scope: SCOPE.UNREADABLE`): the phases directory,
+ * and since #7208 the milestones directory or an archive in it, a phase
+ * directory, or the PLAN or SUMMARY of a pair. #3882/ADR-3473 §8.5: that is a
+ * NON-answer, not "zero completed phases" — silently leaving it out would make
+ * unreadable history output-identical to history that is not there, which is
+ * exactly the defect class §8.5 exists to end. `cmdEstimateCalibrate` catches
+ * this and refuses the rebuild instead of persisting a phantom calibration.
  */
 export class PhasesUnreadableError extends Error {
-  constructor(public readonly phasesRoot: string) {
-    super(`phases directory exists but could not be read: ${phasesRoot}`);
+  constructor(public readonly unreadablePath: string) {
+    super(`phase history exists but could not be read: ${unreadablePath}`);
     this.name = 'PhasesUnreadableError';
+  }
+}
+
+/** What `read` returns for a piece of phase history, or null when it is not there. Throws when it is there but unreadable. */
+function readHistory<T>(target: string, read: (target: string) => T): T | null {
+  try {
+    return readIfPresent(target, read);
+  } catch {
+    throw new PhasesUnreadableError(target);
   }
 }
 
@@ -251,68 +261,83 @@ export class PhasesUnreadableError extends Error {
  * measurement). It also inherits the `scope` discriminator for free, so an
  * unreadable phases directory is no longer indistinguishable from a real
  * empty one.
+ *
+ * #7208: milestone completion MOVES each phase directory into an archive under
+ * `milestones/`, so the history is the active phases directory plus every
+ * archive root of the current scope (`listArchiveRoots`). Reading only the
+ * active one let the next rebuild erase each archived milestone's samples.
+ * Every root goes through the same owner call, so archived sentinels stay
+ * excluded. Only history that is not there is skipped; whatever is there and
+ * cannot be read throws, or its samples would vanish the same way.
  */
 export function collectCalibrationSamples(ctx: ProjectContext): estimation.CalibrationSample[] {
   requireProjectContext(ctx, 'collectCalibrationSamples');
-  const phasesRoot = path.join(planningDir(ctx), 'phases');
-  const { value: phases, scope } = listMilestonePhaseDirs(phasesRoot);
-  if (scope === SCOPE.UNREADABLE) {
-    throw new PhasesUnreadableError(phasesRoot);
+  const archives = listArchiveRoots(ctx);
+  if (archives.scope === SCOPE.UNREADABLE) {
+    throw new PhasesUnreadableError(path.join(planningDir(ctx), 'milestones'));
   }
+  const roots = [path.join(planningDir(ctx), 'phases'), ...archives.value];
 
-  const readBlock = (file: string, key: string): Record<string, unknown> | null => {
-    let text: string;
-    try {
-      text = fs.readFileSync(file, 'utf-8');
-    } catch {
-      return null;
-    }
-    return estimation.extractFrontmatterBlock(text, key);
-  };
+  const readText = (file: string): string | null => readHistory(file, (f) => fs.readFileSync(f, 'utf-8'));
 
   const samples: estimation.CalibrationSample[] = [];
-  for (const phase of phases) {
-    const dir = path.join(phasesRoot, phase);
-    let files: string[];
-    try {
-      files = fs.readdirSync(dir).sort();
-    } catch {
-      continue;
+  const seen = new Set<string>();
+  for (const root of roots) {
+    // listMilestonePhaseDirs reads a root that cannot be reached as an absent one, so reach it first.
+    if (readHistory(root, (r) => fs.statSync(r)) === null) continue;
+    const { value: phases, scope } = listMilestonePhaseDirs(root);
+    if (scope === SCOPE.UNREADABLE) {
+      throw new PhasesUnreadableError(root);
     }
+    for (const phase of phases) {
+      const dir = path.join(root, phase);
+      const files = readHistory(dir, (d) => fs.readdirSync(d).sort()) ?? [];
 
-    // Pair PER PLAN, keyed on the `<NN>-<PP>` stem, NOT per phase directory.
-    // A phase routinely holds several plans (docs/reference/planning-artifacts.md:
-    // "one file per plan"). Taking the first plan with an estimate and the first
-    // summary with actuals independently cross-pairs one plan's projection with
-    // another's cost — a fabricated sample — and discards every later plan.
-    const stems = new Map<string, { plan?: string; summary?: string }>();
-    for (const f of files) {
-      const m = /^(.*?)-(PLAN|SUMMARY)\.md$/.exec(f);
-      if (m === null) continue;
-      const stem = m[1];
-      const entry = stems.get(stem) ?? {};
-      if (m[2] === 'PLAN') entry.plan = path.join(dir, f);
-      else entry.summary = path.join(dir, f);
-      stems.set(stem, entry);
-    }
+      // Pair PER PLAN, keyed on the `<NN>-<PP>` stem, NOT per phase directory.
+      // A phase routinely holds several plans (docs/reference/planning-artifacts.md:
+      // "one file per plan"). Taking the first plan with an estimate and the first
+      // summary with actuals independently cross-pairs one plan's projection with
+      // another's cost — a fabricated sample — and discards every later plan.
+      const stems = new Map<string, { plan?: string; summary?: string }>();
+      for (const f of files) {
+        const m = /^(.*?)-(PLAN|SUMMARY)\.md$/.exec(f);
+        if (m === null) continue;
+        const stem = m[1];
+        const entry = stems.get(stem) ?? {};
+        if (m[2] === 'PLAN') entry.plan = path.join(dir, f);
+        else entry.summary = path.join(dir, f);
+        stems.set(stem, entry);
+      }
 
-    for (const stem of [...stems.keys()].sort()) {
-      const { plan, summary } = stems.get(stem) as { plan?: string; summary?: string };
-      if (plan === undefined || summary === undefined) continue;
+      for (const stem of [...stems.keys()].sort()) {
+        const { plan, summary } = stems.get(stem) as { plan?: string; summary?: string };
+        if (plan === undefined || summary === undefined) continue;
+        const planText = readText(plan);
+        const summaryText = readText(summary);
+        if (planText === null || summaryText === null) continue;
 
-      const estimate = estimation.parseEstimate(readBlock(plan, 'estimate'));
-      const actuals = estimation.parseActuals(readBlock(summary, 'actuals'));
-      if (estimate === null || actuals === null) continue;
-      // #7268: unmarked actuals cover the diff alone, so their ratio to an estimate that also counts
-      // the files read and the verification output pins the factor low.
-      if (actuals.basis !== estimation.ACTUALS_BASIS_TOUCHED) continue;
+        const estimate = estimation.parseEstimate(estimation.extractFrontmatterBlock(planText, 'estimate'));
+        const actuals = estimation.parseActuals(estimation.extractFrontmatterBlock(summaryText, 'actuals'));
+        if (estimate === null || actuals === null) continue;
+        // #7268: unmarked actuals cover the diff alone, so their ratio to an estimate that also counts
+        // the files read and the verification output pins the factor low.
+        if (actuals.basis !== estimation.ACTUALS_BASIS_TOUCHED) continue;
 
-      // Measure against the RAW projection — see PhaseEstimate.rawTokens for why
-      // measuring against the calibrated figure makes the loop self-defeating.
-      samples.push({
-        estimateTokens: estimation.calibrationBasis(estimate),
-        actualTokens: actuals.tokens,
-      });
+        // A phase that was copied into an archive holds the same plan twice, and it counts once. Archiving never
+        // rewrites the files and keeps the directory name, plus `.1`, `.2`, … when that is taken, so a copy has the same
+        // name without that suffix and the same text. The name alone is not enough, because a later milestone can reuse
+        // it, and neither is the text, because two phases can have identical files.
+        const key = JSON.stringify([phase.replace(/\.[\d.]+$/, ''), stem, planText, summaryText]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        // Measure against the RAW projection — see PhaseEstimate.rawTokens for why
+        // measuring against the calibrated figure makes the loop self-defeating.
+        samples.push({
+          estimateTokens: estimation.calibrationBasis(estimate),
+          actualTokens: actuals.tokens,
+        });
+      }
     }
   }
   return samples;
@@ -334,9 +359,9 @@ export function cmdEstimateCalibrate(ctx: ProjectContext, _args: string[], raw: 
   } catch (err) {
     if (err instanceof PhasesUnreadableError) {
       // #3882/ADR-3473 §8.5: refuse rather than silently rebuild the
-      // calibration document from a phantom empty sample set — an
-      // unreadable phases directory must never look output-identical to a
-      // project with genuinely zero completed phases.
+      // calibration document from a phantom empty or partial sample set —
+      // unreadable phase history must never look output-identical to a
+      // project that genuinely has none.
       error(err.message, ERROR_REASON.ESTIMATE_PHASES_UNREADABLE);
     }
     throw err;

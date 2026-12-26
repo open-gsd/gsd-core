@@ -466,6 +466,61 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null,
 }
 
 /**
+ * What `read` returns for `target`, or null when nothing is there (#7208). Only ENOENT is absence: a link whose target is
+ * missing, a path that cannot be reached and every other failure are thrown, so that a caller can refuse to act on them.
+ */
+function readIfPresent<T>(target: string, read: (target: string) => T): T | null {
+  try {
+    return read(target);
+  } catch (readError) {
+    try {
+      fs.lstatSync(target); // the entry itself: a link to a missing target is there, though reading it says ENOENT
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    }
+    throw readError;
+  }
+}
+
+/**
+ * #7208: every directory of the current scope that holds archived phase directories, as the commands that move phases
+ * write them: `milestones/<label>-phases/` for any label (`milestone complete`, `phases clear`), and in a completed
+ * workstream `milestones/ws-<name>-<date>/` its `phases/` and its own `milestones/<label>-phases/`. This is wider than
+ * `listArchiveVersionDirs`, whose `v<digit>` labels decide which archived phase a lookup finds. Newest version first, then
+ * the other labels, then the workstreams, latest name first.
+ *
+ * An absent `milestones/` is a real empty. When it, or a workstream archive in it, is there but cannot be listed, the scope
+ * is UNREADABLE (ADR-3180 Decision 2), so a caller that rebuilds from the whole history can refuse. A listed root may itself
+ * be absent (a workstream without phases) or unreadable; that is for its reader to find out.
+ */
+function listArchiveRoots(ctx: ProjectContext): { value: string[]; scope: Scope } {
+  requireProjectContext(ctx, 'listArchiveRoots');
+  const milestonesDir = path.join(planningDir(ctx), 'milestones');
+  const subdirectories = (dir: string): string[] =>
+    (readIfPresent(dir, (d) => fs.readdirSync(d, { withFileTypes: true })) ?? [])
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort();
+  const labelled = (dir: string, names: string[]): string[] =>
+    names
+      .filter((name) => name.endsWith('-phases') && name !== '-phases')
+      .sort(compareArchiveVersionDesc)
+      .map((name) => path.join(dir, name));
+
+  try {
+    const names = subdirectories(milestonesDir);
+    const value = labelled(milestonesDir, names);
+    for (const name of names.filter((n) => n.startsWith('ws-')).reverse()) {
+      const nested = path.join(milestonesDir, name, 'milestones');
+      value.push(path.join(milestonesDir, name, 'phases'), ...labelled(nested, subdirectories(nested)));
+    }
+    return { value, scope: SCOPE.COMPLETE };
+  } catch {
+    return { value: [], scope: SCOPE.UNREADABLE };
+  }
+}
+
+/**
  * #6746: the OPT-IN containment mode of `phaseDirectoryOptions`. `planning
  * inspect` alone sets `skipEscapedMarkerRoots` (its own directory context and
  * its snapshot's window context); every other caller omits it and reads
@@ -1697,6 +1752,8 @@ export = {
   findPhaseInternal,
   getArchivedPhaseDirs,
   getAllArchivedPhaseDirs,
+  listArchiveRoots,
+  readIfPresent,
   listMilestonePhaseDirs,
   listMilestoneSymlinkedPhaseDirs,
   listAllPhaseDirs,
