@@ -780,7 +780,7 @@ gsd_run query state.record-session \
 @~/.claude/gsd-core/references/executor-ready-ids-gate.md
 
 **State command behaviors:**
-- `state advance-plan`: Increments Current Plan, detects last-plan edge case, sets status; keeps the position (`advanced: false`) on a plan whose SUMMARY is `blocked`
+- `state advance-plan`: Sets Current Plan to the first plan without a SUMMARY, detects the last plan, sets status; keeps the position (`advanced: false`) on a plan whose SUMMARY is `blocked`
 - `state update-progress`: Recalculates progress bar from SUMMARY.md counts on disk
 - `state record-metric`: Appends to Performance Metrics table
 - `state add-decision`: Adds to Decisions section, removes placeholders

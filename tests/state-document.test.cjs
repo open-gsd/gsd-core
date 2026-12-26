@@ -3397,6 +3397,8 @@ describe('#7130 a planned phase is not reported as executing', () => {
 
   test('advance-plan after plan 1 of 3 stays executing, also after state sync', () => {
     beginPhase('2', 'Beta', '3');
+    // #7460 promise 1: the advance needs plan 1 finished on disk.
+    summary('02-01');
     run('state.advance-plan');
     assert.strictEqual(field('status'), 'executing');
     run('state.sync');

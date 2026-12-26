@@ -2348,8 +2348,15 @@ describe('#7392: a blocked plan stays incomplete', () => {
     assert.strictEqual(read('STATE.md'), before);
   });
 
+  // #7460 promise 1: a plan with no SUMMARY is the position, so the text stays on it.
+  test('state advance-plan stays on a position plan that has no SUMMARY', () => {
+    fixture(['complete', null, null]);
+    position(2);
+    const data = JSON.parse(query(['state', 'advance-plan']));
+    assert.deepEqual([data.reason, data.current_plan], ['position_unchanged', 2]);
+  });
+
   for (const [label, statuses, from, to] of [
-    ['the position plan has no SUMMARY', ['complete', null, null], 2, 3],
     ['the position plan is halted', ['complete', 'halted', null], 2, 3],
     ['another plan is the blocked one', ['complete', 'blocked', null], 1, 2],
   ]) {
@@ -2360,11 +2367,14 @@ describe('#7392: a blocked plan stays incomplete', () => {
     });
   }
 
-  test('state advance-plan advances past a blocked plan retired with status: superseded', () => {
+  // #7460: two live plans are left, so the plan after the retired one is the second of two.
+  test('state advance-plan takes the plan after one retired with status: superseded as the position', () => {
     fixture(['complete', 'blocked', null]);
     writePlan(path.dirname(phaseFile('x')), '01-02-PLAN.md', ['status: superseded']);
     position(2);
-    assert.strictEqual(JSON.parse(query(['state', 'advance-plan'])).advanced, true);
+    const data = JSON.parse(query(['state', 'advance-plan']));
+    assert.deepEqual([data.reason, data.current_plan, data.total_plans], ['position_corrected', 2, 2]);
+    assert.match(read('STATE.md'), /^Plan: 2 of 2$/m);
   });
 
   // `Plan: N of M` counts the live plans in file-name order, so a retired or missing number shifts the
@@ -2390,7 +2400,6 @@ describe('#7392: a blocked plan stays incomplete', () => {
     ['a plan number is missing before it', {
       '01-01-PLAN.md': 'complete', '01-03-PLAN.md': 'blocked', '01-04-PLAN.md': null,
     }, 2, undefined, '01-03-PLAN.md'],
-    ['it is a bare PLAN.md', { 'PLAN.md': 'blocked' }, 1, 2, 'PLAN.md'],
   ]) {
     test(`state advance-plan stays on the blocked plan when ${label}`, () => {
       positionProject(plans, at, total);
@@ -2402,19 +2411,32 @@ describe('#7392: a blocked plan stays incomplete', () => {
     });
   }
 
-  for (const [label, plans, at] of [
-    ['an earlier position holds the blocked plan', {
-      '01-01-PLAN.md': 'complete', '01-03-PLAN.md': 'blocked', '01-04-PLAN.md': 'complete', '01-05-PLAN.md': null,
-    }, 3],
-    ['the plan of that number is retired', {
+  // #7460: one plan file, so a total of 2 is wrong and is corrected before the blocked plan is named.
+  test('state advance-plan corrects the total beside a blocked bare PLAN.md, then refuses the last plan', () => {
+    positionProject({ 'PLAN.md': 'blocked' }, 1, 2);
+    assert.strictEqual(advance().reason, 'position_corrected');
+    assert.match(read('STATE.md'), /^Plan: 1 of 1$/m);
+    const before = read('STATE.md');
+    const data = advance();
+    assert.deepEqual([data.reason, data.outstanding_plans], ['plans_outstanding', ['PLAN.md']]);
+    assert.strictEqual(read('STATE.md'), before);
+  });
+
+  test('state advance-plan advances by position when the plan of that number is retired', () => {
+    positionProject({
       '01-01-PLAN.md': 'complete', '01-02-PLAN.md': 'retired', '01-03-PLAN.md': 'complete', '01-04-PLAN.md': null,
-    }, 2],
-  ]) {
-    test(`state advance-plan advances by position when ${label}`, () => {
-      positionProject(plans, at);
-      assert.strictEqual(advance().current_plan, at + 1);
-    });
-  }
+    }, 2);
+    assert.strictEqual(advance().current_plan, 3);
+  });
+
+  // #7460 promise 1: the position is the first open plan, so text that ran past it comes back.
+  test('state advance-plan goes back to a blocked plan the text ran past', () => {
+    positionProject({
+      '01-01-PLAN.md': 'complete', '01-03-PLAN.md': 'blocked', '01-04-PLAN.md': 'complete', '01-05-PLAN.md': null,
+    }, 3);
+    const data = advance();
+    assert.deepEqual([data.reason, data.current_plan], ['position_corrected', 2]);
+  });
 
   test('state begin-phase then advance-plan stay on a blocked plan behind a retired one', () => {
     positionProject(retiredBeforeBlocked, 1);

@@ -470,7 +470,7 @@ describe('#7254 phase-resolution drift lint: failure and repository scans', () =
     assert.deepEqual(
       violations,
       [],
-      'phase lookup(s) outside the locator. Use lookupPhaseInDir or lookupPhaseInMilestone:\n' +
+      'phase lookup(s) outside the locator. Use lookupPhaseInDir or lookupPhasesInMilestone:\n' +
         violations.map((v) => `  ${v.file}:${v.line} ${v.symbol} ${v.kind} ${v.found}`).join('\n'),
     );
   });
