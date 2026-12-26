@@ -381,20 +381,20 @@ describe('a hooks link to a folder that is not named hooks (#7539)', () => {
     const shared = path.join(path.dirname(configDir), 'shared');
     fs.renameSync(hooks, shared);
     fs.symlinkSync(shared, hooks, 'junction');
-    const guards = (settings) => hooksOf(settings).filter(({ hook }) => JSON.stringify(hook).includes('gsd-write-guard.js'));
+    const calls = (settings) => hooksOf(settings).filter(({ hook }) => JSON.stringify(hook).includes('gsd-check-update.js'));
 
     for (const folder of [hooks, shared]) {
-      const script = slashed(path.join(folder, 'gsd-write-guard.js'));
+      const script = slashed(path.join(folder, 'gsd-check-update.js'));
       for (const entry of [hookOf(`node "${script}"`), { type: 'command', command: 'node', args: [script] }]) {
         const label = `${entry.args ? 'args' : 'command'} ${script}`;
         assert.strictEqual(gsdScriptPlace(entry, configDir, true), 'own', label);
-        const first = run({ PreToolUse: [{ matcher: 'Write', hooks: [entry] }] }).settings;
-        assert.strictEqual(guards(first).length, 1, label);
-        assert.strictEqual(guards(run(first.hooks).settings).length, 1, label);
+        const first = run({ SessionStart: [{ hooks: [entry] }] }).settings;
+        assert.strictEqual(calls(first).length, 1, label);
+        assert.strictEqual(calls(run(first.hooks).settings).length, 1, label);
       }
     }
 
-    const other = write(path.join(path.dirname(configDir), 'other', 'shared', 'gsd-write-guard.js'), '//\n');
+    const other = write(path.join(path.dirname(configDir), 'other', 'shared', 'gsd-check-update.js'), '//\n');
     for (const entry of [{ command: `node "${other}"` }, { command: 'node', args: [other] }]) {
       assert.strictEqual(gsdScriptPlace(entry, configDir, true), null);
     }
