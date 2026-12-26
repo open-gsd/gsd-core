@@ -464,13 +464,13 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   | no | no, and the written line gave it before | nothing: the key is removed; `status`, `last_activity` and `progress.total_phases` stay |
   | no | no, and it did not give it before | the stored value stays |
 
-  "Another line" means a line the sync reads: not one spelled `**Field**: value` that this command did not write. For
-  `status`, `last_activity` with its description, and `progress.total_phases` it must also stand in Current Position
-  or under the written line's own heading, so that emptying a line never brings back an archived value. A conflict on
+  "Another line" means a line the sync reads: not one spelled `**Field**: value` that this command did not write. Where
+  the written line gives nothing, the other line must also stand in Current Position or under the written line's own
+  heading, so that emptying a line does not bring back an archived value. A conflict on
   `progress.total_phases`, which the sync recounts, is refused only when the key would change.
 
-  A line without a value gives nothing. Two spellings of one whole phase id (`01`, `1`) are the same value. The command
-  runs the sync on the changed file and on a copy without the stored keys and without the lines that the written one
+  A line without a value gives nothing. Values are compared by what the key becomes: `Executing Phase 1` and
+  `In progress` are one status, `01` and `1` one phase. The command runs the sync on the changed file and on a copy without the stored keys and without the lines that the written one
   goes before, and sets the keys that differ. So a key that an earlier write left outdated is corrected, also when the
   line already had the given text. When only the written line stands in Current Position, the next `state sync`
   that writes takes the other line again, as before. `**Progress**:` is always refused, because the sync counts and
