@@ -6701,6 +6701,9 @@ function removePhaseFromPlanning(
       progressWarnings,
     ));
   rewrite.written = attempt(() => fs.readFileSync(roadmapPath));
+  // #7521: an unchanged ROADMAP.md (no entry for the phase) would still match the copy after STATE.md is
+  // written, and the advice would ask for a retry that counts down twice. So the copy goes first.
+  if (rewrite.before.equals(rewrite.written)) attempt(() => fs.rmSync(backup, { force: true }));
 
   let stateUpdated = false;
   if (fs.existsSync(statePath)) {

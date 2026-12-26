@@ -494,7 +494,10 @@ Order of a `phase remove` (every convention):
    their old names, and the phase folder gets its name back. A `ROADMAP.md` that
    another writer changed is left alone. Only when the undo fails does the
    command stop part way. Its message names what is still renamed and where the
-   phase folder is.
+   phase folder is. When `ROADMAP.md` is left as it was (the phase has no entry
+   there), the copy is deleted before `STATE.md` is written, so a killed command
+   never reads as one to retry after `STATE.md` changed; a copy that cannot be
+   deleted then is a failed step.
 4. The copy is deleted and the folder is renamed to
    `.removed-<folder>-<8 hex digits>`, a finished name that blocks nothing.
 5. The locks are released and that folder is deleted. The phase is removed
