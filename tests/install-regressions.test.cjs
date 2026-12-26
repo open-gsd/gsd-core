@@ -1186,7 +1186,7 @@ describe('#976 regression: installer does not duplicate managed hooks when regis
 // ─── #1004 — http-form hook presence detection ────────────────────────────────
 //
 // Claude Code hooks support a type:"http" form where the hook identity lives
-// in h.url (no command, no args).  Pre-fix, registersHook() only inspected
+// in h.url (no command, no args).  Pre-fix, referencesHook() (now registersHook()) only inspected
 // h.command and h.args, so an http-form entry was invisible and a stock
 // string-command entry was appended on every install, running the hook twice.
 // This is the same duplicate-append failure as #976 (args-form), one shape further.

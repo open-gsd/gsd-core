@@ -555,9 +555,10 @@ describe('gsdHookCallFile — a call of a GSD hook and nothing else (#7329)', ()
     assert.strictEqual(call(command), 'gsd-write-guard.js');
   });
 
-  const runner = buildPowerShellHookCommand("'/h/.claude/hooks/gsd-notify.sh'", POWERSHELL);
+  const runner = buildPowerShellHookCommand("'/h/.claude/hooks/gsd-intel-index.js'", POWERSHELL);
 
   test('a command with a statement of its own in the runner is not a pure call and stays', () => {
+    assert.strictEqual(call(runner), 'gsd-intel-index.js', 'the runner itself is read, or nothing below is tested');
     for (const command of [
       runner.replace('-ErrorAction SilentlyContinue', '-ErrorAction SilentlyContinue; team-audit'),
       runner.replace('-First 1)', '-First 1; team-audit)'),

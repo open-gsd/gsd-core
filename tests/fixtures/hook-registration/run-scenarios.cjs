@@ -97,9 +97,9 @@ function runOne(rt, spec, apply = applySettingsJsonHooks) {
     fs.mkdirSync(path.join(targetDir, 'hooks'), { recursive: true });
     for (const h of spec.present) fs.writeFileSync(path.join(targetDir, 'hooks', h), '// stub\n');
 
-    // Stand-ins shaped as calls (runner, quoted path): registration reads back what it wrote (#7539).
-    const localCmd = (f) => (spec.nullJs ? null : `/LOCAL/node "${targetDir}/hooks/${f}"`);
-    const localShellCmd = (f) => (spec.nullSh ? null : `/LOCAL/bash "${targetDir}/hooks/${f}"`);
+    // Stand-ins shaped as calls (runner, path): registration reads back what it wrote (#7539).
+    const localCmd = (f) => (spec.nullJs ? null : `/LOCAL/node ${targetDir}/hooks/${f}`);
+    const localShellCmd = (f) => (spec.nullSh ? null : `/LOCAL/bash ${targetDir}/hooks/${f}`);
     const hookOpts = {
       portableHooks: Boolean(spec.portableHooks),
       runtime: rt.id,
@@ -111,7 +111,7 @@ function runOne(rt, spec, apply = applySettingsJsonHooks) {
     const build = (f) => {
       if (spec.nullJs && f.endsWith('.js')) return null;
       if (spec.nullSh && f.endsWith('.sh')) return null;
-      return `/GLOBAL/${f.endsWith('.sh') ? 'bash' : 'node'} "${targetDir}/hooks/${f}"`;
+      return `/GLOBAL/${f.endsWith('.sh') ? 'bash' : 'node'} ${targetDir}/hooks/${f}`;
     };
     const cmdFor = (f) => (spec.isGlobal ? build(f) : f.endsWith('.sh') ? localShellCmd(f) : localCmd(f));
 
