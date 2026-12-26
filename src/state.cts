@@ -192,7 +192,7 @@ const { getFieldClassification, getFrontmatterBodySource, frontmatterKeyForBodyF
 // diffs against — see `declaredLeavesOf` below.
 const { FIELD_CLASSIFICATION } = stateTransitionMod;
 // #7461: the one reading and comparison of phase ids.
-const { statePhaseId, sameStatePhase, statePointerPhases, unpaddedPhaseId } = stateTransitionMod;
+const { statePhaseId, sameStatePhase, statePointerPhases } = stateTransitionMod;
 type StateTransitionIntent = stateTransitionMod.StateTransitionIntent;
 type StateTransitionDeps = stateTransitionMod.StateTransitionDeps;
 type StateTransitionResult = stateTransitionMod.StateTransitionResult;
