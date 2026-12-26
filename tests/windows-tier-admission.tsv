@@ -13,6 +13,8 @@ tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
 tests/adr-612-bracket-write-path.test.cjs	baseline (#6551)
 tests/adr-index-gate.test.cjs	baseline (#6551)
 tests/agent-install-check.test.cjs	baseline (#6551)
+tests/agent-model-check.process.test.cjs	#5328: holds the hook-process cases that ADR-6315 puts in a process file; its stdin session id, `.gsd/.gitignore` and exit-code cases run on win32
+tests/agent-model-check.test.cjs	#5328: joins the tier: its `init --ws` case with a junction as the workstream directory is real Windows signal
 tests/agent-skills.test.cjs	baseline (#6551)
 tests/antigravity-hooks-json-6648.test.cjs	#6648: joins the tier: runs the real installer and hook adapter as child processes, so command quoting and home paths are real OS signal
 tests/args-terminator-nonce.test.cjs	baseline (#6551)

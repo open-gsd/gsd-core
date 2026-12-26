@@ -90,9 +90,9 @@ function hasNativeModelAliases(runtime: string): boolean {
 // defaults is ignored by native-alias runtimes. Workstream/project-scope aware
 // via the Config Value Resolution Module (#6030): the producing layer says whether the
 // "omit" came from the project (workstream or root) or only from the global defaults.
-function projectExplicitlySetsOmit(ctx: ProjectContext): boolean {
+function projectExplicitlySetsOmit(ctx: ProjectContext, workstream?: string | null): boolean {
   const cwd = ctx.projectRoot;
-  const resolved = resolveConfigValue('resolve_model_ids', { cwd, family: 'A' });
+  const resolved = resolveConfigValue('resolve_model_ids', { cwd, family: 'A', workstream });
   return resolved.found && (resolved.layer === 'workstream' || resolved.layer === 'root') && resolved.value === 'omit';
 }
 
@@ -572,9 +572,10 @@ function resolveModelOverride(config: Record<string, unknown>, agentType: string
   return mapClaudeOverrideForRuntime(override as string, activeRuntime(), agentType);
 }
 
-function resolveModelInternal(ctx: ProjectContext, agentType: string): string {
+// `loadOptions` reaches loadConfig: a read-only caller (the #5328 hook) passes `{ persist: false }`.
+function resolveModelInternal(ctx: ProjectContext, agentType: string, loadOptions: Record<string, unknown> = {}): string {
   requireProjectContext(ctx, 'resolveModelInternal');
-  const config = loadConfig(ctx);
+  const config = loadConfig(ctx, loadOptions);
 
   // 1. Per-agent override (#2041: map Claude full IDs → Agent-tool aliases on
   // the claude runtime, mirroring the model_policy path #1144; non-Claude
@@ -656,7 +657,7 @@ function resolveModelInternal(ctx: ProjectContext, agentType: string): string {
   // materialized by the #4717 fill: step 3 reads the active runtime's tier
   // map, but only outranks the omit gate when that key canonicalizes to a
   // recognised non-Claude runtime.
-  const omitApplies = omitAppliesFor(ctx, config, activeRuntime);
+  const omitApplies = omitAppliesFor(ctx, config, activeRuntime, loadOptions['workstream'] as string | null | undefined);
   // CANONICALIZED, not the raw field. Comparing the raw value against the literal
   // 'claude' made every spelling that is not exactly that string count as a
   // non-Claude opt-in and outrank the omit gate: `runtime:"Claude"`,
@@ -884,9 +885,9 @@ function dynamicRoutingModel(
  * native-alias runtime ignores an "omit" that came only from the shared
  * ~/.gsd/defaults.json (#2297).
  */
-function omitAppliesFor(ctx: ProjectContext, config: Record<string, unknown>, activeRuntime: string): boolean {
+function omitAppliesFor(ctx: ProjectContext, config: Record<string, unknown>, activeRuntime: string, workstream?: string | null): boolean {
   return config['resolve_model_ids'] === 'omit'
-    && (projectExplicitlySetsOmit(ctx) || !hasNativeModelAliases(activeRuntime));
+    && (projectExplicitlySetsOmit(ctx, workstream) || !hasNativeModelAliases(activeRuntime));
 }
 
 /**
@@ -1254,6 +1255,7 @@ export = {
   hasNativeModelAliases,
   resolveTierEntry,
   CLAUDE_AGENT_ALIASES,
+  CLAUDE_POLICY_ID_TO_ALIAS,
   resolveModelPolicy,
   resolveModelInternal,
   resolveModelOverride,

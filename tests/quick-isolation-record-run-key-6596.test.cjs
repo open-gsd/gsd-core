@@ -30,6 +30,7 @@ const {
 const { parseDispatchIdentity, renderDispatchIdentityMarker } = require('../hooks/lib/dispatch-identity.js');
 const guard = require('../hooks/gsd-agent-isolation-guard.js');
 const cursor = require('../hooks/gsd-cursor-subagent-start.js');
+const { assertModelGuardPinnedOff } = require('./helpers/agent-isolation-guard-fixtures.cjs');
 
 const REPO = path.join(__dirname, '..');
 const QUICK_MD = 'gsd-core/workflows/quick.md';
@@ -91,7 +92,7 @@ function withoutFlag(argv, flag) {
 function withRecord({ args }, fn) {
   const project = createFixture({ prefix: 'gsd-6596-', planning: true, git: true, projectDoc: false });
   try {
-    fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude' }));
+    fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude', hooks: { agent_model_guard: false } }));
     const env = { ...homeSandboxEnv(project), GSD_TEST_MODE: '1', GSD_NOW_MS: String(WRITTEN_AT) };
     const r = runGsdTools(args, project, env);
     assert.ok(r.success, r.error);
@@ -117,6 +118,10 @@ const verdictOf = (v) => ({ guard: v.guard, cursor: v.cursor });
 describe('quick run key: the record and the executor marker carry one key (#6596 rows 1-4)', () => {
   const keyedArgs = liftForceArgv(QUICK_ID);
   const prompt = executorPrompt(liftMarker(QUICK_ID));
+
+  test('the pinned config switches the #5328 model guard off, so the verdicts below are the isolation ones', () => {
+    withRecord({ args: keyedArgs }, assertModelGuardPinnedOff);
+  });
 
   test('the keyed record governs the same run inside the trust window (1 and 9 minutes)', () => {
     withRecord({ args: keyedArgs }, (project) => {
@@ -182,7 +187,7 @@ describe('quick run key: nothing else is let through (#6596 rows 5-9)', () => {
     const answer = (phase, prompt) => {
       const project = createFixture({ prefix: 'gsd-6596-', planning: true, git: true, projectDoc: false });
       try {
-        fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude' }));
+        fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude', hooks: { agent_model_guard: false } }));
         fs.mkdirSync(path.join(project, KEYED_SENTINEL_DIR), { recursive: true });
         fs.writeFileSync(path.join(project, SENTINEL_RELATIVE_PATH), record(phase));
         if (phase) fs.writeFileSync(path.join(project, KEYED_SENTINEL_DIR, `${phase}.json`), record(phase));

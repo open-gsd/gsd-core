@@ -516,6 +516,14 @@ describe('#2481 — ADR-443 mechanism callers, as they actually exist', () => {
     );
   });
 
+  // allow-test-rule: source-text-is-the-product see #5328
+  test('quota recovery text names resolve-execution again between the backoff sleep and the re-dispatch (#5328)', () => {
+    const step = quotaRecovery.slice(
+      quotaRecovery.indexOf('- **`ESCALATED == "true"`**'), quotaRecovery.indexOf('- **`EXHAUSTED == "true"`**'),
+    );
+    assert.match(step, /sleep "\$RETRY_AFTER"[\s\S]{0,400}`resolve-execution`[\s\S]{0,400}re-dispatch/);
+  });
+
   /**
    * Does this text invoke `resolve-execution` with an invocation-time effort override (#2475)?
    *

@@ -19,6 +19,8 @@ module.exports = {
   "tests/adr-parser.unit.test.cjs",
   "tests/agent-install-check.test.cjs",
   "tests/agent-install-validation.test.cjs",
+  "tests/agent-model-check.process.test.cjs",
+  "tests/agent-model-check.test.cjs",
   "tests/agent-skills.test.cjs",
   "tests/antigravity-hooks-json-6648.test.cjs",
   "tests/api-coverage.test.cjs",
