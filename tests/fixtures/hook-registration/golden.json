@@ -3013,6 +3013,346 @@
    "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ⚠  PreToolUse: the gsd-prompt-guard.js entry has a timeout of 90 s, below GSD's 120 s — left as it is\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
    "stderr": ""
   },
+  "local/seed-another-folder": {
+   "settings": {
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-prompt-guard.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Write",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-write-guard.js",
+         "timeout": 5
+        },
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-write-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-prompt-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-read-guard.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-workflow-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-worktree-path-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-agent-isolation-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-secret-read-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "PostToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-context-monitor.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "matcher": "Read",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-read-injection-scanner.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash <OTHER>/hooks/gsd-session-state.sh"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-check-update.js"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-path-export.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ⚠  PostToolUse: a hook calls gsd-context-monitor.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ⚠  PreToolUse: a hook calls gsd-prompt-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ⚠  PreToolUse: a hook calls gsd-write-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated write guard registration (#7539)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ⚠  SessionStart: a hook calls gsd-session-state.sh in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stderr": ""
+  },
+  "global/seed-another-folder": {
+   "settings": {
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-prompt-guard.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Write",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-write-guard.js",
+         "timeout": 5
+        },
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-write-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-prompt-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-read-guard.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-workflow-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-worktree-path-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-agent-isolation-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "PostToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-context-monitor.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "matcher": "Read",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-read-injection-scanner.js",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash <OTHER>/hooks/gsd-session-state.sh"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-check-update.js"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-path-export.js\"",
+         "timeout": 5
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ⚠  PostToolUse: a hook calls gsd-context-monitor.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ⚠  PreToolUse: a hook calls gsd-prompt-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ⚠  PreToolUse: a hook calls gsd-write-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated write guard registration (#7539)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stderr": "  ⚠  Skipped commit validation hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped graphify auto-update hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped session state hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped phase boundary hook — Bash executable path unavailable (#3393)"
+  },
   "local/seed-user-hooks-only": {
    "settings": {
     "hooks": {
@@ -11198,6 +11538,512 @@
    "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ⚠  PreToolUse: the gsd-prompt-guard.js entry has a timeout of 90 s, below GSD's 120 s — left as it is\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
+  "local/seed-another-folder": {
+   "settings": {
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-prompt-guard.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Write",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-write-guard.js",
+         "timeout": 5
+        },
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-write-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-prompt-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-read-guard.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-workflow-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-worktree-path-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-agent-isolation-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-secret-read-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "PostToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-context-monitor.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "matcher": "Read",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-read-injection-scanner.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash <OTHER>/hooks/gsd-session-state.sh"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-check-update.js"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-path-export.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "clear",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-resume-hook.js",
+         "timeout": 30
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
+        }
+       ]
+      }
+     ],
+     "SubagentStop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "Stop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-pause-hook.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "PreCompact": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "FileChanged": [
+      {
+       "matcher": "config.json",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-config-reload.js",
+         "timeout": 8
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Configured context window monitor hook\n  ⚠  PostToolUse: a hook calls gsd-context-monitor.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ⚠  PreToolUse: a hook calls gsd-prompt-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ⚠  PreToolUse: a hook calls gsd-write-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated write guard registration (#7539)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ⚠  SessionStart: a hook calls gsd-session-state.sh in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stderr": ""
+  },
+  "global/seed-another-folder": {
+   "settings": {
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-prompt-guard.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Write",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-write-guard.js",
+         "timeout": 5
+        },
+        {
+         "type": "command",
+         "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-write-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-prompt-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-read-guard.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-workflow-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-worktree-path-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-agent-isolation-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-secret-read-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "PostToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-context-monitor.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "matcher": "Read",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-read-injection-scanner.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"<TARGET>/hooks/gsd-graphify-update.sh\"",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"<TARGET>/hooks/gsd-phase-boundary.sh\"",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash <OTHER>/hooks/gsd-session-state.sh"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-check-update.js"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-path-export.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "clear",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-resume-hook.js",
+         "timeout": 30
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"<TARGET>/hooks/gsd-session-state.sh\""
+        }
+       ]
+      }
+     ],
+     "SubagentStop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "Stop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-pause-hook.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "PreCompact": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "FileChanged": [
+      {
+       "matcher": "config.json",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-config-reload.js",
+         "timeout": 8
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)\n  ✓ Configured context window monitor hook\n  ⚠  PostToolUse: a hook calls gsd-context-monitor.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ⚠  PreToolUse: a hook calls gsd-prompt-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ⚠  PreToolUse: a hook calls gsd-write-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated write guard registration (#7539)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ⚠  SessionStart: a hook calls gsd-session-state.sh in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stderr": ""
+  },
   "local/seed-user-hooks-only": {
    "settings": {
     "hooks": {
@@ -15259,6 +16105,434 @@
    "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ⚠  PreToolUse: the gsd-prompt-guard.js entry has a timeout of 90 s, below GSD's 120 s — left as it is\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
+  "local/seed-another-folder": {
+   "settings": {
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-prompt-guard.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Write",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-write-guard.js",
+         "timeout": 5
+        },
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-write-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-prompt-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-read-guard.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-workflow-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-worktree-path-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-agent-isolation-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-secret-read-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "PostToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-context-monitor.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "matcher": "Read",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-read-injection-scanner.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash <OTHER>/hooks/gsd-session-state.sh"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-check-update.js"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-path-export.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
+        }
+       ]
+      }
+     ],
+     "SubagentStop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "Stop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "PreCompact": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "SubagentStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ⚠  PostToolUse: a hook calls gsd-context-monitor.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ⚠  PreToolUse: a hook calls gsd-prompt-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ⚠  PreToolUse: a hook calls gsd-write-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated write guard registration (#7539)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ⚠  SessionStart: a hook calls gsd-session-state.sh in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stderr": ""
+  },
+  "global/seed-another-folder": {
+   "settings": {
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-prompt-guard.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Write",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-write-guard.js",
+         "timeout": 5
+        },
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-write-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-prompt-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-read-guard.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-workflow-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-worktree-path-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-agent-isolation-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "PostToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-context-monitor.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "matcher": "Read",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-read-injection-scanner.js",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash <OTHER>/hooks/gsd-session-state.sh"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-check-update.js"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-path-export.js\"",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SubagentStop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "Stop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "PreCompact": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "SubagentStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ⚠  PostToolUse: a hook calls gsd-context-monitor.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ⚠  PreToolUse: a hook calls gsd-prompt-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ⚠  PreToolUse: a hook calls gsd-write-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated write guard registration (#7539)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stderr": "  ⚠  Skipped commit validation hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped graphify auto-update hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped session state hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped phase boundary hook — Bash executable path unavailable (#3393)"
+  },
   "local/seed-user-hooks-only": {
    "settings": {
     "hooks": {
@@ -18487,6 +19761,346 @@
    },
    "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ⚠  PreToolUse: the gsd-prompt-guard.js entry has a timeout of 90 s, below GSD's 120 s — left as it is\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
    "stderr": ""
+  },
+  "local/seed-another-folder": {
+   "settings": {
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-prompt-guard.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Write",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-write-guard.js",
+         "timeout": 5
+        },
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-write-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-prompt-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-read-guard.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-workflow-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-worktree-path-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-agent-isolation-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-secret-read-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "PostToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-context-monitor.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "matcher": "Read",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-read-injection-scanner.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash <OTHER>/hooks/gsd-session-state.sh"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-check-update.js"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-path-export.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ⚠  PostToolUse: a hook calls gsd-context-monitor.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ⚠  PreToolUse: a hook calls gsd-prompt-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ⚠  PreToolUse: a hook calls gsd-write-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated write guard registration (#7539)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ⚠  SessionStart: a hook calls gsd-session-state.sh in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stderr": ""
+  },
+  "global/seed-another-folder": {
+   "settings": {
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-prompt-guard.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Write",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-write-guard.js",
+         "timeout": 5
+        },
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-write-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-prompt-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-read-guard.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-workflow-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-worktree-path-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-agent-isolation-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "PostToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-context-monitor.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "matcher": "Read",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-read-injection-scanner.js",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash <OTHER>/hooks/gsd-session-state.sh"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-check-update.js"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-path-export.js\"",
+         "timeout": 5
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ⚠  PostToolUse: a hook calls gsd-context-monitor.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ⚠  PreToolUse: a hook calls gsd-prompt-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ⚠  PreToolUse: a hook calls gsd-write-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated write guard registration (#7539)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stderr": "  ⚠  Skipped commit validation hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped graphify auto-update hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped session state hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped phase boundary hook — Bash executable path unavailable (#3393)"
   },
   "local/seed-user-hooks-only": {
    "settings": {
@@ -22486,6 +24100,434 @@
    },
    "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Updated prompt injection guard registration (#7539)\n  ⚠  PreToolUse: the gsd-prompt-guard.js entry has a timeout of 90 s, below GSD's 120 s — left as it is\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
+  },
+  "local/seed-another-folder": {
+   "settings": {
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-prompt-guard.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Write",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-write-guard.js",
+         "timeout": 5
+        },
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-write-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-prompt-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-read-guard.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-workflow-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-worktree-path-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-agent-isolation-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-secret-read-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-validate-commit.sh",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "PostToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-context-monitor.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "matcher": "Read",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-read-injection-scanner.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash <OTHER>/hooks/gsd-session-state.sh"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-check-update.js"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-path-export.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
+        }
+       ]
+      }
+     ],
+     "SubagentStop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "Stop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "PreCompact": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "SubagentStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/LOCAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ⚠  PostToolUse: a hook calls gsd-context-monitor.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ⚠  PreToolUse: a hook calls gsd-prompt-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ⚠  PreToolUse: a hook calls gsd-write-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated write guard registration (#7539)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured commit validation hook (opt-in via config)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ⚠  SessionStart: a hook calls gsd-session-state.sh in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stderr": ""
+  },
+  "global/seed-another-folder": {
+   "settings": {
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-prompt-guard.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Write",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-write-guard.js",
+         "timeout": 5
+        },
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-write-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-prompt-guard.js",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-read-guard.js",
+         "timeout": 5
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-workflow-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Write|Edit|MultiEdit",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-worktree-path-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-agent-isolation-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "PostToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "node <OTHER>/hooks/gsd-context-monitor.js"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Edit|Write|MultiEdit|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      },
+      {
+       "matcher": "Read",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-read-injection-scanner.js",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash <OTHER>/hooks/gsd-session-state.sh"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-check-update.js"
+        }
+       ]
+      },
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-path-export.js\"",
+         "timeout": 5
+        }
+       ]
+      }
+     ],
+     "SubagentStop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "Stop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "PreCompact": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ],
+     "SubagentStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/GLOBAL/node <TARGET>/hooks/gsd-context-monitor.js",
+         "timeout": 10
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ⚠  PostToolUse: a hook calls gsd-context-monitor.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ⚠  PreToolUse: a hook calls gsd-prompt-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated prompt injection guard registration (#7539)\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ⚠  PreToolUse: a hook calls gsd-write-guard.js in another folder — GSD registered its own beside it and left that hook unchanged, so the script may run twice\n  ✓ Updated write guard registration (#7539)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stderr": "  ⚠  Skipped commit validation hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped graphify auto-update hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped session state hook — Bash executable path unavailable (#3393)\n  ⚠  Skipped phase boundary hook — Bash executable path unavailable (#3393)"
   },
   "local/seed-user-hooks-only": {
    "settings": {

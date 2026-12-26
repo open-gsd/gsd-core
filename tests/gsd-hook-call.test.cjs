@@ -20,8 +20,9 @@ const { FIXTURE_HOOK_TIMEOUT_SECONDS } = require('./helpers/timeouts.cjs');
 const { isManagedHookCommand } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const {
   applySettingsJsonHooks, buildHookCommand, reconcileManagedShellHookCommands, registersHook,
+  rewriteLegacyManagedNodeHookCommands,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
-const { gsdHookCallFile, gsdHookWorks } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
+const { gsdHookCallFile, gsdHookCallPath, gsdHookWorks } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const { cleanupOrphanedHooks } = require('../bin/install.js');
 
 const CHAIN = String.raw`"$(for n in "/usr/local/bin/node" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${'${n#/}'}" != "$n" ] || [ "${'${n#?:}'}" != "$n" ]; } && printf '%s' "$n" && break; done)"`;
@@ -816,10 +817,10 @@ describe('the Windows .sh reconcile takes this install\'s scripts only (#3329, #
       { platform: 'win32', runtime: 'claude', installDir, isGlobal: true });
     return settings.hooks.SessionStart.flatMap((g) => g.hooks.map((h) => h.command));
   };
-  const other = 'bash "C:/v/.claude/hooks/gsd-session-state.sh"';
   const legacy = `bash "${installDir}/hooks/gsd-session-state.sh"`;
 
-  test('another folder\'s call stays as written', () => {
+  test('another folder\'s existing script stays as written', (t) => {
+    const other = `bash "${slashed(otherScript(sandbox(t), 'gsd-session-state.sh'))}"`;
     assert.deepStrictEqual(run(other, legacy), [other, expected]);
   });
   test('it never leaves two equal commands', () => {
@@ -845,4 +846,280 @@ describe('Codex install keeps a config.toml call of another folder\'s script (#7
       assert.strictEqual(held(), exists);
     });
   }
+});
+
+// The budget an older installer gave a blocking guard (#3981).
+const LEGACY_GUARD_BUDGET_S = 5;
+
+// Every place that changes a hook asks whether it is this install's: a script under its folder or one that is gone.
+// Another folder's script and an unreadable path are not. Each place below fails here when it does not ask.
+const KINDS = [
+  { kind: 'own', ours: true },
+  { kind: 'dead', ours: true },
+  { kind: 'another folder', ours: false },
+  { kind: 'unresolved', ours: false },
+];
+
+/** A config folder with `file` in its hooks, and the path of `file` of each kind. */
+function installWith(t, file) {
+  const root = sandbox(t);
+  const configDir = path.join(root, '.claude');
+  fs.mkdirSync(path.join(configDir, 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'hooks', file), '');
+  return { root, configDir, at: (kind) => pathOfKind(root, configDir, kind, file) };
+}
+
+function pathOfKind(root, configDir, kind, file) {
+  if (kind === 'own') return slashed(path.join(configDir, 'hooks', file));
+  if (kind === 'dead') return slashed(path.join(root, 'nowhere', 'hooks', file));
+  if (kind === 'another folder') return slashed(otherScript(root, file));
+  return `$TEAM_HOOKS/hooks/${file}`;
+}
+
+/** The hook tables over `hooks`, with no command to register unless `commands` gives one. */
+function applyTables(t, configDir, hooks, { commands = {}, ...extra } = {}) {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const settings = { hooks };
+  applySettingsJsonHooks(settings, {
+    runtime: 'claude', isGlobal: true, targetDir: configDir, postToolEvent: 'PostToolUse', hookEvents: 'claude',
+    extendedHookEvents: [], hooksSurface: 'settings-json', hookOpts: { runtime: 'claude', platform: 'linux' },
+    localCmd: () => null, localShellCmd: () => null, ...commands, ...extra,
+  });
+  return settings;
+}
+
+const hookOf = (command, extra = {}) => ({ type: 'command', command, ...extra });
+// By path, not by command: this install's own entry may be rewritten to the command written today.
+const entriesOf = (settings, event, script) => (settings.hooks[event] || [])
+  .flatMap((g) => g.hooks.map((hook) => ({ group: g, hook }))).filter(({ hook }) => hook.command.includes(script));
+
+const PLACES = [
+  {
+    place: 'the node runner rewrite',
+    file: 'gsd-write-guard.js',
+    changes: (t, { configDir }, script) => {
+      const settings = { hooks: { PreToolUse: [{ hooks: [hookOf(`/opt/pinned/bin/node "${script}"`)] }] } };
+      return rewriteLegacyManagedNodeHookCommands(settings, '"/usr/bin/node"',
+        { platform: 'linux', runtime: 'claude', installDir: configDir, isGlobal: true });
+    },
+  },
+  {
+    place: 'the Windows .sh reconcile',
+    file: 'gsd-session-state.sh',
+    changes: (t, { configDir }, script) => reconcileManagedShellHookCommands(
+      { hooks: { SessionStart: [{ hooks: [hookOf(`bash "${script}"`)] }] } },
+      { 'gsd-session-state.sh': `"${slashed(configDir)}/hooks/gsd-session-state.sh"` },
+      { platform: 'win32', runtime: 'claude', installDir: configDir, isGlobal: true }),
+  },
+  {
+    place: 'the blocking guard budget (#3981)',
+    file: 'gsd-write-guard.js',
+    changes: (t, { configDir }, script) => {
+      const command = `node "${script}"`;
+      const settings = applyTables(t, configDir, { PreToolUse: [{ matcher: 'Write', hooks: [hookOf(command, { timeout: LEGACY_GUARD_BUDGET_S })] }] });
+      return entriesOf(settings, 'PreToolUse', script)[0].hook.timeout !== LEGACY_GUARD_BUDGET_S;
+    },
+  },
+  {
+    place: 'the matcher repair',
+    file: 'gsd-prompt-guard.js',
+    changes: (t, { configDir }, script) => {
+      const command = `node "${script}"`;
+      const settings = applyTables(t, configDir, { PreToolUse: [{ matcher: 'Edit', hooks: [hookOf(command)] }] });
+      return entriesOf(settings, 'PreToolUse', script)[0].group.matcher !== 'Edit';
+    },
+  },
+  {
+    place: 'the matcher an older installer omitted, beside an own call in one group',
+    file: 'gsd-context-monitor.js',
+    changes: (t, { configDir }, script) => {
+      const command = `bun "${script}"`;
+      const own = `node "${slashed(configDir)}/hooks/gsd-context-monitor.js"`;
+      const settings = applyTables(t, configDir, { PostToolUse: [{ hooks: [hookOf(own), hookOf(command)] }] },
+        { commands: { contextMonitorCommand: own } });
+      return entriesOf(settings, 'PostToolUse', script).find(({ hook }) => hook.command.startsWith('bun')
+        || script.startsWith(slashed(configDir))).group.matcher !== undefined;
+    },
+  },
+  {
+    place: 'the repeated-call drop',
+    file: 'gsd-check-update.js',
+    changes: (t, { configDir }, script) => {
+      const command = `node "${script}"`;
+      const settings = applyTables(t, configDir, { SessionStart: [{ hooks: [hookOf(command), hookOf(command)] }] });
+      return entriesOf(settings, 'SessionStart', script).length !== 2;
+    },
+  },
+  {
+    place: 'the context monitor removal (#4840)',
+    file: 'gsd-context-monitor.js',
+    changes: (t, { configDir }, script) => {
+      const command = `node "${script}"`;
+      const settings = applyTables(t, configDir, { PostToolUse: [{ hooks: [hookOf(command)] }] }, { contextWarnings: false });
+      return entriesOf(settings, 'PostToolUse', script).length === 0;
+    },
+  },
+  {
+    place: 'the retired hook removal',
+    file: 'gsd-notify.sh',
+    changes: (t, { configDir }, script) => {
+      t.mock.method(console, 'log', () => {});
+      const settings = { hooks: { Stop: [{ hooks: [hookOf(`bash "${script}"`)] }] } };
+      return cleanupOrphanedHooks(settings, { installDir: configDir, isGlobal: true }).hooks === undefined;
+    },
+  },
+];
+
+describe('every place that changes a hook asks whether it is this install\'s (#7539)', () => {
+  for (const { place, file, changes } of PLACES) {
+    for (const { kind, ours } of KINDS) {
+      test(`${place}, ${kind}: ${ours ? 'changed' : 'left'}`, (t) => {
+        const install = installWith(t, file);
+        assert.strictEqual(changes(t, install, install.at(kind)), ours);
+      });
+    }
+  }
+
+  // The installer's own places, each over one settings.json or config.toml that holds a call of every kind.
+  const calls = (root, configDir, file) => KINDS.map(({ kind }) => `node "${pathOfKind(root, configDir, kind, file)}"`);
+
+  test('#338 move: only this install\'s calls leave the shared settings.json, a dead one only from its own folder', (t) => {
+    const root = sandbox(t);
+    const local = () => runMinimalInstall({ runtime: 'claude', scope: 'local', root, extraArgs: ['--no-sdk'] });
+    const { configDir } = local();
+    const [own, deadOutside, other, unresolved] = calls(root, configDir, 'gsd-write-guard.js');
+    const deadInside = `node "${slashed(configDir)}/old/hooks/gsd-write-guard.js"`;
+    const statusLine = hookOf(`node "${pathOfKind(root, configDir, 'another folder', 'gsd-statusline.js')}"`);
+    const shared = path.join(configDir, 'settings.json');
+    writeJson(shared, { statusLine, hooks: { PreToolUse: [{ matcher: 'Write',
+      hooks: [own, deadInside, deadOutside, other, unresolved].map((command) => hookOf(command)) }] } });
+
+    local();
+
+    const left = readJson(shared);
+    assert.deepStrictEqual(commandsOf(left), [deadOutside, other, unresolved]);
+    assert.deepStrictEqual(left.statusLine, statusLine);
+  });
+
+  test('a retired hook leaves the shared settings.json only when it is this install\'s', (t) => {
+    const root = sandbox(t);
+    const local = () => runMinimalInstall({ runtime: 'claude', scope: 'local', root, extraArgs: ['--no-sdk'] });
+    const { configDir } = local();
+    const commands = calls(root, configDir, 'gsd-notify.sh').map((c) => c.replace(/^node/, 'bash'));
+    const deadInside = `bash "${slashed(configDir)}/hooks/gsd-notify.sh"`;
+    const shared = path.join(configDir, 'settings.json');
+    writeJson(shared, { hooks: { Stop: [{ hooks: [deadInside, ...commands.slice(1)].map((c) => hookOf(c)) }] } });
+
+    local();
+
+    assert.deepStrictEqual(commandsOf(readJson(shared)), commands.slice(1));
+  });
+
+  for (const [name, args] of [['uninstall', ['--uninstall']], ['the Antigravity settings.json prune (#6648)', []]]) {
+    test(`${name}: only this install's calls go`, (t) => {
+      const root = sandbox(t);
+      const runtime = args.length ? 'claude' : 'antigravity';
+      const global = (extraArgs) => runMinimalInstall({ runtime, scope: 'global', root, extraArgs: ['--no-sdk', ...extraArgs] });
+      const { configDir } = global([]);
+      const all = calls(root, configDir, 'gsd-write-guard.js');
+      const file = path.join(configDir, 'settings.json');
+      const settings = fs.existsSync(file) ? readJson(file) : {};
+      writeJson(file, { ...settings, hooks: { PreToolUse: [{ matcher: 'Write', hooks: all.map((c) => hookOf(c)) }] } });
+
+      global(args);
+
+      assert.deepStrictEqual(commandsOf(readJson(file)).filter((c) => all.includes(c)), all.slice(2));
+    });
+  }
+
+  test('the Codex config.toml strip takes this install\'s calls only', (t) => {
+    const root = sandbox(t);
+    const { configDir } = install(root, 'codex');
+    const all = calls(root, configDir, 'gsd-check-update.js');
+    const config = path.join(configDir, 'config.toml');
+    fs.appendFileSync(config, all.map((c) => `\n[[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = '${c}'\n`).join(''));
+
+    install(root, 'codex', ['--uninstall']);
+
+    const left = fs.existsSync(config) ? fs.readFileSync(config, 'utf8') : '';
+    assert.deepStrictEqual(all.map((c) => left.includes(`'${c}'`)), [false, false, true, true]);
+  });
+});
+
+describe('a runtime whose two scopes share one settings.json, project = home folder (#7539)', () => {
+  test('a global uninstall takes the local install\'s calls with their scripts, and keeps a project\'s own', (t) => {
+    const root = sandbox(t);
+    const run = (scope, extra = []) => runMinimalInstall({ runtime: 'qwen', scope, root, extraArgs: ['--no-sdk', ...extra] });
+    run('local');
+    const { configDir } = run('global');
+    const file = path.join(configDir, 'settings.json');
+    const settings = readJson(file);
+    const kept = [
+      'node "$CLAUDE_PROJECT_DIR"/tools/hooks/gsd-write-guard.js',
+      `node "${slashed(otherScript(root, 'gsd-write-guard.js'))}"`,
+    ];
+    settings.hooks.PreToolUse.push({ matcher: 'Bash', hooks: kept.map((c) => hookOf(c)) });
+    writeJson(file, settings);
+
+    run('global', ['--uninstall']);
+
+    assert.deepStrictEqual(commandsOf(readJson(file)), kept);
+  });
+});
+
+describe('what the last review asked (#7539)', () => {
+  for (const [name, extra] of [['with an `if`', { if: 'Write(x)' }], ['that is async', { async: true }]]) {
+    test(`an own guard entry ${name}: GSD adds its own and says the script may run twice`, (t) => {
+      const root = sandbox(t);
+      install(root, 'claude');
+      const settings = readJson(claudeSettings(root));
+      const own = hooksOf(settings).find(({ hook }) => hook.command.includes('gsd-write-guard.js')).hook;
+      settings.hooks = { PreToolUse: [{ matcher: 'Write', hooks: [{ ...own, ...extra }] }] };
+      writeJson(claudeSettings(root), settings);
+
+      const { stdout } = install(root, 'claude');
+
+      assert.strictEqual(printed(stdout, 'gsd-write-guard.js', 'under a condition or in the background', 'run twice').length, 1,
+        stdout);
+    });
+  }
+
+  for (const [name, value] of [['a string', '1'], ['null', null]]) {
+    test(`a guard timeout that is ${name} stays, with a line`, (t) => {
+      const root = sandbox(t);
+      install(root, 'claude');
+      const settings = readJson(claudeSettings(root));
+      const guard = (from) => hooksOf(from).find(({ hook }) => hook.command.includes('gsd-write-guard.js')).hook;
+      guard(settings).timeout = value;
+      writeJson(claudeSettings(root), settings);
+
+      const { stdout } = install(root, 'claude');
+
+      assert.strictEqual(guard(readJson(claudeSettings(root))).timeout, value);
+      assert.strictEqual(printed(stdout, 'gsd-write-guard.js', 'not a number').length, 1, stdout);
+    });
+  }
+
+  for (const execPath of ['/opt/a"b/node', '/opt/a\\"b/node', '/opt/"/node']) {
+    test(`the command built with the node path ${execPath} is read back`, () => {
+      for (const configDir of ['/u/.claude', '/u/a"b/.claude']) {
+        const command = buildHookCommand(configDir, 'gsd-write-guard.js', { platform: 'darwin', runtime: 'claude', execPath });
+        assert.notStrictEqual(gsdHookCallPath({ command }, { installDir: configDir }), null, command);
+      }
+    });
+  }
+
+  test('a hooks folder linked elsewhere still holds this install\'s scripts', { skip: process.platform === 'win32' }, (t) => {
+    const root = sandbox(t);
+    const configDir = path.join(root, '.claude');
+    fs.mkdirSync(path.join(root, 'dotfiles'), { recursive: true });
+    fs.mkdirSync(configDir);
+    fs.symlinkSync(path.join(root, 'dotfiles'), path.join(configDir, 'hooks'));
+    fs.writeFileSync(path.join(configDir, 'hooks', 'gsd-write-guard.js'), '');
+    const settings = { hooks: { PreToolUse: [{ hooks: [hookOf(`/opt/pinned/bin/node "${configDir}/hooks/gsd-write-guard.js"`)] }] } };
+
+    assert.strictEqual(rewriteLegacyManagedNodeHookCommands(settings, '"/usr/bin/node"',
+      { platform: 'linux', runtime: 'claude', installDir: configDir, isGlobal: true }), true);
+  });
 });
