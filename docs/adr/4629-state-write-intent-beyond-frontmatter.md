@@ -460,25 +460,24 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   |---|---|---|
   | yes | no, or the same value | what the lines say |
   | yes | another value | what the written line says, if the sync reads that line first or only it stands in Current Position; otherwise the write is refused |
-  | no | yes, in Current Position or under the written line's own heading | what the other line says, also when it has the same label |
-  | no | yes, elsewhere, and the sync read the key from that line before the write and still does | the stored value stays |
-  | no | no such line, and the written line gave it before | nothing: the key is removed; `status`, `last_activity` and `progress.total_phases` stay |
-  | no | no such line, and it did not give it before | the stored value stays |
+  | no | | what the sync makes of the same command on a line spelled `Field: value`, as before |
 
-  The first row that fits decides. "Another line" means a line the sync reads: not one spelled `**Field**: value` that
-  this command did not write. So emptying a line does not bring in an archived value, and it does not remove a phase
-  that a header line such as `**Current Phase:** 1` above Current Position still gives. A conflict on
-  `progress.total_phases`, which the sync recounts, is refused only when the key would change.
+  "Another line" means a line the sync reads: not one spelled `**Field**: value` that this command did not write. A
+  conflict on `progress.total_phases`, which the sync recounts, is refused only when the key would change. A line
+  without a value gives nothing: an emptied one, or `Phase: Not started`, which has no number. Values are compared by
+  what the key becomes: `Executing Phase 1` and `In progress` are one status, `01` and `1` one phase.
 
-  A line without a value gives nothing. Values are compared by what the key becomes: `Executing Phase 1` and
-  `In progress` are one status, `01` and `1` one phase. The command runs the sync on the changed file and on a copy without the stored keys and without the lines that the written one
-  goes before, and sets the keys that differ. So a key that an earlier write left outdated is corrected, also when the
-  line already had the given text. When only the written line stands in Current Position, the next `state sync`
-  that writes takes the other line again, as before. `**Progress**:` is always refused, because the sync counts and
-  draws that field itself.
+  The command runs the sync on the changed file and on a copy without the stored keys and without the lines that the
+  written one goes before, and sets the keys that differ. So a key that an earlier write left outdated is corrected,
+  also when the line already had the given text. When only the written line stands in Current Position, the next
+  `state sync` that writes takes the other line again, as before. `**Progress**:` is always refused, because the sync
+  counts and draws that field itself.
+
+  Own rules for lines without a value were tried and dropped: which other line should then count, and whether the
+  stored key should stay, had a wrong answer for some file each time. The issue asks for written values only.
 - **Second keys.** `Phase` also feeds the phase's name, `Last Activity` its description. They never cause a refusal: where
   another line gives a different one, the sync's reading stands. A name that no line gives goes when the phase changes and
-  stays when it does not, also when its own line was emptied. `Current Phase` feeds only the number, `Paused At` only
+  stays when it does not, also when its own line was emptied; this is the one difference from the sync's result. `Current Phase` feeds only the number, `Paused At` only
   `paused_at`.
 - **Closed fences hide fields.** The frontmatter readers take no field from a line in a closed code fence, as the field
   writers already did.
