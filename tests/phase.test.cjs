@@ -21830,6 +21830,60 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
 
 });
 
+// #7521: the shell blocks that read `phases/` with dot names included, or recursively, leave the leftovers out.
+describe('documented shell blocks do not take a removal leftover for a phase (#7521)', () => {
+  const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+  const LEFTOVERS = ['.removing-02-beta', '.removed-02-beta-0a1b2c3d'];
+  const FILES = ['01-CONTEXT.md', '01-LEARNINGS.md', '01-UAT.md', '01-VERIFICATION.md'];
+
+  function fixture(t) {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const planning = path.join(tmpDir, '.planning');
+    for (const dir of ['01-alpha', ...LEFTOVERS]) {
+      fs.mkdirSync(path.join(planning, 'phases', dir), { recursive: true });
+      for (const file of FILES) fs.writeFileSync(path.join(planning, 'phases', dir, file), 'future phase\n');
+    }
+    return { tmpDir, root: planning.split(path.sep).join('/') };
+  }
+
+  const loop = ['(shopt -s nullglob dotglob', 'for f in'];
+  const BLOCKS = [
+    ['gsd-core/references/autonomous-smart-discuss.md', ...loop],
+    ['gsd-core/workflows/discuss-phase-assumptions.md', ...loop],
+    ['gsd-core/workflows/graduation.md', ...loop],
+    ['gsd-core/workflows/import.md', ...loop],
+    ['gsd-core/workflows/verify-work.md', ...loop],
+    ['gsd-core/workflows/discuss-phase.md', '(shopt -s dotglob||', '(shopt -s dotglob||'],
+    ['gsd-core/workflows/execute-phase/steps/regression-gate.md', 'PRIOR_VERIFICATIONS=$(shopt', 'PRIOR_VERIFICATIONS=$(shopt'],
+    ['gsd-core/workflows/progress/steps/forensic-audit.md', 'grep -rl "defer to Phase', 'grep -rl "defer to Phase'],
+  ];
+
+  for (const [file, from, through] of BLOCKS) {
+    test(`${file} lists no file from a leftover`, (t) => {
+      const { root } = fixture(t);
+      const result = runBash(span(file, from, through), { stdout: '', rc: 0 }, {
+        setE: false,
+        preamble: [`PLANNING_ROOT='${root}'`, 'PHASE_DIR=/nonexistent', 'GRADUATION_WINDOW=99'],
+        probe: 'printf \'%s\\n\' "${PRIOR_VERIFICATIONS:-}"',
+      });
+      assert.ok(result.stdout.includes('01-alpha/'), result.stdout + result.stderr);
+      assert.ok(!result.stdout.includes('.remov'), result.stdout);
+    });
+  }
+
+  test('the phase reset before a new milestone does not archive a leftover', (t) => {
+    const { tmpDir, root } = fixture(t);
+    const lines = span('gsd-core/workflows/new-milestone/steps/reset-phase-safety.md', 'mkdir -p "${phase_archive_path}"', 'fi');
+    const result = runBash(lines, { stdout: '', rc: 0 }, {
+      preamble: [`phases_dir='${root}/phases'`, `phase_archive_path='${root}/archive'`],
+    });
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'archive')), ['01-alpha']);
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).sort(), [...LEFTOVERS].sort());
+  });
+});
+
 // #7521: what `phase remove` sets aside or keeps under `phases/` is not a phase to anything that reads it.
 describe('a removal leftover under phases/ is not a phase (#7521)', () => {
   const LEFTOVER_NOTE = 'LEFTOVERMARK';
