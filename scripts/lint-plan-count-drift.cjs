@@ -166,6 +166,10 @@ const CORE_UTILS_EXEMPT_FUNCTIONS = new Set([
 //     re-derive "is this a plan" — it answers a different, narrower question
 //     (does the canonical 2-digit numbering sequence have a gap) that the
 //     owner's boolean plan/summary classification cannot answer.
+//   - phase.cts summaryFilesAtRisk (#7521): the `phase remove` delete guard. It
+//     asks whether the folder holds ANY summary-named file that the delete would
+//     destroy, whatever its naming form — a delete guard, not a plan or summary
+//     count, and the counts stay with the owner.
 const FUNCTION_SCOPED_EXEMPTIONS = new Map([
   [CORE_UTILS_FILE, CORE_UTILS_EXEMPT_FUNCTIONS],
   [path.join('src', 'audit.cts'), new Set(['resolveQuickTaskArtifactFile'])],
@@ -174,6 +178,7 @@ const FUNCTION_SCOPED_EXEMPTIONS = new Map([
   [path.join('src', 'roadmap.cts'), new Set(['cmdRoadmapAnnotateDependencies'])],
   [path.join('src', 'worktree-safety.cts'), new Set(['defaultFindSummaryFiles'])],
   [path.join('src', 'planning-snapshot.cts'), new Set(['buildPerPhasePlanScanFields'])],
+  [path.join('src', 'phase.cts'), new Set(['summaryFilesAtRisk'])],
 ]);
 
 // Optional `export ` modifier: `collectCalibrationSamples` (estimate-cli.cts)

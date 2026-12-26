@@ -29,7 +29,7 @@ Follow the tier exactly — controls output shape.
 
 <process>
 1. Read ROADMAP.md phase description
-2. Read prior CONTEXT.md (Glob `<planning_root>/phases/**/*-CONTEXT.md`; if the prompt names no planning root, skip this step and say so)
+2. Read prior CONTEXT.md (Glob `<planning_root>/phases/**/*-CONTEXT.md`, skip `.removing-*`/`.removed-*`; if the prompt names no planning root, skip this step and say so)
 3. Glob/Grep for files related to phase goal terms
 4. Read 5-15 most relevant source files
 5. Form assumptions from what the codebase reveals

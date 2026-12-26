@@ -703,6 +703,19 @@ export function maskFencedLines(content: string, scope: FenceScope = {}): string
 }
 
 /**
+ * #7459: a body with the lines of its closed fenced blocks blanked, for the
+ * frontmatter readers: an example line is not the field. A fence that is never
+ * closed hides nothing here; the field writers refuse it on their own.
+ */
+export function maskClosedFences(body: string): string {
+  const lines = body.split('\n');
+  for (const block of markdownFencedBlocks(lines, {})) {
+    for (let i = block.openLineIdx; i <= block.closeLineIdx; i++) lines[i] = lines[i].replace(/[^\r]/g, ' ');
+  }
+  return lines.join('\n');
+}
+
+/**
  * #4998: apply a single-line field write (`stateReplaceField` and kin) to
  * `content` as if its fenced blocks were absent, so a fenced example line is
  * never the occurrence a write replaces — the same rule
