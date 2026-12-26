@@ -359,26 +359,25 @@ describe('W034 — unfinished phase removal', () => {
     assert.ok(message.includes('an earlier removal did not finish'), message);
     assert.ok(message.includes('Later phases may already carry new numbers'), message);
     const remedy = JSON.stringify(diagnostics[0].remedy);
-    assert.match(remedy, /compare the title/);
-    assert.match(remedy, /their old numbers/);
-    assert.match(remedy, /If it no longer does, the removal is done/);
-    assert.match(remedy, /do not run the removal again/);
+    assert.match(remedy, /It cannot be told whether that removal rewrote ROADMAP\.md/);
+    assert.match(remedy, /before anything else/);
+    assert.match(remedy, /do not run this command again/);
     assert.doesNotMatch(remedy, /\/gsd-|\$gsd-|gsd:/);
   });
 
-  test('while ROADMAP.md equals the copy the warning tells that case', (t) => {
+  test('with a record and ROADMAP.md as it was before, the warning tells that case', (t) => {
     const cwd = fixture(t);
-    fs.copyFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), path.join(cwd, '.planning', '.removing-ROADMAP.md'));
-
-    const onlyCopy = JSON.stringify(run(cwd)[0].remedy);
-    assert.match(onlyCopy, /nothing is to be renumbered/);
-    assert.doesNotMatch(onlyCopy, /their old numbers|the removal is done/);
-
+    const roadmap = fs.readFileSync(path.join(cwd, '.planning', 'ROADMAP.md'));
+    const before = require('node:crypto').createHash('sha256').update(roadmap).digest('hex');
+    writeFile(cwd, '.planning/.removing-record.json', JSON.stringify({
+      version: 1, phase: '2', title: 'Bar', folder: '02-bar', renames: [], before, state: null,
+    }));
     writeFile(cwd, '.planning/.removing-02-bar/02-01-PLAN.md', '# Plan\n');
-    const marked = JSON.stringify(run(cwd)[0].remedy);
-    assert.match(marked, /ROADMAP\.md is as it was before/);
-    assert.match(marked, /their old numbers/);
-    assert.doesNotMatch(marked, /the removal is done/);
+
+    const remedy = JSON.stringify(run(cwd)[0].remedy);
+    assert.match(remedy, /ROADMAP\.md is as it was before the removal of phase 2/);
+    assert.match(remedy, /then retry/);
+    assert.doesNotMatch(remedy, /is done/);
   });
 
   test('the warning names at most five leftovers and prints no invisible character', (t) => {

@@ -20990,6 +20990,14 @@ describe('#6643 inline code and unclosed fences do not hide the Progress table',
 // root-style name inside plans/ did not stop `phase remove` from deleting the folder.
 describe('phase remove: summary files stop the delete (#7521)', () => {
   const REFUSAL = (n) => `Phase 2 has ${n} executed plan(s). Use --force to remove anyway.`;
+  // A file with "summary" in its name that pairs with no plan is not called an executed plan.
+  const OTHERS = 'Files with "summary" in their name may record finished work: ';
+  const ONLY = 'Phase 2: files with "summary" in their name may record finished work: ';
+  function assertNamedOnly(error, ...rels) {
+    assert.ok(error.includes(ONLY), error);
+    assert.ok(!error.includes('executed plan'), error);
+    for (const rel of rels) assert.ok(error.includes(`"${rel}"`), `the refusal names the file: ${error}`);
+  }
   let tmpDir;
   let phaseDir;
 
@@ -21042,8 +21050,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     test(`refuses on ${rel} and deletes it with --force`, () => {
       write(rel);
       const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
-      assert.ok(error.includes(REFUSAL(1)), error);
-      assert.ok(error.includes(`"${rel}"`), `the refusal names the file: ${error}`);
+      assertNamedOnly(error, rel);
       assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
     });
   }
@@ -21061,7 +21068,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     write('02-01-SUMMARY.md');
     write('plans/02-02-SUMMARY.md');
     const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
-    assert.ok(error.includes(REFUSAL(2)), error);
+    assert.ok(error.includes(`${REFUSAL(1)} ${OTHERS}`), error);
     assert.ok(error.includes('"plans/02-02-SUMMARY.md"'), error);
     assert.ok(!error.includes('"02-01-SUMMARY.md"'), error);
   });
@@ -21094,7 +21101,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     test(`refuses on ${rel} without --force`, () => {
       write(rel, '# Text\n');
       const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
-      assert.ok(error.includes(`"${rel}"`), error);
+      assertNamedOnly(error, rel);
       assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
     });
   }
@@ -21103,7 +21110,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     test(`refuses on ${rel} and deletes it with --force`, () => {
       write(rel, '# Text\n');
       const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
-      assert.ok(error.includes(REFUSAL(1)), error);
+      assertNamedOnly(error, rel);
       assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
     });
   }
@@ -21112,7 +21119,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     test(`names at most 5 files (${count} found)`, () => {
       for (let i = 1; i <= count; i++) write(`plans/SUMMARY-note${i}.md`);
       const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
-      assert.ok(error.includes(REFUSAL(count)), error);
+      assert.ok(error.includes(ONLY) && !error.includes('executed plan'), error);
       assert.strictEqual(error.match(/"plans\/SUMMARY-note\d\.md"/g).length, Math.min(count, 5), error);
       assert.strictEqual(error.includes(' and 1 more.'), count === 6, error);
     });
@@ -21346,11 +21353,11 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     assert.strictEqual(JSON.parse(added.output).phase_number, 2);
   });
 
-  for (const rel of [ASIDE, `${PHASES}/.removing-02-beta`, '.planning/.removing-ROADMAP.md']) {
+  for (const rel of [ASIDE, `${PHASES}/.removing-02-beta`, '.planning/.removing-ROADMAP.md', '.planning/.removing-record.json']) {
     test(`refuses with and without --force while ${rel} is there`, () => {
       write('02-01-PLAN.md', '# Plan\n');
       const marker = path.join(tmpDir, ...rel.split('/'));
-      if (rel.endsWith('.md')) fs.writeFileSync(marker, '# Roadmap\n');
+      if (/\.(md|json)$/.test(rel)) fs.writeFileSync(marker, '# Roadmap\n');
       else fs.mkdirSync(marker);
       const error = assertRefusedEvenForced(['phase', 'remove', '2']);
       assert.ok(error.includes(`"${rel}"`), error);
@@ -21408,38 +21415,38 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     const phases = path.join(planning, 'phases');
     const leftovers = () => [planning, phases].flatMap((dir) => fs.readdirSync(dir)
       .filter((name) => name.startsWith('.removing-')).map((name) => [name, path.join(dir, name)]));
-    const lists = fs.readFileSync(path.join(planning, 'ROADMAP.md'), 'utf8').includes(': N2\n');
-    const restore = message.includes('ROADMAP.md is as it was before') || message.includes('Another program changed ROADMAP.md')
-      || (message.includes('It is not known') && lists);
+    const restore = message.includes('ROADMAP.md is as it was before');
+    assert.ok(restore || message.includes('is done: '), message);
     if (restore) {
-      // The higher number first, so that its old number is free.
-      for (const [slug, old] of [['delta', '04'], ['gamma', '03']]) {
-        const now = fs.readdirSync(phases).find((name) => /^\d/.test(name) && name.endsWith(`-${slug}`));
+      // In the order printed, the files of a folder with it.
+      for (const [, old, now] of message.matchAll(/"([^"]+)" <- "([^"]+)"/g)) {
         const dir = path.join(phases, now);
-        for (const file of fs.readdirSync(dir)) fs.renameSync(path.join(dir, file), path.join(dir, file.replace(/^\d\d/, old)));
-        fs.renameSync(dir, path.join(phases, `${old}-${slug}`));
+        for (const file of fs.readdirSync(dir)) fs.renameSync(path.join(dir, file), path.join(dir, file.replace(/^\d\d/, old.slice(0, 2))));
+        fs.renameSync(dir, path.join(phases, old));
       }
+      const aside = /move "([^"]+)" back as phases\/"([^"]+)"/.exec(message);
+      if (aside) fs.renameSync(path.join(tmpDir, ...aside[1].split('/')), path.join(phases, aside[2]));
     }
-    for (const [name, full] of leftovers()) {
-      if (restore && name !== '.removing-ROADMAP.md' && !name.startsWith('.removing-phase-')) {
-        fs.renameSync(full, path.join(phases, name.slice('.removing-'.length)));
-      } else cleanup(full);
-    }
-    if (restore || message.includes('nothing is to be renumbered')) {
+    for (const [, full] of leftovers()) cleanup(full);
+    if (restore) {
       const retry = runGsdTools('phase remove 2', tmpDir);
       assert.ok(retry.success, `${retry.error}\n${message}`);
     }
   }
 
-  for (const [label, hasFolder] of [['with a folder', true], ['that has no folder', false]]) {
+  for (const [label, hasFolder, listed] of [['with a folder', true, true], ['that has no folder', false, true], ['with no ROADMAP.md entry', true, false]]) {
     test(`a kill after any change never lets the same command remove another phase (a phase ${label})`, () => {
       const planning = path.join(tmpDir, '.planning');
       const pristine = path.join(tmpDir, 'pristine');
       if (hasFolder) write('02-01-PLAN.md', 'beta\n');
       else cleanup(phaseDir);
       addLaterPhases('03-gamma', '04-delta');
+      if (!listed) {
+        const roadmap = path.join(planning, 'ROADMAP.md');
+        fs.writeFileSync(roadmap, fs.readFileSync(roadmap, 'utf8').replace('### Phase 2: N2\n**Goal:** g\n', ''));
+      }
       fs.cpSync(planning, pristine, { recursive: true });
-      const later = () => snapshot().filter(([name]) => /^phases\/.*0[234]-01-PLAN\.md$/.test(name)).length;
+      const later =() => snapshot().filter(([name]) => /^phases\/.*0[234]-01-PLAN\.md$/.test(name)).length;
       const all = later();
       let step = 0;
       let exitCode;
@@ -21718,8 +21725,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     test(`refuses on ${rel} and deletes it with --force`, () => {
       write(rel, '# Text\n');
       const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
-      assert.ok(error.includes(REFUSAL(1)), error);
-      assert.ok(error.includes(`"${rel}"`), error);
+      assertNamedOnly(error, rel);
       assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
     });
   }
@@ -21729,7 +21735,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     write('plans/sub/02-01-Summary-page-PLAN.md', '# Plan\n');
     write('plans/02-01-summary-page-PLAN.md', '# Plan\n');
     const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
-    assert.ok(error.includes(REFUSAL(3)), error);
+    assertNamedOnly(error, 'research/PLAN-01-summary-page.md', 'plans/sub/02-01-Summary-page-PLAN.md', 'plans/02-01-summary-page-PLAN.md');
     assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
   });
 
@@ -21826,52 +21832,84 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
   }
 
   const COPY = '.planning/.removing-ROADMAP.md';
-  const DONE = 'the removal is done';
+  const RECORD = '.planning/.removing-record.json';
+  const STATE_TEXT = '# State\n\nPhase: 1 of 2\n';
 
   const roadmapOf = (...titles) => `# Roadmap\n${titles.map((title, i) => `### Phase ${i + 1}: ${title}\n**Goal:** g\n`).join('')}`;
   const BEFORE = roadmapOf('Alpha', 'Beta', 'Gamma');
   const AFTER = roadmapOf('Alpha', 'Gamma');
-  const RESTORE = 'give the later folders in phases/ and their files their old numbers';
+  const sha = (text) => require('node:crypto').createHash('sha256').update(text).digest('hex');
+  const record = (over) => JSON.stringify({
+    version: 1, phase: '2', title: 'Beta', folder: '02-beta', renames: [['03-gamma', '02-gamma']],
+    before: sha(BEFORE), after: sha(AFTER), state: sha(STATE_TEXT), ...over,
+  });
   const WHO = 'phase 2 "Beta"';
-  const UNKNOWN = ['It is not known whether that removal rewrote ROADMAP.md', 'compare the title', 'not the number', RESTORE, DONE, 'do not run the removal again'];
-  const MARKER = '.removing-02-beta';
+  const DONE = `The removal of ${WHO} is done: `;
+  const RESTORE = `ROADMAP.md is as it was before the removal of ${WHO}, so it was not rewritten. Restore it: `;
+  const OTHER = `Another program changed ROADMAP.md, so it cannot be told whether the removal of ${WHO} rewrote it.`;
+  const UNKNOWN = ['It cannot be told whether that removal rewrote ROADMAP.md, because its record cannot be read',
+    'holds the ROADMAP.md from before', 'before anything else', 'Only when they have the same numbers'];
+  const NO_RECORD = [WHO, 'new number', 'then retry', 'is done'];
+  const WAITING = ['.removing-02-beta', 'phases/03-gamma'];
+  const RENAMED = ['.removing-02-beta', 'phases/02-gamma'];
 
-  /** What the program can tell from the marker, the copy and ROADMAP.md: [state, marker, copy, ROADMAP.md, says, does not say]. */
+  function leave(recordText, roadmap, folders) {
+    for (const rel of folders) fs.mkdirSync(path.join(tmpDir, '.planning', ...rel.split('/')), { recursive: true });
+    if (recordText !== null) fs.writeFileSync(path.join(tmpDir, ...RECORD.split('/')), recordText);
+    fs.writeFileSync(path.join(tmpDir, ...COPY.split('/')), BEFORE);
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmap);
+  }
+
+  /** What the program can tell from the record and ROADMAP.md: [state, record, ROADMAP.md, folders, says, does not say]. */
   const STATES = [
-    ['only the copy is left and ROADMAP.md equals it', null, BEFORE, BEFORE,
-      ['nothing is to be renumbered', 'delete the copy, then retry'], [RESTORE, DONE]],
-    ['only the copy is left and ROADMAP.md differs', null, BEFORE, AFTER,
-      ['nothing is to be renamed', 'compare the title'], [RESTORE, 'renumbered']],
-    ['ROADMAP.md equals the copy', MARKER, BEFORE, BEFORE,
-      [`ROADMAP.md is as it was before the removal of ${WHO}`, RESTORE], [DONE]],
-    ['the title is gone from ROADMAP.md', MARKER, BEFORE, AFTER,
-      [`The removal of ${WHO} is done`, 'do not run it again'], [RESTORE]],
-    ['the title is gone, for a phase with no folder', '.removing-phase-02_beta', BEFORE, AFTER,
-      [`The removal of ${WHO} is done`], [RESTORE]],
-    ['the title is still in a ROADMAP.md that differs', MARKER, BEFORE, `${BEFORE}theirs\n`,
-      ['Another program changed ROADMAP.md', WHO, RESTORE], [DONE]],
-    ['there is no copy', MARKER, null, AFTER, UNKNOWN, []],
-    ['the copy has no entry for the phase', MARKER, roadmapOf('Alpha'), AFTER, UNKNOWN, ['"Beta"']],
-    ['the copy has the title twice', MARKER, roadmapOf('Alpha', 'Beta', 'Beta'), AFTER, [...UNKNOWN, 'the title ("Beta")'], []],
+    ['ROADMAP.md is as before and nothing is renamed', record(), BEFORE, WAITING,
+      [RESTORE, 'move ".planning/.removing-02-beta" back as phases/"02-beta"', 'then retry'], ['<-', 'is done']],
+    ['ROADMAP.md is as before and a folder is renamed', record(), BEFORE, RENAMED,
+      [RESTORE, 'rename back, in this order (name to give <- name now): "03-gamma" <- "02-gamma"'], ['is done']],
+    ['ROADMAP.md is the text the removal wrote', record(), AFTER, RENAMED,
+      [`${DONE}check the phase count in STATE.md, delete what is named, and do not run it again.`], ['then retry', '<-']],
+    ['the record says everything was written', record({ stage: 'written' }), `${BEFORE}theirs\n`, RENAMED,
+      [`${DONE}delete what is named, and do not run it again.`], ['STATE.md', 'then retry']],
+    ['ROADMAP.md is neither', record(), `${BEFORE}theirs\n`, RENAMED,
+      [OTHER, 'holds the ROADMAP.md from before', 'Folders that carry new numbers now: "02-gamma" (was "03-gamma").', 'before anything else'],
+      ['then retry', 'is done']],
+    ['ROADMAP.md is neither and no folder is renamed', record(), `${BEFORE}theirs\n`, WAITING,
+      [OTHER, 'No later folder carries a new number.'], ['then retry']],
+    ['a phase with no entry, before STATE.md is written', record({ after: sha(BEFORE) }), BEFORE, RENAMED, [RESTORE], ['is done']],
+    ['a phase with no entry, after STATE.md is written', record({ after: sha(BEFORE), state: sha('old') }), BEFORE, RENAMED,
+      [`${DONE}check the phase count in STATE.md`], ['then retry']],
+    ['there is no record', null, AFTER, RENAMED, UNKNOWN, NO_RECORD],
+    ['the record is broken', '{"version":1,', AFTER, RENAMED, UNKNOWN, NO_RECORD],
+    ['the record is from another version', record({ version: 2 }), AFTER, RENAMED, UNKNOWN, NO_RECORD],
+    ['the record has another shape', record({ renames: [['03-gamma']] }), AFTER, RENAMED, UNKNOWN, NO_RECORD],
+    ['the record is too large', record({ title: 'x'.repeat(2 ** 20) }), AFTER, RENAMED, UNKNOWN, NO_RECORD],
   ];
 
-  for (const [state, marker, copy, roadmap, says, silent] of STATES) {
+  for (const [state, recordText, roadmap, folders, says, silent] of STATES) {
     test(`a refusal over an unfinished removal tells the case: ${state}`, () => {
-      if (marker !== null) fs.mkdirSync(path.join(tmpDir, '.planning', marker));
-      if (copy !== null) fs.writeFileSync(path.join(tmpDir, ...COPY.split('/')), copy);
-      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmap);
+      leave(recordText, roadmap, folders);
       const error = assertRefusedEvenForced(['phase', 'remove', '2']);
       for (const text of says) assert.ok(error.includes(text), `${text}: ${error}`);
       for (const text of silent) assert.ok(!error.includes(text), `${text}: ${error}`);
     });
   }
 
+  for (const count of [4, 5, 6]) {
+    test(`the advice names at most 5 renames to take back (${count})`, () => {
+      const renames = Array.from({ length: count }, (_, i) => [`${i + 3}-x${i}`, `${i + 2}-x${i}`]);
+      leave(record({ renames }), BEFORE, renames.map(([, now]) => `phases/${now}`));
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.strictEqual(error.match(/" <- "/g).length, Math.min(count, 5), error);
+      // Newest first: its old name is free.
+      assert.ok(error.includes(`: "${count + 2}-x${count - 1}" <- "${count + 1}-x${count - 1}"`), error);
+      assert.strictEqual(error.includes(' and 1 more'), count === 6, error);
+      assert.strictEqual(error.includes('run this command again for the rest before anything is deleted'), count === 6, error);
+    });
+  }
+
   for (const length of [59, 60, 61]) {
     test(`the title of the removed phase is printed up to 60 characters (${length})`, () => {
-      const title = `\u202e${'x'.repeat(length - 1)}`;
-      fs.mkdirSync(path.join(tmpDir, '.planning', MARKER));
-      fs.writeFileSync(path.join(tmpDir, ...COPY.split('/')), roadmapOf('Alpha', title));
-      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmapOf('Alpha'));
+      leave(record({ title: `\u202e${'x'.repeat(length - 1)}` }), BEFORE, WAITING);
       const error = assertRefusedEvenForced(['phase', 'remove', '2']);
       assert.ok(!error.includes('\u202e'), error);
       // The invisible character prints as six, so every one of these is over the cap.
@@ -21880,7 +21918,26 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     });
   }
 
-  test('the marker of a phase with no folder holds the number and the title', () => {
+  test('the record of a bracket removal holds the phase as it was resolved', () => {
+    bracketLater();
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', 'CK.02-02-two'));
+    const preload = path.join(tmpDir, 'die-after-record-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      '  real.call(fs, a, b);',
+      `  if (String(b).endsWith(${JSON.stringify(native(RECORD))})) process.exit(99);`,
+      '};',
+      '',
+    ].join('\n'));
+    const killed = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(killed.exitCode, 99, killed.stderr);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes('ROADMAP.md is as it was before the removal of phase [CK.02] 02 "Two"'), error);
+  });
+
+  test('a phase with no folder is marked, and its record holds the number and the title', () => {
     cleanup(phaseDir);
     addLaterPhases('03-gamma');
     const preload = path.join(tmpDir, 'die-after-marker-preload.cjs');
@@ -21896,7 +21953,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     ].join('\n'));
     const killed = runTools(['phase', 'remove', '2'], tmpDir, { preload });
     assert.strictEqual(killed.exitCode, 99, killed.stderr);
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', '.removing-phase-02_n2')));
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', '.removing-phase-02')));
     const error = assertRefusedEvenForced(['phase', 'remove', '2']);
     assert.ok(error.includes('ROADMAP.md is as it was before the removal of phase 2 "N2"'), error);
   });
@@ -21920,35 +21977,33 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     write('02-01-PLAN.md', '# Plan\n');
   }
 
-  test('a kill after STATE.md was written for a phase with no ROADMAP.md entry does not advise a retry alone', () => {
-    unlistedPhase();
-    const preload = path.join(tmpDir, 'die-after-state-preload.cjs');
-    fs.writeFileSync(preload, [
-      "const fs = require('node:fs');",
-      'const real = fs.renameSync;',
-      'fs.renameSync = function (a, b) {',
-      '  const out = real.call(fs, a, b);',
-      `  if (String(b).endsWith(${JSON.stringify(native('.planning/STATE.md'))})) process.exit(99);`,
-      '  return out;',
-      '};',
-      '',
-    ].join('\n'));
-    const killed = runTools(['phase', 'remove', '2'], tmpDir, { preload });
-    assert.strictEqual(killed.exitCode, 99, killed.stderr);
-    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
-    assert.ok(!error.includes('ROADMAP.md is as it was before that removal'), error);
-    assert.ok(error.includes(`If it no longer does, ${DONE}: check the phase count in STATE.md`), error);
-  });
+  for (const [when, afterWrite, says] of [
+    ['before', false, 'ROADMAP.md is as it was before the removal of phase 2, so it was not rewritten.'],
+    ['after', true, 'The removal of phase 2 is done: check the phase count in STATE.md'],
+  ]) {
+    test(`a kill ${when} STATE.md is written, for a phase with no ROADMAP.md entry, is told apart`, () => {
+      unlistedPhase();
+      const preload = path.join(tmpDir, 'die-at-state-preload.cjs');
+      fs.writeFileSync(preload, [
+        "const fs = require('node:fs');",
+        'const real = fs.renameSync;',
+        'fs.renameSync = function (a, b) {',
+        `  const state = String(b).endsWith(${JSON.stringify(native('.planning/STATE.md'))});`,
+        `  if (state && !${afterWrite}) process.exit(99);`,
+        '  real.call(fs, a, b);',
+        '  if (state) process.exit(99);',
+        '};',
+        '',
+      ].join('\n'));
+      const killed = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+      assert.strictEqual(killed.exitCode, 99, killed.stderr);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.ok(error.includes(says), error);
+    });
+  }
 
-  test('a ROADMAP.md copy that cannot be deleted before STATE.md is written undoes the removal', () => {
-    unlistedPhase();
-    const before = snapshot();
-    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failWhen(['rmSync'], keepCopy) });
-    assert.notStrictEqual(result.exitCode, 0, result.stdout);
-    assert.ok(result.stderr.includes('Nothing was changed.'), result.stderr);
-    assert.ok(result.stderr.includes(`"${COPY}" could not be deleted`), result.stderr);
-    assert.deepStrictEqual(snapshot().filter(([name]) => name !== '.removing-ROADMAP.md'), before);
-  });
+  /** The planning tree without the copy and the record a removal could not delete. */
+  const withoutRemovalFiles = () => snapshot().filter(([name]) => !/^\.removing-(ROADMAP\.md|record\.json)$/.test(name));
 
   for (const [label, git] of [['outside a git repository', false], ['inside one', true]]) {
     test(`a ROADMAP.md copy that cannot be deleted after a removal is reported and ${git ? 'hidden from git' : 'named'} (${label})`, () => {
@@ -21960,9 +22015,18 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
       assert.ok(result.stderr.includes(`"${COPY}" could not be deleted (EACCES)`), result.stderr);
       if (!git) return;
       gitOrThrow(['add', '.planning'], { cwd: tmpDir });
-      assert.ok(!splitLines(gitOrThrow(['ls-files', '--cached'], { cwd: tmpDir })).includes(COPY));
+      const staged = splitLines(gitOrThrow(['ls-files', '--cached'], { cwd: tmpDir }));
+      assert.ok(!staged.includes(COPY) && !staged.includes(RECORD), staged.join('\n'));
     });
   }
+
+  test('the record stays with a copy that cannot be deleted, so the next run says the removal is done', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failWhen(['rmSync'], keepCopy) });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes('The removal of phase 2 "Beta" is done: delete what is named'), error);
+  });
 
   test('an undo that restores everything but cannot delete the copy says nothing was changed', () => {
     write('02-01-PLAN.md', '# Plan\n');
@@ -21975,7 +22039,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     assert.ok(result.stderr.includes('Nothing was changed.'), result.stderr);
     assert.ok(result.stderr.includes(`"${COPY}" could not be deleted`), result.stderr);
     assert.ok(!result.stderr.includes('could not be undone'), result.stderr);
-    assert.deepStrictEqual(snapshot().filter(([name]) => name !== '.removing-ROADMAP.md'), before);
+    assert.deepStrictEqual(withoutRemovalFiles(), before);
   });
 
 });

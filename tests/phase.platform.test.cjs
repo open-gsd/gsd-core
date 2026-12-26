@@ -596,8 +596,7 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
   }, () => {
     writePlansFile('SUMMARY\nx.md');
     const error = assertRefused('phase remove 2');
-    assert.ok(error.includes('Phase 2 has 1 executed plan(s).'), error);
-    assert.ok(error.includes('"plans/SUMMARY?x.md"'), error);
+    assert.ok(error.includes('Phase 2: files with "summary" in their name may record finished work: "plans/SUMMARY?x.md".'), error);
   });
 
   test('a quote in a name does not end the quotation', {
