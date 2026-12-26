@@ -66,8 +66,11 @@ Exit.
 <step name="load_phase">
 Read the current phase section from ROADMAP.md:
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-PHASE_DATA=$(gsd_run query roadmap get-phase "${target}")
+: "${GSD_WS?}"
+PHASE_DATA=$(gsd_run query roadmap get-phase "${target}" ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Parse the JSON result. If `found` is false:
@@ -95,7 +98,8 @@ Also parse the full section text to extract additional fields not in the SDK res
 Determine the phase status from disk. Compare against STATE.md current phase:
 
 ```bash
-ANALYZE=$(gsd_run query roadmap analyze)
+: "${GSD_WS?}"
+ANALYZE=$(gsd_run query roadmap analyze ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Find the phase entry in the `phases` array. Extract `disk_status`.
@@ -197,7 +201,8 @@ Wait for user input. Use the clarified intent to rewrite all fields:
 If `depends_on` is being updated (or preserved as non-empty), validate that every referenced phase number exists in ROADMAP.md:
 
 ```bash
-ALL_PHASES=$(gsd_run query roadmap analyze)
+: "${GSD_WS?}"
+ALL_PHASES=$(gsd_run query roadmap analyze ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Parse the `phases` array to get all valid phase numbers.
@@ -252,7 +257,8 @@ Wait for confirmation. If the user says `n`, exit without writing.
 Before writing, capture the current milestone scope (window scope + phase set) so the write can be verified against it:
 
 ```bash
-SCOPE_BEFORE=$(gsd_run query roadmap milestone-scope)
+: "${GSD_WS?}"
+SCOPE_BEFORE=$(gsd_run query roadmap milestone-scope ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Write the updated phase back in place in ROADMAP.md.
@@ -262,7 +268,8 @@ Read the full ROADMAP.md content, locate the phase section by its header (`## Ph
 After writing, re-derive the milestone scope and compare it to the capture:
 
 ```bash
-SCOPE_AFTER=$(gsd_run query roadmap milestone-scope)
+: "${GSD_WS?}"
+SCOPE_AFTER=$(gsd_run query roadmap milestone-scope ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 If `scope` or `phases` differs from SCOPE_BEFORE, the replacement text introduced a heading that terminates the current milestone window (a level 1-3 heading carrying a version token, a ✅/📋/🚧/🔄 marker, or the word "Milestone"). Restore ROADMAP.md by replacing the new section text with the original section text, then report and stop — do NOT update STATE.md and do NOT retry the write:
@@ -279,6 +286,7 @@ Exit.
 If the milestone scope is unchanged, update STATE.md Roadmap Evolution:
 
 ```bash
+: "${GSD_WS?}"
 gsd_run query state.add-roadmap-evolution ${GSD_WS:+--ws=${GSD_WS##* }} \
   --phase {target} \
   --action edited \

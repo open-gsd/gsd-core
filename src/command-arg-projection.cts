@@ -750,6 +750,36 @@ function walkTokens(args: string[], spec: NamedArgSpec): NamedArgsResult | null 
   return null;
 }
 
+/** What a shipped workflow writes where the model puts `--ws <name>`, or nothing (#6053). */
+const WORKSTREAM_PLACEHOLDER = '{GSD_WS}';
+
+/**
+ * An argument that is exactly the placeholder, as an InvalidArgs result; else null.
+ * The value of a flag is the caller's own text and is left alone, as is a longer
+ * argument that only contains the placeholder. An optional value is no such text:
+ * a leftover there is refused. Where `--name` is the caller's own (`state patch`),
+ * only the value of a pair is text; a name, or a word the pairs drop, is refused.
+ */
+function unfilledPlaceholder(args: string[], spec: NamedArgSpec): NamedArgsResult | null {
+  const taking = new Set([...(spec.valueFlags ?? []), ...(spec.verbatimFlags ?? []), ...(spec.multiwordFlags ?? [])]);
+  const openFields = (spec as { openFields?: boolean }).openFields === true;
+  const isValue = (i: number) => {
+    // The pairs of `state patch` start after the two words of the verb; its JSON
+    // form takes no further argument, so nothing after it is a value.
+    if (openFields) return !args[2]?.startsWith('{') && (i - 2) % 2 === 1;
+    const before = args[i - 1];
+    return before !== undefined && isFlagToken(before) && taking.has(before.slice(2));
+  };
+  if (!args.some((token, i) => token === WORKSTREAM_PLACEHOLDER && !isValue(i))) return null;
+  return {
+    ok: false,
+    kind: 'InvalidArgs',
+    arg: WORKSTREAM_PLACEHOLDER,
+    reason: `the ${WORKSTREAM_PLACEHOLDER} placeholder was not filled in: replace it with --ws <name>, or remove it`,
+    exitReason: ERROR_REASON.USAGE,
+  };
+}
+
 /** Split argv at the first literal `--` (passthroughAfter) at/after the positional boundary. */
 function splitPassthrough(args: string[], spec: NamedArgSpec): { head: string[]; tail: string[] } {
   if (spec.passthroughAfter === undefined) return { head: args, tail: [] };
@@ -929,6 +959,7 @@ export function parseNamedArgs(args: string[], spec: NamedArgSpec): NamedArgsRes
   if (spec.passthroughAfter !== undefined) data['--'] = tail;
 
   const invalid =
+    unfilledPlaceholder(head, spec) ??
     (spec.positionals === 'rest' ? null : walkTokens(head, spec)) ??
     repeatedSingle(spec, occurrences) ??
     missingValue(head, spec, occurrences) ??

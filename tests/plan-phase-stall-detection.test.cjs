@@ -254,7 +254,8 @@ function runBashScript(script, args = [], opts = {}) {
     const result = processSeam.runHook(scriptPath, args, {
       interpreter: 'bash',
       timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-      env: isolatedEnv({ home, override }),
+      // The helpers fence stops without the GSD_WS assignment its caller puts in front of it.
+      env: isolatedEnv({ home, override: { GSD_WS: '', ...override } }),
       ...seamOpts,
     });
     // `status` is aliased from `exitCode` by toLegacyResult so the existing assertions in
