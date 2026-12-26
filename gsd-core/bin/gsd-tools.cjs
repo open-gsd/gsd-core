@@ -618,7 +618,7 @@ function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, r
     _result = fn({ args, cwd, raw, error, ctx });
   } catch (e) {
     if (e instanceof ExitError) throw e; // intentional structured error from the router (honors --json-errors) — propagate untouched
-    if (isVerificationStatusError(e)) throw e; // #5118: translated once, centrally, by main()
+    if (isVerificationStatusError(e) || isLockUnavailableError(e)) throw e; // #5118, #7517: translated by main()
     error(
       'capability command "' + command + '" router "' + entry.router + '" in module "' + entry.module + '" threw: ' + (e && e.message ? e.message : String(e)),
       ERROR_REASON.SDK_FAIL_FAST,
@@ -737,7 +737,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     _result = fn({ args, cwd, raw, error });
   } catch (e) {
     if (e instanceof ExitError) throw e;
-    if (isVerificationStatusError(e)) throw e; // #5118: translated once, centrally, by main()
+    if (isVerificationStatusError(e) || isLockUnavailableError(e)) throw e; // #5118, #7517: translated by main()
     error(
       'capability command "' + command + '" router "' + entry.router + '" in module "' + entry.module + '" threw: ' + (e && e.message ? e.message : String(e)),
       ERROR_REASON.SDK_FAIL_FAST,
@@ -5733,7 +5733,7 @@ const HOST_COMMAND_ROUTERS = {
 // through. Prototype-pollution-safe: own-property lookup rejects
 // `__proto__`/`constructor`/`prototype` command keys (same guard as
 // dispatchCapabilityCommand).
-function dispatchHostCommand({ command, args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx }) {
+function dispatchHostCommand({ command, args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx, commandStartedAt }) {
   if (
     command === '__proto__' ||
     command === 'constructor' ||
@@ -5760,7 +5760,7 @@ function dispatchHostCommand({ command, args, cwd, raw, error, defaultValue, wor
   // `ctx` (#6043): the ProjectContext main() resolved once; routers that take a
   // named root (commit, project-context) read it, the rest ignore it.
   refuseAsyncInSyncCall(command, isAsyncHostCommand(command));
-  const routed = router({ args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx });
+  const routed = router({ args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx, commandStartedAt });
   if (isThenable(routed)) {
     if (syncOnlyCall) {
       // A router that is not on the async list returned a promise during a
@@ -6173,9 +6173,16 @@ function isVerificationStatusError(err) {
   return err instanceof verification.VerificationStatusError;
 }
 
+// #7517: a `.planning` lock that could not be taken is a refusal, not a crash: its own message, no stack. Every
+// writer takes the lock inside a command, so it is translated here, once.
+function isLockUnavailableError(err) {
+  return err instanceof require('./lib/planning-workspace.cjs').LockUnavailableError;
+}
+
 // Returns the captured text, or a promise of it when `run` returned a promise.
 function captureTranslatingVerificationStatus(run) {
   const translate = (err) => {
+    if (isLockUnavailableError(err)) error(err.message, ERROR_REASON.LOCK_UNAVAILABLE);
     if (isVerificationStatusError(err)) verification.failOnVerificationStatusError(err);
     throw err;
   };
@@ -6190,7 +6197,9 @@ function captureTranslatingVerificationStatus(run) {
 
 // Not an `async function` (#6333): it returns a promise only when the command
 // it dispatched did, so a synchronous command finishes before it returns.
-function main() {
+// `commandStartedAt` (#7521), in ms since the epoch: when this command started, for a command that must
+// tell what was changed under it since. The entry points below give it; the moment of the call otherwise.
+function main(commandStartedAt = Date.now()) {
   let args = process.argv.slice(2);
 
   // #4863: a verb whose spec declares `passthroughAfter: '--'` (review-scope select, review-lane explicit-from-argv)
@@ -6522,7 +6531,7 @@ function main() {
   // payloads (io.cjs output() writes these for JSON > 50KB) are not
   // themselves JSON text, so resolving late would make every large result a
   // false "output was not JSON" (negative space N8).
-  const runIt = () => runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext, invokingDir, ctx);
+  const runIt = () => runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext, invokingDir, ctx, commandStartedAt);
 
   if (pickField) {
     return afterMaybe(captureTranslatingVerificationStatus(runIt), (captured) => {
@@ -6641,7 +6650,7 @@ function extractField(obj, fieldPath) {
 }
 
 // Returns a promise only when the dispatched router did (#6333).
-function runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext = null, invokingCwd, ctx) {
+function runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext = null, invokingCwd, ctx, commandStartedAt) {
   switch (command) {
 
     default: {
@@ -6666,7 +6675,7 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
       // a hardcoded `case` arm. Tried after capability/overlay dispatch and
       // before the unknown-command error.
       return afterMaybe(
-        dispatchHostCommand({ command, args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx }),
+        dispatchHostCommand({ command, args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx, commandStartedAt }),
         (consumed) => {
           if (consumed) return;
 
@@ -6696,7 +6705,9 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
 
 // ─── CLI entry point ──────────────────────────────────────────────────────────
 if (require.main === module) {
-  runMain(main);
+  // The command of its own process started with it: that covers the time Node needs to load.
+  const processStartedAt = Date.now() - process.uptime() * 1000;
+  runMain(() => main(processStartedAt));
 }
 
 /**
@@ -6710,7 +6721,8 @@ if (require.main === module) {
  */
 function runCli(options = {}) {
   const { runInProcess } = require('./lib/in-process-cli.cjs');
-  return runInProcess(main, { ...options, scriptPath: __filename });
+  const calledAt = Date.now();
+  return runInProcess(() => main(calledAt), { ...options, scriptPath: __filename });
 }
 
 /**
@@ -6728,10 +6740,11 @@ function runCliSync(options = {}) {
   // A synchronous call cannot be entered twice (the seam refuses a nested one
   // as busy before main runs), so the flag is restored to what it was.
   const before = syncOnlyCall;
+  const calledAt = Date.now();
   try {
     return runInProcessSync(() => {
       syncOnlyCall = true;
-      return main();
+      return main(calledAt);
     }, { ...options, scriptPath: __filename, asyncRefusalKey: SYNC_REFUSED_KEY });
   } finally {
     syncOnlyCall = before;

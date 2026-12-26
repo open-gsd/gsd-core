@@ -85,7 +85,7 @@ Load project context for conflict detection:
    PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
    : "${PLANNING_ROOT:?}"
    (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
-   for f in "${PLANNING_ROOT}"/phases/*-CONTEXT.md "${PLANNING_ROOT}"/phases/*/*-CONTEXT.md "${PLANNING_ROOT}"/phases/CONTEXT.md "${PLANNING_ROOT}"/phases/*/CONTEXT.md; do if [ -e "$f" ]; then echo "$f"; fi; done)
+   for f in "${PLANNING_ROOT}"/phases/*-CONTEXT.md "${PLANNING_ROOT}"/phases/*/*-CONTEXT.md "${PLANNING_ROOT}"/phases/CONTEXT.md "${PLANNING_ROOT}"/phases/*/CONTEXT.md; do case "$f" in (*/phases/.removing-*|*/phases/.removed-*) continue ;; esac; if [ -e "$f" ]; then echo "$f"; fi; done)
    ```
    Read each CONTEXT.md found — extract locked decisions (any decision in a `<decisions>` block)
 
@@ -178,7 +178,7 @@ Apply GSD naming convention for the output filename:
 - NEVER use `PLAN-01.md`, `plan-01.md`, or any other format
 - NN = phase number (zero-padded), MM = plan number within the phase (zero-padded)
 
-Determine the target directory by querying `init.phase-op` for the phase number extracted in `plan_read_input`. This ensures the `project_code` prefix from `{planning_root}/config.json` is applied:
+Determine the target directory by querying `init.phase-op` for the phase number extracted in `plan_read_input`. This ensures the configured `project_code` prefix is applied:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true

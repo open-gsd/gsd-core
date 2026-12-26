@@ -30,7 +30,7 @@ Output: Forensic report saved to `.planning/forensics/`, presented inline, with 
 <context>
 **Data sources:**
 - `git log` (recent commits, patterns, time gaps)
-- `git status` / `git diff` (uncommitted work, conflicts)
+- `git status` / `git diff -- ':/' ':(top,exclude,glob)**/.planning/**/config.json*'` (uncommitted work, conflicts)
 - `{planning_root}/STATE.md` (current position, session history) (`{planning_root}`: the active scope's root, from `planning.inspect`)
 - `{planning_root}/ROADMAP.md` (phase scope and progress)
 - `{planning_root}/phases/*/` (PLAN.md, SUMMARY.md, VERIFICATION.md, CONTEXT.md)

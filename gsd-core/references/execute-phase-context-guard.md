@@ -4,7 +4,7 @@
    degradation signals in `gsd-core/references/context-budget.md`. Signs of POOR tier (70%+):
    increasing vagueness, skipped steps, silent partial completion.
 
-   Read `workflow.context_guard_mode` from `.planning/config.json` (default `warn`).
+   Get the mode: `gsd_run query config-get workflow.context_guard_mode --raw --default warn ${GSD_WS:+--ws=${GSD_WS##* }}`.
 
    | Tier | `warn` (default) | `auto` | `off` |
    |------|-----------------|--------|-------|

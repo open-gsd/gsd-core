@@ -689,10 +689,14 @@ function _spawnResult(result: { error?: NodeJS.ErrnoException | null; status?: n
   };
 }
 
+/** `execGit`'s result shape, for a git run that another process made (watched-git.cts, #7318). */
+export { _spawnResult as toSpawnResult };
+
 // #5548: owned by read-only-git-env.cts (its default base is scrubbed); re-exported for callers.
 export { GIT_LOCATION_ENV_VARS, scrubGitLocationEnv } from './read-only-git-env.cjs';
 
-export function execGit(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number; maxBuffer?: number } = {}): SpawnResultOutput {
+/** The environment every git call of the tool runs under; `runWatchedGit` (#7318) uses it too. */
+export function gitProcessEnv(base: Record<string, string>, extra?: Record<string, string>): Record<string, string> {
   // Non-interactive defaults: a hung credential prompt or terminal-input
   // probe must surface as a timeout, not block the tool forever. Callers
   // can override via opts.env.
@@ -707,13 +711,17 @@ export function execGit(args: string[], opts: { cwd?: string; env?: Record<strin
   // call site cannot drift from them. The variable disables only those optional
   // index operations; a caller that genuinely needs one (a writing command, or a
   // status whose freshness it wants persisted) can still set it back through
-  // opts.env, which is spread last on purpose.
-  const env = {
-    ...readOnlyGitEnv(),
+  // `extra`, which is spread last on purpose.
+  return {
+    ...base,
     GIT_TERMINAL_PROMPT: '0',
     GCM_INTERACTIVE: 'never',
-    ...(opts.env || {}),
+    ...(extra || {}),
   };
+}
+
+export function execGit(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number; maxBuffer?: number } = {}): SpawnResultOutput {
+  const env = gitProcessEnv(readOnlyGitEnv(), opts.env);
   const result = childProcess.spawnSync('git', args, {
     cwd: opts.cwd,
     env,

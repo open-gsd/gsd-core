@@ -216,6 +216,18 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 
 `state patch` lists the fields it wrote under `updated` and those it did not under `failed`; when `failed` is not empty, `reasons` maps each failed field to why (for example a body-derived frontmatter key such as `stopped_at` names the body field to patch instead, #6506).
 
+**Field commands: what they check and report (#7459).** `state update`, `state patch` and `state update-progress` read the file again before they save it, and report from what it holds.
+
+- A field STATE.md does not have is not written: `updated: false` or `failed` with a reason, exit code 0. A field that is there but whose new value would not be found by the readers afterwards is refused: the reason is on stderr, the exit code is 1 and STATE.md is unchanged. Examples are a field below a code fence that is never closed, a line whose value another line overrides (`**Status**: x` beside `Status: y` in the same section, or `Phase: 2` below `Current Phase: 1`), and a `**Progress**: x` line. Values are compared by meaning: `01` and `1` are one phase, `Executing Phase 1` and `In progress` one status. A line without a value, or a `Phase` line without a phase number (`Phase: Not started`), conflicts with nothing. Its frontmatter key then becomes what every state write makes of such a file, in any spelling of the line. Mostly an emptied line removes its key, also when another line has a value: `Current Phase` emptied beside `Phase: 2 of 2 (Two)` removes `current_phase`. What stays is described below.
+- A label with the colon outside the bold (`**Status**: x`) is not read by the other commands. `state update` and `state patch` write such a line and set the frontmatter key themselves. When a line of the same field also stands under another heading, such as an archive, the next `state sync` that writes takes that one again.
+- Naming a field also corrects its frontmatter key when an earlier version left it outdated, even if the line already has the given text; the corrected keys are in `also_updated` or `updated`. Where no such line has a value, an empty `Status`, `Last Activity` or `Total Phases` keeps the stored key, and so does an empty `Current Phase Name` while the phase stays. For `Last Activity` that is the date; a description that stood on the line is removed. When a `Phase` line changes the phase, the name is what the lines now say, or it is removed. `Current Phase` changes only the number; its name has the field `Current Phase Name`. A name that only the frontmatter holds stays while the phase does; a description that only the frontmatter holds stays. While the file has a `Paused At:` line, any changed line can make the status `paused`.
+- `Progress` is counted from the phases on disk. When a given percent differs from the measured one, the field is reported as not updated, and the reason names the measured percent. A percent equal to it is reported as updated.
+- A line in a closed code fence is an example: the frontmatter and `state update-progress` never take a field from it.
+- `preserved` names a body field when STATE.md has that line, otherwise the frontmatter key (`current_phase_name`).
+- `state update-progress` counts plans and summaries while it holds the lock, so a summary added by another command just before is counted.
+
+A milestone heading in ROADMAP.md that has only a placeholder for a name (`v3.0.0 milestone (ACTIVE)`, `v3.0.0 [Name]`) no longer replaces the stored `milestone_name`. Without a stored name the key is not written. `init progress`, `progress json` and `stats json` read the name from ROADMAP.md, so they give `null` for such a heading, also when STATE.md holds a name. A placeholder that an earlier version already stored is replaced as soon as the heading has a real name.
+
 **Section commands: what they change and report (#7458).** `state add-decision`, `state add-blocker`, `state resolve-blocker`, `state add-roadmap-evolution`, `state record-metric` and `state record-session` each declare the one section they are about, and the write is checked before it is saved.
 
 - `updated` lists what changed on disk. A section is named by its heading as the file has it (`Concerns`, `Decisions Made`); `record-session` lists field names. As for the other state commands, frontmatter values that the same write refreshed (`status`, `progress.percent`) are listed too, except `last_updated` and a key that the frontmatter did not have before (a new `gsd_state_version` is listed).
@@ -324,6 +336,13 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # Otherwise every row after the removed phase is renumbered with the headings, keeping its spelling, except the rows of
 # another milestone that has its own row for the removed number. Word-prefixed (`Phase 4: D`), letter-suffixed (`4A`),
 # multi-segment (`4.1.2`), `4) Name` and `4-name` cells are not renumbered.
+# (#7521) Without `--force` it also refuses when the phase folder or any folder below it holds a `.md` file with "summary" in its
+# name, in any case, or `plans` is a file or a link that leads nowhere. With or without `--force` it refuses
+# when .planning/phases, the phase folder or any folder below it cannot be listed, .planning/phases is a dead link, the phase
+# folder or a phase it would renumber is a link, ROADMAP.md or STATE.md is not a regular file, the planning or STATE.md lock
+# stays busy, a folder or file it would have to change or read denies access, or an earlier removal did not finish
+# (.planning/.removing-*). A step that fails is undone. The phase folder is renamed aside first and deleted last; when it
+# stays, the command still exits 0, with `directory_left_behind`.
 node gsd-tools.cjs phase remove <phase> [--force]
 
 # Mark phase complete, update state + roadmap
@@ -418,6 +437,33 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
 
 `phase remove` refuses, with nothing changed, when:
 
+- `.planning/phases`, the phase folder or any folder below it cannot be listed
+  (also with `--force`): restore access, then retry;
+- the phase folder is a link (also with `--force`): remove the link by hand,
+  then retry;
+- something it would change cannot be changed, or `ROADMAP.md` or `STATE.md`
+  cannot be read (also with `--force`): a non-empty folder under the phase
+  folder, a phase folder it would renumber that holds a file it would rename,
+  `.planning/phases` or `.planning`; restore access, then retry;
+- `ROADMAP.md` or `STATE.md` is not a regular file (a link to one is), or the
+  phase folder cannot be renamed (also with `--force`);
+- `.planning/phases` is a link that leads nowhere, or the planning lock or the
+  `STATE.md` lock cannot be taken (also with `--force`): another process holds
+  it, or the planning lock cannot be read or created, which its message says;
+- a `.removing-*` entry is in `.planning/` or `.planning/phases` (also with
+  `--force`): an earlier removal did not finish, so later phases may already
+  carry new numbers. The message tells the case from the files; see below;
+- a later phase folder that the removal would renumber is a link (also with
+  `--force`): move the folder it points to into its place, or remove the link by
+  hand, then retry;
+- `ROADMAP.md` or `.planning/phases` was modified after the command started, or
+  carries a time in the future (also with `--force`); see below;
+- without `--force`, the phase folder or any folder below it holds a summary, or
+  `plans` is a file or a link that leads nowhere. For this check a summary is
+  any `.md` name with "summary" in it, in any case, so a plan whose slug says
+  "summary" needs `--force` too. What counts as a finished plan is not changed,
+  and the message calls only those executed plans: the other files it names as
+  ones that may record finished work;
 - a qualified argument carries a slug that does not exactly match the
   directory for its phase number;
 - the target has neither a directory nor a live heading or checklist row in the
@@ -440,6 +486,121 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
   the current phase at a phase before the target, or, when there is none,
   clear the current-phase fields, then retry. A current phase qualified with
   another milestone (`[CK.01] 02`) does not count.
+
+What the refusal over an unfinished removal, and `W034`, say. Before the first
+rename, `phase remove` writes `.planning/.removing-record.json`: the phase's
+number and title, the planned folder renames, and a hash of `ROADMAP.md` as it
+was. Just before `ROADMAP.md` is written it
+adds the hash of the new text, and after `STATE.md` it marks the removal as
+written. A record is read only when it is a regular file of at most 1 MiB and
+every folder name in it is one plain path segment with no control character.
+
+The text is facts, then fixed closing sentences. It gives no
+steps to undo or repeat the removal. Each fact is given only when it is known:
+
+- which phase was being removed (quoted and cut short);
+- whether `ROADMAP.md` is the text from before, the text the removal wrote,
+  neither, or whether that cannot be told (no readable record, an unreadable
+  `ROADMAP.md`, or a record marked written while the old text is there). A
+  removal that does not change `ROADMAP.md`, because it has no entry there, says
+  that once it is marked written;
+- the folders that carry new numbers now, as now (was old), at most five and a
+  count of the rest;
+- that `.removing-ROADMAP.md` holds the `ROADMAP.md` from before, or is a changed
+  copy when its text is not the recorded one (with no readable record, only that
+  it is the copy). `ROADMAP.md` and the copy are read only as regular files of at
+  most 16 MiB, `ROADMAP.md` also through a link; anything else cannot be read;
+- where each set-aside folder is, that it may hold the only copy of the phase's
+  files, and, when it is a link, that it is a link. The folder is not read.
+
+The closing sentences are: "Do not run `phase remove` again yet: a number may
+name another phase now. Compare the folders in phases/ and the count in STATE.md
+with ROADMAP.md and make them agree. Look into any set-aside folder and move out
+what you need before you delete it. Then delete the `.removing-` entries in
+".planning/" and ".planning/phases/", and nothing else." The two folders named
+are those of the planning folder the removal worked in, so in a workstream they
+are `.planning/workstreams/<name>/` and its `phases/`.
+
+Order of a `phase remove` (every convention):
+
+1. The planning lock (`.planning/.lock`), then the `STATE.md` lock, are taken and
+   held through steps 2 to 4, so the checks above and the changes see the same
+   files. A lock that another process keeps is a refusal with nothing changed.
+2. The record and then a copy of `ROADMAP.md`
+   (`.planning/.removing-ROADMAP.md`) are written, and the phase folder is renamed
+   to `.planning/.removing-<folder>`, or to the same name inside
+   `.planning/phases` when `.planning` cannot take it. A phase with no folder gets
+   an empty `.planning/.removing-phase-<N>`. A `.removing-` name says the removal
+   is not finished.
+3. Later phases are renumbered, then `ROADMAP.md` and `STATE.md` are written. A
+   step that fails is undone: `ROADMAP.md` gets its old content and mode back
+   (a linked `ROADMAP.md` gets its link back), renamed folders and files get
+   their old names, and the phase folder gets its name back. A `ROADMAP.md` that
+   another writer changed is left alone. Only when the undo fails does the
+   command stop part way. Its message names what is still renamed and where the
+   phase folder is.
+4. The record is marked written, the folder is renamed to
+   `.removed-<folder>-<8 hex digits>`, a finished name that blocks nothing, and
+   then the copy and the record are deleted, the record as the last file. After
+   that only the time of `.planning/phases` is set (see below). The record stays
+   while the copy does, and both stay while the
+   folder keeps its `.removing-` name; the warning then names them, and so does
+   `directory_left_behind`, as `kept`.
+5. The locks are released and that folder is deleted. The phase is removed
+   either way: when the folder stays, the command exits 0, warns on stderr, and
+   adds `directory_left_behind` to the JSON, with `path`, `git_ignored` and one
+   of two more fields. `code` says the delete failed; the folder is then added to
+   the repository's local `info/exclude`, so it is not committed with
+   `.planning/`. `reason: "summary_written_after_check"` says a summary appeared
+   in the folder, or was rewritten there, after the check, so it was not deleted and not excluded.
+   `git_ignored` is what `git check-ignore` answers for the folder. Move what you
+   need out of it, then delete it by hand. A `.removing-ROADMAP.md`, or a record,
+   that cannot be deleted is reported the same way, as `roadmap_copy_left_behind`
+   with `path`, `code` and `git_ignored` (and `record` when the copy keeps the
+   record too), and `phase remove` refuses while it is there.
+
+Under the lock, `phase remove` refuses, changing nothing, when `ROADMAP.md` or
+the `.planning/phases` folder was modified after the command started: another
+command changed the phases after this one was started, so a number may name
+another phase than it did. Check `ROADMAP.md`, then run it again if the phase is
+still to be removed. The start is that of the `gsd-tools` process, or, for a
+caller in a running process, the moment of the call; a change up to 16 ms after
+the start counts as before it, because Node's clock can lag a file's time by that
+much. As its last change under the locks, a removal gives `.planning/phases`
+(without that folder, or when its time cannot be set, `ROADMAP.md`) the time of
+then, so a command started before that is refused. A command started later is a
+new request: it is run against the numbers as they are then, so
+`phase remove 5 && phase remove 4` removes both.
+
+Where this can miss, or refuse more:
+
+- The limit is the release of the locks, not the end of the command: the delete of
+  the set-aside folder comes after the release and can take seconds. A process
+  also counts as started a short while after it was spawned. So from shortly
+  before the first command releases its locks (about 50 ms and the 16 ms above,
+  more on a busy machine) a second command counts as a new request.
+- A file system that keeps coarse file times (1 to 2 s) can miss a change.
+- A file time on a whole second is compared with the start cut to that second,
+  so on such a file system two commands in a row can be refused; run the second
+  one again.
+- A removal that can set neither time (another user owns both) succeeds all the
+  same, and a command started in its last moments is not refused.
+- A time more than 16 ms in the future, from another machine's clock for example, is refused
+  with the file and its time: check that no other command is running, then save
+  the file again (for the folder, create a file in it and delete it).
+
+One more limit is accepted: once the folder has its `.removed-` name the removal is
+complete, even if the command is killed before it reports, so running the same
+command again removes the phase that now has that number.
+
+A command that was killed leaves its `.removing-` entries, and `phase remove`
+refuses until they are gone. git does not ignore them (the record, the copy, the
+set-aside folder), so do not commit them: a `gsd-tools commit` without `--files`
+stages all of `.planning/`. When the folder could not be renamed to its finished
+name and could not be deleted, it keeps the `.removing-` name and blocks in the
+same way. `validate health` reports what is left as `W034`; nothing repairs it
+automatically. `ROADMAP.md` and `STATE.md` that were links are regular files after a
+removal that succeeds, and the files they pointed to are not changed.
 
 Known limits of bracket `phase remove`, which it neither rewrites nor refuses:
 
@@ -959,7 +1120,8 @@ node gsd-tools.cjs config-get --all
 # Set model profile
 node gsd-tools.cjs config-set-model-profile <profile>
 
-# Migrate legacy config keys to their canonical names
+# Migrate legacy config keys to their canonical names. A config.json that cannot be read, is not
+# valid UTF-8, does not parse or is not a JSON object fails with config_parse_failed and is left unchanged
 node gsd-tools.cjs migrate-config
 
 # Create config.json for a new project from the chosen settings
@@ -995,7 +1157,11 @@ as `config-get <key>` does. It takes no key and no `--default`.
 
 `config-new-project` takes the chosen settings as one JSON object, nested by section
 (`'{"mode":"yolo","workflow":{"research":false}}'`), and layers them over the built-in and
-user defaults. It checks each choice with the same key and value rules as `config-set` and
+user defaults. A setting of the user defaults (`$GSD_HOME/.gsd/defaults.json`) that holds or may hold
+an API key, including a string under a name GSD does not know, is not copied into the project
+([the rule](CONFIGURATION.md#global-defaults-and-api-keys)): the output names the settings it left there
+(`config-ensure-section` and `config-set-model-profile` do the same when they create the config), and the lookups read them from that file
+([Search API keys](CONFIGURATION.md#search-api-keys)). A key passed in the argument is written. It checks each choice with the same key and value rules as `config-set` and
 creates nothing if any choice is refused: an unknown key, a value the key does not accept,
 or a dotted key (`"workflow.research"`) in place of a nested one. A `null` choice is treated
 as not chosen: its key is still checked, and it takes the value it would have had without the
@@ -2665,7 +2831,7 @@ These sit beside the verbs under [Worktree Commands](#worktree-commands). A usag
 | Verb | What it does |
 | --- | --- |
 | `worktree cleanup-wave --manifest <path>` | Merge the branches a wave manifest records into the current checkout and remove their worktrees. Prints JSON; exits 1 when the cleanup is not complete. |
-| `worktree reap-orphans` | Remove locked worktrees whose owning process has ended and whose branch is merged into the default branch, and leftover directories under `.claude/worktrees` that hold nothing unrecoverable; prune stale worktree records. Prints JSON and exits 0. |
+| `worktree reap-orphans` | Remove locked worktrees whose owning process has ended and whose branch is merged into the default branch and whose folder holds no uncommitted work or data found nowhere else, and leftover directories under `.claude/worktrees` that hold nothing unrecoverable; prune stale worktree records. Prints JSON and exits 0. |
 | `worktree worker-record --path <worktree> --pid <n> --plan <id> --summary-path <path> [--log-file <path>] [--executor-runtime <r>]` | Write `<worktree>.worker.json` for a running worker. Refused with exit 1 while that record says one is running. |
 | `worktree worker-status (--path <worktree> \| --root <dir>)` | Print as JSON the recorded workers of a worktree or of a directory of worktrees; exactly one of `--path` and `--root` is required, and either one without a value is refused. `needsReconciliation` marks a worker recorded as running whose process has ended. |
 | `worktree worker-complete --path <worktree> --exit-code <n> [--note <text>]` | Mark the worker's record complete with its exit status. Exits 1 when there is no record. |
@@ -2868,7 +3034,7 @@ Two deliberate limits keep it from crying wolf. `.planning/**/*SUMMARY.md` paths
 
 **Merge timeout and a killed merge's residue (#4721)**
 
-The merge step is the one git call in `cleanup-wave` that runs the commit-family hooks (`pre-merge-commit`, `prepare-commit-msg`, `commit-msg`, `post-merge`), so it runs under its own budget — 10 minutes by default (`DEFAULT_MERGE_TIMEOUT_MS`; `deps.mergeTimeoutMs` for callers of the module) — rather than the 10-second timeout every other git call in the wave keeps. (`worktree add` runs `post-checkout` and every ref update runs `reference-transaction`; those are plumbing-cheap and stay on the default.) A repo whose pre-merge hook is a test-suite gate therefore merges instead of being killed mid-hook.
+The merge step is the one git call in `cleanup-wave` that runs the commit-family hooks (`pre-merge-commit`, `prepare-commit-msg`, `commit-msg`, `post-merge`), so it runs under its own budget — 10 minutes by default (`DEFAULT_MERGE_TIMEOUT_MS`; `deps.mergeTimeoutMs` for callers of the module) — rather than the 10-second timeout that every git call in the wave keeps, apart from this one and `git worktree remove`, which has no time limit (below). (`worktree add` runs `post-checkout` and every ref update runs `reference-transaction`; those are plumbing-cheap and stay on the default.) A repo whose pre-merge hook is a test-suite gate therefore merges instead of being killed mid-hook.
 
 When the merge does exceed its budget the entry blocks on `reason: "merge_timed_out"`, and its `stderr` names the budget, says the hook may still be running, and labels whatever the hook had printed as output before the kill — instead of the old `merge_failed`, which carried that partial output as though it were git's own error. `merge_failed` is otherwise unchanged — a merge git refused, one that conflicted, or one killed by a signal from outside (which the seam reports with the signal, not as a timeout; that case still takes the restore below).
 
@@ -2877,6 +3043,18 @@ A merge killed while its hook runs has already staged the merged tree into the p
 The kill gate is what makes the staged set attributable to the merge. Before the merge runs, `cleanup-wave` reads the primary checkout (#6917) and blocks the entry as `merge_failed`, naming the clause and paths, when git would refuse the merge over the primary's own uncommitted state: a staged change anywhere, an unmerged path, an unstaged edit on a path the branch changes, or an untracked file at a path the branch adds. Git never runs on that path, so the index and working tree are untouched. The pre-check stands aside and the merge runs as before when a read fails (for example on git older than 2.38). An already-merged branch merges unless paths are unmerged. With autostash on (`merge.autostash`, or `--autostash` in the current branch's `mergeOptions`), staged or unstaged changes do not block; untracked collisions and unmerged paths still do. A merge git *refuses* anyway (`error: Your local changes to the following files would be overwritten by merge`) is the immediate exit a pre-existing dirty index earns, and git's own rollback leaves that index untouched when that rollback succeeds; on that path nothing is read or reset, because anything staged is your own work. The one exception is `merge.autoStash`: git then parks your staged work in `MERGE_AUTOSTASH` and starts anyway, and a merge killed before `MERGE_HEAD` exists never re-applies it. `git reset --merge` moves that autostash into the stash list, and `cleanup-wave` then runs `git stash pop --index` to put it back with its staged state intact. If the pop fails, or the autostash state could not be determined, the entry carries a `code: "merge_autostash_unrestored"` warning (`path: null`) and your work stays in `git stash list`; the index is then re-read, and the wave continues only if it is clean — a pop that left conflict entries behind halts the remaining entries as `merge_residue_left_staged`, since the next merge would fail on unmerged files. A kill that lands once `MERGE_HEAD` exists (inside `commit-msg`, say) is the ordinary abort path: `git merge --abort` restores the tree and re-applies an autostash itself — unstaged, as git does for any aborted autostashed merge — and the residue step finds nothing to do.
 
 Known limit: the kill terminates `git`, not the hook process it spawned. A hook that keeps running and itself stages files after the wave has verified the index clean can re-dirty the primary; the `merge_timed_out` detail says so, and a hook that takes minutes belongs under a larger `mergeTimeoutMs`, not under this recovery.
+
+**Worktree removal and a removal that stalls (#7318)**
+
+`git worktree remove` deletes every file in the checkout, so its time grows with the checkout, build output included. It has no time limit. In `cleanup-wave`, in `reap-orphans` and in the rollback of `worktree create` it is watched instead: every 10 seconds the entries left in the folder are counted, and git is stopped only after 60 seconds in which no count was lower than every count since the counting process started, or in which the folder could not be counted. A folder that cannot be read for a while keeps the count it had when it was last read. A folder that could not be read at the start adds nothing when it can be read later. A count that rises, or falls without passing the lowest one, is not progress, so another program writing into the folder cannot keep a hung git alive. If the counting process dies, a new one takes over. Its first count only replaces the count to get below and never counts as progress; once per stretch without progress, git is not stopped on that first count. A large checkout takes as long as it takes.
+
+In `cleanup-wave`, a stalled removal blocks the entry on `reason: "worktree_remove_stalled"`. The message names the folder and says that it got no smaller, or could not be counted, for 60 seconds, and if git could not be stopped and may still be running. The same reason is reported when GSD loses the process that watches git (it dies or gives no readable answer): the message says so, and git may still be running in that folder, so finish by hand only once it has ended. The merge has landed. Nothing else is done for that entry: no unlock or second removal, no prune, and the branch is kept, because the folder may be partly deleted. The rest of the wave is processed; when a later entry runs `git worktree prune`, the abandoned worktree is locked for that call and unlocked after it, so it stays registered; only GSD's own lock is taken off. The lock's reason starts with the process id of the run. If that run is killed before it unlocks, the next `cleanup-wave` answers `base_mismatch` for an entry whose branch has commits of its own; one without any passes that check and, with a half-removed or missing folder, ends in `branch_delete_failed` until the lock is recovered. `reap-orphans` recovers it once the lock is 5 minutes old, the process is gone and the merge has reached the default branch: `origin`'s, as last fetched, if there is a remote, else the local one (until then the row says `branch_not_merged`, and a remote without `origin/HEAD` ends the pass as `default_branch_unresolved`). It then removes the folder if that is already gone or holds no uncommitted work. A folder that has lost its `.git` gives `remove_failed` and stays, no longer registered: a later run removes it only if it is under `.claude/worktrees` and passes the residue guards of ADR-5812, which keep any folder with a missing, changed or untracked file; otherwise delete it by hand. The branch is kept in every case, for `git branch -d`. If the unlock fails, the message says that the worktree is still locked; if GSD cannot tell whether its lock was written, the message says that the worktree may be locked. To finish by hand, run `git worktree unlock <folder>` (it may say that the worktree is not locked), delete the folder, run `git worktree prune`, then `git branch -d <branch>`. A removal that git refuses, or that a signal from outside ends, is still unlocked and retried, and reports `worktree_remove_failed` if it keeps failing.
+
+In `reap-orphans`, a stalled removal gives a row with `status: "skipped"`, `reason: "remove_stalled"` and a `detail` that names the folder and says why, as above. A run with such a row does not run its final `git worktree prune`; the next run does. Other removal failures stay `remove_failed`, without `detail`.
+
+Before it removes the folder of a dead owner, `reap-orphans` makes the check for uncommitted work that `cleanup-wave` makes (ignored files do not count), except that a tracked file which is only missing does not count, since a removal that stopped partway leaves those. Unlike `cleanup-wave`, it never overwrites a SUMMARY in the main checkout: an uncommitted SUMMARY is copied there only when no file is in its place and nothing else keeps the folder, an equal one counts as copied, and a different one keeps the folder, as does a place in the main checkout that leads into that folder through a link. A folder whose `.git` does not lead to its own entry under `.git/worktrees/` is not checked and is kept (`"cannot_check_status"`); the status check runs with `core.fsmonitor` off. A folder with work gives `reason: "worktree_dirty"`, one whose status cannot be read `"cannot_check_status"`, one whose SUMMARY cannot be copied, or differs from the file in the main checkout, `"summary_rescue_failed"` (the `detail` names the file); each row has a `detail` naming the folder, and the folder, its lock and its branch are kept. A change to a file marked `assume-unchanged` or `skip-worktree` is not seen.
+
+A folder with a clean status is still kept, the same way, when removing it would lose something ([ADR-5812](adr/5812-worktree-residue-removal-guards.md) decisions 3 and 4). An ignored `.env*`, `.secrets` or `.planning/` file gives `"residue_has_user_data"` unless the main checkout holds the same bytes at the same path or it is a SUMMARY that is copied there; in a project that does not commit its planning files, a planning file that has since changed in either place therefore keeps the folder. A repository inside an ignored folder, or a submodule repository in the worktree's git directory (`.git/worktrees/<name>/modules`, checked even when the folder is gone), gives `"residue_contains_repository"`. A folder with more than 200,000 entries, or whose ignored files cannot be listed, gives `"residue_unverified"`, and one that cannot be read in full `"residue_unreadable"`.
 
 ---
 

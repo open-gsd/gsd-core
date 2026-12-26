@@ -3398,8 +3398,11 @@ describe('#2376 — init.* path fields resolve when process cwd differs from --c
       'research-synthesizer spawn must write to {research_dir}/SUMMARY.md, not a bare literal');
 
     assert.ok(content.includes(
-      '<required_reading>\n- {project_path} (Project context)\n- {requirements_path} (v1 Requirements)\n- {research_dir}/SUMMARY.md (Research findings - if exists)\n- {config_path} (Granularity and mode settings)\n</required_reading>'
-    ), 'roadmapper spawn must read from {project_path}/{requirements_path}/{research_dir}/{config_path}, not bare .planning literals');
+      '<required_reading>\n- {project_path} (Project context)\n- {requirements_path} (v1 Requirements)\n- {research_dir}/SUMMARY.md (Research findings - if exists)\n</required_reading>'
+    ), 'roadmapper spawn must read from {project_path}/{requirements_path}/{research_dir}, not bare .planning literals');
+    // #7525: the config file holds API keys, so it is in no spawn's required reading.
+    const readingLists = content.split('<required_reading>').slice(1).map((rest) => rest.split('</required_reading>')[0]);
+    assert.deepEqual(readingLists.filter((list) => list.includes('{config_path}') || list.includes('config.json')), []);
 
     assert.ok(content.includes(
       '<required_reading>\n  - {roadmap_path} (Current roadmap to revise)\n  </required_reading>'
@@ -3407,7 +3410,7 @@ describe('#2376 — init.* path fields resolve when process cwd differs from --c
   });
 
   // allow-test-rule: source-text-is-the-product (see #2376)
-  test('gsd-core/workflows/new-milestone.md synthesizer/roadmapper spawns reference {research_dir}/{project_path}/{requirements_path}/{config_path}/{milestones_path}, not bare .planning literals', () => {
+  test('gsd-core/workflows/new-milestone.md synthesizer/roadmapper spawns reference {research_dir}/{project_path}/{requirements_path}/{milestones_path}, not bare .planning literals', () => {
     const wfPath = path.join(__dirname, '..', 'gsd-core', 'workflows', 'new-milestone.md');
     const content = fs.readFileSync(wfPath, 'utf8');
 
@@ -3418,8 +3421,11 @@ describe('#2376 — init.* path fields resolve when process cwd differs from --c
       'research-synthesizer spawn must write to {research_dir}/SUMMARY.md, not a bare literal');
 
     assert.ok(content.includes(
-      '<required_reading>\n- {project_path}\n- {requirements_path}\n- {research_dir}/SUMMARY.md (if exists)\n- {config_path}\n- {milestones_path}\n</required_reading>'
-    ), 'roadmapper spawn must read from {project_path}/{requirements_path}/{research_dir}/{config_path}/{milestones_path}, not bare .planning literals');
+      '<required_reading>\n- {project_path}\n- {requirements_path}\n- {research_dir}/SUMMARY.md (if exists)\n- {milestones_path}\n</required_reading>'
+    ), 'roadmapper spawn must read from {project_path}/{requirements_path}/{research_dir}/{milestones_path}, not bare .planning literals');
+    // #7525: the config file holds API keys, so it is in no spawn's required reading.
+    const readingLists = content.split('<required_reading>').slice(1).map((rest) => rest.split('</required_reading>')[0]);
+    assert.deepEqual(readingLists.filter((list) => list.includes('{config_path}') || list.includes('config.json')), []);
   });
 
   // allow-test-rule: source-text-is-the-product (see #2376)
