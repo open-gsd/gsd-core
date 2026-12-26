@@ -3653,7 +3653,7 @@ function updateRoadmapAfterPhaseRemoval(
   customTarget: boolean,
   stableIds: ReadonlySet<string>,
   warnings: string[],
-  beforeWrite: ((text: string) => void) | null,
+  beforeWrite: (text: string) => void,
 ): { updated: boolean } {
   return underCallersPlanningLock(() => {
     const originalContent = fs.readFileSync(roadmapPath, 'utf-8');
@@ -3760,9 +3760,6 @@ function updateRoadmapAfterPhaseRemoval(
       const deleteResult = deleteTableRow(progressSection, found.match);
       return deleteResult.ok ? deleteResult.value : progressSection;
     }, { headingless: 'skip' });
-    // #7521: with no `beforeWrite` only the question is asked: does ROADMAP.md list the phase?
-    if (beforeWrite === null) return { updated: content !== originalContent || progressRowAmbiguous };
-
     const renumberToken = (token: string): string => {
       if (decimalTarget === null) return decrementRoadmapPhaseToken(token, removedInt);
       const sibling = /^(0*)(\d+)\.(\d+)$/.exec(token);
@@ -5897,6 +5894,9 @@ function removeRemovalFiles(ctx: ProjectContext, targetPhase: string, copy: stri
   return left;
 }
 
+// Node's clock can lag the time a file gets by this much: on Windows it reads a coarse system time.
+const CLOCK_LAG_MS = 16;
+
 /**
  * #7521: why ROADMAP.md or the phases/ folder keeps a command that started at `startedAt` from removing a
  * phase, null when both are older. A command started after another one is complete is a new request. A
@@ -5909,16 +5909,16 @@ function changedSinceStart(ctx: ProjectContext, planning: string, startedAt: num
     const stats = fs.statSync(file, { throwIfNoEntry: false });
     return stats === undefined ? [] : [{ name, file, time: stats.mtimeMs }];
   });
-  const future = times.find(({ time }) => Math.floor(time) > Date.now());
+  const future = times.find(({ time }) => time - Date.now() > CLOCK_LAG_MS);
   if (future) {
     const again = future.name === 'phases' ? 'create a file in it and delete it' : 'save the file again';
-    return `${shownPath(ctx, future.file)} was modified at ${new Date(future.time).toISOString()}, which is in the future, `
+    return `${shownPath(ctx, future.file)} was modified at ${new Date(Math.round(future.time)).toISOString()}, which is in the future, `
       + 'so it cannot be told whether another command changed the phases after this one was started. Nothing was changed. '
       + `A clock may differ: check that no other command is running, then ${again}.`;
   }
   const changed = times.some(({ time }) => (time % 1000 === 0
     ? time >= Math.floor(startedAt / 1000) * 1000
-    : Math.floor(time) > startedAt));
+    : time - startedAt > CLOCK_LAG_MS));
   return changed
     ? 'another command changed the phases after this one was started. Nothing was changed. '
       + 'Check ROADMAP.md, then run it again if the phase is still to be removed.'
@@ -5927,8 +5927,8 @@ function changedSinceStart(ctx: ProjectContext, planning: string, startedAt: num
 
 /**
  * #7521: the last change a removal makes under its locks: the phases/ folder, or ROADMAP.md where there is
- * none, is given the time of now, so a command started before this refuses. A time that cannot be set
- * does not fail a removal that is done.
+ * none or its time cannot be set, is given the time of now, so a command started before this refuses. Where
+ * neither time can be set, the removal that is done does not fail.
  */
 function stampRemoval(planning: string): void {
   const now = Date.now();
@@ -5938,8 +5938,8 @@ function stampRemoval(planning: string): void {
     try {
       fs.utimesSync(path.join(planning, name), stamp, stamp);
       return;
-    } catch (err) {
-      if (codeOf(err) !== 'ENOENT') return;
+    } catch {
+      // The next one.
     }
   }
 }
@@ -6083,8 +6083,9 @@ function cmdPhaseRemove(
   options: PhaseRemoveOptions,
   raw: boolean,
 ): void {
-  const startedAt = options.startedAt ?? Date.now();
+  const calledAt = Date.now();
   requireProjectContext(ctx, 'cmdPhaseRemove');
+  const startedAt = options?.startedAt ?? calledAt;
   if (!targetPhase) error('phase number required for phase remove');
 
   const planning = planningDir(ctx);
@@ -6645,16 +6646,6 @@ function removePhaseFromPlanning(
   }
   assertRenamesCollisionFree(phasesDir, subdirs, targetDir, renamePlan);
   refuseLinkedMatches();
-  // #7521: with no folder and no entry there is nothing to remove, and later phases would still be renumbered.
-  // The bracket convention has refused this above.
-  if (!removeContext && targetDir === null && roadmapParserMod.getRoadmapPhaseInternal(ctx, targetPhase) === null
-    && !updateRoadmapAfterPhaseRemoval(roadmapPath, targetPhase, isDecimal, parseInt(normalized, 10), ctx, false, stableIds, [], null).updated) {
-    error(
-      `Phase ${targetPhase}: no folder and no ROADMAP.md entry that this command can remove was found. Nothing was changed. `
-      + 'If a row for it is in a table there, remove the row by hand.',
-    );
-  }
-
   // #7521: whatever the delete, the renames or the rewrites would fail on is refused before the first of them.
   const toRenumber = removeContext
     ? bracketRenameCandidates(phasesDir, removeContext, bracketMapping).map(({ item, newDirName }) => {

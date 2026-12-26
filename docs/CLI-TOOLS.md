@@ -444,8 +444,6 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
 - a later phase folder that the removal would renumber is a link (also with
   `--force`): move the folder it points to into its place, or remove the link by
   hand, then retry;
-- no folder and no `ROADMAP.md` entry that the command can remove is found for
-  the phase (also with `--force`); a table row left for it is removed by hand;
 - `ROADMAP.md` or `.planning/phases` was modified after the command started, or
   carries a time in the future (also with `--force`); see below;
 - without `--force`, the phase folder or any folder below it holds a summary, or
@@ -498,16 +496,18 @@ steps to undo or repeat the removal. Each fact is given only when it is known:
   count of the rest;
 - that `.removing-ROADMAP.md` holds the `ROADMAP.md` from before, or is a changed
   copy when its text is not the recorded one (with no readable record, only that
-  it is the copy);
+  it is the copy). `ROADMAP.md` and the copy are read only as regular files of at
+  most 16 MiB, `ROADMAP.md` also through a link; anything else cannot be read;
 - where each set-aside folder is, that it may hold the only copy of the phase's
   files, and, when it is a link, that it is a link. The folder is not read.
 
 The closing sentences are: "Do not run `phase remove` again yet: a number may
 name another phase now. Compare the folders in phases/ and the count in STATE.md
-with ROADMAP.md and make them agree. Look into the set-aside folder and move out
+with ROADMAP.md and make them agree. Look into any set-aside folder and move out
 what you need before you delete it. Then delete the `.removing-` entries in
-.planning/ and .planning/phases/, and nothing else." The sentence about the
-set-aside folder is left out when there is none.
+".planning/" and ".planning/phases/", and nothing else." The two folders named
+are those of the planning folder the removal worked in, so in a workstream they
+are `.planning/workstreams/<name>/` and its `phases/`.
 
 Order of a `phase remove` (every convention):
 
@@ -551,25 +551,28 @@ the `.planning/phases` folder was modified after the command started: another
 command changed the phases after this one was started, so a number may name
 another phase than it did. Check `ROADMAP.md`, then run it again if the phase is
 still to be removed. The start is that of the `gsd-tools` process, or, for a
-caller in a running process, the moment of the call; a change in the same
-millisecond counts as before it. As its last change under the locks, a removal
-gives `.planning/phases` (without that folder, `ROADMAP.md`) the time of then, so
-a command started before the first one released the lock is refused. A command
-started later is a new request: it is run against the numbers as they are then,
-so `phase remove 5 && phase remove 4` removes both.
+caller in a running process, the moment of the call; a change up to 16 ms after
+the start counts as before it, because Node's clock can lag a file's time by that
+much. As its last change under the locks, a removal gives `.planning/phases`
+(without that folder, or when its time cannot be set, `ROADMAP.md`) the time of
+then, so a command started before that is refused. A command started later is a
+new request: it is run against the numbers as they are then, so
+`phase remove 5 && phase remove 4` removes both.
 
 Where this can miss, or refuse more:
 
-- A process counts as started a short while after it was spawned, so a second
-  command spawned less than about 50 ms before the first one ends counts as
-  started after it.
+- The limit is the release of the locks, not the end of the command: the delete of
+  the set-aside folder comes after the release and can take seconds. A process
+  also counts as started a short while after it was spawned. So from shortly
+  before the first command releases its locks (about 50 ms and the 16 ms above,
+  more on a busy machine) a second command counts as a new request.
 - A file system that keeps coarse file times (1 to 2 s) can miss a change.
 - A file time on a whole second is compared with the start cut to that second,
   so on such a file system two commands in a row can be refused; run the second
   one again.
-- A removal that cannot set the time (another user owns the folder) succeeds all
-  the same, and a command started in its last moments is not refused.
-- A time in the future, from another machine's clock for example, is refused
+- A removal that can set neither time (another user owns both) succeeds all the
+  same, and a command started in its last moments is not refused.
+- A time more than 16 ms in the future, from another machine's clock for example, is refused
   with the file and its time: check that no other command is running, then save
   the file again (for the folder, create a file in it and delete it).
 

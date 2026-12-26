@@ -84,6 +84,8 @@ import planningScopeMod = require('./planning-scope.cjs');
 import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6746: security.cts is a leaf module; the CJS build keeps this require.
 import securityMod = require('./security.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7521: capability-ledger.cts is a leaf module.
+import capabilityLedgerMod = require('./capability-ledger.cjs');
 const { tryWithinRoot, sanitizeLabel, PathAcceptance } = securityMod;
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
@@ -1534,10 +1536,19 @@ interface RemovalRecord {
 
 const removalHash = (content: Buffer | string): string => crypto.createHash('sha256').update(content).digest('hex');
 
-/** #7521: the hash of a file, null when it cannot be read. */
-function removalFileHash(file: string): string | null {
+/** #7521: the most of ROADMAP.md or its copy that is read for the facts about a removal. */
+const REMOVAL_ROADMAP_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * #7521: the hash of ROADMAP.md or its copy, null when it cannot be read. Only a regular file of at most
+ * `REMOVAL_ROADMAP_MAX_BYTES` is read, so a FIFO or a device cannot hold the command. A link is followed
+ * only with `followLink`.
+ */
+function removalFileHash(file: string, followLink = false): string | null {
   try {
-    return removalHash(fs.readFileSync(file));
+    if (!followLink && !fs.lstatSync(file).isFile()) return null;
+    const bytes = capabilityLedgerMod.readSmallRegularFileBuffer(file, REMOVAL_ROADMAP_MAX_BYTES);
+    return bytes === null ? null : removalHash(bytes);
   } catch {
     return null;
   }
@@ -1587,7 +1598,7 @@ const UNTOLD_REWRITE = 'It cannot be told whether that removal rewrote ROADMAP.m
 
 /** #7521: which text ROADMAP.md holds now, as far as the record of the removal tells. */
 function removalRoadmapFact(planning: string, { before, after, stage }: RemovalRecord): string {
-  const current = removalFileHash(path.join(planning, 'ROADMAP.md'));
+  const current = removalFileHash(path.join(planning, 'ROADMAP.md'), true);
   if (current === null) return `${UNTOLD_REWRITE}, because ROADMAP.md cannot be read.`;
   if (current === before) {
     if (stage !== 'written') return 'ROADMAP.md is the text from before that removal.';
@@ -1643,13 +1654,17 @@ function unfinishedRemovalAdvice(planning: string, names: string[]): string {
     const entry = fs.lstatSync(path.join(planning, parent, path.posix.basename(name)), { throwIfNoEntry: false });
     if (entry?.isSymbolicLink()) facts.push(`${quotedLeftover(name)} is a link.`);
   }
+  // The planning folder of this removal, relative to the project as the names are: a workstream has its own.
+  const parent = path.posix.dirname(names[0]);
+  const folder = planning.split(path.sep).join('/').endsWith(`/${parent}`) ? parent : path.posix.dirname(parent);
   return [
     ...facts,
     'Do not run `phase remove` again yet: a number may name another phase now.',
     'Compare the folders in phases/ and the count in STATE.md with ROADMAP.md and make them agree.',
-    ...(asides.length > 0 ? ['Look into the set-aside folder and move out what you need before you delete it.'] : []),
+    // Also where no set-aside folder was found: phases/ may be one that cannot be listed.
+    'Look into any set-aside folder and move out what you need before you delete it.',
     // Names only the leftovers: the facts above quote live phase folders too.
-    `Then delete the \`${UNFINISHED_REMOVAL_PREFIX}\` entries in .planning/ and .planning/phases/, and nothing else.`,
+    `Then delete the \`${UNFINISHED_REMOVAL_PREFIX}\` entries in ${quotedLeftover(`${folder}/`)} and ${quotedLeftover(`${folder}/phases/`)}, and nothing else.`,
   ].join(' ');
 }
 
