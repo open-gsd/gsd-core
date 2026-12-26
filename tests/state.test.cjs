@@ -33819,6 +33819,16 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
     assert.match(after, /^\*\*Current Phase:\*\* 29$/m, stderr);
     assert.match(after, /^current_phase: 29$/m);
   });
+  for (const [layout, rows] of Object.entries({
+    header: header('AB-29 (A)', 'Executing Phase 29'),
+    'header and position': [...header('AB-29 (A)', 'Executing Phase 29'), '', ...cp7461('plain', { phase: 'AB-29 (A)' })],
+  })) {
+    test(`#7461: a resume writes the id given over \`AB-29\`, ${layout}`, (t) => {
+      const { after, stderr } = call(t, NONE, doc(...rows), 'begin-phase', ['--phase', '29']);
+      assert.match(after, /^\*\*Current Phase:\*\* 29 \(A\)$/m, stderr);
+      assert.doesNotMatch(after, /AB-29/);
+    });
+  }
   test('#7461: AUTH after planned-phase in the header layout stays an id', (t) => {
     const project = project7461(t, doc(...header('PAY')), CUSTOM);
     state7461(project, 'planned-phase', ['--phase', 'AUTH']);
