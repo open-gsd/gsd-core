@@ -32043,6 +32043,18 @@ describe('#7460: Current Position and the text above the first heading are read 
     assert.strictEqual(line7460(after, 'Total Plans in Phase'), '5');
   });
 
+  test('#7460: the header line is written beside a bold one of a later section above Current Position', (t) => {
+    const state = titled('Current Plan: 1 of 3', '', '## Progress', '', '**Current Plan:** 3 of 3', '',
+      '## Current Position', '', 'Phase: 1 (One)', 'Status: In progress');
+    const project = project7460(t, { state });
+    const first = cli7460(project);
+    assert.match(first.after, /^Current Plan: 2 of 3$/m);
+    assert.match(first.after, /^\*\*Current Plan:\*\* 2 of 3$/m);
+    const second = cli7460(project);
+    assert.strictEqual(second.json.reason, 'position_unchanged', JSON.stringify(second.json));
+    assert.strictEqual(second.after, first.after);
+  });
+
   test('#7460: a bold `**Plan**` in the section is corrected beside a header `**Current Plan:**`', (t) => {
     const state = titled('**Current Plan:** 1', '**Total Plans in Phase:** 3', '',
       '## Current Position', '', 'Phase: 1 (One)', '**Plan**: 1 of 3', 'Status: In progress');
