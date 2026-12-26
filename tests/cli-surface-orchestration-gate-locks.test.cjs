@@ -117,12 +117,14 @@ suite('#6089 rows 6, 16, 41: quick-batch keeps its own refusals', [
   qb('no subcommand', [], { exit: 1, reason: 'sdk_unknown_command', message: 'Unknown quick-batch subcommand' }),
 ]);
 
-const parsed = (jobs, validate, research) => ({ jobs, validate, research, resume: null });
+const parsed = (jobs, validate, research, skipValidate = false) =>
+  ({ jobs, validate, skip_validate: skipValidate, research, resume: null });
 const parseArgs = (id, argv, result) => qb(`parse-args ${id}`, ['parse-args', ...argv], ok({ json: result }));
 
 suite('#6089 rows 9, 10, 13, 14: quick-batch parse-args', [
   parseArgs('--text', ['--text', '--jobs 2 --validate'], parsed(2, true, false)),
   parseArgs('-- tokens', ['--', '--jobs', '4', '--research'], parsed(4, false, true)),
+  parseArgs('--skip-validate', ['--text', '--jobs 2 --skip-validate'], parsed(2, false, false, true)),
   parseArgs('nothing', [], parsed('auto', false, false)),
   parseArgs('--text empty', ['--text', ''], parsed('auto', false, false)),
   parseArgs('--text --', ['--text', '--'], parsed('auto', false, false)),

@@ -3057,6 +3057,35 @@ describe('#5231: git.commit_timeout_ms config key', () => {
   });
 });
 
+describe('#7297: workflow.quick_validate config key', () => {
+  test('a project without the key: config-get returns false', (t) => {
+    const tmpDir = createTempProject('gsd-7297-default-');
+    t.after(() => cleanup(tmpDir));
+    const result = runGsdTools(['config-get', 'workflow.quick_validate'], tmpDir, homeSandboxEnv(tmpDir));
+    assert.ok(result.success, result.error);
+    assert.strictEqual(result.output.trim(), 'false');
+  });
+
+  test('config-set stores a boolean, refuses other text and clears the key on null', (t) => {
+    const tmpDir = createTempProject('gsd-7297-set-');
+    t.after(() => cleanup(tmpDir));
+    const set = (value) => runGsdTools(['--json-errors', 'config-set', 'workflow.quick_validate', value], tmpDir, homeSandboxEnv(tmpDir));
+    const stored = () => readConfig(tmpDir).workflow?.quick_validate;
+    assert.ok(set('true').success);
+    assert.strictEqual(stored(), true);
+    for (const value of ['yes', '1', 'TRUE']) {
+      const refused = set(value);
+      assert.strictEqual(refused.success, false, `config-set must refuse ${value}`);
+      assert.strictEqual(JSON.parse(refused.error).message, `Invalid workflow.quick_validate '${value}'. Must be a boolean (true or false).`);
+      assert.strictEqual(stored(), true, 'a refused value leaves the stored one');
+    }
+    assert.ok(set('false').success);
+    assert.strictEqual(stored(), false);
+    assert.ok(set('null').success);
+    assert.strictEqual(stored(), undefined);
+  });
+});
+
 describe('#3086: git.create_tag config key', () => {
   test('A. fresh project: config-get git.create_tag returns true (default)', (t) => {
     const tmpDir = createTempProject('gsd-3086-default-');

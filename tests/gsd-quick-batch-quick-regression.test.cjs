@@ -327,6 +327,38 @@ function isInlineCallSweepLine(sign, body, addedBodies, removedBodies) {
     : [...addedBodies].some((added) => swept(body, added));
 }
 
+// #7297: `workflow.quick_validate` validates every new quick task and quick batch by default, and
+// `--skip-validate` turns that off for one run. Both commands take the pair from one rule
+// (`quickRunModes`, src/init.cts), so a branch that adds it edits ordinary quick beside quick-batch.
+// That is a change to the contract the two commands share, not #3676 quick-batch phase work. Carved
+// out exactly: the added and removed lines below, and three lines that only gain a token (counted
+// when the diff pairs the line with its token-free twin, the #4772 pairing rule). Any OTHER line,
+// and the same line in another file, still trips row 48.
+const QUICK_VALIDATE_ADDED_7297 = {
+  'commands/gsd/quick.md': new Set([
+    '**`--skip-validate` flag:** Leaves out, for one task, the validation that `workflow.quick_validate: true` adds to every new quick task. An explicit `--validate` or `--full` wins, and a resume uses its own flags only.',
+  ]),
+  'gsd-core/workflows/quick.md': new Set([
+    '- `--skip-validate` flag → not part of the description; a new task then runs without the validation that `workflow.quick_validate` adds (#7297)',
+    'Banners by active modes (Step 2 displays the matching one, once `modes` is known):',
+    '`modes` holds the modes of this run: its flags, plus `validate` when `workflow.quick_validate` adds it (#7297). From here on it replaces the flags: set `DISCUSS_MODE`, `RESEARCH_MODE` and `VALIDATE_MODE` to `true` when it holds the mode, else `false`, in each block that reads them. Normalize `$FULL_MODE` as in Step 1, then display the matching banner of Step 1.',
+  ]),
+};
+const QUICK_VALIDATE_REMOVED_7297 = {
+  'gsd-core/workflows/quick.md': new Set(['Display banner based on active flags:']),
+};
+const QUICK_VALIDATE_TOKENS_7297 = {
+  'commands/gsd/quick.md': [['argument-hint: ', ' [--skip-validate]']],
+  'gsd-core/workflows/quick.md': [['INIT=$(gsd_run query init.quick ', ' $SKIP_VALIDATE_PARAM'], ['Parse JSON for: ', ', `modes`']],
+};
+function isQuickValidateDefaultLine(file, sign, body, addedBodies, removedBodies) {
+  const exact = (sign === '+' ? QUICK_VALIDATE_ADDED_7297 : QUICK_VALIDATE_REMOVED_7297)[file];
+  if (exact?.has(body)) return true;
+  return (QUICK_VALIDATE_TOKENS_7297[file] ?? []).some(([start, token]) => body.startsWith(start) && (sign === '+'
+    ? body.includes(token) && removedBodies.has(body.replace(token, ''))
+    : [...addedBodies].some((added) => added.includes(token) && added.replace(token, '') === body)));
+}
+
 /**
  * Does this path's diff say anything beyond the shared response-language
  * directive (#2529)?
@@ -367,6 +399,7 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (isConfigNotReadSweepLine(file, line[0], body)) return false;
     if (isCallSiteContractSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isInlineCallSweepLine(line[0], body, addedBodies, removedBodies)) return false;
+    if (isQuickValidateDefaultLine(file, line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
@@ -686,6 +719,27 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     ]) {
       assert.deepEqual(violationsAfter(quickAfter, quickBefore), [QUICK], label);
     }
+  });
+
+  test('positive control: the #7297 carve-out exempts only its own lines, per file', () => {
+    const workflow = 'gsd-core/workflows/quick.md';
+    const banner = 'Banners by active modes (Step 2 displays the matching one, once `modes` is known):';
+    const init = 'INIT=$(gsd_run query init.quick $FULL_PARAM)';
+    const initSkip = 'INIT=$(gsd_run query init.quick $FULL_PARAM $SKIP_VALIDATE_PARAM)';
+    const none = new Set();
+    assert.equal(isQuickValidateDefaultLine(workflow, '+', banner, none, none), true);
+    assert.equal(isQuickValidateDefaultLine(workflow, '-', 'Display banner based on active flags:', none, none), true);
+    // The token counts on both sides of the diff, and only beside its token-free twin.
+    assert.equal(isQuickValidateDefaultLine(workflow, '+', initSkip, none, new Set([init])), true);
+    assert.equal(isQuickValidateDefaultLine(workflow, '-', init, new Set([initSkip]), none), true);
+    assert.equal(isQuickValidateDefaultLine(workflow, '+', initSkip, none, new Set(['INIT=other'])), false);
+    assert.equal(isQuickValidateDefaultLine(workflow, '-', init, new Set(['INIT=other']), none), false);
+    // Another line that gains a token is not the line this change edits.
+    assert.equal(isQuickValidateDefaultLine(workflow, '+', 'Read the plan, `modes`', none, new Set(['Read the plan'])), false);
+    // Removing an added line, the same line in the other file and ordinary quick prose stay violations.
+    assert.equal(isQuickValidateDefaultLine(workflow, '-', banner, none, none), false);
+    assert.equal(isQuickValidateDefaultLine('commands/gsd/quick.md', '+', banner, none, none), false);
+    assert.equal(isQuickValidateDefaultLine(workflow, '+', 'Skip the plan checker.', none, none), false);
   });
 
   test('positive control: the #5118 allowance exempts exactly one path; every other quick path in the same branch shape still trips row 48', () => {

@@ -39,7 +39,7 @@ describe('quick-batch-dispatch: parseQuickBatchArgs', () => {
   test('row 10: --jobs omitted defaults to auto', () => {
     const result = parseQuickBatchArgs([]);
     assert.equal(result.ok, true);
-    assert.deepEqual(result.value, { jobs: 'auto', validate: false, research: false, resume: null });
+    assert.deepEqual(result.value, { jobs: 'auto', validate: false, skip_validate: false, research: false, resume: null });
   });
 
   test('--jobs auto parses explicitly', () => {
