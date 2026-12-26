@@ -6541,7 +6541,9 @@ const STATE_BARE_HYPHENATED_PHASE_RE = /^\d+[A-Za-z]?(?:-\d+)+(?![A-Za-z0-9-]|\.
 
 /** Null when the canonical prose parser reads no phase id in the value. */
 function statePhaseSpelling(raw: string | null, read: StatePhaseReadContext): StatePhaseSpelling | null {
-  const token = parseProsePhaseField(raw, read.convention, read.directoryContext).phase;
+  // A custom id nothing lists is still the id the field states, not the number inside it.
+  const token = (read.convention === 'bracket' ? null : phaseIdMod.statedCustomPhaseId(raw, read.directoryContext))
+    ?? parseProsePhaseField(raw, read.convention, read.directoryContext).phase;
   return raw === null || token === null ? null : { raw: raw.trim(), token };
 }
 
@@ -8662,6 +8664,18 @@ function resolvePhaseName(
   return { name: stored?.trim() ?? null, moves };
 }
 
+/**
+ * With custom ids the sync can read a number inside the id on the `Phase` line, so
+ * `current_phase` is stated: the stored spelling of this phase, else the given one.
+ * Null for every other phase id.
+ */
+function customPhaseKey(preFm: Record<string, unknown>, subject: StatePhaseSpelling, read: StatePhaseReadContext): string | null {
+  if (!phaseIdMod.customPhaseInProse(subject.raw, read.directoryContext)) return null;
+  const key = preFm['current_phase'];
+  const stored = statePhaseSpelling(typeof key === 'string' || typeof key === 'number' ? String(key) : null, read);
+  return stored !== null && sameStatePhase(stored, subject, read) ? stored.token : subject.token;
+}
+
 /** The frontmatter and the lines that hold a phase operation's number and name, as they must read. */
 function settlePhaseIdentity(
   pre: string,
@@ -8701,6 +8715,8 @@ function settlePhaseIdentity(
       && named.some((spelling) => sameStatePhase(spelling, subject, read))) {
       authoritativeFm['current_phase'] = subject.token;
     }
+    const customKey = customPhaseKey(preFm, subject, read);
+    if (customKey !== null) authoritativeFm['current_phase'] = customKey;
   }
   return { authoritativeFm, required, ...(hints.length > 0 ? { hint: hints.join('; ') } : {}) };
 }
@@ -8760,7 +8776,13 @@ function beginPhaseUnderLock(
     );
   }
   // #3127: a resume keeps the mid-flight name, so no name is settled for it.
-  const settled = resumed ? {} : settlePhaseIdentity(content, next, statePath, phase, identity, ctx);
+  const read = statePhaseReadContext(ctx);
+  const resumedKey = resumed
+    ? customPhaseKey(extractFrontmatter(content, statePath), stateSubjectPhase(phase, read), read)
+    : null;
+  const settled = resumed
+    ? (resumedKey === null ? {} : { authoritativeFm: { current_phase: resumedKey } })
+    : settlePhaseIdentity(content, next, statePath, phase, identity, ctx);
   const { hint, ...rest } = settled as ReturnType<typeof settlePhaseIdentity>;
   // #3311: begin-phase is the claim point. Under the STATE.md lock, so two calls
   // cannot both read "no claim"; a write that is refused puts the file back.
@@ -8851,9 +8873,14 @@ function completePhaseUnderLock(
   if (stored !== null && !sameStatePhase(stored, subject, read)) {
     return { content, updated: [], pointerMove: null, data: { superseded: true } };
   }
-  // The stored spelling stays where it differs from the asked one by zero padding only.
+  // The stored spelling stays where it differs from the asked one by zero padding only;
+  // a custom id keeps whatever spelling the file holds it in.
   const unpadded = (id: string): string => id.replace(/^0+(?=\d)/, '');
-  const phase = stored !== null && unpadded(stored.token) === unpadded(change.phase) ? stored.token : change.phase;
+  const held = phaseIdMod.customPhaseInProse(change.phase, read.directoryContext)
+    ? statePointerPhases(existingFm, body, read).find((pointer) => sameStatePhase(pointer, subject, read))
+    : undefined;
+  const phase = held?.token
+    ?? (stored !== null && unpadded(stored.token) === unpadded(change.phase) ? stored.token : change.phase);
   const display = phaseDisplayFor(ctx, phase);
   const today = realClock.localToday();
   const fields: string[] = [];
@@ -8900,10 +8927,15 @@ function completePhaseUnderLock(
       value: `${phase} — COMPLETE`, requirement: 'required',
     });
   }
+  // The sync reads the number out of an unlisted custom id on the `Phase` line, so the key is stated.
+  const authoritativeFm: Record<string, unknown> = {
+    ...(typeof curated === 'string' && curated.trim().length > 0 ? { current_phase_name: curated } : {}),
+    ...(held ? { current_phase: phase } : {}),
+  };
   return {
     content: reassemble(body),
     updated: fields,
-    ...(typeof curated === 'string' && curated.trim().length > 0 ? { authoritativeFm: { current_phase_name: curated } } : {}),
+    ...(Object.keys(authoritativeFm).length > 0 ? { authoritativeFm } : {}),
     required,
     ...(statePointerPhases(existingFm, initialBody, read).length === 0 ? { pointerMove: null } : {}),
     data: {
@@ -10835,7 +10867,11 @@ function resolvePhaseIdForCompletePhase(fm: Record<string, unknown>, body: strin
   // "Phase 0.5 complete". A canonical token at the start of the value
   // (3, 03, 3A, 3.3, 10.2, "3 of 5", "1 — Setup") is preserved; a milestone
   // closure line yields null, so the caller's "unable to resolve" guard fires.
-  return parsePhaseFromProse(candidate, undefined, directoryContext).phase;
+  // With custom ids on, a given id is taken as given, listed or not.
+  const custom = overridePhase
+    ? phaseIdMod.customPhaseInProse(overridePhase, directoryContext)?.id
+    : phaseIdMod.statedCustomPhaseId(candidate, directoryContext);
+  return custom ?? parsePhaseFromProse(candidate, undefined, directoryContext).phase;
 }
 
 function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?: string): void {
