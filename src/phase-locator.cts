@@ -1527,11 +1527,12 @@ function removalHeadings(content: string, bracket: boolean): RemovalHeading[] {
 }
 
 /**
- * #7521: the heading in `content` of the phase a marker stands for, or null when that is not certain: no
- * heading or several for its number, or a title two headings share. `marker` is the marker's name without
- * its prefix: the phase's folder, or `phase-<number>[_<title slug>]` for a phase that has none.
+ * #7521: the heading in `content` of the phase a marker stands for, or null when it has none or several
+ * for its number. `shared` says another heading has its title too, so the title does not tell it apart.
+ * `marker` is the marker's name without its prefix: the phase's folder, or `phase-<number>[_<title slug>]`
+ * for a phase that has none.
  */
-function removedPhaseHeading(content: string, marker: string): RemovalHeading | null {
+function removedPhaseHeading(content: string, marker: string): (RemovalHeading & { shared: boolean }) | null {
   const bare = /^phase-([^_]+)/.exec(marker)?.[1];
   const bracket = BRACKET_DIRECTORY_PREFIX_RE.test(marker);
   const isTheOne = ({ id, num }: RemovalHeading): boolean => {
@@ -1543,8 +1544,8 @@ function removedPhaseHeading(content: string, marker: string): RemovalHeading | 
   let headings = removalHeadings(content, bracket);
   if (bare !== undefined && !headings.some(isTheOne)) headings = removalHeadings(content, true);
   const found = headings.filter(isTheOne);
-  if (found.length !== 1 || headings.filter((heading) => heading.title === found[0].title).length !== 1) return null;
-  return found[0];
+  if (found.length !== 1) return null;
+  return { ...found[0], shared: headings.filter((heading) => heading.title === found[0].title).length > 1 };
 }
 
 /** #7521: the name, after the prefix, of the marker of a phase that has no folder: its number and title. */
@@ -1599,7 +1600,7 @@ function unfinishedRemovalAdvice(planning: string, names: string[]): string {
   const which = removed === null ? '' : `phase ${removed.num} ${quotedTitle(removed.title)}`;
   if (unchanged) return `ROADMAP.md is as it was before ${removed === null ? 'that removal' : `the removal of ${which}`}, so ${restore}.`;
 
-  if (removed !== null && roadmap !== null) {
+  if (removed !== null && !removed.shared && roadmap !== null) {
     const listed = [false, true].some((bracket) => removalHeadings(roadmap.toString('utf-8'), bracket)
       .some((heading) => heading.title === removed.title));
     return listed
