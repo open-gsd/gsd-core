@@ -191,6 +191,8 @@ const { getFieldClassification, getFrontmatterBodySource, frontmatterKeyForBodyF
 // ADR-3473 §8.7 (#3872): the declared dotted-leaf enumeration `reconcileReportedFields`
 // diffs against — see `declaredLeavesOf` below.
 const { FIELD_CLASSIFICATION } = stateTransitionMod;
+// #7461: the one reading and comparison of phase ids.
+const { statePhaseId, sameStatePhase, statePointerPhases, unpaddedPhaseId } = stateTransitionMod;
 type StateTransitionIntent = stateTransitionMod.StateTransitionIntent;
 type StateTransitionDeps = stateTransitionMod.StateTransitionDeps;
 type StateTransitionResult = stateTransitionMod.StateTransitionResult;
@@ -6281,10 +6283,7 @@ interface StateWriteIntentVerification {
 }
 
 /** How pointer phases are read: the project's phase-id convention and directory naming. */
-interface StatePhaseReadContext {
-  readonly convention?: string | null;
-  readonly directoryContext?: PhaseDirectoryContext;
-}
+type StatePhaseReadContext = stateTransitionMod.StatePhaseReadContext;
 
 /** A declared target whose value on disk is not the one the caller read. Null is absent. */
 interface StateWriteConflict {
@@ -6338,6 +6337,10 @@ type StatePhaseOperation =
   | { readonly op: 'complete-phase'; readonly phase: string };
 
 const STATE_PHASE_OPS: ReadonlyArray<string> = Object.freeze(['begin-phase', 'planned-phase', 'complete-phase']);
+
+function isStatePhaseChange(change: StateDeclaredChange): change is StatePhaseOperation {
+  return STATE_PHASE_OPS.includes(change.op);
+}
 
 /** What a phase operation settles under the lock, for the executor to judge the write by. */
 interface StateSettled {
@@ -6533,49 +6536,9 @@ function findStatePriorConflicts(
   return [...conflicts.values()];
 }
 
-/** One spelling of a phase: the value as written, and the id the shared parser reads in it. */
-interface StatePhaseSpelling {
-  readonly raw: string;
-  readonly token: string;
-}
-
-/** A hyphenated id written on its own: `11-01`, `11-01: Login`, `11-01.`; not `11-01.1` or the slug `05-2024-refresh`. */
-const STATE_BARE_HYPHENATED_PHASE_RE = /^\d+[A-Za-z]?(?:-\d+)+(?![A-Za-z0-9-]|\.[A-Za-z0-9])/;
-
-/** Null when the canonical prose parser reads no phase id in the value. */
-function statePhaseSpelling(raw: string | null, read: StatePhaseReadContext): StatePhaseSpelling | null {
-  // A custom id nothing lists is still the id the field states, not the number inside it.
-  const token = (read.convention === 'bracket' ? null : phaseIdMod.statedCustomPhaseId(raw, read.directoryContext))
-    ?? parseProsePhaseField(raw, read.convention, read.directoryContext).phase;
-  return raw === null || token === null ? null : { raw: raw.trim(), token };
-}
-
-/** Two bare hyphenated ids compare part by part; every other pair by the shared parser's phase key. */
-function sameStatePhase(a: StatePhaseSpelling, b: StatePhaseSpelling, read: StatePhaseReadContext): boolean {
-  const parts = (id: string): string => id.split('-').map((part) => part.replace(/^0+(?=\d)/, '')).join('-').toUpperCase();
-  const [left, right] = [a, b].map((s) => STATE_BARE_HYPHENATED_PHASE_RE.exec(s.raw)?.[0]);
-  if (left !== undefined && right !== undefined) return parts(left) === parts(right);
-  return phaseKeyFromToken(a.token, read.directoryContext) === phaseKeyFromToken(b.token, read.directoryContext);
-}
-
-function stateSubjectPhase(ref: string, read: StatePhaseReadContext): StatePhaseSpelling {
-  return statePhaseSpelling(ref, read) ?? { raw: ref.trim(), token: ref.trim() };
-}
-
-/** Every spelling of the pointer's phase the document has. A line inside a code fence is none. */
-function statePointerPhases(fm: Record<string, unknown>, body: string, read: StatePhaseReadContext): StatePhaseSpelling[] {
-  const visible = maskClosedFences(body);
-  const position = sliceCurrentPositionSection(visible) ?? '';
-  return [
-    stateFieldValue(fm, visible, 'current_phase', null).value,
-    stateFieldValue(fm, visible, null, 'Current Phase').value,
-    stateFieldValue(fm, position, null, 'Phase').value,
-  ].flatMap((raw) => statePhaseSpelling(raw === null ? null : String(raw), read) ?? []);
-}
-
-/** How a mismatch reports a pointer: the whole hyphenated id when it is written as one. */
-function statePhaseId(spelling: StatePhaseSpelling): string {
-  return STATE_BARE_HYPHENATED_PHASE_RE.exec(spelling.raw)?.[0] ?? spelling.token;
+/** The id the caller's reference names, else the reference as given. */
+function stateSubjectPhase(ref: string, read: StatePhaseReadContext): string {
+  return statePhaseId(ref, read, ref.trim()) ?? ref.trim();
 }
 
 const STATE_POINTER_FRONTMATTER_KEYS = Object.freeze(['current_phase', 'current_phase_name', 'current_plan']);
@@ -6626,18 +6589,18 @@ function findStatePointerMoveMismatch(
     || authoritativeKeys.some((key) => STATE_POINTER_FRONTMATTER_KEYS.includes(key)
       && !sameStateValue(resolveFrontmatterPath(pre.fm, key), resolveFrontmatterPath(written.fm, key)));
   if (!moved) return null;
-  const pointers = [...statePointerPhases(pre.fm, pre.body, read), ...statePointerPhases(written.fm, written.body, read)];
+  const ref = subject.kind === 'phase' ? stateSubjectPhase(subject.ref, read) : '';
+  const pointers = [pre, written].flatMap((side) => statePointerPhases(side.fm, side.body, read, ref).all);
   if (subject.kind === 'milestone') {
     const named = intent.assertions.map((a) => a.field);
     // #7459: `statePointerValues` reads the `Plan` line, so a field command that
     // names it names the pointer; the body check holds it to its named lines.
     if (declaresStatePointer(named)
       || (intent.expected === 'transition' && named.some((name) => name.toLowerCase() === 'plan'))) return null;
-    return { subject: subject.ref, pointer: pointers.length > 0 ? statePhaseId(pointers[0]) : null };
+    return { subject: subject.ref, pointer: pointers[0] ?? null };
   }
-  const ref = stateSubjectPhase(subject.ref, read);
   const other = pointers.find((pointer) => !sameStatePhase(pointer, ref, read));
-  return other ? { subject: subject.ref, pointer: statePhaseId(other) } : null;
+  return other === undefined ? null : { subject: subject.ref, pointer: other };
 }
 
 /** What the transition changes say about the pointer: a write by kind, and the phases they name. */
@@ -6645,9 +6608,7 @@ function stateTransitionPointers(changes: ReadonlyArray<StateDeclaredChange>): {
   const rows = changes.flatMap((change) => {
     if (change.op === 'advance-plan') return [stateTransitionMod.stateTransitionPointer({ kind: 'advancePlan' })];
     // A phase operation is a pointer write by kind and names its phase, like its transition.
-    if (change.op === 'begin-phase' || change.op === 'planned-phase' || change.op === 'complete-phase') {
-      return [{ write: change.op !== 'planned-phase', phase: change.phase }];
-    }
+    if (isStatePhaseChange(change)) return [{ write: change.op !== 'planned-phase', phase: change.phase }];
     return change.op === 'transition' ? [stateTransitionMod.stateTransitionPointer(change.transition)] : [];
   });
   return { write: rows.some((row) => row.write), phases: rows.flatMap((row) => row.phase ?? []) };
@@ -6661,9 +6622,7 @@ function declaredChangeTargets(changes: ReadonlyArray<StateDeclaredChange>): str
     if (change.op === 'refresh-progress-line') return ['Progress'];
     if (change.op === 'clear-paused-status') return ['status'];
     if (change.op === 'advance-plan') return ['Current Plan'];
-    if (change.op === 'begin-phase' || change.op === 'planned-phase' || change.op === 'complete-phase') {
-      return ['Current Position'];
-    }
+    if (isStatePhaseChange(change)) return ['Current Position'];
     if (change.op === 'append-entry' || change.op === 'remove-entries' || change.op === 'insert-table-row') {
       return [stateSectionName(change.target)];
     }
@@ -6693,24 +6652,23 @@ function findStateSubjectMismatch(
   if (subject.kind === 'milestone') {
     // A transition that names a phase needs a phase subject, whatever is declared.
     const [phase] = transitions.phases;
-    if (phase !== undefined) return { subject: subject.ref, pointer: statePhaseId(stateSubjectPhase(phase, read)) };
+    if (phase !== undefined) return { subject: subject.ref, pointer: stateSubjectPhase(phase, read) };
     if (!transitions.write || intent.pointerMove !== undefined
       || declaresStatePointer(intent.assertions.map((a) => a.field))) return null;
-    const [first] = statePointerPhases(fm, body, read);
-    return { subject: subject.ref, pointer: first ? statePhaseId(first) : null };
+    return { subject: subject.ref, pointer: statePointerPhases(fm, body, read).all[0] ?? null };
   }
   const ref = stateSubjectPhase(subject.ref, read);
-  const differs = (pointer: StatePhaseSpelling): boolean => !sameStatePhase(pointer, ref, read);
+  const differs = (pointer: string): boolean => !sameStatePhase(pointer, ref, read);
   const named = transitions.phases.map((phase) => stateSubjectPhase(phase, read)).find(differs);
-  if (named) return { subject: subject.ref, pointer: statePhaseId(named) };
+  if (named !== undefined) return { subject: subject.ref, pointer: named };
   if (intent.pointerMove === 'enter') return null;
   const leaving = intent.pointerMove === 'leave';
   if (!leaving && !transitions.write && !declaresStatePointer([...intent.assertions.map((a) => a.field), ...changeTargets])) {
     return null;
   }
-  const pointers = statePointerPhases(fm, body, read);
+  const pointers = statePointerPhases(fm, body, read, ref).all;
   const other = pointers.find(differs);
-  if (other) return { subject: subject.ref, pointer: statePhaseId(other) };
+  if (other !== undefined) return { subject: subject.ref, pointer: other };
   return leaving && pointers.length === 0 ? { subject: subject.ref, pointer: null } : null;
 }
 
@@ -6826,8 +6784,9 @@ function stateSubjectLanded(
   if (intent.pointerMove === undefined || subject.kind !== 'phase') return true;
   // Every spelling of the phase number the document has must name the entered
   // phase; after a `leave` they must all name one and the same phase.
-  const spellings = statePointerPhases(postFm, postBody, read);
-  const others = intent.pointerMove === 'enter' ? [stateSubjectPhase(subject.ref, read)] : spellings;
+  const ref = stateSubjectPhase(subject.ref, read);
+  const spellings = statePointerPhases(postFm, postBody, read, ref).all;
+  const others = intent.pointerMove === 'enter' ? [ref] : spellings;
   return spellings.length > 0 && spellings.every((spelling) => others.every((other) => sameStatePhase(spelling, other, read)));
 }
 
@@ -7116,7 +7075,7 @@ function applyStateDeclaredChanges(
   let settled: StateSettled | undefined;
   const deps: StateTransitionDeps = { clock: realClock, sourcePath: statePath };
   for (const change of changes) {
-    if (change.op === 'begin-phase' || change.op === 'planned-phase' || change.op === 'complete-phase') {
+    if (isStatePhaseChange(change)) {
       let result: StatePhaseOpResult;
       if (change.op === 'begin-phase') result = beginPhaseUnderLock(next, statePath, change, ctx);
       else if (change.op === 'planned-phase') result = plannedPhaseUnderLock(next, statePath, change, ctx);
@@ -7174,7 +7133,7 @@ function assertReplacedSectionsHavePrior(
   // The section operations add or remove entries of their own; none replaces a section.
   const entriesOnly = changes.every((c) => STATE_SECTION_OPS.includes(c.op));
   // A phase operation reads under the lock, so it may replace a section it claims no earlier value of.
-  const underLock = changes.length > 0 && changes.every((c) => STATE_PHASE_OPS.includes(c.op));
+  const underLock = changes.length > 0 && changes.every(isStatePhaseChange);
   for (const a of intent.assertions) {
     if (!isSectionAssertion(a) || Object.prototype.hasOwnProperty.call(priors, a.field)) continue;
     if (a.section !== undefined && entriesOnly) continue;
@@ -8642,6 +8601,38 @@ function statePhaseReadContext(ctx: ProjectContext): StatePhaseReadContext {
   return { convention: resolvePhaseIdConvention(ctx), directoryContext: phaseDirectoryOptions(ctx) };
 }
 
+/** The start of a `Phase` line as any layout writes it: plain, bold, list item or table row. */
+const STATE_PHASE_LINE_RE = /^[ \t]*(?:[-*+][ \t]+|\|[ \t]*)?(?:\*\*)?Phase(?:\*\*)?[ \t]*[:|]/im;
+
+/** A line break or another control character, which no one-line value holds. */
+const STATE_CONTROL_RE = /[\p{Cc}\u2028\u2029]/u;
+
+/**
+ * #7461: the id and name a phase command was given, judged before anything is
+ * read: no control character, both trimmed, a blank name is none.
+ */
+function statePhaseArguments(
+  verb: string, phaseNumber: string | number | null | undefined, phaseName?: string | null,
+): { phase: string; name: string | null } {
+  if (phaseNumber == null || String(phaseNumber).trim() === '') {
+    error('phase required (--phase <N>)');
+  }
+  for (const [flag, value] of [['--phase', phaseNumber], ['--name', phaseName]] as const) {
+    if (value != null && STATE_CONTROL_RE.test(String(value))) {
+      error(`state ${verb}: ${flag} must be a single line with no control character`, ERROR_REASON.USAGE);
+    }
+  }
+  // A phase id has no surrounding spaces; only the output's `phase` keeps the argument as given.
+  return { phase: String(phaseNumber).trim(), name: phaseName?.trim() || null };
+}
+
+/** A phase that is no id can stand on no line, so there is nothing to move to. */
+function assertStatePhaseId(verb: string, ctx: ProjectContext, phase: string): void {
+  if (statePhaseId(phase, statePhaseReadContext(ctx), phase) !== null) return;
+  error(`state ${verb} refused: --phase ${formatDiagnosticToken(phase)} is not a phase id, so no line of STATE.md `
+    + 'can name it. Nothing was written.', ERROR_REASON.USAGE);
+}
+
 /** The name ROADMAP.md has for `phase`, by the lookup of `roadmap get-phase`. */
 function roadmapPhaseName(ctx: ProjectContext, phase: string): string | null {
   let found: { found?: boolean; phase_name?: unknown };
@@ -8651,6 +8642,10 @@ function roadmapPhaseName(ctx: ProjectContext, phase: string): string | null {
     return error('Failed to read ROADMAP.md: ' + (err as Error).message);
   }
   const name = found.found === true && typeof found.phase_name === 'string' ? found.phase_name.trim() : '';
+  if (STATE_CONTROL_RE.test(name)) {
+    error(`state refused: the name ROADMAP.md has for phase ${formatDiagnosticToken(phase)} holds a control character: `
+      + `${formatDiagnosticToken(name)}; pass --name. Nothing was written.`);
+  }
   // A table row without a name answers `Phase N`, which is no name.
   return name === '' || /^Phase\s+[A-Za-z0-9_.-]+$/i.test(name) ? null : name;
 }
@@ -8670,31 +8665,47 @@ function resolvePhaseName(
   const fm = extractFrontmatter(content, statePath) as Record<string, unknown>;
   const body = maskClosedFences(stripFrontmatter(content));
   const read = statePhaseReadContext(ctx);
-  const pointer = statePointerPhases(fm, body, read)[0];
-  const moves = pointer === undefined || !sameStatePhase(pointer, stateSubjectPhase(phase, read), read);
+  const subject = stateSubjectPhase(phase, read);
+  const { position: on } = statePointerPhases(fm, body, read, subject);
+  const moves = on.length === 0 || on.some((pointer) => !sameStatePhase(pointer, subject, read));
   if (typeof given === 'string' && given.trim() !== '') return { name: given, moves };
-  if (moves) return { name: roadmapPhaseName(ctx, phase), moves };
+  const isName = (value: unknown): value is string => (
+    typeof value === 'string' && value.trim() !== '' && !phaseIdMod.isPlannedPhaseStatusPhrase(value)
+  );
+  if (moves) {
+    // The key may already name this phase while a stale line does not: its name is then this phase's.
+    const key = statePhaseId(fm['current_phase'], read, subject);
+    const keyed = key !== null && sameStatePhase(key, subject, read)
+      && statePointerPhases(fm, body, read, subject).all.includes(key);
+    const own = keyed && isName(fm['current_phase_name']) ? fm['current_phase_name'].trim() : null;
+    return { name: own ?? roadmapPhaseName(ctx, phase), moves };
+  }
   const position = sliceCurrentPositionSection(body) ?? '';
   const stored = [
     fm['current_phase_name'],
     stateExtractField(body, 'Current Phase Name'),
     parsePhaseFromProse(stateExtractField(position, 'Phase')).name,
-  ].find((value): value is string => (
-    typeof value === 'string' && value.trim() !== '' && !phaseIdMod.isPlannedPhaseStatusPhrase(value)
-  ));
+  ].find(isName);
   return { name: stored?.trim() ?? null, moves };
 }
 
 /**
- * With custom ids the sync can read a number inside the id on the `Phase` line, so
- * `current_phase` is stated: the stored spelling of this phase, else the given one.
- * Null for every other phase id.
+ * `current_phase` where it must be stated: the command's id whole, or the stored
+ * spelling of it that differs by zero padding only. Nothing is stated where no
+ * line names a phase, or where the sync composes that from the lines itself.
  */
-function customPhaseKey(preFm: Record<string, unknown>, subject: StatePhaseSpelling, read: StatePhaseReadContext): string | null {
-  if (!phaseIdMod.customPhaseInProse(subject.raw, read.directoryContext)) return null;
+function statePhaseKey(
+  preFm: Record<string, unknown>, post: string, id: string, read: StatePhaseReadContext,
+): Record<string, string> {
+  const visible = maskClosedFences(stripFrontmatter(post));
+  const source = stateExtractField(visible, 'Current Phase')
+    ?? stateExtractField(sliceCurrentPositionSection(visible) ?? '', 'Phase');
+  if (statePhaseId(source, read, id) === null) return {};
   const key = preFm['current_phase'];
-  const stored = statePhaseSpelling(typeof key === 'string' || typeof key === 'number' ? String(key) : null, read);
-  return stored !== null && sameStatePhase(stored, subject, read) ? stored.token : subject.token;
+  const stored = typeof key === 'string' || typeof key === 'number' ? String(key) : null;
+  const kept = stored !== null && unpaddedPhaseId(stored) === unpaddedPhaseId(id) ? stored : id;
+  const composed = parseProsePhaseField(source, read.convention, read.directoryContext).phase;
+  return composed === kept && (stored === null || stored === kept) ? {} : { current_phase: kept };
 }
 
 /** The frontmatter and the lines that hold a phase operation's number and name, as they must read. */
@@ -8704,13 +8715,13 @@ function settlePhaseIdentity(
   statePath: string,
   phase: string,
   { name, moves }: { name: string | null; moves: boolean },
+  marker: 'EXECUTING' | 'READY TO EXECUTE',
   ctx: ProjectContext,
 ): { authoritativeFm: Record<string, unknown>; required: stateTransitionMod.StateFieldAssertion[]; hint?: string } {
   const preFm = extractFrontmatter(pre, statePath) as Record<string, unknown>;
   const body = maskClosedFences(stripFrontmatter(post));
   const read = statePhaseReadContext(ctx);
-  const subject = stateSubjectPhase(phase, read);
-  const authoritativeFm: Record<string, unknown> = {};
+  const authoritativeFm: Record<string, unknown> = statePhaseKey(preFm, post, phase, read);
   const required: stateTransitionMod.StateFieldAssertion[] = [];
   const hints: string[] = [];
   const line = stateExtractField(body, 'Current Phase Name');
@@ -8722,31 +8733,48 @@ function settlePhaseIdentity(
     authoritativeFm['current_phase_name'] = null;
     if (line !== null && line !== '') {
       required.push({ field: 'Current Phase Name', value: '', requirement: 'required' });
-      hints.push(`pass --name: ROADMAP.md names no phase ${phase}, and the \`Current Phase Name\` line would keep the old name`);
+      hints.push(`pass --name: ROADMAP.md names no phase ${formatDiagnosticToken(phase)}, and the \`Current Phase Name\` `
+        + 'line would keep the old name');
     }
   }
-  const named = statePointerPhases({}, body, read);
-  if (named.length === 0) {
-    hints.push('no line of STATE.md names the phase; add a `Phase:` line under `## Current Position`');
-  } else {
-    // The stored key follows the lines also where this write left them as they were.
-    const key = preFm['current_phase'];
-    const stored = statePhaseSpelling(typeof key === 'string' || typeof key === 'number' ? String(key) : null, read);
-    if (stored !== null && !sameStatePhase(stored, subject, read)
-      && named.some((spelling) => sameStatePhase(spelling, subject, read))) {
-      authoritativeFm['current_phase'] = subject.token;
+  // The `Phase` line, where there is one, holds the whole value: number, name and marker.
+  const position = sliceCurrentPositionSection(body) ?? '';
+  const written = stateExtractField(position, 'Phase');
+  const value = `${phase}${name === null ? '' : ` (${name})`} — ${marker}`;
+  if (written !== null) {
+    required.push({ field: 'Phase', section: { heading: 'Current Position' }, within: true, value, requirement: 'required' });
+  }
+  if (written === null
+    ? statePointerPhases({}, body, read, stateSubjectPhase(phase, read)).all.length === 0
+    : !written.includes(value)) {
+    // What to do depends on the `Phase` line the file had before, in any form: a list item and a table row count.
+    const had = STATE_PHASE_LINE_RE.exec(sliceCurrentPositionSection(maskClosedFences(stripFrontmatter(pre))) ?? '')?.[0];
+    if (had === undefined) {
+      hints.push('no line of STATE.md names the phase; add a `Phase:` line under `## Current Position`');
+    } else {
+      hints.push(name?.includes('|') && had.includes('|')
+        ? 'the name holds `|`, which a table row cannot hold; pass a --name without it'
+        : 'the `Phase` line could not be rewritten; write that line as `Phase: <number>`, at the start of the line');
     }
-    const customKey = customPhaseKey(preFm, subject, read);
-    if (customKey !== null) authoritativeFm['current_phase'] = customKey;
   }
   return { authoritativeFm, required, ...(hints.length > 0 ? { hint: hints.join('; ') } : {}) };
 }
 
-/** Puts the milestone claim file back as it is now: the same bytes, or no file. */
-function milestoneClaimRestorer(ctx: ProjectContext): () => void {
+/**
+ * Takes the milestone claim. `claim.restore`, set before the claim is written,
+ * puts the file back (the same bytes, or no file), and only while it holds what
+ * this call wrote: a conflict writes nothing, and a later change is another's.
+ */
+function claimMilestoneForBegin(
+  ctx: ProjectContext, phase: string, claim: { restore?: () => void } | undefined,
+): ReturnType<typeof milestoneLockMod.claimMilestonePhase> {
   const claimPath = path.join(planningDir(ctx), milestoneLockMod.MILESTONE_LOCK_FILENAME);
   const prior = platformReadBytesSync(claimPath);
-  return () => {
+  let conflicted = false;
+  let written: Buffer | null | undefined;
+  const restore = (): void => {
+    if (conflicted) return;
+    if (written !== undefined && !(written !== null && platformReadBytesSync(claimPath)?.equals(written))) return;
     try {
       if (prior === null) fs.unlinkSync(claimPath);
       else fs.writeFileSync(claimPath, prior);
@@ -8754,6 +8782,17 @@ function milestoneClaimRestorer(ctx: ProjectContext): () => void {
       // Best effort: the claim is advisory and expires on its own.
     }
   };
+  if (claim) claim.restore = restore;
+  try {
+    const conflict = milestoneLockMod.claimMilestonePhase(ctx, phase, undefined, phaseDirectoryOptions(ctx));
+    conflicted = conflict !== null;
+    written = platformReadBytesSync(claimPath);
+    if (conflict) milestoneLockMod.warnMilestoneConflict(conflict, `state.begin-phase ${phase}`);
+    return conflict;
+  } catch (err) {
+    restore();
+    throw err;
+  }
 }
 
 function beginPhaseUnderLock(
@@ -8772,10 +8811,11 @@ function beginPhaseUnderLock(
     // #4945: a gap-closure re-entry starts at the first plan still to run, not at plan 1.
     startPlan: firstPlanToRun(ctx, phase),
   };
+  const read = statePhaseReadContext(ctx);
   // #6399: `plans_no_line` comes first, with its own reason, ahead of the claim.
   let result: StateTransitionResult;
   try {
-    result = transitionCore(content, intent, { clock: realClock, sourcePath: statePath });
+    result = transitionCore(content, intent, { clock: realClock, sourcePath: statePath, phaseRead: read });
   } catch (err) {
     if (err instanceof StatePlansNoLineError) error(err.message, ERROR_REASON.STATE_PLANS_NO_LINE);
     throw err;
@@ -8797,27 +8837,23 @@ function beginPhaseUnderLock(
     );
   }
   // #3127: a resume keeps the mid-flight name, so no name is settled for it.
-  const read = statePhaseReadContext(ctx);
-  const resumedKey = resumed
-    ? customPhaseKey(extractFrontmatter(content, statePath), stateSubjectPhase(phase, read), read)
-    : null;
   const settled = resumed
-    ? (resumedKey === null ? {} : { authoritativeFm: { current_phase: resumedKey } })
-    : settlePhaseIdentity(content, next, statePath, phase, identity, ctx);
+    ? { authoritativeFm: statePhaseKey(extractFrontmatter(content, statePath), next, phase, read) }
+    : settlePhaseIdentity(content, next, statePath, phase, identity, 'EXECUTING', ctx);
   const { hint, ...rest } = settled as ReturnType<typeof settlePhaseIdentity>;
+  // A resume writes no name, so it reports the one the file holds.
+  const phaseName = resumed ? resolvePhaseName(content, statePath, phase, null, ctx).name : identity.name;
   // #3311: begin-phase is the claim point. Under the STATE.md lock, so two calls
   // cannot both read "no claim"; a write that is refused puts the file back.
-  // Last, so nothing here fails with the claim taken.
-  if (change.claim) change.claim.restore = milestoneClaimRestorer(ctx);
-  const conflict = milestoneLockMod.claimMilestonePhase(ctx, phase, undefined, phaseDirectoryOptions(ctx));
-  if (conflict) milestoneLockMod.warnMilestoneConflict(conflict, `state.begin-phase ${phase}`);
+  // Last, so nothing else here fails with the claim taken.
+  const conflict = claimMilestoneForBegin(ctx, phase, change.claim);
   return {
     content: next,
     updated: result.updated,
     ...rest,
     data: {
       transitioned: result.updated,
-      phase_name: resumed ? null : identity.name,
+      phase_name: phaseName,
       milestone_conflict: conflict,
       ...(hint !== undefined ? { hint } : {}),
     },
@@ -8835,21 +8871,25 @@ function plannedPhaseUnderLock(
   const result = transitionCore(
     content,
     { kind: 'plannedPhase', phaseNumber: phase, phaseName: identity.name, planCount: change.plans ?? null },
-    { clock: realClock, sourcePath: statePath },
+    { clock: realClock, sourcePath: statePath, phaseRead: statePhaseReadContext(ctx) },
   );
   const kept = result.data?.['current_phase_kept'];
   if (typeof kept === 'string') {
     // #6509: another phase is executing, so only the planned entry is written and no pointer moves.
+    const planned = stateExtractField(stripFrontmatter(result.content), 'Also planned');
     return {
       content: result.content,
       updated: result.updated,
       pointerMove: null,
-      required: [{
-        field: 'Also planned',
-        value: stateExtractField(stripFrontmatter(result.content), 'Also planned') ?? '',
-        requirement: 'required',
-      }],
-      data: { transitioned: result.updated, current_phase_kept: kept },
+      // With no section there is no place for the entry, and the write is refused.
+      required: [{ field: 'Also planned', value: planned ?? `Phase ${phase}`, requirement: 'required' }],
+      data: {
+        transitioned: result.updated,
+        current_phase_kept: kept,
+        ...(planned === null
+          ? { hint: `phase ${formatDiagnosticToken(kept)} is executing; add a \`## Current Position\` section to hold the planned entry` }
+          : {}),
+      },
     };
   }
   let next = result.content;
@@ -8865,7 +8905,7 @@ function plannedPhaseUnderLock(
       next, statePath, 'Last Activity', `${today} — Phase ${phase} planning complete`, `${today} — ${display} planning complete`,
     );
   }
-  const { hint, ...rest } = settlePhaseIdentity(content, next, statePath, phase, identity, ctx);
+  const { hint, ...rest } = settlePhaseIdentity(content, next, statePath, phase, identity, 'READY TO EXECUTE', ctx);
   return {
     content: next,
     updated: result.updated,
@@ -8885,23 +8925,13 @@ function completePhaseUnderLock(
   let body = initialBody;
   const read = statePhaseReadContext(ctx);
   const subject = stateSubjectPhase(change.phase, read);
-  const spelled = (value: unknown): StatePhaseSpelling | null => (
-    statePhaseSpelling(typeof value === 'string' || typeof value === 'number' ? String(value) : null, read) ?? null
-  );
+  const { phase } = change;
 
   // #3489: the project moved past this phase, so marking it complete again would roll STATE.md back.
-  const stored = spelled(stateFieldValue(existingFm, body, 'current_phase', 'Current Phase').value);
+  const { stored } = statePointerPhases(existingFm, body, read, subject);
   if (stored !== null && !sameStatePhase(stored, subject, read)) {
     return { content, updated: [], pointerMove: null, data: { superseded: true } };
   }
-  // The stored spelling stays where it differs from the asked one by zero padding only;
-  // a custom id keeps whatever spelling the file holds it in.
-  const unpadded = (id: string): string => id.replace(/^0+(?=\d)/, '');
-  const held = phaseIdMod.customPhaseInProse(change.phase, read.directoryContext)
-    ? statePointerPhases(existingFm, body, read).find((pointer) => sameStatePhase(pointer, subject, read))
-    : undefined;
-  const phase = held?.token
-    ?? (stored !== null && unpadded(stored.token) === unpadded(change.phase) ? stored.token : change.phase);
   const display = phaseDisplayFor(ctx, phase);
   const today = realClock.localToday();
   const fields: string[] = [];
@@ -8914,8 +8944,9 @@ function completePhaseUnderLock(
   write('Status', `Phase ${phase} complete`);
   write('Last Activity', today);
   write('Last Activity Description', `${display} marked complete`);
-  const header = spelled(stateExtractField(maskClosedFences(body), 'Current Phase'));
-  if (header !== null && !sameStatePhase(header, subject, read)) write('Current Phase', phase);
+  // A `Current Phase` line that writes the number another way moves to the command's id.
+  const header = statePhaseId(stateExtractField(maskClosedFences(body), 'Current Phase'), read, subject);
+  if (header !== null && unpaddedPhaseId(header) !== unpaddedPhaseId(phase)) write('Current Phase', phase);
 
   const sections: string[] = [];
   let phaseLine = false;
@@ -8952,17 +8983,17 @@ function completePhaseUnderLock(
       value: `${phase} — COMPLETE`, requirement: 'required',
     });
   }
-  // The sync reads the number out of an unlisted custom id on the `Phase` line, so the key is stated.
+  const next = reassemble(body);
   const authoritativeFm: Record<string, unknown> = {
     ...(typeof curated === 'string' && curated.trim().length > 0 ? { current_phase_name: curated } : {}),
-    ...(held ? { current_phase: phase } : {}),
+    ...statePhaseKey(existingFm, next, phase, read),
   };
   return {
-    content: reassemble(body),
+    content: next,
     updated: fields,
     ...(Object.keys(authoritativeFm).length > 0 ? { authoritativeFm } : {}),
     required,
-    ...(statePointerPhases(existingFm, initialBody, read).length === 0 ? { pointerMove: null } : {}),
+    ...(statePointerPhases(existingFm, initialBody, read, subject).all.length === 0 ? { pointerMove: null } : {}),
     data: {
       sections,
       fields,
@@ -8971,9 +9002,8 @@ function completePhaseUnderLock(
   };
 }
 
-/** The frontmatter keys a phase operation writes; none for any other change. */
+/** The frontmatter keys a phase operation writes. */
 function statePhaseOpKeys(op: string | undefined): string[] {
-  if (op !== 'begin-phase' && op !== 'planned-phase' && op !== 'complete-phase') return [];
   const keys = ['current_phase', 'current_phase_name', 'status', 'last_activity', 'last_activity_desc'];
   return op === 'begin-phase' ? [...keys, 'current_plan'] : keys;
 }
@@ -8982,14 +9012,14 @@ function statePhaseOpKeys(op: string | undefined): string[] {
  * What a phase operation's command declares. Each value is worked out under the
  * lock, so none has a prior; what must land is settled there too.
  */
-function statePhaseAssertions(fields: string[], keys: string[]): stateTransitionMod.StateFieldAssertion[] {
+function statePhaseAssertions(fields: string[], op: StatePhaseOperation['op']): stateTransitionMod.StateFieldAssertion[] {
   return [
     ...fields.map((field) => ({ field, requirement: 'best-effort' as const, prior: 'none' as const })),
     {
       field: 'Current Position', target: 'section' as const, section: { heading: 'Current Position' },
       requirement: 'best-effort' as const, prior: 'none' as const,
     },
-    ...keys.map((field) => ({ field, target: 'frontmatter' as const, requirement: 'best-effort' as const, prior: 'none' as const })),
+    ...statePhaseOpKeys(op).map((field) => ({ field, target: 'frontmatter' as const, requirement: 'best-effort' as const, prior: 'none' as const })),
   ];
 }
 
@@ -9018,15 +9048,12 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
   // resolves to null in parseNamedArgs and lands here too. Runs before the
   // STATE.md existence check so argument validation always precedes I/O, and
   // before claimMilestonePhase so no phase-"null" milestone claim is taken.
-  if (phaseNumber == null || String(phaseNumber).trim() === '') {
-    error('phase required (--phase <N>)');
-  }
-  // A phase id has no surrounding spaces; only the output's `phase` keeps the argument as given.
-  const phase = String(phaseNumber).trim();
+  const { phase, name } = statePhaseArguments('begin-phase', phaseNumber, phaseName);
   if (resolvePhaseIdConvention(ctx) === 'bracket'
     && (phase.startsWith('[') || phase.includes('-'))) {
     error('state begin-phase --phase requires a bare phase number such as 02; qualified ids are not accepted.', ERROR_REASON.USAGE);
   }
+  assertStatePhaseId('begin-phase', ctx, phase);
   const statePath = planningPaths(ctx).state;
   if (!fs.existsSync(statePath)) {
     output({ error: 'STATE.md not found' }, raw, undefined);
@@ -9041,12 +9068,11 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
   const result = writeStateDeclared('begin-phase', ctx, statePath, {
     assertions: statePhaseAssertions(
       ['Status', 'Last Activity', 'Last Activity Description', 'Current Phase', 'Current Phase Name', 'Current Plan',
-        'Total Plans in Phase', 'Current focus', 'Plan'],
-      ['current_phase', 'current_phase_name', 'current_plan', 'status', 'last_activity', 'last_activity_desc'],
+        'Total Plans in Phase', 'Current focus', 'Plan'], 'begin-phase',
     ),
     subject: { kind: 'phase', ref: phase },
     pointerMove: 'enter',
-    changes: [{ op: 'begin-phase', phase, name: phaseName ?? null, plans: planCount ?? null, claim }],
+    changes: [{ op: 'begin-phase', phase, name, plans: planCount ?? null, claim }],
   }, { preWriteState, divergedFields, onWriteFailure: () => claim.restore?.() });
 
   // ADR-3408 §8.4 (D4): the transition's own list, reconciled against the bytes on disk.
@@ -9055,7 +9081,7 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
     {
       updated,
       phase: phaseNumber,
-      phase_name: phaseName || result.data['phase_name'] || null,
+      phase_name: result.data['phase_name'] || null,
       plan_count: planCount || null,
       milestone_conflict: result.data['milestone_conflict'],
     },
@@ -9302,16 +9328,14 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
   // #4383: mirror begin-phase's command-boundary guard. A missing phase must
   // fail before even looking up STATE.md so no invalid invocation can enter
   // the read-modify-write path and serialize a null/blank phase identity.
-  if (phaseNumber == null || String(phaseNumber).trim() === '') {
-    error('phase required (--phase <N>)');
-  }
+  const { phase, name } = statePhaseArguments('planned-phase', phaseNumber, phaseName);
+  assertStatePhaseId('planned-phase', ctx, phase);
   const statePath = planningPaths(ctx).state;
   if (!fs.existsSync(statePath)) {
     output({ error: 'STATE.md not found' }, raw, undefined);
     return;
   }
 
-  const phase = String(phaseNumber).trim();
   const divergedFields: string[] = [];
   // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
   // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
@@ -9319,12 +9343,11 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
   const written = writeStateDeclared('planned-phase', ctx, statePath, {
     assertions: statePhaseAssertions(
       ['Status', 'Last Activity', 'Last Activity Description', 'Current Phase', 'Current Phase Name',
-        'Total Plans in Phase', 'Also planned'],
-      ['current_phase', 'current_phase_name', 'status', 'last_activity', 'last_activity_desc'],
+        'Total Plans in Phase', 'Also planned'], 'planned-phase',
     ),
     subject: { kind: 'phase', ref: phase },
     pointerMove: 'enter',
-    changes: [{ op: 'planned-phase', phase, name: phaseName ?? null, plans: planCount ?? null }],
+    changes: [{ op: 'planned-phase', phase, name, plans: planCount ?? null }],
     // #500 RC1: plan-phase must not re-derive milestone-wide progress.* from a half-planned disk snapshot.
     sync: { resync: false, deriveProgressKeys: true },
   }, { preWriteState, divergedFields });
@@ -10880,34 +10903,21 @@ function cmdStateRebuild(ctx: ProjectContext, options: StateRebuildOptions, raw:
  * that the phase execution is finished and the project is ready for the next phase.
  * Implements the `gsd state complete-phase` subcommand (issue #2735).
  */
-function resolvePhaseIdForCompletePhase(fm: Record<string, unknown>, body: string, overridePhase: string | undefined, directoryContext: PhaseDirectoryContext): string | null {
-  // #3187: route through the single #1760 fallback-chain owner (fm scalar
-  // then body field) instead of two raw stateExtractField calls on
-  // frontmatter-blind content — a STATE.md whose phase lives only in
-  // frontmatter no longer resolves to null here. `Phase` (the historical
-  // second-choice field name) has no frontmatter counterpart, so its fmKey
-  // is null — same shape as cmdStateSnapshot's `stateFieldValue(fm,
-  // currentPositionScope, null, 'Phase')` fallback.
-  const candidate = overridePhase ||
-    stateFieldValue(fm, body, 'current_phase', 'Current Phase').value ||
-    stateFieldValue(fm, body, null, 'Phase').value ||
-    '';
-
-  // #2125: parse via the canonical anchored parser so a narrative `Phase:`
-  // body line (e.g. "Milestone v0.5 complete") does not mine a bogus token —
-  // the old unanchored regex yielded "0.5" and rewrote STATE.md as
-  // "Phase 0.5 complete". A canonical token at the start of the value
-  // (3, 03, 3A, 3.3, 10.2, "3 of 5", "1 — Setup") is preserved; a milestone
-  // closure line yields null, so the caller's "unable to resolve" guard fires.
-  // With custom ids on, a given id is taken as given, listed or not.
-  const custom = overridePhase
-    ? phaseIdMod.customPhaseInProse(overridePhase, directoryContext)?.id
-    : phaseIdMod.statedCustomPhaseId(candidate, directoryContext);
-  return custom ?? parsePhaseFromProse(candidate, undefined, directoryContext).phase;
+function resolvePhaseIdForCompletePhase(fm: Record<string, unknown>, body: string, overridePhase: string | undefined, read: StatePhaseReadContext): string | null {
+  // A given id is taken as given, where it is one.
+  if (overridePhase) {
+    const given = overridePhase.trim();
+    return given !== '' && statePhaseId(given, read, given) !== null ? given : null;
+  }
+  // Else the file's, by the same rule the commands move it by (#3187: the key counts without a body line).
+  // #2125: a narrative `Phase:` line ("Milestone v0.5 complete") names none.
+  return statePointerPhases(fm, body, read).all[0]
+    ?? statePhaseId(stateExtractField(maskClosedFences(body), 'Phase'), read);
 }
 
 function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?: string): void {
   requireProjectContext(ctx, 'cmdStateCompletePhase');
+  if (overridePhase) statePhaseArguments('complete-phase', overridePhase);
   const statePath = planningPaths(ctx).state;
   if (!fs.existsSync(statePath)) {
     output({ error: 'STATE.md not found' }, raw, undefined);
@@ -10939,8 +10949,7 @@ function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?
     return;
   }
 
-  const directoryContext = phaseDirectoryOptions(ctx);
-  const resolvedPhase = resolvePhaseIdForCompletePhase(fm, body, overridePhase, directoryContext);
+  const resolvedPhase = resolvePhaseIdForCompletePhase(fm, body, overridePhase, statePhaseReadContext(ctx));
   if (!resolvedPhase || /^phase$/i.test(resolvedPhase)) {
     output({ error: 'Unable to resolve current phase. Pass an explicit phase: state complete-phase --phase <N>' }, raw, undefined);
     return;
@@ -10952,8 +10961,7 @@ function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?
   const preWriteState: StatePreWriteSnapshot = {};
   const result = writeStateDeclared('complete-phase', ctx, statePath, {
     assertions: statePhaseAssertions(
-      ['Status', 'Last Activity', 'Last Activity Description', 'Current Phase'],
-      ['current_phase', 'current_phase_name', 'status', 'last_activity', 'last_activity_desc'],
+      ['Status', 'Last Activity', 'Last Activity Description', 'Current Phase'], 'complete-phase',
     ),
     subject: { kind: 'phase', ref: resolvedPhase },
     pointerMove: 'enter',

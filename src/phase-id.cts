@@ -2257,30 +2257,6 @@ function parenNameAfterPhaseId(value: string | null): string | null {
   return STATUSY_TAIL_RE.test(name) || isPlannedPhaseStatusPhrase(name) ? null : name;
 }
 
-/** The id a field value or argument starts with, when custom ids are on and it has their shape. */
-function customPhaseInProse(value: string | null | undefined, context?: PhaseDirectoryContext): { id: string; query: CustomPhaseQuery } | null {
-  if (context?.phaseNaming !== 'custom') return null;
-  const id = String(value ?? '').trim().replace(/^Phase[ \t]+/i, '').split(/[ \t:]/, 1)[0].replace(/\.$/, '');
-  const query = id ? customPhaseQuery(id, context) : null;
-  return query ? { id, query } : null;
-}
-
-/**
- * The custom id a field stating the pointer names, listed or not. An id nothing
- * lists has a `-` or a number in it, or stands as the writers put it: alone, or
- * followed by `(Name)`, `— STATUS` or `:`. A placeholder (`None`, `TBD`) and prose
- * (`Milestone v0.5 complete`, `Not started`) name none.
- */
-function statedCustomPhaseId(value: string | null | undefined, context?: PhaseDirectoryContext): string | null {
-  const stated = customPhaseInProse(value, context);
-  if (!stated) return null;
-  const { id, query } = stated;
-  if (query.listed || query.recordedId !== undefined || id.includes('-') || parsePhaseFromProse(id).phase !== null) return id;
-  if (/^(?:none|tbd|null|unknown|completed?)$/i.test(id)) return null;
-  const rest = String(value).trim().replace(/^Phase[ \t]+/i, '').slice(id.length);
-  return /^\.?(?:\s*$|\s*[(—:])/.test(rest) ? id : null;
-}
-
 function parsePhaseFromProse(
   value: string | null,
   convention?: string | null,
@@ -2290,10 +2266,13 @@ function parsePhaseFromProse(
   // Coerce defensively so a non-string caller cannot throw on this canonical
   // surface (mirrors the sibling #2121 functions' String(...) handling).
   const str = String(value);
-  const stated = customPhaseInProse(str, context);
+  const candidate = context?.phaseNaming === 'custom'
+    ? str.trim().replace(/^Phase[ \t]+/i, '').split(/[ \t:]/, 1)[0].replace(/\.$/, '')
+    : null;
+  const query = candidate && context && customPhaseQuery(candidate, context);
   // Only an identity a writer recorded or the roadmap lists is a phase id; an
   // ordinary word in the field (`complete`, `None`, `TBD`) is not one.
-  const custom = stated && (stated.query.listed || stated.query.recordedId !== undefined) ? stated.id : null;
+  const custom = query && (query.listed || query.recordedId !== undefined);
   const phaseMatch = str.match(convention === 'milestone-prefixed' ? PHASE_PROSE_MILESTONE_PREFIXED_RE : PHASE_PROSE_RE);
   // The name-extraction quantifiers are length-bounded so a crafted long
   // unterminated run (many `(` or `—`) in an untrusted STATE.md field value
@@ -2336,7 +2315,7 @@ function parsePhaseFromProse(
     ? rawName.trim()
     : null;
   return {
-    phase: custom ?? (phaseMatch ? phaseMatch[1] : null),
+    phase: custom ? candidate : phaseMatch ? phaseMatch[1] : null,
     name,
   };
 }
@@ -2526,8 +2505,6 @@ const phaseIdExports = {
   phaseKeyFromProse,
   parentPhaseKey,
   parsePhaseFromProse,
-  customPhaseInProse,
-  statedCustomPhaseId,
   parenNameAfterPhaseId,
   isPlannedPhaseStatusPhrase,
   stripConfiguredProjectCodePrefix,
