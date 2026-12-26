@@ -103,18 +103,19 @@ describe('#7318 runWatchedGit in real processes: the monitor, the looker and the
     fs.writeFileSync(path.join(watched, 'file'), '');
     const pidFile = path.join(root, 'holder.pid');
     const script = path.join(root, 'hang.js');
-    // The holder ends by itself once the watched folder is removed, also when its pid was never written.
-    const holderCode = `setInterval(() => { if (!require('node:fs').existsSync(${JSON.stringify(watched)})) process.exit(0); }, 200);`;
     fs.writeFileSync(script, [
       "const { spawn } = require('node:child_process');",
-      `const holder = spawn(process.execPath, ['-e', ${JSON.stringify(holderCode)}], { stdio: ['ignore', 'inherit', 'inherit'], detached: true, cwd: require('node:os').tmpdir() });`,
+      'const [watched, pidFile] = process.argv.slice(2);',
+      '// The holder ends by itself once the watched folder is removed, also when its pid was never written.',
+      'const holderCode = "setInterval(() => { if (!require(\'node:fs\').existsSync(process.argv[1])) process.exit(0); }, 200);";',
+      "const holder = spawn(process.execPath, ['-e', holderCode, watched], { stdio: ['ignore', 'inherit', 'inherit'], detached: true, cwd: require('node:os').tmpdir() });",
       'holder.unref();',
-      `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(holder.pid));`,
+      "require('node:fs').writeFileSync(pidFile, String(holder.pid));",
       'setInterval(() => {}, 1000);',
     ].join('\n'));
     // The window is wide, so that the monitor's own looker has reported a total long before it ends, also on a
     // loaded machine.
-    const result = runWatchedGit([script], { cwd: root, program: process.execPath, watch: { dir: watched, lookMs: 500, stallMs: 20_000 } });
+    const result = runWatchedGit([script, watched, pidFile], { cwd: root, program: process.execPath, watch: { dir: watched, lookMs: 500, stallMs: 20_000 } });
 
     // The program that holds the pipes is not git's to kill; end it here, before the folder is removed.
     try { process.kill(Number(fs.readFileSync(pidFile, 'utf8'))); } catch { /* never started, or gone */ }
