@@ -816,14 +816,10 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
         const { shell } = installed.hooks[0];
         const own = have(full, { ...command(text), ...(shell && { shell }) });
         writeJson(localPath(root), { hooks: { PreToolUse: own } });
-        // The working guard joins the entry under the full matcher when there is one. #7539: once it stands, a call of a
-        // path with no file is removed.
-        const dead = variant === 'with a dead path' ? elsewhere(text) : null;
-        const joined = own.some((g) => g.matcher === full)
+        // The working guard joins the entry under the full matcher when there is one.
+        const expected = own.some((g) => g.matcher === full)
           ? own.map((g) => (g.matcher === full ? { matcher: full, hooks: [...g.hooks, installed.hooks[0]] } : g))
           : [...own, installed];
-        const expected = joined.map((g) => ({ ...g, hooks: g.hooks.filter((h) => h.command !== dead) }))
-          .filter((g) => g.hooks.length > 0);
 
         for (const round of [1, 2, 3]) {
           reinstall(root);
@@ -903,8 +899,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     spelled('backslashes', () => `node "$CLAUDE_PROJECT_DIR"\\.claude\\hooks\\${GUARD}`),
     spelled('`& ` before the chain', (c) => `& ${c.text}`),
     spelled('bash running the .js', (c) => `bash ${c.script}`),
-    // #7539: a call of a path with no file is removed once the installed hook stands.
-    { ...foreign('a dead path', (c) => c.text.replace('"$CLAUDE_PROJECT_DIR"', '/old/project')), call: true, gone: true },
+    { ...foreign('a dead path', (c) => c.text.replace('"$CLAUDE_PROJECT_DIR"', '/old/project')), call: true },
     foreign('an unquoted path with a space', (c) => `node ${c.root}/a b/${HOOKS}/${GUARD}`),
     foreign('`sha256sum`', (c) => `sha256sum ${c.script}`),
     foreign('`cat`', (c) => `cat ${c.script}`),
@@ -936,17 +931,16 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     return { groups, installed, full: installed.matcher, text: installed.hooks[0].command };
   }
 
-  for (const { name, file = GUARD, hook, own: isOwn, call, gone } of CALL_TABLE) {
+  for (const { name, file = GUARD, hook, own: isOwn, call } of CALL_TABLE) {
     // The commands are POSIX shell; Windows has its own rows below.
-    test(`own call: ${name} (${isOwn ? 'rewritten' : gone ? 'removed' : 'stays'})`, { skip: process.platform === 'win32' }, (t) => {
+    test(`own call: ${name} (${isOwn ? 'rewritten' : 'stays'})`, { skip: process.platform === 'win32' }, (t) => {
       const root = installedTree(t);
       const { groups, installed, full, text } = rowHook(root, file);
       const present = hook({ text, script: project(file), root: fs.realpathSync(root) });
       writeJson(localPath(root), { hooks: { PreToolUse: [{ matcher: full, hooks: [present] }] } });
       const kept = { matcher: full, hooks: [present] };
       const added = call ? [{ ...kept, hooks: [present, installed.hooks[0]] }] : [kept, installed];
-      const expected = isOwn ? [{ matcher: full, hooks: [{ ...present, command: text }] }]
-        : gone ? [{ matcher: full, hooks: [installed.hooks[0]] }] : added;
+      const expected = isOwn ? [{ matcher: full, hooks: [{ ...present, command: text }] }] : added;
 
       reinstall(root);
       assert.deepStrictEqual(groups(), expected, 'after one install');
@@ -987,28 +981,20 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     { name: 'the Git Bash path', own, text: (script) => `"C:/Program Files/Git/bin/bash.exe" "${script}"` },
     { name: '`& ` and backslashes', own, text: (script) => `& "C:\\Program Files\\Git\\bin\\bash.exe" "${backslashed(script)}"` },
     { name: 'no runner', own, text: (script) => `"${script}"` },
-    // Another folder that holds the script: `elsewhere` creates it.
-    { name: 'another installation', own: false, elsewhere: true, text: (script) => `bash "${script}"` },
-    { name: 'a path with no file', own: false, gone: true, text: () => 'bash "/x/hooks/gsd-validate-commit.sh"' },
+    { name: 'another installation', own: false, text: () => 'bash "/x/hooks/gsd-validate-commit.sh"' },
     { name: 'bare node', runtime: 'claude', file: GUARD, own, text: (script) => `node "${script}"` },
   ];
 
   for (const runtime of ['claude', 'qwen']) {
     for (const form of WINDOWS_FORMS.filter((f) => !f.runtime || f.runtime === runtime)) {
       const file = form.file || COMMIT;
-      test(`own call on win32, ${runtime}: ${form.name} (${form.own ? 'rewritten' : form.gone ? 'removed' : 'stays'})`, { skip: process.platform === 'win32' }, (t) => {
+      test(`own call on win32, ${runtime}: ${form.name} (${form.own ? 'rewritten' : 'stays'})`, { skip: process.platform === 'win32' }, (t) => {
         const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-'));
         t.after(() => cleanup(targetDir));
         const settings = {};
         registerGlobal(targetDir, settings, { platform: 'win32', runtime });
         const [installed] = guardGroupsOf(settings, file);
-        const scriptDir = form.elsewhere ? `${targetDir}-other` : targetDir;
-        if (form.elsewhere) {
-          t.after(() => cleanup(scriptDir));
-          fs.mkdirSync(path.join(scriptDir, 'hooks'), { recursive: true });
-          fs.writeFileSync(path.join(scriptDir, 'hooks', file), '');
-        }
-        const present = { ...command(form.text(`${scriptDir}/hooks/${file}`)), timeout: FIXTURE_HOOK_TIMEOUT_SECONDS };
+        const present = { ...command(form.text(`${targetDir}/hooks/${file}`)), timeout: FIXTURE_HOOK_TIMEOUT_SECONDS };
         const kept = { matcher: installed.matcher, hooks: [present] };
         settings.hooks.PreToolUse = [structuredClone(kept)];
         const { command: written, shell } = installed.hooks[0];
@@ -1016,7 +1002,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
         const raised = { ...present, timeout: installed.hooks[0].timeout };
         const expected = form.own
           ? [{ matcher: installed.matcher, hooks: [{ ...raised, command: written, ...(shell && { shell }) }] }]
-          : [{ ...kept, hooks: form.gone ? [installed.hooks[0]] : [raised, installed.hooks[0]] }];
+          : [{ ...kept, hooks: [raised, installed.hooks[0]] }];
 
         for (const round of [1, 2, 3]) {
           registerGlobal(targetDir, settings, { platform: 'win32', runtime });
