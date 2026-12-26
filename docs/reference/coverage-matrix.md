@@ -346,7 +346,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `state.milestone-switch` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 2/2 | — |
 | `state.patch` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | n/a | — |
 | `state.planned-phase` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 3/3 | — |
-| `state.prune` | [CLI-TOOLS.md#state-prune](../CLI-TOOLS.md#state-prune) | Reference | 2/2 | — |
+| `state.prune` | [CLI-TOOLS.md#state-prune](../CLI-TOOLS.md#state-prune) | Reference | 3/3 | — |
 | `state.rebuild` | [COMMANDS.md#state-rebuild---dry-run---verbose](../COMMANDS.md#state-rebuild---dry-run---verbose) | Reference | 2/2 | — |
 | `state.record-metric` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 5/5 | — |
 | `state.record-session` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 5/5 | — |

@@ -25,7 +25,7 @@ const { ERROR_REASON } = ioMod;
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 // Helper: extract string-only named arg value (value flags never return boolean).
-// A repeatable flag is a list (only `state prune --keep-recent`, read directly): undefined, like a switch.
+// A repeatable flag is a list (only `state prune`'s keep flags, read directly): undefined, like a switch.
 function strArg(opts: Record<string, string | boolean | string[] | null>, key: string): string | null | undefined {
   const v = opts[key];
   if (typeof v === 'boolean' || Array.isArray(v)) return undefined;
@@ -54,9 +54,11 @@ interface StateModule {
   cmdStatePlannedPhase(ctx: unknown, phase: string | null | undefined, name: string | null | undefined, plans: number | null, raw: boolean): void;
   cmdStateValidate(ctx: unknown, raw: boolean, opts?: { strict?: boolean }): void;
   cmdStateSync(ctx: unknown, opts: { verify: string | boolean | null | undefined }, raw: boolean): void;
-  cmdStatePrune(ctx: unknown, opts: { keepRecent: string; dryRun: boolean }, raw: boolean): void;
+  cmdStatePrune(ctx: unknown, opts: { keepRecent: string | undefined; keepRecentQuick?: string; dryRun: boolean }, raw: boolean): void;
   /** #6542: the --keep-recent rule's one owner; throws a TypeError for a value it refuses. */
   parseKeepRecent(value: unknown): number;
+  /** #6389: --keep-recent-quick under the same rule as parseKeepRecent (no default); throws a TypeError for a refused value. */
+  parseKeepRecentQuick(value: unknown): number;
   cmdStateRebuild(ctx: unknown, opts: { dryRun: boolean; verbose: boolean }, raw: boolean): void;
   cmdStateCompletePhase(ctx: unknown, raw: boolean, phase: string | null | undefined): void;
   cmdStateMilestoneSwitch(ctx: unknown, milestone: string | null | undefined, name: string | null | undefined, raw: boolean): void;
@@ -268,20 +270,34 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         // and a repeated flag, is a usage error; an absent flag keeps the default of 3. The rule has one owner,
         // `state.parseKeepRecent`, which `cmdStatePrune` applies again for programmatic callers: its TypeError is
         // reported here as a usage error before anything is read or written.
-        const [keepRecent, ...more] = a['keep-recent'] as string[];
-        if (keepRecent !== undefined) {
+        // #6389: --keep-recent-quick N follows the same rule (0 archives every Quick Tasks row) through
+        // `state.parseKeepRecentQuick`, which shares parseKeepRecent's rule and has no default.
+        const [keepRecent, ...moreRecent] = a['keep-recent'] as string[];
+        const [keepRecentQuick, ...moreQuick] = a['keep-recent-quick'] as string[];
+        const checks: Array<[string, string | undefined, string[], (value: unknown) => number]> = [
+          ['--keep-recent', keepRecent, moreRecent, (v) => state.parseKeepRecent(v)],
+          ['--keep-recent-quick', keepRecentQuick, moreQuick, (v) => state.parseKeepRecentQuick(v)],
+        ];
+        for (const [flag, value, more, parse] of checks) {
+          if (value === undefined) continue;
           if (more.length > 0) {
-            error('state prune: --keep-recent was given more than once', ERROR_REASON.USAGE);
+            error(`state prune: ${flag} was given more than once`, ERROR_REASON.USAGE);
             return;
           }
           try {
-            state.parseKeepRecent(keepRecent);
+            parse(value);
           } catch (err) {
             error(err instanceof Error ? err.message : String(err), ERROR_REASON.USAGE);
             return;
           }
         }
-        state.cmdStatePrune(ctx, { keepRecent: keepRecent ?? '3', dryRun: a['dry-run'] === true }, raw);
+        if (keepRecentQuick === undefined) {
+          // Without --keep-recent-quick: exactly the phase prune.
+          state.cmdStatePrune(ctx, { keepRecent: keepRecent ?? '3', dryRun: a['dry-run'] === true }, raw);
+          return;
+        }
+        // With --keep-recent-quick the phase part runs only when --keep-recent is given.
+        state.cmdStatePrune(ctx, { keepRecent, keepRecentQuick, dryRun: a['dry-run'] === true }, raw);
       },
       rebuild: () => {
         const a = read('state.rebuild').flags;

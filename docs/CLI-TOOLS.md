@@ -239,21 +239,77 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 
 ### State Prune
 
-Move phase-tagged entries older than the last K phases out of `.planning/STATE.md` into `.planning/STATE-ARCHIVE.md`
-(Decisions, Recently Completed, resolved Blockers and Performance Metrics rows at or below `current phase - K`):
+Move old entries out of `.planning/STATE.md` into `.planning/STATE-ARCHIVE.md` (next to STATE.md, so a workstream
+prunes into its own archive). Archived text is kept verbatim and stays recoverable; it is just no longer loaded into
+agent context.
 
 ```bash
+# Archive phase-tagged entries older than the last K phases (default 3)
 node gsd-tools.cjs state prune [--keep-recent K] [--dry-run]
+
+# Keep the newest N rows of the Quick Tasks table and archive the older ones (#6389)
+node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-run]
 ```
 
-`K` is a whole number written in ASCII digits, default 3, at most 9007199254740991; leading zeros are allowed (`007`
-is 7). `0` keeps no recent phase: everything tagged up to the current phase is archived. A missing, empty, repeated,
-negative (`-0` too), signed, fractional, exponent, hex, whitespace-padded, non-ASCII-digit or larger value is refused
-with a usage error (reason `usage`) before anything is read or written, and so is the `--keep-recent=K` form, which
-is an unknown flag: pass the value as a separate argument. The exception is `-h` or `--help` in the value's place:
-those are the global help flags, which print usage and exit 0 wherever they appear. The error echoes the refused value
-up to 64 UTF-16 code units, then `…` and its length in code units (the message calls them characters). A cutoff of 0
-or less returns `{ "pruned": false, "reason": ... }`; `--dry-run` reports what would move and writes nothing.
+- **Phase part (`--keep-recent K`).** Decisions, Recently Completed entries, resolved Blockers and Performance
+  Metrics rows tagged with a phase at or below `current phase - K` are archived. Without `--keep-recent-quick` this
+  is the whole command, and a cutoff of 0 or less returns `{ "pruned": false, "reason": ... }`.
+- **Values.** `K` and `N` follow one rule: a whole number written in ASCII digits, at most 9007199254740991; leading
+  zeros are allowed (`007` is 7). `K` defaults to 3, and `0` keeps no recent phase: everything tagged up to the
+  current phase is archived. A missing, empty, repeated, negative (`-0` too), signed, fractional, exponent, hex,
+  whitespace-padded, non-ASCII-digit or larger value is refused with a usage error (reason `usage`) before anything
+  is read or written, and so is the `--keep-recent=K` or `--keep-recent-quick=N` form, which is an unknown flag:
+  pass the value as a separate argument. The exception is `-h` or `--help` in the value's place: those are the
+  global help flags, which print usage and exit 0 wherever they appear. The error echoes the refused value up to 64
+  UTF-16 code units, then `…` and its length in code units (the message calls them characters).
+- **Quick part (`--keep-recent-quick N`, opt-in).** Keeps the last N rows of the "Quick Tasks Completed" table, in
+  table order (the order rows are appended), and moves the older rows, unchanged, into the archive under a copy of the
+  table's header and delimiter, so they still render as a table. Rows without a task directory (`/gsd-fast`) are moved
+  like any other. `0` archives every row. It works on the table `quick-tasks-append` writes to (the first Quick Tasks
+  section with a recognized schema; a table in fenced code or an HTML comment is an example, never that table, and a commented-out section is no section); other suffixed Quick Tasks sections, such as an older `(v1.0)` table, are left
+  alone. A `/gsd-quick` task whose row moved still counts as recorded: `/gsd-quick resume` looks in the archive as
+  well. Only a missing file counts as "no row" there: when STATE.md or the archive exists but cannot be read,
+  `init quick --resume` exits 1 with the file name and the error code. `quick-tasks-append` checks only STATE.md, so running it by hand for that task adds a row again. It needs no
+  phase position. Given alone, only the quick part runs; given with `--keep-recent`, both run in one archive block and
+  one STATE.md write, and a phase cutoff of 0 or less skips only the phase part. A run that moves only quick rows leaves the
+  `progress.*` frontmatter as it is. A STATE.md without a Quick Tasks section has nothing to prune there (exit 0).
+  Nothing runs it automatically; `workflow.auto_prune_state` keeps its phase-only meaning.
+- **Archive block.** Each run that archives something appends a `## Pruned <date> (...)` block whose heading records
+  the options it ran with: `(phases 1-N, kept recent K)`, `(quick: kept recent Q)`, or
+  `(phases 1-N, kept recent K; quick: kept recent Q)`, where `phases none` stands for a phase part with no positive
+  cutoff. A row keeps its text exactly. The archive is written with LF line endings, as every `.md` file GSD writes,
+  and a retry matches rows and entries with their line endings ignored, so a CRLF STATE.md is recognized too.
+- **Crash safety.** The archive is written first, then STATE.md; a failed STATE.md write puts the archive back. A run
+  killed between the two writes leaves the entries in both files, and a retry recognizes the archive's last block by
+  its content: with the same options it archives nothing twice (rows and entries that became due since are added to
+  that same block, so one interrupted run stays one block; the block keeps its date and its heading records the
+  cutoff it now covers). A retry with the same option set that prunes less than the interrupted run, in no part more
+  and in at least one part less (a smaller phase cutoff, that is a larger `--keep-recent`, or a larger N), finishes
+  the interrupted run at its options when that block's phase cutoff is not above the current phase and the prune at
+  those options equals that block exactly, and reports them (without `--keep-recent-quick` only the cutoff:
+  `cutoff_phase` is then the interrupted run's and `keep_recent` the value given); with any other options it appends its whole prune, so
+  rows may then appear twice but none is lost.
+- **Refusals (exit 1, nothing written).** `--keep-recent-quick` refuses while any
+  `.planning/quick-batches/*/BATCH.json` has a `pending` item, or whose manifest cannot be read (a FIFO, device or
+  directory there counts as unreadable and is never waited on) (`quick_batch_unfinished`), because a resumed batch
+  treats a missing row as "not yet run". A `failed` or `blocked` item blocks it only while its row is already in
+  STATE.md (a completion that wrote the row but not the item's `complete` status); `quick-batch resume --batch <id>`
+  completes it, and other failed and blocked items do not block it. Any row with the item's quick id counts, as
+  `quick-batch resume` and `quick-batch complete` find an item's row by its quick id alone. Quick ids are 2-second
+  time blocks, so another task's row can carry the id: such a row also refuses the prune (a collision refuses instead
+  of losing a row) until the batch is finished, resumed or removed. It refuses as well when the Quick Tasks section is
+  not a table GSD can address, or when a blank line or other text splits the table's rows, since the rows after the
+  gap would not be counted (`quick_table_unrecognized`; `gsd-tools quick-tasks-migrate` converts a legacy table, and
+  removing the gap repairs a split one). `quick-tasks-append` still accepts a split table and adds its row below the
+  last one, so after the repair the rows stand in append order. A real run checks the batches and moves the rows while holding the planning
+  lock that `quick-batch` holds when it writes a row or a manifest, so no batch starts or records a row in between; a
+  `quick-batch` command waits for the prune.
+- **Output.** `{ pruned, cutoff_phase, keep_recent, sections: [{ section, entries_archived }], total_archived,
+  archive_file }`; `--dry-run` reports `dry_run: true`, `entries_would_archive` and `total_would_archive` and writes
+  nothing. With `--keep-recent-quick` the result also carries `keep_recent_quick`; `cutoff_phase`, `keep_recent` and
+  `keep_recent_quick` are the options applied, which are an interrupted run's when the run completed it.
+  `cutoff_phase` is `null` when no phase part ran and `keep_recent` is `null` without `--keep-recent`; the quick rows appear in `sections` as `Quick Tasks Completed`. `--raw` prints
+  `true` or `false` (whether anything was, or would be, archived).
 
 ### State Snapshot
 
@@ -2469,15 +2525,18 @@ node gsd-tools.cjs quick-tasks-append --task "<description>"
 node gsd-tools.cjs quick-tasks-append --task "<description>" --quick-id <id> --slug <slug>
 node gsd-tools.cjs quick-tasks-append --task "<description>" --directory "[<id>-<slug>](./quick/<id>-<slug>/)"
 # All four flags are optional. Omit them (as `fast.md` does, having neither an id nor a task
-# directory) and the emitted row is byte-identical to the pre-#3356 behavior. `--directory` wins
-# outright when given; otherwise `--quick-id` + `--slug` together derive the permalink.
+# directory) and the row has an em-dash `Directory` and a numeric `#`: one more than the larger of the
+# row count and the highest all-digit `#` in the table (#6389). `--directory` wins outright when given;
+# otherwise `--quick-id` + `--slug` together derive the permalink. The row goes below the table's last
+# row; when a blank line or other text splits the table, the rows below the gap count as its rows.
 # --status (#4906 Phase 3, #4958) writes the Status column on a table that has one (the
 # $VALIDATE_MODE row shape workflows/quick.md renders) — omitted, the Status cell falls back to
 # `appendQuickTaskRow`'s own '—' default, unchanged for every caller that never sets it:
 node gsd-tools.cjs quick-tasks-append --task "<description>" --quick-id <id> --slug <slug> --status PASS
 # With --quick-id and --slug, a row keyed by that id whose Directory names `<id>-<slug>` (that
 # task's own row) means nothing is written: `{"ok":true,"skipped":true,"reason":"row_exists"}`,
-# exit 0, so a resumed `/gsd-quick` task keeps one row (#6530). The id alone never matches: two
+# exit 0, so a resumed `/gsd-quick` task keeps one row (#6530). Only STATE.md is checked, not rows that
+# `state prune --keep-recent-quick` moved to STATE-ARCHIVE.md. The id alone never matches: two
 # tasks started in one two-second block share a quick id, and same-day legacy tasks a date.
 # This append touches only the body table — it no longer forces a re-derive of the disk-derived
 # `progress.*` frontmatter, which previously overwrote curated values (#3356).

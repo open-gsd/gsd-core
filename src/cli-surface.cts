@@ -624,11 +624,11 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // Repeatable so the router can refuse a second --keep-recent in its own words (#6542).
   'state.prune': {
     positionals: 2,
-    valueFlags: ['keep-recent'],
-    repeatableFlags: ['keep-recent'],
-    refusedIfRepeatedFlags: ['keep-recent'],
-    nonEmptyFlags: ['keep-recent'],
-    everyValueFlags: ['keep-recent'],
+    valueFlags: ['keep-recent', 'keep-recent-quick'],
+    repeatableFlags: ['keep-recent', 'keep-recent-quick'],
+    refusedIfRepeatedFlags: ['keep-recent', 'keep-recent-quick'],
+    nonEmptyFlags: ['keep-recent', 'keep-recent-quick'],
+    everyValueFlags: ['keep-recent', 'keep-recent-quick'],
     booleanFlags: DRY_RUN,
   },
   'state.rebuild': { positionals: 2, booleanFlags: ['dry-run', 'verbose'] },

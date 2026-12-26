@@ -33,6 +33,8 @@ const { MANIFEST_NAME } = require('../gsd-core/bin/lib/installer-migrations.cjs'
 const { createTempProject, createTempGitProject, createTempDir, cleanup, captureConsole } = require('./helpers.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { W031_FACTS } = require('./helpers/w031-facts.cjs');
 
 const {
   SEVERITY,
@@ -478,6 +480,20 @@ describe('W028 (install surface shadowing)', () => {
     assert.doesNotThrow(() => {
       assert.deepStrictEqual(rule.check(snapshot), []);
     });
+  });
+});
+
+describe('W031 (STATE.md far over its line target)', () => {
+  // The rule's own test holds the emitted remedy to the same list. This half lives in a top-level file because
+  // scripts/docs-guard-registry.cjs, which makes it run on a docs-only change, registers top-level files only.
+  test('docs/COMMANDS.md states every fact of the emitted remedy (#6389)', () => {
+    const docs = fs.readFileSync(path.join(__dirname, '..', 'docs', 'COMMANDS.md'), 'utf8');
+    const paragraphs = splitLines(docs).filter((line) => line.startsWith('**STATE.md far over its line target (`W031`).**'));
+    assert.equal(paragraphs.length, 1, 'docs/COMMANDS.md has exactly one W031 paragraph');
+    const docText = paragraphs[0].replace(/`/g, '');
+    for (const fact of W031_FACTS) {
+      assert.ok(docText.includes(fact), `docs/COMMANDS.md W031 paragraph lacks: ${fact}`);
+    }
   });
 });
 

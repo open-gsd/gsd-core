@@ -15,10 +15,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isFlagToken } from './command-arg-projection.cjs';
 import { specFor } from './cli-surface.cjs';
-import { collectSections } from './markdown-sectionizer.cjs';
-import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { parseMarkdownTable, matchTableSchema } from './markdown-table.cjs';
+import { quickTaskRows } from './markdown-table.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { platformReadBytesSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
@@ -97,6 +96,8 @@ interface QuickResumeFailure {
   matches?: string[];
   /** The filesystem error code when `reason` is `unreadable`. */
   code?: string;
+  /** The planning file that could not be read when `reason` is `unreadable`; absent for the quick task directory. */
+  file?: string;
 }
 
 type QuickResumeResult = QuickResumeMatch | QuickResumeFailure;
@@ -114,16 +115,9 @@ function idPrefixFor(dirName: string, slug: string): { prefix: string; form: IdF
   return null;
 }
 
-// A copy of src/quick-batch.cts's heading rule: that module is frozen for a
-// branch that also edits the quick command and workflow (row 48 of
-// tests/gsd-quick-batch-quick-regression.test.cjs), so the lookup cannot move
-// there in this change. A parity property in tests/quick-resume.test.cjs fails
-// if this copy and hasQuickTaskRow disagree on any generated STATE.md.
-const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
-
 /**
  * `hasQuickTaskRow` (src/quick-batch.cts) for one task directory: the same
- * section and table resolution, and the row must also name `dirName` in its
+ * rows (`quickTaskRows`), and the row must also name `dirName` in its
  * `Directory` cell, as a whole `[0-9a-z-]` run (so `x-fix` never matches
  * `x-fix-login`). Named for the legacy date `#` it was written for, which two
  * same-day tasks share; `quickTaskRowExists` now uses it for every id form,
@@ -132,18 +126,8 @@ const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
  */
 function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName: string): boolean {
   if (!stateContent) return false;
-  const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
-  for (const section of sections) {
-    const parsed = parseMarkdownTable(section.body);
-    if (!parsed.ok) continue;
-    const schema = matchTableSchema(parsed.value.columns);
-    if (!schema || schema.id !== 'QuickTasks') continue;
-    for (const row of parsed.value.rows) {
-      if (row['#'] !== datePrefix) continue;
-      if (String(row['Directory'] ?? '').split(/[^0-9a-z-]+/).includes(dirName)) return true;
-    }
-  }
-  return false;
+  return quickTaskRows(stateContent).some((row) => row['#'] === datePrefix
+    && String(row['Directory'] ?? '').split(/[^0-9a-z-]+/).includes(dirName));
 }
 
 /**
@@ -152,8 +136,8 @@ function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName
  * not enough for any form: a legacy date is shared by same-day tasks, and
  * `init.quick` mints quick ids from two-second clock blocks, so two tasks
  * started in one block share an id. No slug: no answer, so false (the caller
- * appends; a row is never lost). `state_row` and `quick-tasks-append`'s skip
- * share it.
+ * appends; a row is never lost). `state_row` (which also asks it of
+ * STATE-ARCHIVE.md) and `quick-tasks-append`'s skip (STATE.md only) share it.
  */
 function quickTaskRowExists(stateContent: string, quickId: string, slug?: string): boolean {
   return typeof slug === 'string' && slug !== '' && hasLegacyQuickTaskRow(stateContent, quickId, `${quickId}-${slug}`);
@@ -170,12 +154,17 @@ function isPlanRunnable(taskDir: string, idPrefix: string): boolean {
   }
 }
 
-function readStateContent(ctx: ProjectContext): string {
-  try {
-    return fs.readFileSync(path.join(planningDir(ctx), 'STATE.md'), 'utf-8');
-  } catch {
-    return '';
-  }
+/**
+ * STATE.md or STATE-ARCHIVE.md, or `''` when there is no such file. Every other failure throws (#6389): a file that
+ * cannot be read (no permission, a directory, a FIFO or device, which is never waited on, a file too large, a link to
+ * nothing) may hold the task's row, and "no row" would make the workflow record a finished task a second time.
+ */
+function readPlanningFile(ctx: ProjectContext, name: string): string {
+  const filePath = path.join(planningDir(ctx), name);
+  const bytes = platformReadBytesSync(filePath);
+  if (bytes !== null) return bytes.toString('utf-8');
+  if (fs.lstatSync(filePath, { throwIfNoEntry: false }) === undefined) return '';
+  throw Object.assign(new Error(`ENOENT: ${filePath} is a link to a file that does not exist`), { code: 'ENOENT' });
 }
 
 function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResult {
@@ -215,6 +204,23 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
   const quickId = legacy ? null : match.prefix;
   const planFile = resolveQuickTaskPlanFile(taskDir, match.name);
   const summaryFile = resolveQuickTaskSummaryFile(taskDir, match.name);
+  // The STATE.md row is keyed by the id prefix: the quick id, a legacy
+  // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
+  // Step 2), and it must also name this directory: same-day legacy tasks
+  // share a date, and two quick ids minted in one two-second block are equal.
+  // `state prune --keep-recent-quick` moves rows to STATE-ARCHIVE.md, under the same heading and table header; the
+  // task is recorded there too (#6389).
+  let stateRow = false;
+  for (const file of ['STATE.md', 'STATE-ARCHIVE.md']) {
+    let content: string;
+    try {
+      content = readPlanningFile(ctx, file);
+    } catch (err) {
+      return { ok: false, reason: RESUME_FAILURE.UNREADABLE, code: (err as NodeJS.ErrnoException).code || 'UNKNOWN', file };
+    }
+    stateRow = quickTaskRowExists(content, match.prefix, slug);
+    if (stateRow) break;
+  }
   return {
     ok: true,
     quick_id: quickId,
@@ -229,11 +235,7 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
       plan_file: planFile === null ? null : toPosixPath(planFile),
       summary_file: summaryFile === null ? null : toPosixPath(summaryFile),
       plan_runnable: isPlanRunnable(taskDir, match.prefix),
-      // The STATE.md row is keyed by the id prefix: the quick id, a legacy
-      // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
-      // Step 2), and it must also name this directory: same-day legacy tasks
-      // share a date, and two quick ids minted in one two-second block are equal.
-      state_row: quickTaskRowExists(readStateContent(ctx), match.prefix, slug),
+      state_row: stateRow,
     },
   };
 }
@@ -266,9 +268,10 @@ function resolveQuickResumeOrExit(ctx: ProjectContext, slug: string): QuickResum
     }
     default:
       return error(
-        `init.quick --resume: cannot read the quick task directory (${result.code ?? 'unknown error'})`,
+        `init.quick --resume: cannot read ${result.file ?? 'the quick task directory'} (${result.code ?? 'unknown error'})` +
+          (result.file === undefined ? '' : ', so whether the task is already recorded is unknown'),
         ERROR_REASON.UNKNOWN,
-        { code: result.code ?? null },
+        { code: result.code ?? null, ...(result.file === undefined ? {} : { file: result.file }) },
       );
   }
 }

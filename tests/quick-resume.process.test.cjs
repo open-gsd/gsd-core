@@ -12,7 +12,8 @@ const { describe, test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runGsdToolsProcess, createTempProject, cleanup } = require('./helpers.cjs');
+const { runGsdToolsProcess, createTempProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { runNode, runHook, assertSeamExit, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 
 function makeTask(dir, name) {
   const taskDir = path.join(dir, '.planning', 'quick', name);
@@ -57,4 +58,24 @@ describe('#6530 query init.quick --resume through the spawned gsd-tools binary',
     assert.equal(r.exitCode, 1);
     assert.equal(JSON.parse(r.error.trim().split('\n').pop()).reason, 'quick_resume_not_found');
   });
+
+  // #6389: a FIFO with no writer blocks a plain read forever, so the CLI runs under the process seam's kill timer.
+  for (const name of ['STATE.md', 'STATE-ARCHIVE.md']) {
+    test(`a ${name} that is a named pipe is reported without blocking`, (t) => {
+      makeTask(tmpDir, '260101-abc-fix-login');
+      const fifo = path.join(tmpDir, '.planning', name);
+      if (fs.existsSync(fifo)) fs.unlinkSync(fifo);
+      const made = runHook(fifo, [], { interpreter: 'mkfifo' });
+      if (made.outcome === OUTCOME.SPAWN_FAILED || requireExited(made, 'mkfifo').exitCode !== 0 || !fs.existsSync(fifo)) {
+        t.skip('mkfifo cannot make a FIFO here');
+        return;
+      }
+      const r = runNode([TOOLS_PATH, '--json-errors', 'query', 'init.quick', '--resume', 'fix-login'], { cwd: tmpDir });
+      assertSeamExit(assert, r, 1, 'init.quick must fail on its own');
+      const err = JSON.parse(r.stderr);
+      assert.equal(err.reason, 'unknown');
+      assert.equal(err.code, 'ENXIO');
+      assert.equal(err.file, name);
+    });
+  }
 });

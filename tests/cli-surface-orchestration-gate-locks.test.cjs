@@ -870,6 +870,7 @@ const REFUSED_IF_REPEATED = [
   row('phase.complete', 'phase', ['phase', 'complete'], '1', '3'),
   row('phase.list-plans', 'phase', ['phase', 'list-plans'], '1', '3'),
   row('state.prune', 'keep-recent', ['state', 'prune', '--dry-run'], '1', '2'),
+  row('state.prune', 'keep-recent-quick', ['state', 'prune', '--dry-run'], '1', '2'),
   ...['evaluate', 'status', 'accept', 'decline']
     .map((sub) => row(`refactor.${sub}`, 'phase', ['refactor', sub], '3', '4', { files: REFACTOR_FILES })),
 ];

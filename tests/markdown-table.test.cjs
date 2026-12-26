@@ -26,6 +26,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const {
   migrateQuickTasksTable, parseMarkdownTable, matchTableSchema, TABLE_SCHEMAS, appendQuickTaskRow, findTableBySchema, findTableWithColumns, updateTableCell, deleteTableRow, resetQuickTaskRows, QUICK_TASKS_SECTION_ABSENT, fencedLineFlags, hiddenLineStarts } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { buildHeader, normalize } = require('../scripts/lint-table-schema-drift.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
@@ -277,6 +278,102 @@ describe('appendQuickTaskRow (#2133)', () => {
     '### Blockers/Concerns',
     'None',
   ].join('\n');
+
+  // Review of #6561 (Major 1, the same class): the row goes right after the table parseMarkdownTable read, never
+  // after a later pipe line in the section (a second table, a one-pipe note), where it would leave the table.
+  for (const [label, before, after] of [
+    ['a second table later in the section', [], ['', '| Note | Value |', '|---|---|', '| keep | me |']],
+    ['a one-pipe note after a blank line', [], ['', '| see the archive']],
+    ['a one-pipe line before the table and a note after it', ['| note', ''], ['', '| see the archive']],
+  ]) {
+    test(`${label}: the row is appended to the Quick Tasks table`, () => {
+      const head = ['# STATE', '', '### Quick Tasks Completed', '', ...before,
+        '| # | Description | Date | Commit | Directory |', '|---|-------------|------|--------|-----------|',
+        '| 1 | fix typo | 2026-01-01 | abc1234 | — |'];
+      const tail = [...after, '', '### Blockers/Concerns', 'None'];
+      const row = '| 2 | add import | 2026-07-13 | a574966 | — |';
+      assert.deepEqual(appendQuickTaskRow([...head, ...tail].join('\n'), { description: 'add import', date: '2026-07-13', commit: 'a574966' }), {
+        ok: true, value: { content: [...head, row, ...tail].join('\n'), row, variant: 'no-status', warnings: [] },
+      });
+    });
+  }
+
+  // #6389: rows below a gap are rows of the same table. The new row goes below the last of them, so table order stays
+  // append order, and its number is one more than any of theirs.
+  describe('a table whose rows are split by a gap', () => {
+    const HEAD = ['# STATE', '', '### Quick Tasks Completed', '',
+      '| # | Description | Date | Commit | Directory |', '|---|-------------|------|--------|-----------|'];
+    const END = ['', '### Blockers/Concerns', 'None'];
+    const old = (n) => `| ${n} | task ${n} | 2026-01-01 | c${n} | — |`;
+    const commented = ['', '<!--', old(90), '-->'];
+    const otherTable = ['', HEAD[4], HEAD[5], old(80)];
+    for (const [label, before, after, number] of [
+      ['a blank line', [old(1), '', old(2)], [], 3],
+      ['several blank lines', [old(1), '', '', '', old(2)], [], 3],
+      ['prose', [old(1), 'prose', old(2)], [], 3],
+      ['a one-line comment', [old(1), '<!-- older ones above -->', old(2)], [], 3],
+      ['a fenced example', [old(1), '', '```', old(90), '```', '', old(2)], [], 3],
+      ['a commented-out row', [old(1), ...commented, old(2)], [], 3],
+      ['a table of another width', [old(1), '', '| Note | Value |', '|---|---|', '| keep | me |', '', old(2)], [], 3],
+      ['a one-pipe note above the later rows', [old(1), '', '| see the archive', old(2)], [], 3],
+      ['a gap right below the header', ['', old(1), old(2)], [], 3],
+      ['two gaps, with the highest number in the middle', [old(1), '', old(12), '', old(3)], [], 13],
+      ['a gap, with more rows than the highest number', [old(1), '', '| 260101-abc | q | d | c | x |', old(1)], [], 4],
+      ['a gap, with a one-pipe note further down', [old(1), '', old(2)], ['', '| see the archive'], 3],
+      ['a gap, with a fenced example further down', [old(1), '', old(2)], ['', '~~~', old(90), '~~~'], 3],
+      ['a gap, with commented-out rows further down', [old(1), '', old(2)], commented, 3],
+      ['a gap, with a comment that never closes, which hides its own line only', [old(1), '', old(2), '', '<!--', old(3)], [], 4],
+      ['a gap, with a second table further down', [old(1), '', old(2)], otherTable, 3],
+      // (controls) none of these is a row of the table
+      ['no gap, with commented-out rows below (control)', [old(1)], commented, 2],
+      ['no gap, with a second table split by a blank line below (control)', [old(1)], [...otherTable, '', old(81)], 2],
+      ['no gap, with a stray delimiter line below (control)', [old(1)], ['', HEAD[5]], 2],
+    ]) {
+      for (const eol of ['\n', '\r\n']) {
+        test(`${label} (${eol === '\n' ? 'LF' : 'CRLF'}): the row goes below the last row, numbered past every row`, () => {
+          const row = `| ${number} | add import | 2026-07-13 | a574966 | — |`;
+          assert.deepEqual(
+            appendQuickTaskRow([...HEAD, ...before, ...after, ...END].join(eol), { description: 'add import', date: '2026-07-13', commit: 'a574966' }),
+            { ok: true, value: { content: [...HEAD, ...before, row, ...after, ...END].join(eol), row, variant: 'no-status', warnings: [] } },
+          );
+        });
+      }
+    }
+
+    // Whatever gaps a table has, once they are removed the rows stand in append order, so the prune keeps the newest N.
+    test('property: rows appended to a split table are the ones a prune keeps after the gaps are removed', () => {
+      const { pruneQuickTaskRows } = require('../gsd-core/bin/lib/markdown-table.cjs');
+      const gapArb = fc.constantFrom([''], ['', ''], ['prose'], ['', '```', old(90), '```'], ['', '<!--', old(91), '-->'],
+        ['', '| Note | Value |', '|---|---|', '| keep | me |', '']);
+      fc.assert(fc.property(
+        fc.array(fc.tuple(fc.nat(4), gapArb), { minLength: 1, maxLength: 4 }), fc.integer({ min: 1, max: 4 }), fc.integer({ min: 1, max: 4 }),
+        (runs, appends, keep) => {
+          let next = 1;
+          const body = [];
+          for (const [size, gap] of runs) body.push(...Array.from({ length: size }, () => old(next++)), ...gap);
+          body.push(old(next++));
+          let state = [...HEAD, ...body, ...END].join('\n');
+          for (let k = 0; k < appends; k++) {
+            const appended = appendQuickTaskRow(state, { description: `new ${k}`, date: 'd', commit: 'c' });
+            assert.equal(appended.ok, true, appended.reason);
+            state = appended.value.content;
+          }
+          const numbered = findNumbers(state);
+          const repaired = [...HEAD, ...numbered.map(([, line]) => line), ...END].join('\n');
+          const pruned = pruneQuickTaskRows(repaired, keep);
+          assert.equal(pruned.ok, true, pruned.reason);
+          const all = Array.from({ length: next - 1 + appends }, (_, i) => i + 1);
+          assert.deepEqual(numbered.map(([n]) => n), all, 'every row once, in append order');
+          assert.deepEqual(findNumbers(pruned.value.content).map(([n]) => n), all.slice(-keep));
+        },
+      ), { seed: 6389 });
+      /** The `#` and text of each five-cell row in document order, the examples (90 and up) left out. */
+      function findNumbers(state) {
+        return splitLines(state).map((line) => [line.split('|'), line])
+          .filter(([cells]) => cells.length === 7).map(([cells, line]) => [Number(cells[1]), line]).filter(([n]) => n < 90);
+      }
+    });
+  });
 
   test('5-col no-status table: appends a 5-cell row, content contains it, variant is no-status', () => {
     const result = appendQuickTaskRow(noStatusState, {
@@ -1708,6 +1805,19 @@ describe('resetQuickTaskRows (#2142)', () => {
     assert.ok(!result.value.content.includes('fix typo'));
   });
 
+  // Review of #6561 (Major 1): the header is the line parseMarkdownTable takes as one, never a one-pipe prose line.
+  for (const before of [['| note'], ['|'], ['| note', '']]) {
+    test(`a one-pipe line before the table (${JSON.stringify(before)}) stays, and only the data rows are cleared`, () => {
+      const head = ['# STATE', '', '### Quick Tasks Completed', '', ...before,
+        '| # | Description | Date | Commit | Directory |', '|---|-------------|------|--------|-----------|'];
+      const tail = ['', '### Blockers/Concerns', 'None'];
+      const state = [...head, '| 1 | a | 2026-01-01 | c1 | — |', '| 2 | b | 2026-01-02 | c2 | — |', ...tail].join('\n');
+      assert.deepEqual(resetQuickTaskRows(state), {
+        ok: true, value: { content: [...head, ...tail].join('\n'), cleared: 2, variant: 'no-status' },
+      });
+    });
+  }
+
   test('property: reset always clears exactly the input row count and never touches the header line', () => {
     const rowCountArb = fc.integer({ min: 0, max: 50 });
     fc.assert(
@@ -1808,6 +1918,51 @@ describe('migrateQuickTasksTable (#3730 option b)', () => {
     assert.ok(!/[^\r]\n/.test(r.value.content.split('## Quick Tasks Completed')[1] || ''),
       'no mixed EOL introduced into the section');
   });
+
+  // Review of #6561 (Major 1): the legacy table is the one parseMarkdownTable read, never a one-pipe prose line.
+  for (const before of [['| note'], ['|'], ['| note', '']]) {
+    test(`a one-pipe line before the table (${JSON.stringify(before)}) stays, and the legacy table is the one replaced`, () => {
+      const head = ['# State', '', '## Quick Tasks Completed', '', ...before];
+      const state = [...head, '| Date | Slug |', '|------|------|', '| 2026-04-17 | 260417-abc |', '', 'after'].join('\n');
+      const canonical = TABLE_SCHEMAS.QuickTasks.find((v) => v.label === 'with-status').columns;
+      assert.deepEqual(migrateQuickTasksTable(state), {
+        ok: true,
+        value: {
+          content: [...head,
+            `| ${canonical.join(' | ')} |`,
+            `| ${canonical.map((c) => '-'.repeat(Math.max(3, c.length + 2))).join(' | ')} |`,
+            '| 1 | 260417-abc | 2026-04-17 | — | — | — |', '', 'after'].join('\n'),
+          migrated: true,
+          from: ['Date', 'Slug'],
+          rows: 1,
+        },
+      });
+    });
+  }
+
+  // #6389: an append and a prune read the rows below a gap as rows of the table, so the migration converts them too.
+  for (const eol of ['\n', '\r\n']) {
+    test(`rows below a gap migrate with the table, and what is not a row stays as it is (${eol === '\n' ? 'LF' : 'CRLF'})`, () => {
+      const notRows = ['| see the archive', '', '```', '| 2026-01-01 | example |', '```', '', '| Note | Value | More |', '|---|---|---|', '| keep | me | too |'];
+      const doc = (header, delimiter, first, second) => ['# State', '', '## Quick Tasks Completed', '',
+        header, delimiter, first, '', 'prose', second, ...notRows, ''].join(eol);
+      const canonical = TABLE_SCHEMAS.QuickTasks.find((v) => v.label === 'with-status').columns;
+      const migrated = migrateQuickTasksTable(doc('| Date | Slug |', '|------|------|', '| 2026-04-17 | 260417-abc |', '| 2026-04-18 | 260418-def |'));
+      assert.deepEqual(migrated, {
+        ok: true,
+        value: {
+          content: doc(`| ${canonical.join(' | ')} |`, `| ${canonical.map((c) => '-'.repeat(Math.max(3, c.length + 2))).join(' | ')} |`,
+            '| 1 | 260417-abc | 2026-04-17 | — | — | — |', '| 2 | 260418-def | 2026-04-18 | — | — | — |'),
+          migrated: true,
+          from: ['Date', 'Slug'],
+          rows: 2,
+        },
+      });
+      const appended = appendQuickTaskRow(migrated.value.content, { description: 'new', date: 'd', commit: 'c' });
+      assert.equal(appended.ok, true, appended.reason);
+      assert.equal(appended.value.row, '| 3 | new | d | c | — | — |');
+    });
+  }
 
   test('a migrated table is appendable (round-trip)', () => {
     const migrated = migrateQuickTasksTable(legacyState());
@@ -1976,6 +2131,591 @@ describe('quick-tasks-migrate CLI and workflow wiring (#3730)', () => {
     assert.ok(fastAppend !== -1 && fastMigrate < fastAppend, 'the migration runs BEFORE the append');
     assert.ok(quick.includes('quick-tasks-migrate'),
       'quick.md documents and invokes the migration path (#3730)');
+  });
+});
+
+// ─── pruneQuickTaskRows (#6389) ──────────────────────────────────────────────
+
+describe('pruneQuickTaskRows (#6389)', () => {
+  const { pruneQuickTaskRows } = require('../gsd-core/bin/lib/markdown-table.cjs');
+
+  const HEADER_5 = '| # | Description | Date | Commit | Directory |';
+  const DELIM_5 = '|---|-------------|------|--------|-----------|';
+  const HEADER_6 = '| # | Description | Date | Commit | Status | Directory |';
+  const DELIM_6 = '|---|-------------|------|--------|--------|-----------|';
+
+  /** `n` rows in append order: directory-less ordinal rows (the `/gsd-fast` shape). */
+  function rows5(n, from = 1) {
+    return Array.from({ length: n }, (_, i) => `| ${from + i} | task ${from + i} | 2026-10-01 | c${from + i} | — |`);
+  }
+
+  function stateWith(header, delim, rows, eol = '\n', before = []) {
+    return [
+      '# STATE', '', 'Intro prose.', '',
+      '### Quick Tasks Completed', '', 'Prose before the table.', '', ...before,
+      header, delim, ...rows, '',
+      'Prose after the table.', '',
+      '### Blockers/Concerns', 'None', '',
+    ].join(eol);
+  }
+
+  test('keeps the last N rows in table order and returns the older ones verbatim with the header and delimiter', () => {
+    const rows = rows5(5);
+    const state = stateWith(HEADER_5, DELIM_5, rows);
+    const result = pruneQuickTaskRows(state, 2);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value, {
+      content: stateWith(HEADER_5, DELIM_5, rows.slice(3)),
+      archived: rows.slice(0, 3),
+      header: HEADER_5,
+      delimiter: DELIM_5,
+      variant: 'no-status',
+      kept: 2,
+    });
+  });
+
+  test('with-status variant: rows and header move verbatim, the kept table still parses as with-status', () => {
+    const rows = [
+      '| 260101-abc | quick one | 2026-01-01 | a1 | Pass | [dir](./quick/260101-abc-one/) |',
+      '| 2 | fast two   | 2026-01-02 | a2 | — | — |',
+      '|  260103-xyz  |  spaced  | 2026-01-03 | a3 | Pass | — |',
+    ];
+    const state = stateWith(HEADER_6, DELIM_6, rows);
+    const result = pruneQuickTaskRows(state, 1);
+    assert.equal(result.ok, true);
+    assert.equal(result.value.variant, 'with-status');
+    assert.deepEqual(result.value.archived, rows.slice(0, 2), 'cell spacing and links are kept byte for byte');
+    const table = findTableBySchema(result.value.content, 'QuickTasks');
+    assert.deepEqual(table.columns, TABLE_SCHEMAS.QuickTasks.find((v) => v.label === 'with-status').columns);
+    assert.deepEqual(table.rows.map((r) => r['#']), ['260103-xyz']);
+  });
+
+  test('N = 0 moves every row and leaves the header and delimiter', () => {
+    const rows = rows5(3);
+    const result = pruneQuickTaskRows(stateWith(HEADER_5, DELIM_5, rows), 0);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value.archived, rows);
+    assert.equal(result.value.kept, 0);
+    assert.equal(result.value.content, stateWith(HEADER_5, DELIM_5, []));
+  });
+
+  for (const n of [3, 4, 1000]) {
+    test(`N = ${n} with 3 rows moves nothing and returns the same content`, () => {
+      const state = stateWith(HEADER_5, DELIM_5, rows5(3));
+      const result = pruneQuickTaskRows(state, n);
+      assert.equal(result.ok, true);
+      assert.deepEqual(result.value.archived, []);
+      assert.equal(result.value.kept, 3);
+      assert.equal(result.value.content, state);
+    });
+  }
+
+  test('an empty table moves nothing', () => {
+    const state = stateWith(HEADER_5, DELIM_5, []);
+    const result = pruneQuickTaskRows(state, 0);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value.archived, []);
+    assert.equal(result.value.content, state);
+  });
+
+  test('CRLF: the rest of the file keeps its CRLF bytes and every returned line keeps its own CR', () => {
+    const rows = rows5(4);
+    const result = pruneQuickTaskRows(stateWith(HEADER_5, DELIM_5, rows, '\r\n'), 1);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value.archived, rows.slice(0, 3).map((r) => `${r}\r`));
+    assert.equal(result.value.header, `${HEADER_5}\r`);
+    assert.equal(result.value.delimiter, `${DELIM_5}\r`);
+    assert.equal(result.value.content, stateWith(HEADER_5, DELIM_5, rows.slice(3), '\r\n'));
+  });
+
+  test('mixed EOLs: every byte outside the moved lines is kept, each moved line keeps its own ending', () => {
+    const state = [
+      '# STATE\r\n', '### Quick Tasks Completed\n', '\r\n',
+      `${HEADER_5}\r\n`, `${DELIM_5}\n`, '| 1 | a | d | c | — |\r\n', '| 2 | b | d | c | — |\n', '| 3 | c | d | c | — |\r\n',
+      '\n', 'tail\r\n',
+    ].join('');
+    const result = pruneQuickTaskRows(state, 1);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value.archived, ['| 1 | a | d | c | — |\r', '| 2 | b | d | c | — |']);
+    assert.equal(result.value.content, state.replace('| 1 | a | d | c | — |\r\n| 2 | b | d | c | — |\n', ''));
+  });
+
+  test('a table at the very end of the file whose last row has no EOL: the delimiter keeps its own terminator', () => {
+    for (const eol of ['\n', '\r\n']) {
+      const head = ['### Quick Tasks Completed', '', HEADER_5, DELIM_5];
+      const state = [...head, '| 1 | a | d | c | — |', '| 2 | b | d | c | — |'].join(eol);
+      const all = pruneQuickTaskRows(state, 0);
+      assert.equal(all.ok, true);
+      assert.equal(all.value.content, head.join(eol) + eol, 'only the row bytes are removed');
+      assert.equal(all.value.archived[1], '| 2 | b | d | c | — |', 'the last row has no EOL to keep');
+      const some = pruneQuickTaskRows(state, 1);
+      assert.equal(some.value.content, [...head, '| 2 | b | d | c | — |'].join(eol));
+    }
+  });
+
+  test('a terminated last row: its line break goes with it, at the end of the file and before prose', () => {
+    for (const eol of ['\n', '\r\n']) {
+      const head = ['### Quick Tasks Completed', '', HEADER_5, DELIM_5];
+      const atEof = [...head, '| 1 | a | d | c | — |'].join(eol) + eol;
+      assert.equal(pruneQuickTaskRows(atEof, 0).value.content, head.join(eol) + eol, 'no blank line is left behind');
+      const beforeProse = [...head, '| 1 | a | d | c | — |', 'prose right after'].join(eol);
+      assert.equal(pruneQuickTaskRows(beforeProse, 0).value.content, [...head, 'prose right after'].join(eol));
+    }
+  });
+
+  // Review of #6561 (Major 1): a line that starts with `|` but has no second `|` is prose to parseMarkdownTable,
+  // so it is prose to the prune too: the table below it is pruned and the line stays where it is.
+  for (const before of [['| note'], ['|'], ['| note', ''], ['|', ''], ['  |  ', '| also prose', '']]) {
+    test(`a one-pipe line before the table (${JSON.stringify(before)}) is not taken as its header`, () => {
+      for (const eol of ['\n', '\r\n']) {
+        const rows = rows5(4);
+        const result = pruneQuickTaskRows(stateWith(HEADER_5, DELIM_5, rows, eol, before), 1);
+        assert.equal(result.ok, true);
+        const cr = eol === '\r\n' ? '\r' : '';
+        assert.deepEqual(result.value, {
+          content: stateWith(HEADER_5, DELIM_5, rows.slice(3), eol, before),
+          archived: rows.slice(0, 3).map((r) => r + cr),
+          header: HEADER_5 + cr,
+          delimiter: DELIM_5 + cr,
+          variant: 'no-status',
+          kept: 1,
+        });
+      }
+    });
+  }
+
+  test('a second table later in the same section is not touched', () => {
+    const tail = ['', '| Note | Value |', '|---|---|', '| keep | me |', ''];
+    const state = ['### Quick Tasks Completed', '', HEADER_5, DELIM_5, ...rows5(3), ...tail].join('\n');
+    const result = pruneQuickTaskRows(state, 1);
+    assert.equal(result.ok, true);
+    assert.equal(result.value.content, ['### Quick Tasks Completed', '', HEADER_5, DELIM_5, ...rows5(1, 3), ...tail].join('\n'));
+  });
+
+  // #7006: rows after a gap are rows the parse never counted, so "the last N" would be wrong: refused at any N.
+  for (const [label, gap] of [['a blank line', ['']], ['two blank lines', ['', '']], ['prose', ['', 'prose', '']], ['a fenced example', ['', '```', 'x', '```', '']]]) {
+    test(`a table split by ${label} is refused, never pruned in part`, () => {
+      for (const eol of ['\n', '\r\n']) {
+        const state = stateWith(HEADER_5, DELIM_5, [...rows5(2), ...gap, ...rows5(2, 3)], eol);
+        for (const keep of [0, 1, 2, 3, 4, 5]) {
+          const result = pruneQuickTaskRows(state, keep);
+          assert.equal(result.ok, false, `N = ${keep}`);
+          assert.notEqual(result.reason, QUICK_TASKS_SECTION_ABSENT);
+        }
+      }
+    });
+  }
+
+  for (const [label, tail] of [
+    ['a table of its own with as many columns', ['', HEADER_5, DELIM_5, ...rows5(2, 100)]],
+    ['a one-pipe note', ['', '| see the archive']],
+    ['a pipe line with another number of cells', ['', '| see | the archive |']],
+    ['a row in a fenced example', ['', '```', ...rows5(1, 100), '```']],
+    ['a row in an indented ~~~ example', ['', '  ~~~md', '', ...rows5(1, 100), '  ~~~']],
+    ['a commented-out row', ['', '<!--', ...rows5(1, 100), '-->']],
+    ['a table of its own that is split by a blank line', ['', HEADER_5, DELIM_5, ...rows5(2, 100), '', ...rows5(1, 102)]],
+  ]) {
+    test(`${label} after the table does not count as a split`, () => {
+      const result = pruneQuickTaskRows(stateWith(HEADER_5, DELIM_5, [...rows5(3), ...tail]), 1);
+      assert.equal(result.ok, true, result.reason);
+      assert.deepEqual(result.value.archived, rows5(2));
+      assert.equal(result.value.content, stateWith(HEADER_5, DELIM_5, [...rows5(1, 3), ...tail]));
+    });
+  }
+
+  test('suffixed sections: only the first recognized table is pruned, an older (v1.0) table is left alone', () => {
+    const legacy = ['### Quick Tasks Completed (v1.0)', '', HEADER_5, DELIM_5, ...rows5(3, 100), ''];
+    const state = ['# STATE', '', '### Quick Tasks Completed (v1.1+)', '', HEADER_5, DELIM_5, ...rows5(3), '', ...legacy].join('\n');
+    const result = pruneQuickTaskRows(state, 1);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value.archived, rows5(2));
+    assert.equal(result.value.content,
+      ['# STATE', '', '### Quick Tasks Completed (v1.1+)', '', HEADER_5, DELIM_5, ...rows5(1, 3), '', ...legacy].join('\n'));
+  });
+
+  test('a legacy unrecognized table first in document order does not shadow a recognized one below it', () => {
+    const state = [
+      '### Quick Tasks Completed (v1.0)', '', '| # | Task | When |', '|---|---|---|', '| 1 | old | x |', '',
+      '### Quick Tasks Completed (v1.1+)', '', HEADER_5, DELIM_5, ...rows5(2), '',
+    ].join('\n');
+    const result = pruneQuickTaskRows(state, 0);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value.archived, rows5(2));
+  });
+
+  test('no Quick Tasks section: QUICK_TASKS_SECTION_ABSENT', () => {
+    assert.deepEqual(pruneQuickTaskRows('# STATE\n\n### Blockers/Concerns\nNone\n', 0), { ok: false, reason: QUICK_TASKS_SECTION_ABSENT });
+  });
+
+  test('a Quick Tasks heading inside a fenced code block is not a section', () => {
+    const state = ['```', '### Quick Tasks Completed', '', HEADER_5, DELIM_5, ...rows5(2), '```', ''].join('\n');
+    assert.deepEqual(pruneQuickTaskRows(state, 0), { ok: false, reason: QUICK_TASKS_SECTION_ABSENT });
+  });
+
+  for (const [label, body] of [
+    ['an unknown schema', ['| # | Thing | When |', '|---|---|---|', '| 1 | a | b |']],
+    ['a ragged row', [HEADER_5, DELIM_5, '| 1 | only | three |']],
+    ['no table', ['just prose']],
+    ['a missing delimiter', [HEADER_5, '| 1 | a | d | c | — |']],
+    ['a one-pipe data row', [HEADER_5, DELIM_5, '| 1 | a | d | c | — |', '| note']],
+  ]) {
+    test(`${label}: fails loud, never the absent sentinel, returns no content`, () => {
+      const result = pruneQuickTaskRows(['### Quick Tasks Completed', '', ...body, ''].join('\n'), 0);
+      assert.equal(result.ok, false);
+      assert.equal(typeof result.reason, 'string');
+      assert.notEqual(result.reason, QUICK_TASKS_SECTION_ABSENT);
+      assert.equal('value' in result, false);
+    });
+  }
+
+  for (const bad of [-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '2', null, undefined]) {
+    test(`an invalid keep count (${String(bad)}) is refused`, () => {
+      const result = pruneQuickTaskRows(stateWith(HEADER_5, DELIM_5, rows5(3)), bad);
+      assert.equal(result.ok, false);
+      assert.equal('value' in result, false);
+    });
+  }
+
+  test('non-string content is refused, never as the absent sentinel', () => {
+    for (const bad of [undefined, null, 7]) {
+      const result = pruneQuickTaskRows(bad, 0);
+      assert.equal(result.ok, false);
+      assert.notEqual(result.reason, QUICK_TASKS_SECTION_ABSENT);
+    }
+  });
+
+  // #7006 review (Minor 1): a document that is empty or only whitespace has no Quick Tasks section.
+  for (const empty of ['', '\n', '   \n', '  \r\n', '\r\n\r\n', '\t']) {
+    test(`an empty or whitespace-only document (${JSON.stringify(empty)}): QUICK_TASKS_SECTION_ABSENT`, () => {
+      assert.deepEqual(pruneQuickTaskRows(empty, 0), { ok: false, reason: QUICK_TASKS_SECTION_ABSENT });
+    });
+  }
+
+  // The keep count is checked first: an empty document never turns an invalid count into "nothing to prune".
+  for (const bad of [-1, 1.5, NaN]) {
+    test(`an empty document with an invalid keep count (${String(bad)}) is refused, never as the absent sentinel`, () => {
+      for (const empty of ['', '\n']) {
+        const result = pruneQuickTaskRows(empty, bad);
+        assert.equal(result.ok, false);
+        assert.notEqual(result.reason, QUICK_TASKS_SECTION_ABSENT);
+      }
+    });
+  }
+
+  test('property: kept + moved rows are the original rows in order, and the rest of the file is unchanged', () => {
+    const cell = fc.string({ unit: fc.constantFrom('a', 'Z', '0', ' ', '-', '[', ']', 'é', '\\|'), maxLength: 8 });
+    const row = fc.tuple(cell, cell).map(([a, b]) => `| ${a.trim() || 'x'} | ${b} | d | c | — |`);
+    // Prose lines before the table, one-pipe lines among them (review of #6561, Major 1).
+    const proseLine = fc.constantFrom('', 'prose', '| note', '|', '  |  ', 'prose | x', '|-');
+    fc.assert(fc.property(fc.array(row, { maxLength: 12 }), fc.nat(15), fc.constantFrom('\n', '\r\n'), fc.array(proseLine, { maxLength: 3 }),
+      (rows, keep, eol, before) => {
+        const result = pruneQuickTaskRows(stateWith(HEADER_5, DELIM_5, rows, eol, before), keep);
+        assert.equal(result.ok, true);
+        const moved = Math.max(0, rows.length - keep);
+        const cr = eol === '\r\n' ? '\r' : '';
+        assert.deepEqual(result.value.archived, rows.slice(0, moved).map((r) => r + cr));
+        assert.equal(result.value.header, HEADER_5 + cr);
+        assert.equal(result.value.content, stateWith(HEADER_5, DELIM_5, rows.slice(moved), eol, before));
+      }), { seed: 6389 });
+  });
+});
+
+// #6389: a table in an HTML comment or in fenced code is an example, not the Quick Tasks table, also when it stands
+// above the real one. Every writer that locates the table takes the first header that is not hidden.
+describe('an example table above the Quick Tasks table (#6389)', () => {
+  const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
+  const { pruneQuickTaskRows, quickTaskRows, QUICK_TASKS_SECTION_ABSENT } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  const fs = require('node:fs');
+  const path = require('node:path');
+
+  const HEADER = '| # | Description | Date | Commit | Directory |';
+  const DELIM = '|---|-------------|------|--------|-----------|';
+  const LEGACY = ['| Date | Slug | Scope | Artifacts |', '|------|------|-------|-----------|'];
+  const old = (n) => `| ${n} | task ${n} | 2026-01-01 | c${n} | — |`;
+  const example = [HEADER, DELIM, old(90), old(91)];
+  const END = ['', '### Blockers/Concerns', 'None', ''];
+  const doc = (above, table, eol = '\n', heading = '### Quick Tasks Completed') => ['# STATE', '', heading, '', ...above, ...table, ...END].join(eol);
+  const HIDDEN = [
+    ['commented out', ['<!--', ...example, '-->', '']],
+    ['commented out, opening on its header line', [`<!-- ${HEADER}`, ...example.slice(1), '-->', '']],
+    ['in a ``` fence', ['```md', ...example, '```', '']],
+    ['in an indented ~~~ fence', ['  ~~~', ...example, '  ~~~', '']],
+    ['commented out, in another shape', ['<!--', ...LEGACY, '| a | b | c | d |', '-->', '']],
+    ['commented out, with a second one in a fence', ['<!--', ...example, '-->', '', '```', ...example, '```', '']],
+    ['commented out, with no blank line before the table', ['<!--', ...example, '-->']],
+  ];
+
+  for (const [label, above] of HIDDEN) {
+    for (const eol of ['\n', '\r\n']) {
+      const name = `an example ${label} (${eol === '\n' ? 'LF' : 'CRLF'})`;
+      test(`${name}: the append writes below the last real row and numbers from the real rows`, () => {
+        const row = '| 8 | add import | 2026-07-13 | a574966 | — |';
+        assert.deepEqual(
+          appendQuickTaskRow(doc(above, [HEADER, DELIM, old(7)], eol), { description: 'add import', date: '2026-07-13', commit: 'a574966' }),
+          { ok: true, value: { content: doc(above, [HEADER, DELIM, old(7), row], eol), row, variant: 'no-status', warnings: [] } },
+        );
+      });
+      test(`${name}: the prune moves real rows and leaves the example`, () => {
+        const pruned = pruneQuickTaskRows(doc(above, [HEADER, DELIM, old(1), old(2), old(3)], eol), 1);
+        assert.equal(pruned.ok, true, pruned.reason);
+        assert.equal(pruned.value.content, doc(above, [HEADER, DELIM, old(3)], eol));
+        assert.deepEqual(pruned.value.archived.map((l) => l.trimEnd()), [old(1), old(2)]);
+        assert.equal(pruned.value.kept, 1);
+      });
+      test(`${name}: the reset clears the real rows and leaves the example`, () => {
+        assert.deepEqual(resetQuickTaskRows(doc(above, [HEADER, DELIM, old(1), old(2)], eol)),
+          { ok: true, value: { content: doc(above, [HEADER, DELIM], eol), cleared: 2, variant: 'no-status' } });
+      });
+      test(`${name}: a real table in an old shape is migrated, the example is not`, () => {
+        const migrated = migrateQuickTasksTable(doc(above, [...LEGACY, '| 2026-04-17 | 260417-abc | bootstrap | roles/x |'], eol));
+        assert.equal(migrated.ok, true, migrated.reason);
+        assert.equal(migrated.value.migrated, true);
+        assert.equal(migrated.value.rows, 1);
+        const [head] = migrated.value.content.split('| # | Description | Date | Commit | Status | Directory |');
+        assert.equal(head, doc(above, [], eol).slice(0, head.length), 'everything above the real table is unchanged');
+        assert.equal(head.length, ['# STATE', '', '### Quick Tasks Completed', '', ...above, ''].join(eol).length);
+      });
+    }
+
+    test(`an example ${label} does not make its section the Quick Tasks section`, () => {
+      const real = (rows) => ['### Quick Tasks Completed (v1.0)', '', HEADER, DELIM, ...rows, ''];
+      const state = (rows) => doc(above, [], '\n', '### Quick Tasks Completed (v1.1+)') + real(rows).join('\n');
+      const row = '| 8 | add import | d | c | — |';
+      const appended = appendQuickTaskRow(state([old(7)]), { description: 'add import', date: 'd', commit: 'c' });
+      assert.equal(appended.ok, true, appended.reason);
+      assert.equal(appended.value.content, state([old(7), row]));
+    });
+
+    test(`with only an example ${label}, there is no table: every writer refuses`, () => {
+      const state = doc(above, []);
+      assert.equal(appendQuickTaskRow(state, { description: 'x', date: 'd', commit: 'c' }).ok, false);
+      assert.equal(pruneQuickTaskRows(state, 0).ok, false);
+      assert.equal(resetQuickTaskRows(state).ok, false);
+      assert.equal(migrateQuickTasksTable(state).ok, false);
+    });
+  }
+
+  test('a comment that ends right above the table hides nothing of it (control)', () => {
+    const state = doc(['<!-- newest last -->'], [HEADER, DELIM, old(7)]);
+    const appended = appendQuickTaskRow(state, { description: 'x', date: 'd', commit: 'c' });
+    assert.equal(appended.ok, true, appended.reason);
+    assert.equal(appended.value.content, doc(['<!-- newest last -->'], [HEADER, DELIM, old(7), '| 8 | x | d | c | — |']));
+  });
+
+  // What opens first wins: a fence line in a comment is comment text, and a comment marker in a fence is code.
+  for (const [label, above] of [
+    ['a comment that holds an opening ``` line', ['<!--', '```', ...example, '-->', '']],
+    ['a comment that holds an opening ~~~ line and text after its end', ['<!-- draft', '~~~md', '--> end of draft', '']],
+    ['a fence that holds an opening <!-- line', ['```', '<!--', ...example, '```', '']],
+    ['a fence that holds a shorter fence line and a comment', ['````', '```', '<!--', ...example, '````', '']],
+    ['a comment that closes and opens again on one line', ['<!-- a', '--> <!--', '```', ...example, '-->', '']],
+  ]) {
+    for (const eol of ['\n', '\r\n']) {
+      test(`${label} (${eol === '\n' ? 'LF' : 'CRLF'}) does not hide the table below it`, () => {
+        const row = '| 8 | x | d | c | — |';
+        const appended = appendQuickTaskRow(doc(above, [HEADER, DELIM, old(7)], eol), { description: 'x', date: 'd', commit: 'c' });
+        assert.equal(appended.ok, true, appended.reason);
+        assert.equal(appended.value.content, doc(above, [HEADER, DELIM, old(7), row], eol));
+      });
+    }
+  }
+
+  // A stray opener hides nothing: a STATE.md that took quick tasks before keeps taking them (as `hiddenLineStarts` rules).
+  const STRAY = [
+    ['an unclosed <!-- line', ['<!-- newest last', '']],
+    ['an unclosed ``` fence', ['```', '']],
+    ['an unclosed ~~~ fence with an info string', ['~~~md', '']],
+    ['an unclosed <!-- line below a closed example', ['<!--', ...example, '-->', '', '<!-- newest last', '']],
+    ['an unclosed ``` fence below a closed example', ['```', ...example, '```', '', '````', '']],
+  ];
+  for (const [label, above] of STRAY) {
+    for (const eol of ['\n', '\r\n']) {
+      test(`${label} above the table (${eol === '\n' ? 'LF' : 'CRLF'}): the append, the prune, the reset and the migration still work on it`, () => {
+        const row = '| 8 | x | d | c | — |';
+        const appended = appendQuickTaskRow(doc(above, [HEADER, DELIM, old(7)], eol), { description: 'x', date: 'd', commit: 'c' });
+        assert.equal(appended.ok, true, appended.reason);
+        assert.equal(appended.value.content, doc(above, [HEADER, DELIM, old(7), row], eol));
+
+        const pruned = pruneQuickTaskRows(doc(above, [HEADER, DELIM, old(1), old(2), old(3)], eol), 1);
+        assert.equal(pruned.ok, true, pruned.reason);
+        assert.equal(pruned.value.content, doc(above, [HEADER, DELIM, old(3)], eol));
+
+        assert.deepEqual(resetQuickTaskRows(doc(above, [HEADER, DELIM, old(1), old(2)], eol)),
+          { ok: true, value: { content: doc(above, [HEADER, DELIM], eol), cleared: 2, variant: 'no-status' } });
+
+        const migrated = migrateQuickTasksTable(doc(above, [...LEGACY, '| 2026-04-17 | 260417-abc | bootstrap | roles/x |'], eol));
+        assert.equal(migrated.ok, true, migrated.reason);
+        assert.equal(migrated.value.rows, 1);
+      });
+    }
+  }
+
+  // #7006 review: a commented-out copy of the whole section, heading included, is no Quick Tasks section.
+  const COPY = ['### Quick Tasks Completed', '', ...example];
+  const REAL = '### Quick Tasks Completed';
+  /** A document with the copy above the real section, directly below its heading, or below its table. */
+  const withCopy = {
+    'above the real section': (table) => ['# STATE', '', '<!--', ...COPY, '-->', '', REAL, '', ...table, ...END],
+    'with a deeper heading in it, above the real section': (table) => ['# STATE', '', '<!--', ...COPY, '', '## Old', '-->', '', REAL, '', ...table, ...END],
+    'between the real heading and its table': (table) => ['# STATE', '', REAL, '', '<!--', ...COPY, '-->', '', ...table, ...END],
+    'below the real table': (table) => ['# STATE', '', REAL, '', ...table, '', '<!--', ...COPY, '-->', ...END],
+  };
+  for (const [where, lines] of Object.entries(withCopy)) {
+    for (const eol of ['\n', '\r\n']) {
+      test(`a commented-out section ${where} (${eol === '\n' ? 'LF' : 'CRLF'}): the writers and the reader use the real one`, () => {
+        const state = (table) => lines(table).join(eol);
+        const row = '| 8 | x | d | c | — |';
+        const appended = appendQuickTaskRow(state([HEADER, DELIM, old(7)]), { description: 'x', date: 'd', commit: 'c' });
+        assert.equal(appended.ok, true, appended.reason);
+        assert.equal(appended.value.content, state([HEADER, DELIM, old(7), row]));
+
+        const pruned = pruneQuickTaskRows(state([HEADER, DELIM, old(1), old(2), old(3)]), 1);
+        assert.equal(pruned.ok, true, pruned.reason);
+        assert.equal(pruned.value.content, state([HEADER, DELIM, old(3)]));
+        assert.deepEqual(pruned.value.archived.map((l) => l.trimEnd()), [old(1), old(2)]);
+
+        assert.deepEqual(resetQuickTaskRows(state([HEADER, DELIM, old(1), old(2)])),
+          { ok: true, value: { content: state([HEADER, DELIM]), cleared: 2, variant: 'no-status' } });
+
+        const migrated = migrateQuickTasksTable(state([...LEGACY, '| 2026-04-17 | 260417-abc | bootstrap | roles/x |']));
+        assert.equal(migrated.ok, true, migrated.reason);
+        assert.equal(migrated.value.rows, 1);
+
+        assert.deepEqual(quickTaskRows(state([HEADER, DELIM, old(1), '', old(2)])).map((r) => r['#']), ['1', '2']);
+      });
+    }
+  }
+
+  test('with only a commented-out section there is no section: nothing is written into the comment', () => {
+    const state = ['# STATE', '', '<!--', ...COPY, '-->', ''].join('\n');
+    for (const result of [appendQuickTaskRow(state, { description: 'x', date: 'd', commit: 'c' }), pruneQuickTaskRows(state, 0), resetQuickTaskRows(state)]) {
+      assert.deepEqual(result, { ok: false, reason: QUICK_TASKS_SECTION_ABSENT });
+    }
+    assert.deepEqual(quickTaskRows(state), []);
+  });
+
+  test('a stray <!-- above the heading hides no section (control)', () => {
+    const state = (table) => ['# STATE', '', '<!-- notes', '', REAL, '', ...table, ...END].join('\n');
+    const pruned = pruneQuickTaskRows(state([HEADER, DELIM, old(1), old(2)]), 1);
+    assert.equal(pruned.ok, true, pruned.reason);
+    assert.equal(pruned.value.content, state([HEADER, DELIM, old(2)]));
+  });
+
+  for (const [label, above] of HIDDEN.slice(0, 3)) {
+    test(`CLI: quick-tasks-append and state prune work on the real table below an example ${label}`, (t) => {
+      const tmpDir = createTempProject('gsd-6389-example-');
+      t.after(() => cleanup(tmpDir));
+      const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+      /** The `#` of every row outside the example, whose rows are numbered 90 and up. */
+      const numbers = (file) => splitLines(fs.readFileSync(file, 'utf8')).map((l) => /^\| (\d+) \|/.exec(l)).filter(Boolean).map((m) => Number(m[1]));
+      fs.writeFileSync(statePath, doc(above, [HEADER, DELIM, old(1), old(2), old(3)]));
+      const shown = numbers(statePath).filter((n) => n >= 90);
+
+      const appended = runGsdTools(['quick-tasks-append', '--task', 'NEWEST'], tmpDir);
+      assert.ok(appended.success, appended.error);
+      assert.deepEqual(numbers(statePath), [...shown, 1, 2, 3, 4], 'the new row is the last one of the real table');
+
+      const pruned = runGsdTools(['state', 'prune', '--keep-recent-quick', '1'], tmpDir);
+      assert.ok(pruned.success, pruned.error);
+      assert.deepEqual(numbers(statePath), [...shown, 4]);
+      assert.deepEqual(numbers(path.join(tmpDir, '.planning', 'STATE-ARCHIVE.md')), [1, 2, 3], 'no example row is archived');
+    });
+  }
+});
+
+describe('appendQuickTaskRow numbering after rows were pruned (#6389)', () => {
+  const { pruneQuickTaskRows } = require('../gsd-core/bin/lib/markdown-table.cjs');
+
+  const table = (rows) => ['### Quick Tasks Completed', '', '| # | Description | Date | Commit | Directory |',
+    '|---|-------------|------|--------|-----------|', ...rows, ''].join('\n');
+  const ordinal = (n) => `| ${n} | task ${n} | 2026-10-01 | c${n} | — |`;
+  const other = (id) => `| ${id} | q | d | c | x |`;
+  const firstCell = (row) => {
+    const parsed = parseMarkdownTable(['| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|', row].join('\n'));
+    assert.equal(parsed.ok, true);
+    return parsed.value.rows[0]['#'];
+  };
+  const append = (state, extra = {}) => appendQuickTaskRow(state, { description: 'n', date: 'd', commit: 'c', ...extra });
+
+  test('rows 1-30, keep 20, append: the new row is 31, not 21 (which is already in the table)', () => {
+    const pruned = pruneQuickTaskRows(table(Array.from({ length: 30 }, (_, i) => ordinal(i + 1))), 20);
+    assert.equal(pruned.ok, true);
+    const appended = append(pruned.value.content);
+    assert.equal(appended.ok, true);
+    assert.equal(firstCell(appended.value.row), '31');
+  });
+
+  test('a never-pruned table keeps today\'s rows.length + 1', () => {
+    assert.equal(firstCell(append(table([ordinal(1), ordinal(2)])).value.row), '3');
+  });
+
+  test('quick-id rows count toward the row count but are not read as numbers', () => {
+    assert.equal(firstCell(append(table([other('260101-abc'), other('260102-def'), ordinal(1)])).value.row), '4');
+  });
+
+  // #7006 review (Minor 2): no prune needed. A migrated legacy table keeps its date-numbered `#` column, so the next
+  // directory-less row is one past the highest of those numbers (next gave rows.length + 1 = 3 here).
+  test('a migrated legacy table with date-numbered # cells: the next directory-less row skips past them', () => {
+    const legacy = ['# State', '', '## Quick Tasks Completed', '', '| # | Date | Slug |', '|---|------|------|',
+      '| 260101 | 2026-01-01 | first |', '| 260102 | 2026-01-02 | second |', ''].join('\n');
+    const migrated = migrateQuickTasksTable(legacy);
+    assert.equal(migrated.ok, true, migrated.reason);
+    assert.equal(migrated.value.migrated, true);
+    assert.deepEqual(findTableBySchema(migrated.value.content, 'QuickTasks').rows.map((r) => r['#']), ['260101', '260102']);
+    const appended = append(migrated.value.content);
+    assert.equal(appended.ok, true, appended.reason);
+    assert.deepEqual(findTableBySchema(appended.value.content, 'QuickTasks').rows.map((r) => r['#']), ['260101', '260102', '260103']);
+  });
+
+  test('the highest number wins over the row count when rows were removed', () => {
+    assert.equal(firstCell(append(table([ordinal(7), ordinal(9)])).value.row), '10');
+  });
+
+  test('only cells made of ASCII digits are numbers', () => {
+    const rows = ['12a', '-40', '4.5', '+9', ' ', '٣٣', '0x99', '1e9'].map(other);
+    assert.equal(firstCell(append(table([...rows, ordinal(2)])).value.row), '10', 'max(9 rows, highest number 2) + 1');
+  });
+
+  test('numbers past Number.MAX_SAFE_INTEGER stay exact, and two successive appends never repeat one', () => {
+    const first = append(table([ordinal('9007199254740992')]));
+    assert.equal(firstCell(first.value.row), '9007199254740993');
+    const second = append(first.value.content);
+    assert.equal(firstCell(second.value.row), '9007199254740994');
+    assert.equal(firstCell(append(table([ordinal('99999999999999999999')])).value.row), '100000000000000000000');
+  });
+
+  test('an explicit quick id is still used verbatim', () => {
+    assert.equal(firstCell(append(table([ordinal(9)]), { quickId: '261122-zzz' }).value.row), '261122-zzz');
+  });
+
+  // #6389 review: over any mix of `#` cells (small and huge numbers, leading zeros, quick ids, non-ASCII digits and
+  // other near-numbers), each appended number is all digits, greater than every all-digit `#` already in the table,
+  // at least rows.length + 1, and a run of appends never repeats one.
+  test('property: an appended number is new, above every numeric `#`, and at least rows.length + 1', () => {
+    const cell = fc.oneof(
+      fc.nat(60).map(String),
+      fc.bigInt({ min: 9007199254740990n, max: 10n ** 22n }).map(String),
+      fc.nat(60).map((n) => `00${n}`),
+      fc.tuple(fc.integer({ min: 260101, max: 261231 }), fc.constantFrom('abc', 'zz9')).map(([d, s]) => `${d}-${s}`),
+      fc.constantFrom('12a', '-40', '4.5', '+9', '٣٣', '0x99', '1e9', '—'),
+    );
+    fc.assert(fc.property(fc.array(cell, { maxLength: 15 }), fc.integer({ min: 1, max: 3 }), (cells, appends) => {
+      let state = table(cells.map(other));
+      const numeric = cells.filter((c) => /^[0-9]+$/.test(c)).map(BigInt);
+      const seen = new Set(cells);
+      for (let k = 0; k < appends; k++) {
+        const appended = append(state);
+        assert.equal(appended.ok, true);
+        const n = firstCell(appended.value.row);
+        assert.match(n, /^[0-9]+$/);
+        for (const prior of numeric) assert.ok(BigInt(n) > prior, `${n} > ${prior}`);
+        assert.ok(BigInt(n) >= BigInt(cells.length + k + 1), `${n} >= rows.length + 1 = ${cells.length + k + 1}`);
+        assert.ok(!seen.has(n), `${n} is not already a # in the table`);
+        seen.add(n);
+        numeric.push(BigInt(n));
+        state = appended.value.content;
+      }
+    }), { seed: 6389 });
   });
 });
 

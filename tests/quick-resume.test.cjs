@@ -274,6 +274,18 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     assert.deepEqual(open.resume, NO_FILES);
   });
 
+  test('state_row is false when only a later section holds a pipe row naming the task', () => {
+    const dir = '261201-abc-fix-login';
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'quick', dir), { recursive: true });
+    const row = `| 261201-abc | fix login | 2026-12-01 | x | ${directoryCell('link', dir)} |`;
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const table = quickTasksTable([['1', '-']], { heading: '### Quick Tasks Completed' });
+    fs.writeFileSync(statePath, `# STATE\n\n${table}\n## Notes\n\nTo re-check next week:\n\n${row}\n`);
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'])).resume.state_row, false);
+    fs.writeFileSync(statePath, `# STATE\n\n${table}\n${row}\n\n## Notes\n`);
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'])).resume.state_row, true, 'the same row below a gap in the table counts');
+  });
+
   test('a legacy directory\'s state_row looks up the STATE.md row keyed by its date prefix and naming its directory', () => {
     const doneDir = makeTask(tmpDir, '20250101-fix-login', { 'PLAN.md': '# plan\n' });
     // Same day, so the same date prefix: only the Directory cell tells the two rows apart.
@@ -620,10 +632,8 @@ describe('#6530 hasLegacyQuickTaskRow', () => {
   });
 });
 
-// Minor 4 of the 2026-11-27 review: hasLegacyQuickTaskRow repeats hasQuickTaskRow's section, table
-// and schema resolution (src/quick-batch.cts is frozen for this branch by row 48 of
-// tests/gsd-quick-batch-quick-regression.test.cjs). Over generated STATE.md files where every row's
-// Directory cell names `<#>-task`, the two must agree for every id.
+// hasLegacyQuickTaskRow and hasQuickTaskRow judge the same rows (`quickTaskRows`). Over generated
+// STATE.md files where every row's Directory cell names `<#>-task`, the two must agree for every id.
 describe('#6530 hasLegacyQuickTaskRow agrees with hasQuickTaskRow', () => {
   test('(control) property: same answer on any STATE.md when each row names its own directory', () => {
     const dirOf = (id) => `${id}-task`;
@@ -642,6 +652,8 @@ describe('#6530 hasLegacyQuickTaskRow agrees with hasQuickTaskRow', () => {
         kind: fc.constant('table'),
         heading: headingArb,
         rows: fc.array(fc.tuple(idArb, fc.constantFrom('link', 'path', 'bare')), { maxLength: 4 }),
+        // #6389: rows below a blank line (a split table), which both must read.
+        below: fc.array(fc.tuple(idArb, fc.constantFrom('link', 'path', 'bare')), { maxLength: 2 }),
       }),
       // A Quick Tasks heading over a table of another schema.
       fc.record({ kind: fc.constant('foreign'), id: idArb }),
@@ -654,8 +666,9 @@ describe('#6530 hasLegacyQuickTaskRow agrees with hasQuickTaskRow', () => {
         const parts = ['# STATE', ''];
         for (const s of sections) {
           if (s.kind === 'table') {
-            for (const [id] of s.rows) ids.push(id);
+            for (const [id] of [...s.rows, ...s.below]) ids.push(id);
             parts.push(quickTasksTable(s.rows.map(([id, form]) => [id, directoryCell(form, dirOf(id))]), { heading: s.heading }));
+            parts.push(...s.below.map(([id, form]) => `| ${id} | Task ${id} | 2025-01-01 | abc1234 | ${directoryCell(form, dirOf(id))} |`), '');
           } else if (s.kind === 'foreign') {
             ids.push(s.id);
             parts.push('## Quick Tasks Completed', '', '| # | Task |', '|---|------|', `| ${s.id} | ${dirOf(s.id)} |`, '');
@@ -958,6 +971,107 @@ describe('#6530 quick-tasks-append writes no second row for an existing quick id
     const before = fs.readFileSync(statePath(), 'utf8');
     assert.equal(okJson(append('--quick-id', id, '--slug', 'alpha')).skipped, true);
     assert.equal(fs.readFileSync(statePath(), 'utf8'), before);
+  });
+
+  // #7006: the check reads every row the append writes below, so a retry sees the row even when a blank line splits the table.
+  test('a table split by a blank line: a second append of the same task is skipped, and resume sees its row', () => {
+    makeTask(tmpDir, '260103-ghi-new-task');
+    makeTask(tmpDir, '260102-def-below-the-gap');
+    const old = (id, dir) => `| ${id} | Old | 2026-01-01 | abc1234 | ${dir} |\n`;
+    writeState([]);
+    fs.appendFileSync(statePath(), `${old('260101-abc', '—')}\n${old('260102-def', directoryCell('link', '260102-def-below-the-gap'))}`);
+    const untouched = fs.readFileSync(statePath(), 'utf8');
+    assert.equal(okJson(append('--quick-id', '260102-def', '--slug', 'below-the-gap')).skipped, true, 'a row below the gap is a row');
+    assert.equal(fs.readFileSync(statePath(), 'utf8'), untouched);
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'below-the-gap'])).resume.state_row, true);
+    assert.notEqual(okJson(append('--quick-id', '260103-ghi', '--slug', 'new-task')).skipped, true);
+    const afterFirst = fs.readFileSync(statePath(), 'utf8');
+    assert.equal(okJson(append('--quick-id', '260103-ghi', '--slug', 'new-task')).skipped, true);
+    assert.equal(fs.readFileSync(statePath(), 'utf8'), afterFirst);
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'new-task'])).resume.state_row, true);
+  });
+
+  // #6389: `state prune --keep-recent-quick` moves rows to STATE-ARCHIVE.md. A resumed task is still recorded there.
+  describe('a row moved to STATE-ARCHIVE.md by the quick prune', () => {
+    const link = (name) => `[${name}](./quick/${name}/)`;
+    const prune = () => {
+      const result = runGsdTools(['state', 'prune', '--keep-recent-quick', '1'], tmpDir);
+      assert.ok(result.success, result.error);
+      assert.equal(JSON.parse(result.output).total_archived, 1);
+    };
+    beforeEach(() => {
+      for (const name of ['260101-abc-fix-login', '260101-abc-other']) {
+        makeTask(tmpDir, name, { '260101-abc-PLAN.md': '# plan\n', '260101-abc-SUMMARY.md': '---\nstatus: complete\n---\n' });
+      }
+      writeState([['260101-abc', link('260101-abc-fix-login')], ['260102-def', link('260102-def-newer')]]);
+    });
+
+    test('init.quick --resume still reports the task as recorded, and only that task', () => {
+      prune();
+      assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'])).resume.state_row, true);
+      assert.equal(okJson(initQuick(tmpDir, ['--resume', 'other'])).resume.state_row, false, 'the shared id alone is not a row');
+    });
+
+    test('a workstream reads its own archive, never the root one', () => {
+      prune();
+      makeTask(tmpDir, '260101-abc-fix-login', {}, quickRoot(tmpDir, 'alpha'));
+      assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'], { GSD_WORKSTREAM: 'alpha' })).resume.state_row, false);
+      // The same task pruned inside the workstream is found in the workstream's archive.
+      const alphaDir = path.join(tmpDir, '.planning', 'workstreams', 'alpha');
+      writeState([['260101-abc', link('260101-abc-fix-login')], ['260102-def', link('260102-def-newer')]]);
+      fs.renameSync(statePath(), path.join(alphaDir, 'STATE.md'));
+      fs.unlinkSync(path.join(tmpDir, '.planning', 'STATE-ARCHIVE.md'));
+      const pruned = runGsdTools(['state', 'prune', '--keep-recent-quick', '1'], tmpDir, { GSD_WORKSTREAM: 'alpha' });
+      assert.ok(pruned.success, pruned.error);
+      assert.equal(JSON.parse(pruned.output).total_archived, 1);
+      assert.ok(fs.existsSync(path.join(alphaDir, 'STATE-ARCHIVE.md')));
+      assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'], { GSD_WORKSTREAM: 'alpha' })).resume.state_row, true);
+    });
+
+    // Only a missing file means "no row". A finished task whose row cannot be looked up must not come back as
+    // unrecorded: the workflow would then record it a second time.
+    describe('a STATE.md or STATE-ARCHIVE.md that cannot be read', () => {
+      const planningFile = (name) => path.join(tmpDir, '.planning', name);
+      const posixOnly = process.platform === 'win32' ? 'POSIX only' : false;
+      const asDirectory = (p) => { fs.unlinkSync(p); fs.mkdirSync(p); };
+      for (const name of ['STATE.md', 'STATE-ARCHIVE.md']) {
+        for (const [label, skip, spoil, code] of [
+          ['no read permission', posixOnly || (process.getuid() === 0 ? 'root reads any mode' : false), (p) => fs.chmodSync(p, 0o000), 'EACCES'],
+          ['a directory in its place', false, asDirectory, 'EISDIR'],
+          ['a symlink to nothing in its place', posixOnly, (p) => { fs.unlinkSync(p); fs.symlinkSync(path.join(tmpDir, 'gone.md'), p); }, 'ENOENT'],
+          // Sparse, so no disk space is used; past the size Node reads into one buffer.
+          ['a file too large to read', posixOnly, (p) => fs.truncateSync(p, 3 * 2 ** 30), 'ERR_FS_FILE_TOO_LARGE'],
+        ]) {
+          test(`${name}: ${label} is reported, never "no row"`, { skip }, () => {
+            prune();
+            spoil(planningFile(name));
+            const err = failure(tmpDir, ['--resume', 'fix-login']);
+            assert.equal(err.reason, 'unknown');
+            assert.equal(err.code, code);
+            assert.equal(err.file, name);
+          });
+        }
+
+        test(`(control) a missing ${name} is no row`, () => {
+          prune();
+          fs.unlinkSync(planningFile(name));
+          assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'])).resume.state_row, name === 'STATE.md');
+        });
+      }
+
+      test('an unreadable archive does not matter when STATE.md itself holds the row', () => {
+        prune();
+        makeTask(tmpDir, '260102-def-newer');
+        asDirectory(planningFile('STATE-ARCHIVE.md'));
+        assert.equal(okJson(initQuick(tmpDir, ['--resume', 'newer'])).resume.state_row, true);
+      });
+    });
+
+    // Documented limit: the append checks STATE.md only.
+    test('quick-tasks-append called by hand for the pruned task appends a row again', () => {
+      prune();
+      assert.notEqual(okJson(append('--quick-id', '260101-abc', '--slug', 'fix-login')).skipped, true);
+    });
   });
 
   test('(control) a new quick id, or no quick id, appends a row', () => {

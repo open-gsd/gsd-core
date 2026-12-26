@@ -3792,18 +3792,22 @@
       "positionals": 2,
       "flags": {
         "dry-run": "boolean",
-        "keep-recent": "repeatable"
+        "keep-recent": "repeatable",
+        "keep-recent-quick": "repeatable"
       },
       "required": [],
       "workstreamScoped": false,
       "everyValue": [
-        "keep-recent"
+        "keep-recent",
+        "keep-recent-quick"
       ],
       "nonEmpty": [
-        "keep-recent"
+        "keep-recent",
+        "keep-recent-quick"
       ],
       "refusedIfRepeated": [
-        "keep-recent"
+        "keep-recent",
+        "keep-recent-quick"
       ]
     },
     {
