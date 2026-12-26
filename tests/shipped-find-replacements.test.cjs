@@ -268,12 +268,10 @@ const END = 'end of script';
  * The script goes in on stdin: as an argument, Git Bash on Windows cut it after 8191 characters.
  * `eval "$(cat)"` reads all of it before anything runs. A parse error then ends the `eval`, so the
  * end marker is missing; `zsh -s` would go on after one and could look like a complete run.
- * The folder's own name is printed as `<cwd>`: two Git Bash processes on Windows can name one folder
- * `/tmp/x` and `/tmp/gsd-test-run-1/x`, and an absolute path must still differ from a relative one.
  */
 function runAll(shell, cwd, bodies, refuseFind, env = {}) {
   const script = [
-    `printf '@@@%s\\n' "$PWD"`,
+    'printf \'@@PWD %s\\n\' "$PWD"',
     refuseFind ? 'find() { echo "find is refused in this shell" >&2; return 126; }' : '',
     ...bodies.map(([id, body]) => `printf '\\n@@%s\\n' '${id}'\n(\n${PRELUDE}\n${body}\n) </dev/null`),
     `printf '\\n@@%s\\n' '${END}'\n`,
@@ -283,10 +281,11 @@ function runAll(shell, cwd, bodies, refuseFind, env = {}) {
   requireExited(result, shell);
   const out = new Map();
   let id;
+  // Paths count from the folder as this shell names it: the next shell may print another name for the same folder.
   const [first, ...rest] = result.stdout.split('\n');
-  assert.ok(/^@@@./.test(first), `${shell}: the folder's name is missing\n${result.stderr}`);
-  for (const raw of rest) {
-    const line = raw.replaceAll(first.slice(3), '<cwd>');
+  assert.match(first, /^@@PWD ./, `${shell}: the first line names the folder; exit ${result.exitCode}\n${result.stderr}`);
+  const here = `${first.slice('@@PWD '.length).trimEnd()}/`;
+  for (const line of rest.map((text) => text.replaceAll(here, '<here>/'))) {
     if (line.startsWith('@@')) out.set(id = line.slice(2), []);
     else if (line.trim() && id) out.get(id).push(line.trim().replace(/^\.\//, '').replace(/\/{2,}/g, '/').replace(/^(\d+)\s+(?:\.\/)?/, '$1 '));
   }
@@ -334,19 +333,19 @@ describe('#7473: shipped snippets list, without find, what their find call liste
     }
   }
 
-  for (const shell of SHELLS) {
-    test(`${shell}: a folder reached under two names gives the same lines`, (t) => {
-      const parent = createTempDir('gsd-7473-names-');
-      t.after(() => cleanup(parent));
-      const dir = path.join(parent, 'one');
-      const link = path.join(parent, 'two');
-      fs.mkdirSync(dir);
-      fs.symlinkSync(dir, link, 'dir');
-      const lines = (name) => runAll(shell, dir, [['names', 'echo "$PLANNING_ROOT/a"\necho .planning/a']], true, { PWD: name }).out.get('names');
-      assert.deepEqual(lines(dir), ['.planning/a', '<cwd>/.planning/a']);
-      assert.deepEqual(lines(link), lines(dir));
-    });
-  }
+  // Git Bash shells that run at one time share one `/tmp`, taken from the first one's temp folder. So two runs in one
+  // folder can print two names for it. A link gives the folder two names on every platform.
+  test('two runs in one folder compare equal when their shells name it differently', (t) => {
+    const dir = createTempDir('gsd-7473-names-');
+    t.after(() => cleanup(dir));
+    const real = path.join(dir, 'real');
+    const link = path.join(dir, 'link');
+    fs.mkdirSync(real);
+    fs.symlinkSync(real, link, 'dir');
+    const list = (cwd) => runAll('bash', cwd, [['list', 'echo "$PLANNING_ROOT/a b.md"; echo "2 $PWD/c.md"']], true, { PWD: cwd }).out.get('list');
+    assert.deepEqual(list(link), list(real));
+    assert.deepEqual(list(real), ['2 <here>/c.md', '<here>/.planning/a b.md'], 'an absolute path stays apart from a relative one');
+  });
 
   /** A temp tree holding `files`, a git repository, removed when the test ends. */
   function repoTree(t, files) {

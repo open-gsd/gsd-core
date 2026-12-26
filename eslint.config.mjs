@@ -173,6 +173,7 @@ export default tseslint.config(
       // src/user-artifact-staging.cts source, not this.
       'gsd-core/bin/lib/user-artifact-staging.cjs',
       'gsd-core/bin/lib/commonjs-marker.cjs',
+      'gsd-core/bin/lib/gsd-hook-call.cjs',
       'gsd-core/bin/lib/capability-loader.cjs',
       'gsd-core/bin/lib/capability-source.cjs',
       'gsd-core/bin/lib/capability-ledger.cjs',
