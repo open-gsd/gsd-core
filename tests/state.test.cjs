@@ -33139,6 +33139,17 @@ describe('#7461 one id: the id is written whole in every spelling', () => {
     }
   }
 
+  // With neither `current_phase` nor a `Current Phase` line the file records no spelling: the id given is written.
+  for (const layout of ['plain', 'bold', 'table']) {
+    test(`#7461 one id: a \`Phase\` line alone, ${layout}: complete-phase writes the id given`, (t) => {
+      const state = L7461('# Project State', '', ...cp7461(layout, { phase: '05 (Start)', status: 'Ready to plan' }));
+      const project = project7461(t, state, CONFIGS.none);
+      const after = accepted(project, 'complete-phase', ['--phase', '5']);
+      assert.deepStrictEqual([...new Set(numbersIn(after))], ['5'], after);
+      assert.match(after, keyOf('5'));
+    });
+  }
+
   const SHAPES = {
     none: [['5', '05'], ['3.1', '3A'], ['11-01', '11-02'], ['2-01', '2-02'], ['AB-29', 'AB-30'], ['AUTH-01', 'AUTH-02'], ['29', '029'],
       ['005', '5'], ['3.1', '03.1'], ['3A', '03A']],
