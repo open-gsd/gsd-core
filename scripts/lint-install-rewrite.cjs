@@ -64,9 +64,10 @@ const posix = (p) => p.split(path.sep).join('/');
 
 /**
  * A read of a setting the installer sets per runtime, however its words are written: options,
- * each with or without a value, and quotes may stand before the key.
+ * each with or without a value, and quotes may stand before the key. A forwarded workstream is
+ * never an option's value: with two ways to read one text, a long line would take forever.
  */
-const STAMPED_READ_RE = /\bconfig-get(?:\s+(?:\$\{GSD_WS[^\n]*?\}\}|--[\w-]+(?:=\S+|\s+(?!["']?(?:runtime|workflow\.use_worktrees)\b)[^-\s]\S*)?))*\s+["']?(workflow\.use_worktrees|runtime)(?![\w.`-])/g;
+const STAMPED_READ_RE = /\bconfig-get(?:\s+(?:\$\{GSD_WS[^\n}]*\}\}?|--[\w-]+(?:=\S+|\s+(?!\$\{GSD_WS|["']?(?:runtime|workflow\.use_worktrees)\b)[^-\s]\S*)?))*\s+["']?(workflow\.use_worktrees|runtime)(?![\w.`-])/g;
 /** A runtime without worktree isolation, for which the installer sets both. */
 const STAMP_PROBE = 'windsurf';
 

@@ -375,12 +375,15 @@ process.stdout.write(JSON.stringify({
       // Each read by itself: a recognized one does not cover the next.
       `${read('runtime --default claude --raw', ' || echo "claude"')}; ${read('runtime --raw', ' || echo "claude"')}`,
       `${read('workflow.use_worktrees --raw', '')} || true`,
+      // No key: with two ways to read each pair, the check would never end.
+      read(`${'--a ${GSD_WS}} '.repeat(60)}x`, ''),
+      read('--raw ${GSD_WS} runtime', ' || echo "claude"'),
     ].join('\n');
     const result = run(t, installerInBothScopes('.claude', { 'gsd-core/workflows/x.md': text }));
     assert.equal(result.exitCode, 1, result.stderr);
     for (const scope of ['global', 'local']) {
       const lines = [...result.stderr.matchAll(new RegExp(`^claude/${scope} .*/x\\.md:(\\d+): unrecognized_setting_read`, 'gm'))];
-      assert.deepEqual(lines.map((m) => m[1]), ['5', '6', '7', '9', '10', '11'], result.stderr);
+      assert.deepEqual(lines.map((m) => m[1]), ['5', '6', '7', '9', '10', '11', '14'], result.stderr);
     }
   });
 

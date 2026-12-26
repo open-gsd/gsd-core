@@ -333,8 +333,8 @@ function reviewerSpawners() {
 /** The prompt a spawn hands over: its shipped template, expanded by bash with the given variables. */
 function expandPrompt(call, vars) {
   const open = 'prompt="';
-  // A quote inside the prompt is prompt text, so it must not end the bash string.
-  const template = call.slice(call.indexOf(open) + open.length, call.lastIndexOf('"')).replace(/"/g, '\\"');
+  // A quote or backslash inside the prompt is prompt text: it must not end or change the bash string.
+  const template = call.slice(call.indexOf(open) + open.length, call.lastIndexOf('"')).replace(/[\\"]/g, '\\$&');
   const seeds = Object.entries(vars).map(([name, value]) => `${name}='${value}'`);
   const r = runHook('-c', [`${seeds.join('\n')}\nprintf '%s' "${template}"\n`], { interpreter: 'bash' });
   assertSeamExit(assert, r, 0);
