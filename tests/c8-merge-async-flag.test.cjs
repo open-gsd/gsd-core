@@ -29,11 +29,11 @@
 // but the final text/json output. Without --merge-async this still runs the
 // synchronous `_getMergedProcessCov()`, which loads every raw per-process V8
 // coverage dump into memory at once -- the same #4068/#4172 OOM shape, confirmed
-// live on release.yml's finalize-test job (run 33997057100, shard 2/3: "# fail 0"
+// live on release.yml's former finalize test shards (run 33997057100, shard 2/3: "# fail 0"
 // then a silent exit 1 ~21s later with no stack trace -- an external OOM-kill of
 // the wrapping c8 process). test:coverage:unit:raw is used by both test.yml's
-// sharded full-test lane and (since #4335) release.yml's rc-test/finalize-test
-// matrix jobs, so every shard of every CI run and release was exposed.
+// sharded full-test lane and, until #7650, by release.yml's own test shards,
+// so every shard of every CI run and release was exposed.
 //
 // IMPORTANT c8@11.0.0 gotcha (verified against node_modules/c8/lib/commands/
 // check-coverage.js and report.js directly): the `check-coverage` CLI subcommand's
