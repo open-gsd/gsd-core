@@ -359,21 +359,26 @@ describe('W034 — unfinished phase removal', () => {
     assert.ok(message.includes('an earlier removal did not finish'), message);
     assert.ok(message.includes('Later phases may already carry new numbers'), message);
     const remedy = JSON.stringify(diagnostics[0].remedy);
-    assert.match(remedy, /If ROADMAP\.md still lists the phase that was being removed/);
+    assert.match(remedy, /compare the title/);
     assert.match(remedy, /their old numbers/);
     assert.match(remedy, /If it no longer does, the removal is done/);
     assert.match(remedy, /do not run the removal again/);
     assert.doesNotMatch(remedy, /\/gsd-|\$gsd-|gsd:/);
   });
 
-  test('while ROADMAP.md equals the copy the warning gives only the old-numbers advice', (t) => {
+  test('while ROADMAP.md equals the copy the warning tells that case', (t) => {
     const cwd = fixture(t);
     fs.copyFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), path.join(cwd, '.planning', '.removing-ROADMAP.md'));
 
-    const remedy = JSON.stringify(run(cwd)[0].remedy);
-    assert.match(remedy, /ROADMAP\.md is as it was before that removal/);
-    assert.match(remedy, /their old numbers/);
-    assert.doesNotMatch(remedy, /the removal is done/);
+    const onlyCopy = JSON.stringify(run(cwd)[0].remedy);
+    assert.match(onlyCopy, /nothing is to be renumbered/);
+    assert.doesNotMatch(onlyCopy, /their old numbers|the removal is done/);
+
+    writeFile(cwd, '.planning/.removing-02-bar/02-01-PLAN.md', '# Plan\n');
+    const marked = JSON.stringify(run(cwd)[0].remedy);
+    assert.match(marked, /ROADMAP\.md is as it was before/);
+    assert.match(marked, /their old numbers/);
+    assert.doesNotMatch(marked, /the removal is done/);
   });
 
   test('the warning names at most five leftovers and prints no invisible character', (t) => {
