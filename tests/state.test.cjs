@@ -31832,7 +31832,9 @@ describe('#7460 rows P1 to P4: properties over generated plan files', () => {
   const RUNS = { seed: 7460, numRuns: 30 };
   const marks = fcShared.array(fcShared.constantFrom('d', 'o', 'b', 'h', 's'), { minLength: 1, maxLength: 5 }).map((m) => m.join(''));
   const plan = fcShared.tuple(fcShared.integer({ min: 0, max: 7 }), fcShared.integer({ min: 0, max: 7 })).map(([n, m]) => `${n} of ${m}`);
-  const status = fcShared.constantFrom('Executing', 'In progress', 'Ready to execute', 'Waiting for QA');
+  const status = fcShared.constantFrom(
+    'Executing', 'In progress', 'Ready to execute', 'Executing Phase 1', 'Phase 1 complete', 'Paused', 'Waiting for QA',
+  );
 
   /** A project for one run, removed when `body` returns. */
   const inProject = (options, body) => {
@@ -31869,17 +31871,13 @@ describe('#7460 rows P1 to P4: properties over generated plan files', () => {
     }), RUNS);
   });
 
-  // A text that claimed the last plan keeps its `Status` on that call, so the next one, which no
-  // longer finds the claim, may still write it.
-  test('#7460 row P2: once the text no longer claims the last plan, a further call writes nothing', () => {
+  test('#7460 row P2: a second call writes nothing', () => {
     fcShared.assert(fcShared.property(marks, plan, status, (held, text, value) => {
       inProject({ state: doc7460({ plan: text, status: value }), phases: { '01-one': plans7460(held) } }, (project) => {
         const first = call(project);
-        const settled = first.json.reason === 'plans_outstanding' ? call(project) : first;
-        assert.strictEqual(planLine7460(settled.after), planLine7460(first.after));
-        const again = call(project);
-        assert.strictEqual(again.after, settled.after);
-        assert.deepStrictEqual(again.json.updated ?? [], []);
+        const second = call(project);
+        assert.strictEqual(second.after, first.after);
+        assert.deepStrictEqual(second.json.updated ?? [], []);
       });
     }), RUNS);
   });
@@ -32035,6 +32033,23 @@ describe('#7460: Current Position and the text above the first heading are read 
     assert.strictEqual(statusLine7460(after), 'Phase complete — ready for verification');
   });
 
+  test('#7460: an empty `Plan:` beside a readable pair further down -> the pair is read and both are written', (t) => {
+    const state = positioned('Plan:', 'Status: In progress') + lines7459('', '## Progress', '', 'Current Plan: 1', 'Total Plans in Phase: 3');
+    const { json, after } = advance7460(t, { state });
+    assert.deepStrictEqual(pick7460(json, 'advanced', 'current_plan'), { advanced: true, current_plan: 2 });
+    assert.match(after, /^Current Plan: 2$/m);
+    assert.strictEqual(planLine7460(after), '2 of 3');
+  });
+
+  test('#7460: a fallback to a pair further down corrects the header lines too, so a second call writes nothing', (t) => {
+    const state = titled('**Current Plan**: 3', 'Total Plans in Phase: 3', '', '## Current Position', '', 'Phase: 1', '**Plan:** ',
+      '', '## Session', '', 'Current Plan: 4', 'Total Plans in Phase: 4');
+    const project = project7460(t, { state, phases: { '01-one': plans7460('od') } });
+    const first = cli7460(project);
+    assert.match(first.after, /^\*\*Current Plan\*\*: 1$/m);
+    assert.strictEqual(cli7460(project).after, first.after);
+  });
+
   test('#7460: with no Current Position section the whole body is read, `Plan` too', (t) => {
     const state = titled('## Status', '', 'Phase: 1', 'Plan: 1 of 3');
     const { json, after } = advance7460(t, { state });
@@ -32054,9 +32069,15 @@ describe('#7460: `updated` names the body lines written', () => {
     test(`#7460: ${name} -> ${updated.join(', ')}`, (t) => {
       const state = lines7459('# Project State', '', ...rows, '');
       const { json } = advance7460(t, { state, phases: { '01-one': plans7460(marks) } });
-      assert.deepStrictEqual([...json.updated].sort(), updated, JSON.stringify(json));
+      // Frontmatter keys are lower case; the body fields are not.
+      assert.deepStrictEqual(json.updated.filter((field) => /^[A-Z]/.test(field)).sort(), updated, JSON.stringify(json));
     });
   }
+
+  test('#7460: the frontmatter keys the write changed are named too', (t) => {
+    const { json } = advance7460(t, { state: doc7460() });
+    for (const key of ['gsd_state_version', 'milestone']) assert.ok(json.updated.includes(key), JSON.stringify(json));
+  });
 });
 
 describe('#7460: `phases/` itself cannot be listed', () => {
@@ -32088,6 +32109,23 @@ describe('#7460: `Status` with plans open and one summarized', () => {
     const { after } = advance7460(t, { state, phases: { '01-one': plans7460('ddo') } });
     assert.strictEqual(statusLine7460(after), 'Completed by hand');
   });
+
+  for (const status of ['Ready to execute', 'Paused', 'Phase 1 complete']) {
+    test(`#7460: claims the last plan with \`${status}\` -> \`In progress\` on the first call`, (t) => {
+      const project = project7460(t, { state: doc7460({ plan: '3 of 3', status }), phases: { '01-one': plans7460('ddo') } });
+      const first = cli7460(project);
+      assert.strictEqual(statusLine7460(first.after), 'In progress');
+      assert.strictEqual(cli7460(project).after, first.after);
+    });
+  }
+
+  for (const status of ['Executing', 'Executing Phase 1']) {
+    test(`#7460: position unchanged, \`${status}\` already says executing -> nothing written`, (t) => {
+      const state = doc7460({ plan: '2 of 3', status });
+      const { after } = advance7460(t, { state });
+      assert.strictEqual(after, state);
+    });
+  }
 
   test('#7460: position unchanged, `Ready to execute` -> `In progress` once, then nothing written', (t) => {
     const project = project7460(t, { state: doc7460({ plan: '2 of 3', status: 'Ready to execute' }) });
