@@ -241,11 +241,11 @@ const PHASE_QUERY = 'gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "
 const INIT_JQ_BIND = `PHASE_NUMBER=$(printf '%s' "$INIT" | jq -r '.phase_number // empty')`;
 const PHASE_VAR_QUERY = PHASE_QUERY.replace('"${1}"', '"${PHASE}"');
 // The three lines every site's fence carries, in this order, before the call: the heredoc capture of the
-// argument string, the trim of its newline and the derive of GSD_WS (its `["']?` keeps a quoted --ws
-// value whole). Each is exact: a suffix on the derive line could rebind GSD_WS.
+// argument string, the trim of its newline and the derive of GSD_WS (it strips the quotes of a quoted
+// --ws value). Each is exact: a suffix on the derive line could rebind GSD_WS.
 const GSD_ARGS_CAPTURE = "IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true";
 const GSD_ARGS_TRIM = "GSD_ARGS=${GSD_ARGS%$'\\n'}";
-const GSD_WS_LINE = String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)`;
+const GSD_WS_LINE = String.raw`GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')`;
 // The agent fills the placeholder; an unfilled one resolves to no phase.
 const CALLER_PHASE_LINE = 'CALLER_PHASE="{phase_number}" # the phase the caller resolved, for a run with no phase argument';
 const PHASE_CALLER_QUERY = PHASE_QUERY.replace('"${1}"', '"${1:-$CALLER_PHASE}"');

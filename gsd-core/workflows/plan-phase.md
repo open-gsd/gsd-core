@@ -320,7 +320,7 @@ If "Run discuss-phase first":
 
 ## 4.5. Resolve AI-SPEC Artifact
 
-Read and execute `gsd-core/workflows/plan-phase/steps/ai-spec-artifact.md`; it sets `AI_SPEC_PATH` and `FRAMEWORK_LINE` for step 8.
+Read and execute `gsd-core/workflows/plan-phase/steps/ai-spec-artifact.md` with `PHASE_DIR` set; it sets `AI_SPEC_PATH` and `FRAMEWORK_LINE` for step 8.
 
 ## 4.6. Context Drift Pre-Check (drift plan:pre gate)
 
@@ -753,7 +753,7 @@ PATTERNS_PATH="${PHASE_DIR}/${PADDED_PHASE}-PATTERNS.md"
 
 ## 7.9. Regenerate API-SURFACE.md (intel gate)
 
-Read and execute `gsd-core/workflows/plan-phase/steps/api-surface-regen.md`; it sets `API_SURFACE_PATH` for step 8 (empty when no intel step hook is active).
+Read and execute `gsd-core/workflows/plan-phase/steps/api-surface-regen.md` with `PROJECT_ROOT` set; it sets `API_SURFACE_PATH` for step 8 (empty when no intel step hook is active).
 
 ## 7.95. Spec-less Probe Fallback (gate)
 

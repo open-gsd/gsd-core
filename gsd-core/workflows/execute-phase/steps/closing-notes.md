@@ -2,10 +2,7 @@
 Orchestrator: ~10-15% context for 200k windows, can use more for 1M+ windows.
 Subagents: fresh context each (200k-1M depending on model). No polling (Agent blocks). No context bleed.
 
-For 1M+ context models, consider:
-- Passing richer context (code snippets, dependency outputs) directly to executors instead of file paths
-- Running small phases (≤3 plans, no dependencies) inline without subagent spawning overhead
-- Relaxing /clear recommendations — context rot onset is much further out with 5x window
+With 1M+ models consider: code and dependency outputs for executors; small phases (≤3 plans, no dependencies) inline; fewer /clear.
 </context_efficiency>
 
 <failure_handling>

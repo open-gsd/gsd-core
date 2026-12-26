@@ -1,5 +1,7 @@
 AI integration activation is owned by the `ai-integration` capability's `plan:pre` step hook. The plan-phase host only discovers existing artifacts here so the planner can consume them; it must not read the capability's config key directly.
 
+From the caller: `PHASE_DIR`. Write its value into the block below.
+
 ```bash
 AI_SPEC_FILE=$(ls "${PHASE_DIR}"/*-AI-SPEC.md 2>/dev/null | head -1)
 AI_SPEC_PATH="${AI_SPEC_FILE}"
