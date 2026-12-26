@@ -2444,8 +2444,9 @@ function advancePlanCore(
   }
 
   // With a Current Position section, the text above the first level-2 heading and the section are
-  // HOME, and the rest of the body answers only for a field HOME does not have. With no section
-  // the whole body is one place.
+  // HOME, which is read first. Written are all the text above the section and the section; what
+  // lies below it answers only for a field those do not have. With no section the whole body is one
+  // place.
   const section = stateCurrentPositionSection(body);
   const lines = body.split('\n');
   const offsets: number[] = [];
@@ -2457,10 +2458,12 @@ function advancePlanCore(
     tokenizeHeadings(body).find((h) => h.level === 2)?.offset ?? body.length,
   ));
   const home = section === null ? [above] : [above, inSection];
-  const rest: LineSet = (i) => !above(i) && !inSection(i);
-  const placesFor = (...fields: string[]): LineSet[] => (
-    home.some((set) => fields.some((field) => fieldLines(lines, set, field).length > 0)) ? home : [rest]
-  );
+  const beforeSection: LineSet = section === null ? above : between(0, section.bodyStart);
+  // The header is a place of its own, so the line read there is written whichever label comes first above.
+  const writable = section === null ? home : [above, beforeSection, inSection];
+  const below: LineSet = (i) => !writable.some((set) => set(i));
+  const has = (sets: LineSet[], field: string): boolean => sets.some((set) => fieldLines(lines, set, field).length > 0);
+  const placesFor = (field: string): LineSet[] => (has(writable, field) ? writable : [below]);
   const textOf = (set: LineSet): string => lines.filter((_, i) => set(i)).join('\n');
   const homeText = home.map(textOf).join('\n');
   // A HOME with a line for the current number answers for it, readable or not.
@@ -2483,12 +2486,14 @@ function advancePlanCore(
   // What the document claimed: the Current Position line, else the first spelling.
   const stated = section === null ? null : parsePlanFields(textOf(inSection));
   const previous = stated?.current ?? recorded.current;
-  const previousTotal = stated?.total ?? recorded.total;
+  // A total found only elsewhere, beside a number HOME holds, makes the position readable and claims nothing.
+  const foreignTotal = ownsNumber && parsePlanFields(homeText).total === null;
+  const previousTotal = stated?.total ?? (foreignTotal ? null : recorded.total);
   // With every plan retired the files count none, and the position lines stay.
   const counted = disk.total > 0;
   const current = counted ? disk.ordinal : previous;
-  const total = counted ? disk.total : previousTotal;
-  const claimsLast = previous >= previousTotal;
+  const total = counted ? disk.total : previousTotal ?? recorded.total;
+  const claimsLast = previousTotal !== null && previous >= previousTotal;
 
   const places: Array<{ field: string; value: string }> = [];
   // The body lines the command names in `updated`: a `Plan` line of the section is named by
@@ -2516,12 +2521,12 @@ function advancePlanCore(
     }
   };
 
+  // A pair line below the section is written only where the current number was read there.
+  const pairPlaces = (field: string): LineSet[] => (ownsNumber || has(writable, 'Current Plan') ? writable : placesFor(field));
   if (counted) {
     const position = (raw: string): string | null => renumberedPlan(raw, current, total);
-    // A line outside HOME is written only where the current number was read there.
-    const pairLines = ownsNumber ? home : [...home, rest];
-    write(pairLines, 'Current Plan', position);
-    write(pairLines, 'Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
+    write(pairPlaces('Current Plan'), 'Current Plan', position);
+    write(pairPlaces('Total Plans in Phase'), 'Total Plans in Phase',(raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
     write(home, 'Plan', (raw) => (raw === '' ? `${current} of ${total}` : position(raw)), { fillsEmpty: true, sectionNamesIt: true });
   }
   const corrected = places.length > 0;
@@ -2562,8 +2567,26 @@ function advancePlanCore(
 
   const sectionName = sectionWritten ? ['Current Position'] : [];
 
+  // The frontmatter keys the shared reader takes from no line this command answers for, with what
+  // its own lines say: HOME's, else those of the place it writes instead. A HOME that holds the
+  // current number answers for it whichever label it uses.
+  const written = lines.join('\n');
+  const answered = ([
+    ['current_plan', 'Current Plan'],
+    ['status', 'Status'],
+    ['last_activity', 'Last Activity'],
+  ] as const).flatMap(([key, field]) => {
+    const sets = has(home, field) || (key === 'current_plan' && ownsNumber) ? home : placesFor(field);
+    const at = stateFieldRead(written, field)?.at;
+    const read = at === undefined ? null : written.slice(0, at).split('\n').length - 1;
+    const own = sets.flatMap((set) => fieldLines(lines, set, field));
+    if (read === null ? own.length === 0 : sets.some((set) => set(read))) return [];
+    const values = key === 'current_plan' ? [String(current)] : own.map((i) => stateReplacedFieldValue(lines[i], field) ?? '');
+    return [{ key, values }];
+  });
+
   return {
-    content: places.length > 0 ? reassemble(lines.join('\n')) : content,
+    content: places.length > 0 ? reassemble(written) : content,
     updated: [...new Set(places.map((place) => place.field)), ...sectionName],
     data: {
       advanced,
@@ -2571,10 +2594,11 @@ function advancePlanCore(
       previous_plan: previous,
       current_plan: current,
       total_plans: total,
-      ...(previousTotal === total ? {} : { previous_total: previousTotal }),
+      ...(previousTotal === null || previousTotal === total ? {} : { previous_total: previousTotal }),
       ...(disk.state === 'all_done' ? { status: 'ready_for_verification' } : {}),
       ...(reason === 'plans_outstanding' ? { phase_dir: disk.dir, outstanding_plans: disk.openPlans } : {}),
       places,
+      answered,
       body_updated: [...named, ...sectionName],
     },
   };
