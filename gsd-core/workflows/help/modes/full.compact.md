@@ -37,7 +37,7 @@ npx @opengsd/gsd-core@latest
 
 ### Project Initialization
 
-**`/gsd:new-project`** — Unified flow from idea to ready-for-planning: deep questioning, optional domain research (4 parallel researchers), requirements with v1/v2/out-of-scope scoping, roadmap with phase breakdown. Creates `.planning/`: `PROJECT.md`, `config.json`, `research/`, `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md`.
+**`/gsd:new-project`** — Unified flow from idea to ready-for-planning: deep questioning, optional domain research (4 parallel researchers), requirements with v1/v2/out-of-scope scoping, roadmap with phase breakdown. GSD creates `.planning/`: `PROJECT.md`, `config.json`, `research/`, `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md`.
 
 Usage: `/gsd:new-project`
 
@@ -244,7 +244,7 @@ Usage: `/gsd:audit-milestone`
 
 ### Configuration
 
-**`/gsd:settings`** — Interactively toggles researcher/plan-checker/verifier agents and the model profile (quality/balanced/budget/inherit); updates `{planning_root}/config.json`.
+**`/gsd:settings`** — Interactively toggles researcher/plan-checker/verifier agents and the model profile (quality/balanced/budget/inherit); GSD updates `{planning_root}/config.json`.
 
 Usage: `/gsd:settings`
 
@@ -362,14 +362,14 @@ Six skills for two-stage hierarchical routing across 60+ skills; invoke directly
 
 ## Workflow Modes
 
-Set during `/gsd:new-project`, changeable anytime in `{planning_root}/config.json`:
+Chosen during `/gsd:new-project`; the user can edit them anytime in `{planning_root}/config.json`:
 
 - **Interactive** — confirms each major decision, pauses at checkpoints, more guidance.
 - **YOLO** — auto-approves most decisions, executes without confirmation, stops only for critical checkpoints.
 
 ## Planning Configuration
 
-`{planning_root}/config.json`:
+How planning artifacts are managed is stored in `{planning_root}/config.json`:
 
 - **`planning.commit_docs`** (default `true`) — `false` keeps planning artifacts local-only (add `.planning/` to `.gitignore`); useful for OSS/client projects wanting private planning.
 - **`planning.search_gitignored`** (default `false`) — `true` adds `--no-ignore` to broad ripgrep searches when `.planning/` is gitignored.

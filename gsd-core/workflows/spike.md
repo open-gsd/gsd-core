@@ -100,7 +100,7 @@ Check for existing spikes to determine numbering:
 ls -d .planning/spikes/[0-9][0-9][0-9]-* 2>/dev/null | sort | tail -1
 ```
 
-Check `commit_docs` config:
+Check the `commit_docs` setting:
 ```bash
 COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw 2>/dev/null || echo "true")
 ```

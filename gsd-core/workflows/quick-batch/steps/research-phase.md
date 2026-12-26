@@ -63,6 +63,8 @@ DATA_END
 
 ${AGENT_SKILLS_RESEARCHER}
 
+Workstream option: `GSD_WS=\"${GSD_WS}\"`
+
 </research_context>
 
 <focus>

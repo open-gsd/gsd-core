@@ -799,7 +799,7 @@ function cmdStateLoad(ctx: ProjectContext, raw: boolean): void {
 
   // For --raw, output a condensed key=value format
   if (raw) {
-    const c = config as Record<string, string | boolean | undefined>;
+    const c = maskConfigSecrets(config) as Record<string, string | boolean | undefined>;
     const lines = [
       `model_profile=${c['model_profile']}`,
       `commit_docs=${c['commit_docs']}`,

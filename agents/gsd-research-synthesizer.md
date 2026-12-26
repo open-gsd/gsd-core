@@ -65,7 +65,7 @@ cat "$RESEARCH_DIR/FEATURES.md"
 cat "$RESEARCH_DIR/ARCHITECTURE.md"
 cat "$RESEARCH_DIR/PITFALLS.md"
 
-# Planning config is loaded by the commit step below, after the launcher preamble
+# Planning settings are loaded by the commit step below, after the launcher preamble
 ```
 
 Parse each file to extract:
