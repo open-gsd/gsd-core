@@ -639,9 +639,10 @@ function _takeStealGuard(base: string, cwd: string, now: number): number | null 
  * comes later may take a freed guard, and fails that confirmation. 'gone' when the lock vanished, 'taken' when it is
  * another's to deal with.
  *
- * Two processes can still hold at once only past the ceiling or the empty grace, where the holder or the stealer passed
- * over may be running: its release or rename then races this one. A lock the rename took by mistake is put back, unless
- * `lockPath` was taken meanwhile (two holders), and may come back after its owner has tried to release it.
+ * Two processes can still hold at once only where the holder or the stealer passed over may be running: past the ceiling
+ * or the empty grace, or when its pid cannot be seen from here (another container or host that shares the folder). Its
+ * release or rename then races this one. A lock the rename took by mistake is put back, unless `lockPath` was taken
+ * meanwhile (two holders), and may come back after its owner has tried to release it.
  */
 function _removeJudgedLock(
   lockPath: string, cwd: string, judged: fs.BigIntStats, body: string | null, now: number,
@@ -655,7 +656,9 @@ function _removeJudgedLock(
     let confirmStat: fs.BigIntStats;
     try {
       confirmStat = fs.statSync(lockPath, { bigint: true });
-    } catch {
+    } catch (err) {
+      // Any other failure says nothing about the lock, and the earlier guards must stay.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return 'taken';
       judgedIsGone = true;
       return 'gone';
     }
