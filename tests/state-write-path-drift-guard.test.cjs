@@ -698,7 +698,7 @@ describe('C1 (ADR-4629 §8.1): findOpaqueStateTransforms — opaque readModifyWr
       .slice(0, finding.line).reverse().find((row) => row.startsWith('function ')).slice('function '.length).split('(')[0]);
     assert.deepStrictEqual(owners.sort(), [
       'cmdStateBeginPhase', 'cmdStateCompletePhase', 'cmdStatePlannedPhase',
-      'cmdStatePrune', 'cmdStateRebuild',
+      'cmdStatePrune', 'cmdStatePruneQuick', 'cmdStateRebuild',
     ]);
   });
 });
