@@ -347,3 +347,49 @@ describe('a crafted line is judged at once', () => {
     test(name, () => assert.deepEqual(rulesOf(bash(line)), [rule]));
   }
 });
+
+// Work that once grew with the square or the cube of a file: a rule run again for each mention of a
+// line, and a whole block searched again for each of its lines.
+describe('a crafted file is judged in one pass', () => {
+  const js = (...lines) => ['```js', ...lines, '```'].join('\n');
+  const all = (count, rule) => Array.from({ length: count }, () => rule);
+  const backtick = 'P="${X:-`cat .planning/config.json`}"';
+
+  test('a line of unfinished path.join calls', () => {
+    assert.deepEqual(rulesOf(js('path.join("config.json"'.repeat(5000))), all(5000, null));
+  });
+
+  test('a line of path.join calls that ends as one', () => {
+    assert.deepEqual(rulesOf(js(`${'path.join("config.json"'.repeat(5000)});`)), all(5000, 'code-builds-the-path'));
+  });
+
+  test('a path.join call is looked for after the last earlier semicolon only', () => {
+    assert.deepEqual(rulesOf(js('const p = path.join(root, "config.json");')), ['code-builds-the-path']);
+    assert.deepEqual(rulesOf(js('path.join(root); use("config.json");')), [null]);
+  });
+
+  test('a command line that names the file many times', () => {
+    assert.deepEqual(rulesOf(bash(`gsd_run query commit${' .planning/config.json'.repeat(5000)}`)), all(5000, 'code-hands-it-to-gsd'));
+  });
+
+  test('a block of assignment lines', () => {
+    const lines = Array.from({ length: 20000 }, (_, i) => `P${i}="$R/.planning/config.json"`);
+    assert.deepEqual(rulesOf(bash(...lines, 'cat "$P7" < "$P9"')), lines.map((_, i) => (i === 7 || i === 9 ? null : 'code-assigns-the-path')));
+  });
+
+  test('what one block reads says nothing about the next', () => {
+    const assign = 'P="$R/.planning/config.json"';
+    const text = [bash(assign, 'cat "$P"'), bash(assign), js('const p = path.join(r, "config.json");', 'readFileSync(p)'), js('const p = path.join(r, "config.json");')];
+    assert.deepEqual(rulesOf(text.join('\n')), [null, 'code-assigns-the-path', null, 'code-builds-the-path']);
+  });
+
+  test('many fences', () => {
+    const fences = Array.from({ length: 5000 }, () => bash('cat .planning/config.json'));
+    assert.deepEqual(rulesOf(fences.join('\n')), all(5000, null));
+  });
+
+  test('a command in backticks inside a braced variable of an assigned path', () => {
+    assert.deepEqual(rulesOf(bash(backtick)), [null]);
+    assert.deepEqual(rulesOf(bash(backtick, 'echo "$P"')), [null]);
+  });
+});
