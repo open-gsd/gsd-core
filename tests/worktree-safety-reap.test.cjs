@@ -868,7 +868,7 @@ describe('#3057 reapOrphanWorktrees: liveness and ancestry verdicts', () => {
     assert.strictEqual(row.reason, 'remove_failed');
     assert.ok(fs.existsSync(f.wtDir));
     assert.strictEqual(calledWith(faultyGit, ['worktree', 'unlock']), true, 'unlock precedes remove');
-    assert.strictEqual(row.detail, undefined, 'only a stalled removal carries a detail');
+    assert.strictEqual(row.detail, undefined, 'a row whose removal failed carries no detail');
   });
 
   // #7318: the reaper's removal has no time limit; it is watched through the folder it removes.
@@ -944,8 +944,6 @@ describe('#3057 reapOrphanWorktrees: liveness and ancestry verdicts', () => {
     assert.doesNotMatch(entry.detail, /[\u200B\u202E]/);
   });
 });
-
-// ─── Suite: CLI wrappers ─────────────────────────────────────────────────────
 
 // ─── Suite: uncommitted work in a dead owner's folder (#7318) ────────────────
 
@@ -1092,7 +1090,7 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
     assert.strictEqual(fs.readFileSync(path.join(f.repoDir, '.planning', 'q1-SUMMARY.md'), 'utf8'), 'done\n');
   });
 
-  // The reaper runs unattended with its output discarded, so it never overwrites a SUMMARY in the main checkout.
+  // The reaper runs unattended, so it never overwrites a SUMMARY in the main checkout.
   const SUMMARY = '.planning/q1-SUMMARY.md';
   const read = (dir, rel) => fs.readFileSync(path.join(dir, rel));
   const withSummaries = (name, orphan, main) => {
@@ -1162,6 +1160,135 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
     assert.ok(!fs.existsSync(outside));
   });
 
+  test('a SUMMARY that appears in the main checkout after the comparison is not overwritten', () => {
+    const f = makeFixture(tmpBase, 'appears');
+    write(f.wtDir, SUMMARY, 'from the orphan\n');
+    const rec = recording();
+    const execGit = (args, opts) => {
+      // `status` runs between the comparison and the copy.
+      if (args.includes('status')) write(f.repoDir, SUMMARY, 'appeared meanwhile\n');
+      return rec.execGit(args, opts);
+    };
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
+
+    assertKept(f, rec, row, 'summary_rescue_failed');
+    assert.strictEqual(read(f.repoDir, SUMMARY).toString(), 'appeared meanwhile\n');
+  });
+
+  // Ignore rules in the common `info/exclude` hold in the linked worktree too.
+  const ignoring = (name) => {
+    const f = makeFixture(tmpBase, name);
+    fs.appendFileSync(path.join(f.repoDir, '.git', 'info', 'exclude'), '.env\n.planning/\nnode_modules/\n');
+    return f;
+  };
+  const reapIn = (f, extra = {}) => {
+    const rec = recording();
+    return { rec, row: onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit, ...extra }))) };
+  };
+
+  for (const rel of ['.env', '.planning/zz-notes.md']) {
+    test(`an ignored ${rel} that the main checkout does not hold keeps the folder`, () => {
+      const f = ignoring('userdata');
+      write(f.wtDir, rel, 'only here\n');
+
+      const { rec, row } = reapIn(f);
+
+      assertKept(f, rec, row, 'residue_has_user_data');
+      assert.ok(row.detail.includes(rel), row.detail);
+      assert.strictEqual(read(f.wtDir, rel).toString(), 'only here\n');
+    });
+  }
+
+  test('an ignored SUMMARY that is a link keeps the folder', { skip: process.platform === 'win32' }, () => {
+    const f = ignoring('summarylink');
+    fs.mkdirSync(path.join(f.wtDir, '.planning'), { recursive: true });
+    fs.symlinkSync(path.join(tmpBase, 'elsewhere.md'), path.join(f.wtDir, SUMMARY));
+
+    const { rec, row } = reapIn(f);
+
+    assertKept(f, rec, row, 'residue_has_user_data');
+  });
+
+  // A project with `planning.commit_docs: false`: everything under .planning is ignored.
+  test('a normal folder of a project that does not commit its planning files is still reaped', () => {
+    const f = ignoring('commitdocsfalse');
+    const big = 'x'.repeat(1024 * 1024 + 1);
+    for (const dir of [f.repoDir, f.wtDir]) {
+      write(dir, '.planning/STATE.md', 'state\n');
+      write(dir, '.planning/big.md', big);
+      write(dir, '.env', 'A=1\n');
+    }
+    write(f.wtDir, SUMMARY, 'done\n');
+    write(f.wtDir, 'node_modules/pkg/index.js', 'module.exports = 1;\n');
+
+    const { row } = reapIn(f);
+
+    assert.deepStrictEqual({ status: row.status, reason: row.reason }, { status: 'reaped', reason: 'pid_dead_and_merged' });
+    assert.strictEqual(read(f.repoDir, SUMMARY).toString(), 'done\n');
+  });
+
+  test('a repository inside an ignored folder keeps the folder', () => {
+    const f = ignoring('nested');
+    const nested = path.join(f.wtDir, 'node_modules', 'pkg');
+    fs.mkdirSync(nested, { recursive: true });
+    git(['init', '-q'], nested);
+
+    const { rec, row } = reapIn(f);
+
+    assertKept(f, rec, row, 'residue_contains_repository');
+  });
+
+  // The walk counts every entry of the folder, whatever its depth.
+  const countEntries = (dir) => fs.readdirSync(dir, { withFileTypes: true })
+    .reduce((n, e) => n + 1 + (e.isDirectory() ? countEntries(path.join(dir, e.name)) : 0), 0);
+  for (const [beyond, status] of [[-1, 'skipped'], [0, 'reaped'], [1, 'reaped']]) {
+    test(`a walk limit of the folder's entry count ${beyond < 0 ? 'less one' : `plus ${beyond}`} gives ${status}`, () => {
+      const f = ignoring('limit');
+      for (const name of ['a', 'b', 'c']) write(f.wtDir, `node_modules/${name}`, '');
+
+      const { row } = reapIn(f, { residueWalkLimit: countEntries(f.wtDir) + beyond });
+
+      assert.strictEqual(row.status, status, row.reason);
+      if (status === 'skipped') assert.strictEqual(row.reason, 'residue_unverified');
+    });
+  }
+
+  test('a listing of the ignored files that fails keeps the folder as residue_unverified', () => {
+    const f = ignoring('listfails');
+    const rec = recording();
+    const execGit = (args, opts) => (args.includes('--ignored')
+      ? { exitCode: 128, stdout: '', stderr: 'fatal: no', signal: null, error: null, timedOut: false }
+      : rec.execGit(args, opts));
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
+
+    assertKept(f, rec, row, 'residue_unverified');
+  });
+
+  // `worktree remove` deletes the worktree's git directory, and a submodule's repository with its commits lives there.
+  for (const [label, gone] of [['a folder that is there', false], ['a folder that is gone', true]]) {
+    test(`a submodule repository in the git directory of ${label} keeps it`, () => {
+      const f = makeFixture(tmpBase, 'modules');
+      write(f.adminDir, 'modules/sub/HEAD', 'ref: refs/heads/main\n');
+      if (gone) cleanup(f.wtDir);
+      const rec = recording();
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+      assert.deepStrictEqual({ status: row.status, reason: row.reason }, { status: 'skipped', reason: 'residue_contains_repository' });
+      assert.strictEqual(rec.unlocks(), 0);
+      assert.ok(fs.existsSync(path.join(f.adminDir, 'modules', 'sub', 'HEAD')));
+    });
+  }
+
+  test('an empty modules folder does not keep a clean folder', () => {
+    const f = makeFixture(tmpBase, 'emptymodules');
+    fs.mkdirSync(path.join(f.adminDir, 'modules'));
+
+    assert.strictEqual(onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps())).status, 'reaped');
+  });
+
   test('a SUMMARY that cannot be copied keeps the folder as summary_rescue_failed', () => {
     const f = makeFixture(tmpBase, 'summaryfail');
     write(f.wtDir, '.planning/q1-SUMMARY.md', 'done\n');
@@ -1176,6 +1303,8 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
     assert.match(row.detail, /disk full/);
   });
 });
+
+// ─── Suite: CLI wrappers ─────────────────────────────────────────────────────
 
 describe('#3057 cmdWorktreeReapOrphans / pruneOrphanedWorktrees output verdicts', () => {
   let tmpBase;
