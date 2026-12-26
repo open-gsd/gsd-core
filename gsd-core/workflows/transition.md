@@ -4,9 +4,9 @@
 
 **This is an INTERNAL workflow — NOT a user-facing command.**
 
-There is no `/gsd-transition` command. This workflow is invoked automatically by
+There is no transition command. This workflow is invoked automatically by
 `execute-phase` during auto-advance, or inline by the orchestrator after phase
-verification. Users should never be told to run `/gsd-transition`.
+verification. Users should never be told to run it.
 
 **Valid user commands for phase progression:**
 - `/gsd:discuss-phase {N}` — discuss a phase before planning

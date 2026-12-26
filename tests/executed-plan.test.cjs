@@ -1387,29 +1387,18 @@ describe('installRuntimeArtifacts — L2: plan is deterministic (property)', () 
 
 // ─── readGsdCommandNames — single-source parity ──────────────────────────────
 //
-// command-roster.cts's readGsdCommandNames reimplements
-// scripts/fix-slash-commands.cjs's readCmdNames' directory-scan rule against
-// the injectable install-fs seam instead of delegating to it — see
-// command-roster.cts's module comment for why (readCmdNames is deliberately
-// a zero-dependency standalone CLI/library with no build-order dependency on
-// gsd-core/bin/lib, so it cannot itself require the compiled
-// install-fs-adapter.cjs). Two implementations of one filtering rule is this
-// repo's recorded Generative Fix Divergence class; this test is the
-// enforcement the coordinator required in exchange for keeping the
-// reimplementation: it fails the moment the two disagree about which stems
-// commands/gsd/ contains.
+// The shipped list (command-names.generated.cjs) is the command files that
+// scripts/fix-slash-commands.cjs lists from commands/gsd/, plus the commands
+// written at run time, which have no file (#6054).
 
-describe('readGsdCommandNames — single-source parity (command-roster.cts vs scripts/fix-slash-commands.cjs)', () => {
-  test('both implementations report the identical stem set for commands/gsd/', () => {
-    const fromCommandRoster = [...commandRoster.readGsdCommandNames()].sort();
-    const fromSlashCommandTransformer = [...slashCommandTransformer.readCmdNames()].sort();
+describe('readGsdCommandNames — parity with commands/gsd/ and the run-time list', () => {
+  test('the shipped list is every command file and every run-time command', () => {
+    const { GENERATED_AT_RUN_TIME } = require('../scripts/gen-command-names.cjs');
+    const files = slashCommandTransformer.readCmdNames();
+    assert.ok(files.length > 0, 'sanity: commands/gsd/ must contain at least one command');
     assert.deepStrictEqual(
-      fromCommandRoster,
-      fromSlashCommandTransformer,
-      'command-roster.cts readGsdCommandNames() and scripts/fix-slash-commands.cjs readCmdNames() ' +
-      'diverged — these are two implementations of the SAME directory-scan rule (Generative Fix ' +
-      'Divergence); fix the one that is wrong, do not just silence this test',
+      [...commandRoster.readGsdCommandNames()].sort(),
+      [...files, ...Object.keys(GENERATED_AT_RUN_TIME)].sort(),
     );
-    assert.ok(fromCommandRoster.length > 0, 'sanity: commands/gsd/ must contain at least one command');
   });
 });

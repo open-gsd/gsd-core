@@ -1237,6 +1237,10 @@ values derived from its `*_COMMAND_ALIASES` table, in order, and each router mus
 reference its own list. The surface is enumerated once in
 `scripts/lib/alias-drift-families.cjs`.
 
+### Naming a command (ADR-4909 D5)
+
+Write a command as `/gsd:<command>` in shipped content and hooks. The installer rewrites it to the form the runtime registers (`/gsd-`, `$gsd-` or `/skill:gsd-`). Runtime code under `src/` formats a command when it runs, with `formatGsdSlash`, and data holds the authoring token; the ESLint rule `local/no-literal-command-form` rejects a literal there, in `gsd-core/bin`, `bin/` and `hooks/`. `scripts/lint-install-rewrite.cjs`, part of `npm run lint:generated-sync`, installs every runtime and reports the file, line, found form and expected form. It needs `npm run build:lib` first and builds the hooks itself.
+
 ### Editing shipped content (gsd-core/workflows, references, templates, contexts, agents/, commands/gsd/)
 
 Editing the content of a copied shipped file — a `gsd-core/workflows/*.md`, an agent, a

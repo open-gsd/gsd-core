@@ -102,22 +102,30 @@ const IS_PACKAGE_TREE = fs.existsSync(COMMANDS);
 
 let _cmdNames = null;
 let _transformFn = null;
+let warnedNoConverter = false;
 
 /**
  * Lazily load scripts/fix-slash-commands.cjs and cache the transform function
- * + command name list. Returns null if the module is unavailable (the plugin
- * still works, just without namespace conversion).
+ * + the shipped command name list (#6054: it also names the commands written at
+ * run time, which have no command file). Returns null if either is unavailable
+ * (the plugin still works, just without namespace conversion).
  */
 function getNamespaceConverter() {
   if (_transformFn) return _transformFn;
+  let file = "fix-slash-commands.cjs";
   try {
-    const mod = require(
-      path.join(REPO_ROOT, "scripts", "fix-slash-commands.cjs"),
-    );
-    _cmdNames = mod.readCmdNames();
+    const mod = require(path.join(REPO_ROOT, "scripts", file));
+    file = "command-names.generated.cjs";
+    const names = require(path.join(GSD_CORE, "bin", "lib", file)).COMMAND_NAMES;
+    if (!Array.isArray(names)) throw new TypeError("no COMMAND_NAMES");
+    _cmdNames = names;
     _transformFn = mod.transformContentToHyphen;
     return _transformFn;
-  } catch {
+  } catch (e) {
+    if (!warnedNoConverter) {
+      warnedNoConverter = true;
+      console.error(`[gsd-core] command names not converted: ${e.code || e.name} (${file})`);
+    }
     return null;
   }
 }

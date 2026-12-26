@@ -89,7 +89,6 @@
       "reapplyCommand": "gsd-update --reapply (mention the skill name)",
       "legacyCommandsGsdInstallMigration": true,
       "legacyCommandsGsdUninstall": true,
-      "hyphenNameAgentBody": true,
       "legacyFlatSkillsCleanup": true,
       "bareStemSkillsCleanup": true,
       "categoryContainerCleanup": true,

@@ -212,6 +212,7 @@ tests/launcher-main-checkout-install.test.cjs	#6046: joins the tier: it runs the
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real macOS signal for the pointer read through a symlinked `.planning`
 tests/lint-docs-command-form.test.cjs	baseline (#6551)
 tests/lint-frontmatter-scalar-broad-grep.test.cjs	baseline (#6551)
+tests/lint-install-rewrite.test.cjs	#6054: joins the tier: it walks installed trees below the macOS temporary folder, which is itself behind a symbolic link, and its symlink row counts links there
 tests/lint-retired-runtime-name.test.cjs	baseline (#6551)
 tests/lint-shipped-contract.test.cjs	#7474: joins the tier: it runs the documented blocks that gained a shell value under real bash, with mktemp
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
