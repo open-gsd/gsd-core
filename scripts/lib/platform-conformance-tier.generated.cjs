@@ -58,7 +58,6 @@ module.exports = {
   "tests/cli-surface-remaining-router-locks.test.cjs",
   "tests/cline-install.test.cjs",
   "tests/cline-uninstall-symlinked-agents-md.test.cjs",
-  "tests/clock-seam.test.cjs",
   "tests/close-phase-todos-padded-resolves.test.cjs",
   "tests/code-review-cicd.test.cjs",
   "tests/code-review-fix-pipeline-regression.process.test.cjs",
