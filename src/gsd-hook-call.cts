@@ -489,7 +489,7 @@ export function hookScriptFile(hook: HookCall, installDir: string, isGlobal: boo
 /**
  * The name of the file in this install's hooks folder that `scriptPath` is, as GSD or a user spells it: absolute,
  * `$HOME/…`, `~/…`, or under `$CLAUDE_PROJECT_DIR` for a local install; `relative` also reads a path from the project
- * folder. null for a path anywhere else.
+ * folder. A link on the way to the folder is followed. null for a path anywhere else.
  */
 export function installHookFile(scriptPath: string, installDir: string | null | undefined, scope: ScriptScope): string | null {
   if (!installDir) return null;
@@ -499,9 +499,10 @@ export function installHookFile(scriptPath: string, installDir: string | null | 
     return process.platform === 'win32' ? slashed.toLowerCase() : slashed;
   };
   const full = normalize(script);
+  // The text reads a Windows path on any host; a path of this host may also reach the folder through a link.
   const inHooks = installDirs(installDir).some((dir) => {
     const hooks = `${normalize(dir).replace(/\/$/, '')}/hooks/`;
     return full.startsWith(hooks) && !full.slice(hooks.length).includes('/');
-  });
+  }) || (path.isAbsolute(script) && isInHooksFolder(installDir, forwardSlashes(script)));
   return inHooks ? forwardSlashes(script).split('/').pop() as string : null;
 }
