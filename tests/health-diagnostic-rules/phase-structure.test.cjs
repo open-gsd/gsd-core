@@ -361,7 +361,8 @@ describe('W034 — unfinished phase removal', () => {
     const remedy = JSON.stringify(diagnostics[0].remedy);
     assert.match(remedy, /It cannot be told whether that removal rewrote ROADMAP\.md/);
     assert.match(remedy, /Do not run `phase remove` again yet/);
-    assert.match(remedy, /Then delete what is named\./);
+    assert.match(remedy, /Then delete the `\.removing-` entries in \.planning\/ and \.planning\/phases\/, and nothing else\./);
+    assert.doesNotMatch(remedy, /delete what is named/i);
     assert.doesNotMatch(remedy, /\/gsd-|\$gsd-|gsd:/);
   });
 
@@ -370,7 +371,7 @@ describe('W034 — unfinished phase removal', () => {
     const roadmap = fs.readFileSync(path.join(cwd, '.planning', 'ROADMAP.md'));
     const before = require('node:crypto').createHash('sha256').update(roadmap).digest('hex');
     writeFile(cwd, '.planning/.removing-record.json', JSON.stringify({
-      version: 1, phase: '2', title: 'Bar', folder: '02-bar', renames: [], before, state: null,
+      version: 1, phase: '2', title: 'Bar', renames: [], before,
     }));
     writeFile(cwd, '.planning/.removing-02-bar/02-01-PLAN.md', '# Plan\n');
 
