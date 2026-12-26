@@ -1557,6 +1557,24 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
   return `merge not attempted: git would refuse it over the primary checkout's uncommitted state (checked before git ran; the primary was not touched) — ${clauses.join('; ')}`;
 }
 
+/**
+ * #7318: a path as git registers it: the real path of its nearest existing parent plus the missing rest. `git worktree
+ * list` prints real paths, so a folder that is gone and was named through a link or a Windows 8.3 short name does not
+ * match as text. The folder itself is not followed when it is a link. null when that parent cannot be resolved
+ * (unreadable, or a link leading nowhere), which matches no registration.
+ */
+function registeredSpelling(resolved: string): string | null {
+  const rest = [path.basename(resolved)];
+  for (let at = path.dirname(resolved); ; at = path.dirname(at)) {
+    try {
+      return path.join(fs.realpathSync.native(at), ...rest);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || path.dirname(at) === at || defaultLstatSafe(at) !== null) return null;
+      rest.unshift(path.basename(at));
+    }
+  }
+}
+
 function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: WorktreeDeps = {}): WaveCleanupResult {
   const execGit = deps.execGit || execGitDefault;
   const entries = Array.isArray(plan?.entries) ? plan.entries : [];
@@ -1620,11 +1638,15 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     return worktreeListSnapshot;
   };
   const resolveAgainstRepoRoot = (worktreePath: string): string => path.resolve(plan.repoRoot, worktreePath);
-  const findRegistered = (listed: WorktreeListResult, target: string): WorktreeEntry | undefined => (
-    listed.ok
-      ? listed.entries.find((listedEntry) => resolveAgainstRepoRoot(listedEntry.path) === target)
-      : undefined
-  );
+  // Text first, so an entry that matches at once touches no disk.
+  const findRegistered = (listed: WorktreeListResult, target: string): WorktreeEntry | undefined => {
+    if (!listed.ok) return undefined;
+    const sameText = listed.entries.find((listedEntry) => resolveAgainstRepoRoot(listedEntry.path) === target);
+    if (sameText) return sameText;
+    const spelled = registeredSpelling(target);
+    if (spelled === null) return undefined;
+    return listed.entries.find((listedEntry) => registeredSpelling(resolveAgainstRepoRoot(listedEntry.path)) === spelled);
+  };
 
   // `worktree_path` comes from the manifest verbatim and may be relative, while the
   // porcelain always reports absolute paths; git resolves the manifest form against
