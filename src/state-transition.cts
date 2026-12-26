@@ -2102,11 +2102,15 @@ export function statePointerPhases(
     const short = parsePhaseFromProse(raw, read.convention, read.directoryContext).phase;
     return id !== null && short !== null && !samePhaseKey(id, key, read) && samePhaseKey(short, key, read);
   });
+  // What the file records as its phase (#3489): the key, else `Current Phase`; a shortened key is the line's id.
+  const recorded = shortened ? header ?? line : key ?? header;
+  const raw = shortened ? raws[header === null ? 1 : 0] : key === null ? raws[0] : fm['current_phase'];
+  // Recorded there, a numbered id keeps the prefix it is written with (`AB-29` under no project code).
+  const whole = recorded === null || read.convention === 'bracket' ? undefined : WHOLE_PHASE_ID_RE.exec(String(raw).trim())?.[0];
   return {
     all: key === null || shortened ? lines : [key, ...lines],
     position: lines.length > 0 || key === null ? lines : [key],
-    // What the file records as its phase (#3489): the key, else `Current Phase`; a shortened key is the line's id.
-    stored: shortened ? header ?? line : key ?? header,
+    stored: whole ?? recorded,
   };
 }
 
