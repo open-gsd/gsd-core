@@ -6,6 +6,7 @@
 - **Epic:** [#857](https://github.com/open-gsd/gsd-core/issues/857) (Capability system)
 - **Realizes / inverts:** [ADR-857](857-capability-system.md) Decision 8 — flips *projection* to *embedding*, and **unifies** them
 - **Subsumes as adapters:** [ADR-1016](1016-runtime-capability-descriptor.md) (Runtime Capability Descriptor → the *declarative* adapter), [ADR-58](58-runtime-install-policy-module.md) (`InstallPlan`), [ADR-3660](3660-runtime-artifact-layout-module.md), [ADR-894](894-capability-declaration-format.md)
+- **Amended by:** [ADR-6016](6016-three-layer-phase-agents.md) (Proposed; the amendment takes effect when that ADR is ratified). The *Dispatch isolation* section's `orchestrator-worktree` backend gains a `subagent` launch beside the process spawn: GSD still creates, records and merges the worktree, and the executor is dispatched through the host's own subagent tool.
 - **Distinct from:** [#956](https://github.com/open-gsd/gsd-core/issues/956) (third-party *feature* plugins / Connected Capabilities)
 
 ## Context
