@@ -99,6 +99,8 @@ export interface LaneRunResult {
   /** #7971: with `egress_host_changed`, the host of the consent record and the command that asks again. */
   consentedHost?: string;
   consentCommand?: string;
+  /** Process exit status for a spawn lane when non-zero (e.g. partial findings with exit 1), or null on signal/spawn error (#7644). */
+  exitCode?: number | null;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1722,7 +1724,15 @@ function runSpawnLane(plan: SpawnPlan, deps: RunnerDeps, repoRoot: string): Lane
           mode: antigravityFailureMode(repoRoot, mark, deps),
         })}\n`,
       );
-      return { slug: plan.slug, ok: true, stubbed: true, model, reviewPath: plan.reviewPath, errPath: plan.errPath };
+      return {
+        slug: plan.slug,
+        ok: true,
+        stubbed: true,
+        model,
+        reviewPath: plan.reviewPath,
+        errPath: plan.errPath,
+        ...(out.status !== 0 ? { exitCode: out.status } : {}),
+      };
     }
     // #5491: a real review only — the stub above has nothing to prove.
     readCheck = runReadCheck(review, plan.promptPath, repoRoot, deps, {
@@ -1734,8 +1744,25 @@ function runSpawnLane(plan: SpawnPlan, deps: RunnerDeps, repoRoot: string): Lane
   // #3194 + #4811: stamp an uncited review, note citations that do not resolve — see verifyEvidence.
   review = verifyEvidence(review, plan, deps, repoRoot);
 
+  // #7644: keep findings printed before a non-zero exit (e.g. CodeRabbit exiting 1 on a partial
+  // review) while making the exit status visible in both the review file and the result object.
+  if (!isEmptyReview(review) && out.status !== 0 && out.status !== null) {
+    review =
+      `> [non-zero-exit] ${plan.slug} exited with status ${String(out.status)} after printing output; findings may be incomplete.\n\n` +
+      review;
+  }
+
   const { stubbed } = writeReviewOrStub(plan, review, deps, extra, out);
-  return { slug: plan.slug, ok: true, stubbed, model, reviewPath: plan.reviewPath, errPath: plan.errPath, ...(readCheck ? { readCheck } : {}) };
+  return {
+    slug: plan.slug,
+    ok: true,
+    stubbed,
+    model,
+    reviewPath: plan.reviewPath,
+    errPath: plan.errPath,
+    ...(out.status !== 0 ? { exitCode: out.status } : {}),
+    ...(readCheck ? { readCheck } : {}),
+  };
 }
 
 async function runHttpLane(plan: HttpPlan, deps: RunnerDeps, repoRoot: string): Promise<LaneRunResult> {
