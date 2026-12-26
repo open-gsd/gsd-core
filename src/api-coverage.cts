@@ -959,14 +959,17 @@ export function renderCoverageMatrix(rows: readonly CoverageRow[]): string {
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the CLI of this module run as a script, not a gsd-tools verb
   const wantJson = argv.includes('--json');
 
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const cliExit = require('./cli-exit.cjs') as { terminateNow: (outcome: string, payload: unknown) => never };
 
   let termsOverride: Partial<ApiCoverageTermSet> | undefined;
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the CLI of this module run as a script, not a gsd-tools verb
   const verbsIdx = argv.indexOf('--verbs');
   const verbsVal = verbsIdx !== -1 ? argv[verbsIdx + 1] : undefined;
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the CLI of this module run as a script, not a gsd-tools verb
   const nounsIdx = argv.indexOf('--nouns');
   const nounsVal = nounsIdx !== -1 ? argv[nounsIdx + 1] : undefined;
   // A non-empty, non-flag value is an override. An EMPTY value ("") restores
