@@ -101,7 +101,6 @@ test('qwen descriptor declares runtime.hostBehaviors (the folded-in behaviors)',
   assert.equal(hb.legacyCommandsGsdCleanup, true);
   assert.equal(hb.legacyCommandsGsdInstallMigration, true);
   assert.equal(hb.legacyCommandsGsdUninstall, true);
-  assert.equal(hb.hyphenNameAgentBody, true);
 });
 
 // -- AC2: the hardcoded branches are retired across all folded modules -------

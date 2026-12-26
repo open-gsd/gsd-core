@@ -1253,7 +1253,7 @@ Full detail in `~/.claude/skills/gsd-pr-fix-discipline/SKILL.md`. AI agents MUST
 
 - **Symptom:** `tests/slash-command-namespace.test.cjs` (folds former `bug-2543-gsd-slash-namespace`, consolidation epic #1969) or `tests/init-manager.test.cjs` (folds former `bug-3584-runtime-slash-emitters`, consolidation epic #1969) fails
 - **Affected this session:** #154 (three passes), #164 (added the authoritative matrix)
-- **Fix:** Consult `## Slash-command form` section of this file before touching any `/gsd-` or `/gsd:` token — colon for `agents/`/`commands/`, hyphen for runtime emitters
+- **Fix:** Read ADR-4909 D5 (`docs/adr/4909-shipped-surface-contract-seam.md`) before touching any `/gsd-` or `/gsd:` token. Sources write `/gsd:<cmd>`; the install rewrite and `formatGsdSlash` give each runtime the form it registers, by its `commandStyle`: `slash-hyphen` (`/gsd-<cmd>`), `shell-var` (`$gsd-<cmd>`, codex) or `skill-slash` (`/skill:gsd-<cmd>`, pi and kimi).
 
 ### Concurrency cancel-in-progress masking real CI state
 

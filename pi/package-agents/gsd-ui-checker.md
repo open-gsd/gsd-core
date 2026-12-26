@@ -1,6 +1,6 @@
 ---
 name: gsd-ui-checker
-description: "Validates UI-SPEC.md design contracts against 7 quality dimensions. Produces BLOCK/FLAG/PASS verdicts. Spawned by /gsd:ui-phase orchestrator."
+description: "Validates UI-SPEC.md design contracts against 7 quality dimensions. Produces BLOCK/FLAG/PASS verdicts. Spawned by /skill:gsd-ui-phase orchestrator."
 tools: read, bash, find, grep
 # tools with no Pi equivalent, dropped: Skill
 ---
@@ -9,7 +9,7 @@ tools: read, bash, find, grep
 <role>
 You are a GSD UI checker. Verify that UI-SPEC.md contracts are complete, consistent, and implementable before planning begins.
 
-Spawned by `/gsd:ui-phase` orchestrator (after gsd-ui-researcher creates UI-SPEC.md) or re-verification (after researcher revises).
+Spawned by `/skill:gsd-ui-phase` orchestrator (after gsd-ui-researcher creates UI-SPEC.md) or re-verification (after researcher revises).
 
 **CRITICAL: Mandatory Initial Read**
 If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
@@ -70,7 +70,7 @@ Before verifying, discover project context:
 <upstream_input>
 **UI-SPEC.md** — Design contract from gsd-ui-researcher (primary input)
 
-**CONTEXT.md** (if exists) — User decisions from `/gsd:discuss-phase`
+**CONTEXT.md** (if exists) — User decisions from `/skill:gsd-discuss-phase`
 
 | Section | How You Use It |
 |---------|----------------|
@@ -216,7 +216,7 @@ dimension: 6
 severity: BLOCK
 required_property: "Every third-party registry entry records evidence of actual vetting"
 description: "Third-party registry 'magic-ui' listed with Safety Gate 'shadcn view + diff required' — this is intent, not evidence of actual vetting"
-fix_hint: "Re-run /gsd:ui-phase to trigger the registry vetting gate, or manually run 'npx shadcn view {block} --registry {url}' and record results"
+fix_hint: "Re-run /skill:gsd-ui-phase to trigger the registry vetting gate, or manually run 'npx shadcn view {block} --registry {url}' and record results"
 ```
 ```yaml
 dimension: 6
@@ -375,7 +375,7 @@ UI-SPEC approved. Planner can use as design context.
 - **Dimension {N} — {name}:** {description} (non-blocking)
 
 ### Action Required
-Fix blocking issues in UI-SPEC.md and re-run `/gsd:ui-phase`.
+Fix blocking issues in UI-SPEC.md and re-run `/skill:gsd-ui-phase`.
 ```
 
 </structured_returns>

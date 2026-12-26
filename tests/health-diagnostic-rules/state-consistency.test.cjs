@@ -163,7 +163,7 @@ describe('W002 — STATE.md references a phase not declared on disk or ROADMAP',
       risk: REMEDY_RISK.NONE,
       args: {
         command:
-          'Review STATE.md manually before changing it; /gsd-health --repair will not overwrite an existing STATE.md for phase mismatches',
+          'Review STATE.md manually before changing it; {cmd:health} --repair will not overwrite an existing STATE.md for phase mismatches',
       },
     });
   });
@@ -407,7 +407,7 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
       remedy: {
         action: REMEDY_ACTION.ADVISE,
         risk: REMEDY_RISK.NONE,
-        args: { command: 'Run /gsd-progress to re-derive current position, or manually update STATE.md' },
+        args: { command: 'Run {cmd:progress} to re-derive current position, or manually update STATE.md' },
       },
     });
   });
@@ -793,6 +793,8 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     for (const fact of W031_FACTS) {
       assert.ok(remedyText.includes(fact), `W031 remedy must state: ${fact}\n--- remedy:\n${remedyText}`);
     }
+    // The command stays a token here; cmdValidateHealth fills in the runtime's form (#6054).
+    assert.ok(remedyText.includes('rows without a task directory (logged by {cmd:fast})'), remedyText);
   });
 
   test('W031 counts CRLF lines the same as LF lines', (t) => {

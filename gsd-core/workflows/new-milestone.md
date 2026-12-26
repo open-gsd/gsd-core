@@ -68,12 +68,12 @@ if [[ "$INIT_EARLY" == @file:* ]]; then INIT_EARLY=$(cat "${INIT_EARLY#@file:}")
 - Read PROJECT.md (existing project, validated requirements, decisions)
 - Read MILESTONES.md (what shipped previously)
 - Read STATE.md (pending todos, blockers)
-- Check for MILESTONE-CONTEXT.md (from /gsd-discuss-milestone)
+- Check for MILESTONE-CONTEXT.md (left by an earlier milestone discussion)
 
 ## 2. Gather Milestone Goals
 
 **If MILESTONE-CONTEXT.md exists:**
-- Use features and scope from discuss-milestone
+- Use features and scope from MILESTONE-CONTEXT.md
 - Present summary for confirmation
 
 **If no context file:**
@@ -186,7 +186,7 @@ If `section_manifest` (from `INIT_EARLY`) is `null` or `"project-md-milestone-wr
 
 This document evolves at phase transitions and milestone boundaries.
 
-**After each phase transition** (via `/gsd-transition`):
+**After each phase transition** (via the transition workflow):
 1. Requirements invalidated? → Move to Out of Scope with reason
 2. Requirements validated? → Move to Validated with phase reference
 3. New requirements emerged? → Add to Active

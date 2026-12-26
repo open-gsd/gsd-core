@@ -215,6 +215,7 @@ module.exports = {
   "tests/library-root-contract.test.cjs",
   "tests/lint-docs-command-form.test.cjs",
   "tests/lint-frontmatter-scalar-broad-grep.test.cjs",
+  "tests/lint-install-rewrite.test.cjs",
   "tests/lint-retired-runtime-name.test.cjs",
   "tests/lint-shipped-contract.test.cjs",
   "tests/lint-workflow-shellcheck-fetch.test.cjs",

@@ -31,14 +31,14 @@ If `todo_count` is 0:
 ```
 No pending todos.
 
-Todos are captured during work sessions with /gsd-add-todo.
+Todos are captured during work sessions with /gsd:capture.
 
 ---
 
 Would you like to:
 
 1. Continue with current phase (/gsd:progress)
-2. Add a todo now (/gsd-add-todo)
+2. Add a todo now (/gsd:capture)
 ```
 
 Exit.

@@ -31,6 +31,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { hostBehaviorsFor } from './runtime-name-policy.cjs';
+import { formatGsdSlash } from './runtime-slash.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6054: export= CommonJS module
+import runtimeArtifactConversion = require('./runtime-artifact-conversion.cjs');
+const { rewriteCommandForms } = runtimeArtifactConversion;
 // #2544: the single source of truth for the CommonJS module-type marker. The
 // two helpers below are thin boolean-returning shims over these — see the
 // marker section for why this file no longer carries its own copy.
@@ -92,7 +96,7 @@ const GSD_COPILOT_HOOK_FILE = 'gsd-session.json';
 const GSD_COPILOT_SESSION_MSG_PRESENT =
   'GSD: .planning/STATE.md present - review the current phase and any blockers before acting.';
 const GSD_COPILOT_SESSION_MSG_ABSENT =
-  'GSD: no .planning/ workflow found - run /gsd-new-project to start a tracked workflow.';
+  `GSD: no .planning/ workflow found - run ${formatGsdSlash('new-project', 'copilot') as string} to start a tracked workflow.`;
 const GSD_COPILOT_SESSION_HOOK_BASH =
   'if [ -f .planning/STATE.md ]; then ' +
   `printf '%s' '{"additionalContext":"${GSD_COPILOT_SESSION_MSG_PRESENT}"}'; else ` +
@@ -2254,12 +2258,12 @@ function mergeGsdAgentsMd(filePath: string, gsdContent: string): void {
 // ---------------------------------------------------------------------------
 
 /** Copy the scripts a hook bus runs itself, through the install plan; returns the ones copied. */
-function copyHookBusScripts(targetDir: string, srcHooksDir: string, scripts: readonly string[]): Set<string> {
+function copyHookBusScripts(targetDir: string, srcHooksDir: string, scripts: readonly string[], runtime: string): Set<string> {
   const { applyPlannedFiles, planHookScripts } = installFilePlan;
   const files = planHookScripts('runtime-config', path.join(targetDir, 'hooks'), srcHooksDir, scripts);
   applyPlannedFiles(files, {
     rootDir: targetDir,
-    transforms: { 'hook-script': (content) => content.replace(/gsd:/gi, 'gsd-') },
+    transforms: { 'hook-script': (content) => rewriteCommandForms(content, runtime) },
   });
   return new Set(files.map((file) => path.basename(file.dest)));
 }
@@ -2680,7 +2684,7 @@ function writeCursorHooksJson(targetDir: string, src: string, opts?: WriteCursor
   const events = resolveManagedHookEvents(opts.managedHookEvents);
   const hookScripts = resolveHookScripts(events);
   const srcHooksDir = path.join(src, 'hooks');
-  const installedScripts = copyHookBusScripts(targetDir, srcHooksDir, hookScripts);
+  const installedScripts = copyHookBusScripts(targetDir, srcHooksDir, hookScripts, 'cursor');
 
   // Stage the hooks/lib/ helpers the staged scripts require (#2587), TRANSITIVELY
   // (#3911 review): a lib helper can itself require a sibling under lib/ (e.g.
@@ -2699,7 +2703,7 @@ function writeCursorHooksJson(targetDir: string, src: string, opts?: WriteCursor
     srcLibDir: path.join(srcHooksDir, 'lib'),
     destLibDir: path.join(hooksDir, 'lib'),
     runtimeLabel: 'Cursor',
-    transform: (content) => content.replace(/gsd:/gi, 'gsd-'),
+    transform: (content) => rewriteCommandForms(content, 'cursor'),
     configDir: targetDir,
   });
 
@@ -3029,7 +3033,7 @@ function writeWindsurfHooksJson(targetDir: string, src: string, opts?: WriteWind
   fs.mkdirSync(hooksDir, { recursive: true });
 
   const srcHooksDir = path.join(src, 'hooks');
-  const installedScripts = copyHookBusScripts(targetDir, srcHooksDir, GSD_WINDSURF_HOOK_SCRIPTS);
+  const installedScripts = copyHookBusScripts(targetDir, srcHooksDir, GSD_WINDSURF_HOOK_SCRIPTS, 'windsurf');
 
   // Stage the hooks/lib/ helpers these scripts require (#4087 review). Windsurf
   // sets hostBehaviors.skipSharedHooksInstall, so like Cursor it never reaches
@@ -3049,7 +3053,7 @@ function writeWindsurfHooksJson(targetDir: string, src: string, opts?: WriteWind
     srcLibDir: path.join(srcHooksDir, 'lib'),
     destLibDir: path.join(hooksDir, 'lib'),
     runtimeLabel: 'Windsurf',
-    transform: (content) => content.replace(/gsd:/gi, 'gsd-'),
+    transform: (content) => rewriteCommandForms(content, 'windsurf'),
     configDir: targetDir,
   });
 

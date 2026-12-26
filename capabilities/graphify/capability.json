@@ -3,7 +3,7 @@
   "role": "feature",
   "version": "1.25.0",
   "title": "Knowledge graph",
-  "description": "Build, query, and inspect the project knowledge graph in `.planning/graphs/`; exposes graphify CLI subcommands (build, query, status, diff) and the /gsd-graphify skill.",
+  "description": "Build, query, and inspect the project knowledge graph in `.planning/graphs/`; exposes graphify CLI subcommands (build, query, status, diff) and the /gsd:graphify skill.",
   "tier": "full",
   "requires": [],
   "engines": {
