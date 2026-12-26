@@ -32059,8 +32059,8 @@ describe('#7460: Current Position and the text above the first heading are read 
     const state = titled('## Phase 2 prep', '', 'Current Plan: 1', '', '## Current Position', '', 'Phase: 1 (One)', 'Status: In progress', '',
       '## Previous Phase', '', 'Total Plans in Phase: 5');
     const { after } = advance7460(t, { state });
-    assert.strictEqual(line7460(after, 'Current Plan'), '2');
-    assert.strictEqual(line7460(after, 'Total Plans in Phase'), '3');
+    assert.ok(after.includes('## Phase 2 prep\n\nCurrent Plan: 2\n'), after);
+    assert.ok(after.includes('## Previous Phase\n\nTotal Plans in Phase: 3'), after);
   });
 
   test('#7460: an old section above stays when the bold `**Status:**` of the section is the line read', (t) => {
