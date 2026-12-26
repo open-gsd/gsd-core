@@ -930,6 +930,16 @@ const LEGACY_NODE_RUNNER = new RegExp(`(?:^|/)${JS_RUNNER_NAME}(?:\\.exe)?$`, 'i
 // The same for a `.sh` hook: an older installer wrote bare `bash` or the resolved Git Bash path.
 const LEGACY_BASH_RUNNER = /(?:^|\/)(?:ba)?sh(?:\.exe)?$/i;
 
+/**
+ * #7539: a call an older installer wrote for a project, spelled as written today. #1693: its token JSON-encoded, quotes
+ * and all. Before #1906: a path relative to the project folder.
+ */
+function anchoredOlderCall(command: string, { isGlobal }: RewriteOpts): string {
+  const decoded = command.replace(/"\\"\$CLAUDE_PROJECT_DIR\\"(\/[^"\\$`\s]+)"$/, '"$$CLAUDE_PROJECT_DIR"$1');
+  if (isGlobal !== false) return decoded;
+  return decoded.replace(/^((?:node|bash)[ \t]+)(?:\.\/)?(\.[\w-]+\/hooks\/[\w.-]+)$/, '$1"$$CLAUDE_PROJECT_DIR"/$2');
+}
+
 function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: string, opts?: RewriteOpts): boolean {
   if (!settings || !settings.hooks || !runnerToken) return false;
   if (!opts) opts = {};
@@ -990,10 +1000,17 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
         }
 
         let trimmed = h.command.trim();
-        const hadPowerShellCallOperator = platform === 'win32' && /^&\s+/.test(trimmed);
-        if (hadPowerShellCallOperator) {
-          trimmed = trimmed.replace(/^&\s+/, '').trim();
+        // #7539: the `& ` older installers wrote is a syntax error in bash. On the PowerShell path it leads the runner.
+        const called = !usePowerShell && /^&\s+/.test(trimmed);
+        if (called || platform === 'win32') trimmed = trimmed.replace(/^&\s+/, '').trim();
+        const anchored = anchoredOlderCall(trimmed, opts);
+        const isShellScript = (gsdHookCallFile(h, { installDir: opts.installDir }) as string).endsWith('.sh');
+        // A `.sh` call has no runner to re-project: it keeps its words.
+        if (isShellScript && !usePowerShell && (called || anchored !== trimmed)) {
+          assign(h, anchored);
+          continue;
         }
+        trimmed = anchored;
         if (usePowerShell) {
           // #5850: already the PowerShell runner: nothing to do. A POSIX chain
           // (or a legacy bare/foreign-node entry) is re-projected below.
@@ -1052,11 +1069,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
           runtime: opts.runtime || 'generic',
           platform,
         });
-        if (!projectedCommand) continue;
-        if (h.command === projectedCommand) continue;
-
-        h.command = projectedCommand;
-        changed = true;
+        assign(h, projectedCommand);
       }
     }
   }
@@ -1160,6 +1173,7 @@ function reconcileManagedShellHookCommands(
           .find((other) => other && other !== h && other.command === expectedCommand);
         if (!twin) {
           h.command = expectedCommand;
+          if (h.shell === 'powershell' && !isPowerShellRunnerCommand(expectedCommand)) delete h.shell;
         } else if (!runsEveryTime(twin)) {
           continue; // a conditional twin does not replace it, so it stays as written
         } else {
@@ -3828,7 +3842,10 @@ function countsAsRegistered(h: Record<string, unknown>, stem: string, installDir
   { isGlobal, powerShell, command = null, ownScript = false }:
     { isGlobal: boolean; powerShell: boolean; command?: string | null; ownScript?: boolean }): boolean {
   if (!registersHook(h, stem, installDir, isGlobal)) return Boolean(h) && command !== null && h['command'] === command;
-  if (hasArgs(h) || !callsRowScript(h, stem, installDir) || h['command'] === command) return true;
+  if (hasArgs(h) || !callsRowScript(h, stem, installDir)) return true;
+  if (h['command'] === command) {
+    return h['shell'] === undefined || h['shell'] === (isPowerShellRunnerCommand(command) ? 'powershell' : 'bash');
+  }
   return gsdHookStandsIn(h, { installDir, powerShell }) && (!ownScript || callsOwnScript(h, installDir, isGlobal));
 }
 
