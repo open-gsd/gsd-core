@@ -11,9 +11,10 @@
     "test-timings-windows-latest-job4.jsonl",
     "test-timings-windows-latest-job5.jsonl"
   ],
-  "file_count": 353,
+  "file_count": 354,
   "timings": {
     "5100-win32-bare-bash-sentinel.property.test.cjs": 35,
+    "6943-verifier-toggle.test.cjs": 118327,
     "adr-612-bracket-new-project-config.test.cjs": 243,
     "adr-612-bracket-phase-remove.test.cjs": 24297,
     "adr-612-bracket-write-path.test.cjs": 29814,
