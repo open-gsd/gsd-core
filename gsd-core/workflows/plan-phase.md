@@ -756,7 +756,7 @@ PATTERNS_PATH="${PHASE_DIR}/${PADDED_PHASE}-PATTERNS.md"
 
 ## 7.9. Regenerate API-SURFACE.md (intel gate)
 
-Read and execute `gsd-core/workflows/plan-phase/steps/api-surface-regen.md` with `PROJECT_ROOT` set; it sets `API_SURFACE_PATH` for step 8 (empty when no intel step hook is active).
+Read and execute `gsd-core/workflows/plan-phase/steps/api-surface-regen.md` with `PROJECT_ROOT` and `GSD_WS` set; it sets `API_SURFACE_PATH` for step 8 (empty when no intel step hook is active).
 
 ## 7.95. Spec-less Probe Fallback (gate)
 
