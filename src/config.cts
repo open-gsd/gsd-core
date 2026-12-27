@@ -2207,8 +2207,12 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     // CONFIG_NO_FILE) with a nonsense message, plus a duplicate stderr write.
     if (err instanceof ExitError) throw err;
     if ((err as Error).message.startsWith('No config.json')) throw err;
-    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
+    failConfigRead(configPath, err);
   }
+  // Same refusal as config-get --all and config-set: a bare array or string has no key names, so a read must not
+  // fall through to defaults with exit 0.
+  const shapeError = configShapeError(config);
+  if (shapeError !== null) error(`Failed to read config.json: ${shapeError}`, ERROR_REASON.CONFIG_PARSE_FAILED);
 
   // Traverse dot-notation path (e.g., "workflow.auto_advance")
   const keys = kp.split('.');
