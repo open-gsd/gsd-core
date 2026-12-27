@@ -274,6 +274,16 @@ describe('phases list command', () => {
     });
   }
 
+  test('--include-archived matches a phase number before adding its milestone label', () => {
+    const dir = path.join(tmpDir, '.planning', 'milestones', 'ws-past-2026-02-03', 'phases', '02');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '02-01-PLAN.md'), '# Plan');
+
+    const result = runGsdTools(['phases', 'list', '--include-archived', '--phase', '2', '--type', 'plans'], tmpDir);
+    assert.ok(result.success, result.error);
+    assert.deepStrictEqual(JSON.parse(result.output).files, ['02-01-PLAN.md']);
+  });
+
   test('--phase filters to specific phase directory', () => {
     const phase01 = path.join(tmpDir, '.planning', 'phases', '01-foundation');
     const phase02 = path.join(tmpDir, '.planning', 'phases', '02-api');
