@@ -27,14 +27,17 @@ In your mandatory init step — right after `mandatory-initial-read.md` / the
    Do not read it from your frontmatter `name:` — Claude Code shows a subagent only the
    body, the Kimi converter drops frontmatter, and Codex keeps it in a TOML key. Run the
    query with `--skills-only`, in the **same bash call** as the launcher so `gsd_run` is
-   defined when it runs. Substitute your type for `<your-agent-type>`:
+   defined when it runs. Substitute your type for `<your-agent-type>`.
+
+   Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
    ```bash
    # 1. Launcher: defines gsd_run (re-sourcing is harmless). Source the shipped
    #    snippet, never gsd-run-resolver.md:
    source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"
    # 2. Query:
-   _AGENT_SKILLS=$(gsd_run query agent-skills <your-agent-type> --skills-only)
+   : "${GSD_WS?}"
+   _AGENT_SKILLS=$(gsd_run query agent-skills <your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }})
    ```
 
    Not every agent file defines `gsd_run`, so supply it as above rather than assuming

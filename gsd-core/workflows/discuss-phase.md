@@ -222,10 +222,12 @@ Check `has_plans` and `plan_count` from init. **If `has_plans` is true:**
 <step name="load_prior_context">
 Read project and prior-phase context; do not re-ask decided questions.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-GSD_WS="${GSD_WS:-}"
 PROJECT_PATH=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)
 cat "${PROJECT_PATH}" 2>/dev/null || true
 cat "${PLANNING_ROOT}/REQUIREMENTS.md" 2>/dev/null || true
@@ -235,6 +237,7 @@ cat "${PLANNING_ROOT}/STATE.md" 2>/dev/null || true
 Read at most **3** prior CONTEXT.md files (the 3 before current). If `.planning/DECISIONS-INDEX.md` exists, read it instead — a bounded summary that supersedes per-phase reads.
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (shopt -s dotglob||setopt cshnullglob globdots;ls -d "$PLANNING_ROOT"/phases{,/*}/*-CONTEXT.md /dev/null/x||:) 2>/dev/null|sed -E '/phases\/\.remov(ing|ed)-/d'|sort -r
@@ -265,7 +268,8 @@ Build internal `<prior_decisions>` with sections for Project-Level (from PROJECT
 Check pending todos for matches with this phase's scope.
 
 ```bash
-TODO_MATCHES=$(gsd_run query todo.match-phase "${PHASE_NUMBER}")
+: "${GSD_WS?}"
+TODO_MATCHES=$(gsd_run query todo.match-phase "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Parse JSON for: `todo_count`, `matches[]` (each with `file`, `title`, `area`, `score`, `reasons`).
@@ -471,7 +475,8 @@ rm -f "${phase_dir}/${padded_phase}-DISCUSS-CHECKPOINT.json"
 
 Commit phase context and discussion log:
 ```bash
-gsd_run query commit "docs(${padded_phase}): capture phase context" --files "${phase_dir}/${padded_phase}-CONTEXT.md" "${phase_dir}/${padded_phase}-DISCUSSION-LOG.md"
+: "${GSD_WS?}"
+gsd_run query commit "docs(${padded_phase}): capture phase context" --files "${phase_dir}/${padded_phase}-CONTEXT.md" "${phase_dir}/${padded_phase}-DISCUSSION-LOG.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Confirm: "Committed: docs(${padded_phase}): capture phase context"
@@ -481,13 +486,14 @@ Confirm: "Committed: docs(${padded_phase}): capture phase context"
 Update STATE.md with session info:
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 gsd_run query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
   --stopped-at "Phase ${PHASE} context gathered" \
   --resume-file "${phase_dir}/${padded_phase}-CONTEXT.md"
 
-gsd_run query commit "docs(state): record phase ${PHASE} context session" --files "${PLANNING_ROOT}/STATE.md"
+gsd_run query commit "docs(state): record phase ${PHASE} context session" --files "${PLANNING_ROOT}/STATE.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 </step>
 
@@ -502,13 +508,6 @@ Otherwise, end here — `confirm_creation` already ran; do not route back to it.
 </process>
 
 <success_criteria>
-- Phase validated against roadmap
-- Prior context loaded (PROJECT.md, REQUIREMENTS.md, STATE.md, prior CONTEXT.md files)
-- Already-decided questions not re-asked
-- Codebase scouted for reusable assets, patterns, and integration points
-- Gray areas identified with code and prior-decision annotations
-- User selected which areas to discuss (or `--all`/`--auto` auto-selected)
-- Each selected area explored under the active mode's rules until satisfied
 - Scope creep redirected to deferred ideas
 - CONTEXT.md captures actual decisions, not vague vision
 - CONTEXT.md includes canonical_refs with the full path of every spec/ADR/doc needed (MANDATORY)

@@ -718,21 +718,24 @@ Issue examples (pattern not referenced, shared pattern missing): `plan-checker-e
 
 ## Step 1: Load Context
 
+Load phase operation context:
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
-In each Bash call, `source "__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md, and write in set values.
+In each Bash call, `source "__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
-If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
-Set `PHASE_ARG` to the phase number (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop).
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Set `PHASE_ARG` to the phase number (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Put set values in each block.
 ```bash
+: "${GSD_WS?}"
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Parse INIT: `phase_dir` as `PHASE_DIR`, `phase_number`.
+Extract from init JSON: `phase_dir` as `PHASE_DIR`, `phase_number`, `has_plans`, `plan_count`.
 
-If the verification prompt includes CONTEXT.md, parse it for locked decisions, discretion areas, deferred ideas.
+Orchestrator provides CONTEXT.md content in the verification prompt. If provided, parse for locked decisions, discretion areas, deferred ideas.
 
 ```bash
+: "${GSD_WS?}"
 # #2962: nullglob in both shells (zsh aborts on an unmatched glob).
 shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
@@ -1039,11 +1042,6 @@ Plans verified. Run `/skill:gsd-execute-phase {phase}` to proceed.
 
 Plan verification complete when:
 
-- [ ] Phase goal extracted from ROADMAP.md
-- [ ] All PLAN.md files in phase directory loaded
-- [ ] must_haves parsed from each plan frontmatter
-- [ ] Requirement coverage checked (all requirements have tasks)
-- [ ] Task completeness validated (all required fields present)
 - [ ] Dependency graph verified (no cycles, valid references)
 - [ ] Undeclared/temporal coupling checked (same-wave plan pairs, advisory)
 - [ ] Key links checked (wiring planned, not just artifacts)

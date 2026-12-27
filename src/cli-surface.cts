@@ -26,6 +26,14 @@ type NamedArgSpec = projection.NamedArgSpec;
 export interface VerbSpec extends NamedArgSpec {
   /** The verb's result depends on the active workstream (#4772). */
   workstreamScoped?: boolean;
+  /**
+   * The inputs a call must pass beyond `requiredFlags`, as groups that one member each satisfies: `<n>` is at
+   * least n positional words after the verb tokens, any other member is a flag name (#6053). For the manifest
+   * and lint-shipped-contract R3; the parser ignores it, and the handler's own check is what refuses.
+   */
+  needs?: readonly (readonly string[])[];
+  /** Flags a shipped call must pass although the CLI accepts their absence (#4483). For the manifest; the parser ignores it. */
+  callSiteFlags?: readonly string[];
   /** Global value flags this mutation must reject before main consumes them. */
   rejectedGlobalFlags?: readonly string[];
   /** Flags belong to a third party the owner does not control (overlay path). */
@@ -34,8 +42,6 @@ export interface VerbSpec extends NamedArgSpec {
   lastWinsFlags?: readonly string[];
   /** Repeatable flags whose handler refuses a second occurrence. For the manifest; the parser ignores it. */
   refusedIfRepeatedFlags?: readonly string[];
-  /** Flags the handler refuses to run without, in words of its own. For the manifest; the parser ignores it. */
-  handlerRequiredFlags?: readonly string[];
   /** Any `--name` is a field of the caller's own. For the manifest; the parser ignores it. */
   openFields?: boolean;
 }
@@ -58,14 +64,14 @@ function deepFreeze<T>(value: T): T {
 
 /**
  * What `main()` consumes before dispatch (gsd-tools.cjs 5459-5680): `--cwd`,
- * `--project-dir` (also `=`-form), `--ws`, `--pick`, `--default`, `--raw`,
+ * `--project-dir`, `--ws` (the three also in `=`-form), `--pick`, `--default`, `--raw`,
  * `--json-errors`, and the `=`-form-only `--exit-contract`. Help tokens are
  * honored at any position; `--version`/`-v` are always rejected.
  */
 export const GLOBAL_FLAGS: GlobalFlags = deepFreeze({
   valueFlags: ['cwd', 'default', 'pick', 'project-dir', 'ws'],
   booleanFlags: ['json-errors', 'raw'],
-  eqFlags: ['cwd', 'exit-contract', 'project-dir'],
+  eqFlags: ['cwd', 'exit-contract', 'project-dir', 'ws'],
   helpTokens: ['-h', '--help', '-?', '--h', '--usage'],
   rejectedTokens: ['--version', '-v'],
 });
@@ -322,7 +328,6 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     positionals: 1,
     freePositionals: true,
     booleanFlags: ['json', 'skills-only'],
-    workstreamScoped: true,
   },
   'history-digest': { positionals: 1 },
 
@@ -333,7 +338,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // `interleavedPositionals`: a flag is checked in the version's slot too, so `complete --zz` is an unknown flag (#6088).
   'milestone.archive-quick': { positionals: 3, interleavedPositionals: true, booleanFlags: DRY_RUN },
   // #6724: `milestone next-step <version>` routes the milestone-end step (audit | gap-closure | close); `--ws` is a global flag.
-  'milestone.next-step': { positionals: 3, interleavedPositionals: true, workstreamScoped: true },
+  'milestone.next-step': { positionals: 3, interleavedPositionals: true },
   'milestone.complete': {
     positionals: 3,
     interleavedPositionals: true,
@@ -381,7 +386,6 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     eqFlags: ['milestone'],
     nonEmptyFlags: ['milestone'],
     singleFlags: ['milestone'],
-    workstreamScoped: true,
   },
   'state-snapshot': { positionals: 1 },
   'summary-extract': { positionals: 2, valueFlags: ['fields'] },
@@ -933,7 +937,6 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'gap-analysis': oneWord({
     valueFlags: ['phase-dir', 'phase-req-ids'],
     bareEmptyFlags: ['phase-dir', 'phase-req-ids'],
-    handlerRequiredFlags: ['phase-dir'],
   }),
   // Not interleaved: the text slot takes a word that starts with `--`.
   'generate-slug': { positionals: 2 },
@@ -963,21 +966,18 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     valueFlags: ['input', 'output', 'profile-path'],
     bareEmptyFlags: ['input', 'profile-path'],
     ...valueIfGiven(['output']),
-    handlerRequiredFlags: ['input'],
     ignoredFlags: JSON_FLAG,
   }),
   'profile-questionnaire': oneWord({ valueFlags: ['answers'], ...valueIfGiven(['answers']), ignoredFlags: JSON_FLAG }),
   'generate-dev-preferences': oneWord({
     valueFlags: ['analysis', 'output', 'stack'],
     ...valueIfGiven(['output', 'stack']),
-    handlerRequiredFlags: ['analysis'],
     ignoredFlags: JSON_FLAG,
   }),
   'generate-claude-profile': oneWord({
     valueFlags: ['analysis', 'output'],
     booleanFlags: ['global'],
     ...valueIfGiven(['output']),
-    handlerRequiredFlags: ['analysis'],
     ignoredFlags: JSON_FLAG,
   }),
   'generate-claude-md': oneWord({
@@ -1033,28 +1033,24 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     valueFlags: ['mode', 'observed-fork-base'],
     bareEmptyFlags: ['mode', 'observed-fork-base'],
   }),
-  'worktree.cleanup-wave': noWord({ valueFlags: ['manifest'], handlerRequiredFlags: ['manifest'] }),
+  'worktree.cleanup-wave': noWord({ valueFlags: ['manifest'] }),
   'worktree.create': noWord({
     valueFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root', 'deletions', 'files'],
     ...takesNextToken(['deletions', 'files']),
-    handlerRequiredFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root'],
   }),
   'worktree.reap-orphans': noWord({}),
   'worktree.record-agent': noWord({
     valueFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'files', 'deletions'],
     ...takesNextToken(['files', 'deletions']),
-    handlerRequiredFlags: ['manifest', 'agent-id', 'path', 'branch', 'base'],
   }),
   'worktree.set-baseref': noWord({}),
   'worktree.worker-complete': noWord({
     valueFlags: ['path', 'exit-code', 'note'],
     ...takesNextToken(['note']),
-    handlerRequiredFlags: ['path', 'exit-code'],
   }),
   'worktree.worker-record': noWord({
     valueFlags: ['path', 'pid', 'plan', 'summary-path', 'log-file', 'executor-runtime'],
     ...takesNextToken(['log-file', 'executor-runtime']),
-    handlerRequiredFlags: ['path', 'pid', 'plan', 'summary-path'],
   }),
   // One of the two: the handler checks.
   'worktree.worker-status': noWord({ valueFlags: ['path', 'root'], ...valueIfGiven(['path', 'root']) }),
@@ -1066,7 +1062,6 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     eqFlags: ['kind', 'phase', 'file', 'line', 'description'],
     emptyEqFlags: ['kind', 'phase', 'file', 'line', 'description'],
     nonEmptyFlags: ['file', 'line'],
-    handlerRequiredFlags: ['kind', 'phase', 'description'],
     unknownFlagMessage: 'Unknown flag: {flag}',
   }),
   'windows.fixed': { positionals: 3, interleavedPositionals: true, unknownFlagMessage: 'Unknown flag: {flag}' },
@@ -1089,7 +1084,6 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'eval.score': noWord({
     valueFlags: ['covered', 'total', 'infra'],
     bareEmptyFlags: ['covered', 'total', 'infra'],
-    handlerRequiredFlags: ['covered', 'total', 'infra'],
   }),
   // Every word is text to classify, `--` ones included, so there is no `passthroughAfter`.
   'agent.classify-failure': { positionals: 'rest' },
@@ -1102,10 +1096,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     // Bare, it reads as '' and the handler answers with its usage.
     bareEmptyFlags: ['task-content'],
   },
-  'task.resolve-content': noWord({
-    ...lastWins(['plan', 'task-id']),
-    handlerRequiredFlags: ['plan', 'task-id'],
-  }),
+  'task.resolve-content': noWord(lastWins(['plan', 'task-id'])),
   // Any number of requirement ids.
   'requirements.mark-complete': { positionals: 2, freePositionals: true },
   'requirements.ready-ids': { positionals: 2, freePositionals: true },
@@ -1157,6 +1148,255 @@ for (const verb of [
 ]) {
   DECLARED_VERBS[verb] = { ...DECLARED_VERBS[verb], ignoredFlags: JSON_FLAG };
 }
+
+/** Lays `value` of each listed verb over its spec; a verb that is not declared is a mistake in the list. */
+function declare(entries: ReadonlyArray<readonly [string, Partial<VerbSpec>]>): void {
+  for (const [verb, more] of entries) {
+    if (!Object.hasOwn(DECLARED_VERBS, verb)) throw new Error(`cli-surface: verb "${verb}" is not declared`);
+    DECLARED_VERBS[verb] = { ...DECLARED_VERBS[verb], ...more };
+  }
+}
+
+const ONE = ['<1>'];
+/** A phase, as a word or as `--phase` (#3865). */
+const PHASE_NAMED = ['<1>', 'phase'];
+const PHASE_OR_DIR = ['phase', 'phase-dir'];
+const each = (...names: string[]) => names.map((name) => [name]);
+
+// What each handler refuses to run without (#6053). `requiredFlags` are not repeated here.
+const NEEDS: Record<string, string[][]> = {
+  'assumption-delta.scan': [ONE],
+  'capability.disable': [ONE],
+  'capability.enable': [ONE],
+  'capability.install': [ONE],
+  'capability.remove': [ONE],
+  'capability.set': [ONE],
+  'capability.trust': [ONE],
+  'capability.trust.revoke': [ONE],
+  'capability.update': [['<1>', 'all']],
+  'check.api-coverage-verify-pre': [ONE],
+  'check.evaluation-scope': [['phase', 'phase-dir', 'plan', 'quick']],
+  'check.gap-analysis-plan-post': [ONE],
+  'check.predicate': [['predicate']],
+  'check.prohibition-enforcement': [['<1>', 'json']],
+  'check.tdd-red-evidence': [ONE],
+  'check.tdd-review-checkpoint': [ONE],
+  'check.ui-plan-gate': [ONE],
+  'check.ui-safety-gate': [ONE],
+  'check.verify-command-paths': [['<1>', 'dir']],
+  'check.verify-context-drift': [ONE],
+  'check.verify-failure-directions': [ONE],
+  'check.verify-schema-drift': [ONE],
+  'claude-orchestration.emit-workflow': each('waves', 'run-id'),
+  'claude-orchestration.resolve-wave-dispatch': each('waves', 'run-id'),
+  commit: [['<1>', 'amend']],
+  'commit-to-subrepo': [ONE, ['files']],
+  'config-get': [['<1>', 'all']],
+  'config-save-defaults': [ONE],
+  'config-set': [['<2>']],
+  'config-set-model-profile': [ONE],
+  'context-predicates': [['class', 'prefix', 'contains']],
+  'estimate-check': each('tokens'),
+  'eval.score': each('covered', 'total', 'infra'),
+  'extract-messages': [ONE],
+  'find-phase': [ONE],
+  'frontmatter.get': [ONE],
+  'frontmatter.merge': [ONE, ['data']],
+  'frontmatter.set': [ONE, ['field'], ['value']],
+  'frontmatter.validate': [ONE, ['schema']],
+  'gap-analysis': each('phase-dir'),
+  'generate-claude-profile': each('analysis'),
+  'generate-dev-preferences': each('analysis'),
+  'generate-slug': [ONE],
+  'graphify.query': [ONE],
+  'init.execute-phase': [PHASE_NAMED],
+  'init.plan-phase': [PHASE_NAMED],
+  'init.remove-workspace': [ONE],
+  'init.verify-work': [PHASE_NAMED],
+  'intel.extract-exports': [ONE],
+  'intel.patch-meta': [ONE],
+  'intel.query': [ONE],
+  'lane-evidence-clear': [ONE],
+  'lane-evidence-persist': [['<3>']],
+  'lane-evidence-read': [ONE],
+  'learnings.delete': [ONE],
+  'loop.render-hooks': [ONE],
+  'milestone.archive-quick': [ONE],
+  'milestone.complete': [ONE, ['confirm', 'dry-run']],
+  'milestone.next-step': [ONE],
+  'package-legitimacy.check': [ONE],
+  'phase-plan-index': [ONE],
+  'phase.add': [ONE],
+  'phase.add-batch': [['<1>', 'descriptions']],
+  'phase.complete': [PHASE_NAMED],
+  'phase.insert': [['<2>']],
+  'phase.list-plans': [PHASE_NAMED],
+  'phase.mvp-mode': [ONE],
+  'phase.remove': [ONE],
+  'phase.tdd-applicable': [ONE],
+  'phase.uat-passed': [ONE],
+  'phases.clear': [['confirm']],
+  'pr-subrepo': [['repo'], ['branch'], ONE],
+  'quick-batch.cleanup-entry': each('worktree-path', 'branch', 'expected-base', 'plan-content'),
+  'quick-batch.complete': each('batch', 'quick-id', 'description', 'date', 'commit'),
+  'quick-batch.create': each('file'),
+  'quick-batch.effective-concurrency': each('jobs', 'task-count', 'capacity'),
+  'quick-batch.filter-executed': each('eligible', 'executed'),
+  'quick-batch.merge-eligible': each('wave-order', 'ready'),
+  'quick-batch.merge-routing': each('kind'),
+  'quick-batch.resume': each('batch'),
+  'quick-batch.spawn-plan': each('eligible', 'capacity', 'in-flight'),
+  'quick-batch.update': [['batch'], ['updates', 'head-revision']],
+  'quick-batch.verification-routing': each('status'),
+  'quick-tasks-append': [['task', '<1>']],
+  'record-dispatch-isolation': each('isolation'),
+  'requirements.mark-complete': [ONE],
+  'requirements.ready-ids': [ONE],
+  'research-store.get': [ONE],
+  'research-store.put': [ONE],
+  'resolve-execution': [ONE],
+  'resolve-granularity': [ONE],
+  'resolve-model': [ONE],
+  'review.archive-pass': [PHASE_OR_DIR],
+  'review.check-ids': [PHASE_OR_DIR],
+  'review.id-seed': [PHASE_OR_DIR],
+  'review.open-findings': [PHASE_OR_DIR],
+  'roadmap.annotate-dependencies': [ONE],
+  'roadmap.update-plan-progress': [ONE],
+  'run-with-timeout': [['<2>']],
+  scaffold: [ONE],
+  'select-revert-commits': [['phase', 'plan']],
+  'skills-root': [ONE],
+  'state.add-blocker': [['text', 'text-file']],
+  'state.add-decision': [['summary', 'summary-file']],
+  'state.add-roadmap-evolution': [['note', 'note-file']],
+  'state.begin-phase': each('phase'),
+  'state.milestone-switch': each('milestone'),
+  'state.planned-phase': each('phase'),
+  'state.record-metric': each('phase', 'plan', 'duration'),
+  'state.record-session': [['stopped-at', 'resume-file']],
+  'state.resolve-blocker': each('text'),
+  'state.update': [['<2>']],
+  'summary-extract': [ONE],
+  'task.is-behavior-adding': [['<1>', 'task-content']],
+  'task.resolve-content': each('plan', 'task-id'),
+  'template.fill': [ONE, ['phase']],
+  'template.select': [ONE],
+  'todo.complete': [ONE],
+  'todo.match-phase': [ONE],
+  'uat.classify-coverage': [['summary', 'file']],
+  'uat.complete-session': [ONE],
+  'uat.render-checkpoint': each('file'),
+  'verification.all-summarized': [ONE, ['plan-index', 'filter-active']],
+  'verification.append-audit': [ONE],
+  'verification.fingerprint': [ONE],
+  'verification.resolve-file': [ONE],
+  'verification.status': [ONE],
+  'verify-path-exists': [ONE],
+  'verify-summary': [ONE],
+  'verify.artifacts': [ONE],
+  'verify.commits': [ONE],
+  'verify.context-drift': [ONE],
+  'verify.key-links': [ONE],
+  'verify.phase-completeness': [ONE],
+  'verify.plan-structure': [ONE],
+  'verify.references': [ONE],
+  'verify.schema-drift': [ONE],
+  'windows.append': each('kind', 'phase', 'description'),
+  'windows.fixed': [ONE],
+  'windows.waive': [['<2>']],
+  'workstream.complete': [ONE],
+  'workstream.create': [ONE],
+  'workstream.set': [['<1>', 'clear']],
+  'workstream.status': [ONE],
+  'worktree.cleanup-wave': each('manifest'),
+  'worktree.create': each('manifest', 'agent-id', 'path', 'branch', 'base', 'root'),
+  'worktree.record-agent': each('manifest', 'agent-id', 'path', 'branch', 'base'),
+  'worktree.worker-complete': each('path', 'exit-code'),
+  'worktree.worker-record': each('path', 'pid', 'plan', 'summary-path'),
+  'worktree.worker-status': [['path', 'root']],
+  'write-profile': each('input'),
+};
+declare(Object.entries(NEEDS).map(([verb, needs]) => [verb, { needs }] as const));
+declare([['check.predicate', { callSiteFlags: ['phase-dir', 'phase-number', 'phase-req-ids'] }]]);
+
+// The verbs whose result depends on the active workstream (#4772): each reads or writes under the planning
+// directory or the config that `--ws` selects. A shipped call to one forwards the workstream (R3b).
+export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
+  'agent-skills', 'assumption-delta.scan', 'audit-open', 'audit-open.acknowledge', 'audit-uat',
+  'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.set',
+  'capability.state', 'capability.update', 'check-commit', 'check.api-coverage-verify-pre', 'check.auto-mode',
+  'check.decision-coverage-plan', 'check.decision-coverage-verify', 'check.decision-format',
+  'check.evaluation-scope', 'check.gap-analysis-plan-post', 'check.tdd-review-checkpoint', 'check.ui-plan-gate',
+  'check.ui-safety-gate', 'check.verify-codebase-drift', 'check.verify-command-paths', 'check.verify-context-drift',
+  'check.verify-failure-directions', 'check.verify-schema-drift', 'claude-orchestration.detect-backend',
+  'claude-orchestration.emit-workflow', 'claude-orchestration.resolve-wave-dispatch', 'commit', 'commit-to-subrepo',
+  'config-ensure-section', 'config-get', 'config-new-project', 'config-path', 'config-set',
+  'config-set-model-profile', 'dispatch-capacity', 'dispatch-isolation', 'dispatch-should-flatten', 'docs-init',
+  'drift-guard.authority', 'drift-guard.phase-status', 'drift-guard.severity', 'effort.sync', 'estimate-calibrate',
+  'estimate-calibration', 'estimate-check', 'find-phase', 'gap-analysis', 'generate-claude-md',
+  'generate-claude-profile', 'generate-dev-preferences', 'git.base-branch', 'graphify.build', 'graphify.diff',
+  'graphify.query', 'graphify.status', 'history-digest', 'init.autonomous', 'init.code-review',
+  'init.complete-milestone', 'init.debug', 'init.discuss-phase-assumptions', 'init.docs-update',
+  'init.execute-phase', 'init.ingest-docs', 'init.manager', 'init.map-codebase', 'init.milestone-op',
+  'init.new-milestone', 'init.new-project', 'init.new-workspace', 'init.onboard', 'init.phase-op',
+  'init.plan-phase', 'init.progress', 'init.quick', 'init.quick-batch', 'init.resume', 'init.review', 'init.todos',
+  'init.transition', 'init.update', 'init.verify-work', 'inspect-dispatch-isolation', 'intel.api-surface',
+  'intel.diff', 'intel.query', 'intel.snapshot', 'intel.status', 'intel.update', 'intel.validate', 'list-seeds',
+  'loop.render-hooks', 'migrate-config', 'milestone.archive-quick', 'milestone.complete', 'milestone.next-step',
+  'milestone.release-tags', 'phase-plan-index', 'phase.add', 'phase.add-batch', 'phase.complete', 'phase.insert',
+  'phase.list-plans', 'phase.mvp-mode', 'phase.next-decimal', 'phase.remove', 'phase.tdd-applicable',
+  'phase.uat-passed', 'phases.clear', 'phases.list', 'planning.inspect', 'pr-subrepo', 'progress.bar',
+  'quick-batch.complete', 'quick-batch.create', 'quick-batch.resume', 'quick-batch.update', 'quick-tasks-append',
+  'quick-tasks-migrate', 'refactor.accept', 'refactor.decline', 'refactor.evaluate', 'refactor.status',
+  'requirements.mark-complete', 'requirements.revert-phase', 'resolve-agent', 'resolve-dispatch-type',
+  'resolve-execution', 'resolve-granularity', 'resolve-model', 'review-lane.availability',
+  'review-lane.dispatch-step', 'review-lane.explicit-from-argv', 'review-lane.flags', 'review-lane.invoke',
+  'review-lane.plan', 'review-lane.sections', 'review.check-ids', 'review.id-seed', 'review.open-findings',
+  'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.milestone-scope',
+  'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate', 'scaffold', 'smart-entry',
+  'stamp-codebase-map', 'state-snapshot', 'state.add-blocker', 'state.add-decision', 'state.add-roadmap-evolution',
+  'state.advance-plan', 'state.begin-phase', 'state.complete-phase', 'state.get', 'state.json', 'state.load',
+  'state.milestone-switch', 'state.patch', 'state.planned-phase', 'state.prune', 'state.rebuild',
+  'state.record-metric', 'state.record-session', 'state.resolve-blocker', 'state.session-resume',
+  'state.signal-resume', 'state.signal-waiting', 'state.sync', 'state.update', 'state.update-progress',
+  'state.validate', 'stats.json', 'teams-status', 'template.fill', 'todo.match-phase', 'uat.complete-session',
+  'uat.render-checkpoint', 'validate.agents', 'validate.consistency', 'validate.context', 'validate.health',
+  'verification.all-summarized', 'verification.status', 'verify.codebase-drift', 'verify.context-drift',
+  'verify.phase-completeness', 'verify.schema-drift', 'write-profile',
+] as string[]);
+
+/** The other verbs: the answer is the same with and without a workstream. */
+export const WORKSTREAM_INDEPENDENT: readonly string[] = deepFreeze([
+  'agent.classify-failure', 'capability.outdated', 'capability.remove', 'capability.trust', 'capability.trust.list',
+  'capability.trust.revoke', 'check.predicate', 'check.prohibition-enforcement', 'check.tdd-red-evidence',
+  'classify-confidence', 'commit-docs-guard.disable', 'commit-docs-guard.enable', 'config-save-defaults',
+  'context-predicates', 'current-timestamp', 'detect-custom-files', 'eval.score', 'extract-messages', 'from-gsd2',
+  'frontmatter.get', 'frontmatter.merge', 'frontmatter.set', 'frontmatter.validate', 'generate-slug',
+  'ingest-docs.cycle-check', 'init.list-workspaces', 'init.remove-workspace', 'intel.extract-exports',
+  'intel.patch-meta', 'lane-evidence-clear', 'lane-evidence-persist', 'lane-evidence-read', 'learnings.copy',
+  'learnings.delete', 'learnings.list', 'learnings.prune', 'learnings.query', 'list-todos',
+  'normalize-test-command', 'package-legitimacy.check', 'profile-questionnaire', 'profile-sample',
+  'project-context', 'project-instruction-file', 'prompt-budget', 'quick-batch.cleanup-entry',
+  'quick-batch.effective-concurrency', 'quick-batch.filter-executed', 'quick-batch.merge-eligible',
+  'quick-batch.merge-routing', 'quick-batch.parse-args', 'quick-batch.spawn-plan',
+  'quick-batch.verification-routing', 'record-dispatch-isolation', 'requirements.ready-ids', 'research-plan',
+  'research-store.get', 'research-store.put', 'resolve-package-manager', 'restore-custom-files',
+  'review-scope.append', 'review-scope.carry', 'review-scope.select', 'review.archive-pass', 'run-with-timeout',
+  'runtime-identity', 'scan-sessions', 'select-revert-commits', 'skill-manifest', 'skills-root', 'state.sessions',
+  'summary-extract', 'task.is-behavior-adding', 'task.resolve-content', 'template.select', 'todo.complete',
+  'uat.classify-coverage', 'update-context', 'user-story.validate', 'verification.append-audit',
+  'verification.fingerprint', 'verification.resolve-file', 'verify-path-exists', 'verify-summary',
+  'verify.artifacts', 'verify.commits', 'verify.key-links', 'verify.plan-structure', 'verify.references',
+  'websearch', 'windows.append', 'windows.fixed', 'windows.status', 'windows.waive', 'workstream.complete',
+  'workstream.create', 'workstream.get', 'workstream.list', 'workstream.progress', 'workstream.set',
+  'workstream.status', 'worktree.base-check', 'worktree.cleanup-wave', 'worktree.create', 'worktree.reap-orphans',
+  'worktree.record-agent', 'worktree.set-baseref', 'worktree.worker-complete', 'worktree.worker-record',
+  'worktree.worker-status',
+] as string[]);
+
+declare(WORKSTREAM_DEPENDENT.map((verb) => [verb, { workstreamScoped: true }] as const));
+declare(WORKSTREAM_INDEPENDENT.map((verb) => [verb, { workstreamScoped: false }] as const));
 
 export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze(DECLARED_VERBS);
 

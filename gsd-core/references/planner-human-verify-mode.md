@@ -1,6 +1,8 @@
 # Planner — Human Verification Mode
 
-> Loaded by `gsd-planner` when deciding whether to emit `<task type="checkpoint:human-verify">` tasks. Get the mode: `gsd_run query config-get workflow.human_verify_mode --raw --default end-of-phase ${GSD_WS:+--ws=${GSD_WS##* }}` (`end-of-phase` is the default since #3309).
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
+> Loaded by `gsd-planner` when deciding whether to emit `<task type="checkpoint:human-verify">` tasks. Get the mode: `: "${GSD_WS?}"; gsd_run query config-get workflow.human_verify_mode --raw --default end-of-phase ${GSD_WS:+--ws=${GSD_WS##* }}` (`end-of-phase` is the default since #3309).
 
 ## The two modes
 

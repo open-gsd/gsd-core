@@ -91,6 +91,7 @@ const DOCS_GUARD_EXEMPT_BASELINE = [
   'shipped-find-replacements.test.cjs',
   'shipped-reference-cites.test.cjs',
   'state-write-path-drift-guard.test.cjs',
+  'state.process.test.cjs',
   'state.test.cjs',
   'verification-status.test.cjs',
   'worktree-safety.test.cjs',
@@ -259,6 +260,9 @@ const DOCS_GUARD_EXEMPT_DOCS_PATHS = {
   'state-write-path-drift-guard.test.cjs': [
     'docs/adr/3408-state-write-path-preservation.md', 'docs/adr/3473-enforcement-by-construction.md',
   ],
+  // #7461: docs/CONFIGURATION.md is cited in a comment of a sub_repos case; the
+  // one file read is the STATE.md of a temporary project.
+  'state.process.test.cjs': ['docs/CONFIGURATION.md'],
   // #4186: the record-session usage-contract test cites the documented
   // signature in docs/CLI-TOOLS.md in its explanatory comment.
   'state.test.cjs': ['docs/CLI-TOOLS.md', 'docs/CONFIGURATION.md', 'docs/reference/state-md.md'],

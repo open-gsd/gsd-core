@@ -12,6 +12,8 @@ Read all files referenced by the invoking prompt's execution_context before star
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 <step name="initialize" priority="first">
 
 ## 1. Initialize
@@ -39,7 +41,7 @@ Parse JSON for: `milestone_version`, `milestone_name`, `phase_count`, `completed
 - `manager_flags.plan` — appended to plan agent init command
 - `manager_flags.execute` — appended to execute agent init command
 
-These are empty strings by default. Set via: `gsd_run query config-set manager.flags.discuss "--auto --analyze"`
+These are empty strings by default. Set via: `: "${GSD_WS?}"; gsd_run query config-set manager.flags.discuss "--auto --analyze" ${GSD_WS:+--ws=${GSD_WS##* }}`
 
 **If error:** Display the error message and exit.
 
@@ -264,7 +266,8 @@ If the phase folder has a `*-CONTEXT-DRAFT.md` and no CONTEXT.md, the discussion
 Planning runs autonomously. **First resolve whether background dispatch is safe.** Background dispatch is only safe on a runtime where a backgrounded agent can still nest the pipeline's subagents (plan-checker / worktree executors / verifier). This is determined from the documentation-sourced dispatch capability in the registry (#1708); Claude Code's backgrounded agents have no `Agent`/`Task` tool, and every other runtime either prohibits nested subagents or disables them by default. So run **inline** everywhere except where `dispatch-should-flatten` returns `false`.
 
 ```bash
-FLATTEN=$(gsd_run query dispatch-should-flatten --raw 2>/dev/null || echo "true")
+: "${GSD_WS?}"
+FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
 **If `FLATTEN` is `false`:** Spawn a background agent that delegates to the Skill pipeline with any configured flags:
@@ -318,7 +321,8 @@ If it printed `PLANNING STOPPED`, handle it as step 5 does; otherwise loop back 
 Execution runs autonomously. **First resolve whether background dispatch is safe.** Background dispatch is only safe on a runtime where a backgrounded agent can still nest the pipeline's subagents (plan-checker / worktree executors / verifier). This is determined from the documentation-sourced dispatch capability in the registry (#1708); Claude Code's backgrounded agents have no `Agent`/`Task` tool, and every other runtime either prohibits nested subagents or disables them by default. So run **inline** everywhere except where `dispatch-should-flatten` returns `false`.
 
 ```bash
-FLATTEN=$(gsd_run query dispatch-should-flatten --raw 2>/dev/null || echo "true")
+: "${GSD_WS?}"
+FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
 **If `FLATTEN` is `false`:** Spawn a background agent that delegates to the Skill pipeline with any configured flags:

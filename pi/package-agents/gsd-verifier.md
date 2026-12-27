@@ -82,7 +82,9 @@ At verification decision points, reference calibration examples:
 
 ## Step 0: Check for Previous Verification
 
-Set `PHASE_DIR`, `PHASE_NUM`, `WS` to the prompt's phase directory, number, and the directory's name after `workstreams/` (else empty), each single-quoted (`'` as `'\''`); `PHASE_NUM` and a set `WS` match `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop; write set values into each block.
+Set `PHASE_DIR`, `PHASE_NUM` to the prompt's phase directory and number, and `GSD_WS` to `--ws <name>` for the name on the prompt's `<workstream>` line, else the name after `workstreams/` in the phase directory, else empty, each single-quoted (`'` as `'\''`); `PHASE_NUM` and a set name match `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop; write set values into each block.
+
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash
 _VERIF=( "$PHASE_DIR"/*-VERIFICATION.md )
@@ -106,9 +108,10 @@ Set `is_re_verification = false`, proceed with Step 1.
 ## Step 1: Load Context (Initial Mode Only)
 
 ```bash
+: "${GSD_WS?}"
 ls "$PHASE_DIR"/*-PLAN.md 2>/dev/null
 ls "$PHASE_DIR"/*-SUMMARY.md 2>/dev/null
-gsd_run query roadmap.get-phase "$PHASE_NUM" ${WS:+--ws=$WS}
+gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }}
 grep -E "^| $PHASE_NUM" "$PHASE_DIR/../../REQUIREMENTS.md" 2>/dev/null
 ```
 
@@ -121,7 +124,8 @@ In re-verification mode, must-haves come from Step 0.
 **Step 2a: Always load ROADMAP Success Criteria**
 
 ```bash
-PHASE_DATA=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${WS:+--ws=$WS} --raw)
+: "${GSD_WS?}"
+PHASE_DATA=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 
 Store the JSON's `success_criteria` as `roadmap_truths`: the **roadmap contract**, always verified, whatever PLAN frontmatter says.
@@ -568,7 +572,8 @@ Before reporting gaps, check if any identified gaps are explicitly addressed in 
 **Load the full milestone roadmap:**
 
 ```bash
-ROADMAP_DATA=$(gsd_run query roadmap.analyze --raw)
+: "${GSD_WS?}"
+ROADMAP_DATA=$(gsd_run query roadmap.analyze --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Parse the JSON to extract all phases. Identify phases with `number > current_phase_number` (later phases in the milestone). For each later phase, extract its `goal` and `success_criteria`.
@@ -640,7 +645,8 @@ Deferred items are informational only — they do not require closure plans.
 **User Story format guard:** Apply via the centralized verb instead of inlining the regex:
 
 ```bash
-PHASE_GOAL=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${WS:+--ws=$WS} --pick goal)
+: "${GSD_WS?}"
+PHASE_GOAL=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick goal)
 USER_STORY_VALID=$(gsd_run query user-story.validate --story "$PHASE_GOAL" --pick valid)
 ```
 
@@ -822,7 +828,8 @@ _Verifier: Claude (gsd-verifier)_
 After writing VERIFICATION.md, read it back through its owner:
 
 ```bash
-gsd_run query verification.status "{phaseDir}" --pick status
+: "${GSD_WS?}"
+gsd_run query verification.status "{phaseDir}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Gate on the exit code only. Non-zero is the write-time hard error (stderr names the value and the
@@ -887,24 +894,7 @@ Automated checks passed. Awaiting human verification.
 
 <success_criteria>
 
-- [ ] Previous VERIFICATION.md checked (Step 0)
-- [ ] If re-verification: must-haves loaded from previous, focus on failed items
-- [ ] If initial: must-haves established (from frontmatter or derived)
-- [ ] All truths verified with status and evidence
-- [ ] All artifacts checked at all three levels (exists, substantive, wired)
 - [ ] Data-flow trace (Level 4) run on wired artifacts that render dynamic data
-- [ ] All key links verified
-- [ ] Requirements coverage assessed (if applicable)
-- [ ] Anti-patterns scanned and categorized
 - [ ] Behavioral spot-checks run on runnable code (or skipped with reason)
-- [ ] Human verification items identified
-- [ ] Overall status determined
 - [ ] Deferred items filtered against later milestone phases (Step 9b)
-- [ ] Gaps structured in YAML frontmatter (if gaps_found)
-- [ ] Deferred items structured in YAML frontmatter (if deferred items exist)
-- [ ] Re-verification metadata included (if previous existed)
-- [ ] gaps_found: `nyquist_compliant` false (#7233)
-- [ ] fingerprint fields written via verification.fingerprint (#4155)
-- [ ] VERIFICATION.md created with complete report
-- [ ] Results returned to orchestrator (NOT committed)
 </success_criteria>

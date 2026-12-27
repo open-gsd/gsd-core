@@ -21,7 +21,7 @@ const TABLE = 'gsd-core/bin/lib/markdown-table.cjs';
 
 // The one owner read of a phase, stopping on a failure, and the read of its answer's `field` into `name`, stopping on a
 // failure.
-const OWNER_READ = /^VERIFICATION=\$\(gsd_run query verification\.status "[^"\n]+"\) \|\| \{ [^\n]*exit 1; \}$/m;
+const OWNER_READ = /^VERIFICATION=\$\(gsd_run query verification\.status "[^"\n]+" \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\) \|\| \{ [^\n]*exit 1; \}$/m;
 const OWNER_CALL = /gsd_run query verification\.status\b/g;
 // #6978: the phase lookup, scoped to the audited milestone (its version as the quoted v-prefixed `VERSION`), stopping
 // on a failure; and a filter of its answer by archive (a `case` on PHASE_DIR, or a milestone-archive glob).
