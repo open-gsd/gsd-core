@@ -1316,6 +1316,11 @@
       "required": [
         "job"
       ],
+      "needs": [
+        [
+          "job"
+        ]
+      ],
       "workstreamScoped": false,
       "nonEmpty": [
         "job",
@@ -1335,6 +1340,11 @@
       },
       "required": [
         "job"
+      ],
+      "needs": [
+        [
+          "job"
+        ]
       ],
       "workstreamScoped": false,
       "nonEmpty": [
@@ -1360,6 +1370,20 @@
         "phase",
         "plan",
         "verify"
+      ],
+      "needs": [
+        [
+          "expected"
+        ],
+        [
+          "phase"
+        ],
+        [
+          "plan"
+        ],
+        [
+          "verify"
+        ]
       ],
       "workstreamScoped": false,
       "nonEmpty": [
