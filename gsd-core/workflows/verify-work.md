@@ -103,12 +103,24 @@ Record the union of `produces` artefact names declared by the active step entrie
 ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `loop-hook-dispatch.md` § `gate`. Set `hook_check_query` to that validated value in the block below.
 
 Resolve active gate hooks from `VERIFY_PRE_HOOKS_JSON` where `kind == "gate"`.
-For each active gate hook, run its declared check (a `check.query` gate runs
-`gsd_run check ${hook.check.query} "${PHASE_DIR}" --raw`; a `predicate` gate
-runs `gsd_run check predicate --predicate '<hook.check.predicate as JSON>' --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --raw`):
+For each active gate hook, run its declared check. A `check.query` gate runs `gsd_run check ${hook.check.query}`:
 
 ```bash
 GATE_RESULT=$(gsd_run check "${hook_check_query}" "${PHASE_DIR}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null || echo "false")
+```
+
+A `predicate` gate runs the block below (`PHASE_REQ_IDS` comes from `init.execute-phase`; empty when null):
+
+```bash
+# same shell as the block above: gsd_run is already defined by its preamble
+: "${GSD_WS?}"
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+<hook.check.predicate as compact one-line JSON>
+GSD_PREDICATE_END
+PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
+PHASE_REQ_IDS=$(gsd_run query init.execute-phase "${PHASE_NUMBER}" --pick phase_req_ids ${GSD_WS:+--ws=${GSD_WS##* }}) &&
+GATE_RESULT=$(gsd_run check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null || echo "false")
 ```
 
@@ -124,10 +136,7 @@ GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null ||
   `⚠ {hook.capId} advisory: {GATE_RESULT.message}` and continue. For any gate
   with `block == false`: continue silently.
 
-Example — the `ai-integration` capability's `api-coverage.verify-pre` gate
-(when `workflow.api_coverage_gate` is on) blocks here if the phase integrates an
-external API without a decided COVERAGE.md matrix. Present its `message` and
-point the user at producing COVERAGE.md before re-running verification.
+E.g. `api-coverage.verify-pre` (`workflow.api_coverage_gate`) blocks here on an external API with no decided COVERAGE.md matrix: point the user at producing COVERAGE.md.
 </step>
 
 <step name="check_active_session">
@@ -262,12 +271,10 @@ The cold-start smoke test injection below still applies in `coverage` mode.
 Otherwise, for each artefact name in it, locate the artefact the producing step wrote under
 `$PHASE_DIR` and merge its checkpoints into the test list **additively**.
 
-**The artefact contract.** A consumable artefact is a Markdown file holding a list of checkpoint
-entries in the **same shape `extract_tests` already emits and `create_uat_file` already consumes** —
-each entry a `name` (brief test name) and an `expected` (specific, user-observable outcome).
-Nothing else is read: extra fields are ignored, not an error. There is no new schema and no new
-parser — a producing step writes what a checkpoint already looks like. An artefact that yields zero
-parseable entries is treated exactly like an absent one (see below).
+**The artefact contract.** A consumable artefact is a Markdown file of checkpoint entries in the
+**shape `extract_tests` emits and `create_uat_file` consumes**: each a `name` (brief test name) and
+an `expected` (specific, user-observable outcome). There is no other schema; extra fields are
+ignored. An artefact with zero parseable entries counts as absent (see below).
 
 Merge rules:
 
@@ -282,7 +289,7 @@ Merge rules:
   user and derive normally — **never drop a deliverable and never block UAT over it.**
 - Merged entries are added to, never subtracted from, what `coverage:` classification and the
   prose fallback produce. An `auto_passed[]` entry stays un-presented; a `present[]` entry stays a
-  human checkpoint. This seam can deepen UAT, not suppress it.
+  human checkpoint.
 - Deduplicate against already-derived checkpoints by `name`, keeping the earlier entry's
   `expected` text so a produced artefact cannot silently rewrite a criterion.
 
@@ -318,7 +325,7 @@ Then **prepend** this test to the test list:
 - name: "Cold Start Smoke Test"
 - expected: "Kill any running server/service. Clear ephemeral state (temp DBs, caches, lock files). Start the application from scratch. Server boots without errors, any seed/migration completes, and a primary query (health check, homepage load, or basic API call) returns live data."
 
-This catches bugs that only manifest on fresh start — race conditions in startup sequences, silent seed failures, missing environment setup — which pass against warm state but break in production.
+This catches startup-only bugs that warm state hides.
 </step>
 
 <step name="create_uat_file">
@@ -492,7 +499,7 @@ Exact resume-announcement wording: `gsd-core/workflows/verify-work/detail/elabor
 <step name="complete_session">
 **Complete testing:**
 
-**Count results** (for routing below — the completion verb computes the persisted `status` itself, #5105 R1):
+**Count results** (for routing; the verb below computes `status`, #5105 R1):
 - `pending_count`: tests with `result: [pending]`
 - `blocked_count`: tests with `result: blocked`
 - `skipped_no_reason`: tests with `result: skipped` and no `reason` field
@@ -509,7 +516,7 @@ gsd_run query uat.complete-session "$uat_path" --message "test({phase_num}): com
 
 `changed: false` → announce that the session was already complete and nothing was written or committed. `changed: true` → the UAT file (frontmatter `status`, `updated`, `## Current Test`) was written and committed in one step.
 
-**If the UAT file has a non-empty `## Deferred Follow-Ups` section,** those items are currently visible only inside this phase's `*-UAT.md` — offer to promote them to the roadmap backlog (#4546; reuses `next.md`'s `prior_phase_completeness` entry mechanism):
+**If the UAT file has a non-empty `## Deferred Follow-Ups` section,** those items are currently visible only inside this phase's `*-UAT.md` — offer to promote them to the roadmap backlog (#4546):
 
 ```
 Deferred follow-ups recorded: {N}
@@ -728,8 +735,6 @@ All tests passed. Phase {phase} marked complete.
 
 <step name="scan_phase_artifacts">
 Run phase artifact scan to surface any open items before marking phase verified:
-
-`audit-open` is CJS-only until registered on `gsd_run query`:
 
 ```bash
 : "${GSD_WS?}"

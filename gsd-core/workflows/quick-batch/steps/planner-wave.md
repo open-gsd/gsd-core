@@ -149,8 +149,8 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    this is the single, additive `quick-batch update` verb, never a second
    writer): for each item that produced a PLAN.md this round, read its
    `depends_on`/`files_modified` via
-   `gsd_run query frontmatter.get "${item_dir}/${quick_id}-PLAN.md" depends_on`
-   and `... files_modified`, then write the array described below to a temp file
+   `gsd_run query frontmatter.get '{item_dir}/{quick_id}-PLAN.md' depends_on`
+   (the path single-quoted, `'` as `'\''`) and `... files_modified`, then write the array described below to a temp file
    with the Write tool (never into shell code). Set `LAYER_UPDATES_FILE` to its path.
 
    Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
