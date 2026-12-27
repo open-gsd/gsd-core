@@ -204,7 +204,8 @@ For the annotated (`--context quick`) render:
   - A `query` gate gets those two flags. No core check answers a gate for a quick task in this
     version: given the flags, each exits non-zero, so the gate follows its `onError`.
   - A `predicate` gate gets neither the phase flags nor the quick ones: run
-    `gsd_run check predicate --predicate '<json>' --raw`. Nothing tells it which task it runs for
+    `gsd_run check predicate` with the gate's JSON as the one value of `--predicate`, and `--raw`,
+    nothing else. Nothing tells it which task it runs for
     (every `GSD_GATE_PHASE_*` value is empty, and an artifact kind looks in the project root), so it
     can check the checkout, not the task.
   - An `agentVerdict` gate gets `quickContext` as a `<quick_context>` block at the start of its

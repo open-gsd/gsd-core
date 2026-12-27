@@ -489,9 +489,6 @@
   "scripts/lint-package-identity-drift.cjs": {
     "block": 1
   },
-  "scripts/lint-phase-arg-assignment.cjs": {
-    "block": 1
-  },
   "scripts/lint-phase-enumeration-drift.cjs": {
     "block": 1
   },
@@ -511,12 +508,6 @@
     "block": 4
   },
   "scripts/lint-planning-snapshot-bypass-drift.cjs": {
-    "block": 1
-  },
-  "scripts/lint-portable-grep.cjs": {
-    "block": 1
-  },
-  "scripts/lint-portable-timeout.cjs": {
     "block": 1
   },
   "scripts/lint-pr-branch-pattern-drift.cjs": {
