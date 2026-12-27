@@ -479,7 +479,7 @@ PHASE_NAME=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PH
 gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${PHASE_NAME}" --plans "${LIVE_PLAN_COUNT}"
 ```
 
-If this block fails, stop: report the error and ask the user to fix it and rerun. Print no banner
+If this block fails, stop: report the error; the user fixes it and reruns. Print no banner
 or `CONVERGENCE_STATUS` line.
 
 Display:
