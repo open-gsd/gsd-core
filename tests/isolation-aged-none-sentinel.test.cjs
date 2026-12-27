@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #5479 — a recorded sequential degrade (`none`) was forgotten once the sentinel was older than
  * SENTINEL_STALE_MS: the next flag-less executor dispatch of the same phase was denied because the
@@ -201,7 +204,7 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
   after(() => { cleanup(root); cleanup(project); });
 
   const env = (extra) => isolatedEnv({
-    home: root, override: { GSD_HOME: root, RUNTIME_DIR: REPO.replace(/\\/g, '/'), CLAUDE_ENV_FILE: '', ...extra },
+    home: root, override: { GSD_WS: '', GSD_HOME: root, RUNTIME_DIR: REPO.replace(/\\/g, '/'), CLAUDE_ENV_FILE: '', ...extra },
   });
 
   // The harness sources the gate's bash fences, and Part 1 extracts plan fields with jq. Skip (never pass

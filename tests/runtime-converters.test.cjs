@@ -1668,9 +1668,10 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
   // actually learned, the same shape the execution-side isolation gate uses.
   // Pinned as two invariants rather than one long literal so that reformatting
   // the block does not fail the test while a semantic regression still does.
-  const ISOLATION_LINE = '_INSPECTED_RAW=$(gsd_run query inspect-dispatch-isolation --raw 2>/dev/null)';
+  // The read may carry the workstream argument between `--raw` and the redirect.
+  const ISOLATION_LINE = /_INSPECTED_RAW=\$\(gsd_run query inspect-dispatch-isolation --raw(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})? 2>\/dev\/null\)/;
   const ISOLATION_RESOLVED_FLAG = 'INSPECTED_RESOLVED';
-  const ISOLATION_COLLAPSING_FALLBACK = /inspect-dispatch-isolation --raw 2>\/dev\/null \|\| echo/;
+  const ISOLATION_COLLAPSING_FALLBACK = /inspect-dispatch-isolation --raw[^\n]*2>\/dev\/null \|\| echo/;
   const readWorkflow = (wf) =>
     fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', wf), 'utf8');
 
@@ -1749,7 +1750,7 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       for (const wf of RUNTIME_BRANCH_WORKFLOWS) {
         const src = readWorkflow(wf);
         assert.ok(
-          src.includes(ISOLATION_LINE),
+          ISOLATION_LINE.test(src),
           `${wf}: missing the canonical inspect-dispatch-isolation read (fail-closes unknown/undocumented to none)`,
         );
         // Major 3: fail-closed is right; reporting the failure AS a capability
@@ -1806,9 +1807,10 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       // the assertion is on the transformation's output.
       for (const rt of NON_CLAUDE_RUNTIMES) {
         for (const wf of RUNTIME_BRANCH_WORKFLOWS) {
-          const out = conversion._applyRuntimeRewrites(readWorkflow(wf), rt, `$HOME/.${rt}/`, true, undefined);
+          const src = readWorkflow(wf);
+          const out = conversion._applyRuntimeRewrites(src, rt, `$HOME/.${rt}/`, true, undefined);
           assert.ok(
-            out.includes(ISOLATION_LINE),
+            out.includes(src.match(ISOLATION_LINE)[0]),
             `${rt}/${wf}: the inspect-dispatch-isolation read must not be rewritten by per-runtime stamping`,
           );
         }

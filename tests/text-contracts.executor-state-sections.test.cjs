@@ -14,6 +14,8 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const textContracts = require('../scripts/static-checks/text-contracts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
+const { WORKSTREAM_SENTENCE } = require('../scripts/lib/shipped-bindings.cjs');
+
 const CONTRACT = 'executor-state-sections';
 const REFERENCE = 'gsd-core/references/executor-state-sections.md';
 const AGENT = 'agents/gsd-executor.md';
@@ -101,7 +103,7 @@ describe('executor-state-sections (#6388)', () => {
       (text) => swapFirst('```bash\nIFS= read -rd', `${INCLUDE}\n\`\`\`bash\nIFS= read -rd`)(swap(`\n${INCLUDE}\n`, '\n')(text)),
       /init_context must include the read block after GSD_WS is set/],
     ["the workstream line gone from load_project_state", AGENT,
-      swap('If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).\n', ''), /must start its shell with the prompt's workstream line/],
+      swap(`${WORKSTREAM_SENTENCE}\n`, ''), /load_project_state must say how to set GSD_WS/],
     ['init.execute-phase in load_project_state without --ws', AGENT,
       swap('init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}"', 'init.execute-phase "${PHASE}"'), /must forward GSD_WS to init\.execute-phase/],
     ['the GSD_WS parse gone from init_context', EXECUTE_PLAN, swap(WS_PARSE_LINE, 'WS=$(echo -E " $GSD_ARGS " | tr -s'), /init_context must parse --ws into GSD_WS/],
@@ -116,7 +118,7 @@ describe('executor-state-sections (#6388)', () => {
     ['the workstream line twice in the execute-phase harness prompt', EXECUTE_PHASE, appendLine(WS_LINE), /harness executor prompt must carry the workstream line/],
     ['the workstream line gone from the isolation-dispatch prompt', ISOLATION, swap(`${WS_LINE}\n`, ''), /process-spawn executor prompt must carry the workstream line/],
     ['{GSD_WS} dropped from the isolation-dispatch substitution list', ISOLATION,
-      swap("`{worker_note}` and `{GSD_WS}` (your own `GSD_WS`: `--ws <name>`, or empty)", '`{worker_note}`'), /must list \{GSD_WS\} with the placeholders/],
+      swap("`{worker_note}` and `{GSD_WS}` (your own `GSD_WS`: `--ws <name>`, or empty; the prompt template only)", '`{worker_note}`'), /must list \{GSD_WS\} with the placeholders/],
     ["the workstream line gone from execute-plan's Pattern A prompt", EXECUTE_PLAN,
       swap('execute plan at [path], `' + WS_LINE + '`, autonomous,', 'execute plan at [path], autonomous,'), /Pattern A's executor prompt must carry the workstream line/],
     ["the workstream line gone from execute-plan's segment prompt", EXECUTE_PLAN,

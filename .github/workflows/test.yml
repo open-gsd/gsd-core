@@ -197,7 +197,7 @@ jobs:
         with:
           persist-credentials: true
           token: ${{ github.token }}
-          # #3677: lint:ci runs scripts/lint-removed-but-needed.cjs, which diffs
+          # #3677: lint:ci:checks runs scripts/lint-removed-but-needed.cjs, which diffs
           # `origin/<base>...HEAD` (<base> = GITHUB_BASE_REF, default `next`). It
           # hard-fails under CI when that ref is unresolvable, and a depth-1
           # checkout has neither origin/<base> nor a merge base. fetch-depth: 0
@@ -217,13 +217,39 @@ jobs:
       # lint scripts) require() the built modules — so build them explicitly.
       - name: Build runtime lib (required by lint scripts)
         run: npm run build:lib
-      # Single orchestrated lint entry point (npm run lint:ci) so local and CI
-      # always run the identical set. It composes `npm run lint`, keeping one
+      # `npm run lint:ci`, the local entry point, is this step's lint:ci:checks
+      # followed by lint:installs, which the lint-installs job runs (#7539;
+      # tests/ci-conformance-pr-gating.test.cjs keeps the two jobs and lint:ci
+      # equal). It composes `npm run lint`, keeping one
       # eslint invocation home; the --cache flag inside it is a no-op in CI
       # (node_modules/.cache is never restored) but still speeds local runs.
       # Each sub-lint prints its own banner, so a failure identifies itself.
       - name: Lint — all (ESLint, skill deps, test-file count, command contract, PR checks, legacy name, regression-test names, resolution-provenance)
-        run: npm run lint:ci
+        run: npm run lint:ci:checks
+
+  # #7539: the check that installs every runtime (#6054) runs beside lint-tests,
+  # which it pushed over its five minutes. It reads the checkout only, so it
+  # needs no git history.
+  lint-installs:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+          token: ${{ github.token }}
+      - name: Set up Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
+        with:
+          node-version: 24
+      - name: Install dev dependencies
+        run: npm ci --ignore-scripts
+      # The installer requires the built modules, which --ignore-scripts skips.
+      - name: Build runtime lib (required by the installer)
+        run: npm run build:lib
+      - name: Lint — install every runtime and check the command forms
+        run: npm run lint:installs
 
   # #3751 (decision 1): provision the claude CLI so plugin-manifest's C2 tier
   # (`claude plugin validate --strict`) is a real CI gate instead of a
@@ -1078,6 +1104,7 @@ jobs:
       - next-health
       - changes
       - lint-tests
+      - lint-installs
       - test
       - test-inert
       - test-conformance
@@ -1095,6 +1122,7 @@ jobs:
           PRODUCT_CHANGED: ${{ needs.changes.outputs.product_changed }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           LINT_RESULT: ${{ needs.lint-tests.result }}
+          LINT_INSTALLS_RESULT: ${{ needs.lint-installs.result }}
           TEST_RESULT: ${{ needs.test.result }}
           TEST_CONFORMANCE_RESULT: ${{ needs.test-conformance.result }}
           INERT_RESULT: ${{ needs.test-inert.result }}
@@ -1108,6 +1136,7 @@ jobs:
           echo "product_changed=$PRODUCT_CHANGED"
           echo "changes=$CHANGES_RESULT"
           echo "lint-tests=$LINT_RESULT"
+          echo "lint-installs=$LINT_INSTALLS_RESULT"
           echo "test=$TEST_RESULT"
           echo "test-conformance=$TEST_CONFORMANCE_RESULT"
           echo "test-inert=$INERT_RESULT"
@@ -1141,6 +1170,11 @@ jobs:
 
           if [ "$LINT_RESULT" != "success" ]; then
             echo "::error::lint-tests did not pass"
+            exit 1
+          fi
+
+          if [ "$LINT_INSTALLS_RESULT" != "success" ]; then
+            echo "::error::lint-installs did not pass"
             exit 1
           fi
 

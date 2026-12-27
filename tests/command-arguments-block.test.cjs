@@ -2,8 +2,8 @@
  * #4780 — every argument-taking command/skill template must carry a standing,
  * delimited `<arguments>$ARGUMENTS</arguments>` block so the model can tell the
  * user's typed text from template prose, and so an empty invocation is visibly
- * empty. This is the parity guard: it fails when any template references
- * `$ARGUMENTS` (or declares an `argument-hint`) without the block.
+ * empty. Rule R8 of lint-shipped-contract checks the templates; these tests run
+ * what the block is for: the converters, the round trip and the quoted heredocs.
  */
 
 const { describe, test } = require('node:test');
@@ -59,39 +59,8 @@ function listCommands() {
     .map((f) => ({ file: f, text: fs.readFileSync(path.join(COMMANDS_DIR, f), 'utf8') }));
 }
 
-describe('#4780 argument-taking templates carry the standing <arguments> block', () => {
+describe('#4780 a template hands the typed text to a shell as data', () => {
   const commands = listCommands();
-  const argTaking = commands.filter((c) => takesArguments(c.text));
-
-  test('the set of argument-taking templates is non-trivial (guards against an empty glob)', () => {
-    assert.ok(argTaking.length >= 40, `found only ${argTaking.length} argument-taking templates`);
-  });
-
-  test('every argument-taking template carries the standing block', () => {
-    const failures = argTaking
-      .map((c) => ({ file: c.file, v: blockViolations(c.text) }))
-      .filter((r) => r.v.length > 0)
-      .map((r) => `${r.file}: ${r.v.join('; ')}`);
-    assert.deepEqual(failures, []);
-  });
-
-  test('argument-free templates are not required to carry a block', () => {
-    const free = commands.filter((c) => !takesArguments(c.text));
-    for (const c of free) {
-      assert.ok(!c.text.includes('<arguments>'), `${c.file} takes no arguments but carries a block`);
-    }
-  });
-
-  test('no template splices the placeholder anywhere except the block', () => {
-    for (const c of argTaking) {
-      const { body } = splitFrontmatter(c.text);
-      const stray = body
-        .replace(BLOCK_LINE, '')
-        .split('\n')
-        .filter((l) => l.includes('$ARGUMENTS'));
-      assert.deepEqual(stray, [], `${c.file} still splices $ARGUMENTS inline`);
-    }
-  });
 
   test('quick-batch feeds the typed text to the parser on stdin through a quoted heredoc, never as a shell argument', () => {
     const qb = commands.find((c) => c.file === 'quick-batch.md');
@@ -108,50 +77,6 @@ describe('#4780 argument-taking templates carry the standing <arguments> block',
     assert.equal(uses.length, 1, 'the term is written into the fence once');
     assert.equal(fence[uses[0]], '<term>', 'the term stands alone on its line');
     assert.match(fence[uses[0] - 1], /<<'GSD_TERM_END'(?: \|\| true)?$/, 'the term follows the quoted heredoc opener, so the shell does not expand it');
-  });
-
-  test('the "Parse the first token" bodies reference the labeled block', () => {
-    let seen = 0;
-    for (const c of argTaking) {
-      const { body } = splitFrontmatter(c.text);
-      if (!body.includes('Parse the first token of')) continue;
-      seen++;
-      assert.ok(
-        body.includes('Parse the first token of the `<arguments>` block'),
-        `${c.file} must parse the labeled block, not a spliced flag`,
-      );
-    }
-    assert.ok(seen >= 9, `expected at least 9 "Parse the first token" bodies, found ${seen}`);
-  });
-});
-
-describe('#4780 the parity validator can fail (mutation controls)', () => {
-  const sample = `---\nname: gsd:x\nargument-hint: "[--a]"\n---\n\n${BLOCK_LINE}\n\n${NOTE}\n\n<objective>\nDo it.\n</objective>\n`;
-
-  test('the pristine sample is valid', () => {
-    assert.deepEqual(blockViolations(sample), []);
-  });
-
-  test('removing the block is flagged', () => {
-    assert.notDeepEqual(blockViolations(sample.replace(`${BLOCK_LINE}\n\n${NOTE}\n\n`, '')), []);
-  });
-
-  test('moving the block below <objective> is flagged', () => {
-    const moved = sample.replace(`${BLOCK_LINE}\n\n${NOTE}\n\n`, '') + `\n${BLOCK_LINE}\n\n${NOTE}\n`;
-    assert.notDeepEqual(blockViolations(moved), []);
-  });
-
-  test('duplicating the block is flagged', () => {
-    assert.notDeepEqual(blockViolations(`${sample}\n${BLOCK_LINE}\n`), []);
-  });
-
-  test('dropping the data note is flagged', () => {
-    assert.notDeepEqual(blockViolations(sample.replace(NOTE, 'unrelated')), []);
-  });
-
-  test('an unlabeled splice (pre-fix shape) is flagged', () => {
-    const preFix = `---\nname: gsd:x\nargument-hint: "[--a]"\n---\n\n<process>\nParse the first token of $ARGUMENTS:\n</process>\n`;
-    assert.notDeepEqual(blockViolations(preFix), []);
   });
 });
 

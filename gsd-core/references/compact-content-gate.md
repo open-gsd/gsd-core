@@ -7,8 +7,11 @@ either check inline.
 
 ## The check
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-COMPACT_CONTENT=$(gsd_run query config-get workflow.compact_content --raw 2>/dev/null || echo "false")
+: "${GSD_WS?}"
+COMPACT_CONTENT=$(gsd_run query config-get workflow.compact_content --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 ```
 
 ## Stream 1 — spine + detail (top-level, eagerly `@`-included workflows)

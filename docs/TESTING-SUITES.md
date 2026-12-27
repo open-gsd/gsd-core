@@ -340,7 +340,7 @@ conflict runs no CI at all until the conflict is resolved** (#3833).
 
 The bootstrap row is a consequence of the checkout being pinned to the base sha: the script is absent on the pull request that introduces it, and absent is one more thing the gate cannot determine, so it fails open. The verdict polls `GET /repos/{owner}/{repo}/pulls/{number}` until `mergeable` is non-null; only `mergeable === true` / `=== false` decides it, and `mergeable_state` never does. The reasoning is in [Why the test suites are guarded the way they are](explanation/testing-suites-design.md#why-the-mergeability-preflight-is-shaped-the-way-it-is).
 
-Gated: `test.yml` (`lint-tests`, `test`, `test-inert`,
+Gated: `test.yml` (`lint-tests`, `lint-installs`, `test`, `test-inert`,
 `test-conformance`, `coverage-gate`, `qa-loop-walk`, `required-tests`), `install-smoke.yml`,
 `mutation.yml`, `security-scan.yml`, `docs-required.yml`,
 `changeset-required.yml`, `default-flip-documentation.yml`, `branch-naming.yml`.

@@ -3,9 +3,9 @@
 /**
  * Scenario driver for the #5207 hook-registration parity pin (ADR-5057 Phase 11).
  *
- * Drives the real `applySettingsJsonHooks` across every runtime whose
- * `hooksSurface` is `settings-json` and returns the resulting settings object
- * plus both console streams, for each scenario. `golden.json` was generated
+ * Drives the real `applySettingsJsonHooks`, behind the runner rewrite an install runs first, across every runtime
+ * whose `hooksSurface` is `settings-json` and returns the resulting settings object plus both console streams, for
+ * each scenario. `golden.json` was generated
  * from the PRE-migration per-hook-branch implementation (base commit
  * e0762bbeb0) and is the oracle the table-driven implementation must
  * reproduce byte-for-byte. Regenerate only from a known-good implementation:
@@ -18,7 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
-const { applySettingsJsonHooks } = require(path.join(ROOT, 'gsd-core/bin/lib/runtime-hooks-surface.cjs'));
+const { applySettingsJsonHooks, buildNodeRunnerChainToken, rewriteLegacyManagedNodeHookCommands } = require(path.join(ROOT, 'gsd-core/bin/lib/runtime-hooks-surface.cjs'));
 const registry = require(path.join(ROOT, 'gsd-core/bin/lib/runtime-config-adapter-registry.cjs'));
 // #7027, #7028: the installer passes the autopause hook commands only to runtimes its capability supports.
 const AUTOPAUSE_SUPPORTED = require(path.join(ROOT, 'gsd-core/bin/lib/capability-registry.cjs')).capabilities.autopause.runtimeCompat.supported;
@@ -93,12 +93,16 @@ function capture(fn) {
  */
 function runOne(rt, spec, apply = applySettingsJsonHooks) {
   const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-hookreg-'));
+  // Another folder that holds the same scripts, outside this install's (#7539).
+  const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-hookreg-other-'));
   try {
-    fs.mkdirSync(path.join(targetDir, 'hooks'), { recursive: true });
+    for (const dir of [targetDir, otherDir]) fs.mkdirSync(path.join(dir, 'hooks'), { recursive: true });
     for (const h of spec.present) fs.writeFileSync(path.join(targetDir, 'hooks', h), '// stub\n');
+    for (const h of ALL_HOOKS) fs.writeFileSync(path.join(otherDir, 'hooks', h), '// stub\n');
 
-    const localCmd = (f) => (spec.nullJs ? null : `LOCALNODE ${targetDir}/hooks/${f}`);
-    const localShellCmd = (f) => (spec.nullSh ? null : `LOCALBASH ${targetDir}/hooks/${f}`);
+    // Stand-ins shaped as calls (runner, path): registration reads back what it wrote (#7539).
+    const localCmd = (f) => (spec.nullJs ? null : `/LOCAL/node ${targetDir}/hooks/${f}`);
+    const localShellCmd = (f) => (spec.nullSh ? null : `/LOCAL/bash ${targetDir}/hooks/${f}`);
     const hookOpts = {
       portableHooks: Boolean(spec.portableHooks),
       runtime: rt.id,
@@ -110,15 +114,24 @@ function runOne(rt, spec, apply = applySettingsJsonHooks) {
     const build = (f) => {
       if (spec.nullJs && f.endsWith('.js')) return null;
       if (spec.nullSh && f.endsWith('.sh')) return null;
-      return `GLOBAL ${targetDir}/hooks/${f}`;
+      return `/GLOBAL/${f.endsWith('.sh') ? 'bash' : 'node'} ${targetDir}/hooks/${f}`;
     };
     const cmdFor = (f) => (spec.isGlobal ? build(f) : f.endsWith('.sh') ? localShellCmd(f) : localCmd(f));
 
-    const settings = JSON.parse(JSON.stringify(spec.seed || {}));
+    // `<TARGET>` in a seed is this install's folder and `<OTHER>` another one: only its own scripts are changed (#7539).
+    const settings = JSON.parse(JSON.stringify(spec.seed || {})
+      .split('<TARGET>').join(targetDir.split('\\').join('/'))
+      .split('<OTHER>').join(otherDir.split('\\').join('/')));
     let stdout = '';
     let stderr = '';
     for (let i = 0; i < (spec.runs || 1); i += 1) {
       const res = capture(() => {
+        // The installer's two steps, in its order. The rewrite sees the seed alone: the stand-ins above are not
+        // commands the installer writes, so a second pass would turn them into runner chains.
+        if (i === 0) {
+          rewriteLegacyManagedNodeHookCommands(settings, buildNodeRunnerChainToken(hookOpts),
+            { ...hookOpts, installDir: targetDir, isGlobal: spec.isGlobal });
+        }
         apply(settings, {
           runtime: rt.id,
           isGlobal: spec.isGlobal,
@@ -146,12 +159,14 @@ function runOne(rt, spec, apply = applySettingsJsonHooks) {
     }
     // A Windows path shows up as is, with forward slashes (the installer's commands),
     // and, in JSON text, with its backslashes escaped.
-    const slashed = targetDir.split('\\').join('/');
-    const norm = (s, native = targetDir) => s.split(native).join('<TARGET>').split(slashed).join('<TARGET>');
-    const inJson = JSON.stringify(targetDir).slice(1, -1);
+    const places = [[targetDir, '<TARGET>'], [otherDir, '<OTHER>']];
+    const norm = (s, native = (dir) => dir) => places.reduce((text, [dir, name]) => text
+      .split(native(dir)).join(name).split(dir.split('\\').join('/')).join(name), s);
+    const inJson = (dir) => JSON.stringify(dir).slice(1, -1);
     return { settings: JSON.parse(norm(JSON.stringify(settings), inJson)), stdout: norm(stdout), stderr: norm(stderr) };
   } finally {
     fs.rmSync(targetDir, { recursive: true, force: true });
+    fs.rmSync(otherDir, { recursive: true, force: true });
   }
 }
 
@@ -182,14 +197,14 @@ function scenarioSpecs(rt) {
     seed: {
       hooks: {
         [post]: [
-          { hooks: [{ type: 'command', command: 'node /x/hooks/gsd-context-monitor.js' }] },
+          { hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-context-monitor.js' }] },
           { matcher: 'Bash', hooks: [{ type: 'command', command: 'user-own-hook.sh' }] },
         ],
         [pre]: [
-          { matcher: 'Write', hooks: [{ type: 'command', command: 'node /x/hooks/gsd-workflow-guard.js', timeout: LEGACY_HOOK_BUDGET_S }] },
-          { matcher: 'Bash', hooks: [{ type: 'command', command: 'node /x/hooks/gsd-validate-commit.sh', timeout: LEGACY_HOOK_BUDGET_S }] },
+          { matcher: 'Write', hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-workflow-guard.js', timeout: LEGACY_HOOK_BUDGET_S }] },
+          { matcher: 'Bash', hooks: [{ type: 'command', command: 'bash <TARGET>/hooks/gsd-validate-commit.sh', timeout: LEGACY_HOOK_BUDGET_S }] },
         ],
-        SessionStart: [{ hooks: [{ type: 'command', command: 'node /x/hooks/gsd-check-update.js' }] }],
+        SessionStart: [{ hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-check-update.js' }] }],
       },
     },
   };
@@ -197,12 +212,12 @@ function scenarioSpecs(rt) {
   // managed `.sh` hooks with legacy bash-runner-prefixed commands so the path
   // that consumes the loop's built `.sh` commands actually executes.
   const legacySh = {
-    [pre]: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'bash /x/hooks/gsd-validate-commit.sh' }] }],
+    [pre]: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'bash <TARGET>/hooks/gsd-validate-commit.sh' }] }],
     [post]: [
-      { matcher: 'Bash', hooks: [{ type: 'command', command: 'bash /x/hooks/gsd-graphify-update.sh' }] },
-      { matcher: 'Write|Edit', hooks: [{ type: 'command', command: 'bash /x/hooks/gsd-phase-boundary.sh' }] },
+      { matcher: 'Bash', hooks: [{ type: 'command', command: 'bash <TARGET>/hooks/gsd-graphify-update.sh' }] },
+      { matcher: 'Write|Edit', hooks: [{ type: 'command', command: 'bash <TARGET>/hooks/gsd-phase-boundary.sh' }] },
     ],
-    SessionStart: [{ hooks: [{ type: 'command', command: 'bash /x/hooks/gsd-session-state.sh' }] }],
+    SessionStart: [{ hooks: [{ type: 'command', command: 'bash <TARGET>/hooks/gsd-session-state.sh' }] }],
   };
   for (const isGlobal of [false, true]) {
     const scope = isGlobal ? 'global' : 'local';
@@ -218,8 +233,8 @@ function scenarioSpecs(rt) {
     present: [],
     seed: {
       hooks: {
-        [post]: [{ hooks: [{ type: 'command', command: 'node /x/hooks/gsd-context-monitor.js' }] }],
-        [pre]: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'node /x/hooks/gsd-workflow-guard.js' }] }],
+        [post]: [{ hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-context-monitor.js' }] }],
+        [pre]: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-workflow-guard.js' }] }],
       },
     },
   };
@@ -231,16 +246,34 @@ function scenarioSpecs(rt) {
     seed: {
       hooks: {
         [post]: [
-          { matcher: 'Bash', hooks: [{ type: 'command', command: 'node /x/hooks/gsd-context-monitor.js' }] },
-          { hooks: [{ type: 'command', command: 'node /x/hooks/gsd-context-monitor.js', timeout: MONITOR_BUDGET_S }] },
+          { matcher: 'Bash', hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-context-monitor.js' }] },
+          { hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-context-monitor.js', timeout: MONITOR_BUDGET_S }] },
           { matcher: 'Read' },
         ],
         [pre]: [
-          { matcher: 'Write|Edit', hooks: [{ type: 'command', command: 'node /x/hooks/gsd-prompt-guard.js', timeout: CUSTOM_BUDGET_S }] },
+          { matcher: 'Write|Edit', hooks: [{ type: 'command', command: 'node <TARGET>/hooks/gsd-prompt-guard.js', timeout: CUSTOM_BUDGET_S }] },
         ],
       },
     },
   };
+  // #7539: calls of another folder's scripts stay as written: a narrowed matcher, the old budget, a legacy runner.
+  for (const isGlobal of [false, true]) {
+    specs[`${isGlobal ? 'global' : 'local'}/seed-another-folder`] = {
+      isGlobal,
+      present: ALL_HOOKS,
+      platform: 'win32',
+      seed: {
+        hooks: {
+          [pre]: [
+            { matcher: 'Edit', hooks: [{ type: 'command', command: 'node <OTHER>/hooks/gsd-prompt-guard.js' }] },
+            { matcher: 'Write', hooks: [{ type: 'command', command: 'node <OTHER>/hooks/gsd-write-guard.js', timeout: LEGACY_HOOK_BUDGET_S }] },
+          ],
+          [post]: [{ hooks: [{ type: 'command', command: 'node <OTHER>/hooks/gsd-context-monitor.js' }] }],
+          SessionStart: [{ hooks: [{ type: 'command', command: 'bash <OTHER>/hooks/gsd-session-state.sh' }] }],
+        },
+      },
+    };
+  }
   specs['local/seed-user-hooks-only'] = {
     isGlobal: false,
     present: ALL_HOOKS,

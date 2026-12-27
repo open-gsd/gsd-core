@@ -10,6 +10,9 @@
 
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 const { describe, test, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -28,7 +31,7 @@ const { stepRegion } = require('./helpers/workflow-step.cjs');
 // Every real-git fixture below runs under no developer or system git config (core.hooksPath,
 // status.showUntrackedFiles), so the stub, the fence and the real CLI see the same git settings.
 const GIT_CONFIG_OFF = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull };
-const T6_GIT_ENV = isolatedEnv({ home: os.tmpdir(), override: GIT_CONFIG_OFF });
+const T6_GIT_ENV = isolatedEnv({ home: os.tmpdir(), override: { ...GIT_CONFIG_OFF, GSD_WS: '' } });
 const T6_OPTS = { env: T6_GIT_ENV };
 const T6_GIT_OPTS = { timeoutMs: GIT_TIMEOUT_MS, env: T6_GIT_ENV };
 // The fence is POSIX bash: bash on PATH and not win32 (same gate as the property test).
@@ -853,7 +856,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       fs.writeFileSync(file, script);
       const syntax = runHook('-n', [file], { interpreter: 'bash' });
       assertSeamExit(assert, syntax, 0, 'extracted snippet is not complete shell');
-      return requireExited(runHook(file, [], { interpreter: 'bash', env: isolatedEnv({ home: dir, override: env }) }), 'snippet');
+      return requireExited(runHook(file, [], { interpreter: 'bash', env: isolatedEnv({ home: dir, override: { GSD_WS: '', ...env } }) }), 'snippet');
     } finally { cleanup(dir); }
   };
   const sandbox = (t, fn) => fn(laneSandbox(t));

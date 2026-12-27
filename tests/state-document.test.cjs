@@ -3444,7 +3444,11 @@ describe('#7130 a planned phase is not reported as executing', () => {
 
   test('the phase named by `Executing Phase X` alone decides whether work has begun', () => {
     const rows = {
-      'another sub-phase (3-01, planning 3-02)': [() => beginPhase('3-01', 'Gamma', '3'), '3-02'],
+      // #7461: with the marker, 3-01 is executing and keeps the position (#6509); the test below holds that.
+      'another sub-phase (3-01, planning 3-02)': [() => {
+        beginPhase('3-01', 'Gamma', '3');
+        write('STATE.md', state().replace(' — EXECUTING', ''));
+      }, '3-02'],
       'another phase than the Phase line names': [
         () => write('STATE.md', stateDoc('planning', 'Executing Phase 1').replace(' — PLANNING', '')),
         '2',
@@ -3457,6 +3461,16 @@ describe('#7130 a planned phase is not reported as executing', () => {
       assert.match(state(), /^Status: Ready to execute$/m, name);
       assert.strictEqual(field('status'), 'planned', name);
     }
+  });
+
+  test('#7461: planning 3-02 while 3-01 is executing records it beside 3-01', () => {
+    beginPhase('3-01', 'Gamma', '3');
+    const position = () => state().match(/^(?:Phase|Status):.*$/gm);
+    const before = position();
+    const result = JSON.parse(run('state.planned-phase', '--phase', '3-02', '--name', 'Beta', '--plans', '3'));
+    assert.strictEqual(result.current_phase_kept, '3-01');
+    assert.match(state(), /^Also planned: Phase 3-02 \(Beta\) — 3 plans$/m);
+    assert.deepStrictEqual(position(), before);
   });
 
   test('the status line reads a body-only `In progress` as executing', () => {

@@ -1,0 +1,5 @@
+---
+type: Fixed
+pr: 7727
+---
+**Workflows no longer lose the workstream on the way** — with `--ws <name>`, many steps of the shipped workflows and agents read or wrote the main project's `.planning/` instead of the workstream's, without a message. Each command block now passes the workstream on, or stops with an error when it was not told which one to use. Agents that a workflow starts are told the workstream too, and `gsd-tools` refuses an unfilled `{GSD_WS}` placeholder instead of working on the main project. Clearing the automatic chain inside a workstream takes effect when the project's settings have it switched on. The codebase drift check and the map stamp use the project's codebase map when the workstream has none of its own, and name the folder they used. A local Codex install now points at the project's own copy of the GSD files, no longer at the one in the home folder. On Kilo and Kimi, `/gsd:surface` writes commands and agents with the same file paths as the install did. (#6053)

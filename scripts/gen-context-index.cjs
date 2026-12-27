@@ -32,7 +32,7 @@
  *
  * Depends on the COMPILED gsd-core/bin/lib/context-predicates.cjs
  * (src/context-predicates.cts, built by `npm run build:lib`). This is safe
- * for CI: `.github/workflows/test.yml` runs `build:lib` before `lint:ci`.
+ * for CI: `.github/workflows/test.yml` runs `build:lib` before `lint:ci:checks`.
  *
  * `--check --json` (CONTRIBUTING.md "Prohibited: Raw Text Matching on Test
  * Outputs"): emits `{ ok, reason, duplicates, count, classes }` — `reason` is

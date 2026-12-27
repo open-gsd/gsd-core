@@ -961,6 +961,7 @@ describe('#6089 amendment 9: batch-init reads the exit code of create', () => {
             `gsd_run() { echo '{}'; return ${code}; }`,
             'quick_dir="$PWD/.planning/quick"',
             "TASK_FILE=tasks.md",
+            "GSD_WS=''", // the assignment the blocks' guard asks for; no workstream here
             "INLINE_TASK_LIST='- a'",
             create,
             readResult,

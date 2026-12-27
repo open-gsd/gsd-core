@@ -13,7 +13,8 @@
     "eq": [
       "cwd",
       "exit-contract",
-      "project-dir"
+      "project-dir",
+      "ws"
     ],
     "help": [
       "-h",
@@ -37,6 +38,7 @@
         "skills-only": "boolean"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": true,
       "freePositionals": true
     },
@@ -48,6 +50,7 @@
       "positionals": "rest",
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -59,7 +62,12 @@
         "terms": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true
     },
     {
@@ -70,7 +78,8 @@
         "json": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -95,7 +104,15 @@
         "category",
         "milestone"
       ],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "category"
+        ],
+        [
+          "milestone"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -104,7 +121,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -117,7 +135,12 @@
         "scope": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "config-dir",
@@ -135,7 +158,12 @@
         "scope": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "config-dir",
@@ -154,7 +182,12 @@
         "yes": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "shared-file"
@@ -174,7 +207,8 @@
         "scope": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "scope"
@@ -189,6 +223,7 @@
         "scope": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -204,6 +239,11 @@
         "scope": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -225,7 +265,12 @@
         "scope": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "config-dir",
@@ -248,7 +293,8 @@
         "runtime": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "eq": [
         "runtime"
@@ -264,6 +310,11 @@
       "positionals": "rest",
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -275,6 +326,7 @@
         "scope": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -289,6 +341,11 @@
         "project": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -306,7 +363,13 @@
         "yes": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>",
+          "all"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "shared-file"
@@ -322,7 +385,8 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "check.api-coverage-verify-pre",
@@ -330,7 +394,12 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -342,7 +411,8 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -358,7 +428,8 @@
         "context": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "emptyValue": [
         "context"
@@ -378,7 +449,8 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -392,7 +464,8 @@
         "context": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "emptyValue": [
         "context"
@@ -425,7 +498,15 @@
         "since": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "phase",
+          "phase-dir",
+          "plan",
+          "quick"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "committed-since",
@@ -467,7 +548,12 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -484,6 +570,11 @@
         "predicate": "repeatable"
       },
       "required": [],
+      "needs": [
+        [
+          "predicate"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "emptyValue": [
@@ -500,6 +591,11 @@
       ],
       "ignored": [
         "json"
+      ],
+      "callSiteFlags": [
+        "phase-dir",
+        "phase-number",
+        "phase-req-ids"
       ]
     },
     {
@@ -510,6 +606,12 @@
         "json": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>",
+          "json"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -525,6 +627,11 @@
       "positionals": 4,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "ignored": [
@@ -537,7 +644,12 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -549,7 +661,12 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -561,7 +678,12 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -573,7 +695,8 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -587,7 +710,13 @@
         "dir": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>",
+          "dir"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "emptyValue": [
         "dir"
@@ -605,7 +734,12 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -617,7 +751,12 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -629,7 +768,12 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -648,6 +792,11 @@
       "required": [
         "provider"
       ],
+      "needs": [
+        [
+          "provider"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -660,7 +809,8 @@
         "runtime": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "agent-sdk-version",
@@ -686,7 +836,15 @@
         "waves": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "waves"
+        ],
+        [
+          "run-id"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "budget",
@@ -717,7 +875,15 @@
         "waves": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "waves"
+        ],
+        [
+          "run-id"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "agent-sdk-version",
@@ -748,7 +914,13 @@
         "no-verify": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>",
+          "amend"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true
     },
     {
@@ -759,6 +931,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -769,6 +942,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -779,7 +953,15 @@
         "files": "list"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "<1>"
+        ],
+        [
+          "files"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "config-ensure-section",
@@ -787,7 +969,8 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "rejectedGlobalFlags": [
         "default",
         "pick"
@@ -802,7 +985,13 @@
         "all": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "<1>",
+          "all"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "config-new-project",
@@ -812,7 +1001,8 @@
         "dry-run": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "freePositionals": true,
       "rejectShortFlags": true
     },
@@ -822,7 +1012,8 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "config-save-defaults",
@@ -830,6 +1021,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -840,7 +1036,12 @@
         "dry-run": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "<2>"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "config-set-model-profile",
@@ -848,7 +1049,12 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "rejectedGlobalFlags": [
         "default",
         "pick"
@@ -865,6 +1071,13 @@
         "prefix": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "class",
+          "prefix",
+          "contains"
+        ]
+      ],
       "workstreamScoped": false,
       "eq": [
         "class",
@@ -883,6 +1096,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -895,6 +1109,11 @@
       "required": [
         "config-dir"
       ],
+      "needs": [
+        [
+          "config-dir"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -905,7 +1124,8 @@
         "json": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "dispatch-isolation",
@@ -922,7 +1142,8 @@
         "renew-held": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "bareEmpty": [
         "plan",
         "prompt-file"
@@ -936,7 +1157,8 @@
         "json": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "docs-init",
@@ -944,7 +1166,8 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -953,7 +1176,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "drift-guard.phase-status",
@@ -963,7 +1187,8 @@
         "phase": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "drift-guard.severity",
@@ -976,7 +1201,12 @@
       "required": [
         "status"
       ],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "status"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "effort.sync",
@@ -989,7 +1219,8 @@
         "runtime": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "eq": [
         "config-dir",
         "runtime"
@@ -1009,7 +1240,8 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -1018,7 +1250,8 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -1030,7 +1263,12 @@
         "tokens": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "tokens"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "bareEmpty": [
         "tokens"
@@ -1048,14 +1286,20 @@
         "total": "value-or-bare"
       },
       "required": [],
+      "needs": [
+        [
+          "covered"
+        ],
+        [
+          "total"
+        ],
+        [
+          "infra"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "bareEmpty": [
-        "covered",
-        "infra",
-        "total"
-      ],
-      "requiredByHandler": [
         "covered",
         "infra",
         "total"
@@ -1144,6 +1388,11 @@
         "session": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -1165,6 +1414,11 @@
         "milestone": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": true,
       "eq": [
         "milestone"
@@ -1186,6 +1440,7 @@
         "path": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -1200,6 +1455,11 @@
         "field": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "freePositionals": true
     },
@@ -1211,6 +1471,14 @@
         "data": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ],
+        [
+          "data"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -1222,6 +1490,17 @@
         "value": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ],
+        [
+          "field"
+        ],
+        [
+          "value"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -1234,6 +1513,14 @@
         "schema": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ],
+        [
+          "schema"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -1245,14 +1532,16 @@
         "phase-req-ids": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "phase-dir"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "bareEmpty": [
         "phase-dir",
         "phase-req-ids"
-      ],
-      "requiredByHandler": [
-        "phase-dir"
       ]
     },
     {
@@ -1265,7 +1554,8 @@
         "output": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "output"
@@ -1287,7 +1577,12 @@
         "output": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "analysis"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "output"
@@ -1297,9 +1592,6 @@
       ],
       "ignored": [
         "json"
-      ],
-      "requiredByHandler": [
-        "analysis"
       ]
     },
     {
@@ -1312,7 +1604,12 @@
         "stack": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "analysis"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "output",
@@ -1324,9 +1621,6 @@
       ],
       "ignored": [
         "json"
-      ],
-      "requiredByHandler": [
-        "analysis"
       ]
     },
     {
@@ -1335,6 +1629,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -1345,7 +1644,8 @@
         "is-protected": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "freePositionals": true,
       "verbatim": [
         "is-protected"
@@ -1360,7 +1660,8 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -1372,7 +1673,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -1386,7 +1688,12 @@
         "budget": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "bareEmpty": [
         "budget"
@@ -1401,7 +1708,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -1413,7 +1721,8 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "ingest-docs.cycle-check",
@@ -1424,6 +1733,11 @@
       },
       "required": [
         "dir"
+      ],
+      "needs": [
+        [
+          "dir"
+        ]
       ],
       "workstreamScoped": false
     },
@@ -1438,7 +1752,8 @@
         "cross-ai": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "init.code-review",
@@ -1451,7 +1766,8 @@
         "phase": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase"
@@ -1477,7 +1793,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -1492,7 +1809,8 @@
         "diagnose": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "init.discuss-phase-assumptions",
@@ -1505,7 +1823,8 @@
         "phase": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase"
@@ -1531,7 +1850,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -1549,7 +1869,13 @@
         "wave": "optional-value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>",
+          "phase"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase"
@@ -1575,7 +1901,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -1588,6 +1915,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "ignored": [
         "json"
@@ -1601,7 +1929,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -1614,7 +1943,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -1627,7 +1957,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -1642,7 +1973,8 @@
         "reset-phase-numbers": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "init.new-project",
@@ -1654,7 +1986,8 @@
         "auto": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "init.new-workspace",
@@ -1664,7 +1997,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -1680,7 +2014,8 @@
         "text": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "init.phase-op",
@@ -1692,7 +2027,8 @@
         "phase": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase"
@@ -1729,7 +2065,13 @@
         "validate": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>",
+          "phase"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase"
@@ -1757,7 +2099,8 @@
         "forensic": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "init.quick",
@@ -1773,7 +2116,8 @@
         "validate": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "eq": [
         "resume"
       ],
@@ -1792,7 +2136,8 @@
         "validate": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "init.remove-workspace",
@@ -1802,6 +2147,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -1813,7 +2163,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -1828,7 +2179,8 @@
         "phase": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase"
@@ -1856,7 +2208,8 @@
         "phase": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase"
@@ -1885,7 +2238,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -1901,7 +2255,8 @@
         "rc": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "init.verify-work",
@@ -1913,7 +2268,13 @@
         "phase": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>",
+          "phase"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase"
@@ -1945,7 +2306,8 @@
         "prompt-file": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "bareEmpty": [
         "force-isolation",
         "phase",
@@ -1959,7 +2321,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -1968,7 +2331,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -1977,6 +2341,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -1985,6 +2354,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -1993,7 +2367,12 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "intel.snapshot",
@@ -2001,7 +2380,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -2010,7 +2390,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -2019,7 +2400,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -2028,7 +2410,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -2039,6 +2422,11 @@
         "keep-auto": "boolean"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -2047,6 +2435,11 @@
       "positionals": 4,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<3>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -2055,6 +2448,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -2065,6 +2463,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -2075,6 +2474,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -2083,6 +2487,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -2097,6 +2502,11 @@
       "required": [
         "older-than"
       ],
+      "needs": [
+        [
+          "older-than"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -2109,6 +2519,11 @@
       "required": [
         "tag"
       ],
+      "needs": [
+        [
+          "tag"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -2117,7 +2532,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "list-todos",
@@ -2125,6 +2541,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -2139,7 +2556,12 @@
         "runtime": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "eq": [
         "active-cap",
         "after-fingerprint",
@@ -2161,7 +2583,8 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "rejectedGlobalFlags": [
         "default",
         "pick"
@@ -2176,7 +2599,12 @@
         "dry-run": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -2196,7 +2624,16 @@
         "release-map": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ],
+        [
+          "confirm",
+          "dry-run"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "bareEmpty": [
         "release-map"
@@ -2208,6 +2645,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": true,
       "interleavedPositionals": true
     },
@@ -2222,7 +2664,12 @@
       "required": [
         "map"
       ],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "map"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "normalize-test-command",
@@ -2230,6 +2677,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -2242,6 +2690,14 @@
       "required": [
         "ecosystem"
       ],
+      "needs": [
+        [
+          "ecosystem"
+        ],
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "freePositionals": true
     },
@@ -2253,7 +2709,12 @@
         "json": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "phase.add",
@@ -2265,7 +2726,12 @@
         "id": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true,
       "everyValue": [
         "id"
@@ -2287,7 +2753,13 @@
         "descriptions": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>",
+          "descriptions"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true,
       "nonEmpty": [
         "descriptions"
@@ -2306,7 +2778,13 @@
         "phase": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>",
+          "phase"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase"
@@ -2334,7 +2812,12 @@
         "sibling": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<2>"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true
     },
     {
@@ -2347,7 +2830,13 @@
         "phase": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>",
+          "phase"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase"
@@ -2375,7 +2864,12 @@
         "cli-flag": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -2389,7 +2883,8 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -2405,7 +2900,12 @@
         "force": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true
     },
     {
@@ -2416,7 +2916,12 @@
         "cli-flag": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -2433,7 +2938,12 @@
         "uat-only": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -2448,7 +2958,12 @@
         "force": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "confirm"
+        ]
+      ],
+      "workstreamScoped": true,
       "nonEmpty": [
         "archive-version"
       ],
@@ -2471,7 +2986,8 @@
         "type": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "eq": [
         "phase",
         "type"
@@ -2498,7 +3014,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -2510,7 +3027,18 @@
         "repo": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "repo"
+        ],
+        [
+          "branch"
+        ],
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true
     },
     {
@@ -2521,6 +3049,7 @@
         "answers": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -2544,6 +3073,7 @@
         "path": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -2570,7 +3100,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "project-context",
@@ -2578,6 +3109,7 @@
       "positionals": 1,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -2588,6 +3120,7 @@
         "runtime": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "freePositionals": true,
       "eq": [
@@ -2620,6 +3153,26 @@
         "plan-file",
         "roadmap-file"
       ],
+      "needs": [
+        [
+          "budget"
+        ],
+        [
+          "instructions-file"
+        ],
+        [
+          "output-metadata"
+        ],
+        [
+          "output-prompt"
+        ],
+        [
+          "plan-file"
+        ],
+        [
+          "roadmap-file"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -2635,6 +3188,20 @@
         "worktree-path": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "worktree-path"
+        ],
+        [
+          "branch"
+        ],
+        [
+          "expected-base"
+        ],
+        [
+          "plan-content"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -2665,7 +3232,24 @@
         "quick-id": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "batch"
+        ],
+        [
+          "quick-id"
+        ],
+        [
+          "description"
+        ],
+        [
+          "date"
+        ],
+        [
+          "commit"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "directory"
@@ -2690,7 +3274,12 @@
         "options": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "file"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "base-revision",
@@ -2716,6 +3305,17 @@
         "task-count": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "jobs"
+        ],
+        [
+          "task-count"
+        ],
+        [
+          "capacity"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -2737,6 +3337,14 @@
         "executed": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "eligible"
+        ],
+        [
+          "executed"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "ignored": [
@@ -2752,6 +3360,14 @@
         "wave-order": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "wave-order"
+        ],
+        [
+          "ready"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "ignored": [
@@ -2767,6 +3383,11 @@
         "kind": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "kind"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -2791,6 +3412,7 @@
         "text": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -2816,7 +3438,12 @@
         "current-base-revision": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "batch"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "current-base-revision"
@@ -2839,6 +3466,17 @@
         "refused": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "eligible"
+        ],
+        [
+          "capacity"
+        ],
+        [
+          "in-flight"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -2861,7 +3499,16 @@
         "updates": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "batch"
+        ],
+        [
+          "updates",
+          "head-revision"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "updates"
@@ -2884,6 +3531,11 @@
         "status": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "status"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "ignored": [
@@ -2902,7 +3554,13 @@
         "task": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "task",
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true
     },
     {
@@ -2911,7 +3569,8 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "record-dispatch-isolation",
@@ -2927,6 +3586,11 @@
         "worktree": "boolean"
       },
       "required": [],
+      "needs": [
+        [
+          "isolation"
+        ]
+      ],
       "workstreamScoped": false,
       "eq": [
         "harness-flag"
@@ -2940,7 +3604,8 @@
         "phase": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "eq": [
         "phase"
@@ -2970,7 +3635,8 @@
         "reason": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "eq": [
         "phase",
@@ -3007,7 +3673,8 @@
         "since": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "since"
@@ -3048,7 +3715,8 @@
         "phase": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "eq": [
         "phase"
@@ -3077,7 +3745,12 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true
     },
     {
@@ -3088,6 +3761,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "freePositionals": true
     },
@@ -3099,7 +3777,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "freePositionals": true
     },
     {
@@ -3112,6 +3791,11 @@
       "required": [
         "input"
       ],
+      "needs": [
+        [
+          "input"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -3122,6 +3806,11 @@
         "kind": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -3142,6 +3831,26 @@
         "provider",
         "source"
       ],
+      "needs": [
+        [
+          "confidence"
+        ],
+        [
+          "content"
+        ],
+        [
+          "kind"
+        ],
+        [
+          "provider"
+        ],
+        [
+          "source"
+        ],
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -3155,7 +3864,8 @@
         "plan": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "resolve-dispatch-type",
@@ -3166,7 +3876,8 @@
         "requested": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "resolve-execution",
@@ -3180,7 +3891,12 @@
         "host": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true,
       "rejectShortFlags": true,
       "eq": [
@@ -3218,7 +3934,12 @@
         "granularity": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true
     },
     {
@@ -3229,7 +3950,12 @@
         "fallback-agent": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "freePositionals": true,
       "nonEmpty": [
         "fallback-agent"
@@ -3241,6 +3967,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -3253,6 +3980,11 @@
       },
       "required": [
         "config-dir"
+      ],
+      "needs": [
+        [
+          "config-dir"
+        ]
       ],
       "workstreamScoped": false,
       "nonEmpty": [
@@ -3272,7 +4004,8 @@
         "selected": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "review-lane.dispatch-step",
@@ -3289,7 +4022,8 @@
         "selected": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "review-lane.explicit-from-argv",
@@ -3301,7 +4035,8 @@
         "selected": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "passthroughAfter": "--"
     },
     {
@@ -3314,7 +4049,8 @@
         "selected": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "review-lane.invoke",
@@ -3335,7 +4071,12 @@
       "required": [
         "slug"
       ],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "slug"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "review-lane.plan",
@@ -3347,7 +4088,8 @@
         "selected": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "review-lane.sections",
@@ -3359,7 +4101,8 @@
         "selected": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "review-scope.append",
@@ -3374,6 +4117,17 @@
         "block-file",
         "phase-dir",
         "reviews-file"
+      ],
+      "needs": [
+        [
+          "block-file"
+        ],
+        [
+          "phase-dir"
+        ],
+        [
+          "reviews-file"
+        ]
       ],
       "workstreamScoped": false,
       "nonEmpty": [
@@ -3394,6 +4148,14 @@
         "phase-dir",
         "reviews-file"
       ],
+      "needs": [
+        [
+          "phase-dir"
+        ],
+        [
+          "reviews-file"
+        ]
+      ],
       "workstreamScoped": false,
       "nonEmpty": [
         "phase-dir",
@@ -3410,6 +4172,11 @@
       "required": [
         "phase-dir"
       ],
+      "needs": [
+        [
+          "phase-dir"
+        ]
+      ],
       "workstreamScoped": false,
       "nonEmpty": [
         "phase-dir"
@@ -3425,6 +4192,12 @@
         "phase-dir": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "phase",
+          "phase-dir"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -3436,7 +4209,13 @@
         "phase-dir": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "phase",
+          "phase-dir"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "review.id-seed",
@@ -3447,7 +4226,13 @@
         "phase-dir": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "phase",
+          "phase-dir"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "review.open-findings",
@@ -3462,7 +4247,13 @@
         "scope": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "phase",
+          "phase-dir"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "roadmap.analyze",
@@ -3472,7 +4263,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -3485,7 +4277,12 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -3499,7 +4296,8 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -3513,7 +4311,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -3526,7 +4325,12 @@
       "positionals": 5,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -3543,7 +4347,8 @@
         "convention": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "eq": [
         "convention"
       ],
@@ -3562,7 +4367,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -3573,6 +4379,11 @@
       "positionals": "rest",
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<2>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -3581,6 +4392,7 @@
       "positionals": 1,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -3592,7 +4404,12 @@
         "phase": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "scan-sessions",
@@ -3604,6 +4421,7 @@
         "verbose": "boolean"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -3625,6 +4443,15 @@
       "required": [
         "range"
       ],
+      "needs": [
+        [
+          "range"
+        ],
+        [
+          "phase",
+          "plan"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -3636,6 +4463,7 @@
         "write": "boolean"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -3651,6 +4479,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -3661,7 +4494,8 @@
         "json": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -3672,7 +4506,8 @@
         "files": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "bareEmpty": [
         "files"
       ]
@@ -3683,7 +4518,8 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "state.add-blocker",
@@ -3696,7 +4532,13 @@
         "text-file": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "text",
+          "text-file"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "state.add-decision",
@@ -3712,7 +4554,13 @@
         "summary-file": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "summary",
+          "summary-file"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "state.add-roadmap-evolution",
@@ -3729,7 +4577,13 @@
         "urgent": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "note",
+          "note-file"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "state.advance-plan",
@@ -3739,7 +4593,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -3756,7 +4611,12 @@
         "plans": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "phase"
+        ]
+      ],
+      "workstreamScoped": true,
       "nonEmpty": [
         "plans"
       ],
@@ -3772,7 +4632,8 @@
         "phase": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "eq": [
         "phase"
@@ -3789,7 +4650,8 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -3800,7 +4662,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -3811,7 +4674,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -3827,7 +4691,12 @@
         "name": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "milestone"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "state.patch",
@@ -3837,7 +4706,8 @@
       "positionals": "rest",
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "openFields": true
     },
     {
@@ -3852,7 +4722,12 @@
         "plans": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "phase"
+        ]
+      ],
+      "workstreamScoped": true,
       "nonEmpty": [
         "plans"
       ],
@@ -3871,7 +4746,8 @@
         "keep-recent": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "everyValue": [
         "keep-recent"
       ],
@@ -3893,7 +4769,8 @@
         "verbose": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "state.record-metric",
@@ -3909,7 +4786,18 @@
         "tasks": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "phase"
+        ],
+        [
+          "plan"
+        ],
+        [
+          "duration"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "state.record-session",
@@ -3925,7 +4813,13 @@
         "stopped-at": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "stopped-at",
+          "resume-file"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "state.resolve-blocker",
@@ -3937,7 +4831,12 @@
         "text": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "text"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "state.session-resume",
@@ -3954,7 +4853,8 @@
         "session": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "state.sessions",
@@ -3968,6 +4868,7 @@
         "session": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -3978,7 +4879,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -3996,7 +4898,8 @@
         "type": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "state.sync",
@@ -4008,7 +4911,8 @@
         "verify": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "state.update",
@@ -4018,7 +4922,12 @@
       "positionals": 4,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "<2>"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "state.update-progress",
@@ -4028,7 +4937,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -4043,7 +4953,8 @@
         "strict": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "stats.json",
@@ -4053,7 +4964,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "summary-extract",
@@ -4063,6 +4975,11 @@
         "fields": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -4075,6 +4992,12 @@
         "task-content": "value-or-bare"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>",
+          "task-content"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "verbatim": [
@@ -4093,6 +5016,14 @@
         "task-id": "repeatable"
       },
       "required": [],
+      "needs": [
+        [
+          "plan"
+        ],
+        [
+          "task-id"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "emptyValue": [
@@ -4100,10 +5031,6 @@
         "task-id"
       ],
       "lastWins": [
-        "plan",
-        "task-id"
-      ],
-      "requiredByHandler": [
         "plan",
         "task-id"
       ]
@@ -4116,7 +5043,8 @@
         "active": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [],
+      "workstreamScoped": true
     },
     {
       "verb": "template.fill",
@@ -4131,7 +5059,15 @@
         "wave": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "<1>"
+        ],
+        [
+          "phase"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "template.select",
@@ -4141,6 +5077,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -4153,6 +5094,11 @@
         "dry-run": "boolean"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "freePositionals": true,
       "rejectShortFlags": true
@@ -4165,7 +5111,12 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "uat.classify-coverage",
@@ -4176,6 +5127,12 @@
         "summary": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "summary",
+          "file"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -4188,7 +5145,12 @@
         "message": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "uat.render-checkpoint",
@@ -4200,7 +5162,12 @@
         "file": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "file"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "update-context",
@@ -4212,6 +5179,7 @@
         "runtime": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "eq": [
         "config-dir",
@@ -4238,6 +5206,7 @@
         "story": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -4248,7 +5217,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -4261,7 +5231,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -4281,7 +5252,15 @@
         "context-window",
         "tokens-used"
       ],
-      "workstreamScoped": false
+      "needs": [
+        [
+          "context-window"
+        ],
+        [
+          "tokens-used"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "validate.health",
@@ -4294,7 +5273,8 @@
         "repair": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -4309,7 +5289,16 @@
         "plan-index": "repeatable"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ],
+        [
+          "plan-index",
+          "filter-active"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "everyValue": [
         "phase-marked",
@@ -4341,6 +5330,17 @@
         "heading",
         "rows"
       ],
+      "needs": [
+        [
+          "heading"
+        ],
+        [
+          "rows"
+        ],
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4352,6 +5352,11 @@
         "files": "repeatable"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "freePositionals": true,
       "everyValue": [
@@ -4376,6 +5381,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "ignored": [
@@ -4388,7 +5398,12 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -4400,6 +5415,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -4413,6 +5433,11 @@
         "check-count": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -4423,6 +5448,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "ignored": [
@@ -4437,7 +5467,8 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [],
+      "workstreamScoped": true,
       "ignored": [
         "json"
       ]
@@ -4450,6 +5481,11 @@
       "positionals": 0,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "freePositionals": true
     },
@@ -4461,7 +5497,12 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -4475,6 +5516,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "ignored": [
@@ -4489,7 +5535,12 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -4505,6 +5556,11 @@
         "replay": "boolean"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "ignored": [
@@ -4519,6 +5575,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "ignored": [
@@ -4535,7 +5596,12 @@
         "skip": "boolean"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "ignored": [
         "json"
@@ -4550,6 +5616,7 @@
         "limit": "value"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -4564,6 +5631,17 @@
         "phase": "repeatable"
       },
       "required": [],
+      "needs": [
+        [
+          "kind"
+        ],
+        [
+          "phase"
+        ],
+        [
+          "description"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "eq": [
@@ -4597,11 +5675,6 @@
         "kind",
         "line",
         "phase"
-      ],
-      "requiredByHandler": [
-        "description",
-        "kind",
-        "phase"
       ]
     },
     {
@@ -4610,6 +5683,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4619,6 +5697,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4628,6 +5707,11 @@
       "positionals": 4,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<2>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4639,6 +5723,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -4652,6 +5741,11 @@
         "no-migrate": "boolean"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -4660,6 +5754,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -4670,6 +5765,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -4680,6 +5776,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {
@@ -4692,6 +5789,12 @@
         "clear": "boolean"
       },
       "required": [],
+      "needs": [
+        [
+          "<1>",
+          "clear"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -4700,6 +5803,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false
     },
     {
@@ -4711,6 +5819,7 @@
         "observed-fork-base": "value-or-bare"
       },
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "bareEmpty": [
@@ -4726,11 +5835,13 @@
         "manifest": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "manifest"
+        ]
+      ],
       "workstreamScoped": false,
-      "interleavedPositionals": true,
-      "requiredByHandler": [
-        "manifest"
-      ]
+      "interleavedPositionals": true
     },
     {
       "verb": "worktree.create",
@@ -4747,6 +5858,26 @@
         "root": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "manifest"
+        ],
+        [
+          "agent-id"
+        ],
+        [
+          "path"
+        ],
+        [
+          "branch"
+        ],
+        [
+          "base"
+        ],
+        [
+          "root"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "verbatim": [
@@ -4756,14 +5887,6 @@
       "bareEmpty": [
         "deletions",
         "files"
-      ],
-      "requiredByHandler": [
-        "agent-id",
-        "base",
-        "branch",
-        "manifest",
-        "path",
-        "root"
       ]
     },
     {
@@ -4772,6 +5895,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4789,6 +5913,23 @@
         "path": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "manifest"
+        ],
+        [
+          "agent-id"
+        ],
+        [
+          "path"
+        ],
+        [
+          "branch"
+        ],
+        [
+          "base"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "verbatim": [
@@ -4798,13 +5939,6 @@
       "bareEmpty": [
         "deletions",
         "files"
-      ],
-      "requiredByHandler": [
-        "agent-id",
-        "base",
-        "branch",
-        "manifest",
-        "path"
       ]
     },
     {
@@ -4813,6 +5947,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
+      "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4826,6 +5961,14 @@
         "path": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "path"
+        ],
+        [
+          "exit-code"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "verbatim": [
@@ -4833,10 +5976,6 @@
       ],
       "bareEmpty": [
         "note"
-      ],
-      "requiredByHandler": [
-        "exit-code",
-        "path"
       ]
     },
     {
@@ -4852,6 +5991,20 @@
         "summary-path": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "path"
+        ],
+        [
+          "pid"
+        ],
+        [
+          "plan"
+        ],
+        [
+          "summary-path"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "verbatim": [
@@ -4861,12 +6014,6 @@
       "bareEmpty": [
         "executor-runtime",
         "log-file"
-      ],
-      "requiredByHandler": [
-        "path",
-        "pid",
-        "plan",
-        "summary-path"
       ]
     },
     {
@@ -4878,6 +6025,12 @@
         "root": "value"
       },
       "required": [],
+      "needs": [
+        [
+          "path",
+          "root"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "nonEmpty": [
@@ -4899,7 +6052,12 @@
         "profile-path": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false,
+      "needs": [
+        [
+          "input"
+        ]
+      ],
+      "workstreamScoped": true,
       "interleavedPositionals": true,
       "nonEmpty": [
         "output"
@@ -4913,9 +6071,6 @@
       ],
       "ignored": [
         "json"
-      ],
-      "requiredByHandler": [
-        "input"
       ]
     }
   ]

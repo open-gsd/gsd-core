@@ -2,7 +2,7 @@
 
 <purpose>
 Lightweight codebase assessment. Spawns a single gsd-codebase-mapper agent for one focus area,
-producing targeted documents in `.planning/codebase/`.
+producing targeted documents in the codebase map folder (`{codebase_dir}`, from init).
 </purpose>
 
 <required_reading>
@@ -56,9 +56,12 @@ Parse JSON for: `mapper_model`, `commit_docs`, `search_gitignored`, `paralleliza
 
 Look up which documents would be produced for the selected focus (from the mapping table above).
 
-For each target document, check if it already exists in `.planning/codebase/`:
+`{codebase_dir}` below is init's `codebase_dir`, else `.planning/codebase`. Each block that uses `CODEBASE_DIR` sets it to that value, single-quoted (`'` as `'\''`).
+
+For each target document, check if it already exists in `{codebase_dir}/`:
 ```bash
-ls -la .planning/codebase/{DOCUMENT}.md 2>/dev/null
+CODEBASE_DIR='{codebase_dir}'
+ls -la "${CODEBASE_DIR:?}"/{DOCUMENT}.md 2>/dev/null
 ```
 
 If any exist, show their modification dates and ask:
@@ -75,7 +78,8 @@ If user says no, exit.
 ## Step 3: Create output directory
 
 ```bash
-mkdir -p .planning/codebase
+CODEBASE_DIR='{codebase_dir}'
+mkdir -p "${CODEBASE_DIR:?}"
 ```
 
 ## Step 4: Spawn mapper agent
@@ -86,13 +90,13 @@ Print: `◆ Spawning scanner... (runs in a subagent — no output until it retur
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `: "${GSD_WS?}"; gsd_run query resolve-dispatch-type --requested <role> --raw ${GSD_WS:+--ws=${GSD_WS##* }}`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 **#2517 model resolution:** `mapper_model` is the field `init.map-codebase` emits (parsed in Step 2) — this is the same binding `map-codebase.md` uses. **Omit the `model=` parameter entirely when `mapper_model` is `"inherit"` or empty**; do NOT pass `model=""` or `model="inherit"`, which 404s on non-Claude runtimes. Omitting inherits the orchestrator's model.
 
 ```
 Agent(
-  prompt="Scan this codebase with focus: {focus}. Write results to {codebase_dir}/. Produce only: {document_list}",
+  prompt="Scan this codebase with focus: {focus}. Write results to {codebase_dir}/. Produce only: {document_list} Workstream option: GSD_WS=\"{GSD_WS}\".",
   subagent_type="gsd-codebase-mapper",
   model="{mapper_model}"
 )
@@ -119,5 +123,5 @@ Use `/gsd:map-codebase` for a comprehensive 4-area parallel scan.
 - [ ] Existing documents detected with modification dates shown
 - [ ] User prompted before overwriting
 - [ ] Single mapper agent spawned with correct focus
-- [ ] Output documents written to .planning/codebase/
+- [ ] Output documents written to {codebase_dir}/
 </success_criteria>
