@@ -173,6 +173,39 @@ describe('phases list command', () => {
     assert.strictEqual(output.count, 0, 'count should be 0');
   });
 
+  for (const [scope, args, label] of [
+    ['root', [], '01-alpha [v1.0]'],
+    ['workstream', ['--ws', 'foo'], '01-beta [v1.0]'],
+  ]) {
+    test(`--include-archived lists and finds phases without a live phases directory (${scope})`, () => {
+      const planning = path.join(tmpDir, '.planning');
+      fs.rmdirSync(path.join(planning, 'phases'));
+      const root = path.join(planning, 'milestones', 'v1.0-phases');
+      const workstream = path.join(planning, 'workstreams', 'foo', 'milestones', 'v1.0-phases');
+      fs.mkdirSync(path.join(root, '01-alpha'), { recursive: true });
+      fs.mkdirSync(path.join(workstream, '01-beta'), { recursive: true });
+      fs.mkdirSync(path.join(root, '02-next'));
+      fs.mkdirSync(path.join(workstream, '02-next'));
+
+      const list = (...flags) => {
+        const result = runGsdTools(['phases', 'list', ...flags, ...args], tmpDir);
+        assert.ok(result.success, result.error);
+        return JSON.parse(result.output);
+      };
+
+      assert.deepStrictEqual(list(), { directories: [], count: 0 });
+      assert.deepStrictEqual(list('--type', 'plans'), { files: [], count: 0 });
+
+      const all = list('--include-archived');
+      assert.deepStrictEqual(all.directories, [label, '02-next [v1.0]']);
+      assert.strictEqual(all.count, 2);
+
+      const one = list('--include-archived', '--phase', '1');
+      assert.deepStrictEqual(one.directories, [label]);
+      assert.strictEqual(one.count, 1);
+    });
+  }
+
   test('lists phase directories sorted numerically', () => {
     // Create out-of-order directories
     fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '10-final'), { recursive: true });
