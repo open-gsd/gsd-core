@@ -920,7 +920,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
   if (configLoader.resolveCommitDocsTiers(undefined, config['commit_docs'], () => configLoader.isGitIgnored(ctx, '.planning/')).resolved) {
     ignoreInTree(planningBase, 'state.json');
     // The workstream copies' rule sits at the project's planning root, not in the active workstream's directory; the
-    // sub-path comes from the layout owner, like the publish globs (STATE_JSON_SCOPES).
+    // sub-path comes from the layout owner, like the publish globs (stateJsonScopes).
     const projectBase = planningDir(ctx, null);
     ignoreInTree(projectBase, 'state.json');
     ignoreInTree(projectBase, 'state.json', `${toPosixPath(path.relative(projectBase, planningDir(ctx, '*')))}/`);

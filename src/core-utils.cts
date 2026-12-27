@@ -600,39 +600,42 @@ function planRowPattern(planId: string, opts: { anchored?: boolean; anyState?: b
   );
 }
 
+type StateJsonScope = { project: boolean; workstream: boolean; pathspec: string; ignorePathspec: string; matcher: RegExp };
+
 /** Files whose presence marks `.planning/<name>/` as a project directory (see `isStateJsonPublishPath`). */
 const PLANNING_PROJECT_MARKERS = Object.freeze(['STATE.md', 'ROADMAP.md', 'PROJECT.md', 'config.json', 'phases', 'workstreams', 'codebase']);
-
-// the layout owner's planning directory, relative to the project root (`.planning`)
-const PLANNING_DIR_REL = toPosixPath(planningWorkspace.planningDirFrom('.', null, null));
 
 /**
  * The one list of shapes `publishStateContract` writes:
  * `.planning[/<project>][/workstreams/<ws>]/state.json`. Each entry carries the git pathspec
  * that lists it (`*` stays inside one path segment under `:(glob)`) and the matcher compiled from
- * that same glob, so `STATE_JSON_PATHSPECS` and `isStateJsonPublishPath` cannot drift apart.
+ * that same glob, so `stateJsonPathspecs` and `isStateJsonPublishPath` cannot drift apart.
  */
-const STATE_JSON_SCOPES = [false, true].flatMap((project) =>
-  [false, true].map((workstream) => {
-    // the directory comes from `planningDirFrom`, the owner of the layout, with `*` standing in for each segment
-    const glob = `${toPosixPath(planningWorkspace.planningDirFrom('.', workstream ? '*' : null, project ? '*' : null))}/state.json`;
-    return {
-      project,
-      workstream,
-      pathspec: `:(glob)${glob}`,
-      // the committed rule file beside it (`ignoreInTree`), which the migration stages and `cmdCommit` carries
-      ignorePathspec: `:(glob)${glob.replace(/state\.json$/, '.gitignore')}`,
-      matcher: new RegExp(`^${escapeRegex(glob).replace(/\\\*/g, '[^/]+')}$`),
-    };
-  }));
-const STATE_JSON_PATHSPECS = STATE_JSON_SCOPES.map((scope) => scope.pathspec);
-const STATE_JSON_IGNORE_PATHSPECS = STATE_JSON_SCOPES.map((scope) => scope.ignorePathspec);
+let stateJsonScopesCache: StateJsonScope[] | undefined;
+// Built on first use: `planningWorkspace` is a cyclic partner, so no call to it may run at load time.
+function stateJsonScopes(): StateJsonScope[] {
+  return stateJsonScopesCache ??= [false, true].flatMap((project) =>
+    [false, true].map((workstream) => {
+      // the directory comes from `planningDirFrom`, the owner of the layout, with `*` standing in for each segment
+      const glob = `${toPosixPath(planningWorkspace.planningDirFrom('.', workstream ? '*' : null, project ? '*' : null))}/state.json`;
+      return {
+        project,
+        workstream,
+        pathspec: `:(glob)${glob}`,
+        // the committed rule file beside it (`ignoreInTree`), which the migration stages and `cmdCommit` carries
+        ignorePathspec: `:(glob)${glob.replace(/state\.json$/, '.gitignore')}`,
+        matcher: new RegExp(`^${escapeRegex(glob).replace(/\\\*/g, '[^/]+')}$`),
+      };
+    }));
+}
+const stateJsonPathspecs = (): string[] => stateJsonScopes().map((scope) => scope.pathspec);
+const stateJsonIgnorePathspecs = (): string[] => stateJsonScopes().map((scope) => scope.ignorePathspec);
 // The pathspecs above are `:(glob)` magic; an inherited GIT_LITERAL_PATHSPECS=1 (a parent ran `git --literal-pathspecs`) would match them as plain names, so every git call that passes them sets this env.
 const STATE_JSON_GIT_ENV = Object.freeze({ GIT_LITERAL_PATHSPECS: '0' });
 
 /**
  * True when `rel` (a path relative to `cwd`) is a file `publishStateContract` writes (see
- * `STATE_JSON_SCOPES`). The project segment is free text, so `.planning/<name>/…` counts only
+ * `stateJsonScopes`). The project segment is free text, so `.planning/<name>/…` counts only
  * when `<name>` is a project directory, i.e. holds its own planning files;
  * `.planning/intel/state.json` is not a publish path.
  */
@@ -640,15 +643,17 @@ function isStateJsonPublishPath(ctx: ProjectContext, rel: string): boolean {
   requireProjectContext(ctx, 'isStateJsonPublishPath');
   const cwd = ctx.projectRoot;
   const posix = toPosixPath(rel);
-  const scope = STATE_JSON_SCOPES.find((s) => s.matcher.test(posix));
+  const scope = stateJsonScopes().find((s) => s.matcher.test(posix));
   if (!scope) return false;
   if (!scope.project) return true;
-  const project = posix.split('/')[PLANNING_DIR_REL.split('/').length];
+  // the layout owner's planning directory, relative to the project root (`.planning`)
+  const planningDirRel = toPosixPath(planningWorkspace.planningDirFrom('.', null, null));
+  const project = posix.split('/')[planningDirRel.split('/').length];
   // `.planning/workstreams/state.json` and `.planning/phases/state.json` sit in directories GSD itself owns: never a project
   // (their own `workstreams`/`phases` child would otherwise make them look like one)
   if (!scope.workstream && (project === 'workstreams' || project === 'phases')) return false;
   return PLANNING_PROJECT_MARKERS.some((x) =>
-    fs.existsSync(path.join(cwd, PLANNING_DIR_REL, project, x)));
+    fs.existsSync(path.join(cwd, planningDirRel, project, x)));
 }
 
 /**
@@ -675,8 +680,8 @@ export = {
   toPosixPath,
   isStateJsonPublishPath,
   isStateJsonRuleFile,
-  STATE_JSON_PATHSPECS,
-  STATE_JSON_IGNORE_PATHSPECS,
+  stateJsonPathspecs,
+  stateJsonIgnorePathspecs,
   STATE_JSON_GIT_ENV,
   PLANNING_PROJECT_MARKERS,
   normalizeLineEndings,

@@ -33,7 +33,7 @@ const { loadConfig, isGitIgnored, resolveCommitDocsTiers } = configLoaderMod;
 import { GIT_PROBE_TIMEOUT_MS, ruleFileChange } from './git-info-exclude.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsMod = require('./core-utils.cjs');
-const { toPosixPath, generateSlugInternal, extractOneLinerFromBody, isStateJsonPublishPath, isStateJsonRuleFile, STATE_JSON_PATHSPECS, STATE_JSON_IGNORE_PATHSPECS, STATE_JSON_GIT_ENV } = coreUtilsMod;
+const { toPosixPath, generateSlugInternal, extractOneLinerFromBody, isStateJsonPublishPath, isStateJsonRuleFile, stateJsonPathspecs, stateJsonIgnorePathspecs, STATE_JSON_GIT_ENV } = coreUtilsMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
 const {
@@ -2186,7 +2186,7 @@ function listIndexChanges(cwd: string): Result<Set<string>> {
 function listStagedMigration(ctx: ProjectContext, preStaged: Set<string>): Result<string[]> {
   if (preStaged.size === 0) return { ok: true, value: [] };
   const probe = execGit(
-    ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
+    ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...stateJsonPathspecs(), ...stateJsonIgnorePathspecs()],
     { cwd: ctx.projectRoot, timeout: GIT_PROBE_TIMEOUT_MS, env: STATE_JSON_GIT_ENV },
   );
   if (probe.exitCode !== 0) return unlisted('the staged state.json migration', probe);

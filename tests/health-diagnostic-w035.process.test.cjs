@@ -21,7 +21,7 @@ const { buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot
 const { SEVERITY, REMEDY_ACTION } = require('../gsd-core/bin/lib/health-diagnostic.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
-const { STATE_JSON_PATHSPECS, isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
+const { stateJsonPathspecs, isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
 
 const ruleFor = (code) => RULES.find((r) => r.code === code);
 
@@ -123,9 +123,9 @@ describe('W035 path grammar as real git reads it (#5505)', () => {
   afterEach(() => restoreGitConfig());
 
   // Property: over every `.planning/<segments>/state.json` shape, git lists a path through the owner's
-  // STATE_JSON_PATHSPECS exactly when the owner's matcher accepts it (every possible project directory
+  // stateJsonPathspecs exactly when the owner's matcher accepts it (every possible project directory
   // holds a marker, so only the path shape decides); the pathspecs and the matcher are one grammar.
-  test('W035 property: real git lists through STATE_JSON_PATHSPECS exactly what the matcher accepts', (t) => {
+  test('W035 property: real git lists through stateJsonPathspecs exactly what the matcher accepts', (t) => {
     const names = ['p', 'workstreams', 'w'];
     const shapes = [[]];
     for (let depth = 1; depth <= 3; depth++) {
@@ -146,7 +146,7 @@ describe('W035 path grammar as real git reads it (#5505)', () => {
           fs.writeFileSync(path.join(cwd, '.planning', n, 'config.json'), '{}\n');
         }
         gitOrThrow(['add', '-f', '--', '.planning'], { cwd });
-        const listed = gitOrThrow(['ls-files', '-z', '--', ...STATE_JSON_PATHSPECS], { cwd }).split('\0').filter(Boolean).sort();
+        const listed = gitOrThrow(['ls-files', '-z', '--', ...stateJsonPathspecs()], { cwd }).split('\0').filter(Boolean).sort();
         gitOrThrow(['rm', '-rq', '--cached', '--', '.planning'], { cwd });
         // The matcher refuses GSD's own directories on purpose. Of those, `names` builds only `workstreams`, so only its path is left out.
         const reserved = '.planning/workstreams/state.json';

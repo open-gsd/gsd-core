@@ -68,7 +68,7 @@ import frontmatterMod = require('./frontmatter.cjs');
 const { extractFrontmatter, stripFrontmatter } = frontmatterMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module
 import coreUtilsMod = require('./core-utils.cjs');
-const { findOrphanSummaries, toPosixPath, isStateJsonPublishPath, STATE_JSON_PATHSPECS, STATE_JSON_GIT_ENV } = coreUtilsMod;
+const { findOrphanSummaries, toPosixPath, isStateJsonPublishPath, stateJsonPathspecs, STATE_JSON_GIT_ENV } = coreUtilsMod;
 import { stateFieldValue, stateCurrentPositionSlice } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import unusableInputMod = require('./unusable-input.cjs');
@@ -740,7 +740,7 @@ function buildPlanningTrackedField(ctx: ProjectContext): { value: { tracked: boo
 function listStateJsonPaths(ctx: ProjectContext, args: string[], timeout: number): { value: string[]; scope: Scope; reason: string } {
   const cwd = ctx.projectRoot;
   try {
-    const r = execGit([...args, '--', ...STATE_JSON_PATHSPECS], { cwd, timeout, env: STATE_JSON_GIT_ENV });
+    const r = execGit([...args, '--', ...stateJsonPathspecs()], { cwd, timeout, env: STATE_JSON_GIT_ENV });
     if (r.timedOut) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
     if (r.exitCode !== 0) return { value: [], scope: SCOPE.UNREADABLE, reason: classifyLsFilesFailure(cwd, timeout) };
     // `ls-files` prints an unmerged path once per stage.

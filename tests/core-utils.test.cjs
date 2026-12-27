@@ -1763,3 +1763,22 @@ describe('the core-utils root probes reject a root that is not a ProjectContext 
     }
   }
 });
+
+// #5505 review: core-utils and planning-workspace require each other through a longer path, so
+// core-utils may read a partner's export only inside a function body (see its module doc).
+describe('core-utils load order', () => {
+  test('loads while the cyclic partner planning-workspace is still empty', (t) => {
+    const self = require.resolve('../gsd-core/bin/lib/core-utils.cjs');
+    const partner = require.resolve('../gsd-core/bin/lib/planning-workspace.cjs');
+    const saved = [self, partner].map((id) => [id, require.cache[id]]);
+    t.after(() => {
+      for (const [id, entry] of saved) {
+        if (entry) require.cache[id] = entry;
+        else delete require.cache[id];
+      }
+    });
+    delete require.cache[self];
+    require.cache[partner] = { id: partner, filename: partner, loaded: true, exports: {} };
+    require(self);
+  });
+});
