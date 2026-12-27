@@ -11,7 +11,8 @@ half-state:
    externalized.
 2. **Submit via the scheduler adapter** (default `external_job.backend: slurm`):
    ```bash
-   gsd_run external-job submit \
+   GSD_WS="" # "--ws <name>" if your phase directory is .../workstreams/<name>/phases/... and the whole <name> matches ^[A-Za-z0-9][A-Za-z0-9._-]*$ ; else leave empty. Never paste the path.
+   gsd_run external-job submit ${GSD_WS:+--ws=${GSD_WS##* }} \
      --plan <plan_id> --phase <phase> \
      --expected <artifact_path> --verify '<verification_command>' \
      -- sbatch --parsable --output=Artifacts/jobs/%j/out.log ./run.sh
