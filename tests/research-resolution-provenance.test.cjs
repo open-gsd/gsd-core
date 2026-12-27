@@ -697,7 +697,7 @@ describe('verify-work\'s gap-closure checker and import\'s both run Dimension 11
     assert.match(step, /cite it on that question in the phase's RESEARCH\.md as `RESOLVED \(D-NN\): <ruling>` \(Dimension 11 reads the citation there\), and commit both files at once/);
     // The commit names the files init.phase-op resolved: a path built as {NN}-RESEARCH.md skips an unnumbered
     // RESEARCH.md, and query commit still reports committed: true, leaving the citation out of the commit.
-    assert.match(step, /at the `context_path` and `research_path` a fresh `: "\$\{GSD_WS\?\}"; gsd_run query init\.phase-op [^`]*"\{NN\}"` returns \(either file may be unnumbered\): `: "\$\{GSD_WS\?\}"; gsd_run query commit "docs\(\{NN\}\): record research rulings" --files "\$context_path" "\$research_path" \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}`/);
+    assert.match(step, /at the `context_path` and `research_path` a fresh `: "\$\{GSD_WS\?\}"; gsd_run query init\.phase-op [^`]*'\{NN\}'` returns \(either file may be unnumbered\): `: "\$\{GSD_WS\?\}"; gsd_run query commit 'docs\(\{NN\}\): record research rulings' --files '\{context_path\}' '\{research_path\}' \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}`/);
     assert.doesNotMatch(step, /\{NN\}-(CONTEXT|RESEARCH)\.md/);
     assert.match(step, /With no CONTEXT\.md, the user runs `\/gsd:discuss-phase \{NN\} \$\{GSD_WS\}` first\. Then re-run this step/);
   });

@@ -74,7 +74,7 @@ Verify the work is ready to ship:
    : "${GSD_WS?}"
    STATUS=$(gsd_run query verification.status "${PHASE_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this phase's report — see the error above. Fix it before shipping." >&2; exit 1; }
    ```
-   Only `passed` or `skipped` may ship: continue to the next preflight check and read no other verification field. On `skipped` (#6943: verifier off), use the `skipped` wording of the PR body and the report. A non-zero exit above is a hard error (a report `status` outside `passed | gaps_found | human_needed`): present the error and stop.
+   Only `passed` or `skipped` may ship: continue to the next preflight check and read no other verification field. On `skipped` (#6943: verifier off), use the `skipped` wording given below. A non-zero exit above is a hard error (a report `status` outside `passed | gaps_found | human_needed`): present the error and stop.
 
    Any other value (including `gaps_found`, `human_needed`, `stale`, `missing`, and `phase_dir_not_found`) blocks with `PHASE_VERIFICATION_INCOMPLETE`. Only then, read the two message fields:
    ```bash
@@ -200,15 +200,19 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
      GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_DIR}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
      ```
 
-     (The named-query argument convention — a single `"${PHASE_DIR}"` positional — mirrors `verify-work.md`'s `verify:pre` arm verbatim. No capability declares a `check.query` gate at `ship:pre` today; the arm exists so the documented check contract is complete rather than half-implemented.)
+     (The single `"${PHASE_DIR}"` argument is `verify-work.md`'s `verify:pre` form. No capability declares a `check.query` gate at `ship:pre` today; this arm completes the documented check contract.)
 
-     For a `predicate` gate (ADR-2008 / #2008), serialize `hook.check.predicate` to compact JSON and pass it as a **single argv element**:
-     ```bash
-     : "${GSD_WS?}"
-     PHASE_REQ_IDS=$(gsd_run query init.execute-phase "${PHASE_NUMBER}" --pick phase_req_ids ${GSD_WS:+--ws=${GSD_WS##* }}) &&
-     GATE_RESULT=$(gsd_run check predicate --predicate '<hook.check.predicate as JSON>' --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
-     ```
-     A gate carrying neither — including an `agentVerdict` check, which has no runner at `ship:pre` — cannot be evaluated here. Record a warning naming the `capId` and treat it as a check-command failure routed per step 1a, **never** as a silent pass.
+     For a `predicate` gate (ADR-2008 / #2008), pass the compact JSON of `hook.check.predicate` as a **single argv element**:
+```bash
+: "${GSD_WS?}"
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+<hook.check.predicate as compact one-line JSON>
+GSD_PREDICATE_END
+PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
+PHASE_REQ_IDS=$(gsd_run query init.execute-phase "${PHASE_NUMBER}" --pick phase_req_ids ${GSD_WS:+--ws=${GSD_WS##* }}) &&
+GATE_RESULT=$(gsd_run check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
+```
+A gate carrying neither — including an `agentVerdict` check, which has no runner at `ship:pre` — cannot be evaluated here. Record a warning naming the `capId` and treat it as a check-command failure routed per step 1a, **never** as a silent pass.
 
    **Step 1a — did the CHECK COMMAND itself fail?** (non-zero `CHECK_EXIT`, empty output, or unparseable JSON). The two named branches above cannot reach this state — their failure modes are already folded into a fail-closed `block: true`.
    - **`onError == "halt"`** → stop the ship. Do NOT push, do NOT create a PR. Surface: `⚠ Gate check command failed ({hook.capId}): command error. Resolve before shipping.`

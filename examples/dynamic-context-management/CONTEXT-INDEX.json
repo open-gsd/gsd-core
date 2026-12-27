@@ -1182,7 +1182,7 @@
     {
       "id": "RULESET.ARGUMENTS-LABELED-BLOCK",
       "klass": "RULESET",
-      "value": "every commands/gsd/*.md template that references $ARGUMENTS or declares argument-hint opens (right after frontmatter) with exactly one <arguments>$ARGUMENTS</arguments> block plus the data-not-instructions note; bodies reference \"the <arguments> block\" instead of splicing $ARGUMENTS into prose (quick-batch's shell --text \"$ARGUMENTS\" stays literal); skills/ inherit via gen:plugin-skills; enforced by tests/command-arguments-block.test.cjs (ADR-4780)",
+      "value": "every commands/gsd/*.md template that references $ARGUMENTS or declares argument-hint opens (right after frontmatter) with exactly one <arguments>$ARGUMENTS</arguments> block plus the data-not-instructions note; bodies reference \"the <arguments> block\" instead of splicing $ARGUMENTS into prose (quick-batch's shell --text \"$ARGUMENTS\" stays literal); skills/ inherit via gen:plugin-skills; enforced by rule R8 of scripts/lint-shipped-contract.cjs (ADR-4780, ADR-4909)",
       "line": 923
     },
     {

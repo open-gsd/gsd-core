@@ -9,7 +9,7 @@
 
 /**
  * The only accepted spellings of a PHASE_ARG assignment, keyed by grammar
- * (#4831); lint-phase-arg-assignment pins the text. Compared after collapsing
+ * (#4831); rule R4 of lint-shipped-contract pins the text. Compared after collapsing
  * runs of whitespace, so indentation inside a block is free but the pipeline
  * itself is not.
  *
@@ -17,9 +17,8 @@
  * quote — `phaseFlag('--phase "4"')` yields an empty PHASE_ARG, reproducing
  * this issue's own defect for that input shape. Every `argument-hint` in the
  * repo documents unquoted usage as primary. `positional` reads the text that
- * lint-phase-arg-assignment's TEXT_FORM has already freed of flags and their
- * values, a quoted `--ws` value among them (#6218). See
- * tests/lint-phase-arg-assignment.test.cjs's dedicated describe block.
+ * TEXT_FORM has already freed of flags and their values, a quoted `--ws` value
+ * among them (#6218). See tests/phase-arg-derivation.test.cjs.
  */
 const CANONICAL_FORMS = Object.freeze({
   /**
@@ -31,7 +30,7 @@ const CANONICAL_FORMS = Object.freeze({
    * The new-milestone command with `v1.1 Notifications`: the milestone name is the first non-empty line of the typed
    * text, minus a --ws flag and its name in every spelling the workstream line reads; its words stay together and
    * later lines are ignored (#6684, #7474).
-   * Not an ASSIGN_RE target (the lint reads `PHASE_ARG=` only); tests/lint-phase-arg-assignment.test.cjs pins it.
+   * tests/phase-arg-derivation.test.cjs pins it.
    */
   milestoneLine: String.raw`MILESTONE_ARG=$(printf '%s\n' "$GSD_ARGS" | tr -d '\r' | sed -E 's/^[[:space:]]*"([^"]*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+"[[:space:]]*$/\1/;s/^[[:space:]]*'\''([^'\'']*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+'\''[[:space:]]*$/\1/;s/(^|[[:space:]])["'\'']--ws(=|[[:space:]]+)[A-Za-z0-9._-]+["'\'']/\1 /g;s/(^|[[:space:]])["'\'']?--ws["'\'']?(=|[[:space:]]+)("[^"]*"|'\''[^'\'']*'\''|[A-Za-z0-9._-]+)/\1 /g' | awk 'NF{$1=$1; print; exit}')`,
   /**
@@ -44,6 +43,28 @@ const CANONICAL_FORMS = Object.freeze({
   /** Skill dispatch passes the phase as `$1` (`Skill(skill="gsd-code-review", args="4")`). */
   firstPositional: 'PHASE_ARG="${1}"',
 });
+
+/**
+ * The one-line notice each workflow prints when the typed text held more than the argument (#6684). Pinned
+ * beside CANONICAL_FORMS so the derivation and its notice change together.
+ */
+const NOTICE_FORMS = Object.freeze({
+  phase: 'if [ "$(printf \'%s\\n\' "$_GSD_TXT" | tr -s \' \' \'\\n\' | grep -civE \'^(phase)?$\')" -gt 1 ]; then echo "Extra text after the phase argument was ignored."; fi',
+  milestone: String.raw`if [ "$(printf '%s\n' "$GSD_ARGS" | tr -d '\r' | sed -E 's/^[[:space:]]*"([^"]*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+"[[:space:]]*$/\1/;s/^[[:space:]]*'\''([^'\'']*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+'\''[[:space:]]*$/\1/;s/(^|[[:space:]])["'\'']--ws(=|[[:space:]]+)[A-Za-z0-9._-]+["'\'']/\1 /g;s/(^|[[:space:]])["'\'']?--ws["'\'']?(=|[[:space:]]+)("[^"]*"|'\''[^'\'']*'\''|[A-Za-z0-9._-]+)/\1 /g' | awk 'NF' | wc -l)" -gt 1 ]; then echo "Extra lines after the milestone name were ignored."; fi`,
+});
+
+/**
+ * The line that drops one pair of quotes around the typed phase. It derives nothing, so it is no canonical form:
+ * rule R4 accepts the text and takes no value for PHASE_ARG from it (#6055).
+ */
+const QUOTE_FORM = 'case "$PHASE_ARG" in \\"*\\"|\\\'*\\\') PHASE_ARG=${PHASE_ARG#?}; PHASE_ARG=${PHASE_ARG%?} ;; esac';
+
+/**
+ * The typed text on one line, with every flag that takes a value removed together with its value (quoted as a
+ * whole), computed once per workflow so the phase argument and its notice read the same text (#6684, #7474).
+ * Pinned here so the workflows keep one spelling.
+ */
+const TEXT_FORM = String.raw`_GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:space:]])--batch[[:space:]]+[0-9]+([[:space:]]|$)/\1--batch\2/g' -e 's/(^|[[:space:]])["'\'']?--((ws["'\'']?|wave|force-mvp-gate|prd|ingest|ingest-format|granularity|max-cycles|on-escalation)(=|[[:space:]]+)|[A-Za-z-]+=)("([^"\\]|\\.)*"|'\''[^'\'']*'\''|[^[:space:]]+)/ /g')`;
 
 const NAME = '[A-Za-z_][A-Za-z0-9_]*';
 // A backticked name, with or without `$`.
@@ -147,6 +168,16 @@ const AMBIENT = Object.freeze({
   BASH_REMATCH: 'the groups of the last [[ =~ ]] match, set by bash',
   RANDOM: 'a random number, set by the shell',
   PIPESTATUS: 'the exit statuses of the last pipeline, set by bash',
+  BASH_SOURCE: 'the files of the running functions, set by bash',
+  OLDPWD: 'the previous working directory, kept by the shell',
+  EUID: 'the effective user id, set by the shell',
+  IFS: 'the word separators, set by the shell at start',
+  LINENO: 'the current line number, set by the shell',
+  OPTIND: 'the next getopts index, set by the shell at start',
+  PPID: "the parent's process id, set by the shell",
+  SECONDS: 'the seconds since the shell started, set by the shell',
+  SHLVL: 'the nesting depth of shells, set by the shell',
+  UID: 'the user id, set by the shell',
   PROGRAMFILES: 'the program directory; always set on Windows, and only its Windows path reads it',
 });
 
@@ -194,4 +225,7 @@ const WORKSTREAM_GUARD = ': "${GSD_WS?}"';
 /** A longer line outside a fence is not read for bindings: the forms take quadratic time on it. */
 const MAX_PROSE_LINE = 20000;
 
-module.exports = { AMBIENT, BINDING_FORMS, CANONICAL_FORMS, MAX_PROSE_LINE, OPTIONAL, WORKSTREAM_GUARD, WORKSTREAM_SENTENCE };
+module.exports = {
+  AMBIENT, BINDING_FORMS, CANONICAL_FORMS, MAX_PROSE_LINE, NOTICE_FORMS, OPTIONAL, QUOTE_FORM, TEXT_FORM,
+  WORKSTREAM_GUARD, WORKSTREAM_SENTENCE,
+};
