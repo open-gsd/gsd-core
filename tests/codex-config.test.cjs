@@ -66,6 +66,8 @@ const {
   cleanupCodexSkillMetadataSidecars: _cleanupCodexSkillMetadataSidecars,
   generateCodexConfigBlock,
   stripGsdFromCodexConfig,
+  stripGsdFromCodexConfigOnUninstall,
+  retainedCodexFeatureKeys,
   migrateCodexHooksMapFormat,
   mergeCodexConfig,
   install,
@@ -2136,6 +2138,8 @@ describe('stripGsdFromCodexConfig', () => {
         '[mcp_servers.before]',
         'command = "before-mcp"',
         '[features]',
+        'multi_agent = true',
+        'default_mode_request_user_input = true',
         'user_feature = false',
         '',
         '[mcp_servers.example]',
@@ -2312,7 +2316,6 @@ describe('stripGsdFromCodexConfig', () => {
       GSD_CODEX_MARKER,
       '# GSD codex_hooks ownership: section',
       '[features]',
-      'multi_agent = true',
       'hooks = true',
       '# user note',
       '[mcp_servers.user]',
@@ -2375,22 +2378,16 @@ describe('stripGsdFromCodexConfig', () => {
     assert.equal(cleaned, user + userTable, 'literal marker and multiline bytes survive exactly');
   });
 
-  test('#5199: markerless cleanup removes injected keys only inside [features]', () => {
+  test('#7533: markerless cleanup keeps both feature settings in every table', () => {
     const input = ['multi_agent = true', '[features]', 'multi_agent = true',
       'default_mode_request_user_input = true', '[user]', 'multi_agent = true',
       'default_mode_request_user_input = true', ''].join('\n');
-    assert.equal(stripGsdFromCodexConfig(input),
-      ['multi_agent = true', '[user]', 'multi_agent = true', 'default_mode_request_user_input = true', ''].join('\n'));
+    assert.equal(stripGsdFromCodexConfig(input), input);
   });
 
   test('#5199: markerless cleanup keeps a [features] key that follows a blank line', () => {
     const input = '[features]\n\nfoo = true\n';
     assert.equal(stripGsdFromCodexConfig(input), input);
-  });
-
-  test('#5199: markerless cleanup keeps a same-named key in another table', () => {
-    const input = '[profiles.x]\nmulti_agent = true\n\n[features]\nmulti_agent = true\n';
-    assert.equal(stripGsdFromCodexConfig(input), '[profiles.x]\nmulti_agent = true\n');
   });
 
   test('#5199: markerless cleanup preserves a trailing user comment before the next table', () => {
@@ -2463,45 +2460,47 @@ describe('stripGsdFromCodexConfig', () => {
   });
 
   test('returns null for GSD-only config', () => {
-    const content = `${GSD_CODEX_MARKER}\n[features]\nmulti_agent = true\n`;
+    const content = `${GSD_CODEX_MARKER}\n# GSD codex_hooks ownership: section\n[features]\nhooks = true\n\n[agents]\nmax_depth = 1\n`;
     const result = stripGsdFromCodexConfig(content);
     assert.strictEqual(result, null, 'returns null when GSD-only');
   });
 
   test('preserves user content before marker', () => {
-    const content = `[model]\nname = "o3"\n\n${GSD_CODEX_MARKER}\n[features]\nmulti_agent = true\n`;
+    const content = `[model]\nname = "o3"\n\n${GSD_CODEX_MARKER}\n[agents]\nmax_depth = 1\n`;
     const result = stripGsdFromCodexConfig(content);
     assert.ok(result.includes('[model]'), 'preserves user section');
     assert.ok(result.includes('name = "o3"'), 'preserves user values');
-    assert.ok(!result.includes('multi_agent'), 'removes GSD content');
+    assert.ok(!result.includes('max_depth'), 'removes GSD content');
     assert.ok(!result.includes(GSD_CODEX_MARKER), 'removes marker');
   });
 
-  test('strips injected feature keys without marker', () => {
-    const content = `[features]\nmulti_agent = true\ndefault_mode_request_user_input = true\nother_feature = false\n`;
-    const result = stripGsdFromCodexConfig(content);
-    assert.ok(!result.includes('multi_agent'), 'removes multi_agent');
-    assert.ok(!result.includes('default_mode_request_user_input'), 'removes request_user_input');
-    assert.ok(result.includes('other_feature = false'), 'preserves user features');
-  });
-
   test('removes empty [features] section', () => {
-    const content = `[features]\nmulti_agent = true\n[model]\nname = "o3"\n`;
+    const content = `[features]\n[model]\nname = "o3"\n`;
     const result = stripGsdFromCodexConfig(content);
     assert.ok(!result.includes('[features]'), 'removes empty features section');
     assert.ok(result.includes('[model]'), 'preserves other sections');
   });
 
-  test('strips injected keys above marker on uninstall', () => {
-    // Case 3 install injects keys into [features] AND appends marker block
-    const content = `[model]\nname = "o3"\n\n[features]\nmulti_agent = true\ndefault_mode_request_user_input = true\nsome_custom_flag = true\n\n${GSD_CODEX_MARKER}\n[agents]\nmax_threads = 4\n`;
-    const result = stripGsdFromCodexConfig(content);
-    assert.ok(result.includes('[model]'), 'preserves user model section');
-    assert.ok(result.includes('some_custom_flag = true'), 'preserves user feature');
-    assert.ok(!result.includes('multi_agent'), 'strips injected multi_agent');
-    assert.ok(!result.includes('default_mode_request_user_input'), 'strips injected request_user_input');
-    assert.ok(!result.includes(GSD_CODEX_MARKER), 'strips marker');
+  test('#7533: keeps both feature settings above the marker', () => {
+    // An install before b4781449f wrote both keys into the user's [features] and appended its block.
+    const user = `[model]\nname = "o3"\n\n[features]\nmulti_agent = true\ndefault_mode_request_user_input = true\nsome_custom_flag = true\n`;
+    assert.strictEqual(stripGsdFromCodexConfig(`${user}\n${GSD_CODEX_MARKER}\n[agents]\nmax_depth = 1\n`), user);
   });
+
+  // Without the marker these three are all that identifies GSD content, so a check that decides
+  // whether a file is the user's has to know each of them.
+  for (const [kind, managed] of [
+    ['an [agents.gsd-*] table', '[agents.gsd-planner]\ndescription = "managed"\n'],
+    ['a legacy [[agents]] entry', '[[agents]]\nname = "gsd-planner"\n'],
+    ['the managed max_depth', '[agents]\nmax_threads = 3\nmax_depth = 1\n'],
+  ]) {
+    test(`#7533: the uninstall strip still cleans ${kind} from a file without the marker`, () => {
+      const content = `[features]\nmulti_agent = true\n\n${managed}`;
+      const cleaned = stripGsdFromCodexConfigOnUninstall(path.join(os.tmpdir(), 'config.toml'), content);
+      assert.strictEqual(cleaned, stripGsdFromCodexConfig(content));
+      assert.notStrictEqual(cleaned, content);
+    });
+  }
 
   for (const [lineEnding, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
     test(`#5991: preserves mixed markerless agents as one table with ${lineEnding}`, () => {
@@ -2586,6 +2585,28 @@ describe('stripGsdFromCodexConfig', () => {
     assert.ok(result.includes('name = "another-user"'), 'preserves second user [[agents]]');
     assert.ok(result.includes('second user agent'), 'preserves second user body');
   });
+});
+
+// ─── retainedCodexFeatureKeys (#7533) ───────────────────────────────────────────
+
+describe('#7533: retainedCodexFeatureKeys', () => {
+  const BOTH = ['multi_agent', 'default_mode_request_user_input'];
+  for (const [shape, content, expected] of [
+    ['an empty file', '', []],
+    ['other features only', '[features]\nhooks = true\n', []],
+    ['one setting', '[features]\nmulti_agent = true\n', ['multi_agent']],
+    ['both settings in the other order, set to false', '[features]\r\ndefault_mode_request_user_input = false\r\nmulti_agent = false', BOTH],
+    ['a root-dotted setting', 'features.multi_agent = false\n', ['multi_agent']],
+    ['an inline table', 'features = { hooks = true, multi_agent = true } # mine\n', ['multi_agent']],
+    ['quoted names', '["features"]\n"multi_agent" = true\n', ['multi_agent']],
+    ['a setting beside a date, which parseTomlToObject rejects', 'since = 2026-12-27\n[features]\nmulti_agent = true\n', ['multi_agent']],
+    ['same-named keys at the root and in other tables', 'multi_agent = true\n[user]\nmulti_agent = true\n[profiles.x.features]\nmulti_agent = true\n', []],
+    ['commented-out settings', '[features]\n# multi_agent = true\n', []],
+    ['settings inside a multiline string', 'notes = """\n[features]\nmulti_agent = true\n"""\n', []],
+    ['a features value that is not a table', 'features = "multi_agent"\n', []],
+  ]) {
+    test(shape, () => assert.deepStrictEqual(retainedCodexFeatureKeys(content), expected));
+  }
 });
 
 // ─── migrateCodexHooksMapFormat ─────────────────────────────────────────────────

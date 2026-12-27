@@ -270,8 +270,88 @@ describe('#5199: full Codex install followed by config cleanup', () => {
     runInstaller(home, ['--profile=full']);
     const configPath = path.join(home, 'config.toml');
     assert.ok(fs.existsSync(configPath));
-    runInstaller(home, ['--uninstall']);
+    const result = runInstaller(home, ['--uninstall']);
     assert.strictEqual(fs.existsSync(configPath), false);
+    assert.deepStrictEqual(featureSettingsNamedPerLine(result.stdout), [], 'no setting is left to name');
+  });
+
+  // #7533: older installers set these two and recorded nothing, so they may be the user's.
+  const SETTINGS = ['multi_agent', 'default_mode_request_user_input'];
+  const PAST = new Date('2001-01-01T00:00:00Z');
+
+  // The two settings that each printed line names, for the lines that name one.
+  function featureSettingsNamedPerLine(output) {
+    return output.split('\n')
+      .map((line) => SETTINGS.filter((key) => line.includes(key)))
+      .filter((keys) => keys.length > 0);
+  }
+
+  // Runs uninstall and checks that config.toml was not written: a write would move its mtime.
+  function uninstallWithoutWriting(home, configPath) {
+    const before = fs.readFileSync(configPath, 'utf8');
+    fs.utimesSync(configPath, PAST, PAST);
+    const result = runInstaller(home, ['--uninstall']);
+    assert.ok(fs.existsSync(configPath), 'config.toml must survive');
+    assert.strictEqual(fs.readFileSync(configPath, 'utf8'), before);
+    assert.strictEqual(fs.statSync(configPath).mtimeMs, PAST.getTime(), 'config.toml must not be written');
+    return featureSettingsNamedPerLine(result.stdout);
+  }
+
+  for (const [shape, content, kept] of [
+    ['holds only multi_agent', '[features]\nmulti_agent = true\n', ['multi_agent']],
+    ['holds only default_mode_request_user_input', '[features]\ndefault_mode_request_user_input = true\n', ['default_mode_request_user_input']],
+    ['holds both settings in CRLF with no final newline', '[features]\r\nmulti_agent = true\r\ndefault_mode_request_user_input = false', SETTINGS],
+    ['starts and ends with blank lines', '\n\nmodel = "gpt-5"\n\n\n', []],
+    ['has an empty [features] table', '[features]\n\n[tui]\ntheme = "x"\n', []],
+    ['tunes [agents] itself', '[agents]\n\nmax_threads = 4\n\n[tui]\ntheme = "x"\n', []],
+    ['is empty', '', []],
+  ]) {
+    test(`#7533: uninstall does not write a user config.toml that ${shape}`, (t) => {
+      const home = createTempDir('gsd-codex-user-config-');
+      t.after(() => cleanup(home));
+      const configPath = path.join(home, 'config.toml');
+      fs.writeFileSync(configPath, content);
+      assert.deepStrictEqual(uninstallWithoutWriting(home, configPath), kept.length > 0 ? [kept] : []);
+    });
+  }
+
+  // The installer puts its marker after a [features] table or root-dotted keys the user already
+  // had, and before the [features] table it creates itself.
+  const TABLE = '[features]\nmulti_agent = true\ndefault_mode_request_user_input = false\n';
+  for (const [where, userConfig, edit] of [
+    ['in a table before the marker', TABLE, (installed) => installed],
+    ['in the table after the marker', '', (installed) => installed.replace('[features]\n', TABLE)],
+    ['as root-dotted keys', 'features.multi_agent = true\nfeatures.default_mode_request_user_input = false\n', (installed) => installed],
+  ]) {
+    test(`#7533: uninstall removes the GSD block and keeps both settings ${where}`, (t) => {
+      const home = createTempDir('gsd-codex-managed-config-');
+      t.after(() => cleanup(home));
+      const configPath = path.join(home, 'config.toml');
+      fs.writeFileSync(configPath, userConfig);
+      runInstaller(home, ['--profile=full']);
+      fs.writeFileSync(configPath, edit(fs.readFileSync(configPath, 'utf8')));
+      const features = { multi_agent: true, default_mode_request_user_input: false };
+      assert.deepStrictEqual(_parseTomlToObject(fs.readFileSync(configPath, 'utf8')),
+        { features: { ...features, hooks: true }, agents: { max_depth: 1 } }, 'fixture: the GSD block sits beside both settings');
+
+      const result = runInstaller(home, ['--uninstall']);
+
+      assert.ok(fs.existsSync(configPath), 'config.toml must survive');
+      assert.deepStrictEqual(_parseTomlToObject(fs.readFileSync(configPath, 'utf8')), { features });
+      assert.deepStrictEqual(featureSettingsNamedPerLine(result.stdout), [SETTINGS]);
+      assert.deepStrictEqual(uninstallWithoutWriting(home, configPath), [SETTINGS], 'a second uninstall leaves the file alone');
+    });
+  }
+
+  test('#7533: without a marker, uninstall removes only the legacy GSD agent', (t) => {
+    const home = createTempDir('gsd-codex-legacy-config-');
+    t.after(() => cleanup(home));
+    const configPath = path.join(home, 'config.toml');
+    const user = '[features]\nmulti_agent = true\n\n[agents.mine]\ndescription = "keep"\n';
+    fs.writeFileSync(configPath, `${user}\n[agents.gsd-planner]\ndescription = "managed"\n`);
+    const result = runInstaller(home, ['--uninstall']);
+    assert.strictEqual(fs.readFileSync(configPath, 'utf8'), user);
+    assert.deepStrictEqual(featureSettingsNamedPerLine(result.stdout), [['multi_agent']]);
   });
 });
 
@@ -3243,6 +3323,8 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
         ['holds CRLF user keys with no final line ending', 'model = "gpt-5"\r\napproval_policy = "never"'],
         ['starts with blank lines', '\n\nmodel = "gpt-5"\n'],
         ['starts with CRLF blank lines', '\r\n\r\nmodel = "gpt-5"\r\n'],
+        ['holds an empty [features] table', 'model = "gpt-5"\n[features]\n'],
+        ['tunes [agents] itself', '[agents]\nmax_threads = 4\n\n[tui]\ntheme = "x"\n'],
       ];
       function linkNoGsdConfig(content) {
         runCodexInstall(codexHome);
@@ -3277,8 +3359,7 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
       // The exemption as a property of the uninstall strip behind a link: a file with no GSD
       // content comes back unchanged whatever its line endings and the blank space at either
       // end, and a file holding a GSD block never does. The generated lines leave out what the
-      // strip treats as GSD content even without a marker: multi_agent,
-      // default_mode_request_user_input, the codex_hooks flag, and [features] or [agents] tables.
+      // strip treats as GSD content even without a marker: gsd-* agents and max_depth.
       test('property: behind a link, the uninstall strip returns a file with no GSD content unchanged and always changes one holding GSD content', () => {
         const { stripGsdFromCodexConfigOnUninstall } = require('../bin/install.js');
         const gsdOnly = installGsdOnlyConfig();
@@ -3292,6 +3373,8 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
           fc.integer({ min: 0, max: 999 }).map((n) => `user_count = ${n}`),
           name.map((n) => `[user_${n}]`),
           name.map((n) => `# ${n}`),
+          fc.constantFrom('[features]', 'multi_agent = true', 'default_mode_request_user_input = true',
+            'hooks = true', '[agents]', 'max_threads = 4'),
         );
         const userFile = fc.tuple(
           fc.array(fc.tuple(userLine, fc.constantFrom('\n', '\r\n')), { maxLength: 12 }),
@@ -3469,6 +3552,59 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
 
         assertLinkedTo(realConfig);
         assert.strictEqual(fs.readFileSync(realConfig, 'utf8'), USER_KEYS);
+      });
+
+      // #7533: the two feature settings may be the user's. No cleanup removes them, and only an
+      // uninstall that got through config.toml says that they are left.
+      const withFeatureSettings = (gsdOnly) =>
+        gsdOnly.replace('[features]\n', '[features]\nmulti_agent = true\ndefault_mode_request_user_input = true\n');
+      function linesNamingFeatureSettings(log) {
+        return log.mock.calls.map((call) => call.arguments.join(' '))
+          .filter((line) => /multi_agent|default_mode_request_user_input/.test(line));
+      }
+
+      test('#7533: uninstall without the opt-in does not refuse a link to the user\'s own feature settings', () => {
+        const content = '[features]\nmulti_agent = true\n';
+        runCodexInstall(codexHome);
+        const realConfig = linkConfigToml(content);
+
+        assert.doesNotThrow(() => runCodexUninstall(codexHome));
+
+        assertLinkedTo(realConfig);
+        assert.strictEqual(fs.readFileSync(realConfig, 'utf8'), content);
+      });
+
+      test('#7533: an uninstall that refuses a symlinked config.toml names no setting as left', (t) => {
+        linkConfigToml(withFeatureSettings(installGsdOnlyConfig()));
+        const log = t.mock.method(console, 'log', () => {});
+
+        assert.throws(() => runCodexUninstall(codexHome), LINK_REFUSAL);
+
+        assert.deepStrictEqual(linesNamingFeatureSettings(log), []);
+      });
+
+      test('#7533: an uninstall that cannot write config.toml names no setting as left', (t) => {
+        const content = withUserKeys(withFeatureSettings(installGsdOnlyConfig()));
+        fs.writeFileSync(configTomlPath(), content);
+        const writeFileSync = fs.writeFileSync;
+        t.mock.method(fs, 'writeFileSync', (file, ...rest) => {
+          if (file === configTomlPath()) throw Object.assign(new Error('injected'), { code: 'ENOSPC' });
+          return writeFileSync(file, ...rest);
+        });
+        const log = t.mock.method(console, 'log', () => {});
+
+        assert.throws(() => runCodexUninstall(codexHome), { code: 'ENOSPC' });
+
+        assert.strictEqual(fs.readFileSync(configTomlPath(), 'utf8'), content);
+        assert.deepStrictEqual(linesNamingFeatureSettings(log), []);
+      });
+
+      test('#7533: a core install with no agent roles keeps both feature settings and says nothing about them', (t) => {
+        const log = t.mock.method(console, 'log', () => {});
+        const { regularResult } = prepareAgentlessCoreInstall(withFeatureSettings);
+        assert.deepStrictEqual(_parseTomlToObject(regularResult).features,
+          { multi_agent: true, default_mode_request_user_input: true, hooks: true });
+        assert.deepStrictEqual(linesNamingFeatureSettings(log), []);
       });
 
       test('uninstall still deletes a regular GSD-only config.toml', () => {
