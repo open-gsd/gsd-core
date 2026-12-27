@@ -16,7 +16,7 @@ module.exports = {
       if (!line) return 'the dispatch paragraph does not exist';
       const missing = [
         '`args="${PHASE_NUMBER} --phase-dir ${PHASE_DIR}${GSD_WS:+ ${GSD_WS}}"`',
-        '`gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --phase-dir "${PHASE_DIR}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw`',
+        '`: "${GSD_WS?}"; gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --phase-dir "${PHASE_DIR}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw`',
       ].filter((form) => !line.includes(form));
       return missing.length === 0 || `the dispatch paragraph lacks ${missing.join(' and ')}`;
     }, 'the code-review:post paragraph must hand phase, phase dir and workstream to its hooks');
