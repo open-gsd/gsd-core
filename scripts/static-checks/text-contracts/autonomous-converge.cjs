@@ -121,7 +121,7 @@ function checkVerificationDeferral(ctx) {
     .slice('After execute, read canonical verification', '**If `human_needed`:**')
     // #2589: the read uses the native --pick flag (no jq). #5118: stderr kept, and a failed read is a
     // blocker, never `|| true`.
-    .has('VERIFY_STATUS=$(gsd_run query verification.status "${PHASE_DIR}" --pick status) || VERIFY_ERROR=1', 'autonomous must route human validation through canonical verification.status via the native --pick flag')
+    .has('VERIFY_STATUS=$(gsd_run query verification.status "${PHASE_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || VERIFY_ERROR=1', 'autonomous must route human validation through canonical verification.status via the native --pick flag')
     .lacks(/grep "\^status:"/, 'autonomous must not route stale human_needed reports from raw frontmatter');
 
   // workflow discovers incomplete phases from canonical verification projection (#1522)

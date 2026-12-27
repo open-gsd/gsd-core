@@ -180,7 +180,9 @@ describe('reviewer lane parity — availability fallback rows', () => {
     assert.ok(r.includes(`${PARITY_VIOLATION.AVAILABILITY_FALLBACK_MISMATCH}:llama_cpp`));
   });
   test('an availability call without its || fallback is a violation', () => {
-    const wf = WORKFLOW_TEXT.replace('review-lane availability ||', 'review-lane availability #');
+    const call = 'review-lane availability ${GSD_WS:+--ws=${GSD_WS##* }} ';
+    const wf = WORKFLOW_TEXT.replace(`${call}||`, `${call}#`);
+    assert.notEqual(wf, WORKFLOW_TEXT, 'the call and its || must be found');
     assert.ok(reasons(check({ workflowText: wf })).includes(`${PARITY_VIOLATION.AVAILABILITY_FALLBACK_MISMATCH}:no-fallback`));
   });
 

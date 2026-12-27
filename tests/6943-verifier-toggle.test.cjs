@@ -1339,6 +1339,9 @@ function runFence(shell, root, script) {
   });
 }
 
+/** The assignment the fences' guard asks for: this run has no workstream. */
+const ROOT_RUN = 'GSD_WS=""\n';
+
 /** bash is required (each describe gates on it); zsh, the macOS default shell, is optional: a row calls `noZsh` first. */
 const SHELLS = ['bash', 'zsh'];
 const noZsh = (t, shell) => shell === 'zsh' && skipIfNoShell(t, 'zsh');
@@ -1591,7 +1594,7 @@ describe('#6943: the phase evidence is committed whichever file the phase has', 
           .replaceAll('{roadmap_path}', posix(path.join(planning, 'ROADMAP.md')))
           .replaceAll('{state_path}', posix(path.join(planning, 'STATE.md')))
           .replaceAll('{requirements_path}', posix(path.join(planning, 'REQUIREMENTS.md')));
-        const res = runFence(shell, root, fence);
+        const res = runFence(shell, root, ROOT_RUN + fence);
         assertSeamExit(assert, res, 0, `${shell}: the commit fence must run`);
         const result = JSON.parse(res.stdout);
         assert.equal(result.committed, true);
@@ -1607,7 +1610,7 @@ describe('#6943: the phase evidence is committed whichever file the phase has', 
       if (noZsh(t, shell)) return;
       const { root, phaseDir } = repository(t, OFF);
       const fence = shippedFence(['execute-phase', 'steps', 'verify-phase-goal.md'], 'verification.record-gates');
-      const vars = `PHASE_DIR='${posix(phaseDir)}'; PHASE_NUMBER=01\n`;
+      const vars = `${ROOT_RUN}PHASE_DIR='${posix(phaseDir)}'; PHASE_NUMBER=01\n`;
       const res = runFence(shell, root, vars + fence);
       assertSeamExit(assert, res, 0, `${shell}: the record fence must run`);
       assert.deepEqual(committed(root), ['.planning/phases/01-alpha/GATES.json']);
@@ -1622,7 +1625,7 @@ describe('#6943: the phase evidence is committed whichever file the phase has', 
     const { root, phaseDir } = repository(t, OFF);
     fs.unlinkSync(path.join(phaseDir, '01-01-SUMMARY.md'));
     const head = gitOrThrow(['rev-parse', 'HEAD'], { cwd: root });
-    const res = runFence('bash', root, `PHASE_DIR='${posix(phaseDir)}'; PHASE_NUMBER=01\n${shippedFence(['execute-phase', 'steps', 'verify-phase-goal.md'], 'verification.record-gates')}`);
+    const res = runFence('bash', root, `${ROOT_RUN}PHASE_DIR='${posix(phaseDir)}'; PHASE_NUMBER=01\n${shippedFence(['execute-phase', 'steps', 'verify-phase-goal.md'], 'verification.record-gates')}`);
     assertSeamExit(assert, res, 0, 'an unrecorded phase does not fail the fence');
     assert.equal(gitOrThrow(['rev-parse', 'HEAD'], { cwd: root }), head);
   });
@@ -1644,7 +1647,7 @@ describe('#6943: the consumer workflows carry the owner\'s answer', () => {
       const owner = status(root, phaseDir);
       assert.deepEqual([owner.status, owner.next_command], ['stale', ''], 'precondition: only next_action holds the remedy');
       const fence = shippedFence(['verify-work.md'], 'PHASE_COMPLETE=$(gsd_run phase uat-passed').replaceAll('{phase}', '1');
-      const res = runFence(shell, root, `${fence}\nprintf '%s\\n' MARK "$PHASE_COMPLETE_PASSED" "$NEXT_ACTION" "$NEXT_COMMAND"`);
+      const res = runFence(shell, root, `${ROOT_RUN}${fence}\nprintf '%s\\n' MARK "$PHASE_COMPLETE_PASSED" "$NEXT_ACTION" "$NEXT_COMMAND"`);
       assertSeamExit(assert, res, 0, `${shell}: the completion fence must run`);
       const out = splitLines(res.stdout);
       assert.deepEqual(out.slice(out.indexOf('MARK') + 1, out.indexOf('MARK') + 4), ['false', owner.next_action, '']);

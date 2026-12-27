@@ -253,7 +253,7 @@ describe('#7473 the table (row 11)', () => {
 });
 
 describe('#7473 wiring (row 12)', () => {
-  for (const script of ['lint:ci', 'lint:generated-sync']) {
+  for (const script of ['lint:ci:checks', 'lint:generated-sync']) {
     test(`${script} runs the lint`, () => {
       const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
       const commands = scripts[script].split('&&').map((c) => c.trim().split(/\s+/));

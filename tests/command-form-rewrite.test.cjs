@@ -269,6 +269,12 @@ describe('#6054 a path is never turned into a command', () => {
     // A `*.` ends a sentence unless a file extension follows.
     assert.equal(formatCommandsInText('*see /gsd-review*.', 'codex', NAMES), '*see $gsd-review*.');
     for (const text of ['*/gsd-review*.', '/gsd-review*.md']) assert.equal(formatCommandsInText(text, 'codex', NAMES), text);
+    // A file name behind a star may open with a brace, a glob or a variable.
+    for (const after of ['.{md,err}', '.*', '.$EXT', '.?', '.[ch]']) {
+      for (const text of [`/gsd-review*${after}`, `**/gsd-review**${after}`]) {
+        for (const runtime of ['codex', 'pi']) assert.equal(formatCommandsInText(text, runtime, NAMES), text, text);
+      }
+    }
   });
 
   // No clock: the run ends when the work is linear in the text and does not when it grows with its square.

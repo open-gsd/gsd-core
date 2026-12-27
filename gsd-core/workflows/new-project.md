@@ -146,7 +146,7 @@ Ask inline (freeform, NOT AskUserQuestion):
 
 Wait for their response. This gives you the context needed to ask intelligent follow-up questions.
 
-**Research-before-questions mode:** Run `gsd_run query config-get workflow.research_before_questions --raw --default false ${GSD_WS:+--ws=${GSD_WS##* }}`. When it prints `true`, before asking follow-up questions about a topic area:
+**Research-before-questions mode:** Run `gsd_run query config-get workflow.research_before_questions --raw --default false`. When it prints `true`, before asking follow-up questions about a topic area:
 
 1. Do a brief web search for best practices related to what the user described
 2. Mention key findings naturally as you ask questions (e.g., "Most projects like this use X — is that what you're thinking, or something different?")
@@ -672,7 +672,7 @@ gsd_run query config-new-project '{"mode":"[yolo|interactive]","granularity":"[s
 
 **If commit_docs = No:**
 
-- Run `gsd_run query config-set commit_docs false ${GSD_WS:+--ws=${GSD_WS##* }}`
+- Run `gsd_run query config-set commit_docs false`
 - Add `.planning/` to `.gitignore` (create if needed)
 
 **If commit_docs = Yes:**
@@ -712,8 +712,8 @@ Use AskUserQuestion:
 
 **If user selects one or more directories:**
 
-- Run `gsd_run query config-set planning.sub_repos '["backend","frontend"]' ${GSD_WS:+--ws=${GSD_WS##* }}`, with the selected directory names as the array
-- Run `gsd_run query config-set commit_docs false ${GSD_WS:+--ws=${GSD_WS##* }}` (planning docs stay local in multi-repo workspaces)
+- Run `gsd_run query config-set planning.sub_repos '["backend","frontend"]'`, with the selected directory names as the array
+- Run `gsd_run query config-set commit_docs false` (planning docs stay local in multi-repo workspaces)
 - Add `.planning/` to `.gitignore` if not already present
 
 Config changes are saved locally — no commit needed since `commit_docs` is `false` in multi-repo mode.
@@ -1025,7 +1025,7 @@ Example MVP-mode emit for Phase 1:
 
 Pass `PROJECT_MODE` to the roadmapper so it applies the correct template.
 
-Spawn gsd-roadmapper agent with path references. `{GSD_WS}` below is this run's `$GSD_WS`; leave it empty when there is no workstream.
+Spawn gsd-roadmapper agent with path references.
 
 ```text
 Agent(prompt="
@@ -1037,7 +1037,7 @@ Agent(prompt="
 - {research_dir}/SUMMARY.md (Research findings - if exists)
 </required_reading>
 
-**Workstream option:** `GSD_WS="{GSD_WS}"`
+**Workstream option:** `GSD_WS=""`
 
 <write_targets>
 - ROADMAP.md: {roadmap_path}
@@ -1131,7 +1131,7 @@ Use AskUserQuestion:
 **If "Adjust phases":**
 
 - Get user's adjustment notes
-- Re-spawn roadmapper with revision context (`{GSD_WS}` as above):
+- Re-spawn roadmapper with revision context:
 
   ```text
   Agent(prompt="
@@ -1151,7 +1151,7 @@ Use AskUserQuestion:
 
   ${AGENT_SKILLS_ROADMAPPER}
 
-  Workstream option: `GSD_WS=\"{GSD_WS}\"`
+  Workstream option: `GSD_WS=\"\"`
   Update the roadmap based on feedback. Edit files in place.
   Return ROADMAP REVISED with changes made.
   </revision>
@@ -1213,7 +1213,7 @@ Exit skill and invoke SlashCommand("/gsd:discuss-phase 1 --auto")
 Check if Phase 1 has UI indicators (look for `**UI hint**: yes` in Phase 1 detail section of ROADMAP.md):
 
 ```bash
-PHASE1_SECTION=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} 1 2>/dev/null)
+PHASE1_SECTION=$(gsd_run query roadmap.get-phase 1 2>/dev/null)
 PHASE1_HAS_UI=$(echo "$PHASE1_SECTION" | grep -qi "UI hint.*yes" && echo "true" || echo "false")
 ```
 
