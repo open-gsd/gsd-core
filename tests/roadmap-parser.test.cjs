@@ -5159,3 +5159,124 @@ describe('#7459 rows 2 and 3: the placeholder rule of getMilestoneInfo', () => {
     }), { seed: 7459, numRuns: 100 });
   });
 });
+
+describe('roadmap-parser: extractPhaseFieldLine reads the label line only (#7593)', () => {
+  const { extractPhaseFieldLine } = roadmapParser;
+  const CASES = [
+    ['a value after the label', '**Depends on**: Phase 2\nNotes.\n', 'Phase 2'],
+    ['the colon inside the bold text', '**Depends on:** Phase 2\n', 'Phase 2'],
+    ['no space before the value', '**Depends on**:Phase 2', 'Phase 2'],
+    ['a space before the colon', '**Depends on** : Phase 2\n', 'Phase 2'],
+    ['an empty label with a space before the colon', '**Depends on** :\nPhase 2\n', null],
+    ['a tab before the value', '**Depends on**:\tPhase 2\n', 'Phase 2'],
+    ['another letter case', '**depends ON**: Phase 2\n', 'Phase 2'],
+    ['an empty label above prose', '**Depends on**:\nPhase 2 adds the export.\n', null],
+    ['an empty label above a blank line and prose', '**Depends on**:\n\nPhase 2 adds the export.\n', null],
+    ['an empty label above a code block', '**Depends on**:\n```\nship it\n```\n', null],
+    ['an empty label above another label', '**Depends on**:\n**Goal**: g\n', null],
+    ['only spaces and tabs after the label', '**Depends on**: \t \nPhase 2\n', null],
+    ['an empty label at the end', '**Depends on**:', null],
+    ['no such label', '**Goal**: g\n', null],
+  ];
+  for (const [name, section, expected] of CASES) {
+    for (const eol of ['\n', '\r\n']) {
+      test(`${name} (${eol === '\n' ? 'LF' : 'CRLF'})`, () => {
+        assert.strictEqual(extractPhaseFieldLine(section.replace(/\n/g, eol), 'Depends on'), expected);
+      });
+    }
+  }
+
+  test('property: text below the label line never changes the value', () => {
+    const line = fc.constantFrom('', 'Phase 2', '```', '- item', '**Goal**: g', '### Heading', ' \t');
+    fc.assert(fc.property(fc.constantFrom('', ' ', ' Phase 7', '\tNothing '), fc.array(line, { maxLength: 6 }), (rest, below) => {
+      const section = [`**Depends on**:${rest}`, ...below].join('\n');
+      assert.strictEqual(extractPhaseFieldLine(section, 'Depends on'), rest.trim() || null);
+    }), { seed: 7593, numRuns: 100 });
+  });
+});
+
+describe('roadmap-parser: an empty label has no value in extractPhaseFieldMultiline (#7593)', () => {
+  const { extractPhaseFieldMultiline } = roadmapParser;
+  const CASES = [
+    ['prose on the next line', '**Requirements**:\nREQ-09 moves to Phase 2.\n', null],
+    ['prose after a blank line', '**Requirements**:\n\nREQ-09 moves to Phase 2.\n', null],
+    ['another label', '**Requirements**:\n**Goal**: g\n', null],
+    ['a code block', '**Requirements**:\n```\nREQ-09\n```\n', null],
+    ['a label with a space before the colon', '**Requirements** :\nREQ-09\n', null],
+    ['a label without a colon', '**Requirements**\nREQ-09\n', null],
+    ['control: a value that wraps', '**Requirements**: REQ-01,\nREQ-02\n\nREQ-09\n', 'REQ-01, REQ-02'],
+    ['control: a space before the colon', '**Requirements** : REQ-01\n', 'REQ-01'],
+  ];
+  // The field above an empty label ends at that label, whichever way its colon is written.
+  const ABOVE = ['**Mode**:', '**Mode:**', '**Mode** :', '**Mode:**mvp', '**Mode**:mvp'];
+  for (const eol of ['\n', '\r\n']) {
+    const label = eol === '\n' ? 'LF' : 'CRLF';
+    for (const [name, section, expected] of CASES) {
+      test(`${name} (${label})`, () => {
+        assert.strictEqual(extractPhaseFieldMultiline(section.replace(/\n/g, eol), 'Requirements'), expected);
+      });
+    }
+    for (const next of ABOVE) {
+      test(`a wrapped Goal ends above ${next} (${label})`, () => {
+        const section = `**Goal**: one\ntwo\n${next}\nREQ-09 moves.\n`.replace(/\n/g, eol);
+        assert.strictEqual(extractPhaseFieldMultiline(section, 'Goal'), 'one two');
+      });
+    }
+  }
+});
+
+describe('all readers of a phase field give the same value (#7593)', () => {
+  // [phase body, goal, mode, depends on]
+  const PHASES = [
+    [['**Goal**: g', '**Mode**: mvp', '**Depends on**: Phase 9'], 'g', 'mvp', 'Phase 9'],
+    [['**Goal:** g', '**Mode:** mvp', '**Depends on:** Phase 9'], 'g', 'mvp', 'Phase 9'],
+    [['**Goal** : g', '**Mode** : mvp', '**Depends on** : Phase 9'], 'g', 'mvp', 'Phase 9'],
+    [['**Goal**: one', 'two', '**Mode:**', '**Depends on**:', '', 'Phase 9 adds the export.'], 'one two', null, null],
+    [['**Goal**:', '**Mode:**', '**Depends on**:', 'Phase 9 adds the export.'], null, null, null],
+    [['**Depends on**:', '```', 'Phase 9', '```', '**Mode**:', '```', 'mvp', '```', '**Goal**:', '```', 'g', '```'], null, null, null],
+    [['**Goal**:', '', 'mvp', '', '**Mode** :', 'mvp', '', '**Depends on** :', 'Phase 9'], null, null, null],
+  ];
+  for (const eol of ['\n', '\r\n']) {
+    test(`goal, mode and depends on, by every command (${eol === '\n' ? 'LF' : 'CRLF'})`, (t) => {
+      const dir = createTempProject();
+      t.after(() => cleanup(dir));
+      const run = (...args) => {
+        const result = runGsdTools(args, dir);
+        assert.ok(result.success, `${args.join(' ')}: ${result.error}`);
+        return JSON.parse(result.output);
+      };
+      const roadmap = ['# Roadmap', '', '## v1.0', ''];
+      PHASES.forEach(([body], i) => {
+        roadmap.push(`### Phase ${i + 1}: P${i + 1}`, ...body, '');
+        fs.mkdirSync(path.join(dir, '.planning', 'phases', `0${i + 1}-p${i + 1}`), { recursive: true });
+      });
+      fs.writeFileSync(path.join(dir, '.planning', 'ROADMAP.md'), roadmap.join(eol));
+      fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), '---\nmilestone: v1.0\n---\n');
+
+      const analyzed = run('roadmap', 'analyze').phases;
+      const managed = run('init', 'manager').phases;
+      const inspected = run('query', 'planning.inspect').phases;
+      const ctx = resolveProjectContext(dir);
+      PHASES.forEach(([, goal, mode, dependsOn], i) => {
+        const id = String(i + 1);
+        const got = run('roadmap', 'get-phase', id);
+        const manager = managed.find((p) => p.number === id);
+        assert.deepStrictEqual(
+          {
+            goal: [analyzed[i].goal, got.goal, manager.goal, roadmapParser.getRoadmapPhaseInternal(ctx, id).goal],
+            mode: [analyzed[i].mode, got.mode, run('phase', 'mvp-mode', id).roadmap_mode],
+            dependsOn: [analyzed[i].depends_on, manager.depends_on],
+            tokens: inspected[i].dependencies.value,
+          },
+          {
+            goal: [goal, goal, goal, goal],
+            mode: [mode, mode, mode],
+            dependsOn: [dependsOn, dependsOn],
+            tokens: dependsOn === null ? [] : ['9'],
+          },
+          `Phase ${id}`,
+        );
+      });
+    });
+  }
+});

@@ -1831,6 +1831,31 @@ describe('planning inspect — per-phase goal and dependency evidence', () => {
     assert.strictEqual(billing.dependencies.scope, 'complete');
   });
 
+  test('reportsNoDependencyForAnEmptyDependsOnLabel (#7593)', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0']);
+    writeRoadmap(tmpDir, [
+      '## v1.0 Current 🚧',
+      '',
+      '## Phases',
+      '',
+      '- [ ] **Phase 1: Auth** - stub',
+      '',
+      '### Phase 1: Auth',
+      '',
+      '**Depends on:**',
+      '',
+      'Phase 2 will add billing.',
+      '',
+    ]);
+    fs.mkdirSync(phaseDirOf(tmpDir, slugPhaseDirName('1', 'Auth')), { recursive: true });
+
+    const phase = parseInspect(tmpDir).phases[0];
+    assert.deepStrictEqual(phase.dependencies.value, []);
+    assert.strictEqual(phase.dependencies.scope, 'complete');
+  });
+
   test('keeps merge-base dependency token bytes under every non-bracket convention', (t) => {
     const cases = [
       ['Phase 1a', ['1']],

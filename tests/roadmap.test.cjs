@@ -8539,11 +8539,10 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
     const plainFence = (...lines) => ['```', ...lines, '```'];
     const emptyLabel = (label, next) => [label, ...plainFence('ship it'), next];
     const LABEL_THEN_FENCE = [
-      // The `\s*` of a label must not cross a blanked block to the next field's line. An empty Mode or Depends on
-      // label takes the fence line, as it does with no view at all.
+      // A label with nothing after it on its line has no value: neither the fence line nor a later line is one (#7593).
       { name: 'an empty Goal label', body: emptyLabel('**Goal**:', '**Depends on**: Phase 2'), fields: [null, null, 'Phase 2'] },
-      { name: 'an empty Mode label', body: emptyLabel('**Mode:**', '**Depends on**: Phase 2'), fields: [null, '```', 'Phase 2'] },
-      { name: 'an empty Depends on label', body: emptyLabel('**Depends on**:', '**Goal**: g'), fields: ['g', null, '```'] },
+      { name: 'an empty Mode label', body: emptyLabel('**Mode:**', '**Depends on**: Phase 2'), fields: [null, null, 'Phase 2'] },
+      { name: 'an empty Depends on label', body: emptyLabel('**Depends on**:', '**Goal**: g'), fields: ['g', null, null] },
       {
         name: 'an empty Goal label after a fenced example heading',
         body: [...plainFence('### Phase 9: Example'), ...emptyLabel('**Goal**:', '**Depends on**: Phase 2')],
@@ -8568,7 +8567,7 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
     test('property: with no fenced phase heading, the fields are those of the section read alone', () => {
       const fc = require('./helpers/fast-check-setup.cjs');
       const line = fc.constantFrom('**Goal**:', '**Goal**: g', '**Mode:**', '**Mode:** mvp', '**Depends on**:', '**Depends on**: Phase 2', '```', '```sh', '~~~', '  ```', '- ```', 'ship it', '');
-      const firstLine = (section, label) => section.match(new RegExp(`\\*\\*${label}(?::\\*\\*|\\*\\*:)\\s*([^\\n]+)`, 'i'))?.[1].trim() ?? null;
+      const firstLine = (section, label) => section.match(new RegExp(`\\*\\*${label}(?::\\*\\*|\\*\\*:)([^\\n]*)`, 'i'))?.[1].trim() || null;
       fc.assert(fc.property(fc.array(line, { maxLength: 10 }), (body) => {
         const section = ['### Phase 3: A', ...body, ''].join('\n');
         const [phase] = analyze({ roadmap: phase3(body) }).phases;

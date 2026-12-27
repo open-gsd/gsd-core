@@ -4839,6 +4839,22 @@ describe('feat-3251: generated aliases dispatch through real gsd-tools behavior'
     }
   });
 
+  test('phase.mvp-mode takes no mode from the line below an empty Mode label (#7593)', (t) => {
+    const projectDir = createProject();
+    t.after(() => cleanup(projectDir));
+    fs.writeFileSync(
+      path.join(projectDir, '.planning', 'ROADMAP.md'),
+      ['# Roadmap', '', '## v1.0.0', '', '### Phase 1: User Auth', '**Mode:**', 'mvp', ''].join('\n'),
+    );
+
+    const result = runGsdTools(['phase', 'mvp-mode', '1'], projectDir);
+    assert.equal(result.status, 0, result.stderr);
+
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.active, false);
+    assert.equal(output.roadmap_mode, null);
+  });
+
   test('phase.mvp-mode resolves persisted ROADMAP mode under a bracket heading without mutating files', () => {
     const projectDir = createProject();
     try {

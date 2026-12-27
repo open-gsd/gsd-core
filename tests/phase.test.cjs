@@ -13498,6 +13498,37 @@ describe('#4731 review follow-up: Requirements citation scan stops at the sectio
   );
 });
 
+// ── #7593: only text on the **Requirements** line itself cites a requirement ────
+for (const [name, lines, completed] of [
+  ['an empty label above a sentence', ['**Requirements**:', 'REQ-09 moves to Phase 2.'], []],
+  ['an empty label, a blank line and a sentence', ['**Requirements**:', '', 'REQ-09 moves to Phase 2.'], []],
+  ['TBD, a blank line and a sentence', ['**Requirements**: TBD', '', 'REQ-09 moves to Phase 2.'], []],
+  ['control: a cited requirement', ['**Requirements**: REQ-01', '', 'REQ-09 moves to Phase 2.'], ['REQ-01']],
+]) {
+  test(`#7593: phase complete 1 with ${name}`, (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const write = (name, ...text) => fs.writeFileSync(path.join(tmpDir, '.planning', name), `${text.join('\n')}\n`);
+    write('ROADMAP.md', '# Roadmap', '', '- [ ] Phase 1: Auth', '- [ ] Phase 2: API', '',
+      '### Phase 1: Auth', '**Goal:** Sign in', ...lines, '', '### Phase 2: API', '**Goal:** Export', '**Requirements:** REQ-09');
+    write('REQUIREMENTS.md', '# Requirements', '', '- [ ] **REQ-01**: One', '- [ ] **REQ-09**: Nine', '', '## Traceability', '',
+      '| Requirement | Phase | Status |', '|---|---|---|', '| REQ-01 | Phase 1 | Pending |', '| REQ-09 | Phase 2 | Pending |');
+    write('STATE.md', '# State', '', '**Current Phase:** 01', '**Status:** In progress', '**Current Plan:** 01-01');
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-auth');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '# Plan');
+    fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), '# Summary');
+
+    const result = runVerifiedPhaseComplete('phase complete 1', tmpDir);
+    assert.ok(result.success, result.error);
+    const rows = fs.readFileSync(path.join(tmpDir, '.planning', 'REQUIREMENTS.md'), 'utf-8').split(/\r?\n/);
+    const done = (id) => [rows.some((row) => row.startsWith(`- [x] **${id}**`)), rows.some((row) => row === `| ${id} | Phase ${id === 'REQ-01' ? 1 : 2} | Complete |`)];
+    for (const id of ['REQ-01', 'REQ-09']) {
+      assert.deepEqual(done(id), completed.includes(id) ? [true, true] : [false, false], id);
+    }
+  });
+}
+
 // ── #4837: a list-item continuation after **Requirements:** must not fold a ────
 // foreign phase's REQ-ID into the citation scan. This is the real-world
 // corruption #4837 reported: extractPhaseFieldMultiline's #4826 continuation

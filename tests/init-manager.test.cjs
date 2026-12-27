@@ -1965,6 +1965,27 @@ describe('#4764 dep_phases extracts only Phase-prefixed references', () => {
 // global scan happens to see (last-match-wins). Same defect class as the
 // `cbPattern` site in cmdInitProgress (tests/init.test.cjs), different
 // consumer/blast-radius (metadata only here, vs. status-gating there).
+describe('#7593 an empty Depends on label is no dependency', () => {
+  test('prose below the label that names a phase does not block the phase', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writeState(tmpDir);
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), [
+      '# Roadmap', '', '## v1.0', '', '- [ ] **Phase 1: A**', '- [ ] **Phase 2: B**', '',
+      '### Phase 1: A', '**Goal**: g', '**Depends on**:', '', 'Phase 2 will add the export screen.', '',
+      '### Phase 2: B', '**Goal**: h', '',
+    ].join('\n'));
+
+    const output = JSON.parse(runGsdTools('init manager', tmpDir).output);
+    const row = output.phases.find((p) => p.number === '1');
+
+    assert.strictEqual(row.depends_on, null);
+    assert.strictEqual(row.deps_display, '—');
+    assert.strictEqual(row.deps_satisfied, true);
+    assert.strictEqual(row.is_next_to_discuss, true);
+  });
+});
+
 describe('#4982: init manager ROADMAP checkbox projection anchoring (_cbPattern)', () => {
   let tmpDir;
 
