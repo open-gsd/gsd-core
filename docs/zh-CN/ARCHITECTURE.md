@@ -488,7 +488,7 @@ UI-SPEC.md (per phase) ───────────────────
 - **Kilo：** `~/.config/kilo/` 全局或 `./.kilo/` 本地
 - **Codex：** `~/.codex/` 全局或 `./.codex/` 本地
 - **Copilot：** `~/.copilot/` 全局或 `./.github/` 本地
-- **Antigravity：** 自动检测全局根目录（`~/.gemini/antigravity/`、`~/.gemini/antigravity-ide/` 或 `~/.gemini/antigravity-cli/`）或 `./.agent/` 本地
+- **Antigravity：** 自动检测全局根目录（`~/.gemini/antigravity/`、`~/.gemini/antigravity-ide/` 或 `~/.gemini/antigravity-cli/`）或 `./.agents/` 本地
 - **Cursor：** `~/.cursor/` 全局或 `./.cursor/` 本地
 - **Windsurf：** `~/.codeium/windsurf/` 全局或 `./.windsurf/` 本地
 - **Augment Code：** `~/.augment/` 全局或 `./.augment/` 本地

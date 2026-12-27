@@ -450,7 +450,7 @@ UI-SPEC.md (per phase) ───────────────────
 - **Kilo:** `~/.config/kilo/` global または `./.kilo/` local
 - **Codex:** `~/.codex/` global または `./.codex/` local
 - **Copilot:** `~/.copilot/` global または `./.github/` local
-- **Antigravity:** auto-detected global root（`~/.gemini/antigravity/`、`~/.gemini/antigravity-ide/`、または `~/.gemini/antigravity-cli/`）または `./.agent/` local
+- **Antigravity:** auto-detected global root（`~/.gemini/antigravity/`、`~/.gemini/antigravity-ide/`、または `~/.gemini/antigravity-cli/`）または `./.agents/` local
 - **Cursor:** `~/.cursor/` global または `./.cursor/` local
 - **Windsurf:** `~/.codeium/windsurf/` global または `./.windsurf/` local
 - **Augment Code:** `~/.augment/` global または `./.augment/` local

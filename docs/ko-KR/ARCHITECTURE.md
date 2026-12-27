@@ -488,7 +488,7 @@ UI-SPEC.md (단계별) ───────────────────
 - **Kilo:** `~/.config/kilo/` 전역 또는 `./.kilo/` 로컬
 - **Codex:** `~/.codex/` 전역 또는 `./.codex/` 로컬
 - **Copilot:** `~/.copilot/` 전역 또는 `./.github/` 로컬
-- **Antigravity:** 자동 감지된 전역 루트 (`~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`, 또는 `~/.gemini/antigravity-cli/`) 또는 `./.agent/` 로컬
+- **Antigravity:** 자동 감지된 전역 루트 (`~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`, 또는 `~/.gemini/antigravity-cli/`) 또는 `./.agents/` 로컬
 - **Cursor:** `~/.cursor/` 전역 또는 `./.cursor/` 로컬
 - **Windsurf:** `~/.codeium/windsurf/` 전역 또는 `./.windsurf/` 로컬
 - **Augment Code:** `~/.augment/` 전역 또는 `./.augment/` 로컬

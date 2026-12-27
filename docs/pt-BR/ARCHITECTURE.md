@@ -503,7 +503,7 @@ Caminhos equivalentes para outros runtimes:
 - **Kilo:** `~/.config/kilo/` global ou `./.kilo/` local
 - **Codex:** `~/.codex/` global ou `./.codex/` local
 - **Copilot:** `~/.copilot/` global ou `./.github/` local
-- **Antigravity:** raiz global detectada automaticamente (`~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`, ou `~/.gemini/antigravity-cli/`) ou `./.agent/` local
+- **Antigravity:** raiz global detectada automaticamente (`~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`, ou `~/.gemini/antigravity-cli/`) ou `./.agents/` local
 - **Cursor:** `~/.cursor/` global ou `./.cursor/` local
 - **Windsurf:** `~/.codeium/windsurf/` global ou `./.windsurf/` local
 - **Augment Code:** `~/.augment/` global ou `./.augment/` local
