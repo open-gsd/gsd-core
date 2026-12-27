@@ -747,8 +747,7 @@ function detectPhaseMvpMode(ctx: ProjectContext, phaseNumber: string | null): bo
       ? sectionStart + headerMatch[0].length + (nextHeaderMatch.index as number)
       : content.length;
     const section = content.slice(sectionStart, sectionEnd);
-    const modeMatch = section.match(/\*\*Mode:\*\*\s*([^\n]+)/i);
-    return modeMatch ? modeMatch[1].trim().toLowerCase() === 'mvp' : false;
+    return roadmapParser.extractPhaseFieldLine(section, 'Mode')?.toLowerCase() === 'mvp';
   } catch {
     return false;
   }
@@ -2951,8 +2950,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
 
     const goal = roadmapParser.extractPhaseFieldMultiline(section, 'Goal');
 
-    const dependsMatch = section.match(/\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i);
-    const depends_on = dependsMatch ? dependsMatch[1].trim() : null;
+    const depends_on = roadmapParser.extractPhaseFieldLine(section, 'Depends on');
 
     let diskStatus: string = DISK_STATUS.NO_DIRECTORY;
     let planCount = 0;

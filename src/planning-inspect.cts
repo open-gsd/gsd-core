@@ -1284,14 +1284,6 @@ interface ScopedTextList {
 }
 
 /**
- * The same `**Depends on:**` line `src/phase.cts`'s phase-insert path writes
- * (`\n**Depends on:** Phase ${afterPhase}`) and `init.cts`'s own
- * phase-listing scan reads (`init.cts:2359`) — mirrored verbatim here rather
- * than re-derived.
- */
-const DEPENDS_ON_LINE_RE = /\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i;
-
-/**
  * A bold-annotation line — `**Label:** …` (colon inside the bold run) or
  * `**Label**: …` (colon immediately after it). Matches `**Depends on:**`,
  * `**Plans**:`, `**Goal:**`, and `**Cross-cutting constraints:**` alike.
@@ -1337,14 +1329,14 @@ function extractGoalProse(sectionBody: string): string | null {
  * absent.
  */
 function extractDependencyTokens(sectionBody: string, phaseIdConvention: string | null): string[] {
-  const m = DEPENDS_ON_LINE_RE.exec(sectionBody);
-  if (!m) return [];
+  const dependsOn = roadmapParserMod.extractPhaseFieldLine(sectionBody, 'Depends on');
+  if (dependsOn === null) return [];
   // #4764/#4304: phase REFERENCES, not digit runs. Both this informational
   // reader and init.manager consume phase-id.cts's convention-aware owner, so
   // bracket milestone digits never surface as dependencies. Self-exclusion is
   // deliberately NOT applied here: this site has no row context and does not
   // gate readiness.
-  return sortedUnique(extractPhaseDependencyTokens(m[1], phaseIdConvention));
+  return sortedUnique(extractPhaseDependencyTokens(dependsOn, phaseIdConvention));
 }
 
 /**
