@@ -93,9 +93,9 @@ carried over between them) and sets `GSD_WS`:
   flag has the highest priority above, so the workstream a command was started for wins over
   the session pointer and the shared marker. The single-token form is required because zsh
   does not word-split an unquoted `$GSD_WS`.
-- The name may be wrapped in one pair of double or single quotes (`--ws "feature"`, `--ws 'feature'`); it selects the same workstream as the bare name. Any name, quoted or bare, starts with a letter or digit and ends at its first character outside the name set (`[A-Za-z0-9][A-Za-z0-9._-]*`), so `--ws foo/bar` selects `foo`, and `--ws "feature x"` and `--ws "feature` both select `feature`. A value that does not start with a letter or digit (a quote with no name behind it, `-x`) selects no workstream.
-- Workflows recognize the documented spelling `--ws <name>`; `--ws=<name>` is accepted by the
-  CLI itself but is not parsed out of `$ARGUMENTS` by workflows.
+- The name may be wrapped in one pair of double or single quotes (`--ws "feature"`, `--ws 'feature'`); it selects the same workstream as the bare name. A name, quoted or bare, starts with a letter or digit and ends at its first character outside the name set (`[A-Za-z0-9][A-Za-z0-9._-]*`).
+- Workflows read both `--ws <name>` and `--ws=<name>` out of `$ARGUMENTS`. `/gsd-review` is the exception: it reads only the space form and refuses `--ws=<name>` with its own error message.
+- A `--ws` without a usable name (`--ws`, `--ws=`, `--ws foo/bar`, `--ws "feature x"`, `--ws -x`) stops the fence with `ERROR: --ws needs a workstream name` on stderr; it no longer selects a truncated name or falls back to the root project. When the arguments carry more than one `--ws`, the last one with a usable name wins.
 - Routing suggestions (`/gsd:plan-phase {X} ${GSD_WS}`) carry the same value to the next command.
 - Project and workspace lifecycle workflows (`new-project`, `new-workspace`,
   `list-workspaces`, `remove-workspace`, `update`) are root-scoped and do not forward it.
