@@ -11,7 +11,9 @@ consumes: REVIEW.md
 # `code_review_gate` — report the review and record a per-finding disposition
 
 Read and executed by the `code_review_gate` step of `execute-phase/steps/verify-phase-goal.md` (the shared verification action `execute-phase.md`'s `verify_phase_goal` runs), immediately after code review
-returns. It consumes `PHASE_DIR` and `PHASE_NUMBER` and derives everything else.
+returns.
+
+From the caller: `PHASE_DIR`, `PHASE_NUMBER`. This step derives everything else.
 
 It lives here rather than inline in the parent because `execute-phase.md` sits against two size
 ceilings — the XL hard cap in `tests/workflow-size-budget.test.cjs` and the frozen ADR-857
@@ -1227,4 +1229,4 @@ if [ "$COMMIT_DOCS" = "true" ] && [ -f "${DISPOSITION_FILE}" ] && [ ! -L "${DISP
 fi
 ```
 
-**`code-review:post` (#5745).** When the block above printed a `CODE_REVIEW_POST_HOOKS_JSON=` line, read its `activeHooks` in-context and dispatch each `kind == "step"` hook per @gsd-core/references/loop-hook-dispatch.md, with these argument forms instead of the reference's: `ref.skill` takes `args="${PHASE_NUMBER} --phase-dir ${PHASE_DIR}${GSD_WS:+ ${GSD_WS}}"`; `ref.command` runs as `gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --phase-dir "${PHASE_DIR}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw`; a `ref.agent` prompt names both values. With no such line, dispatch nothing: the ledger did not change, no hook is active, or the render failed. A failing hook records a warning and this step continues, whatever its `onError`.
+**`code-review:post` (#5745).** When the block above printed a `CODE_REVIEW_POST_HOOKS_JSON=` line, read its `activeHooks` in-context and dispatch each `kind == "step"` hook per @gsd-core/references/loop-hook-dispatch.md, with these argument forms instead of the reference's: `ref.skill` takes `args="${PHASE_NUMBER} --phase-dir ${PHASE_DIR}${GSD_WS:+ ${GSD_WS}}"`; `ref.command` runs as `: "${GSD_WS?}"; gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --phase-dir "${PHASE_DIR}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw`; a `ref.agent` prompt names both values. With no such line, dispatch nothing: the ledger did not change, no hook is active, or the render failed. A failing hook records a warning and this step continues, whatever its `onError`.
