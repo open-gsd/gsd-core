@@ -193,6 +193,8 @@ GSD registers the following Codex hook event automatically on install (requires 
 
 All registered hooks are managed by GSD and are removed cleanly on `--uninstall`. A hook of yours in `hooks.json` or `config.toml` that only names a GSD script (for example `sha256sum hooks/gsd-check-update.js`) is not GSD's: install registers its own hook beside it, uninstall keeps it, and both print a line that names it.
 
+Uninstall also keeps `multi_agent` and `default_mode_request_user_input` under `[features]` in `config.toml`, and prints a line that names the ones it finds. Older GSD versions set both without recording it, so GSD cannot tell them from your own settings. Delete them yourself if you do not want them.
+
 ---
 
 ### Kimi CLI

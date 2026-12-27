@@ -2487,14 +2487,15 @@ describe('stripGsdFromCodexConfig', () => {
     assert.strictEqual(stripGsdFromCodexConfig(`${user}\n${GSD_CODEX_MARKER}\n[agents]\nmax_depth = 1\n`), user);
   });
 
-  // Without the marker these three are all that identifies GSD content, so a check that decides
-  // whether a file is the user's has to know each of them.
+  // Any one of these makes a file GSD's to clean, so the check that leaves a user's file alone has
+  // to know each of them.
   for (const [kind, managed] of [
+    ['the marker', `${GSD_CODEX_MARKER}\n`],
     ['an [agents.gsd-*] table', '[agents.gsd-planner]\ndescription = "managed"\n'],
     ['a legacy [[agents]] entry', '[[agents]]\nname = "gsd-planner"\n'],
     ['the managed max_depth', '[agents]\nmax_threads = 3\nmax_depth = 1\n'],
   ]) {
-    test(`#7533: the uninstall strip still cleans ${kind} from a file without the marker`, () => {
+    test(`#7533: the uninstall strip still cleans a file whose only GSD content is ${kind}`, () => {
       const content = `[features]\nmulti_agent = true\n\n${managed}`;
       const cleaned = stripGsdFromCodexConfigOnUninstall(path.join(os.tmpdir(), 'config.toml'), content);
       assert.strictEqual(cleaned, stripGsdFromCodexConfig(content));

@@ -4846,11 +4846,7 @@ function managedTomlSectionRemovalEnd(content, section) {
 }
 
 /**
- * Strip any managed GSD agent sections from a TOML string.
- *
- * Used by the uninstall path (`stripGsdFromCodexConfig`). Removes only what GSD
- * owns; user-authored `[agents.<name>]` and `[[agents]]` entries are preserved
- * so uninstall returns the file to its pre-GSD shape.
+ * The agent sections of a TOML string that the strip below treats as GSD's.
  *
  * Handles BOTH shapes so reinstall self-heals configs from all GSD versions:
  *   - Current (#2727): `[agents.gsd-*]` struct tables (Codex 0.120.0+).
@@ -4858,10 +4854,10 @@ function managedTomlSectionRemovalEnd(content, section) {
  *
  * A section runs from its header to the next `[` header or EOF.
  */
-function stripCodexGsdAgentSections(content) {
+function managedCodexAgentSections(content) {
   // Use the TOML-aware section parser so we never absorb adjacent user-authored
   // tables — even if their headers are indented or otherwise oddly placed.
-  const sections = getTomlTableSections(content).filter((section) => {
+  return getTomlTableSections(content).filter((section) => {
     // Current `[agents.gsd-<name>]` struct tables (#2727, Codex 0.120.0+).
     if (!section.array && /^agents\.gsd-/.test(section.path)) {
       return true;
@@ -4886,6 +4882,17 @@ function stripCodexGsdAgentSections(content) {
 
     return false;
   });
+}
+
+/**
+ * Strip any managed GSD agent sections from a TOML string.
+ *
+ * Used by the uninstall path (`stripGsdFromCodexConfig`). Removes only what GSD
+ * owns; user-authored `[agents.<name>]` and `[[agents]]` entries are preserved
+ * so uninstall returns the file to its pre-GSD shape.
+ */
+function stripCodexGsdAgentSections(content) {
+  const sections = managedCodexAgentSections(content);
 
   const removedAgentsTable = sections.find((section) => !section.array && section.path === 'agents');
   const preservedScalars = removedAgentsTable
@@ -4914,20 +4921,31 @@ function parseCodexHooksOwnership(record) {
   return /^# GSD codex_hooks ownership: (section|root_dotted)[ \t]*$/.exec(record.text)?.[1] || null;
 }
 
-// Legacy injected feature keys belong only to [features]. Identically named
-// keys in user tables and text inside multiline values must survive cleanup.
-function stripInjectedCodexFeatureKeys(content) {
-  const injectedFeatureRecords = getTomlLineRecords(content).filter((record) => {
-    if (record.startsInMultilineString || record.tableHeader || record.tablePath !== 'features') return false;
-    if (record.keySegments?.length !== 1 ||
-        !['multi_agent', 'default_mode_request_user_input'].includes(record.keySegments[0])) return false;
-    const equalsIndex = findTomlAssignmentEquals(record.text);
-    const commentStart = findTomlCommentStart(record.text);
-    return record.text.slice(equalsIndex + 1, commentStart === -1 ? record.text.length : commentStart).trim() === 'true';
+/**
+ * #7533: whether config.toml holds anything of GSD's: its marker, an agent it registered, or the
+ * max_depth it manages in [agents]. Other [agents] tuning is the user's.
+ */
+function codexConfigHoldsGsdContent(content) {
+  return managedCodexMarkers(content).length > 0 || managedCodexAgentSections(content).some((section) =>
+    section.array || section.path !== 'agents' ||
+    getTomlLineRecords(content.slice(section.headerEnd, section.end)).some((record) => record.keySegments?.[0] === 'max_depth'));
+}
+
+// #7533: installers before b4781449f set these two and left no record of it, so either may just as
+// well be the user's. Nothing removes them; uninstall names the ones that are left.
+const CODEX_UNRECORDED_FEATURE_KEYS = ['multi_agent', 'default_mode_request_user_input'];
+
+/** The CODEX_UNRECORDED_FEATURE_KEYS that config.toml sets under [features], in any of its spellings. */
+function retainedCodexFeatureKeys(content) {
+  const present = getTomlLineRecords(content).flatMap((record) => {
+    if (!record.keySegments) return [];
+    const [table, key] = record.tablePath === null ? record.keySegments : [record.tablePath, record.keySegments[0]];
+    if (table !== 'features') return [];
+    if (key !== undefined) return [key];
+    // `features = { ... }`. Parse this line alone: the parser rejects some valid values elsewhere in a file.
+    try { return Object.keys(parseTomlToObject(record.text).features); } catch { return []; }
   });
-  return removeContentRanges(content, injectedFeatureRecords.map((record) => ({
-    start: record.start, end: findTomlAssignmentBlockEnd(content, record),
-  })));
+  return CODEX_UNRECORDED_FEATURE_KEYS.filter((key) => present.includes(key));
 }
 
 // Remove a managed [features]/[agents] table only when its body is empty, never
@@ -4957,10 +4975,9 @@ function stripGsdFromCodexConfig(content, configDir = undefined, isGlobal = true
     // Acceptance criterion 5 keeps the legacy markerless cleanup path except
     // for the approved safety fixes (#5199 maintainer rulings): trailing user
     // comments survive managed section removal, marker text inside a multiline
-    // string is not a managed marker, injected keys are removed only inside
-    // [features], and only a table with an empty body loses its header.
+    // string is not a managed marker, and only a table with an empty body loses
+    // its header.
     let cleaned = stripCodexHooksFeatureAssignments(content, codexHooksOwnership);
-    cleaned = stripInjectedCodexFeatureKeys(cleaned);
     // Restore scalars only from a removed table. Mixed user tables stay in place.
     const { content: withoutGsdAgents, preservedScalars } = stripCodexGsdAgentSections(cleaned);
     cleaned = withoutGsdAgents;
@@ -4991,12 +5008,6 @@ function stripGsdFromCodexConfig(content, configDir = undefined, isGlobal = true
   // no longer owns marker-to-EOF, so remove those tables through their existing
   // structural owner before preserving the remaining user content (#5199 F1).
   cleaned = stripStaleGsdHookBlocks(cleaned, true, configDir, isGlobal);
-  // These legacy injected keys belong only to [features]. Identically named
-  // user-table keys and text inside multiline values must survive cleanup.
-  cleaned = stripInjectedCodexFeatureKeys(cleaned);
-  // Remove the injected feature keys first. That lets the structural hooks
-  // owner recognize a now-comment-only [features] table and remove its header
-  // in the same pass instead of requiring a second cleanup (#5199 F4).
   cleaned = stripCodexHooksFeatureAssignments(cleaned, codexHooksOwnership);
 
   // #2088: recover user AgentsToml scalars only when the section parser will
@@ -7094,21 +7105,16 @@ function writeStrippedCodexConfig(configPath, cleaned) {
 }
 
 /**
- * #5716: stripGsdFromCodexConfig as uninstall applies it to config.toml. Behind a symlink,
- * a result that differs from the file only in whitespace at either end means the file held
- * no GSD content, so the file comes back unchanged instead. That covers an empty file an
- * earlier uninstall left there, perhaps with a newline an editor added since (the strip
- * calls whitespace alone GSD-only, null), and a user's own file whose leading or trailing
- * blank space the strip would trim. A rerun neither rewrites such a file nor reports work
- * it did not do, and without the opt-in it is not refused.
+ * #5716, #7533: stripGsdFromCodexConfig as uninstall applies it to config.toml. A file that
+ * holds no GSD content comes back unchanged. The strip alone would still trim blank space at
+ * either end, drop an empty [features] header, move the user's [agents] tuning to the end, and
+ * call an empty file GSD-only (null), such as the one an earlier uninstall leaves behind a
+ * symlink. A rerun neither rewrites such a file nor reports work it did not do, and behind a
+ * symlink it is not refused without the opt-in.
  */
 function stripGsdFromCodexConfigOnUninstall(configPath, content, isGlobal = true) {
-  const stripped = stripGsdFromCodexConfig(content, path.dirname(configPath), isGlobal);
-  if (stripped !== content && (stripped ?? '').trim() === content.trim()
-    && fs.lstatSync(configPath).isSymbolicLink()) {
-    return content;
-  }
-  return stripped;
+  if (!codexConfigHoldsGsdContent(content)) return content;
+  return stripGsdFromCodexConfig(content, path.dirname(configPath), isGlobal);
 }
 
 function mergeCodexConfig(configPath, gsdBlock) {
@@ -9601,6 +9607,10 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
         writeStrippedCodexConfig(codexConfigPath, cleaned);
         removedCount++;
         console.log(`  ${green}✓${reset} Cleaned GSD sections from config.toml`);
+      }
+      const kept = retainedCodexFeatureKeys(cleaned ?? '');
+      if (kept.length > 0) {
+        console.log(`  ${yellow}i${reset}  config.toml: kept ${kept.join(', ')} — set by you or by an older GSD version; to drop a setting, delete it from [features]`);
       }
     }
 
@@ -16478,6 +16488,7 @@ module.exports = {
     generateCodexConfigBlock,
     stripGsdFromCodexConfig,
     stripGsdFromCodexConfigOnUninstall,
+    retainedCodexFeatureKeys,
     migrateCodexHooksMapFormat,
     managedCodexMarkers,
     collapseTomlBlankLines,
