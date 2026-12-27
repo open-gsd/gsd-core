@@ -51,6 +51,9 @@ function shippedParts() {
   const whileAt = lines.findIndex((l) => l.trim().startsWith('while ['));
   const doneAt = lines.findIndex((l) => l === '  done');
   assert.ok(whileAt > 0 && doneAt > whileAt, 'the loop fence has a while … done');
+  // The entry part starts inside the AUTO_MODE `if`, which the fence's last `fi` closes; `shell()` sets GSD_WS.
+  const autoAt = lines.findIndex((l) => l.startsWith('if [ "$AUTO_MODE"'));
+  assert.ok(autoAt >= 0 && autoAt < whileAt, 'the loop fence opens the AUTO_MODE if before the while');
   const body = lines.slice(whileAt + 1, doneAt).join('\n');
   // The loop hands over at a `DISPATCH <agent>` line; the `Agent()` call itself stands under the fence.
   const callOf = (role) => {
@@ -65,7 +68,7 @@ function shippedParts() {
   return {
     spawn: spawn[0],
     afterSpawn: spawn.slice(1, 3).join('\n'), // the two fences between the spawn and the failure handling
-    loopEntry: lines.slice(1, whileAt).join('\n'),
+    loopEntry: lines.slice(autoAt + 1, whileAt).join('\n'),
     beforeReviewer: body.slice(0, reviewer.start),
     beforeFixer: body.slice(reviewer.end, fixer.start),
     afterFixer: body.slice(fixer.end),
@@ -119,7 +122,7 @@ function shell(p, interpreter, lines, { auto, vars = {} }) {
   const values = {
     PHASE_DIR: p.rel, PADDED_PHASE: '01', PHASE_NUMBER: '01', PHASE_ARG: '1', FIX_SCOPE: 'critical_warning',
     REVIEW_PATH: `${p.rel}/01-REVIEW.md`, FIX_REPORT_PATH: `${p.rel}/${STEM}.md`, REVIEW_DEPTH: 'standard',
-    AUTO_MODE: String(auto), COMMIT_DOCS: 'true', ...vars,
+    AUTO_MODE: String(auto), COMMIT_DOCS: 'true', GSD_WS: '', ...vars,
   };
   const script = [
     `cd ${JSON.stringify(p.dir)}`,

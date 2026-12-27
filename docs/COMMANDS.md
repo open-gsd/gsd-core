@@ -27,12 +27,12 @@ Six namespace routers ship as the first-stage entry points in v1.40. They keep t
 
 | Command | Routes to |
 |---------|-----------|
-| `/gsd-workflow` | Phase pipeline — discuss / plan / execute / verify / phase / progress / next |
-| `/gsd-project` | Project lifecycle — milestones, audits, summary |
-| `/gsd-quality` | Quality gates — code review, debug, audit, security, eval, ui |
-| `/gsd-context` | Codebase intelligence — map, graphify, docs, learnings |
-| `/gsd-manage` | Management — config, workspace, workstreams, thread, update, ship, inbox |
-| `/gsd-ideate` | Exploration & capture — explore, sketch, spike, spec, capture |
+| `/gsd-ns-workflow` | Phase pipeline — discuss / plan / execute / verify / phase / progress / next |
+| `/gsd-ns-project` | Project lifecycle — milestones, audits, summary |
+| `/gsd-ns-review` | Quality gates — code review, debug, audit, security, eval, ui |
+| `/gsd-ns-context` | Codebase intelligence — map, graphify, docs, learnings |
+| `/gsd-ns-manage` | Management — config, workspace, workstreams, thread, update, ship, inbox |
+| `/gsd-ns-ideate` | Exploration & capture — explore, sketch, spike, spec, capture |
 
 The namespace skills are **additive** — every existing concrete command (e.g. `/gsd-plan-phase`, `/gsd-code-review --fix`) is still invocable directly.
 
@@ -2589,21 +2589,23 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 | Flag | Description |
 |------|-------------|
 | `--phase N` | Phase number that was planned |
+| `--name NAME` | Name of the phase. Without it, or when it is empty or only spaces, the stored name stays if the phase number stays; for another phase the name comes from ROADMAP.md |
 | `--plans N` | Number of plans generated: one whole number, 0 or more, given once. Any other value, a missing value or a repeated flag is a usage error and nothing is written |
 
 **Prerequisites:** Phase has been planned; with `--plans`, STATE.md has a `Total Plans in Phase:` line, or a `Plan:` or `Current Plan:` line in `## Current Position` (anywhere in the body when STATE.md has no such section), to record the count on (not needed while a different phase is executing)
 
-**Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase. Otherwise:
+**Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`, or, in a file without that line, the `Current Phase` header and `Status: Executing Phase N` name it), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase. Otherwise:
 
 - `Status` becomes `Ready to execute`, or `In progress` when work on the phase has begun (a bare `Ready` counts as unedited).
 - `--plans` is written to `Total Plans in Phase:` when STATE.md has that line, and every plan line stays as written, as before.
-- A rerun that changes nothing exits 0 with `updated: []` and a `warning`.
 - A `--plans` count above 9007199254740991 is refused (`usage`) and nothing is written.
 - With no `Total Plans in Phase:` line, `--plans` is written to the `Plan:` and `Current Plan:` line in `## Current Position` (anywhere in the body when STATE.md has no such section). A plan line outside that section is neither read nor changed. A same-phase replan keeps the recorded plan number, `N of M` spelling and trailing text (a bare `N` gains ` of M`, plus ` in current phase` when no text follows); a replan for a new phase resets the line to `0 of M in current phase`. The command's `updated` list then names `Current Position` and `Plan` (or `Current Plan`).
 - With no `Total Plans in Phase:` line, it exits non-zero and writes nothing when no line can hold the count (`plans_no_line`: no plan line in `## Current Position` (anywhere in the body when STATE.md has no such section), a same-phase value such as `2 of 5.5` or `2 OF 5` that `state advance-plan` reads no total from, or, on a same-phase replan, only values that start with digits but read no position, such as `3/5`), when, on a same-phase replan, `--plans` is below the recorded plan position (`plans_below_position`), and, on a same-phase replan, when `Plan:` and `Current Plan:` record different positions (`ambiguous_plan_position`).
 
+Phase number and phase name move together (#7461), here and in `state begin-phase`. They are written in every place where STATE.md states them: the `Phase:` line of `## Current Position`, the `Current Phase` and `Current Phase Name` lines, and `current_phase` and `current_phase_name` in the frontmatter. When a number or name cannot be written, for example because Current Position holds only prose, nothing is written, the exit code is 1 and the message names what did not land. It also says how to repair the file: add a `Phase:` line under `## Current Position` when it has none. The phase id is written whole and in one spelling, as given (`05`, `11-01`, `AB-30`); `state complete-phase` keeps the spelling the file already has for that phase when it can read that id whole. A `--phase` that is no phase id, and a line break or other control character in `--phase` or `--name`, is an error that writes nothing. While another phase executes, `planned-phase` writes only the `Also planned:` line in Current Position; without that section it writes nothing and exits 1. When neither `--name` nor ROADMAP.md names the new phase, the old name is removed; if a `Current Phase Name` line would keep it, nothing is written and the message asks for `--name`.
+
 ```bash
-node gsd-tools.cjs state planned-phase --phase 3 --plans 2
+node gsd-tools.cjs state planned-phase --phase 3 --name "Payments" --plans 2
 ```
 
 ---
@@ -2612,9 +2614,9 @@ node gsd-tools.cjs state planned-phase --phase 3 --plans 2
 
 Mark the current phase as COMPLETE in STATE.md — updates the body `Status`, `Last Activity`, and `## Current Position` fields. `--phase` is optional; when omitted, the phase is resolved from STATE.md's `Current Phase`/`Phase` fields (frontmatter `current_phase` preferred, falling back to the body).
 
-**Idempotency guard (#3489):** if STATE.md's canonical current phase already names a phase distinct from the one being marked complete — including when that phase lives only in frontmatter `current_phase`, not the body — the command is a no-op (`idempotent: true`) rather than rolling STATE.md back to the requested phase's moment-of-completion. If the frontmatter cannot be parsed at all, the command refuses outright (`Unable to read STATE.md frontmatter; refusing to run complete-phase to avoid a destructive rollback`) instead of guessing.
+**Idempotency guard (#3489):** if STATE.md's canonical current phase already names a phase distinct from the one being marked complete — including when that phase lives only in frontmatter `current_phase`, not the body, or only in a `Phase:` line that these commands marked, such as `— EXECUTING` — the command is a no-op (`idempotent: true`) rather than rolling STATE.md back to the requested phase's moment-of-completion. If the frontmatter cannot be parsed at all, the command refuses outright (`Unable to read STATE.md frontmatter; refusing to run complete-phase to avoid a destructive rollback`) instead of guessing. Zero padding makes no other phase: `--phase 029` completes phase 29.
 
-**Prerequisites:** `.planning/STATE.md` exists
+**Prerequisites:** `.planning/STATE.md` exists, with a `Status:` line or a `Phase:` line under `## Current Position`. With neither, nothing is written and the exit code is 1.
 **Produces:** Updated `STATE.md` marking the resolved phase complete, or a no-op when the guard determines the phase was already superseded
 
 ```bash
@@ -2767,7 +2769,7 @@ The block is always present, so an invocation with no arguments expands to an em
 `<arguments></arguments>`. Reference it from the body ("the first token of the `<arguments>`
 block") instead of splicing `$ARGUMENTS` into a sentence. Skills under `skills/` are generated
 from the commands (`npm run gen:plugin-skills`) and inherit the block.
-`tests/command-arguments-block.test.cjs` fails for any argument-taking template without it.
+Rule R8 of `node scripts/lint-shipped-contract.cjs` fails for any argument-taking template without it.
 
 ---
 

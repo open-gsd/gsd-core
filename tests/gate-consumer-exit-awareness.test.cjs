@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #5170 (Phase 8 of epic #5056): every shell consumer of a gate verb is exit-status aware.
  *
@@ -651,7 +654,7 @@ describe('#7419: a failed audit-uat is not read as "no findings"', { skip: SKIP 
 
   test('the milestone close stops when audit-open fails', () => {
     const lines = span('gsd-core/workflows/complete-milestone/detail/elaboration.md',
-      'AUDIT_JSON=$(gsd_run query audit-open --json)', 'if [[ "$AUDIT_JSON" == @file:*');
+      'AUDIT_JSON=$(gsd_run query audit-open --json ', 'if [[ "$AUDIT_JSON" == @file:*');
 
     const failed = runBash(lines, { stdout: '', rc: 1 }, { probe: 'echo CONTINUED' });
     assert.equal(failed.status, 1);

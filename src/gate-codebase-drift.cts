@@ -4,7 +4,8 @@
  * console/stdout/stderr write (ESLint-enforced).
  *
  * The `drift` capability's gate at `execute:wave:post`. It diffs the repository's HEAD against the
- * commit `.planning/codebase/STRUCTURE.md` was last mapped at (`last_mapped_commit`, stamped by
+ * commit the `STRUCTURE.md` of the codebase map in force (`codebaseMapInForce`, printed as
+ * `codebase_dir`) was last mapped at (`last_mapped_commit`, stamped by
  * `stamp-codebase-map`) and reports structural change the map does not describe (`detectDrift`,
  * `drift.cjs`). Non-blocking unless the drift crosses the configured threshold (`block` = the drift
  * library's `actionRequired`).
@@ -48,10 +49,10 @@ const drift = driftModule as unknown as Record<string, unknown>;
  */
 const HEX_OBJECT_ID_RE = /^[0-9a-f]{7,64}$/i;
 
-const { planningDir, planningRoot } = planningWorkspace;
+const { planningRoot } = planningWorkspace;
 // Single owner of git C-quoted-path decoding (see #4081 note at the --name-status parse loop).
 const { decodeGitQuotedPath } = worktreeSafetyMod;
-const { REQUIRED_CODEBASE_MAP_FILES } = onboardProjectionMod;
+const { REQUIRED_CODEBASE_MAP_FILES, codebaseMapInForce } = onboardProjectionMod;
 
 /**
  * A generated document is read only when it is a regular file (symlinks followed) no larger than
@@ -95,7 +96,8 @@ function runCodebaseDriftGate(ctx: ProjectContext): GateResult {
   // ADR-4908 §3: git runs in the worktree root; `.planning` and config resolve from the project root.
   const gitCwd = ctx.worktreeRoot;
   const projectRoot = ctx.projectRoot;
-  const codebaseDir = path.join(planningDir(ctx), 'codebase');
+  const { dir: codebaseDir, shown } = codebaseMapInForce(ctx, ['STRUCTURE.md']);
+  const at = { codebase_dir: shown };
   const structurePath = path.join(codebaseDir, 'STRUCTURE.md');
 
   let structureMd: string;
@@ -103,16 +105,16 @@ function runCodebaseDriftGate(ctx: ProjectContext): GateResult {
     structureMd = readDocument(structurePath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-      return skipped('no-structure-md');
+      return skipped('no-structure-md', at);
     }
-    return unreadable('cannot-read-structure-md: ' + (err instanceof Error ? err.message : String(err)));
+    return unreadable('cannot-read-structure-md: ' + (err instanceof Error ? err.message : String(err)), at);
   }
 
   const lastMapped = (drift['readMappedCommit'] as (p: string) => string | null)(structurePath);
 
   const revProbe = execGit(['rev-parse', 'HEAD'], { cwd: gitCwd }) as unknown as { exitCode: number; stdout: string };
   if (revProbe.exitCode !== 0) {
-    return skipped('not-a-git-repo');
+    return skipped('not-a-git-repo', at);
   }
 
   // #3418: an absent or unresolvable baseline means NO COMPARISON IS POSSIBLE.
@@ -123,13 +125,13 @@ function runCodebaseDriftGate(ctx: ProjectContext): GateResult {
   // stale map indistinguishable from a fresh one, and let `spawn_mapper` fire
   // a whole-repo remap while presenting itself as an incremental one.
   if (!lastMapped) {
-    return skipped('no-mapped-commit', { last_mapped_commit: null });
+    return skipped('no-mapped-commit', { last_mapped_commit: null, ...at });
   }
   // A stamp that is not a hex object id is not a baseline (a ref name such as `HEAD` would "resolve" to
   // a commit and diff against the wrong object; an option-shaped value must never reach git): same arm
   // as a stamp git cannot resolve, and no git call is made with it.
   if (!HEX_OBJECT_ID_RE.test(lastMapped)) {
-    return unreadable('unresolvable-mapped-commit', { last_mapped_commit: lastMapped });
+    return unreadable('unresolvable-mapped-commit', { last_mapped_commit: lastMapped, ...at });
   }
   const baseProbe = execGit(['cat-file', '-t', lastMapped], { cwd: gitCwd }) as unknown as { exitCode: number; stdout: string };
   if (baseProbe.exitCode !== 0 || baseProbe.stdout.trim() !== 'commit') {
@@ -140,13 +142,13 @@ function runCodebaseDriftGate(ctx: ProjectContext): GateResult {
     // blob sha) is the same class of bad baseline: git would happily diff
     // against it and report drift against the wrong object.
     // The repository cannot resolve the baseline the map claims: it could not look (#5170).
-    return unreadable('unresolvable-mapped-commit', { last_mapped_commit: lastMapped });
+    return unreadable('unresolvable-mapped-commit', { last_mapped_commit: lastMapped, ...at });
   }
   const base = lastMapped;
 
   const diff = execGit(['diff', '--name-status', base, 'HEAD'], { cwd: gitCwd }) as unknown as { exitCode: number; stdout: string };
   if (diff.exitCode !== 0) {
-    return unreadable('git-diff-failed');
+    return unreadable('git-diff-failed', at);
   }
 
   // #3418: GSD's own planning artifacts are not codebase structure. A
@@ -276,6 +278,7 @@ function runCodebaseDriftGate(ctx: ProjectContext): GateResult {
     action,
     last_mapped_commit: lastMapped,
     message: driftResult['message'] || '',
+    ...at,
   };
   // #5170: the drift was detected over fewer documents than the map has. A BLOCKING verdict stands
   // (more documents could only add territory the map describes); anything else was computed from

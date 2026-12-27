@@ -187,7 +187,9 @@ function buildBackendScript(backend, placeholders) {
     const preamble = extractFencedBashBlock(dispatchContent, 0);
     const laterBlock = extractFencedBashBlockContaining(dispatchContent, TDD_SLICE_START_MARKER);
     const resolution = sliceTddResolution(laterBlock);
-    template = `${preamble}\n${resolution}`;
+    // The workflow orders the GSD_WS assignment before the preamble's guard: the workstream the arguments name, or empty.
+    const ws = /--ws[= ]([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(placeholders.args ?? '');
+    template = `GSD_WS='${ws ? `--ws ${ws[1]}` : ''}'\n${preamble}\n${resolution}`;
   } else {
     throw new Error(`buildBackendScript: unknown backend "${backend}" (expected "harness" or "worktree")`);
   }

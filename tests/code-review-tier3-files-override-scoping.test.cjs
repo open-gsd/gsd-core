@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * Regression coverage for #4460: code-review.md states (line 144) "Skip
  * SUMMARY/git scoping entirely when --files is provided." Tier 2 honors

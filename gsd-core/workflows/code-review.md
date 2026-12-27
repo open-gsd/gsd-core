@@ -80,7 +80,7 @@ if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 AGENT_SKILLS_REVIEWER=$(gsd_run query agent-skills gsd-code-reviewer ${GSD_WS:+--ws=${GSD_WS##* }})
 # #2072: resolve the routed model so model_overrides / models.verification are honored
 # (the resolver maps gsd-code-reviewer → phaseType "verification"); thread it below.
-REVIEWER_MODEL=$(gsd_run query resolve-model gsd-code-reviewer --raw)
+REVIEWER_MODEL=$(gsd_run query resolve-model gsd-code-reviewer --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Parse from init JSON: `phase_found`, `phase_dir` as `PHASE_DIR`, `phase_number`, `phase_name`, `padded_phase` as `PADDED_PHASE`, `commit_docs` as `COMMIT_DOCS`, `fallow_enabled`, `fallow_scope`, `fallow_profile`, `fallow_mcp`, `fallow_max_crap`. Write these values into each block that reads them: shell variables do not survive between blocks.
@@ -111,8 +111,11 @@ separate shell call loses any array built here, and `read -a` is bash-only (zsh:
 <step name="check_config_gate">
 Check if code review is active via `workflow.code_review` (the capability's on/off toggle — independent of `workflow.code_review_point`, the loop-point selector; a manual invocation must work regardless of which automatic point is currently configured):
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-CODE_REVIEW_ENABLED=$(gsd_run query config-get workflow.code_review --raw 2>/dev/null || echo "true")
+: "${GSD_WS?}"
+CODE_REVIEW_ENABLED=$(gsd_run query config-get workflow.code_review --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
 If `CODE_REVIEW_ENABLED` is not `"true"`:
@@ -318,8 +321,9 @@ the reviewer lanes that need an anchor sha.
 ```bash
 # Exit 69 (UNAVAILABLE) is the resolver saying "could not look" (`status: unresolvable`): its JSON
 # carries the reason and is kept. Any other non-zero status means the command did not run: no JSON.
+: "${GSD_WS?}"
 SCOPE_RC=0
-SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" ${LAST_REVIEW_COMMIT:+--since} ${LAST_REVIEW_COMMIT:+"$LAST_REVIEW_COMMIT"} --raw 2>/dev/null) || SCOPE_RC=$?
+SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" ${LAST_REVIEW_COMMIT:+--since} ${LAST_REVIEW_COMMIT:+"$LAST_REVIEW_COMMIT"} --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || SCOPE_RC=$?
 if [ "$SCOPE_RC" -ne 0 ] && [ "$SCOPE_RC" -ne 69 ]; then SCOPE_JSON=""; fi
 # One field of the resolver's JSON; arrays print one element per line, an absent field prints nothing.
 scope_field() {
@@ -330,7 +334,7 @@ SCOPE_REASON=$(scope_field reason)
 SCOPE_SOURCE=$(scope_field source)
 DIFF_BASE=$(scope_field rangeBase)
 # #6474: --files keeps the phase-start base
-[ -n "$FILES_OVERRIDE" ] && [ -n "$LAST_REVIEW_COMMIT" ] && DIFF_BASE=$(SCOPE_JSON=$(gsd_run check evaluation-scope --phase "$PADDED_PHASE" --raw 2>/dev/null) && scope_field rangeBase)
+[ -n "$FILES_OVERRIDE" ] && [ -n "$LAST_REVIEW_COMMIT" ] && DIFF_BASE=$(SCOPE_JSON=$(gsd_run check evaluation-scope --phase "$PADDED_PHASE" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) && scope_field rangeBase)
 SCOPE_FILES=$(scope_field files)
 
 if [ "$SCOPE_STATUS" != "resolved" ]; then
@@ -489,8 +493,9 @@ fi
 Determine review depth via the path-scoped depth resolver (`code-review-depth.cjs`). This step runs after `compute_file_scope` because rule matching needs the final `REVIEW_FILES` set.
 
 ```bash
-CONFIG_DEPTH=$(gsd_run query config-get workflow.code_review_depth --raw 2>/dev/null || echo "")
-DEPTH_OVERRIDES=$(gsd_run query config-get workflow.code_review_depth_overrides --default '[]' 2>/dev/null || echo '[]')
+: "${GSD_WS?}"
+CONFIG_DEPTH=$(gsd_run query config-get workflow.code_review_depth --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
+DEPTH_OVERRIDES=$(gsd_run query config-get workflow.code_review_depth_overrides --default '[]' ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo '[]')
 REPO_ROOT=$(gsd_run query project-context --raw 2>/dev/null)
 
 # Files travel on stdin, never argv — a 50+-file scope with long paths approaches the
@@ -670,9 +675,10 @@ fence boundary (a prose sentence between two fences is not a guard — see the d
 guard's own rule earlier in this file), so every value this step computes and everything that
 reads it must run as a single shell control-flow decision, start to finish:
 ```bash
+: "${GSD_WS?}"
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 CODE_REVIEW_POINT_STDERR=$(mktemp)
-CODE_REVIEW_POINT=$(gsd_run query config-get workflow.code_review_point --raw 2>"$CODE_REVIEW_POINT_STDERR") || {
+CODE_REVIEW_POINT=$(gsd_run query config-get workflow.code_review_point --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>"$CODE_REVIEW_POINT_STDERR") || {
   # #4209 RQ-03: `config-get` already resolves capabilities/code-review/capability.json's own
   # declared schema default (execute:post) in the normal case — this fallback is reached only
   # when the config-get COMMAND ITSELF fails, an already-anomalous state that must be visible,
@@ -691,7 +697,7 @@ rm -f "$CODE_REVIEW_POINT_STDERR"
 # against the merged first-party+installed-overlay roster — the SAME roster-merge logic
 # `dispatch-step` and `plan`/`invoke` already share, not a second copy re-derived here.
 EXPLICIT_JOINED_STDERR=$(mktemp)
-EXPLICIT_JOINED=$(gsd_run review-lane explicit-from-argv -- "$@" 2>"$EXPLICIT_JOINED_STDERR") || {
+EXPLICIT_JOINED=$(gsd_run review-lane explicit-from-argv ${GSD_WS:+--ws=${GSD_WS##* }} -- "$@" 2>"$EXPLICIT_JOINED_STDERR") || {
   # A resolution failure (e.g. an install layout `initialize` didn't anticipate) must be visible,
   # not a silent downgrade to "no reviewer-lane flags were passed" — but it also must not hard-fail
   # the whole `/gsd:code-review` run for users who never asked for a reviewer lane in the first
@@ -723,7 +729,7 @@ elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
     --run-dir "$LANE_RUN_DIR" --explicit "$EXPLICIT_JOINED" \
-    --cap-id code-review --point "$CODE_REVIEW_POINT" --raw)
+    --cap-id code-review --point "$CODE_REVIEW_POINT" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 
   # Unwrap the @file: overflow protocol (io.cjs writes a payload over 50000 chars to a temp
   # file and returns its path instead) before parsing, exactly like the `INIT` handling above —
@@ -772,10 +778,11 @@ Step complete when `EXTERNAL_EVIDENCE_BLOCK` is set (evidence block or empty str
 <step name="spawn_reviewer">
 Pass archive, id seed (#6699):
 ```bash
+: "${GSD_WS?}"
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 [ ! -L "$REVIEW_PATH" ] || { echo "Error: $REVIEW_PATH is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
 gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; exit 1; }
-ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw) || ID_SEED=""
+ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || ID_SEED=""
 echo "id_seed: ${ID_SEED}"
 ```
 
@@ -848,11 +855,11 @@ Print: `◆ Spawning code reviewer... (runs in a subagent — no output until it
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508):** resolve the role first with `: "${GSD_WS?}"; gsd_run query resolve-dispatch-type --requested <role> --raw ${GSD_WS:+--ws=${GSD_WS##* }}`; see @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`REVIEWER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`REVIEWER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 ```
 Agent(subagent_type="gsd-code-reviewer", model="{REVIEWER_MODEL}", prompt="
@@ -873,6 +880,7 @@ ${DIFF_BASE:+diff_base: ${DIFF_BASE}}
 files:
 ${CONFIG_FILES}
 </config>
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 
 Review the listed source files at ${REVIEW_DEPTH} depth. Write findings to ${REVIEW_PATH}.
 Do NOT commit the output — the orchestrator handles that.
@@ -910,6 +918,7 @@ Do NOT proceed to commit_review step. Do NOT create a partial or empty REVIEW.md
 After agent completes successfully, verify REVIEW.md was created and has valid structure:
 
 ```bash
+: "${GSD_WS?}"
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 HAS_STATUS=""
 if [ -f "${REVIEW_PATH}" ]; then
@@ -923,12 +932,12 @@ if [ -f "${REVIEW_PATH}" ]; then
 
   if [ "$HAS_STATUS" = "valid" ]; then
     echo "REVIEW.md created at ${REVIEW_PATH}"
-    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw || :
+    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || :
 
     if [ "$COMMIT_DOCS" = "true" ]; then
       ( shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true
         gsd_run query commit \
-          "docs(${PADDED_PHASE}): add code review report" \
+          "docs(${PADDED_PHASE}): add code review report" ${GSD_WS:+--ws=${GSD_WS##* }} \
           --files "${REVIEW_PATH}" "${PHASE_DIR}/${PADDED_PHASE}-REVIEW.pass-"*.md )
     fi
   else

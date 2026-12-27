@@ -15,6 +15,8 @@ Valid GSD subagent types (use exact names — do not fall back to 'general-purpo
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ## 0. Initialize Milestone Context
 
 ```bash
@@ -34,14 +36,16 @@ Extract from init JSON: `milestone_version`, `milestone_name`, `phase_count`, `c
 
 Resolve integration checker model:
 ```bash
-integration_checker_model=$(gsd_run query resolve-model gsd-integration-checker --raw)
+: "${GSD_WS?}"
+integration_checker_model=$(gsd_run query resolve-model gsd-integration-checker --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 ## 1. Determine Milestone Scope
 
 ```bash
+: "${GSD_WS?}"
 # Get phases in milestone (sorted numerically, handles decimals)
-gsd_run query phases.list
+gsd_run query phases.list ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 - Parse version from arguments or detect current from ROADMAP.md
@@ -58,6 +62,7 @@ Set `VERSION` and `PHASE` (that version and the phase's number) by writing both 
 
 ```bash
 # Once per audit: the scope's planning root, and a reader for one field of a JSON answer.
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || { echo "planning.inspect failed — see the error above." >&2; exit 1; }
 : "${PLANNING_ROOT:?}" "${VERSION:?}"
 _gsd_field() { node -e 'const v=JSON.parse(process.argv[1])[process.argv[2]];process.stdout.write(v==null?"":String(v))' "$1" "$2"; }
@@ -75,7 +80,7 @@ VERIFY_DIR="${PHASE_DIR:-${PLANNING_ROOT}/milestones/v${VERSION#v}-phases/${PHAS
 # One owner read per phase, so the status and its next step describe the same files. A refusal (a report status
 # outside passed | gaps_found | human_needed) stops the audit; it is never "no status". planning.inspect reads every
 # active phase's report through the same owner, so it can refuse such a report first.
-VERIFICATION=$(gsd_run query verification.status "${VERIFY_DIR}") || { echo "verification.status refused phase ${PHASE}'s report — see the error above. Fix it before auditing." >&2; exit 1; }
+VERIFICATION=$(gsd_run query verification.status "${VERIFY_DIR}" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused phase ${PHASE}'s report — see the error above. Fix it before auditing." >&2; exit 1; }
 VERIFICATION_STATUS=$(_gsd_field "$VERIFICATION" status) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
 NEXT_ACTION=$(_gsd_field "$VERIFICATION" next_action) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
 NEXT_COMMAND=$(_gsd_field "$VERIFICATION" next_command) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
@@ -109,7 +114,7 @@ Print: "Spawning integration checker (runs in a subagent — no output until it 
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`integration_checker_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`integration_checker_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 ```
 Agent(
@@ -126,9 +131,10 @@ MUST map each integration finding to affected requirement IDs where applicable.
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 Verify cross-phase wiring and E2E user flows.
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 ${AGENT_SKILLS_CHECKER}",
   subagent_type="gsd-integration-checker",
   model="{integration_checker_model}"
@@ -232,7 +238,7 @@ Discovery only — never auto-calls `/gsd:validate-phase`.
 
 ## 6. Aggregate into v{version}-MILESTONE-AUDIT.md
 
-(`PLANNING_ROOT` is `$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)`, the same scope root step 2 reads, so a named-project or workstream audit lands beside its own phases.)
+(`PLANNING_ROOT` is what `: "${GSD_WS?}"; gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root` prints, the same scope root step 2 reads, so a named-project or workstream audit lands beside its own phases.)
 
 Take `audited:` from the tool, never a hand-typed date (#6724: `milestone next-step` compares it with phase artifact mtimes, so it must be an ISO-8601 UTC datetime):
 

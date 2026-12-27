@@ -3908,7 +3908,8 @@ describe('sliceCurrentPositionSection (#3118)', () => {
     assert.strictEqual(result.trim(), '');
   });
 
-  test('does not match an H3 Current Position', () => {
+  // #7461 row 8: readers and writers take the same headings, level 2 or 3.
+  test('matches an H3 Current Position', () => {
     const body = [
       '# Project State',
       '',
@@ -3917,7 +3918,7 @@ describe('sliceCurrentPositionSection (#3118)', () => {
       'Phase: 2 — EXECUTING',
       '',
     ].join('\n');
-    assert.strictEqual(sliceCurrentPositionSection(body), null);
+    assert.ok(sliceCurrentPositionSection(body).includes('Phase: 2 — EXECUTING'));
   });
 
   test('slices the first Current Position when the document has two', () => {

@@ -56,7 +56,7 @@ if [ "$TDD_MODE" = "true" ] && [ "$TDD_PLAN_TYPE" = "tdd" ]; then
     # One model per gate. A gate whose key is unset resolves through the fallback role, and the answer says so
     # (fallback_agent): that gate then uses the routed executor's own model.
     tdd_gate_model() {
-      _J=$(gsd_run query resolve-model "$1" --fallback-agent gsd-executor 2>/dev/null) || return 1
+      _J=$(gsd_run query resolve-model "$1" --fallback-agent gsd-executor ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || return 1
       printf '%s' "$_J" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(!j.fallback_agent&&typeof j.model==="string"&&j.model.trim()!==""?j.model:"")}catch{process.exit(1)}})'
     }
     # An empty model and `inherit` both mean "omit model=", so they are the same model.
@@ -66,8 +66,8 @@ if [ "$TDD_MODE" = "true" ] && [ "$TDD_PLAN_TYPE" = "tdd" ]; then
     tdd_same_model() {
       [ "$(tdd_norm_model "$1")" = "$(tdd_norm_model "$2")" ]
     }
-    TDD_EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --raw 2>/dev/null) || TDD_EXECUTOR_TYPE="gsd-executor"
-    if TDD_BASE=$(gsd_run query resolve-model "$TDD_EXECUTOR_TYPE" --fallback-agent gsd-executor --raw 2>/dev/null) \
+    TDD_EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || TDD_EXECUTOR_TYPE="gsd-executor"
+    if TDD_BASE=$(gsd_run query resolve-model "$TDD_EXECUTOR_TYPE" --fallback-agent gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) \
       && TDD_RED_KEY_MODEL=$(tdd_gate_model "${TDD_EXECUTOR_TYPE}:tdd-red") \
       && TDD_GREEN_KEY_MODEL=$(tdd_gate_model "${TDD_EXECUTOR_TYPE}:tdd-green-refactor"); then
       TDD_RED_MODEL="${TDD_RED_KEY_MODEL:-$TDD_BASE}"
