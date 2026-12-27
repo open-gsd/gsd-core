@@ -93,7 +93,9 @@ function checkW003(snapshot: PlanningSnapshot): Diagnostic[] {
 // object (#7517).
 
 function checkE005(snapshot: PlanningSnapshot): Diagnostic[] {
-  if (!snapshot.config.exists || snapshot.config.value !== null) return [];
+  if (!snapshot.config.exists) return [];
+  // A non-UTF-8 file can still yield a parsed value (#7763), so report the encoding problem alongside that value.
+  if (snapshot.config.value !== null && snapshot.config.unusable === undefined) return [];
   const { unusable } = snapshot.config;
   return [
     {

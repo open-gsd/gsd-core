@@ -614,6 +614,25 @@ describe('config field (Phase 11, #3309, matrix rows 1-3)', () => {
     assert.deepStrictEqual(snap.config, { value: null, scope: SCOPE.UNREADABLE, exists: true });
     assert.strictEqual(emitted, 1, 'present-but-unparseable config.json is corruption — exactly one CONFIG_UNREADABLE diagnostic');
   });
+
+  test('row 3b: non-UTF-8 config.json keeps the parsed value and reports the encoding problem separately', (t) => {
+    const cwd = createTempDir('gsd-3309-cfg3b-');
+    t.after(() => cleanup(cwd));
+    fs.mkdirSync(planningDirOf(cwd), { recursive: true });
+    fs.writeFileSync(
+      path.join(planningDirOf(cwd), 'config.json'),
+      Buffer.concat([Buffer.from('{"phase_naming":"custom","note":"'), Buffer.from([0xff]), Buffer.from('"}')]),
+    );
+
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
+    assert.deepStrictEqual(snap.config, {
+      value: { phase_naming: 'custom', note: '\ufffd' },
+      scope: SCOPE.COMPLETE,
+      exists: true,
+      unusable: 'the file is not valid UTF-8',
+    });
+    assert.strictEqual(emitted, 0, 'the parsed value is present — the encoding problem is reported by the diagnostic rules');
+  });
 });
 
 describe('agentInstall field (Phase 11, #3309, matrix rows 4-5)', () => {

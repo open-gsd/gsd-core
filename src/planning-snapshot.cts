@@ -39,9 +39,12 @@ import scanPhasePlans = require('./plan-scan.cjs');
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileForWrite, configShapeError, readFailureReason, NOT_UTF8 } = configFileReadMod;
+const { readConfigFileBounded, readConfigFileForWrite, configShapeError, readFailureReason, NOT_UTF8 } = configFileReadMod;
 
-/** `unusable` says why a present file has no `value`; it is unset for a syntax error. */
+/**
+ * `unusable` says why a present file's `value` is null (a read error, invalid JSON shape, or invalid UTF-8 when no
+ * value could be parsed), or that its parsed `value` came from bytes that are not valid UTF-8 (#7763).
+ */
 interface ConfigField {
   value: Record<string, unknown> | null;
   scope: Scope;
@@ -538,15 +541,22 @@ function buildStateFields(statePath: string): StateFields {
 function buildConfigField(ctx: ProjectContext): ConfigField {
   const configPath = planningWorkspace.projectConfigPath(ctx, null);
   try {
-    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one, or bytes that are not UTF-8 (#7517),
-    // throw and are reported as present-but-unreadable below.
-    const raw = readConfigFileForWrite(configPath);
+    // Bounded read (#5759), using the loader's lenient UTF-8 decode: null is an absent file; a FIFO/device/oversized
+    // one throws and is reported as present-but-unreadable below. Invalid UTF-8 bytes become U+FFFD and the parsed
+    // settings stay available, as the loader still applies them; the encoding problem is reported separately (#7763).
+    const raw = readConfigFileBounded(configPath);
     if (raw === null) return { value: null, scope: SCOPE.UNREADABLE, exists: false };
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     // #7517: valid JSON that is not an object has no settings to read; E005 says so.
     const shapeError = configShapeError(parsed);
     if (shapeError !== null) return { value: null, scope: SCOPE.UNREADABLE, exists: true, unusable: shapeError };
-    return { value: parsed, scope: SCOPE.COMPLETE, exists: true };
+    let utf8Error: string | undefined;
+    try {
+      readConfigFileForWrite(configPath);
+    } catch (err) {
+      if ((err as Error).message === NOT_UTF8) utf8Error = NOT_UTF8;
+    }
+    return { value: parsed, scope: SCOPE.COMPLETE, exists: true, ...(utf8Error === undefined ? {} : { unusable: utf8Error }) };
   } catch (err) {
     warnUnusableInput({ reason: UNUSABLE_REASON.CONFIG_UNREADABLE, source: configPath });
     const unusable = (err as Error).message === NOT_UTF8 ? NOT_UTF8 : readFailureReason(err) ?? undefined;
