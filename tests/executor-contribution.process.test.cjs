@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { runGsdToolsAsync, runGsdToolsCaptured, createTempDir, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { runGsdToolsAsync, runGsdToolsCaptured, createTempDir, cleanup, toPosixPath, TOOLS_PATH } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
@@ -162,6 +162,31 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
     assert.equal(r.exitCode, 0, r.stderr);
     const argv = JSON.parse(r.stdout);
     assert.deepEqual(argv.slice(0, 3), ['external-job', 'submit', '--ws=alpha']);
+  });
+
+  test('submit --ws loads the config of the named workstream', (t) => {
+    const cwd = project(t);
+    const ws = path.join(cwd, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'config.json'), JSON.stringify({ external_job: { artifact_dir: 'AlphaJobs' } }));
+    // `submit` prints its settings as text only, so a preload records what the loader hands the adapter.
+    const spy = path.join(cwd, 'spy.cjs');
+    const seen = path.join(cwd, 'seen.json');
+    const loader = path.join(path.dirname(TOOLS_PATH), 'lib', 'config-loader.cjs');
+    fs.writeFileSync(spy, `const loader = require(${JSON.stringify(loader)});
+const fs = require('node:fs');
+const load = loader.loadConfig;
+const dirs = [];
+loader.loadConfig = (...args) => {
+  const config = load(...args);
+  dirs.push(config.external_job?.artifact_dir ?? null);
+  fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify(dirs));
+  return config;
+};
+`);
+    const r = run(cwd, `"${process.execPath}" -r "${toPosixPath(spy)}" "${TOOLS_PATH}" external-job submit --ws=alpha --plan 3.1 --phase 3 --expected out --verify true -- sbatch`);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.ok(JSON.parse(fs.readFileSync(seen, 'utf8')).includes('AlphaJobs'));
   });
 
   // `--json-errors` sits before any `--`: what follows `--` belongs to sbatch.

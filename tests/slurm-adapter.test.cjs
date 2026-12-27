@@ -13,8 +13,7 @@ process.env.GSD_TEST_MODE = '1';
 //      formatShowReport) now has unit coverage.
 
 const { test } = require('node:test');
-const { cleanup, createTempDir } = require('./helpers.cjs'); // #4020: fixture-tree removal
-const { setEnvForTest } = require('./helpers/isolated-env.cjs');
+const { cleanup } = require('./helpers.cjs'); // #4020: fixture-tree removal
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -189,15 +188,4 @@ test('formatShowReport omits the terminal_details line when none are present', (
     const out = formatShowReport(manifest);
     assert.doesNotMatch(out, /terminal_details:/, 'no details line when null');
     assert.match(out, /status: running/);
-});
-
-// #7282: the guidance forwards `--ws`, which gsd-tools hands to the loader as GSD_WORKSTREAM.
-test('resolveExternalJobSettings reads artifact_dir from the config of the named workstream', (t) => {
-    const dir = createTempDir('gsd-slurm-ws-');
-    t.after(() => cleanup(dir));
-    const ws = path.join(dir, '.planning', 'workstreams', 'alpha');
-    fs.mkdirSync(ws, { recursive: true });
-    fs.writeFileSync(path.join(ws, 'config.json'), JSON.stringify({ external_job: { artifact_dir: 'AlphaJobs' } }));
-    setEnvForTest(t, { GSD_WORKSTREAM: 'alpha', GSD_PROJECT: undefined });
-    assert.strictEqual(resolveExternalJobSettings({ cwd: dir, env: {}, registry: fakeRegistry() }).artifactDir, 'AlphaJobs');
 });
