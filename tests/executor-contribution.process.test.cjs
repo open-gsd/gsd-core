@@ -152,6 +152,18 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
     assert.ok(manifest.submit_command.endsWith('--output=Artifacts/jobs/%j/out.log ./run.sh'), manifest.submit_command);
   });
 
+  test('submit reads the config of the named workstream', (t) => {
+    const cwd = project(t);
+    const ws = path.join(cwd, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'config.json'), JSON.stringify({ external_job: { artifact_dir: 'AlphaJobs' } }));
+    const command = fence().replace('GSD_WS=""', 'GSD_WS="--ws alpha"').replaceAll('<plan_id>', '3.1').replaceAll('<phase>', '3')
+      .replaceAll('<artifact_path>', 'out.h5').replaceAll('<verification_command>', 'true');
+    const r = run(cwd, command);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(r.stdout, /^artifact_dir: AlphaJobs$/m);
+  });
+
   // `--json-errors` sits before any `--`: what follows `--` belongs to sbatch.
   test('refuses an unknown subcommand and a submit with a missing part', (t) => {
     const cwd = project(t);
