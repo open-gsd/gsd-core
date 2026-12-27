@@ -6341,6 +6341,17 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
     assert.deepEqual(readConfig(dir), { workflow: { research: false } });
   });
 
+  test('config-get refuses a config.json that is not a JSON object instead of answering from defaults', (t) => {
+    const { dir } = project(t, '[]\n');
+
+    const result = runGsdTools(['--json-errors', 'config-get', 'workflow.research'], dir, homeSandboxEnv(dir));
+
+    assert.equal(result.success, false, result.output);
+    const failure = JSON.parse(result.error);
+    assert.equal(failure.reason, ERROR_REASON.CONFIG_PARSE_FAILED);
+    assert.equal(failure.message, 'Failed to read config.json: the file does not hold a JSON object');
+  });
+
   test('config-get --all names a config.json that cannot be read by its path and error code', (t) => {
     const { dir, configPath } = project(t, null);
     fs.mkdirSync(configPath);
