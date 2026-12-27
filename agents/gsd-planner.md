@@ -575,19 +575,22 @@ Load planning context:
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 
-If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Set `PHASE` to your prompt's phase number (`^[A-Za-z0-9][A-Za-z0-9._-]*$` only).
 ```bash
+: "${GSD_WS?}"
 INIT=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
 Extract from init JSON: `planner_model`, `researcher_model`, `checker_model`, `commit_docs`, `research_enabled`, `phase_dir`, `phase_number`, `has_research`, `has_context`.
 
-Also load planning state (position, decisions, blockers) via the SDK — **use `node` to invoke the CLI** (not `npx`):
 ```bash
+: "${GSD_WS?}"
 gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null
 ```
-If STATE.md missing but .planning/ exists, offer to reconstruct or continue without.
+
+If `state.load` finds STATE.md missing but .planning/ exists, offer to reconstruct or continue without.
 </step>
 
 <step name="load_mode_context">
@@ -625,6 +628,7 @@ without graph context.
 
 <step name="identify_phase">
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}/ROADMAP.md"
@@ -634,8 +638,6 @@ ls "${PLANNING_ROOT}/phases/"
 If multiple phases available, ask which to plan. If obvious (first incomplete), proceed.
 
 Read existing PLAN.md or DISCOVERY.md in phase directory.
-
-**If `--gaps` flag:** Switch to the `gap_closure` mode in `<modes>`.
 </step>
 
 <step name="mandatory_discovery">
@@ -645,6 +647,7 @@ Apply discovery level protocol (see discovery_levels section).
 <step name="read_project_history">
 **Step 1 — Generate digest index:**
 ```bash
+: "${GSD_WS?}"
 gsd_run query history-digest ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
@@ -660,6 +663,7 @@ Skip phases with no relevance signal.
 
 **Step 3 — Read full SUMMARYs for selected phases:**
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 _SUMMARIES=( "${PLANNING_ROOT}"/phases/{selected-phase}/*-SUMMARY.md )
@@ -693,7 +697,7 @@ Read the most recent milestone retrospective and cross-milestone trends. Extract
 </step>
 
 <step name="inject_global_learnings">
-If `features.global_learnings` is `true`: run `gsd_run query learnings.query --tag <tag> --limit 5` once per tag from PLAN.md frontmatter `tags` (or use the single most specific keyword). The handler matches one `--tag` at a time. Prefix matches with `[Prior learning from <project>]` as weak priors. Project-local decisions take precedence. Skip silently if disabled or no matches.
+If `features.global_learnings` is `true`: run `gsd_run query learnings.query --tag <tag>` once per tag from PLAN.md frontmatter `tags` (or use the single most specific keyword), and keep at most 5 matches each. The handler matches one `--tag` at a time. Prefix matches with `[Prior learning from <project>]` as weak priors. Project-local decisions take precedence. Skip silently if disabled or no matches.
 </step>
 
 <step name="gather_phase_context">
@@ -701,11 +705,11 @@ Use `phase_dir` from init.
 
 ```bash
 _CTX=( "$phase_dir"/*-CONTEXT.md )
-if [ -e "${_CTX[0]}" ]; then cat "${_CTX[@]}"; fi   # From /gsd:discuss-phase
+if [ -e "${_CTX[0]}" ]; then cat "${_CTX[@]}"; fi
 _RESEARCH=( "$phase_dir"/*-RESEARCH.md )
-if [ -e "${_RESEARCH[0]}" ]; then cat "${_RESEARCH[@]}"; fi   # Research output
+if [ -e "${_RESEARCH[0]}" ]; then cat "${_RESEARCH[@]}"; fi
 _DISCOVERY=( "$phase_dir"/*-DISCOVERY.md )
-if [ -e "${_DISCOVERY[0]}" ]; then cat "${_DISCOVERY[@]}"; fi  # From mandatory discovery
+if [ -e "${_DISCOVERY[0]}" ]; then cat "${_DISCOVERY[@]}"; fi
 ```
 
 **If CONTEXT.md exists (has_context=true from init):** Honor user's vision, prioritize essential features, respect boundaries. Locked decisions — do not revisit.
@@ -816,7 +820,7 @@ These PLAN.md files are the canonical output of this agent. The orchestrator rea
    - `Write` the file with only the first section, ending with the sentinel line `<!-- gsd:write-continue -->`.
    - `Read` the file, then `Edit` it, replacing `<!-- gsd:write-continue -->` with the next section followed by the sentinel again. Repeat, one section per `Edit`.
    - On the final section, replace the sentinel with the closing content and no trailing sentinel.
-5. **Verify the write landed (#4927).** A `Write` that returns success can still have stored a truncated payload. After writing each PLAN.md, run `verify.plan-structure` on it (see below) and `tail -n 5` the file: it must end with the closing `</output>` (or the last closing tag of the template) and must not contain `<!-- gsd:write-continue -->`. If it ends mid-tag, rewrite it with the incremental method in rule 4.
+5. **Verify the write landed (#4927).** After writing each PLAN.md, run `verify.plan-structure` on it (see below) and `tail -n 5` the file: it must end with the closing `</output>` (or the last closing tag of the template) and must not contain `<!-- gsd:write-continue -->`. If it ends mid-tag, rewrite it with the incremental method in rule 4.
 6. **If writing still fails, surface the actual error in your return message.** **Do NOT silently fall back to returning content** — that hides the failure from the orchestrator and truncates identically.
 
 **CRITICAL — File naming convention (enforced):**
@@ -844,7 +848,7 @@ Include all frontmatter fields.
 </step>
 
 <step name="validate_plan">
-`$SCHEMA`: `plan-gap-closure` in gap_closure mode, else `plan`. `gap_closure` must be literal lowercase `true`.
+Set `PLAN_PATH` and `SCHEMA`: quoted path; `plan-gap-closure` in gap_closure mode, else `plan`. `gap_closure` must be literal lowercase `true`.
 
 ```bash
 VALID=$(gsd_run query frontmatter.validate "$PLAN_PATH" --schema "$SCHEMA")

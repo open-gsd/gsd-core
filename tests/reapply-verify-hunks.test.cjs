@@ -1951,7 +1951,8 @@ describe('Bug #4136: workflow consumes the classifier (contract rows)', () => {
     // Both invocations must be the runtime-installed path (locked separately
     // by the #2994 fold); here we lock that the classify block is bounded by
     // the same GSD_HOME-anchored script reference as the Step 5a gate.
-    const gateIdx = md.indexOf('verify-reapply-patches.cjs', classifyIdx);
+    // #7474: the gate runs the script through `$VERIFIER`, which the block before the classify run binds.
+    const gateIdx = md.indexOf('VERIFY_OUTPUT="$(node "$VERIFIER"', classifyIdx);
     assert.ok(gateIdx > classifyIdx, 'the Step 5a gate invocation must still follow the classify block');
   });
 

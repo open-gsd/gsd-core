@@ -15,6 +15,8 @@ Valid GSD subagent types (use exact names — do not fall back to 'general-purpo
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ## 0. Initialize Milestone Context
 
 ```bash
@@ -23,7 +25,8 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 INIT=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 AGENT_SKILLS_CHECKER=$(gsd_run query agent-skills gsd-integration-checker ${GSD_WS:+--ws=${GSD_WS##* }})
@@ -33,14 +36,16 @@ Extract from init JSON: `milestone_version`, `milestone_name`, `phase_count`, `c
 
 Resolve integration checker model:
 ```bash
-integration_checker_model=$(gsd_run query resolve-model gsd-integration-checker --raw)
+: "${GSD_WS?}"
+integration_checker_model=$(gsd_run query resolve-model gsd-integration-checker --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 ## 1. Determine Milestone Scope
 
 ```bash
+: "${GSD_WS?}"
 # Get phases in milestone (sorted numerically, handles decimals)
-gsd_run query phases.list
+gsd_run query phases.list ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 - Parse version from arguments or detect current from ROADMAP.md
@@ -53,8 +58,11 @@ gsd_run query phases.list
 
 For each phase of the milestone in ROADMAP.md (`PHASE` is its number, whether or not it has a directory), ask the owner for the phase's verification status:
 
+Set `VERSION` and `PHASE` (that version and the phase's number) by writing both into the block below. Use a value only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
+
 ```bash
 # Once per audit: the scope's planning root, and a reader for one field of a JSON answer.
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || { echo "planning.inspect failed — see the error above." >&2; exit 1; }
 : "${PLANNING_ROOT:?}" "${VERSION:?}"
 _gsd_field() { node -e 'const v=JSON.parse(process.argv[1])[process.argv[2]];process.stdout.write(v==null?"":String(v))' "$1" "$2"; }
@@ -72,7 +80,7 @@ VERIFY_DIR="${PHASE_DIR:-${PLANNING_ROOT}/milestones/v${VERSION#v}-phases/${PHAS
 # One owner read per phase, so the status and its next step describe the same files. A refusal (a report status
 # outside passed | gaps_found | human_needed) stops the audit; it is never "no status". planning.inspect reads every
 # active phase's report through the same owner, so it can refuse such a report first.
-VERIFICATION=$(gsd_run query verification.status "${VERIFY_DIR}") || { echo "verification.status refused phase ${PHASE}'s report — see the error above. Fix it before auditing." >&2; exit 1; }
+VERIFICATION=$(gsd_run query verification.status "${VERIFY_DIR}" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused phase ${PHASE}'s report — see the error above. Fix it before auditing." >&2; exit 1; }
 VERIFICATION_STATUS=$(_gsd_field "$VERIFICATION" status) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
 NEXT_ACTION=$(_gsd_field "$VERIFICATION" next_action) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
 NEXT_COMMAND=$(_gsd_field "$VERIFICATION" next_command) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
@@ -106,7 +114,7 @@ Print: "Spawning integration checker (runs in a subagent — no output until it 
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`integration_checker_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`integration_checker_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 ```
 Agent(
@@ -123,9 +131,10 @@ MUST map each integration finding to affected requirement IDs where applicable.
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 Verify cross-phase wiring and E2E user flows.
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 ${AGENT_SKILLS_CHECKER}",
   subagent_type="gsd-integration-checker",
   model="{integration_checker_model}"
@@ -160,7 +169,7 @@ For each phase's VERIFICATION.md, extract the expanded requirements table:
 For each phase with a `PHASE_DIR` from step 2 (archived phases included), extract `requirements-completed` from its SUMMARY.md frontmatter:
 ```bash
 # #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
-shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 for summary in "${PHASE_DIR:?}"/*-SUMMARY.md; do
   [ -e "$summary" ] || continue
@@ -201,7 +210,8 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 VERIFY_POST_HOOKS_JSON=$(gsd_run loop render-hooks verify:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 
@@ -228,7 +238,7 @@ Discovery only — never auto-calls `/gsd:validate-phase`.
 
 ## 6. Aggregate into v{version}-MILESTONE-AUDIT.md
 
-(`PLANNING_ROOT` is `$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)`, the same scope root step 2 reads, so a named-project or workstream audit lands beside its own phases.)
+(`PLANNING_ROOT` is what `: "${GSD_WS?}"; gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root` prints, the same scope root step 2 reads, so a named-project or workstream audit lands beside its own phases.)
 
 Take `audited:` from the tool, never a hand-typed date (#6724: `milestone next-step` compares it with phase artifact mtimes, so it must be an ISO-8601 UTC datetime):
 

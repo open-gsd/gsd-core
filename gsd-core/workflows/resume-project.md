@@ -18,6 +18,8 @@ Instantly restore full project context so "Where were we?" has an immediate, com
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 <step name="initialize">
 Load all context in one call:
 
@@ -27,7 +29,8 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 INIT=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
@@ -46,10 +49,10 @@ Parse JSON for: `state_exists`, `roadmap_exists`, `project_exists`, `planning_ex
 Read and parse STATE.md, then PROJECT.md:
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}/STATE.md"
-GSD_WS="${GSD_WS:-}"
 PROJECT_PATH=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)
 cat "${PROJECT_PATH}"
 ```
@@ -96,7 +99,7 @@ case "$OWN" in
     # source can both succeed on Windows, so the rename alone is not exclusive. The marker holds its creation time
     # (epoch seconds); one older than a day is a crash leftover and is removed. A guarded glob loop, not `find`
     # (the check_incomplete_work block below says why); an empty or non-numeric marker is a live one being written.
-    shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+    shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
     _NOW=$(date +%s 2>/dev/null)
     case "$_NOW" in ''|*[!0-9]*) ;; *)
       for _M in .planning/.handoff-claim.*; do
@@ -136,9 +139,10 @@ Look for incomplete work that needs attention:
 
 ```bash
 # #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
-shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 # Scope root: the continue-here files under it are checked in the phase and non-phase layouts
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 
@@ -320,6 +324,7 @@ What would you like to do?
 **Note:** When offering phase planning, check for CONTEXT.md existence first:
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 ls "${PLANNING_ROOT}"/phases/XX-name/*-CONTEXT.md 2>/dev/null || true
@@ -335,7 +340,8 @@ Wait for user selection.
 
 ```bash
 # fence=consume-handoff
-shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+: "${GSD_WS?}"
+shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
@@ -353,9 +359,9 @@ OWNED=""
 if [ -n "$OWN" ]; then
   OWNED=1
   if [ -n "$ROLE_ID" ]; then
-    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" >/dev/null
+    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
   else
-    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --action "resume" >/dev/null
+    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
   fi
   if [ ! -e ".planning/$OWN" ]; then
     # A claimed file was only ever a rename of the committed role slot: record the slot's deletion, not the untracked claim.
@@ -367,9 +373,9 @@ elif [ -z "$SESSION_ID" ] && [ -f .planning/HANDOFF.json ]; then
 elif [ -n "$SESSION_ID" ]; then
   # Nothing of this session's to consume (a checkpoint-only resume): record the resume, remove nothing.
   if [ -n "$ROLE_ID" ]; then
-    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" >/dev/null
+    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
   else
-    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --action "resume" >/dev/null
+    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
   fi
 fi
 # The unkeyed continue-here name is shared by every session without a role: keep it while another such session's handoff remains.
@@ -392,7 +398,7 @@ fi
 # `--files` skips a path that is gone from disk (#2014), so each removal is also declared with `--files-removed`.
 COMMIT_FILES=("${CONSUMED[@]}")
 [ -e "${PLANNING_ROOT}/STATE.md" ] && COMMIT_FILES+=("${PLANNING_ROOT#"$PWD"/}/STATE.md")
-[ "${#CONSUMED[@]}" -eq 0 ] || gsd_run query commit "docs(resume): consume the pause handoff" --files "${COMMIT_FILES[@]}" --files-removed "${CONSUMED[@]}"
+[ "${#CONSUMED[@]}" -eq 0 ] || gsd_run query commit "docs(resume): consume the pause handoff" --files "${COMMIT_FILES[@]}" --files-removed "${CONSUMED[@]}" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 </step>
 

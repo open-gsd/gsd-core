@@ -4,7 +4,7 @@
     "check.verify-codebase-drift"
   ],
   "fixture": "cb-tree-stamp",
-  "stdout": "{\n  \"block\": false,\n  \"skipped\": true,\n  \"reason\": \"unresolvable-mapped-commit\",\n  \"action_required\": false,\n  \"directive\": \"none\",\n  \"elements\": [],\n  \"last_mapped_commit\": \"b022bf50882f0cc4ee84be80af7b8505ec4f5035\"\n}",
+  "stdout": "{\n  \"block\": false,\n  \"skipped\": true,\n  \"reason\": \"unresolvable-mapped-commit\",\n  \"action_required\": false,\n  \"directive\": \"none\",\n  \"elements\": [],\n  \"last_mapped_commit\": \"b022bf50882f0cc4ee84be80af7b8505ec4f5035\",\n  \"codebase_dir\": \".planning/codebase\"\n}",
   "stderr": "",
   "exitCode": 69
 }

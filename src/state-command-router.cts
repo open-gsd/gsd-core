@@ -129,7 +129,10 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         state.cmdStateUpdate(ctx, args[2], args[3]);
       },
       patch: () => {
-        const patches: Record<string, string> = {};
+        // Takes any field name, so only the seam's own refusals apply: a leftover {GSD_WS} (#6053).
+        read('state.patch');
+        // No prototype, so a field named `__proto__` reaches the name validation.
+        const patches = Object.create(null) as Record<string, string>;
         if (args.length === 3 && typeof args[2] === 'string' && args[2].trim().startsWith('{')) {
           let parsed: unknown;
           try {

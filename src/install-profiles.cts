@@ -35,7 +35,7 @@ import conversionModule = require('./runtime-artifact-conversion.cjs');
 const {
   applyAgentPathRewrites: _applyAgentPathRewrites,
   processAttribution: _processAttribution,
-  normalizeAgentBodyForRuntime: _normalizeAgentBodyForRuntime,
+  rewriteCommandForms: _rewriteCommandForms,
   readGsdCommandNames: _readGsdCommandNames,
   deriveAgentName: _deriveAgentName,
   applyAgentFrontmatterExtensions: _applyAgentFrontmatterExtensions,
@@ -45,7 +45,7 @@ const {
   _shieldAgentConverterPrefix: (content: string, runtime: string, pathPrefix: string, convert: (shielded: string) => string) => string;
   applyAgentPathRewrites: (content: string, runtime: string, pathPrefix: string) => string;
   processAttribution: (content: string, attribution: string | null | undefined) => string;
-  normalizeAgentBodyForRuntime: (content: string, runtime: string, cmdNames: string[]) => string;
+  rewriteCommandForms: (content: string, runtime: string, cmdNames: string[]) => string;
   readGsdCommandNames: () => string[];
   // #2875 Part 2: single-sourced agent-name derivation + the frontmatter-
   // extensions step (effort/disallowedTools injection), driven by the
@@ -1077,7 +1077,7 @@ function embedAgentReferences(content: string, agentPath: string, refsBase: stri
  *   5. applyAgentFrontmatterExtensions (#2875 Part 2: effort/disallowedTools,
  *      gated by hostBehaviors.agentFrontmatterExtensions — no-op for a runtime
  *      that declares nothing, e.g. every non-Claude runtime today)
- *   6. normalizeAgentBodyForRuntime (colon→hyphen refs; no-op for trivial group)
+ *   (rewriteCommandForms runs between 3 and 4)
  * When `agentCtx` is absent, only global `agent_tools` augmentation and the
  * converter run; other cross-cutting remains absent for backward compatibility.
  *
@@ -1172,6 +1172,8 @@ function stageAgentsForRuntimeWithConverter(
         content = _processAttribution(content, agentCtx.attribution);
         // Step 3: validated canonical grants, before host conversion.
         content = _appendAgentTools(content, grants);
+        // Command forms, before the converter so none of its own rewrites sees `/gsd:<cmd>` (#6054).
+        content = _rewriteCommandForms(content, agentCtx.runtime, cmdNames);
         // Step 4: converter (runtime-specific frontmatter/body transform)
         // #5715: the converter runs after the prefix pass above; shield the emitted prefix
         // from it, except where the runtime declares no path rewrite (nothing was emitted).
@@ -1179,8 +1181,6 @@ function stageAgentsForRuntimeWithConverter(
         // Step 5: frontmatter extensions (effort/disallowedTools; no-op unless
         // the runtime declares hostBehaviors.agentFrontmatterExtensions)
         content = _applyAgentFrontmatterExtensions(content, { runtime: agentCtx.runtime, agentName, targetDir: agentCtx.targetDir });
-        // Step 6: normalize colon→hyphen refs (no-op for trivial group)
-        content = _normalizeAgentBodyForRuntime(content, agentCtx.runtime, cmdNames);
       } else {
         content = _appendAgentTools(content, grants);
         content = converter(content, isGlobal);

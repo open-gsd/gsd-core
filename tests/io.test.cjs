@@ -678,6 +678,7 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   config_defaults_write_failed: 'UNAVAILABLE',
   config_defaults_lock_unavailable: 'UNAVAILABLE',
   config_defaults_lock_release_failed: 'UNAVAILABLE',
+  lock_unavailable: 'UNAVAILABLE',
   sdk_fail_fast: 'INTERNAL',
   sdk_unknown_command: 'USAGE',
   sdk_missing_arg: 'USAGE',
@@ -727,7 +728,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 46-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 47-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });
@@ -963,11 +964,11 @@ describe('#3912 A3-A5: output({error}) records DEGRADED — shape-exhaustive plu
         // PASS leaves output()'s DEGRADED untouched. So the migrated sites record a declared outcome where
         // they used to record DEGRADED, and the census count falls because of the call shape, not because
         // the error key stopped being recorded.
-        'roadmap.cts': 3, 'state.cts': 21, 'template.cts': 3, 'workstream.cts': 7,  // +1 #3807: advance-plan's ambiguous-position error; +1 #3784: advance-plan's ambiguous-PLAN-position error (two plan spellings, different numbers); +1 #4806: cmdFrontmatterGet's unparseable-frontmatter error; -6 #4926: add-decision / add-blocker / add-roadmap-evolution's `STATE.md not found` and `<field> required` refusals moved to the fault path
+        'roadmap.cts': 3, 'state.cts': 19, 'template.cts': 3, 'workstream.cts': 7,  // -2 #7460: advance-plan's ambiguous-PLAN-position error is gone and its unreadable-position report prints a built payload;+1 #3807: advance-plan's ambiguous-position error; +1 #3784: advance-plan's ambiguous-PLAN-position error (two plan spellings, different numbers); +1 #4806: cmdFrontmatterGet's unparseable-frontmatter error; -6 #4926: add-decision / add-blocker / add-roadmap-evolution's `STATE.md not found` and `<field> required` refusals moved to the fault path
       },
       `per-file output({error}) census drifted: ${JSON.stringify(perFile)}`,
     );
-    assert.strictEqual(total, 57, `enumerated output({error}) population drifted from the measured 57 (69 - verify.cts's 8 sites that #5170 converted to typed verdicts - #4926's 6 refusals moved to error() + #6278's 2 dotted-field refusals): got ${total}`);
+    assert.strictEqual(total, 55, `enumerated output({error}) population drifted from the measured 55 (69 - verify.cts's 8 sites that #5170 converted to typed verdicts - #4926's 6 refusals moved to error() + #6278's 2 dotted-field refusals - #7460's 2 advance-plan sites): got ${total}`);
   });
 });
 

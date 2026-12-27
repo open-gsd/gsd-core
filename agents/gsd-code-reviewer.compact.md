@@ -122,10 +122,9 @@ NOTE: `status: clean` = reviewed, no issues. `status: skipped` = no reviewable f
 </step>
 
 <step name="review_by_depth">
-**depth=quick:** run every check from `<depth_levels>`:
+**depth=quick:** run every check from `<depth_levels>`.
+Set `FILE` per scoped path via `while IFS= read -r FILE`; never paste a name into code.
 ```bash
-# Set FILE per scoped path with: while IFS= read -r FILE (never paste a name into code).
-
 # Hardcoded secrets
 grep -n -E -- "(password|secret|api_key|token|apikey|api-key)\s*[=:]\s*['\"][^'\"]+['\"]" "$FILE"
 

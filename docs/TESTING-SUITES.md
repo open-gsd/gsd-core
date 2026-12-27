@@ -340,7 +340,7 @@ conflict runs no CI at all until the conflict is resolved** (#3833).
 
 The bootstrap row is a consequence of the checkout being pinned to the base sha: the script is absent on the pull request that introduces it, and absent is one more thing the gate cannot determine, so it fails open. The verdict polls `GET /repos/{owner}/{repo}/pulls/{number}` until `mergeable` is non-null; only `mergeable === true` / `=== false` decides it, and `mergeable_state` never does. The reasoning is in [Why the test suites are guarded the way they are](explanation/testing-suites-design.md#why-the-mergeability-preflight-is-shaped-the-way-it-is).
 
-Gated: `test.yml` (`lint-tests`, `test`, `test-inert`,
+Gated: `test.yml` (`lint-tests`, `lint-installs`, `test`, `test-inert`,
 `test-conformance`, `coverage-gate`, `qa-loop-walk`, `required-tests`), `install-smoke.yml`,
 `mutation.yml`, `security-scan.yml`, `docs-required.yml`,
 `changeset-required.yml`, `default-flip-documentation.yml`, `branch-naming.yml`.
@@ -424,7 +424,7 @@ mis-ranked files badly enough that the slowest chunk ran ~3.9x the lightest.
 
 | Knob | Default | Meaning |
 |---|---|---|
-| `RUN_TESTS_MAX_FILES_PER_CHUNK` | `60` (`22` on win32) | Per-chunk weight budget. Weights are normalized so an **average-cost** file weighs 1, so this still reads as "about 60 average files" (about 22 on win32). Windows gets a lower cap than Linux/macOS because the weight table's calibration does not transfer 1:1 to the Windows runner for install/subprocess-heavy work — see the derivation comment above `DEFAULT_MAX_FILES_PER_CHUNK` in `scripts/run-tests.cjs`. |
+| `RUN_TESTS_MAX_FILES_PER_CHUNK` | `60` (`21` on win32) | Per-chunk weight budget. Weights are normalized so an **average-cost** file weighs 1, so this still reads as "about 60 average files" (about 21 on win32). Windows gets a lower cap than Linux/macOS because the weight table's calibration does not transfer 1:1 to the Windows runner for install/subprocess-heavy work — see the derivation comment above `DEFAULT_MAX_FILES_PER_CHUNK` in `scripts/run-tests.cjs`. |
 | `RUN_TESTS_MAX_CMDLINE_CHARS` | `28000` | argv ceiling per chunk, with headroom under the Windows 32,767 limit. |
 | `RUN_TESTS_TIMINGS_FILE` | `tests/test-timings.json` | Path to the timing table. Tests override it to inject a synthetic cost profile. |
 | `RUN_TESTS_PLATFORM_TIMINGS_FILE` | `tests/test-timings.<platform>.json` | Path to the table measured on the platform the runner is on (`process.platform` spelling: `win32`, `darwin`, `linux`). Only `tests/test-timings.win32.json` is committed. When `RUN_TESTS_TIMINGS_FILE` is overridden and this variable is not, no platform table is loaded, so an injected cost profile is used exactly as given. |

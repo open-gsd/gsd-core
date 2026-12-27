@@ -135,12 +135,19 @@ const BOUNDARY_COMMANDS = [
     setup: (tmpDir) => {
       fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), [
         '# Project State', '',
+        '**Current Phase:** 1',
         '**Current Plan:** 1',
         '**Total Plans in Phase:** 3',
         '**Status:** Executing',
         '**Last Activity:** 2024-01-10',
         '',
       ].join('\n'));
+      // #7460 promise 1: the position comes from the plan files; plan 1 of 3 is finished.
+      const phaseDir = path.join(planningDirOf(tmpDir), 'phases', '01-one');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      for (const file of ['01-01-PLAN.md', '01-02-PLAN.md', '01-03-PLAN.md', '01-01-SUMMARY.md']) {
+        fs.writeFileSync(path.join(phaseDir, file), '# plan\n');
+      }
     },
   },
   {
@@ -344,11 +351,14 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
       '# Project State', '',
       '(no recognized labels here)',
     ]);
+    const stateMd = path.join(planningDirOf(tmpDir), 'STATE.md');
+    const before = fs.readFileSync(stateMd, 'utf-8');
     const result = runGsdTools(['state', 'planned-phase', '--phase', '3', '--name', 'Polish', '--plans', '1'], tmpDir);
-    assert.ok(result.success, `planned-phase fixture must genuinely succeed: ${result.error}`);
-    const output = JSON.parse(result.output);
-    assert.deepStrictEqual(output.updated, [], 'expected a genuine no-op (zero recognized Current Position labels)');
-    assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), false, 'a no-op transition must not publish state.json');
+    // #7461 row 6: a file with no line for the phase is refused, not answered with a no-op.
+    assert.strictEqual(result.success, false);
+    assert.match(result.error, /state planned-phase refused/);
+    assert.strictEqual(fs.readFileSync(stateMd, 'utf-8'), before);
+    assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), false, 'a refused transition must not publish state.json');
   });
 
   test('beginPhaseNoOpDoesNotPublish', (t) => {
@@ -361,11 +371,14 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
       '',
     ].join('\n'));
     // No `--plans`: with it, a STATE.md that has nowhere to record the count is refused (#6399) rather than no-op'd.
+    const stateMd = path.join(planningDirOf(tmpDir), 'STATE.md');
+    const before = fs.readFileSync(stateMd, 'utf-8');
     const result = runGsdTools(['state', 'begin-phase', '--phase', '3', '--name', 'Polish'], tmpDir);
-    assert.ok(result.success, `begin-phase fixture must genuinely succeed: ${result.error}`);
-    const output = JSON.parse(result.output);
-    assert.deepStrictEqual(output.updated, [], 'expected a genuine no-op (zero recognized body fields)');
-    assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), false, 'a no-op transition must not publish state.json');
+    // #7461 row 6: a file with no line for the phase is refused, not answered with a no-op.
+    assert.strictEqual(result.success, false);
+    assert.match(result.error, /state begin-phase refused/);
+    assert.strictEqual(fs.readFileSync(stateMd, 'utf-8'), before);
+    assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), false, 'a refused transition must not publish state.json');
   });
 
   // Additional no-op path found while auditing `state advance-plan`
@@ -381,7 +394,7 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
   // genuinely byte-identical second call now correctly reconciles to
   // `updated: []` — a true no-op is reported as a true no-op. Publishing
   // still does not fire on this call: `cmdStateAdvancePlan` gates on
-  // `readModifyWriteStateMd`'s own write-happened return value, never on
+  // the verified write's own `written` answer, never on
   // `updated.length`, so this remains a no-op-does-not-publish regression
   // test — only the expected shape of the (now-correct) `updated` moved.
   test('advancePlanNoOpDoesNotPublish', (t) => {
@@ -396,6 +409,12 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
       'Phase: 5', 'Plan: 2 of 2', 'Status: Ready to execute',
       '',
     ]);
+    // #7460 promise 1: both plans of phase 5 are finished, which is what proves the last plan.
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-five');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    for (const file of ['05-01-PLAN.md', '05-02-PLAN.md', '05-01-SUMMARY.md', '05-02-SUMMARY.md']) {
+      fs.writeFileSync(path.join(phaseDir, file), '# plan\n');
+    }
 
     const first = runGsdTools(['state', 'advance-plan'], tmpDir);
     assert.ok(first.success, `first advance-plan call must genuinely succeed: ${first.error}`);

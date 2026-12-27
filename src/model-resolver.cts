@@ -238,7 +238,7 @@ function warnModelPolicyUnmappable(agentType: string, policyModel: string, tier:
   _modelPolicyUnmappableWarned.add(key);
   // MUST go to stderr — resolve-model's JSON result is parsed from stdout.
   process.stderr.write(
-    `gsd: warning — model_policy resolved "${policyModel}" for ${agentType}, ` +
+    `gsd: warning — model_policy resolved "${String(maskIfSecret('model_policy', policyModel))}" for ${agentType}, ` +
     `but it has no Claude agent alias; using "${tier}" instead.\n`,
   );
 }
@@ -258,6 +258,7 @@ const _modelOverrideUnmappableWarned = new Set<string>();
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- invocation-scope.cjs is an export= CommonJS module
 import invocationScopeMod = require('./invocation-scope.cjs');
 import { type ProjectContext, requireProjectContext } from './project-context.cjs';
+import { maskIfSecret } from './secrets.cjs';
 invocationScopeMod.registerInvocationReset('model-resolver.unmappableWarnings', () => {
   _modelPolicyUnmappableWarned.clear();
   _modelOverrideUnmappableWarned.clear();
@@ -270,7 +271,8 @@ function warnModelOverrideUnmappable(agentType: string, overrideValue: string): 
   // Cap emission length so an oversized or secret-shaped value cannot leak in
   // full to stderr/logs (#2041 security review). MUST go to stderr — resolve-
   // model's JSON result is parsed from stdout.
-  const safe = overrideValue.length > 64 ? overrideValue.slice(0, 64) + '…' : overrideValue;
+  const masked = String(maskIfSecret('model_overrides', overrideValue));
+  const safe = masked.length > 64 ? masked.slice(0, 64) + '…' : masked;
   process.stderr.write(
     `gsd: warning — model_overrides value "${safe}" for ${agentType} is a fully-qualified ` +
     `Claude model ID with no tier alias; passing it through verbatim. Claude Code setups ` +

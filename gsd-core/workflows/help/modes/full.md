@@ -558,7 +558,7 @@ Configure workflow toggles and model profile interactively.
 
 - Toggle researcher, plan checker, verifier agents
 - Select model profile (quality/balanced/budget/inherit)
-- Updates `{planning_root}/config.json`
+- GSD updates `{planning_root}/config.json`
 
 Usage: `/gsd:settings`
 
@@ -696,12 +696,12 @@ The commands above cover the most common day-to-day flows. Every command listed 
 
 These six skills exist primarily for the model to perform two-stage hierarchical routing across 60+ skills. You can invoke them directly when you want to browse a category interactively.
 
-- **`/gsd-context`** — Codebase intelligence routing (map, graphify, docs, learnings, mempalace).
-- **`/gsd-ideate`** — Exploration / capture routing (explore, sketch, spike, spec, capture).
-- **`/gsd-manage`** — Configuration and workspace routing (workstreams, thread, update, ship, inbox).
-- **`/gsd-project`** — Project-lifecycle routing (milestones, audits, summary).
-- **`/gsd-quality`** — Quality-gate routing (code review, debug, audit, security, eval, ui).
-- **`/gsd-workflow`** — Phase-pipeline routing (discuss, plan, execute, verify, phase, progress).
+- **`/gsd:ns-context`** — Codebase intelligence routing (map, graphify, docs, learnings, mempalace).
+- **`/gsd:ns-ideate`** — Exploration / capture routing (explore, sketch, spike, spec, capture).
+- **`/gsd:ns-manage`** — Configuration and workspace routing (workstreams, thread, update, ship, inbox).
+- **`/gsd:ns-project`** — Project-lifecycle routing (milestones, audits, summary).
+- **`/gsd:ns-review`** — Quality-gate routing (code review, debug, audit, security, eval, ui).
+- **`/gsd:ns-workflow`** — Phase-pipeline routing (discuss, plan, execute, verify, phase, progress).
 
 ## Files & Structure
 
@@ -763,11 +763,11 @@ Set during `/gsd:new-project`:
 - Executes plans without confirmation
 - Only stops for critical checkpoints
 
-Change anytime by editing `{planning_root}/config.json`
+The user can edit `{planning_root}/config.json` at any time
 
 ## Planning Configuration
 
-Configure how planning artifacts are managed in `{planning_root}/config.json`:
+How planning artifacts are managed is stored in `{planning_root}/config.json`:
 
 **`planning.commit_docs`** (default: `true`)
 - `true`: Planning artifacts committed to git (standard workflow)

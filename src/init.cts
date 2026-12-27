@@ -14,6 +14,7 @@ import { realClock } from './clock.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { isBoxCharChecked, isPhaseEntryChecked, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { collectSection } from './markdown-sectionizer.cjs';
+import { isDelimiterRow } from './markdown-table.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
@@ -551,7 +552,7 @@ function detectHasPriorPhases(ctx: ProjectContext, phaseInfo: Record<string, unk
     if (!fs.existsSync(phasesDir)) return false;
     const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name === currentDirName) continue;
+      if (!entry.isDirectory() || entry.name === currentDirName || coreUtils.isRemovalLeftover(entry.name)) continue;
       let files: string[];
       try {
         files = fs.readdirSync(path.join(phasesDir, entry.name));
@@ -2316,9 +2317,9 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
   const result: Record<string, unknown> = {
     commit_docs: flagOrFalse(config, 'commit_docs'),
     // The loader passes on the stored value of any type, or `false`; booleans stay booleans.
-    brave_search: maskIfSecret('brave_search', config.brave_search as Parameters<typeof maskIfSecret>[1]),
-    firecrawl: maskIfSecret('firecrawl', config.firecrawl as Parameters<typeof maskIfSecret>[1]),
-    exa_search: maskIfSecret('exa_search', config.exa_search as Parameters<typeof maskIfSecret>[1]),
+    brave_search: maskIfSecret('brave_search', config.brave_search),
+    firecrawl: maskIfSecret('firecrawl', config.firecrawl),
+    exa_search: maskIfSecret('exa_search', config.exa_search),
 
     phase_found: !!phaseInfo,
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase.
@@ -3414,7 +3415,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
     );
     if (!safe) {
       process.stderr.write(
-        `gsd-tools: warning: manager.flags contains invalid tokens, ignoring: ${val}\n`,
+        `gsd-tools: warning: manager.flags contains invalid tokens, ignoring: ${String(maskIfSecret('manager.flags', val))}\n`,
       );
       return '';
     }
@@ -4242,6 +4243,12 @@ function cmdInitRemoveWorkspace(ctx: ProjectContext, name: string | undefined, r
     error('workspace name required for init remove-workspace');
   }
 
+  // #7474: remove-workspace deletes the path this returns, so the name must be one folder directly in the base:
+  // `..` is the home folder, `.` every workspace and `../x` any folder beside the base.
+  if (/[/\\]/.test(name!) || path.dirname(path.resolve(defaultBase, name!)) !== path.resolve(defaultBase)) {
+    error(`Invalid workspace name '${name}': it must name one folder directly inside the workspace folder`);
+  }
+
   const wsPath = path.join(defaultBase, name!);
   const manifestPath = path.join(wsPath, 'WORKSPACE.md');
 
@@ -4258,18 +4265,18 @@ function cmdInitRemoveWorkspace(ctx: ProjectContext, name: string | undefined, r
       const strategyMatch = manifest.match(/^Strategy:\s*(.+)$/m);
       if (strategyMatch) strategy = strategyMatch[1].trim();
 
-      const lines = manifest.split('\n');
-      for (const line of lines) {
-        const lineMatch = line.match(
-          /^\|\s*(\S+)\s*\|\s*(\S+)\s*\|\s*(\S+)\s*\|\s*(\S+)\s*\|$/,
-        );
-        if (lineMatch && lineMatch[1] !== 'Repo' && !lineMatch[1].includes('---')) {
-          repos.push({
-            name: lineMatch[1],
-            source: lineMatch[2],
-            branch: lineMatch[3],
-            strategy: lineMatch[4],
-          });
+      // #7474: the source is a path and may hold blanks; a row left out keeps its worktree from being removed. Cells
+      // are taken as written: unescaping would cost a `\\server\share` path one backslash.
+      const rows = manifest.split(/\r?\n/).map((line) =>
+        (line.startsWith('|') && line.endsWith('|') ? line.slice(1, -1).split('|').map((c) => c.trim()) : []));
+      for (const [i, cells] of rows.entries()) {
+        const [repoName, source, branch, repoStrategy] = cells;
+        // The row above the separator line is the header.
+        const next = rows[i + 1];
+        if (next?.length && isDelimiterRow(next)) continue;
+        if (cells.length === 4 && source && [repoName, branch, repoStrategy].every((c) => /^\S+$/.test(c))
+          && repoName !== 'Repo' && !repoName.includes('---')) {
+          repos.push({ name: repoName, source, branch, strategy: repoStrategy });
         }
       }
     } catch {
@@ -4277,19 +4284,41 @@ function cmdInitRemoveWorkspace(ctx: ProjectContext, name: string | undefined, r
     }
   }
 
+  // #7474: remove-workspace hands each name to `git worktree remove` under the workspace path. A symbolic link there
+  // would take that removal anywhere.
+  const outside = repos.find((r) => r.name === '.' || r.name === '..' || /[/\\]/.test(r.name));
+  if (outside) {
+    error(`Invalid repository name '${outside.name}' in WORKSPACE.md: it must name one folder directly inside the workspace`);
+  }
+  const linked = repos.find((r) => fs.lstatSync(path.join(wsPath, r.name), { throwIfNoEntry: false })?.isSymbolicLink());
+  if (linked) {
+    error(`Invalid repository name '${linked.name}' in WORKSPACE.md: the entry is a symbolic link, not a folder of the workspace`);
+  }
+
+  // #7474: the workspace is deleted with everything in it, and a manifest row can be missing or unreadable, so every
+  // folder that holds a repository is checked too. A status that fails counts as dirty.
+  const onDisk = fs.readdirSync(wsPath, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && fs.lstatSync(path.join(wsPath, e.name, '.git'), { throwIfNoEntry: false }))
+    .map((e) => e.name);
+  // A folder with an empty or broken `.git` must not be answered for by a repository further up.
+  const ceiling = [wsPath, fs.realpathSync.native(wsPath)].join(path.delimiter);
   const dirtyRepos: string[] = [];
-  for (const repo of repos) {
-    const repoPath = path.join(wsPath, repo.name);
+  for (const repoName of new Set([...repos.map((r) => r.name), ...onDisk])) {
+    const repoPath = path.join(wsPath, repoName);
     if (!fs.existsSync(repoPath)) continue;
-    const statusResult = execGit(['status', '--porcelain'], {
+    // Untracked files and submodules are asked for by name: a repository's own config would hide them. The `-c`
+    // settings reach the git that runs in each submodule. No fsmonitor program is started; a clean filter from the
+    // repository's own config still can be.
+    const config = ['-c', 'core.fsmonitor=false', '-c', 'status.showUntrackedFiles=normal'];
+    const statusArgs = ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'];
+    const statusResult = execGit([...config, ...statusArgs], {
       cwd: repoPath,
       timeout: 5000,
+      env: { GIT_CEILING_DIRECTORIES: ceiling },
     }) as unknown as Record<string, unknown>;
-    if (
-      statusResult['exitCode'] === 0 &&
-      (statusResult['stdout'] as string).length > 0
-    ) {
-      dirtyRepos.push(repo.name);
+    const changed = (statusResult['stdout'] as string).length > 0;
+    if (statusResult['exitCode'] !== 0 || changed) {
+      dirtyRepos.push(repoName);
     }
   }
 
@@ -4321,6 +4350,8 @@ function buildAgentSkillsBlock(
     process.stderr.write(message);
     if (diagnostics) diagnostics.warnings.push(message.replace(/\n+$/, ''));
   };
+  // #7525: what a warning quotes out of config.json.
+  const shown = (text: string): string => String(maskIfSecret('', text));
 
   if (!config || !config['agent_skills'] || !agentType) return '';
 
@@ -4375,7 +4406,7 @@ function buildAgentSkillsBlock(
       // Rejects: empty segments (::), leading/trailing colon, dots, slashes, backslashes.
       if (!/^[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)*$/.test(skillName)) {
         warn(
-          `[agent-skills] WARNING: Invalid global skill name "${skillName}" — skipping\n`,
+          `[agent-skills] WARNING: Invalid global skill name "${shown(skillName)}" — skipping\n`,
         );
         continue;
       }
@@ -4387,7 +4418,7 @@ function buildAgentSkillsBlock(
           validEntries.push({ kind: 'directive', name: skillName });
         } else {
           warn(
-            `[agent-skills] WARNING: Plugin-namespaced skill "global:${skillName}" requires a Skill-tool-capable runtime (claude) — skipping on runtime "${runtime}"\n`,
+            `[agent-skills] WARNING: Plugin-namespaced skill "global:${shown(skillName)}" requires a Skill-tool-capable runtime (claude) — skipping on runtime "${shown(runtime)}"\n`,
           );
         }
         continue;
@@ -4395,7 +4426,7 @@ function buildAgentSkillsBlock(
       // Non-namespaced bare name: attempt filesystem resolution as before.
       if (globalSkillsBase === null) {
         warn(
-          `[agent-skills] WARNING: Runtime "${runtime}" does not use a skills directory — "global:${skillName}" is not supported on this runtime\n`,
+          `[agent-skills] WARNING: Runtime "${shown(runtime)}" does not use a skills directory — "global:${shown(skillName)}" is not supported on this runtime\n`,
         );
         continue;
       }
@@ -4404,7 +4435,7 @@ function buildAgentSkillsBlock(
       const displayPath = getGlobalSkillDisplayPath(runtime, skillName);
       if (!fs.existsSync(globalSkillMd)) {
         warn(
-          `[agent-skills] WARNING: Global skill not found at "${displayPath}/SKILL.md" — skipping\n`,
+          `[agent-skills] WARNING: Global skill not found at "${shown(displayPath)}/SKILL.md" — skipping\n`,
         );
         continue;
       }
@@ -4415,13 +4446,13 @@ function buildAgentSkillsBlock(
         );
         if (!acceptedViaTrustedRoot) {
           warn(
-            `[agent-skills] WARNING: Global skill "${skillName}" failed path check (symlink escape?) — skipping\n`,
+            `[agent-skills] WARNING: Global skill "${shown(skillName)}" failed path check (symlink escape?) — skipping\n`,
           );
           continue;
         }
         // Intentionally a direct stderr write, NOT warn(): this is an acceptance
         // trace, not a skip, so it must not land in the diagnostics warnings[].
-        process.stderr.write(`[agent-skills] NOTE: Global skill "${skillName}" accepted via trusted_global_roots (resolves outside the default skills dir)\n`);
+        process.stderr.write(`[agent-skills] NOTE: Global skill "${shown(skillName)}" accepted via trusted_global_roots (resolves outside the default skills dir)\n`);
       }
       // `ref` is an emitted display token, not a path anything reads or writes
       // through — the containment check above is a gate, not a path producer.
@@ -4437,7 +4468,7 @@ function buildAgentSkillsBlock(
     const skillPathContained = tryWithinRoot(skillPath, projectRoot);
     if (skillPathContained === null) {
       warn(
-        `[agent-skills] WARNING: Skipping unsafe path "${skillPath}": not confined to the project directory\n`,
+        `[agent-skills] WARNING: Skipping unsafe path "${shown(skillPath)}": not confined to the project directory\n`,
       );
       continue;
     }
@@ -4455,11 +4486,11 @@ function buildAgentSkillsBlock(
         const baseName = path.basename(skillPath);
         const globalDir = getGlobalSkillDir(runtime, baseName) as string;
         if (globalDir && fs.existsSync(path.join(globalDir, 'SKILL.md'))) {
-          hint = ` — a global skill named "${baseName}" exists; use "global:${baseName}" to reference it`;
+          hint = ` — a global skill named "${shown(baseName)}" exists; use "global:${shown(baseName)}" to reference it`;
         }
       }
       warn(
-        `[agent-skills] WARNING: Skill not found at "${skillPath}/SKILL.md"${hint} — skipping\n`,
+        `[agent-skills] WARNING: Skill not found at "${shown(skillPath)}/SKILL.md"${hint} — skipping\n`,
       );
       continue;
     }

@@ -102,7 +102,7 @@ function runFence(shell, body, root, { runDir, phaseDir, paddedPhase, args, cwd,
   const scriptPath = path.join(root, `fence-${shell.name}-${Math.random().toString(36).slice(2)}.sh`);
   fs.writeFileSync(scriptPath, (stub ?? GSD_RUN_STUB) + filled);
   // The seam closes stdin, so the fence cannot block on it; its backstop is the only bound.
-  const r = requireExited(runHook(scriptPath, [], { interpreter: shell.cmd, cwd: cwd ?? root }), `${shell.name} fence`);
+  const r = requireExited(runHook(scriptPath, [], { interpreter: shell.cmd, cwd: cwd ?? root, env: { ...process.env, GSD_WS: '' } }), `${shell.name} fence`);
   return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -625,7 +625,7 @@ describe('#4863 gather_context --phase / --ws parsing', () => {
     // Every flag a sed substitution of the fence reads a value for: `--flag` followed by `=`, a space class or `(=| +)`.
     const found = new Set();
     for (const line of fence.split('\n').filter((l) => l.includes('sed -nE'))) {
-      for (const m of line.matchAll(/--([a-z][a-z-]*)(?:=|\[=\[:space:\]\]|\[\[:space:\]\]\+| \+|\(=\|)/g)) found.add(`--${m[1]}`);
+      for (const m of line.matchAll(/--([a-z][a-z-]*)(?:=|\[=\[:space:\]\]|\[\[:space:\]\]\+| \+|\(=\||\[= \])/g)) found.add(`--${m[1]}`);
     }
     return [...found].sort();
   };

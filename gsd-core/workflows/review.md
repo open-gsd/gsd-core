@@ -20,6 +20,8 @@ A plan that survives review from 2-3 independent AI systems is more robust.
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 <step name="detect_clis">
 Check which AI CLIs are available on the system:
 
@@ -37,7 +39,8 @@ command -v kimi >/dev/null 2>&1 && echo "kimi-code:available" || echo "kimi-code
 
 # Check local model servers (OpenAI-compatible HTTP API — no CLI binary required);
 # hosts and defaults come from each lane's descriptor
-gsd_run review-lane availability || { echo "WARNING: review-lane availability failed or is unsupported by this gsd-tools; treating local lanes as missing" >&2; printf 'ollama:missing\nlm_studio:missing\nllama_cpp:missing\n'; }
+: "${GSD_WS?}"
+gsd_run review-lane availability ${GSD_WS:+--ws=${GSD_WS##* }} || { echo "WARNING: review-lane availability failed or is unsupported by this gsd-tools; treating local lanes as missing" >&2; printf 'ollama:missing\nlm_studio:missing\nllama_cpp:missing\n'; }
 
 # jq prerequisite (#2589). The config/model lookups in this workflow no
 # longer need jq — they use the native --raw/--pick flags. But the lanes listed
@@ -108,6 +111,8 @@ user who wants a preferred set has `review.default_reviewers`. Both stay lenient
   preference evaluated across many hosts, so a subset being present is expected, not an error
 - If all configured reviewers are unavailable, fail with an actionable message
 
+Set `RUN_DIR` and `REPO_ROOT` in each instance-invocation block: gather_context's `{run_dir}`, and what `gsd_run query project-context --raw` prints.
+
 <!-- gsd:section id="reviewer-instances-note-1" when="state:reviewer-instances-configured" -->
 If `section_manifest` is `null` or `"reviewer-instances-note-1"` is in its `included` list: read and execute `gsd-core/workflows/review/steps/reviewer-instances-note-1.md`. Otherwise skip — do not read the file.
 <!-- /gsd:section -->
@@ -130,7 +135,7 @@ Determine which CLI to skip based on the current runtime environment:
 
 ```bash
 # Environment-based runtime detection (priority order)
-if [ "$ANTIGRAVITY_AGENT" = "1" ]; then
+if [ "${ANTIGRAVITY_AGENT:-}" = "1" ]; then
   # Antigravity is a separate client — all CLIs are external, skip none
   SELF_CLI="none"
 elif [ -n "$CURSOR_SESSION_ID" ]; then
@@ -164,7 +169,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_ARGS=$(printf '%s' "$GSD_ARGS" | tr '\t\r\n' '   ')
 # `--phase N|--phase=N` and `--ws <name>`: each once, the whole value token checked below.
 PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE 's/.*--phase(=|[[:space:]]+)([A-Za-z0-9][A-Za-z0-9._-]*).*/\2/p')
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 for _f in phase ws; do
   read -r _k _c _t <<< "$(printf ' %s\n' "$GSD_ARGS" | awk -v f="--$_f" 'function e(c,x){if(!k){k=c;o=x}}BEGIN{N="[A-Za-z0-9][A-Za-z0-9._-]*";w="^(" N "|\"" N "\"|\047" N "\047)$";v="^" N "$"}{for(i=1;i<=NF;i++){t=$i;if(!index(t,f))continue;if(index(t,f)>1){e("glued",t);continue};if(t==f){n++;x=$(i+1);if(x!~(f=="--ws"?w:v))e("value",t" "x);else a=x}else if(index(t,f"=")==1){n++;x=substr(t,length(f)+2);if(f=="--ws"||x!~v)e("value",t);else a=x}else e("misspelt",t)}}END{if(!k&&n>1)e("repeated",f);gsub(/["\047]/,"",a);print (k?k:"ok"),n+0,(k?o:a)}')"
   if [ "$_f" = phase ]; then _v=$PHASE_ARG; else _v=${GSD_WS#--ws }; fi
@@ -322,7 +327,8 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 RUN_DIR="{run_dir}"   # from gather_context
 REVIEW_HOOKS_JSON=$(gsd_run loop render-hooks review:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEW_HOOKS_JSON=""
 if [[ "$REVIEW_HOOKS_JSON" == @file:* ]]; then REVIEW_HOOKS_JSON=$(cat "${REVIEW_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
@@ -333,7 +339,7 @@ if [ -n "$REVIEWER_RULES" ]; then
 fi
 ```
 
-Dispatch each `kind == "contribution"` hook that `review:pre` returns per @gsd-core/references/loop-hook-dispatch.md. Only an entry whose `into == "reviewer"` is inserted by the block above; every other target is ignored here, and so are `step` and `gate` hooks (the point is wired for contributions only).
+Dispatch each `kind == "contribution"` hook that `review:pre` returns per @~/.claude/gsd-core/references/loop-hook-dispatch.md. Only an entry whose `into == "reviewer"` is inserted by the block above; every other target is ignored here, and so are `step` and `gate` hooks.
 
 Note: `PHASE_DIR` comes from prompt assembly; `RUN_DIR` is the run-scoped dir from `gather_context` (#2358) re-assigned from `{run_dir}` above. Every lane receives `gsd-review-prompt.md` whole — it is never trimmed per lane (#4559). A lane whose prompt exceeds its cap is refused in `invoke_reviewers`, not shortened.
 </step>
@@ -392,24 +398,29 @@ accept the concurrency opts in with `review.parallel_lanes: true` (#3034): the s
 dispatched together and **all** joined before aggregation. The default is unchanged, and convergence
 cycles stay sequential either way — only the lanes *within* one pass overlap.
 
+Set `SELECTED_REVIEWERS` to the slugs reviewer selection chose, comma-separated, in each block that reads it. It and `{explicit_slugs}` hold only slugs of known reviewers, never the typed text.
+
 ```bash
 # #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
-shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 RUN_DIR="{run_dir}"
 REPO_ROOT="$(gsd_run query project-context --raw 2>/dev/null || pwd)"
 # SELECTED_REVIEWERS: comma-separated result of reviewer selection (ADR-0011 precedence:
 # explicit flags > --all > review.default_reviewers > all detected). Unchanged by this phase.
+# The slugs the user named with a reviewer flag, comma-separated; empty for --all or the defaults.
+EXPLICIT_SLUGS="{explicit_slugs}"
 
 # #3034: opt-in concurrent lane dispatch. STRICT equality on "true" is deliberate — "1", "yes" and
 # "TRUE" must NOT opt in, so a mistyped config gets the conservative behaviour rather than firing
 # concurrent requests at a rate-limited provider. Note the `|| echo "false"` fallback is the
 # OPPOSITE polarity from the commit_docs guard, which fails OPEN: there, failing open preserves the
 # user's intent; here it would fire exactly the requests the default exists to prevent.
-PARALLEL_LANES=$(gsd_run query config-get review.parallel_lanes --raw 2>/dev/null || echo "false")
+: "${GSD_WS?}"
+PARALLEL_LANES=$(gsd_run query config-get review.parallel_lanes --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 
 gsd_run query review-lane plan \
-  --selected "$SELECTED_REVIEWERS" --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" \
+  --selected "$SELECTED_REVIEWERS" --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" ${GSD_WS:+--ws=${GSD_WS##* }} \
   > "$RUN_DIR/gsd-review-lanes.json"
 
 # One lane, start to finish. Hoisted into a function so the sequential and concurrent paths share
@@ -434,8 +445,10 @@ run_review_lane() {
   # One invocation, whatever the lane's transport, prompt channel, output channel or handler.
   # `--explicit` marks a lane the user NAMED: ADR-2782 D4 — not finding a lane nobody asked for is
   # normal, failing to run one somebody asked for is an error.
+  local EXPLICIT_FLAG=""
+  case ",$EXPLICIT_SLUGS," in *",$SLUG,"*) EXPLICIT_FLAG=--explicit ;; esac
   gsd_run query review-lane invoke --slug "$SLUG" \
-    --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" $EXPLICIT_FLAG --json \
+    --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" $EXPLICIT_FLAG --json ${GSD_WS:+--ws=${GSD_WS##* }} \
     > "$RUN_DIR/gsd-review-lane-result-$SLUG.json"
 }
 
@@ -506,7 +519,7 @@ A lane that will not run reports a typed reason rather than an empty file — `m
 `egress_host_changed`, `unknown_handler`, `prompt_exceeds_context` (the prompt is over
 the lane's cap — refused, never trimmed; its review file carries a `review did not run: prompt exceeds` stub).
 **`egress_host_changed` means the lane
-was consented to send plans to one destination and `{planning_root}/config.json` now names another; it is
+was consented to send plans to one destination and another one is now configured; it is
 blocked, not silently redirected** (ADR-2782 D5).
 
 Display progress:
@@ -519,10 +532,8 @@ Display progress:
 </step>
 
 <step name="write_reviews">
-**#3352 (ADR-3473 §8.5): no artifact from failed inputs.** Before rendering anything, gate on
-whether any lane actually produced a result — "every lane failed" is exactly "the aggregate
-JSONL has zero lines" (§`invoke_reviewers`'s aggregation loop already builds this file as a
-byproduct; a lane that never started or was refused for its prompt cap contributes no line either way).
+Before rendering anything, gate on whether any lane actually produced a result: none did when the
+aggregate JSONL has zero lines.
 
 ```bash
 RUN_DIR="{run_dir}"
@@ -533,11 +544,6 @@ LANE_LINES=0
 TOTAL_LANE_FAILURE="false"
 ALL_LANES_SKIPPED="false"
 if [ "${LANE_LINES:-0}" -eq 0 ]; then
-  # Zero lines means every dispatched lane left no result JSON — either every one
-  # was refused for its prompt cap (N5: a refusal is not a failure) or every one actually failed
-  # to run. Re-derive the dispatched-slug set the same way invoke_reviewers did
-  # (SELECTED_REVIEWERS is a shell block boundary — recompute, do not assume the
-  # earlier step's local DISPATCH_SLUGS variable survived into this block).
   DISPATCH_SLUGS=""
   for SLUG in $(echo "$SELECTED_REVIEWERS" | tr ',' ' '); do
     case " $DISPATCH_SLUGS " in
@@ -677,9 +683,9 @@ heading and before the end of the first exact `<!-- gsd:plan-revision-conflicts:
 as `{preserved_plan_revision_conflict_entries}`. Ignore identical headings or delimiters in reviewer
 output: reviewers do not own blocking state. Restore the captured bytes at the explicit slot below.
 
-After all reviewers complete, collect the lanes that were refused for their prompt cap (#4559): each dispatched lane whose `${RUN_DIR}/gsd-review-lane-result-<slug>.json` has `"reason": "prompt_exceeds_context"`. For each, include a `refused_reviewers` entry in the frontmatter with `estimated_tokens`, `cap` and `cap_source` copied from that file's `refusal` object (`estimatedTokens`, `cap`, `capSource`). Omit the key entirely if no lane was refused. A refused lane's section in the body renders its `review did not run: prompt exceeds` stub, never an empty section.
+After all reviewers complete, collect the lanes that were refused for their prompt cap (#4559): each dispatched lane whose `${RUN_DIR}/gsd-review-lane-result-<slug>.json` has `"reason": "prompt_exceeds_context"`. For each, include a `refused_reviewers` entry in the frontmatter with `estimated_tokens`, `cap` and `cap_source` copied from that file's `refusal` object (`estimatedTokens`, `cap`, `capSource`). Omit the key entirely if no lane was refused. A refused lane's section in the body renders its `review did not run: prompt exceeds` stub.
 
-Collect the proof-of-reading results (#5491): each lane whose result file has a `readCheck` object with `"complete": false` (antigravity only today) gets a `read_check` frontmatter entry, keyed like `reviewers:` (the instance name for an ADR-1517 instance, so same-cli instances never share an entry), copying its `truncated`, `compacted` (`true`, `false` or `"unknown"`), `missing`, `mismatched` and `unchecked` (plans whose file could not be read within bounds; the first ten), and `uncheckedTotal` as `unchecked_total`. Omit the key entirely if no lane failed the check.
+Collect the proof-of-reading results (#5491): each lane whose result file has a `readCheck` object with `"complete": false` (antigravity only today) gets a `read_check` frontmatter entry, keyed like `reviewers:` (the instance name for an ADR-1517 instance), copying its `truncated`, `compacted` (`true`, `false` or `"unknown"`), `missing`, `mismatched` and `unchecked` (plans whose file could not be read within bounds; the first ten), and `uncheckedTotal` as `unchecked_total`. Omit the key entirely if no lane failed the check.
 
 **Reviewer instances (#1517, optional):** when instances ran, frontmatter records their
 names, each gets its own `## <Adapter> Review (<instance>)` section, and ≥2 same-cli
@@ -798,9 +804,10 @@ fi
 Commit (only reached when `TOTAL_LANE_FAILURE` and `ALL_LANES_SKIPPED` are both `false` — the
 gate above):
 ```bash
+: "${GSD_WS?}"
 RUN_DIR="{run_dir}"
 if [ -s "${RUN_DIR}/.phase-num" ] && [ -s "${RUN_DIR}/.reviews-file" ]; then
-  gsd_run query commit "docs: cross-AI review for phase $(cat "${RUN_DIR}/.phase-num")" --files "$(cat "${RUN_DIR}/.reviews-file")"
+  gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs: cross-AI review for phase $(cat "${RUN_DIR}/.phase-num")" --files "$(cat "${RUN_DIR}/.reviews-file")"
 else
   echo "REVIEW_SCOPE_CARRY_FAILED: the phase number or REVIEWS.md name was not saved by the plan selection; nothing was committed." >&2; false
 fi
@@ -867,7 +874,7 @@ preservation fails partway, `$RUN_DIR` is left intact and a message names it as 
 the un-preserved evidence — a leftover temp directory is far cheaper than destroyed evidence:
 
 ```bash
-shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 RUN_DIR="{run_dir}"
 DIAG_DIR=""

@@ -208,7 +208,7 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     return out;
   };
   const replaceLine = (pattern, to) => (text) => text.replace(pattern, to);
-  const OWNER_LINE = /^(VERIFICATION=\$\(gsd_run query verification\.status "[^"]+"\)) \|\| \{.*\}$/m;
+  const OWNER_LINE = /^(VERIFICATION=\$\(gsd_run query verification\.status "[^"]+" \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\)) \|\| \{.*\}$/m;
   const fieldLine = (field) => new RegExp(`^([A-Z_]+=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\)) \\|\\| \\{.*\\}$`, 'm');
   const FIND_LINE = /^(FOUND=\$\(gsd_run query find-phase [^\n]*\)) \|\| \{.*\}$/m;
   const ARCHIVE_FILTER = 'case "$PHASE_DIR" in\n  */milestones/v"${VERSION#v}"-phases/*) ;;\n  */milestones/v*-phases/*) PHASE_DIR= ;;\nesac';
@@ -392,7 +392,7 @@ describe('config-printout-masked (#7417)', () => {
     [INTEGRATIONS, 'one config-set loses the workstream argument', dropArg('config-set brave_search "<value>"')],
     [SETTINGS, 'one config-get loses the workstream argument', dropArg('config-get workflow.use_worktrees --raw')],
     [ADVANCED, '$WS is used in a fence that does not define it', (text) => text.replace(`WS="${WS_ARG}"\n`, () => '')],
-    [SETTINGS, 'capability set loses the workstream argument', dropArg('capability set <owner> --gate <key>=<value> [--config-dir "$RUNTIME_CONFIG_DIR"]')],
+    [SETTINGS, 'capability set loses the workstream argument', dropArg('capability set <owner> --gate <key>=<value> [--config-dir {runtime_config_dir}]')],
     [SETTINGS, 'config-path loses the workstream argument', dropArg('config-path --raw')],
     [FRAGMENTS[0], 'one fragment read loses the workstream argument', dropArg('config-get project_code --raw --default ""')],
     [FRAGMENTS[1], 'the phase directory is pasted into a fence',

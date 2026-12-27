@@ -140,6 +140,8 @@ function runChunkedParallelResolution(t, opts) {
     STUB_CONFIG_GET_FAILS: opts.configGetFails ? '1' : '0',
     STUB_CAPACITY_VALUE: opts.capacityValue === null || opts.capacityValue === undefined ? '' : String(opts.capacityValue),
     STUB_CAPACITY_FAILS: opts.capacityFails ? '1' : '0',
+    // The block stops without the assignment its caller puts in front of it; no workstream here.
+    GSD_WS: '',
   };
 
   const result = runHook(scriptPath, [], {

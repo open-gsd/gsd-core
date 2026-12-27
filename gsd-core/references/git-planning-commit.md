@@ -8,10 +8,13 @@ Pass the message first, then file paths via `--files`. Both `commit` and `commit
 
 Always use this for `.planning/` files — it handles `commit_docs` and gitignore checks automatically:
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs({scope}): {description}" --files "${PLANNING_ROOT}/STATE.md" "${PLANNING_ROOT}/ROADMAP.md"
+gsd_run query commit "docs({scope}): {description}" --files "${PLANNING_ROOT}/STATE.md" "${PLANNING_ROOT}/ROADMAP.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 The CLI will return `skipped` (with reason) if `commit_docs` is `false`, `.planning/` is gitignored, or a per-phase `phase_commit_docs.<phase-id>` override resolves `false` for the phase being committed. No manual conditional checks needed.
@@ -21,7 +24,8 @@ The CLI will return `skipped` (with reason) if `commit_docs` is `false`, `.plann
 To fold `.planning/` file changes into the previous commit:
 
 ```bash
-gsd_run query commit "" --files .planning/codebase/*.md --amend
+: "${GSD_WS?}"
+gsd_run query commit "" --files .planning/codebase/*.md --amend ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 ## Commit Message Patterns

@@ -110,8 +110,8 @@ describe('evaluateCodebaseDriftGate: skip versus unreadable', () => {
     assert.equal(isGateUsageFailure(result), false);
     assert.equal(result.outcome, 'skip');
     assert.equal(result.block, false);
-    assert.deepStrictEqual(result.payload, { block: false, skipped: true, reason: 'no-structure-md', action_required: false, directive: 'none', elements: [] });
-    assert.equal(JSON.stringify(result.payload), '{"block":false,"skipped":true,"reason":"no-structure-md","action_required":false,"directive":"none","elements":[]}', 'key order is the wire order');
+    assert.deepStrictEqual(result.payload, { block: false, skipped: true, reason: 'no-structure-md', action_required: false, directive: 'none', elements: [], codebase_dir: '.planning/codebase' });
+    assert.equal(JSON.stringify(result.payload), '{"block":false,"skipped":true,"reason":"no-structure-md","action_required":false,"directive":"none","elements":[],"codebase_dir":".planning/codebase"}', 'key order is the wire order');
   });
 
   test('a STRUCTURE.md that cannot be read is unreadable (never "no map")', () => {
@@ -149,7 +149,7 @@ describe('evaluateCodebaseDriftGate: skip versus unreadable', () => {
   test('a map with no stamped baseline is a skip (no comparison is possible), reporting a null baseline', () => {
     const result = evaluate({}, mappedProject({ stamp: 'none' }));
     assert.equal(result.outcome, 'skip');
-    assert.deepStrictEqual(result.payload, { block: false, skipped: true, reason: 'no-mapped-commit', action_required: false, directive: 'none', elements: [], last_mapped_commit: null });
+    assert.deepStrictEqual(result.payload, { block: false, skipped: true, reason: 'no-mapped-commit', action_required: false, directive: 'none', elements: [], last_mapped_commit: null, codebase_dir: '.planning/codebase' });
   });
 
   test('a stamp git cannot resolve is unreadable, naming the stamp', () => {
@@ -251,7 +251,7 @@ describe('evaluateCodebaseDriftGate: the threshold boundary (limit-1 / limit / l
     const result = evaluate({}, mappedProject({ stamp: 'head', extraDirs: dirsNamed(3) }));
     assert.deepStrictEqual(Object.keys(result.payload), [
       'block', 'skipped', 'reason', 'action_required', 'directive', 'spawn_mapper', 'affected_paths', 'withheld_paths',
-      'withheld_count', 'documents_read', 'documents_unreadable', 'elements', 'threshold', 'action', 'last_mapped_commit', 'message',
+      'withheld_count', 'documents_read', 'documents_unreadable', 'elements', 'threshold', 'action', 'last_mapped_commit', 'message', 'codebase_dir',
     ]);
     assert.equal(typeof result.payload.last_mapped_commit, 'string');
     assert.deepStrictEqual(result.payload.elements.map((e) => e.category), ['new_dir', 'new_dir', 'new_dir']);
