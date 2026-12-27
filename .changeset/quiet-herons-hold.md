@@ -3,4 +3,4 @@ type: Changed
 pr: 6928
 ---
 
-**Breaking: a `ref.command` hook handler gets no phase argument after some rejected `--phase` values** — Some rejected `--phase` or `--phase-dir` input, and a host `${PHASE_NUMBER}` outside the phase-token pattern, now pass no phase argument where the handler got `--phase "${PHASE_NUMBER}"` before, as `gsd-core/references/loop-hook-dispatch.md` lists case by case. (#4030)
+**Breaking: a `ref.command` hook handler can run without a phase argument** — After some rejected `--phase` or `--phase-dir` input, the handler gets no `--phase` where it got `--phase "${PHASE_NUMBER}"` before. With an unset host `${PHASE_NUMBER}`, or one outside the phase-token pattern, the handler now runs without `--phase` where the hook was skipped before. `gsd-core/references/loop-hook-dispatch.md` lists each case. (#4030)
