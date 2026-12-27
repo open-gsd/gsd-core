@@ -24,8 +24,11 @@ Read the `activeHooks` array directly from `HOOKS_JSON` (in-context — do NOT i
 
 (At least one active step hook ⇒ `workflow.ui_phase` is on.) Run the UI-SPEC gate:
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-GATE=$(gsd_run check ui-plan-gate "${PHASE_NUM}" --raw) && GATE_RC=0 || GATE_RC=$?
+: "${GSD_WS?}"
+GATE=$(gsd_run check ui-plan-gate "${PHASE_NUM}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && GATE_RC=0 || GATE_RC=$?
 ```
 
 A non-zero `GATE_RC` is a command failure, including `69` (`UNAVAILABLE`: the gate could not read its evidence, so its `frontend: false` is not an answer): surface it and stop — never skip silently to 3b as if the phase had no frontend. Otherwise read `frontend` and `hasUiSpec` from `GATE` (in-context).

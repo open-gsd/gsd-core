@@ -1523,18 +1523,27 @@ function unsetConfigValue(ctx: ProjectContext, keyPath: string): UnsetConfigValu
  * when the key is absent changes nothing a reader can see, so it must not touch the committed config (#6124):
  * the workflows clear `workflow._auto_chain_active` on every plan-phase, execute-phase and transition run, and the
  * write left `.planning/config.json` modified in every project created without `--auto`.
+ *
+ * An absent key is not `false` in a workstream whose project config sets it (#6053): the workstream inherits that
+ * value, so the clear writes an explicit `false` into the workstream's own file.
  */
 const ABSENT_MEANS_FALSE_FLAGS: ReadonlySet<string> = new Set(['workflow._auto_chain_active']);
 
-function isNoopFlagClear(config: Record<string, unknown>, keyPath: string, parsedValue: unknown): boolean {
+function isNoopFlagClear(ctx: ProjectContext, config: Record<string, unknown>, keyPath: string, parsedValue: unknown): boolean {
   if (parsedValue !== false || !ABSENT_MEANS_FALSE_FLAGS.has(keyPath)) return false;
   let current: unknown = config;
   for (const key of keyPath.split('.')) {
     if (current === null || typeof current !== 'object' || Array.isArray(current)) return false;
-    if (!Object.prototype.hasOwnProperty.call(current, key)) return true;
+    if (!Object.prototype.hasOwnProperty.call(current, key)) return readsFalse(ctx, keyPath);
     current = (current as Record<string, unknown>)[key];
   }
   return current === undefined;
+}
+
+/** Whether a reader of the active scope sees `false` at `keyPath`: the scope's own file, then what it inherits. */
+function readsFalse(ctx: ProjectContext, keyPath: string): boolean {
+  const { present, value } = planningWorkspace.readScopedConfigValue(ctx, keyPath.split('.') as [string, ...string[]]);
+  return !present || value === false;
 }
 
 /**
@@ -1551,7 +1560,7 @@ function setConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unkno
   return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 
-    if (isNoopFlagClear(config, keyPath, parsedValue)) {
+    if (isNoopFlagClear(ctx, config, keyPath, parsedValue)) {
       return { updated: false, key: keyPath, value: parsedValue, previousValue: undefined };
     }
 
@@ -1579,7 +1588,7 @@ function setConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unkno
 function previewConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unknown): { key: string; value: unknown; previousValue: unknown; wouldWrite: boolean } {
   const config = loadConfigJson(ctx);
   // The preview states exactly what the write would do (#4444), so it asks the write's own predicate.
-  if (isNoopFlagClear(config, keyPath, parsedValue)) {
+  if (isNoopFlagClear(ctx, config, keyPath, parsedValue)) {
     return { key: keyPath, value: parsedValue, previousValue: undefined, wouldWrite: false };
   }
   const previousValue = _setNestedValue(config, keyPath, parsedValue);

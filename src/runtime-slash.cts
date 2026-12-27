@@ -117,7 +117,7 @@ const PATH_BEFORE = 'A-Za-z0-9_./~}$@)\\]%?\\\\-';
 export const COMMAND_START =
   `(?<![${PATH_BEFORE}])(?<![${PATH_BEFORE}]["'])`
   + `(?<!>(?<!(?:<\\/[a-z][a-z0-9-]*|<(?:${HTML_ELEMENTS}))>)["']?)`;
-export const COMMAND_END = '(?![A-Za-z0-9_{-]|\\.[A-Za-z0-9*]|\\*(?=[/A-Za-z0-9]|\\.[A-Za-z0-9]))';
+export const COMMAND_END = '(?![A-Za-z0-9_{-]|\\.[A-Za-z0-9*]|\\*(?=[/A-Za-z0-9]|\\.[A-Za-z0-9*{?$\\[]))';
 
 /**
  * A position behind a `*` that stands behind path text (`skills/<star>`), so the star is a glob.
@@ -137,7 +137,7 @@ export function formatCommandsInText(text: string, runtime: string, cmdNames: st
   const prefix = String(formatGsdSlash('help', runtime)).startsWith('/skill:') ? '[/$]' : '/';
   const names = nameAlternation(cmdNames);
   const noStar = '(?<!\\*["\']?)';
-  const betweenTwoStars = `(?<=(?<![*${PATH_BEFORE}])(?<![${PATH_BEFORE}]["'])\\*\\*)(?=${prefix}gsd-(?:${names})\\*\\*(?![*A-Za-z0-9_/{-]|\\.[A-Za-z0-9*]))`;
+  const betweenTwoStars = `(?<=(?<![*${PATH_BEFORE}])(?<![${PATH_BEFORE}]["'])\\*\\*)(?=${prefix}gsd-(?:${names})\\*\\*(?![*A-Za-z0-9_/{-]|\\.[A-Za-z0-9*{?$\\[]))`;
   const hyphen = new RegExp(
     `${COMMAND_START}(?:${noStar}|${betweenTwoStars})${prefix}gsd-(${names})(?!\\/)${COMMAND_END}`,
     'g',

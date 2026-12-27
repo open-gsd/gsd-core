@@ -16,8 +16,8 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { stateReplaceField, stateExtractField, stateFieldRead, stateFieldWriteTarget, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, stateCurrentPositionSection, isStateTemplateDefault, leadingCalendarDate } from './state-document.cjs';
-import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
+import { stateReplaceField, stateExtractField, stateFieldRead, stateFieldWriteTarget, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, stateCurrentPositionSection, isCurrentPositionHeading, isStateTemplateDefault, leadingCalendarDate } from './state-document.cjs';
+import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent, maskClosedFences } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
 import { isStateSectionTarget, type StateSectionTarget } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7459: roadmap-parser.cjs is an export= CommonJS module
@@ -629,6 +629,8 @@ export type StateFieldAssertion = {
    * `field` stays the name used in reports. Absent = the heading named `field`.
    */
   readonly section?: StateSectionTarget;
+  /** With `section`: the target is the `field` line inside that section, not the whole section. */
+  readonly within?: true;
   /** `'none'`: the change is worked out under the lock and the caller claims no earlier value. */
   readonly prior?: 'none';
 };
@@ -1462,6 +1464,8 @@ export type StateTransitionDeps = {
    * same cell grammar the state contract and the writers use. Optional: absent reads the default grammar.
    */
   phaseIdConvention?: string | null;
+  /** #7461: how the phase operations read and compare phase ids. */
+  phaseRead?: StatePhaseReadContext;
   /**
    * #7455: the phases the disk or the ROADMAP calls complete, for the body
    * counter `completePhase` writes. Optional: absent counts the ROADMAP alone.
@@ -1822,17 +1826,23 @@ function beginPhaseCore(
     }
   };
 
-  // #3127 idempotency guard: if Status already contains "Executing Phase N" for
-  // the current phase number, this is a resume (e.g. --wave N continue). Skip
-  // the first-time-only fields so mid-flight state (Current Plan, Total Plans,
-  // Current Phase Name, Last Activity Description) is preserved.
+  // #3127 idempotency guard: `Status` says "Executing Phase N" for this phase and
+  // no pointer spelling names another one, so this is a resume (e.g. --wave N
+  // continue). Skip the first-time-only fields so mid-flight state (Current Plan,
+  // Total Plans, Current Phase Name, Last Activity Description) is preserved.
   // Extract from body (not full content) so the YAML `status:` key cannot
   // shadow the body Status field (#1255).
   const currentStatus = stateExtractField(body, 'Status') || '';
   const isAlreadyExecuting = new RegExp(
-    `Executing Phase\\s+${escapeRegex(String(intent.phaseNumber))}\\b`,
+    // `3` is not the `3` of `3.1` or `30`.
+    `Executing Phase\\s+${escapeRegex(String(intent.phaseNumber))}(?![A-Za-z0-9]|[.-][A-Za-z0-9])`,
     'i',
-  ).test(currentStatus);
+  ).test(currentStatus) && statePointerPhases(
+    extractFrontmatter(content, deps.sourcePath), body, deps.phaseRead, String(intent.phaseNumber),
+  // A resume keeps the lines, so none may name another phase; zero padding makes none.
+  ).all.every((id) => unpaddedPhaseId(id) === unpaddedPhaseId(
+    statePhaseId(intent.phaseNumber, deps.phaseRead, String(intent.phaseNumber)) ?? String(intent.phaseNumber),
+  ));
 
   // Status update (applies on both first-time and resume — Status is always refreshed).
   tryField('Status', `Executing Phase ${intent.phaseNumber}`);
@@ -1842,7 +1852,7 @@ function beginPhaseCore(
 
   if (!isAlreadyExecuting) {
     // First-time execution: set all progress fields.
-    tryField('Last Activity Description', `Phase ${intent.phaseNumber} execution started`);
+    tryField('Last Activity Description', `Phase ${intent.phaseNumber} ${PHASE_ACTIVITY.started}`);
     tryField('Current Phase', String(intent.phaseNumber));
     if (intent.phaseName) {
       tryField('Current Phase Name', intent.phaseName);
@@ -1896,6 +1906,7 @@ function beginPhaseCore(
     // Resume path: only update Last activity timestamp in Current Position
     // (do not touch Plan:, Phase:, Status:, stopped_at, progress.percent).
     body = mutateCurrentPositionResume(body, intent, today, updated);
+    body = respellStatePhase(body, String(intent.phaseNumber), deps.phaseRead, updated);
   }
 
   // Deliberate (#6168): the rebuilt document is returned even when `updated` is empty, so a re-run
@@ -1915,15 +1926,16 @@ type FrontmatterValue = string | string[] | Record<string, unknown>;
 type Frontmatter = Record<string, FrontmatterValue>;
 
 /**
- * Find the `## Current Position` section, return its `{start, end}` byte
- * offsets in `body` (end is exclusive — first byte of the next section or
- * body.length). Returns `null` when the section is absent.
+ * Find the Current Position section by the readers' heading rule
+ * (`isCurrentPositionHeading`), return its `{start, end}` byte offsets in `body`.
+ * It ends at any heading of level 2 or deeper (end is exclusive). Returns `null`
+ * when the section is absent.
  *
  * ADR-1372 T6: tokenizeHeadings-based locator (fence-aware).
  */
 export function locateCurrentPosition(body: string): { start: number; end: number } | null {
   const hs = tokenizeHeadings(body);
-  const idx = hs.findIndex(h => h.level === 2 && /^current\s+position$/i.test(h.text));
+  const idx = hs.findIndex(isCurrentPositionHeading);
   if (idx === -1) return null;
   const h = hs[idx];
   const lines = body.split('\n');
@@ -1955,33 +1967,212 @@ export function locateCurrentPosition(body: string): { start: number; end: numbe
   return { start, end };
 }
 
-/** #6509: a phase token as the transitions compare it (`02` and `2` are one phase). */
-function samePhaseToken(a: string | number, b: string | number): boolean {
-  const norm = (v: string | number): string => String(v).trim().replace(/^phase\s+/i, '').replace(/^0+(?=\d)/, '').toUpperCase();
-  return norm(a) === norm(b);
+/** The project settings a phase id is read under: its convention and directory naming. */
+export interface StatePhaseReadContext {
+  readonly convention?: string | null;
+  readonly directoryContext?: NonNullable<Parameters<typeof phaseIdMod.phaseKeyFromToken>[1]>;
+}
+
+/** A numbered id written whole, `11-01` or `AB-30`; not the slug `05-2024-refresh`, and `11-02.1` is the parser's. */
+const WHOLE_PHASE_ID_RE = new RegExp(
+  `^${phaseIdMod.CASE_FLEXIBLE_PROJECT_CODE_PREFIX_SOURCE}${phaseIdMod.PHASE_NUMBER_TOKEN_SOURCE}(?:-\\d+[A-Z]?)?`
+  + '(?![A-Za-z0-9-]|\\.[A-Za-z0-9])',
+  'i',
+);
+
+/** What the phase commands write after `Phase <id>` in `Last Activity` and its description. */
+export const PHASE_ACTIVITY = {
+  started: 'execution started',
+  resumed: 'execution resumed',
+  planned: 'planning complete',
+  completed: 'marked complete',
+} as const;
+
+/**
+ * #7461: the phase id a value starts with, taken whole; null when it names none.
+ * `own` is the id a command was given: a plain word is an id where it is that one.
+ */
+export function statePhaseId(value: unknown, read: StatePhaseReadContext = {}, own?: string): string | null {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).trim().replace(/^Phase[ \t]+/i, '');
+  const { convention, directoryContext } = read;
+  const asked = (id: string) => id.toUpperCase() === own?.toUpperCase();
+  if (directoryContext?.phaseNaming === 'custom' && convention !== 'bracket') {
+    const token = leadingWord(text);
+    const query = token ? phaseIdMod.customPhaseQuery(token, directoryContext) : null;
+    // A custom id nothing lists or records is one a phase command marked, the one asked for, or a word of an id's
+    // characters with a digit.
+    if (query && (query.listed || query.recordedId !== undefined || asked(token)
+      || WRITTEN_MARKER_RE.test(afterPhaseName(text)) || (CUSTOM_ID_SHAPE_RE.test(token) && /\d/.test(token)))) return token;
+  }
+  const parsed = parsePhaseFromProse(text, convention, directoryContext).phase;
+  if (parsed === null || convention === 'bracket') return parsed;
+  const whole = WHOLE_PHASE_ID_RE.exec(text)?.[0];
+  if (whole === undefined) return parsed;
+  // A letter prefix is part of the id only as the project code, or in the id asked for (`Week-2` is phase 2).
+  const prefix = /^([A-Za-z][A-Za-z0-9]*)-/.exec(whole)?.[1];
+  const known = prefix === undefined || prefix.toUpperCase() === directoryContext?.projectCode?.toUpperCase() || asked(whole);
+  return known ? whole : parsed;
+}
+
+const CUSTOM_ID_SHAPE_RE = /^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?$/;
+/** The markers `begin-phase`, `planned-phase` and `complete-phase` put on a `Phase` line. */
+const WRITTEN_MARKER_RE = /—\s*(?:EXECUTING|READY TO EXECUTE|COMPLETE)\b/i;
+
+function leadingWord(text: string): string {
+  return text.trim().split(/[ \t:]/, 1)[0].replace(/\.$/, '');
+}
+
+/** A `Phase` line value without the `(name)` after its id, whose words are no marker. */
+function afterPhaseName(line: string): string {
+  const named = /^[ \t]*(?:Phase[ \t]+)?[^\s(]+[ \t]+\(/i.exec(line);
+  if (named === null) return line;
+  let depth = 1;
+  for (let i = named[0].length; i < line.length; i++) {
+    if (line[i] === '(') depth++;
+    else if (line[i] === ')' && --depth === 0) return line.slice(i + 1);
+  }
+  return line;
+}
+
+/** The phase a `Status` value says is executing, with or without a glyph before it. */
+function executingStatusId(status: string | null): string | null {
+  return /Executing Phase\s+(\S+)/i.exec(status ?? '')?.[1] ?? null;
+}
+
+/**
+ * Reads the ids of `body`, fences already masked. A plain word under custom
+ * naming, and a letter prefix that is no project code, are part of an id where
+ * these commands wrote it as one: `Status`, a marked `Phase` line, or a
+ * `Last Activity` text.
+ */
+function statePhaseReader(body: string, read: StatePhaseReadContext, own?: string): (value: unknown) => string | null {
+  const word = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? leadingWord(String(value)) : '');
+  const status = stateExtractField(body, 'Status');
+  const position = sliceCurrentPositionSection(body) ?? '';
+  const line = stateExtractField(position, 'Phase');
+  const activity = new RegExp(`(?:^|— )Phase (\\S+) (?:${Object.values(PHASE_ACTIVITY).join('|')})`, 'i');
+  const written = new Set([
+    executingStatusId(status),
+    /Phase\s+(\S+)\s+complete\b/i.exec(status ?? '')?.[1],
+    line !== null && WRITTEN_MARKER_RE.test(afterPhaseName(line)) ? leadingWord(line) : null,
+    ...[
+      stateExtractField(body, 'Last Activity'),
+      stateExtractField(position, 'Last Activity'),
+      stateExtractField(body, 'Last Activity Description'),
+    ].map((said) => activity.exec(said ?? '')?.[1]),
+  ].filter((said) => said != null).map((said) => String(said).toUpperCase()));
+  return (value) => statePhaseId(value, read, written.has(word(value).toUpperCase()) ? word(value) : own);
+}
+
+const HYPHENATED_PHASE_ID_RE = /^\d+[A-Z]?-\d/i;
+
+/** Equal under the project's key, so `029` is `29` and `AB-29` is `29`. */
+function samePhaseKey(a: string, b: string, read: StatePhaseReadContext): boolean {
+  return phaseIdMod.phaseKeyFromToken(a, read.directoryContext) === phaseIdMod.phaseKeyFromToken(b, read.directoryContext);
+}
+
+/**
+ * The one comparison of two phase ids. Two bare hyphenated ids compare in full
+ * (`11-01` is not `11-02`); one beside a plain id is read as the shared parser reads it.
+ */
+export function sameStatePhase(a: string, b: string, read: StatePhaseReadContext = {}): boolean {
+  if (HYPHENATED_PHASE_ID_RE.test(a) === HYPHENATED_PHASE_ID_RE.test(b)) return samePhaseKey(a, b, read);
+  const short = (id: string) => (HYPHENATED_PHASE_ID_RE.test(id)
+    ? parsePhaseFromProse(id, read.convention, read.directoryContext).phase ?? id
+    : id);
+  return samePhaseKey(short(a), short(b), read);
+}
+
+/** A phase id with no leading zeros: two spellings that differ by padding only write the same id. */
+export function unpaddedPhaseId(id: string): string {
+  return id.replace(/(?<![A-Za-z0-9.])0+(?=\d)/g, '');
+}
+
+/**
+ * The phases STATE.md names. `all` is every spelling: `current_phase`, `Current
+ * Phase`, the Current Position `Phase` line. `position` says which phase the
+ * file is on: the lines, and the key only where no line names one. A key that
+ * only shortens a line's id (`11` beside `11-01`) is that id, and a line inside
+ * a code fence is none.
+ */
+export function statePointerPhases(
+  fm: Record<string, unknown>,
+  body: string,
+  read: StatePhaseReadContext = {},
+  own?: string,
+): { all: string[]; position: string[]; stored: string | null } {
+  const visible = maskClosedFences(body);
+  const raws = [
+    stateExtractField(visible, 'Current Phase'),
+    stateExtractField(sliceCurrentPositionSection(visible) ?? '', 'Phase'),
+  ];
+  const idOf = statePhaseReader(visible, read, own);
+  const [header, line] = raws.map(idOf);
+  const lines = [header, line].filter((id) => id !== null);
+  const key = idOf(fm['current_phase']);
+  const shortened = key !== null && raws.some((raw) => {
+    const id = idOf(raw);
+    const short = parsePhaseFromProse(raw, read.convention, read.directoryContext).phase;
+    return id !== null && short !== null && !samePhaseKey(id, key, read) && samePhaseKey(short, key, read);
+  });
+  // What the file records as its phase (#3489): the key, else `Current Phase`, else a `Phase` line a command
+  // marked; a shortened key is the line's id.
+  const marked = raws[1] !== null && WRITTEN_MARKER_RE.test(afterPhaseName(raws[1])) ? line : null;
+  return {
+    all: key === null || shortened ? lines : [key, ...lines],
+    position: lines.length > 0 || key === null ? lines : [key],
+    stored: shortened ? header ?? line : key ?? header ?? marked,
+  };
+}
+
+/**
+ * Whether a given `id` can be a phase of this file: it is one by itself (a number, a listed or recorded id),
+ * or the file spells it, or the file names a phase that supersedes it.
+ */
+export function stateTakesPhaseId(
+  fm: Record<string, unknown>,
+  body: string,
+  read: StatePhaseReadContext,
+  id: string,
+): boolean {
+  if (statePhaseReader(maskClosedFences(body), read)(id) !== null) return true;
+  const { all, stored } = statePointerPhases(fm, body, read, id);
+  return stored !== null || all.some((said) => sameStatePhase(said, id, read));
+}
+
+/** The numbered id a value starts with, prefix included, whatever says it is one; null for any other text. */
+export function numberedIdAsWritten(value: unknown, read: StatePhaseReadContext = {}): string | null {
+  if (read.convention === 'bracket') return null;
+  return WHOLE_PHASE_ID_RE.exec(String(value).trim())?.[0] ?? null;
 }
 
 /** Whether a `Phase:` line value carries the `— EXECUTING` marker `begin-phase` writes. */
 export function hasExecutingMarker(line: string): boolean {
-  return /—\s*EXECUTING\b/i.test(line);
+  return /—\s*EXECUTING\b/i.test(afterPhaseName(line));
 }
 
 /**
  * #6509: the phase the Current Position `Phase:` line says is EXECUTING, when it is a different phase from
  * `planned`; null when nothing is executing, the line is missing or unparseable, or it names the planned phase.
  */
-function executingPhaseOtherThan(body: string, planned: string | number): string | null {
-  const section = sliceCurrentPositionSection(body);
-  if (section === null) return null;
-  const line = /^Phase:[ \t]*([^\r\n]*)/im.exec(section)?.[1];
-  if (line === undefined) return null;
-  // Only the `— EXECUTING` marker `begin-phase` writes: a position line without one is the planning position even when
-  // the frontmatter status says `executing` (#3818's tests pin `planned-phase` advancing it there).
-  if (!hasExecutingMarker(line)) return null;
-  // Both sides go through the same prose parser, so a prefixed id (`M-02`) and its bare spelling are one phase.
-  const id = phaseIdMod.parsePhaseFromProse(line).phase;
-  const plannedId = phaseIdMod.parsePhaseFromProse(String(planned)).phase ?? String(planned);
-  return id === null || samePhaseToken(id, plannedId) ? null : id;
+function executingPhaseOtherThan(body: string, planned: string | number, read: StatePhaseReadContext = {}): string | null {
+  const visible = maskClosedFences(body);
+  const own = statePhaseId(planned, read, String(planned)) ?? String(planned);
+  const line = stateExtractField(sliceCurrentPositionSection(visible) ?? '', 'Phase');
+  const idOf = statePhaseReader(visible, read, own);
+  let id: string | null;
+  if (line !== null) {
+    // The line that states the position decides. Without the `— EXECUTING` marker `begin-phase` writes it is the
+    // planning position, even when the frontmatter status says `executing` (#3818).
+    id = hasExecutingMarker(line) ? idOf(line) : null;
+  } else {
+    // With no such line: the `Current Phase` header, where `Status` says that same phase is executing.
+    const header = idOf(stateExtractField(visible, 'Current Phase'));
+    const said = executingStatusId(stateExtractField(visible, 'Status'));
+    id = header !== null && said !== null && sameStatePhase(header, said, read) ? header : null;
+  }
+  return id === null || sameStatePhase(id, own, read) ? null : id;
 }
 
 /** #6509: a value interpolated into the `Also planned:` line stays one plain, `;`-free line. */
@@ -1993,7 +2184,7 @@ function plainEntryText(value: string | number): string {
  * #6509: record a planned phase beside the executing one as `Also planned: Phase 3 (Gamma) — 5 plans`, one line
  * for every planned phase; planning a phase again replaces its entry. The Phase/Plan/Status lines are not touched.
  */
-function recordAlsoPlanned(body: string, phaseNumber: string | number, phaseName: string | null, planCount: number | null): string {
+function recordAlsoPlanned(body: string, phaseNumber: string | number, phaseName: string | null, planCount: number | null, read?: StatePhaseReadContext): string {
   const span = locateCurrentPosition(body);
   if (span === null) return body;
   const section = body.slice(span.start, span.end);
@@ -2004,7 +2195,7 @@ function recordAlsoPlanned(body: string, phaseNumber: string | number, phaseName
   const existing = /^Also planned:[ \t]*([^\r\n]*)/im.exec(section);
   const others = existing === null
     ? []
-    : existing[1].split(/;[ \t]*/).map((e) => e.trim()).filter((e) => e !== '' && !samePhaseToken(/^Phase\s+(\S+)/i.exec(e)?.[1] ?? '', phaseNumber));
+    : existing[1].split(/;[ \t]*/).map((e) => e.trim()).filter((e) => e !== '' && !sameStatePhase(/^Phase\s+(\S+)/i.exec(e)?.[1] ?? '', String(phaseNumber), read));
   const line = `Also planned: ${[...others, entry].join('; ')}`;
   if (existing !== null) {
     return body.slice(0, span.start) + section.slice(0, existing.index) + line + section.slice(existing.index + existing[0].length) + body.slice(span.end);
@@ -2063,8 +2254,9 @@ function mutateCurrentPositionFirstTime(
 
   // Phase line — inline first, then pipe-table fallback (#1257).
   const phaseLabel = `${intent.phaseNumber}${intent.phaseName ? ` (${intent.phaseName})` : ''} — EXECUTING`;
+  // A name may hold `$`, so each replacement here is a function: its text is never read as a pattern.
   if (/^Phase:/m.test(sectionBody)) {
-    sectionBody = sectionBody.replace(/^Phase:.*$/m, `Phase: ${phaseLabel}`);
+    sectionBody = sectionBody.replace(/^Phase:.*$/m, () => `Phase: ${phaseLabel}`);
   } else {
     const replaced = stateReplaceField(sectionBody, 'Phase', phaseLabel);
     if (replaced !== null) sectionBody = replaced;
@@ -2073,7 +2265,7 @@ function mutateCurrentPositionFirstTime(
   // Plan line.
   const planValue = `${intent.startPlan} of ${intent.planCount ?? '?'}`;
   if (/^Plan:/m.test(sectionBody)) {
-    sectionBody = sectionBody.replace(/^Plan:.*$/m, `Plan: ${planValue}`);
+    sectionBody = sectionBody.replace(/^Plan:.*$/m, () => `Plan: ${planValue}`);
     planLine.written = true;
   } else {
     const replaced = stateReplaceField(sectionBody, 'Plan', planValue);
@@ -2086,16 +2278,16 @@ function mutateCurrentPositionFirstTime(
   // Status line.
   const statusValue = `Executing Phase ${intent.phaseNumber}`;
   if (/^Status:/m.test(sectionBody)) {
-    sectionBody = sectionBody.replace(/^Status:.*$/m, `Status: ${statusValue}`);
+    sectionBody = sectionBody.replace(/^Status:.*$/m, () => `Status: ${statusValue}`);
   } else {
     const replaced = stateReplaceField(sectionBody, 'Status', statusValue);
     if (replaced !== null) sectionBody = replaced;
   }
 
   // Last activity line. The inline value carries date + narrative.
-  const activityValue = `${today} — Phase ${intent.phaseNumber} execution started`;
+  const activityValue = `${today} — Phase ${intent.phaseNumber} ${PHASE_ACTIVITY.started}`;
   if (/^Last activity:/im.test(sectionBody)) {
-    sectionBody = sectionBody.replace(/^Last activity:.*$/im, `Last activity: ${activityValue}`);
+    sectionBody = sectionBody.replace(/^Last activity:.*$/im, () => `Last activity: ${activityValue}`);
   } else {
     const replaced =
       stateReplaceField(sectionBody, 'Last Activity', activityValue) ??
@@ -2107,6 +2299,34 @@ function mutateCurrentPositionFirstTime(
   if (restored === null) return body;
   updated.push('Current Position');
   return body.slice(0, span.start) + restored + body.slice(span.end);
+}
+
+/**
+ * Writes `id` in the `Current Phase` line and the Current Position `Phase` line
+ * where they spell that number with other zero padding, and changes nothing else.
+ */
+function respellStatePhase(body: string, id: string, read: StatePhaseReadContext | undefined, updated: string[]): string {
+  // The value with `id` in place of the other spelling; null where there is none.
+  const respelled = (value: string | null): string | null => {
+    const found = statePhaseId(value, read, id);
+    if (value === null || found === null) return null;
+    // As written: a prefix the reading leaves out is still another text.
+    const old = numberedIdAsWritten(value, read) ?? found;
+    return old === id ? null : value.replace(old, () => id);
+  };
+  const take = (field: string, next: string | null, text: string): string => {
+    if (next === null) return text;
+    updated.push(field);
+    return next;
+  };
+  const header = respelled(stateExtractField(maskClosedFences(body), 'Current Phase'));
+  const headed = header === null ? body : take('Current Phase', stateReplaceField(body, 'Current Phase', header), body);
+  const span = locateCurrentPosition(headed);
+  if (span === null) return headed;
+  const section = headed.slice(span.start, span.end);
+  const line = respelled(stateExtractField(maskClosedFences(section), 'Phase'));
+  if (line === null) return headed;
+  return headed.slice(0, span.start) + take('Phase', stateReplaceField(section, 'Phase', line), section) + headed.slice(span.end);
 }
 
 /**
@@ -2125,12 +2345,12 @@ function mutateCurrentPositionResume(
   const fenceMask = maskFences(body.slice(span.start, span.end));
   let sectionBody = fenceMask.masked;
 
-  const resumeActivity = `Last activity: ${today} — Phase ${intent.phaseNumber} execution resumed (wave continue)`;
+  const resumeActivity = `${today} — Phase ${intent.phaseNumber} ${PHASE_ACTIVITY.resumed} (wave continue)`;
   if (/^Last activity:/im.test(sectionBody)) {
-    sectionBody = sectionBody.replace(/^Last activity:.*$/im, resumeActivity);
+    sectionBody = sectionBody.replace(/^Last activity:.*$/im, () => `Last activity: ${resumeActivity}`);
     updated.push('Last activity (resume)');
   } else {
-    // Pipe-table format fallback (#1255).
+    // Bold or pipe-table format fallback (#1255): the value carries no label.
     const replaced =
       stateReplaceField(sectionBody, 'Last Activity', resumeActivity) ??
       stateReplaceField(sectionBody, 'Last activity', resumeActivity);
@@ -2354,7 +2574,7 @@ function mutateCurrentPositionForAdvance(
   // body-derived consumer kept reading it (#948 class).
   if (fields.phase) {
     if (/^Phase:/m.test(sectionBody)) {
-      sectionBody = sectionBody.replace(/^Phase:.*$/m, `Phase: ${fields.phase}`);
+      sectionBody = sectionBody.replace(/^Phase:.*$/m, () => `Phase: ${fields.phase}`);
       mutated = true;
     } else {
       const replaced = stateReplaceField(sectionBody, 'Phase', fields.phase);
@@ -2955,16 +3175,16 @@ function completePhaseCore(
  * and either the Status is an executing or verifying one, or the line still carries `begin-phase`'s `— EXECUTING`
  * marker and the `Plan:` line is past the first plan.
  */
-function phaseWorkHasBegun(body: string, phase: string | number): boolean {
+function phaseWorkHasBegun(body: string, phase: string | number, read?: StatePhaseReadContext): boolean {
   const status = stateExtractField(body, 'Status')?.trim() ?? '';
   const executingId = /^Executing Phase\s+(\S+)/i.exec(status)?.[1];
-  if (executingId !== undefined) return samePhaseToken(executingId, phase);
-  const plannedId = phaseIdMod.parsePhaseFromProse(String(phase)).phase ?? String(phase);
+  const planned = statePhaseId(phase, read, String(phase)) ?? String(phase);
+  if (executingId !== undefined) return sameStatePhase(executingId, planned, read);
   const section = sliceCurrentPositionSection(body);
   const line = section === null ? undefined : /^Phase:[ \t]*([^\r\n]*)/im.exec(section)?.[1];
   if (section === null || line === undefined) return false;
-  const id = phaseIdMod.parsePhaseFromProse(line).phase;
-  if (id === null || !samePhaseToken(id, plannedId)) return false;
+  const id = statePhaseId(line, read, planned);
+  if (id === null || !sameStatePhase(id, planned, read)) return false;
   const token = normalizeStateStatus(status, null);
   if (token === 'executing' || token === 'verifying') return true;
   const plan = stateExtractField(section, 'Plan') ?? stateExtractField(section, 'Current Plan') ?? '';
@@ -3008,15 +3228,15 @@ function plannedPhaseCore(
   }
 
   // #1255: body-field replacements operate on body only.
-  const { existingFm, body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
+  const { body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
   let body = initialBody;
 
   // #6509: another phase is executing, so the planning record must not displace it. The executing phase's Phase /
   // Plan / Status lines, Total Plans in Phase and frontmatter stay as they are; the planned phase is recorded on an
   // `Also planned:` line and the kept phase is reported.
-  const executing = executingPhaseOtherThan(body, intent.phaseNumber);
+  const executing = executingPhaseOtherThan(body, intent.phaseNumber, deps.phaseRead);
   if (executing !== null) {
-    const recorded = recordAlsoPlanned(body, intent.phaseNumber, intent.phaseName, intent.planCount);
+    const recorded = recordAlsoPlanned(body, intent.phaseNumber, intent.phaseName, intent.planCount, deps.phaseRead);
     return { content: reassemble(recorded), updated: recorded === body ? [] : ['Also planned'], data: { current_phase_kept: executing } };
   }
 
@@ -3025,11 +3245,25 @@ function plannedPhaseCore(
 
   // Status — template-aware (preserve executor-authored values). #7130: re-planning a phase whose work has begun
   // must not record it as only planned. Read before any write below.
-  const plannedStatus = phaseWorkHasBegun(body, intent.phaseNumber) ? 'In progress' : 'Ready to execute';
+  const plannedStatus = phaseWorkHasBegun(body, intent.phaseNumber, deps.phaseRead) ? 'In progress' : 'Ready to execute';
   const statusAfter = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, plannedStatus);
   if (statusAfter !== null && statusAfter !== body) {
     body = statusAfter;
     updated.push('Status');
+  }
+
+  // The header spellings of the pointer move with the `Phase:` line.
+  const numbered = stateReplaceField(body, 'Current Phase', String(intent.phaseNumber));
+  if (numbered !== null && numbered !== body) {
+    body = numbered;
+    updated.push('Current Phase');
+  }
+  if (intent.phaseName !== null) {
+    const named = stateReplaceField(body, 'Current Phase Name', intent.phaseName);
+    if (named !== null && named !== body) {
+      body = named;
+      updated.push('Current Phase Name');
+    }
   }
 
   // Total Plans in Phase — system-derived; always replaced when a count is given.
@@ -3052,7 +3286,7 @@ function plannedPhaseCore(
   const ladResult = stateReplaceField(
     body,
     'Last Activity Description',
-    `Phase ${intent.phaseNumber} planning complete — ${intent.planCount || '?'} plans ready`,
+    `Phase ${intent.phaseNumber} ${PHASE_ACTIVITY.planned} — ${intent.planCount || '?'} plans ready`,
   );
   if (ladResult) {
     body = ladResult;
@@ -3071,20 +3305,13 @@ function plannedPhaseCore(
   // Phase is system-derived, always replaced (Knuth invariant does not apply);
   // Status / Last activity stay template-aware.
   const beforePos = body;
-  // #5369: with no --name the label reuses the curated frontmatter name (when it is a real one), so the
-  // body line and the frontmatter agree on it (the #3834 reassert keeps that name in frontmatter). A
-  // status fragment a pre-fix write left there is never copied back into the name slot.
-  const curatedName = existingFm['current_phase_name'];
-  const labelName = intent.phaseName
-    ?? (typeof curatedName === 'string' && curatedName.trim() !== '' && !phaseIdMod.isPlannedPhaseStatusPhrase(curatedName)
-      ? curatedName.trim()
-      : null);
+  // The label carries the name the caller settled for this phase number, or none.
   body = mutateCurrentPositionForAdvance(
     body,
     {
-      phase: `${intent.phaseNumber}${labelName ? ` (${labelName})` : ''} — READY TO EXECUTE`,
+      phase: `${intent.phaseNumber}${intent.phaseName ? ` (${intent.phaseName})` : ''} — READY TO EXECUTE`,
       status: plannedStatus,
-      lastActivity: `${today} — Phase ${intent.phaseNumber} planning complete`,
+      lastActivity: `${today} — Phase ${intent.phaseNumber} ${PHASE_ACTIVITY.planned}`,
     },
     statusDefaults,
     lastActivityDefaults,

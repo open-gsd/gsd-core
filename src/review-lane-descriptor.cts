@@ -869,6 +869,8 @@ export const LANE_SLUG_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
 /** The workflow's availability call: `gsd_run review-lane availability ...` at command position. */
 const AVAILABILITY_CALL_RE = /^\s*gsd_run review-lane availability(?:\s|$)/;
+/** The same call followed by `||`, with or without the workstream argument between them. */
+const AVAILABILITY_FALLBACK_RE = /review-lane availability(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})? \|\|/;
 /** One `<slug>:missing` row in the printf fallback; slug is LANE_SLUG_RE's grammar capped at 32 chars. */
 const AVAILABILITY_FALLBACK_ROW_RE = /(?:'|\\n)([a-z0-9][a-z0-9_-]{0,31}):missing/g;
 
@@ -1030,7 +1032,7 @@ export function checkReviewerLaneParity(input: ParityInput): ParityResult {
   if (availabilityLine === undefined) {
     add(PARITY_VIOLATION.AVAILABILITY_FALLBACK_MISMATCH, 'no-call');
   } else {
-    if (!availabilityLine.includes('review-lane availability ||')) {
+    if (!AVAILABILITY_FALLBACK_RE.test(availabilityLine)) {
       add(PARITY_VIOLATION.AVAILABILITY_FALLBACK_MISMATCH, 'no-fallback');
     }
     const fallback = new Set(

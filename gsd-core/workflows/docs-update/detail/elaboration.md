@@ -89,6 +89,7 @@ Correct flagged inaccuracies by re-sending failing docs to the doc-writer in fix
           expected: "{expected}"
           actual: "{actual}"
       </doc_assignment>
+      <workstream>GSD_WS="{GSD_WS}"</workstream>
       ```
    c. Never batch multiple docs' failures into a single spawn — one agent call per doc.
    d. Once the agent returns, apply the spine's post-fix truncation guard (line-count comparison, restore-and-mark-corrupted on breach). A corrupted doc stays in this iteration's re-verify pass at step 2 below; it just isn't handed another fix attempt.

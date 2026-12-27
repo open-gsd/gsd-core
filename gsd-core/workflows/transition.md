@@ -38,6 +38,8 @@ Mark current phase complete and advance to next. This is the natural point where
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 <step name="post_completion_mode" priority="first">
 
 **Invocation mode — read this FIRST.** This workflow runs two ways:
@@ -69,10 +71,10 @@ Before transition, read project state:
 
 ```bash
 _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}/STATE.md" 2>/dev/null || true
-GSD_WS="${GSD_WS:-}"
 PROJECT_PATH=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)
 cat "${PROJECT_PATH}" 2>/dev/null || true
 ```
@@ -90,6 +92,7 @@ Set `current_phase` to that number (only if it matches `^[A-Za-z0-9][A-Za-z0-9._
 between blocks.
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-PLAN.md 2>/dev/null || true) | sort
@@ -108,6 +111,7 @@ echo "$PHASE_STATE"
 <config-check>
 
 ```bash
+: "${GSD_WS?}"
 gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true
 ```
 
@@ -120,9 +124,10 @@ gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true
 # awk/sed/grep over the report (that bypassed the closed enum, the staleness
 # check and the phase-pinned report resolution, #3492). A non-zero exit is the
 # owner's hard error (a status outside passed | gaps_found | human_needed).
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-VERIFY_STATUS=$(gsd_run query verification.status "${PLANNING_ROOT}/phases/XX-current" --pick status) || { echo "verification.status refused this phase's report — see the error above." >&2; exit 1; }
+VERIFY_STATUS=$(gsd_run query verification.status "${PLANNING_ROOT}/phases/XX-current" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this phase's report — see the error above." >&2; exit 1; }
 ```
 
 **If VERIFY_STATUS is not `passed`:**
@@ -192,6 +197,7 @@ Wait for user decision.
 Check for lingering handoffs:
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 ls "${PLANNING_ROOT}"/phases/XX-current/.continue-here*.md 2>/dev/null || true
@@ -206,7 +212,8 @@ If found, delete them — phase is complete, handoffs are stale.
 **Delegate ROADMAP.md and STATE.md updates to `gsd_run query phase.complete`:**
 
 ```bash
-TRANSITION=$(gsd_run query phase.complete "${current_phase}")
+: "${GSD_WS?}"
+TRANSITION=$(gsd_run query phase.complete "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 The CLI handles:
@@ -234,6 +241,7 @@ Evolve PROJECT.md to reflect learnings from completed phase.
 **Read phase summaries:**
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 _SUMMARIES=( "${PLANNING_ROOT}"/phases/XX-current/*-SUMMARY.md )
@@ -347,7 +355,8 @@ This step is fully delegated to `graduation.md`. It handles guard checks (featur
 Verify the updates are correct by reading STATE.md. If the progress bar needs updating, use:
 
 ```bash
-PROGRESS=$(gsd_run query progress.bar --raw)
+: "${GSD_WS?}"
+PROGRESS=$(gsd_run query progress.bar --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Update the progress bar line in STATE.md with the result.
@@ -456,6 +465,7 @@ The `next_phase` and `next_phase_name` fields give you the next phase details.
 
 If you need additional context, use:
 ```bash
+: "${GSD_WS?}"
 ROADMAP=$(gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
@@ -491,6 +501,7 @@ Read ROADMAP.md to get the next phase's name and goal.
 **Check if next phase has CONTEXT.md:**
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 ls "${PLANNING_ROOT}"/phases/*[X+1]*/*-CONTEXT.md 2>/dev/null || true
@@ -597,7 +608,8 @@ to the next milestone — other workstreams are still working.
 **Clear auto-advance chain flag** — workstream boundary is the natural stopping point:
 
 ```bash
-gsd_run query config-set workflow._auto_chain_active false
+: "${GSD_WS?}"
+gsd_run query config-set workflow._auto_chain_active false ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 <if mode="yolo">
@@ -651,8 +663,8 @@ Do NOT auto-invoke any further slash commands.
 **Clear auto-advance chain flag** — milestone boundary is the natural stopping point:
 
 ```bash
-gsd_run query config-set workflow._auto_chain_active false
-GSD_WS="${GSD_WS:-}"
+: "${GSD_WS?}"
+gsd_run query config-set workflow._auto_chain_active false ${GSD_WS:+--ws=${GSD_WS##* }}
 MILESTONE_VERSION=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }} --pick milestone_version)
 ```
 
@@ -666,7 +678,7 @@ Phase {X} marked complete.
 ⚡ Auto-continuing: next milestone step
 ```
 
-The milestone-end step comes from one query (#6724): `gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick route` is `audit` (no audit yet, or the audit is stale), `gap-closure` (the audit found gaps) or `close`. If `gap-closure`: show `--pick next_action` and STOP. Otherwise exit skill and invoke SlashCommand("`gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command` ${GSD_WS}")
+The milestone-end step comes from one query (#6724): `: "${GSD_WS?}"; gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick route` is `audit` (no audit yet, or the audit is stale), `gap-closure` (the audit found gaps) or `close`. If `gap-closure`: show `--pick next_action` and STOP. Otherwise exit skill and invoke SlashCommand("`: "${GSD_WS?}"; gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command` ${GSD_WS}")
 
 </if>
 
@@ -681,11 +693,11 @@ The milestone-end step comes from one query (#6724): `gsd_run query milestone.ne
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
-**Milestone {version} next step** — `gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_action`
+**Milestone {version} next step** — `: "${GSD_WS?}"; gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_action`
 
 `/clear` then:
 
-`gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command` (its output, then `${GSD_WS}`; on a `gap-closure` route show the `--pick next_action` line above instead)
+`: "${GSD_WS?}"; gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command` (its output, then `${GSD_WS}`; on a `gap-closure` route show the `--pick next_action` line above instead)
 
 ---
 

@@ -37,6 +37,7 @@ const {
 } = require('./emitted-runtime.cjs');
 const { NEW_FILE_CAP, ACK_TRAILER_DELIM, normalizeAckReason } = require('./emitted-diff.cjs');
 const { runGit, OUTCOME } = require('./process-seam.cjs');
+const { WORKSTREAM_GUARD, WORKSTREAM_SENTENCE } = require('../../scripts/lib/shipped-bindings.cjs');
 
 /** Default scan root: `gsd-core/workflows/` at repo root. */
 const DEFAULT_WORKFLOWS_DIR = path.join(__dirname, '..', '..', 'gsd-core', 'workflows');
@@ -189,6 +190,9 @@ const ARGUMENT_CAPTURE_LINES = new Set([
   String.raw`[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac`,
 ]);
 
+/** #6053: the line of an agent prompt that hands the agent the workstream. Exact line only. */
+const WORKSTREAM_PROMPT_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
+
 /**
  * Is `line` one of the corpus's known sanctioned cross-file duplicates: the
  * canonical `gsd_run` launcher bootstrap preamble (see
@@ -207,6 +211,9 @@ const ARGUMENT_CAPTURE_LINES = new Set([
  * @returns {boolean}
  */
 function isKnownSanctionedBoilerplate(line) {
+  // #6053: the workstream guard line and its declared sentence are needed in the spine and in each detail part,
+  // and every agent prompt names the workstream with the same line.
+  if (line === WORKSTREAM_GUARD || line === WORKSTREAM_SENTENCE || line === WORKSTREAM_PROMPT_LINE) return true;
   if (line.startsWith('_GSD_SHIM_NAME="gsd-tools.cjs";')) return true;
   if (ARGUMENT_CAPTURE_LINES.has(line)) return true;
   return KNOWN_BOILERPLATE_PREFIXES.some((prefix) => line.startsWith(prefix));

@@ -3637,6 +3637,7 @@ describe('#2728 B1 — isolation degrades re-record through the single write pat
       'USE_WORKTREES=true',
       'RUNTIME=claude',
       'PHASE_NUMBER=7',
+      "GSD_WS=''", // the assignment the blocks' guard asks for; no workstream here
       block,
       // Prove the local variable was ALSO correct, so a failure below can only
       // mean the recording is missing — not that the degrade itself misfired.
