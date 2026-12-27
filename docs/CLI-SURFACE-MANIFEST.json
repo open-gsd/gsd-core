@@ -1321,7 +1321,7 @@
           "job"
         ]
       ],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
       "nonEmpty": [
         "job",
         "plan"
@@ -1385,7 +1385,7 @@
           "verify"
         ]
       ],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
       "nonEmpty": [
         "expected",
         "phase",

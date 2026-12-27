@@ -1370,6 +1370,8 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'uat.render-checkpoint', 'validate.agents', 'validate.consistency', 'validate.context', 'validate.health',
   'verification.all-summarized', 'verification.status', 'verify.codebase-drift', 'verify.context-drift',
   'verify.phase-completeness', 'verify.schema-drift', 'write-profile',
+  // #7282: both read `external_job.*` from the config of the workstream.
+  'external-job.poll', 'external-job.submit',
 ] as string[]);
 
 /** The other verbs: the answer is the same with and without a workstream. */
@@ -1377,7 +1379,7 @@ export const WORKSTREAM_INDEPENDENT: readonly string[] = deepFreeze([
   'agent.classify-failure', 'capability.outdated', 'capability.remove', 'capability.trust', 'capability.trust.list',
   'capability.trust.revoke', 'check.predicate', 'check.prohibition-enforcement', 'check.tdd-red-evidence',
   'classify-confidence', 'commit-docs-guard.disable', 'commit-docs-guard.enable', 'config-save-defaults',
-  'context-predicates', 'current-timestamp', 'detect-custom-files', 'eval.score', 'extract-messages', 'from-gsd2',
+  'context-predicates', 'current-timestamp', 'detect-custom-files', 'eval.score', 'external-job.show', 'extract-messages', 'from-gsd2',
   'frontmatter.get', 'frontmatter.merge', 'frontmatter.set', 'frontmatter.validate', 'generate-slug',
   'ingest-docs.cycle-check', 'init.list-workspaces', 'init.remove-workspace', 'intel.extract-exports',
   'intel.patch-meta', 'lane-evidence-clear', 'lane-evidence-persist', 'lane-evidence-read', 'learnings.copy',

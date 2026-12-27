@@ -174,6 +174,9 @@ describe('#6053 needs (rows 21-23)', () => {
     'worktree.record-agent:manifest': ['worktrees.json'],
   };
 
+  // The command a handler requires after `--`, which `needs` does not name.
+  const COMMANDS = { 'external-job.submit': ['--', 'true'] };
+
   /** The files those values name. */
   function writeInputs(project) {
     // `commit-to-subrepo` reads its files only in a project that has sub-repositories.
@@ -197,7 +200,7 @@ describe('#6053 needs (rows 21-23)', () => {
         flags.push(`--${member}`, ...(entry.flags[member] === 'boolean' ? [] : values ?? ['1']));
       }
     }
-    return [...entry.verb.split('.'), ...words, ...flags];
+    return [...entry.verb.split('.'), ...words, ...flags, ...(COMMANDS[entry.verb] ?? [])];
   }
 
   // `state advance-plan` answers an unreadable STATE.md, not a missing input.
