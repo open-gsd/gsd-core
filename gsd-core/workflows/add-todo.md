@@ -8,6 +8,8 @@ Read all files referenced by the invoking prompt's execution_context before star
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 <step name="init_context">
 Load todo context:
 
@@ -154,7 +156,7 @@ files:
 <step name="update_state">
 If `{planning_root}/STATE.md` exists (`{planning_root}`: the active scope's root, from `planning.inspect`):
 
-1. Re-run `gsd_run query init.todos ${GSD_WS:+--ws=${GSD_WS##* }}` (same workstream flag as the first call) to get a fresh, post-write JSON snapshot (the count and rendering must reflect the change just made).
+1. Re-run `: "${GSD_WS?}"; gsd_run query init.todos ${GSD_WS:+--ws=${GSD_WS##* }}` (same workstream flag as the first call) to get a fresh, post-write JSON snapshot (the count and rendering must reflect the change just made).
 2. **Fail-safe check (#2618):** if the JSON failed to parse, or `pending_read_ok` is not `true`, or `pending_todos_markdown` is not a string, do NOT touch the "### Pending Todos" section — leave it exactly as-is and continue to the next step. A partial or malformed `init.todos` result must never overwrite a good existing section.
 3. Otherwise, replace the entire body of "### Pending Todos" (under "## Accumulated Context") with the literal value of `pending_todos_markdown` — verbatim, one bullet per pending todo already rendered and length-capped by `init.todos`. Do not reformat, re-wrap, re-order, or hand-edit the bullets; do not append to the old body — replace it wholesale (this is what makes an old run-on-sentence section get superseded cleanly with no migration step).
 </step>
@@ -163,9 +165,10 @@ If `{planning_root}/STATE.md` exists (`{planning_root}`: the active scope's root
 Commit the todo and any updated state:
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs: capture todo - [title]" --files .planning/todos/pending/[filename] "${PLANNING_ROOT}/STATE.md"
+gsd_run query commit "docs: capture todo - [title]" --files .planning/todos/pending/[filename] "${PLANNING_ROOT}/STATE.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Tool respects `commit_docs` config and gitignore automatically.

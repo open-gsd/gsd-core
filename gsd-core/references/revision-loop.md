@@ -2,6 +2,8 @@
 
 Standard pattern for iterative agent revision with feedback. Used when a checker/validator finds issues and the producing agent needs to revise its output.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ---
 
 ## Pattern: Check-Revise-Escalate (max 3 iterations)
@@ -149,7 +151,7 @@ so they restate the operative rules inline; this section is the authority they m
    `<decisions>`, outside Claude's Discretion, as the next unused `D-NN` in the template's bullet
    form `- **D-NN:** <ruling>` (the form `gsd-core/templates/context.md` uses, which the step 13a
    gate reads), and commit CONTEXT.md at once
-   (`gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs({phase}): record research rulings" --files {context_path}`;
+   (`: "${GSD_WS?}"; gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs({phase}): record research rulings" --files {context_path}`;
    `GSD_WS` is the `--ws <name>` this workflow parsed, `""` for the root): the planner's Step 6 commit
    does not run when the loop escalates. The re-spawned planner cites it in RESEARCH.md and in the
    `<action>` of the task that implements it. With no CONTEXT.md there is nowhere to record, so the

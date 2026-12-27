@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * Regression coverage for #4466 (carried through #5164, epic #5056 Phase 7):
  * quick.md's post-execute review scoping step must not fold commits that

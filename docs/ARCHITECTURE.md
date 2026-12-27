@@ -533,7 +533,7 @@ The installer (`bin/install.js`, ~10,700 lines) handles:
 6. **Settings integration** — Registers hooks in runtime's `settings.json`
 7. **Patch backup** — Since v1.17, backs up locally modified files to `gsd-local-patches/` for `/gsd-update --reapply`
 8. **Manifest tracking** — Writes `gsd-file-manifest.json` for clean uninstall. The manifest also records which `runtime` and which `scope` (`global`/`local`) wrote it, under a `manifestVersion` schema field, so a reader can answer "which surfaces are installed, at which scopes" without inferring it from the directory the file sits in ([ADR 2866](adr/2866-install-surface-resolution.md), #2872). Manifests written before that carry no such fields and are read without error — no reinstall is required. See [Installer Migrations → File Manifest](installer-migrations.md#file-manifest)
-9. **Uninstall mode** — `--uninstall` removes all GSD files, hooks, and settings
+9. **Uninstall mode** — `--uninstall` removes all GSD files, hooks, and settings. A hook counts as GSD's only when its command calls a GSD script and does nothing else; a hook that only names one, or calls a GSD script that exists in another folder, is kept and, for `settings.json` and Codex, reported.
 
 `install-file-plan.cjs` lists the files an install writes, section by section (`createInstallPlan`),
 and applies the copy entries (`applyPlannedFiles`). The installer calls the same planners where it

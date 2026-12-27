@@ -713,7 +713,7 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
     const r = requireExited(runHook('-c', [script], {
       interpreter: 'bash',
       cwd: work,
-      env: { ...process.env, ARGV_LOG: log, STUB_INIT: '', ...env },
+      env: { ...process.env, GSD_WS: '', ARGV_LOG: log, STUB_INIT: '', ...env },
     }), 'workflow stub');
     const raw = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
     const calls = raw.split(RS).filter(Boolean).map((rec) => rec.split(US).slice(0, -1));

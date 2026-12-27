@@ -65,11 +65,14 @@ Context files are resolved inside the workflow (`init quick`) and delegated via 
 
 **Slug validation (for status and resume):** A slug is 1-60 characters, each one of `[a-z0-9-]`, and does not start with `-`. If SLUG is empty, longer than 60 characters, starts with `-`, or holds any other character (uppercase, `.`, `/`, whitespace or anything else), output "Invalid session slug." and stop. Never strip characters to make a slug fit: `Fix-Login` is refused, not looked up as `ix-ogin`.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ## LIST subcommand
 
 When SUBCMD=list:
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd-tools query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 ls -d "${PLANNING_ROOT}"/quick/*/  2>/dev/null
@@ -79,6 +82,7 @@ For each directory found:
 - Check if PLAN.md exists
 - Check if SUMMARY.md exists; if so, read `status` from its frontmatter via:
   ```bash
+  : "${GSD_WS?}"
   PLANNING_ROOT=$(gsd-tools query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
   : "${PLANNING_ROOT:?}"
   gsd-tools query frontmatter.get "${PLANNING_ROOT}/quick/{dir}/SUMMARY.md" status
@@ -116,6 +120,7 @@ When SUBCMD=status and SLUG is set (already validated):
 
 Look the task up by its exact slug, the same lookup `resume` uses (never a `*-{SLUG}` glob):
 ```bash
+: "${GSD_WS?}"
 STATUS_INIT=$(gsd-tools query init.quick ${GSD_WS:+--ws=${GSD_WS##* }} --resume "{SLUG}")
 ```
 
@@ -146,6 +151,7 @@ When SUBCMD=resume and SLUG is set (already validated):
    `{quick_id}-{SLUG}` (or a legacy `YYYYMMDD-{SLUG}` or three-digit `NNN-{SLUG}`), returns that task's own `quick_id`, `slug`,
    `task_dir` and `branch_name`, and never allocates a new id:
    ```bash
+   : "${GSD_WS?}"
    RESUME_INIT=$(gsd-tools query init.quick ${GSD_WS:+--ws=${GSD_WS##* }} --resume "{SLUG}")
    ```
 2. If the command fails, print its message and stop. It fails when no task has that slug

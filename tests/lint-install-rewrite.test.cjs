@@ -192,10 +192,11 @@ describe('#6054 scan', () => {
     for (const runtime of ['codex', 'pi']) {
       for (const text of texts) {
         assert.deepEqual(check.scanText(text, runtime, NAMES),
-          [{ line: 1, found: '/gsd-review', expected: '/gsd:review in the source' }], text);
+          [{ line: 1, found: '/gsd-review', expected: '`/gsd:review` in the source, or a path that does not start with a star' }], text);
       }
     }
     for (const text of texts) assert.deepEqual(check.scanText(text, 'claude', NAMES), [], text);
+    for (const runtime of ['codex', 'pi']) assert.deepEqual(check.scanText('/gsd-review*.{md,err}', runtime, NAMES), []);
   });
 
   test('the colon form converts behind any star, and one left over is a finding', () => {
@@ -214,7 +215,7 @@ describe('#6054 scan', () => {
 
   test('a mention closed by `*.` is read, and a `$` form behind a star of a path is mangled', () => {
     assert.deepEqual(check.scanText('*/gsd-review*.', 'codex', NAMES),
-      [{ line: 1, found: '/gsd-review', expected: '/gsd:review in the source' }]);
+      [{ line: 1, found: '/gsd-review', expected: '`/gsd:review` in the source, or a path that does not start with a star' }]);
     assert.deepEqual(check.scanText('/gsd-review*.md', 'codex', NAMES), []);
     for (const runtime of ['claude', 'pi']) {
       assert.deepEqual(check.scanText('rm -rf skills/*$gsd-review', runtime, NAMES),
@@ -353,6 +354,36 @@ process.stdout.write(JSON.stringify({
       for (const surface of ['capability texts', 'smart-entry menu', 'health advice']) {
         assert.match(result.stderr, new RegExp(`^codex/${scope} ${surface}:\\d+: found /gsd-quick, expected \\$gsd-quick$`, 'm'));
       }
+    }
+  });
+
+  test('#6053: a read of a stamped setting that the installer does not recognize is a finding', (t) => {
+    const read = (args, fallback) => `X=$(gsd_run query config-get ${args} 2>/dev/null${fallback})`;
+    const ws = '${GSD_WS:+--ws=${GSD_WS##* }}';
+    const text = [
+      read(`runtime --default claude --raw ${ws}`, ' || echo "claude"'),
+      read('workflow.use_worktrees --raw', ' || echo "true"'),
+      read(`workflow.use_worktrees --raw ${ws}`, ''),
+      'Run `gsd_run query config-get workflow.use_worktrees`.',
+      read('runtime --raw --default claude', ' || echo "claude"'),
+      read('workflow.use_worktrees --raw --ws a', ' || echo "true"'),
+      // A continued line, a quoted key and an option before the key.
+      'X=$(gsd_run query config-get \\',
+      '  runtime --default claude --raw 2>/dev/null || echo "claude")',
+      read('"runtime" --default claude --raw', ' || echo "claude"'),
+      read('--raw runtime', ' || echo "claude"'),
+      // Each read by itself: a recognized one does not cover the next.
+      `${read('runtime --default claude --raw', ' || echo "claude"')}; ${read('runtime --raw', ' || echo "claude"')}`,
+      `${read('workflow.use_worktrees --raw', '')} || true`,
+      // No key: with two ways to read each pair, the check would never end.
+      read(`${'--a ${GSD_WS}} '.repeat(60)}x`, ''),
+      read('--raw ${GSD_WS} runtime', ' || echo "claude"'),
+    ].join('\n');
+    const result = run(t, installerInBothScopes('.claude', { 'gsd-core/workflows/x.md': text }));
+    assert.equal(result.exitCode, 1, result.stderr);
+    for (const scope of ['global', 'local']) {
+      const lines = [...result.stderr.matchAll(new RegExp(`^claude/${scope} .*/x\\.md:(\\d+): unrecognized_setting_read`, 'gm'))];
+      assert.deepEqual(lines.map((m) => m[1]), ['5', '6', '7', '9', '10', '11', '14'], result.stderr);
     }
   });
 
