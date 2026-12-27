@@ -1492,7 +1492,7 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
       home: dir,
       override: {
         FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md'), CONSULTED: consulted,
-        FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: '1',
+        FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: '1', GSD_WS: '',
       },
     });
     for (const fence of stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results')) {
@@ -1523,7 +1523,7 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
   function commitsOf(dir, src, step, marker, override, interpreter = 'bash') {
     const commits = path.join(dir, 'commits');
     const fence = stepFences(fs.readFileSync(src, 'utf8'), step).find((f) => f.includes(marker));
-    const env = isolatedEnv({ home: dir, override: { COMMIT_DOCS: 'true', ...override, COMMITS: commits } });
+    const env = isolatedEnv({ home: dir, override: { COMMIT_DOCS: 'true', GSD_WS: '', ...override, COMMITS: commits } });
     const script = `gsd_run() { [ "$2" != commit ] || printf '%s\\n' "$@" >> "$COMMITS"; }\n${fence}`;
     const r = runHook('-c', [script], { interpreter, env });
     requireExited(r, step);
