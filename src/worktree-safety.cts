@@ -63,15 +63,19 @@ function worktreeFlags(args: string[], verb: string, writeErr: (s: string) => vo
 // remote, stalled NFS mount, etc.).  Callers can override via deps.timeout.
 const DEFAULT_GIT_TIMEOUT_MS = 10000;
 
-// #4721: the wave's `git merge --no-ff` is the one call in this module that runs
+// #4721: the wave's `git merge --no-ff` is one call in this module that runs
 // the commit-family hooks (`pre-merge-commit`, `prepare-commit-msg`,
 // `commit-msg`, `post-merge`), and a repo whose pre-merge hook is a test-suite
 // gate routinely runs for minutes. That is hook runtime, not "git stalling", so
 // the merge gets its own budget instead of inheriting DEFAULT_GIT_TIMEOUT_MS —
-// raising the shared default would be the wrong lever, because every other
-// caller in the module is exactly what the 10 s comment above describes.
+// raising the shared default would be the wrong lever, because the other
+// callers in the module are exactly what the 10 s comment above describes.
 // (`worktree add` runs `post-checkout` and every ref update runs
 // `reference-transaction`; those are plumbing-cheap and stay on the default.)
+// The second exception is `git worktree remove`: since #7639 every removal in
+// this module goes through `removeWorktree` -> `runWatchedGit` (#7318), which
+// watches the folder being removed with a stall limit (`REMOVE_STALL_MS`) but
+// no total time limit, so it does not inherit DEFAULT_GIT_TIMEOUT_MS either.
 // Callers override via deps.mergeTimeoutMs.
 const DEFAULT_MERGE_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -2736,8 +2740,10 @@ interface WorktreeCreateResult {
 }
 
 /**
- * Best-effort bounded rollback of a partial/orphaned worktree (#2584 FIX 3,
- * scope narrowed by FIX 5). Invoked ONLY when a `git worktree add` TIMED OUT
+ * Best-effort rollback of a partial/orphaned worktree (#2584 FIX 3,
+ * scope narrowed by FIX 5; it is not bounded by a total time budget — the
+ * rollback's `git worktree remove` runs watched with a stall limit only, see
+ * `removeWorktree`). Invoked ONLY when a `git worktree add` TIMED OUT
  * mid-operation — a SIGTERM'd `add` can leave a `.git/worktrees/<name>` admin
  * entry / directory on disk that got past validation into the file checkout,
  * so the partial is genuinely THIS call's own creation and is safe to
