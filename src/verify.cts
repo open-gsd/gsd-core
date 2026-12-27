@@ -2557,9 +2557,9 @@ function repairFixText(slash: (name: string) => string, action: string): string 
     case REMEDY_ACTION.CREATE_CONFIG:
       return `Run ${slash('health')} --repair to create with defaults`;
     case REMEDY_ACTION.RESET_CONFIG:
-      return `Run ${slash('health')} --repair to reset to defaults`;
+      return 'Repair config.json by hand or restore it from git';
     case REMEDY_ACTION.REGENERATE_STATE:
-      return `Run ${slash('health')} --repair to regenerate`;
+      return 'Restore STATE.md from git';
     case REMEDY_ACTION.ADD_NYQUIST_KEY:
     case REMEDY_ACTION.ADD_AI_INTEGRATION_PHASE_KEY:
       return `Run ${slash('health')} --repair to add key`;

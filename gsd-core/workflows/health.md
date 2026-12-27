@@ -157,7 +157,7 @@ Errors: N | Warnings: N | Info: N
 ## Errors
 
 - [E001] config.json: JSON parse error at line 5
-  Fix: Run /gsd:health --repair to reset to defaults
+  Fix: Repair config.json by hand or restore it from git
 
 - [E002] PROJECT.md not found
   Fix: Run /gsd:new-project to create
