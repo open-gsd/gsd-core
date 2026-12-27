@@ -487,8 +487,10 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   name's place: the word `milestone`, or a template slot such as `[Name]`, with nothing but brackets, punctuation and
   status words around it. The scope is not lowered: `phases clear` chooses an archive folder by it. A test on
   "starts with milestone" was rejected, because it discards names such as `milestone-tracking`. A stored name
-  is dropped only when it is the bare word `milestone`: `Milestone (Payments rewrite)` may be a name someone chose. So
-  a placeholder that an earlier write stored stays until the ROADMAP heading has a real name.
+  is restored only when it is not the bare word `milestone`: `Milestone (Payments rewrite)` may be a name someone chose.
+  The bare word is the template placeholder and is skipped there, but the generic carry-forward loop copies a stored
+  `milestone` back while the ROADMAP heading gives no real name, so a placeholder that an earlier write stored stays
+  until the heading has a real name (#7741).
 
 **Amendment 7 (2026-12-26) — `advance-plan` takes its position from the plan files (#7460, #3830).** The command
 added one to the number in STATE.md, so a wrong number stayed wrong. The owner decided on 2026-12-24: correct the text

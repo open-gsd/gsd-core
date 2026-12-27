@@ -4748,7 +4748,8 @@ function syncStateFrontmatter(
 
   // #948/#2135/#7459: a stored `milestone_name` and its version stay when the
   // derive gives no name. A stored bare `milestone` is the template placeholder
-  // and is not kept.
+  // and is not restored here; the carry-forward loop below still copies it back
+  // while the ROADMAP heading gives no real name (#7741).
   if (
     !looksLikeMilestoneName(derivedFm['milestone_name']) &&
     existingFm['milestone_name'] &&
