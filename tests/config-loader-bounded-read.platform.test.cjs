@@ -1177,13 +1177,13 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
   // [label, module, expression over `m` (the module) and `cwd`]. Errors are swallowed in the
   // child: only a hang matters here, the reader's own degraded result is pinned where noted.
   const LIB_ROWS = [
-    ['gap-checker readGate', 'gap-checker', 'm.runGapAnalysis(cwd, "1")'],
+    ['gap-checker readGate', 'gap-checker', 'm.runGapAnalysis(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), "1")'],
     ['graphify resolveGraphLocation (graphifyQuery)', 'graphify', 'm.graphifyQuery(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), "x")'],
     ['graphify graphifyBuild', 'graphify', 'm.graphifyBuild(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd))'],
     ['estimate-cli readSmartZoneBudget', 'estimate-cli', 'm.readSmartZoneBudget(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd))'],
     ['cmdPhaseComplete auto-prune read', 'phase', 'm.cmdPhaseComplete(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), "1", false)'],
     ['health-diagnostic repair (addNyquistKey)', 'health-diagnostic',
-      'm.applyRepairs(cwd, [{ code: "W005", remedy: { action: "addNyquistKey", risk: "safe" } }], true, false)'],
+      'm.applyRepairs(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), [{ code: "W005", remedy: { action: "addNyquistKey", risk: "safe" } }], true, false)'],
     ['roadmap-upgrade computeMigrationPlan', 'roadmap-upgrade', 'm.computeMigrationPlan(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), {})'],
     ['roadmap-upgrade computeBracketPlan', 'roadmap-upgrade',
       'm.computeMigrationPlan(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), { convention: "bracket" })'],
@@ -1192,7 +1192,7 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     ['capability-writer setCapabilityState', 'capability-writer', 'm.setCapabilityState(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), { id: "x", enabled: true })'],
     ['configuration migrateOnDisk', 'configuration', 'm.migrateOnDisk(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd, { explicit: cwd }), require("node:path").join(cwd, ".planning", "config.json"))'],
     ['project-context resolveProjectContext', 'project-context', 'm.resolveProjectContext(require("node:path").join(cwd, "sub", "dir"))'],
-    ['planning-snapshot buildConfigField', 'planning-snapshot', 'm.buildPlanningSnapshot(cwd)'],
+    ['planning-snapshot buildConfigField', 'planning-snapshot', 'm.buildPlanningSnapshot(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd))'],
     ['phase-locator phaseDirectoryOptions', 'phase-locator', 'm.phaseDirectoryOptions(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd))'],
     ['stale-bake-guard _readRuntimeConfig (warnIfStaleBake)', 'stale-bake-guard', 'm.warnIfStaleBake(cwd)'],
     ['install-model-override-resolver readGsdEffectiveModelOverrides', 'install-model-override-resolver',
