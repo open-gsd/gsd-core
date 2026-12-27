@@ -249,7 +249,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     fs.writeFileSync(path.join(ws('ws4'), 'config.json'), '{"commit_docs": 0}\n'); // the commit policy reads every falsy value as off
     fs.writeFileSync(path.join(ws('ws5'), 'config.json'), '{"commit_docs": null}\n');
     fs.writeFileSync(path.join(ws('ws6'), 'config.json'), '{"commit_docs": ""}\n');
-    // The project-and-workstream shape `planningDir(cwd, ws, project)` builds: the path-to-scope parse must split it the same way.
+    // The project-and-workstream shape `planningDir(ctx, ws, project)` builds: the path-to-scope parse must split it the same way.
     for (const [name, config] of [['pWsOut', '{"commit_docs": false}\n'], ['pWsIn', '{"commit_docs": true}\n']]) {
       const dir = path.join(project('pA'), 'workstreams', name);
       fs.mkdirSync(dir, { recursive: true });
