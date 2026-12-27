@@ -216,6 +216,17 @@ describe('E005 — config.json invalid JSON', () => {
     assert.equal(diagnostic.message, 'config.json: the file is not valid UTF-8');
   });
 
+  test('a non-UTF-8 config.json still parses, so value rules see it and E005 reports only the encoding (#7763)', (t) => {
+    const cwd = createTempDir('gsd-7763-e005-utf8-value-');
+    t.after(() => cleanup(cwd));
+    writeRawConfig(cwd, Buffer.from('{"phase_naming":"custom","note":"\xff"}', 'latin1'));
+
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
+    const [diagnostic] = ruleFor('E005').check(snapshot);
+    assert.equal(diagnostic.message, 'config.json: the file is not valid UTF-8');
+    assert.equal(snapshot.config.value['phase_naming'], 'custom');
+  });
+
   for (const action of ['ADD_NYQUIST_KEY', 'ADD_AI_INTEGRATION_PHASE_KEY']) {
     for (const [label, workflow] of [['a string', 'x'], ['an array', ['a']], ['a number', 7], ['null', null]]) {
       test(`${action} leaves a config.json whose workflow is ${label} unchanged and says why`, (t) => {

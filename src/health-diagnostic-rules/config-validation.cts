@@ -90,10 +90,14 @@ function checkW003(snapshot: PlanningSnapshot): Diagnostic[] {
 // unusable" contract (planning-snapshot.cts) — the same
 // discriminator that separates this from W003's "absent" case. `unusable`
 // says why when it is not a syntax error: unreadable, not UTF-8, or no JSON
-// object (#7517).
+// object (#7517). Since #7763 a file with non-UTF-8 bytes still parses to a
+// value; E005 fires on its `unusable` marker while the value-only rules run.
 
 function checkE005(snapshot: PlanningSnapshot): Diagnostic[] {
-  if (!snapshot.config.exists || snapshot.config.value !== null) return [];
+  if (!snapshot.config.exists) return [];
+  // #7763: a parsed config with non-UTF-8 bytes keeps its value and still reports
+  // the encoding problem here, separately from the value-only rules.
+  if (snapshot.config.value !== null && snapshot.config.unusable === undefined) return [];
   const { unusable } = snapshot.config;
   return [
     {

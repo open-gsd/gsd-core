@@ -614,6 +614,21 @@ describe('config field (Phase 11, #3309, matrix rows 1-3)', () => {
     assert.deepStrictEqual(snap.config, { value: null, scope: SCOPE.UNREADABLE, exists: true });
     assert.strictEqual(emitted, 1, 'present-but-unparseable config.json is corruption — exactly one CONFIG_UNREADABLE diagnostic');
   });
+
+  test('row 3b: non-UTF-8 config.json keeps its parsed value and reports the encoding separately (#7763)', (t) => {
+    const cwd = createTempDir('gsd-7763-cfg3b-');
+    t.after(() => cleanup(cwd));
+    writeRawConfig(cwd, Buffer.from('{"phase_naming":"custom","note":"\xff"}', 'latin1'));
+
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
+    assert.deepStrictEqual(snap.config, {
+      value: { phase_naming: 'custom', note: '\uFFFD' },
+      scope: SCOPE.COMPLETE,
+      exists: true,
+      unusable: 'the file is not valid UTF-8',
+    });
+    assert.strictEqual(emitted, 0, 'the loader applies this config — no CONFIG_UNREADABLE diagnostic');
+  });
 });
 
 describe('agentInstall field (Phase 11, #3309, matrix rows 4-5)', () => {
