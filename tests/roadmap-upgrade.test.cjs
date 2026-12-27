@@ -410,7 +410,7 @@ describe('roadmap upgrade rollback (#1542)', () => {
 // zero phase directories on disk got its headings rewritten while config
 // stayed unset. Fixed by activating on `roadmapEdits.length > 0 ||
 // phases.length > 0` for both targets.
-function makeGitignoredPlanningRepo(dir) {
+function makeGitignoredPlanningRepo(dir, { commitPlanning = false } = {}) {
   fs.writeFileSync(path.join(dir, '.gitignore'), '.planning/\n');
   fs.writeFileSync(path.join(dir, 'README.md'), '# tracked\n');
   const git = (argv) => gitOrThrow(argv, { cwd: dir });
@@ -419,6 +419,7 @@ function makeGitignoredPlanningRepo(dir) {
   git(['config', 'user.name', 't']);
   git(['config', 'commit.gpgsign', 'false']);
   git(['add', '-A']);
+  if (commitPlanning) git(['add', '-f', '.planning']);
   git(['commit', '-m', 'initial']);
 }
 
@@ -1380,7 +1381,8 @@ describe('roadmap upgrade with a config.json it cannot use (#7517)', () => {
     fs.writeFileSync(path.join(planning, 'phases', '01-alpha', '01-01-PLAN.md'), '# Plan\n');
     if (config === FOLDER) fs.mkdirSync(path.join(planning, 'config.json'));
     else if (config !== null) fs.writeFileSync(path.join(planning, 'config.json'), config);
-    makeGitignoredPlanningRepo(dir);
+    // Keep .planning tracked so untracked files left in it (like stale locks) make the tree dirty.
+    makeGitignoredPlanningRepo(dir, { commitPlanning: true });
     return { dir, planning, configPath: path.join(planning, 'config.json') };
   }
 
