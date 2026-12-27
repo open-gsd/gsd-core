@@ -696,12 +696,12 @@ The commands above cover the most common day-to-day flows. Every command listed 
 
 These six skills exist primarily for the model to perform two-stage hierarchical routing across 60+ skills. You can invoke them directly when you want to browse a category interactively.
 
-- **`/gsd-context`** — Codebase intelligence routing (map, graphify, docs, learnings, mempalace).
-- **`/gsd-ideate`** — Exploration / capture routing (explore, sketch, spike, spec, capture).
-- **`/gsd-manage`** — Configuration and workspace routing (workstreams, thread, update, ship, inbox).
-- **`/gsd-project`** — Project-lifecycle routing (milestones, audits, summary).
-- **`/gsd-quality`** — Quality-gate routing (code review, debug, audit, security, eval, ui).
-- **`/gsd-workflow`** — Phase-pipeline routing (discuss, plan, execute, verify, phase, progress).
+- **`/gsd:ns-context`** — Codebase intelligence routing (map, graphify, docs, learnings, mempalace).
+- **`/gsd:ns-ideate`** — Exploration / capture routing (explore, sketch, spike, spec, capture).
+- **`/gsd:ns-manage`** — Configuration and workspace routing (workstreams, thread, update, ship, inbox).
+- **`/gsd:ns-project`** — Project-lifecycle routing (milestones, audits, summary).
+- **`/gsd:ns-review`** — Quality-gate routing (code review, debug, audit, security, eval, ui).
+- **`/gsd:ns-workflow`** — Phase-pipeline routing (discuss, plan, execute, verify, phase, progress).
 
 ## Files & Structure
 

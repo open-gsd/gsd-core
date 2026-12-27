@@ -334,12 +334,12 @@ Every command below is also a live `/gsd-*` slash command, grouped by purpose.
 
 Six skills for two-stage hierarchical routing across 60+ skills; invoke directly to browse a category interactively:
 
-- **`/gsd-context`** — Codebase intelligence (map, graphify, docs, learnings, mempalace).
-- **`/gsd-ideate`** — Exploration/capture (explore, sketch, spike, spec, capture).
-- **`/gsd-manage`** — Configuration/workspace (workstreams, thread, update, ship, inbox).
-- **`/gsd-project`** — Project-lifecycle (milestones, audits, summary).
-- **`/gsd-quality`** — Quality gates (code review, debug, audit, security, eval, ui).
-- **`/gsd-workflow`** — Phase pipeline (discuss, plan, execute, verify, phase, progress).
+- **`/gsd:ns-context`** — Codebase intelligence (map, graphify, docs, learnings, mempalace).
+- **`/gsd:ns-ideate`** — Exploration/capture (explore, sketch, spike, spec, capture).
+- **`/gsd:ns-manage`** — Configuration/workspace (workstreams, thread, update, ship, inbox).
+- **`/gsd:ns-project`** — Project-lifecycle (milestones, audits, summary).
+- **`/gsd:ns-review`** — Quality gates (code review, debug, audit, security, eval, ui).
+- **`/gsd:ns-workflow`** — Phase pipeline (discuss, plan, execute, verify, phase, progress).
 
 ## Files & Structure
 

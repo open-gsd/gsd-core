@@ -69,12 +69,14 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 # --override-gate is appended ONLY by the autonomous --converge dispatch (#4600); it must be
 # matched token-anchored so no other argument can carry it in.
 if echo "$GSD_ARGS" | grep -qE '(^|[[:space:]])--override-gate([[:space:]]|$)'; then
   CONVERGENCE_ENABLED="override"
 else
-  CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --raw 2>/dev/null || echo "false")
+  CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 fi
 ```
 
@@ -100,6 +102,8 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 # Reviewer flags are DERIVED from the declared lane roster (#2800/#2272), never hand-listed.
 # Three surfaces used to enumerate them independently and had drifted: --coderabbit was missing
 # from all three, --qwen/--cursor/--kimi-code from this one, and the old unanchored
@@ -108,7 +112,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 # This block must stay AFTER the launcher preamble (below) because it calls `gsd_run` —
 # do not move it back above the preamble in a future edit.
 REVIEWER_FLAGS=""
-for REVIEW_FLAG in $(gsd_run review-lane flags) --all; do
+for REVIEW_FLAG in $(gsd_run review-lane flags ${GSD_WS:+--ws=${GSD_WS##* }}) --all; do
   if echo "$GSD_ARGS" | grep -qE "(^|[[:space:]])${REVIEW_FLAG}([[:space:]]|$)"; then
     REVIEWER_FLAGS="$REVIEWER_FLAGS $REVIEW_FLAG"
   fi
@@ -128,7 +132,7 @@ done
 # unconfigured users (#2315 AC3). REVIEWER_DISPLAY mirrors the resolved value
 # so the startup banner reflects what will actually run (#2315 AC4).
 if [ -z "$REVIEWER_FLAGS" ]; then
-  DEFAULT_REVIEWERS_JSON=$(gsd_run query config-get review.default_reviewers 2>/dev/null || echo "")
+  DEFAULT_REVIEWERS_JSON=$(gsd_run query config-get review.default_reviewers ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
   if ! command -v jq >/dev/null 2>&1; then
     # Without jq the configured default cannot be read: fail safe with --codex and say why (#2315).
     echo "WARNING: jq not on PATH — cannot read review.default_reviewers; falling back to --codex (#2315)" >&2
@@ -271,14 +275,18 @@ Run this pass unless `plan_review.source_grounding` is `false`. It verifies ever
    - `grep` — ripgrep / Read the source; confirm the name appears as a real declaration.
    - `intel` — consult `.planning/intel/API-SURFACE.md` / `api-map.json` (only when `intel.enabled`).
    Record one verdict per symbol: **VERIFIED** (quote `file:line`), **MISSING** (adapter can check this language/kind and the symbol is absent), **AMBIGUOUS** (multiple candidates), or **UNCHECKABLE** (adapter cannot analyze this language/kind — e.g. non-JS under `intel`, or any signature under `grep`). Never treat UNCHECKABLE as verified or missing.
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 4a. **Resolve effective authority** (deterministic — replaces manual `intel.enabled` reasoning):
    ```bash
-   EFFECTIVE_AUTHORITY=$(gsd_run drift-guard authority --raw)
+   : "${GSD_WS?}"
+   EFFECTIVE_AUTHORITY=$(gsd_run drift-guard authority --raw ${GSD_WS:+--ws=${GSD_WS##* }})
    ```
 4. **Severity & gating** — classify each symbol's verdict using the seam (do not apply the table manually):
    ```bash
+   : "${GSD_WS?}"
    # For each symbol, e.g.:
-   RESULT=$(gsd_run drift-guard severity --status <verdict> --authority "$EFFECTIVE_AUTHORITY")
+   RESULT=$(gsd_run drift-guard severity --status <verdict> --authority "$EFFECTIVE_AUTHORITY" ${GSD_WS:+--ws=${GSD_WS##* }})
    # $RESULT is JSON: {"severity":"…","hardBlock":true|false}
    ```
    - `hardBlock: true` (HIGH at authority `lsp`/`scip`) — stops the review cycle immediately; do not proceed until the plan author resolves the missing symbol.
@@ -631,24 +639,15 @@ After plan-phase completes → go back to **step 5a** (review again).
 </process>
 
 <success_criteria>
-- [ ] Config gate checked before running — exits with enable instructions if workflow.plan_review_convergence is false (an explicit `--override-gate` dispatch — how `/gsd:autonomous --converge` invokes this workflow — bypasses it for that run, #4600)
 - [ ] Initial planning via inline Skill("gsd-plan-phase") if no plans exist — NOT wrapped in Agent() (bug #936: depth-1 Agent has no Agent tool)
 - [ ] Review via Agent → Skill("gsd-review") — isolated Agent is correct; gsd-review is a Bash leaf with no sub-agent spawns; {GSD_WS} forwarded
 - [ ] Replan via inline Skill("gsd-plan-phase --reviews") — NOT wrapped in Agent(); inline lets plan-phase spawn gsd-planner/gsd-plan-checker at depth 1
 - [ ] A plan-phase run that prints `PLANNING STOPPED` (step 4 or 5d) ends this run without converging and displays the replan line; a later run skips step 4 while the plans it left exist
 - [ ] A plan-phase chain that reports a stopped execute-phase run (step 4 or 5d) ends this run: no review, no replan
-- [ ] Orchestrator only does: init, config gate, loop control, parse CYCLE_SUMMARY for HIGH and actionable non-HIGH counts, stall detection, escalation
 - [ ] HIGH and actionable non-HIGH counts extracted from review agent's CYCLE_SUMMARY return message (not by grepping REVIEWS.md)
 - [ ] Review agent prompt passes `--cycle-summary` to gsd-review and states the `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` return shape; the counting rules (the resolved/unresolved definitions, the actionable classification and the consensus gate) are owned by gsd-review's `cycle_summary` step and are not restated here (#4617)
-- [ ] `--on-escalation` accepts only `ask` (default) or `exit`; any other value is refused before cycle 1 (#4617)
 - [ ] With `--on-escalation=exit`: at max cycles nothing is asked, no state is written, and the run ends with the CYCLE_SUMMARY line, both concern sections and `CONVERGENCE_STATUS: open_conflicts|stalled|max_cycles`; a converged run ends with `CONVERGENCE_STATUS: converged` (#4617)
-- [ ] Abort with clear error if CYCLE_SUMMARY is absent; distinguish malformed from absent
-- [ ] Warn if HIGH_COUNT > 0 but ## Current HIGH Concerns section is absent from return message
-- [ ] Abort with clear error if current_actionable is absent or malformed
-- [ ] Warn if ACTIONABLE_COUNT > 0 but ## Current Actionable Non-HIGH Concerns section is absent from return message
 - [ ] The review Agent fully completes gsd-review before returning (plan-phase runs inline — no Agent wrap)
 - [ ] Loop exits on: no HIGH concerns, no actionable non-HIGH concerns, and OPEN_CONFLICTS == 0 (converged) OR max cycles (escalation)
 - [ ] OPEN_CONFLICTS read from REVIEWS.md and evaluated BEFORE the converged branch writes state or prints the banner
-- [ ] Stall detection reported when total unresolved review concern count is not decreasing
-- [ ] STATE.md updated on convergence completion
 </success_criteria>

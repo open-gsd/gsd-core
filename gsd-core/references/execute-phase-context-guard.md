@@ -4,7 +4,9 @@
    degradation signals in `gsd-core/references/context-budget.md`. Signs of POOR tier (70%+):
    increasing vagueness, skipped steps, silent partial completion.
 
-   Get the mode: `gsd_run query config-get workflow.context_guard_mode --raw --default warn ${GSD_WS:+--ws=${GSD_WS##* }}`.
+   Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
+   Get the mode: `: "${GSD_WS?}"; gsd_run query config-get workflow.context_guard_mode --raw --default warn ${GSD_WS:+--ws=${GSD_WS##* }}`.
 
    | Tier | `warn` (default) | `auto` | `off` |
    |------|-----------------|--------|-------|

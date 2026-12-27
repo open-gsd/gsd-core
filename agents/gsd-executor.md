@@ -45,9 +45,10 @@ Load execution context:
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 
-If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 Set `PHASE` to the prompt's phase number, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Write the values this file sets into each block that reads them.
 ```bash
+: "${GSD_WS?}"
 INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
@@ -273,9 +274,10 @@ Do NOT continue reading. Analysis without action is a stuck signal.
 Check if auto mode is active at executor start (chain flag or user preference):
 
 ```bash
-AUTO_CHAIN=$(gsd_run query config-get workflow._auto_chain_active --raw 2>/dev/null || echo "false")
-AUTO_CFG=$(gsd_run query config-get workflow.auto_advance --raw 2>/dev/null || echo "false")
-HUMAN_VERIFY_MODE=$(gsd_run query config-get workflow.human_verify_mode --default end-of-phase --raw 2>/dev/null || echo "end-of-phase")
+: "${GSD_WS?}"
+AUTO_CHAIN=$(gsd_run query config-get workflow._auto_chain_active --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+AUTO_CFG=$(gsd_run query config-get workflow.auto_advance --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+HUMAN_VERIFY_MODE=$(gsd_run query config-get workflow.human_verify_mode --default end-of-phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "end-of-phase")
 ```
 
 Auto mode is active if either `AUTO_CHAIN` or `AUTO_CFG` is `"true"`. Store the result for checkpoint handling below.
@@ -453,6 +455,7 @@ Prefer **relative paths** for Edit/Write in a worktree; an unavoidable absolute 
 **0. Pre-commit HEAD safety assertion (MANDATORY — #2924, #3819):**
 Assert HEAD is not the protected/default branch before committing (#3819). If drifted onto it, HALT — never self-recover via `git update-ref refs/heads/<protected>`:
 ```bash
+: "${GSD_WS?}"
 HEAD_REF=$(git symbolic-ref --quiet HEAD || echo "DETACHED")
 ACTUAL_BRANCH=$(git rev-parse --abbrev-ref HEAD)
 if [ "$HEAD_REF" = "DETACHED" ]; then
@@ -460,7 +463,7 @@ if [ "$HEAD_REF" = "DETACHED" ]; then
   exit 1
 fi
 # #3819: real default branch; override git.allow_default_branch_commits; else five-name fallback.
-IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$ACTUAL_BRANCH" 2>/dev/null) || IS_PROTECTED="__GSD_RUN_UNAVAILABLE__"
+IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$ACTUAL_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || IS_PROTECTED="__GSD_RUN_UNAVAILABLE__"
 if [ "$IS_PROTECTED" = "__GSD_RUN_UNAVAILABLE__" ] || [ -z "$IS_PROTECTED" ]; then
   if echo "$ACTUAL_BRANCH" | grep -Eq '^(main|master|develop|trunk|release/.*)$'; then
     IS_PROTECTED="true"
@@ -514,7 +517,8 @@ git add src/types/user.ts
 
 **If `sub_repos` is configured (non-empty array from init context):** Use `commit-to-subrepo` to route files to their correct sub-repo:
 ```bash
-gsd_run query commit-to-subrepo "{type}({phase}-{plan}): {concise task description}" --files file1 file2 ...
+: "${GSD_WS?}"
+gsd_run query commit-to-subrepo "{type}({phase}-{plan}): {concise task description}" ${GSD_WS:+--ws=${GSD_WS##* }} --files file1 file2 ...
 ```
 **0c. Plan commit ledger (#3968, single-repo — before the first commit):**
 Each Bash call is a FRESH shell, so the ledger persists on disk like the #3097 sentinel above
@@ -557,12 +561,6 @@ Intentional deletions (e.g., removing a deprecated file as part of the task) are
 
 <destructive_git_prohibition>
 **NEVER run `git clean` inside a worktree. This is an absolute rule with no exceptions.**
-
-When running as a parallel executor inside a git worktree, `git clean` treats files committed
-on the feature branch as "untracked" — because the worktree branch was just created and has
-not yet seen those commits in its own history. Running `git clean -fd` or `git clean -fdx`
-will delete those files from the worktree filesystem. When the worktree branch is later merged
-back, those deletions appear on the main branch, destroying prior-wave work (#2075, commit c6f4753).
 
 **Prohibited commands in worktree context:**
 - `git clean` (any flags — `-f`, `-fd`, `-fdx`, `-n`, etc.)
@@ -690,7 +688,7 @@ Or: "None - plan executed exactly as written."
 
 If any stubs exist, add a `## Known Stubs` section to the SUMMARY listing each stub with its file, line, and reason. These are tracked for the verifier to catch. Do NOT mark a plan as complete if stubs exist that prevent the plan's goal from being achieved — either wire the data or document in the plan why the stub is intentional and which future plan will resolve it.
 
-**Broken-windows ledger (issue #1950).** For each stub, skipped test, or unrun `<verify>` recorded above, ALSO append it to the cross-phase defect register at `.planning/WINDOWS.md`. The ledger accumulates across phases and blocks `/gsd:ship` while any entry is `open`, so a stub written here is visible at ship time even after the per-phase SUMMARY scrolls out of context. Append one entry per defect:
+**Broken-windows ledger (issue #1950).** For each stub, skipped test, or unrun `<verify>` recorded above, ALSO append it to the cross-phase defect register at `.planning/WINDOWS.md`. The ledger accumulates across phases and blocks `/gsd:ship` while any entry is `open`. Append one entry per defect:
 
 ```bash
 gsd_run windows append \
@@ -703,7 +701,7 @@ gsd_run windows append \
 
 Use `--kind skipped-test` for a `t.skip(...)` / `test.todo(...)` you left behind, `--kind unrun-verify` for a `<verify>` you could not run, or `--kind deviation` for a documented plan deviation. The full kind vocabulary: `stub | todo | fixme | skipped-test | lint-warning | unmet-truth | unrun-verify | deviation`.
 
-The ledger is **optional**: if `gsd_run windows append` returns `windows_ledger_missing` or `windows_ok` without writing, continue without error — population is best-effort and never blocks execution. Recording here is what makes the defect visible to the ship gate later; forgetting to record is the failure mode this ledger exists to prevent.
+The ledger is **optional**: if `gsd_run windows append` returns `windows_ledger_missing` or `windows_ok` without writing, continue without error — population is best-effort and never blocks execution.
 
 **Threat surface scan:** Before writing the SUMMARY, check if any files created/modified introduce security-relevant surface NOT in the plan's `<threat_model>` — new network endpoints, auth paths, file access patterns, or schema changes at trust boundaries. If found, add:
 
@@ -749,33 +747,35 @@ Set `PLAN`, `DURATION`, `TASK_COUNT`, `FILE_COUNT` and `DECISIONS` to the plan n
 
 ```bash
 # Update ROADMAP.md progress for this phase (plan counts, status). A decline stops here, before STATE.md moves.
-PROGRESS=$(gsd_run query roadmap.update-plan-progress "${PHASE_NUMBER}") && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE_NUMBER}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
+: "${GSD_WS?}"
+PROGRESS=$(gsd_run query roadmap.update-plan-progress "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE_NUMBER}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
 ```
 
 Then update STATE.md using `gsd-tools query` state handlers (named flags):
 
 ```bash
-gsd_run query state.advance-plan
-gsd_run query state.update-progress
-gsd_run query state.record-metric \
+: "${GSD_WS?}"
+gsd_run query state.advance-plan ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query state.update-progress ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query state.record-metric ${GSD_WS:+--ws=${GSD_WS##* }} \
   --phase "${PHASE}" --plan "${PLAN}" --duration "${DURATION}" \
   --tasks "${TASK_COUNT}" --files "${FILE_COUNT}"
 
 # --phase is required here: without it the verb falls back to STATE.md's global
 # pointer, which misattributes decisions when plans execute out of pointer order (#4763).
 for decision in "${DECISIONS[@]}"; do
-  gsd_run query state.add-decision --phase "${PHASE}" --summary "${decision}"
+  gsd_run query state.add-decision --phase "${PHASE}" --summary "${decision}" ${GSD_WS:+--ws=${GSD_WS##* }}
 done
 
 # Update session info (stopped-at, resume-file; timestamp set automatically).
 # Write `Blocked at` for `Completed` when this plan's SUMMARY says `status: blocked`.
-gsd_run query state.record-session \
+gsd_run query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
   --stopped-at "Completed ${PHASE}-${PLAN}-PLAN.md" --resume-file "None"
 ```
 
 **Ready-ids gate (#4944, #2388):** resolve this plan, then mark only the IDs that are ready. Fail closed when the plan cannot be resolved.
 
-**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`. Shared requirements stay blocked until sibling plans finish; a `blocked` or `halted` SUMMARY, this plan's too, is unfinished. Set `PHASE`, `PLAN`, `REQ_IDS` (the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`) in that Bash call. Preserve `GSD_WS` for an active workstream.
+**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`. Shared requirements stay blocked until sibling plans finish; a `blocked` or `halted` SUMMARY, this plan's too, is unfinished. Set `PHASE`, `PLAN`, `REQ_IDS` (the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`) in that Bash call.
 
 @~/.claude/gsd-core/references/executor-ready-ids-gate.md
 
@@ -793,16 +793,18 @@ gsd_run query state.record-session \
 
 **For blockers found during execution:**
 ```bash
-gsd_run query state.add-blocker --text "Blocker description"
+: "${GSD_WS?}"
+gsd_run query state.add-blocker --text "Blocker description" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 </state_updates>
 
 <final_commit>
 This commit must re-run the Step 0 assertion above (#3819).
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs({phase}-{plan}): complete [plan-name] plan" --files \
+gsd_run query commit "docs({phase}-{plan}): complete [plan-name] plan" ${GSD_WS:+--ws=${GSD_WS##* }} --files \
   "${PLANNING_ROOT}/phases/XX-name/{phase}-{plan}-SUMMARY.md" "${PLANNING_ROOT}/STATE.md" "${PLANNING_ROOT}/ROADMAP.md" "${PLANNING_ROOT}/REQUIREMENTS.md"
 ```
 

@@ -312,8 +312,9 @@ Orchestrator provides: PROJECT.md content, REQUIREMENTS.md content (v1 requireme
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 
-If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 ```bash
+: "${GSD_WS?}"
 gsd_run query config-get phase_id_convention --raw --default sequential ${GSD_WS:+--ws=${GSD_WS##* }}
 gsd_run query config-get granularity --raw --default standard ${GSD_WS:+--ws=${GSD_WS##* }}
 ```

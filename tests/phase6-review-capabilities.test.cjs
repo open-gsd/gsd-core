@@ -158,8 +158,8 @@ describe('ADR-857 phase 6 verification and review capability migration', () => {
 
   test('secure-phase command self-gates through verify:post hooks', () => {
     const content = workflow('secure-phase.md');
-    const initFence = ['```bash', 'AUDITOR_MODEL='].join('\n');
-    const section = sectionBetween(content, initFence, 'Display banner:');
+    // The init fence reads the workstream argument first, so the anchor is its model line.
+    const section = sectionBetween(content, '\nAUDITOR_MODEL=', 'Display banner:');
 
     assert.ok(section.includes('loop render-hooks verify:post'));
     assert.ok(section.includes('ref.skill == "secure-phase"'));
@@ -168,8 +168,8 @@ describe('ADR-857 phase 6 verification and review capability migration', () => {
 
   test('validate-phase command self-gates through verify:post hooks', () => {
     const content = workflow('validate-phase.md');
-    const initFence = ['```bash', 'AUDITOR_MODEL='].join('\n');
-    const section = sectionBetween(content, initFence, 'Display banner:');
+    // The init fence reads the workstream argument first, so the anchor is its model line.
+    const section = sectionBetween(content, '\nAUDITOR_MODEL=', 'Display banner:');
 
     assert.ok(section.includes('loop render-hooks verify:post'));
     assert.ok(section.includes('ref.skill == "validate-phase"'));

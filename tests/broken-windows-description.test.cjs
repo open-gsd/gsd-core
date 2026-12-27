@@ -32,12 +32,12 @@ test('broken-windows capability description specifies enforcement is opt-in', ()
   const bw = require('../gsd-core/bin/lib/broken-windows.cjs');
   const rendered = bw.renderLedger(bw.emptyLedger());
   assert.strictEqual(
-    rendered.includes('> Cross-phase defect register. `/gsd-ship` blocks while `open_count > 0`.'),
+    rendered.includes('> Cross-phase defect register. The ship command blocks while `open_count > 0`.'),
     false,
     'renderLedger must not contain unqualified blocking sentence'
   );
   assert.ok(
-    rendered.includes('With `workflow.windows_enforce` enabled, `/gsd-ship` blocks'),
+    rendered.includes('With `workflow.windows_enforce` enabled, the ship command blocks'),
     'renderLedger must document opt-in enforcement'
   );
 });

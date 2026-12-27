@@ -8,7 +8,10 @@ Triggered when orchestrator provides `<revision_context>` with checker issues. N
 
 Set `PHASE` to the phase number from your prompt, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Write it into each block that reads it.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}"/phases/$PHASE-*/$PHASE-*-PLAN.md
@@ -87,7 +90,7 @@ including a mechanism smaller than, or different from, the one its `fix_hint` na
 plans, or apply a `fix_hint` that contradicts a constraint from Step 2.5 — that one goes to
 `## REVISION_CONFLICT` instead.
 
-**A phase plan that has run:** `gsd_run query phase-plan-index ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE"` reports it with
+**A phase plan that has run:** `: "${GSD_WS?}"; gsd_run query phase-plan-index ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE"` reports it with
 `has_summary: true`. It does not run again, so an edit to it changes no code. When its built work
 already follows a ruling, cite the `D-NN` in the task that built it. When a ruling or an issue
 changes that work, put the change in a task of a plan that has yet to run (add one if none is
@@ -109,6 +112,7 @@ ruled one, and name the `D-NN` and the task that makes the change.
 ### Step 6: Commit
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "fix($PHASE): revise plans based on checker feedback" --files "${PLANNING_ROOT}"/phases/$PHASE-*/$PHASE-*-PLAN.md

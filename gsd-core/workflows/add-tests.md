@@ -303,8 +303,12 @@ Create a test coverage report and present to user:
 ```
 
 Record test generation in project state:
+
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-gsd_run query state-snapshot
+: "${GSD_WS?}"
+gsd_run query state-snapshot ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 If there are passing tests to commit:

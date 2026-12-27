@@ -9,6 +9,8 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 const { output, error, ERROR_REASON } = io;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- export= CommonJS module (#6053)
+import cliSurface = require('./cli-surface.cjs');
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -108,6 +110,8 @@ function routeAgentCommand({ args, raw }: RouteAgentCommandOptions): void {
     error('Unknown agent subcommand. Available: classify-failure', ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 
+  // Every word is text to classify, so only the seam's own refusals apply: a leftover {GSD_WS} (#6053).
+  cliSurface.readVerbArgs(args, 'agent.classify-failure', error);
   const bodyArgs = args.slice(2).filter((arg) => arg !== '--');
   output(classifyAgentFailure(bodyArgs.join(' ')), raw, undefined);
 }

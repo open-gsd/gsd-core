@@ -6,6 +6,9 @@
 // Integration suite: the Linux lane; the generator's suffix rule keeps *.integration.test.cjs out of the Windows and macOS tiers.
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -90,7 +93,7 @@ function runReads(t, cwd, { env = {}, gsdRun, prelude } = {}) {
     interpreter: 'bash',
     cwd,
     timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-    env: isolatedEnv({ home: work, override: env }),
+    env: isolatedEnv({ home: work, override: { GSD_WS: '', ...env } }),
   });
   assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
   assert.equal(r.exitCode, 0, r.stderr);

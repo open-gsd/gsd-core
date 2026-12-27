@@ -532,10 +532,6 @@ describe('ctx.docs, ctx.exists and ctx.absent', () => {
   });
 });
 
-// quick-batch-workstream (#6532): the step files whose quick-batch calls open BATCH.json.
-const QUICK_BATCH_WS_STEPS = ['batch-init', 'completion', 'merge-wave', 'planner-wave', 'resume-mode', 'worktree-dispatch']
-  .map((step) => `gsd-core/workflows/quick-batch/steps/${step}.md`);
-
 const SHIPPED = [
   'adr-15-progress-converge', 'autonomous-converge',
   'autonomous-allowed-tools', 'autonomous-decomposition', 'autonomous-interactive', 'autonomous-to-flag',
@@ -550,7 +546,6 @@ const SHIPPED = [
   'ci-durations-upload-nonfatal', 'reachability-check', 'review-timeout-guidance', 'quick-planner-scope-guard',
   'roadmapper-contract-guard', 'untrusted-input-isolation', 'verifier-spotcheck-test-discipline',
   'advisor-prefilter', 'review-lane-declared-flags', 'reviewer-lane-docs', 'quick-batch-mode-gates',
-  'quick-batch-workstream',
 ];
 
 describe('the shipped contracts hold on the real files, and fail when a contracted phrase goes', () => {
@@ -590,7 +585,6 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'gsd-core/references/untrusted-input-boundary.md', 'package-lock.json', '.github/workflows/test.yml',
     // #6532.
     'gsd-core/workflows/quick-batch/steps/verification-wave.md', 'gsd-core/workflows/quick-batch/steps/research-phase.md',
-    ...QUICK_BATCH_WS_STEPS, 'gsd-core/workflows/quick-batch.md',
     // agent-skills-awareness (#4649): the 21 canonical agents, their 15 compact variants and the shared reference.
     ...PROJECT_SKILLS.DISCOVERY_FILES, PROJECT_SKILLS.REFERENCE,
     // advisor-prefilter (#4795): the fragment and the two workflows that deliver it.
@@ -682,32 +676,6 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     });
   }
 
-  // quick-batch-workstream (#6532): any one call that loses the flag is a finding, not only a file with none left.
-  for (const rel of QUICK_BATCH_WS_STEPS) {
-    test(`mutation: each quick-batch call of ${rel} that loses --ws fails quick-batch-workstream`, (t) => {
-      const root = copyOfRepoFiles(t);
-      const abs = path.join(root, ...rel.split('/'));
-      const before = fs.readFileSync(abs, 'utf8');
-      const calls = [...before.matchAll(/(gsd_run quick-batch (?:create|resume|update|complete)) \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}/g)];
-      assert.ok(calls.length > 0, `${rel} has a forwarding call to start with`);
-      for (const call of calls) {
-        fs.writeFileSync(abs, before.slice(0, call.index) + call[1] + before.slice(call.index + call[0].length));
-        const findings = runShipped(root);
-        assert.equal(findings.length, 1, JSON.stringify(findings.map((f) => f.message)));
-        assert.match(findings[0].message, /quick-batch-workstream/);
-      }
-    });
-  }
-
-  test('mutation: a new unscoped quick-batch call in a step that has none fails quick-batch-workstream', (t) => {
-    const root = copyOfRepoFiles(t);
-    const abs = path.join(root, 'gsd-core', 'workflows', 'quick-batch', 'steps', 'verification-wave.md');
-    fs.appendFileSync(abs, '\n```bash\ngsd_run quick-batch update --batch "$BATCH_ID"\n```\n');
-    const findings = runShipped(root);
-    assert.equal(findings.length, 1, JSON.stringify(findings.map((f) => f.message)));
-    assert.match(findings[0].message, /quick-batch-workstream/);
-  });
-
   // quick-batch-mode-gates (#6532): the wording around the variable is free, and an Agent() in prose is not the dispatch.
   for (const [title, rel, edit] of [
     ['a reworded $VALIDATE_MODE gate', 'gsd-core/workflows/quick-batch/steps/verification-wave.md',
@@ -754,7 +722,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
   test('mutation: --json back on the review.md plan call fails review-lane-declared-flags', (t) => {
     const root = copyOfRepoFiles(t);
     const abs = path.join(root, 'gsd-core', 'workflows', 'review.md');
-    const call = '--repo-root "$REPO_ROOT" \\\n  > "$RUN_DIR/gsd-review-lanes.json"';
+    const call = '--repo-root "$REPO_ROOT" ${GSD_WS:+--ws=${GSD_WS##* }} \\\n  > "$RUN_DIR/gsd-review-lanes.json"';
     const before = fs.readFileSync(abs, 'utf8');
     assert.ok(before.includes(call), 'the plan call is present to start with');
     fs.writeFileSync(abs, before.replace(call, call.replace(' \\\n', ' --json \\\n')));
@@ -1972,6 +1940,7 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
   for (const [title, text] of [
     ['global flags, an eq-only global flag and a help token', '`gsd_run review-lane plan --selected codex --raw --cwd x --exit-contract=v2 --help`\n'],
     ['a quoted help token', '```bash\ngsd_run review-lane plan "--help" \'--usage\'\n```\n'],
+    ['the global --ws as the forwarded --ws= word', '```bash\ngsd_run query review-lane plan --selected codex ${GSD_WS:+--ws=${GSD_WS##* }}\n```\n'],
     ['candidate flags after the passthrough marker, tab-separated', '```bash\ngsd_run review-lane explicit-from-argv\t--\t--codex --zz-candidate\n```\n'],
     ['the reviewer flags outside a $(gsd_run review-lane flags) substitution', '```bash\nfor F in $(gsd_run review-lane flags) --all --text; do :; done\n```\n'],
     ['a span that a blank line ends before the flag', '`gsd_run review-lane plan\n\n--zz-next-paragraph`\n'],

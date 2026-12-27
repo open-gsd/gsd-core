@@ -350,7 +350,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         ['planning-config stops documenting inline_plan_threshold (#3801)', 'gsd-core/references/planning-config.md',
           swap('workflow.inline_plan_threshold', 'workflow.other_threshold'), 'inline-plan-threshold-default', /planning-config\.md must document inline_plan_threshold and agree with the manifest's 2 \(no inline_plan_threshold row\)/],
         ['the execute-plan shell fallback drifted to 3 (#3801)', 'gsd-core/workflows/execute-plan.md',
-          swap('workflow.inline_plan_threshold --raw 2>/dev/null || echo "2")', 'workflow.inline_plan_threshold --raw 2>/dev/null || echo "3")'), 'inline-plan-threshold-default', /execute-plan\.md must fetch the key with a shell fallback that agrees with the manifest default/],
+          swap('workflow.inline_plan_threshold --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "2")', 'workflow.inline_plan_threshold --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "3")'), 'inline-plan-threshold-default', /execute-plan\.md must fetch the key with a shell fallback that agrees with the manifest default/],
         ['the execute-plan config-get line gone (#3801)', 'gsd-core/workflows/execute-plan.md',
           swap('config-get workflow.inline_plan_threshold', 'config-get workflow.other_threshold'), 'inline-plan-threshold-default', /no config-get workflow\.inline_plan_threshold line/],
         ['the execute-plan prose default drifted to 3 (#3801)', 'gsd-core/workflows/execute-plan.md',

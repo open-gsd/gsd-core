@@ -6,9 +6,11 @@
 > Dimension 8 Output table, which gains a `Failing Direction` column and a
 > stated/runnable tally so check 8f's result is reported alongside them.
 > Check 8f itself lives in its own reference:
-> @gsd-core/references/failing-direction.md
+> @~/.claude/gsd-core/references/failing-direction.md
 
-**Skip if:** `gsd_run query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_WS##* }}` prints `false`
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
+**Skip if:** `: "${GSD_WS?}"; gsd_run query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_WS##* }}` prints `false`
 (absent key = enabled), phase has no RESEARCH.md, or RESEARCH.md has no "Validation
 Architecture" section. Output: "Dimension 8: SKIPPED (nyquist_validation disabled or not
 applicable)"

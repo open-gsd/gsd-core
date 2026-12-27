@@ -220,9 +220,8 @@ describe('slash-command namespace invariant (#3443)', () => {
   const { describe: __foldDescribe } = require('node:test');
   __foldDescribe("folded:bug-3677-agent-colon-namespace-leak (consolidation epic #1969 B6 #1975)", () => {
 // allow-test-rule: source-text-is-the-product (see #3677)
-// Tests A1/A2/B inspect agent / installed `.md` bodies whose deployed text IS
-// the runtime contract. Tests C exercises the install.js exported pure helper
-// `shouldNormalizeHyphenNamespaceInAgentBody` directly — purely behavioral.
+// The installed `.md` bodies are the runtime contract. Suite C exercises the
+// pure rewrite (`rewriteCommandForms`, #6054) directly.
 
 /**
  * Regression for #3677 — installed agent bodies leak `/gsd:<cmd>` colon refs
@@ -242,15 +241,8 @@ describe('slash-command namespace invariant (#3443)', () => {
  * Sibling fixes #3583 (SKILL.md, via #3629) and #3584 (runtime emissions, via
  * #3606) covered the other two surfaces. This is the agent-body surface.
  *
- * Fix surface:
- *   1. `bin/install.js` exports a pure predicate
- *      `shouldNormalizeHyphenNamespaceInAgentBody(runtime)` plus a helper
- *      `normalizeAgentBodyForRuntime(content, runtime, cmdNames)` that
- *      conditionally applies `transformContentToHyphen` from
- *      scripts/fix-slash-commands.cjs.
- *   2. The agent install loop calls the helper after all runtime-specific
- *      conversions but before writeFileSync.
- *   3. This regression test guards both the predicate and the integration.
+ * Since #6054 one rewrite, `rewriteCommandForms(content, runtime, cmdNames)`,
+ * names every known command in the runtime's form in every text artifact.
  */
 
 'use strict';
@@ -266,73 +258,12 @@ const path = require('node:path');
 // works in the docker mirror at /work/tests (which has no `.git` to anchor on).
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-const install = require(path.join(REPO_ROOT, 'bin', 'install.js'));
 const { transformContentToHyphen } = require(path.join(REPO_ROOT, 'scripts', 'fix-slash-commands.cjs'));
-
-// Snapshot of all runtime IDs in the layout table at the time of this fix.
-// Keep these two sets covering: any runtime listed in
-// runtime-artifact-layout.cjs MUST appear in exactly one bucket.
-const HYPHEN_NAME_AGENT_RUNTIMES = ['claude', 'qwen', 'hermes'];
-const SELF_CONVERTING_OR_COLON_RUNTIMES = [
-  'codex', 'copilot', 'antigravity', 'cursor', 'windsurf', 'augment',
-  'trae', 'codebuddy', 'cline',
-  'opencode', 'kilo',
-];
 
 describe('bug #3677 — agent body colon-namespace leak (Claude / Qwen / Hermes)', () => {
 
-  describe('A — install.js exports the pure predicate + helper', () => {
-    test('A1: shouldNormalizeHyphenNamespaceInAgentBody is an exported function', () => {
-      assert.strictEqual(
-        typeof install.shouldNormalizeHyphenNamespaceInAgentBody,
-        'function',
-        'bin/install.js must export shouldNormalizeHyphenNamespaceInAgentBody as the runtime predicate (regression seam for #3677)',
-      );
-    });
-
-    test('A2: normalizeAgentBodyForRuntime is an exported function', () => {
-      assert.strictEqual(
-        typeof install.normalizeAgentBodyForRuntime,
-        'function',
-        'bin/install.js must export normalizeAgentBodyForRuntime as the wired helper called by the agent install loop',
-      );
-    });
-  });
-
-  describe('B — predicate returns true for hyphen-`name:` runtimes and false otherwise', () => {
-    const { shouldNormalizeHyphenNamespaceInAgentBody } = install;
-
-    for (const runtime of HYPHEN_NAME_AGENT_RUNTIMES) {
-      test(`B+ '${runtime}': normalize hyphen namespace (true)`, () => {
-        assert.strictEqual(
-          shouldNormalizeHyphenNamespaceInAgentBody(runtime),
-          true,
-          `${runtime} registers hyphen-form 'name:' (#2808) and copies agent bodies verbatim — must normalize`,
-        );
-      });
-    }
-
-    for (const runtime of SELF_CONVERTING_OR_COLON_RUNTIMES) {
-      test(`B- '${runtime}': skip normalization (false)`, () => {
-        assert.strictEqual(
-          shouldNormalizeHyphenNamespaceInAgentBody(runtime),
-          false,
-          `${runtime} either self-converts via convertClaudeAgentToXAgent or intentionally uses colon — must NOT re-rewrite`,
-        );
-      });
-    }
-
-    test('B?: unknown runtime defaults to false (conservative)', () => {
-      assert.strictEqual(
-        shouldNormalizeHyphenNamespaceInAgentBody('bogus-runtime-id'),
-        false,
-        'unknown runtimes must not be normalized — better to leak than to mangle',
-      );
-    });
-  });
-
-  describe('C — normalizeAgentBodyForRuntime applies transformContentToHyphen iff predicate is true', () => {
-    const { normalizeAgentBodyForRuntime } = install;
+  describe('C — rewriteCommandForms names commands in the runtime form (#6054)', () => {
+    const { rewriteCommandForms } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
     // Sample agent body with colon refs that #2808 retired.
     const inputBody = [
       '# Agent prose',
@@ -346,31 +277,12 @@ describe('bug #3677 — agent body colon-namespace leak (Claude / Qwen / Hermes)
     const cmdNames = ['execute-phase', 'verify-work', 'plan-phase'];
 
     test('C1: claude — rewrites both colon refs to hyphen', () => {
-      const out = normalizeAgentBodyForRuntime(inputBody, 'claude', cmdNames);
+      const out = rewriteCommandForms(inputBody, 'claude', cmdNames);
       assert.ok(out.includes('/gsd-execute-phase'), 'execute-phase must be rewritten to hyphen form');
       assert.ok(out.includes('/gsd-verify-work'), 'verify-work must be rewritten to hyphen form');
       assert.ok(!out.includes('/gsd:execute-phase'), 'colon form for execute-phase must be gone');
       assert.ok(!out.includes('/gsd:verify-work'), 'colon form for verify-work must be gone');
       assert.ok(out.includes('gsd-sdk query commit'), 'gsd-sdk (CLI binary) must not be touched');
-    });
-
-    test('C2: qwen — same transform applies', () => {
-      const out = normalizeAgentBodyForRuntime(inputBody, 'qwen', cmdNames);
-      assert.ok(out.includes('/gsd-execute-phase'));
-      assert.ok(!out.includes('/gsd:execute-phase'));
-    });
-
-    test('C3: hermes — same transform applies', () => {
-      const out = normalizeAgentBodyForRuntime(inputBody, 'hermes', cmdNames);
-      assert.ok(out.includes('/gsd-execute-phase'));
-      assert.ok(!out.includes('/gsd:execute-phase'));
-    });
-
-    test('C5: self-converting runtime (copilot) — body returned unchanged at this layer', () => {
-      const out = normalizeAgentBodyForRuntime(inputBody, 'copilot', cmdNames);
-      // Copilot has its own convertClaudeAgentToCopilotAgent that handles
-      // namespace — the normalize layer is a no-op for it.
-      assert.strictEqual(out, inputBody);
     });
   });
 
@@ -482,10 +394,8 @@ describe('bug #3677 — agent body colon-namespace leak (Claude / Qwen / Hermes)
  * `/gsd:execute-phase`) therefore reaches the model verbatim, causing the model
  * to echo the retired colon form at workflow boundaries.
  *
- * Fix surface:
- *   Call `normalizeAgentBodyForRuntime` (or an equivalent helper) in the command
- *   staging path after all other rewrites but before writeFileSync, mirroring
- *   the agent install loop fix from #3677.
+ * Since #6054 the command path applies `rewriteCommandForms`, as every text
+ * artifact does.
  *
  * This test guards the behavioral integration: run a real local claude install
  * into a temp dir, then assert that no staged command body contains a
@@ -509,7 +419,6 @@ const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const REPO_ROOT = path.resolve(__dirname, '..');
 const INSTALL_PATH = path.join(REPO_ROOT, 'bin', 'install.js');
 
-const install = require(INSTALL_PATH);
 const { readCmdNames } = require(path.join(REPO_ROOT, 'scripts', 'fix-slash-commands.cjs'));
 
 // ---------------------------------------------------------------------------
@@ -542,39 +451,13 @@ function buildRosterRegex(cmdNames) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Suite A — export surface: normalizeAgentBodyForRuntime must be exported
-// (same seam used for command bodies)
-// ---------------------------------------------------------------------------
 describe('bug #3683 — command body colon-namespace leak (Claude local install)', () => {
 
-  describe('A — install.js exports the normalizer seam', () => {
-    test('A1: normalizeAgentBodyForRuntime is exported (reused for command bodies)', () => {
-      assert.strictEqual(
-        typeof install.normalizeAgentBodyForRuntime,
-        'function',
-        'bin/install.js must export normalizeAgentBodyForRuntime — the seam used for both agent and command body normalization',
-      );
-    });
-
-    test('A2: shouldNormalizeHyphenNamespaceInAgentBody is exported and true for claude', () => {
-      assert.strictEqual(
-        typeof install.shouldNormalizeHyphenNamespaceInAgentBody,
-        'function',
-      );
-      assert.strictEqual(
-        install.shouldNormalizeHyphenNamespaceInAgentBody('claude'),
-        true,
-        'claude must normalize hyphen namespace — it is in the allow-list from #2808',
-      );
-    });
-  });
-
   // ---------------------------------------------------------------------------
-  // B — pure-function coverage: normalizer rewrites command body colon refs
+  // B — pure-function coverage: the rewrite handles command body colon refs
   // ---------------------------------------------------------------------------
-  describe('B — normalizeAgentBodyForRuntime rewrites colon refs in command-body prose', () => {
-    const { normalizeAgentBodyForRuntime } = install;
+  describe('B — rewriteCommandForms rewrites colon refs in command-body prose', () => {
+    const { rewriteCommandForms } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
     const cmdNames = readCmdNames();
 
     test('B0: command roster is populated and includes symptom commands', () => {
@@ -590,18 +473,11 @@ describe('bug #3683 — command body colon-namespace leak (Claude local install)
         'Run `/gsd:execute-phase 1 --tdd` to begin execution.',
         'Then use `/gsd:verify-work 1` when done.',
       ].join('\n');
-      const out = normalizeAgentBodyForRuntime(input, 'claude', cmdNames);
+      const out = rewriteCommandForms(input, 'claude', cmdNames);
       assert.ok(out.includes('/gsd-execute-phase'), 'execute-phase must be rewritten to hyphen form');
       assert.ok(out.includes('/gsd-verify-work'), 'verify-work must be rewritten to hyphen form');
       assert.ok(!out.includes('/gsd:execute-phase'), 'colon form for execute-phase must be absent');
       assert.ok(!out.includes('/gsd:verify-work'), 'colon form for verify-work must be absent');
-    });
-
-    test('B2: gemini — colon refs preserved (Gemini intentionally uses colon namespace)', () => {
-      const input = 'Run `/gsd:execute-phase 1` to begin.';
-      const out = normalizeAgentBodyForRuntime(input, 'gemini', cmdNames);
-      assert.ok(out.includes('/gsd:execute-phase'), 'Gemini must keep colon form');
-      assert.ok(!out.includes('/gsd-execute-phase'), 'Gemini must not have hyphen form injected');
     });
   });
 
@@ -726,18 +602,15 @@ describe('bug #3683 — command body colon-namespace leak (Claude local install)
  * colon refs for Claude Code local installs.
  *
  * Root cause: `copyWithPathReplacement` in `bin/install.js` guarded the
- * `normalizeAgentBodyForRuntime` call behind `if (isCommand)`, so the
+ * colon-to-hyphen normalizer behind `if (isCommand)`, so the
  * `gsd-core/` directory (workflows, references — all `isCommand=false`)
  * was copied without applying the hyphen-namespace normalizer. Static prose
  * in `gsd-core/workflows/*.md` and `gsd-core/references/*.md`
  * (e.g. discuss-phase.md referencing `/gsd:plan-phase`) therefore reached
  * the model verbatim, causing it to echo the retired colon form.
  *
- * Fix surface:
- *   Remove the `if (isCommand)` guard so `normalizeAgentBodyForRuntime` is
- *   called unconditionally in `copyWithPathReplacement`. The function
- *   self-gates on `shouldNormalizeHyphenNamespaceInAgentBody(runtime)` and
- *   is a no-op for colon-canonical runtimes (Gemini, Codex, etc.).
+ * Since #6054 `rewriteCommandForms` runs on every text artifact of every
+ * runtime.
  *
  * User repro path: `/gsd-discuss-phase` output ends with `/gsd:nextcommand`
  * because discuss-phase.md (7 colon refs) is not normalized at install time.
@@ -1212,7 +1085,8 @@ describe('bug #3683 — workflow/reference colon-namespace leak (Claude local in
 
     // ROW 1 — the failing-first regression test for #4324.
     test('every gsd: token in user-facing source is convertible or a declared structural marker', () => {
-      const colonPattern = buildColonPattern(cmdNames);
+      // The list the install rewrite reads: it also names the commands written at run time (#6054).
+      const colonPattern = buildColonPattern(require('../gsd-core/bin/lib/command-roster.cjs').readGsdCommandNames());
       assert.ok(colonPattern, 'buildColonPattern must compile for a non-empty roster');
 
       const violations = [];
