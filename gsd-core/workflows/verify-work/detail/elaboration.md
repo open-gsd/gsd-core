@@ -13,7 +13,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 When verify-work resumes after `/gsd:execute-phase --gaps-only`, the UAT `## Gaps` entries still read `status: failed` even though their fix plans have executed. Without reconciliation verify-work re-diagnoses them as fresh blockers and spawns new gap plans — losing the verification state. This step closes the loop.
 
-A plan **has a completion record** when its SUMMARY exists and is not `status: blocked`. Ask `: "${GSD_WS?}"; gsd_run query phase-plan-index "${PHASE_ARG}" ${GSD_WS:+--ws=${GSD_WS##* }}`: the plan's entry in `plans` has `has_summary: true`. A retired (`status: superseded`) plan has no entry: read its `*-SUMMARY.md` for it. When the call fails or returns an `error`, the state is unknown: stop, say why and resolve nothing.
+A plan **has a completion record** when its SUMMARY exists and is not `status: blocked`. Ask `: "${GSD_WS?}"; gsd_run query phase-plan-index '{phase_number}' ${GSD_WS:+--ws=${GSD_WS##* }}` (the number single-quoted, `'` as `'\''`): the plan's entry in `plans` has `has_summary: true`. A retired (`status: superseded`) plan has no entry: read its `*-SUMMARY.md` for it. When the call fails or returns an `error`, the state is unknown: stop, say why and resolve nothing.
 
 Read the UAT `## Gaps` section and the phase dir `*-PLAN.md` frontmatter. For each gap with `status: failed`:
 1. Find a `*-PLAN.md` whose frontmatter `gap_ids` includes the gap's `gap_id` (`G-{phase}-{N}`).

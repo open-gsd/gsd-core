@@ -87,6 +87,7 @@
     },
     "phase": {
       "files": [
+        "phase-arg-derivation.test.cjs",
         "phase-completion-single-owner.test.cjs",
         "phase-dependency-levels.test.cjs",
         "phase-resolution-parity.test.cjs",
@@ -96,7 +97,7 @@
         "phase.test.cjs"
       ],
       "issue": "3186",
-      "justification": "ADR-6315 item 16 (#6334): the sibling-worktree allocation cases build real git repositories, so they are the process-contract part of the phase suite and must be a separate .process.test.cjs file (the tier is chosen by filename; phase.test.cjs is held in-process by ESLint)."
+      "justification": "ADR-6315 item 16 (#6334): the sibling-worktree allocation cases build real git repositories, so they are the process-contract part of the phase suite and must be a separate .process.test.cjs file (the tier is chosen by filename; phase.test.cjs is held in-process by ESLint). #6055: phase-arg-derivation.test.cjs holds the runtime cases of the deleted lint-phase-arg-assignment test; it runs shipped shell lines and tests no part of src/phase.cts."
     },
     "roadmap": {
       "files": [

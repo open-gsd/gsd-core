@@ -12,15 +12,15 @@ routed to `execute-phase`) — and both run every step below, in order, identica
 per-caller branch; what stays in `execute-phase.md` is only its own bookkeeping (the wave summary
 table in `aggregate_results`, the roadmap/state writes after a `passed` verdict).
 
-**Inputs — one bundle for both callers.** The `: "${GSD_WS?}"; gsd_run query init.execute-phase "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}`
-bundle (execute-phase loaded it in `initialize`; verify-work loads the same query before including
+**Inputs — one bundle for both callers.** The `: "${GSD_WS?}"; gsd_run query init.execute-phase '{phase_number}' ${GSD_WS:+--ws=${GSD_WS##* }}`
+(the number single-quoted, `'` as `'\''`) bundle (execute-phase loaded it in `initialize`; verify-work loads the same query before including
 this file). From it: `phase_dir` (`PHASE_DIR`), `phase_number` (`PHASE_NUMBER`),
 `verifier_model`, `phase_req_ids`, `requirements_path`, `section_manifest`, `response_language`.
 The phase goal is the `**Goal**` of this phase in ROADMAP.md, loaded explicitly below as `PHASE_GOAL`
 (`roadmap.get-phase --pick goal`, the query `verify-work/steps/mvp-uat-framing.md` uses) — the same
 value for both callers, never left for the model to resolve. Resolve the rest the same way:
 
-From the caller: `PHASE_NUMBER`, `PHASE_DIR`. Write their values into each block that reads them.
+From the caller: `PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`. Write their values into each block that reads them, each single-quoted (`'` as `'\''`); when the IDs are null, set `PHASE_REQ_IDS=''`.
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -112,10 +112,25 @@ advisory throughout: it never blocks.
 
 **Error handling:** If the Skill invocation fails or throws, catch the error, display "Code review encountered an error (non-blocking): {error}" and proceed to gate dispatch. Review failures must never block execution.
 
-**Execute:post gate hook dispatch.** After code review, dispatch all active gate hooks from `EXECUTE_POST_HOOKS_JSON` where `kind == "gate"`. ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `loop-hook-dispatch.md` § `gate`. For each, run the form below, or — for a `predicate` gate (ADR-2008 / #2008) — `gsd_run check predicate --predicate '<predicate JSON>' --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --raw`:
+**Execute:post gate hook dispatch.** After code review, dispatch all active gate hooks from `EXECUTE_POST_HOOKS_JSON` where `kind == "gate"`. ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `loop-hook-dispatch.md` § `gate`. For a `check.query` gate run:
 
 ```bash
 GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_NUMBER}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
+```
+
+For a `predicate` gate (ADR-2008 / #2008) run the block below. `PHASE_REQ_IDS` is the init bundle's `phase_req_ids`.
+
+```bash
+# same shell as the block above: gsd_run is already defined by its preamble
+: "${GSD_WS?}"
+PHASE_NUMBER='{phase_number}'
+PHASE_DIR='{phase_dir}'
+PHASE_REQ_IDS='{phase_req_ids}'
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+<hook.check.predicate as compact one-line JSON>
+GSD_PREDICATE_END
+PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
+GATE_RESULT=$(gsd_run check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
 `${hook.check.query}` is deliberately left unquoted: it is a multi-word query (verb plus flags) that must word-split, and it is safe only because it is charset-validated first per `loop-hook-dispatch.md` § `gate`.
