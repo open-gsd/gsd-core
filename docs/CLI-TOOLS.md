@@ -200,7 +200,9 @@ node gsd-tools.cjs state sessions [--session ID] [--role TEXT] [--role-id SLUG]
 # already have summaries (a gap-closure re-entry), Current Plan and `Plan: N of M` start at the first
 # plan still to run instead of 1, and a **Current focus:** value that wraps onto further lines is
 # replaced whole. --plans, here and on planned-phase, takes one whole number (0 or more) once;
-# anything else is a usage error that writes nothing.
+# anything else is a usage error that writes nothing. Phase number and name move together in every
+# place that states them; when one cannot be written, nothing is, and the exit code is 1. Without
+# --name, another phase gets its name from ROADMAP.md.
 node gsd-tools.cjs state begin-phase --phase N --name SLUG --plans COUNT
 
 # Agent-discoverable blocker signalling (used by discuss-phase / UI flows)
@@ -213,7 +215,7 @@ node gsd-tools.cjs state milestone-switch --milestone <version> --name <name>
 # Append one bullet to STATE.md's Roadmap Evolution section (a repeat of the same entry is skipped)
 node gsd-tools.cjs state add-roadmap-evolution --note <text> [--note-file <path>] [--phase <N>] [--action <verb>] [--after <N>] [--urgent]
 
-# Record that a phase is planned and ready to execute
+# Record that a phase is planned and ready to execute (number and name move together, as above)
 node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 ```
 
