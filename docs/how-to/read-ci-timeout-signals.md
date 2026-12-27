@@ -51,8 +51,10 @@ Each run's new rows land in `tests/ci-timeout-budget-history.jsonl`, one JSON ob
 ```
 
 `runEvent` matters for `install-smoke.yml`'s `smoke` job specifically — its `pull_request` runs
-use a smaller matrix (no `macos-latest` `full_only` row) than its `push` runs, so a `pct` figure
-only means the same thing across rows sharing the same `runEvent`.
+keep the `macos-latest` `full_only` row in the matrix but skip its steps, so it records a
+seconds-long row with no real coverage; its `push` runs execute that row in full. A `pct` figure
+therefore only means the same thing across rows sharing the same `runEvent`, and a short
+`pull_request` macOS row should not be read as a real timing.
 
 Because `next` is a protected branch, the report never pushes directly to it — each scheduled
 run updates one rolling, data-only PR on the branch `chore/4036-ci-timeout-budget-history`, titled
