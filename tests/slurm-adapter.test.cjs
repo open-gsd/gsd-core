@@ -189,3 +189,16 @@ test('formatShowReport omits the terminal_details line when none are present', (
     assert.doesNotMatch(out, /terminal_details:/, 'no details line when null');
     assert.match(out, /status: running/);
 });
+
+// #7282: the guidance forwards `--ws`, which gsd-tools hands to the loader as GSD_WORKSTREAM.
+test('resolveExternalJobSettings reads artifact_dir from the config of the named workstream', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-slurm-ws-'));
+    t.after(() => cleanup(dir));
+    const ws = path.join(dir, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'config.json'), JSON.stringify({ external_job: { artifact_dir: 'AlphaJobs' } }));
+    const before = process.env.GSD_WORKSTREAM;
+    t.after(() => { if (before === undefined) delete process.env.GSD_WORKSTREAM; else process.env.GSD_WORKSTREAM = before; });
+    process.env.GSD_WORKSTREAM = 'alpha';
+    assert.strictEqual(resolveExternalJobSettings({ cwd: dir, env: {}, registry: fakeRegistry() }).artifactDir, 'AlphaJobs');
+});
