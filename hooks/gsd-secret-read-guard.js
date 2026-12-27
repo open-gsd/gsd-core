@@ -95,6 +95,8 @@
 //   A `BASH_ENV` or `ENV` assignment naming a secret is a read wherever it
 //   is made (#7074); an fd value is a read of the stdin of any command run
 //   with `BASH_ENV` (a bash it starts sources it), or a shell run with `ENV` (#6445).
+//   The guard does not resolve a `$` or a brace group there, so a value holding
+//   one (`BASH_ENV="$HOME/.bashrc"`) may be an fd path and is read as one.
 //
 // Dollar-quoting (#5255): a command holding `$'…'` or `$"…"`, a run of `$`
 // before `{` or `(`, a quote and zsh's arithmetic (`((`, `$[`), or a heredoc tag
@@ -823,8 +825,9 @@ const MAX_ALIAS_EXPANSIONS = 256;
 
 // Scan work for one Bash command, all its heredoc readings together (#5492).
 // A hook that crashes or outlives its runtime's timeout allows the command
-// (OpenCode kills it at 8 s), so every loop whose size comes from the command
-// charges this budget BEFORE it allocates or compares, and past it the scan
+// (OpenCode kills it at 8 s), so every loop that can do more than linear work in
+// the command's size charges this budget BEFORE it allocates or compares (one
+// linear pass over it is bounded by MAX_COMMAND_LENGTH), and past it the scan
 // stops and blocks: `alias-too-complex` inside an alias expansion,
 // `command-too-complex` elsewhere. A unit is about one byte of work: each byte
 // rescanned (the command itself is not charged: MAX_COMMAND_LENGTH bounds
@@ -6397,6 +6400,9 @@ function resolveCommand(words, earlier = false) {
 // reason. `keepNull` keeps a null reading (nothing but prefixes) in the list; `resolved` is resolveCommand(words) when
 // the caller has it already. The wrappers it stepped over are looked at too, since one may come out of an `env -S`
 // string. Most segments hold no such word, and skip the second reading.
+// The pipe walks resolve a stage's words again here on each visit, uncharged: one resolution is linear in the words,
+// and the walks are charged per stage, so MAX_SCAN_WORK ends a walk that revisits (`echo x | bash | bash …`). Measured
+// (Node 24) over 22 pipeline shapes up to 960 KB, that took 0.2 s at most, so nothing is cached.
 const EARLIER_WORD_RE = /(?:^|[/\\])(?:time|sudo|sshpass)[/\\]*$|^[A-Za-z_][A-Za-z0-9_]*\+=/i;
 const readEarlier = (w) => EARLIER_WORD_RE.test(w.text);
 function commandReadings(words, keepNull = false, resolved = resolveCommand(words)) {
@@ -7092,8 +7098,9 @@ function gitOptionValues(specs, args) {
   return found;
 }
 
-// The pagers a bare `git grep -O` may run: GIT_PAGER, pager.grep unless it
-// is a boolean, core.pager and PAGER, in git's order; all are scanned. It
+// The pagers a bare `git grep -O` may run: pager.grep unless it is a boolean,
+// and core.pager, under which GIT_ENV_CONFIG_KEYS also files a GIT_PAGER or
+// PAGER the command line sets. All are scanned, whichever git would pick. It
 // runs with no terminal, unlike paging.
 function gitGrepPagers(ctx) {
   return [...gitConfigsNamed(ctx, 'pager.grep').filter((config) => !GIT_BOOLEAN_RE.test(config.value)),
@@ -8028,6 +8035,10 @@ function findSecretReadUnderEachShellReading(command, ctx) {
       const hit = findSecretRead(command, 0, ctx);
       if (hit) return hit;
     } catch (e) {
+      // findSecretRead returns its own limits as a block, so none is known to get here. One that did is a block too,
+      // returned and not rethrown: readBashReadings takes a thrown limit other than a RangeError for a hook error,
+      // which allows the command by default.
+      if (unfinishedBy(e)) return scanLimit || { code: 'command-too-complex', text: '' };
       if (readingBug === null) readingBug = e;
     } finally {
       inShellReading = false;
