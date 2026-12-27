@@ -160,6 +160,7 @@ tests/graphify-visualization.test.cjs	baseline (#6551)
 tests/graphify.test.cjs	baseline (#6551)
 tests/gsd-agent-isolation-guard.test.cjs	baseline (#6551)
 tests/gsd-check-update-worker-platform-gate.test.cjs	baseline (#6551)
+tests/gsd-hook-call.test.cjs	#7539: joins the tier: installs on the real platform and reads the PowerShell and .cmd hook command shapes
 tests/gsd-mcp-server.test.cjs	baseline (#6551)
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the process-table host lookup, and creates a real directory symlink (the case skips itself when symlink creation fails), path and process behavior only a real Windows lane proves

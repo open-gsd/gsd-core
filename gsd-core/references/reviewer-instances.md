@@ -68,7 +68,10 @@ substitutions. Set `INSTANCE_CLI`, `INSTANCE_NAME` and `INSTANCE_MODEL` from the
 
 From the caller: `RUN_DIR`, `REPO_ROOT`. Both are paths, single-quoted the same way.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 # $INSTANCE_NAME is the reviewer identity (e.g. opencode-deepseek); $INSTANCE_MODEL / $INSTANCE_AGENT
 # come from the instance spec. --run-dir is the run-scoped mktemp directory created once in
 # gather_context (#2358) — the same directory every lane uses.
@@ -79,7 +82,7 @@ gsd_run query review-lane invoke \
   --slug "$INSTANCE_CLI" \
   --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" \
   --model "$INSTANCE_MODEL" ${INSTANCE_AGENT:+--agent} ${INSTANCE_AGENT:+"$INSTANCE_AGENT"} \
-  --as "$INSTANCE_NAME"
+  --as "$INSTANCE_NAME" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 `--as` is what makes the run write `{run_dir}/gsd-review-${INSTANCE_NAME}.md` instead of the lane's

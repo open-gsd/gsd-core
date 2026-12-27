@@ -13,8 +13,11 @@ From `$ARGUMENTS`:
 
 The `find-phase` command handles normalization and validation in one step. Set `PHASE` to the phase number extracted above, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop:
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-PHASE_INFO=$(gsd_run query find-phase "${PHASE}")
+: "${GSD_WS?}"
+PHASE_INFO=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Returns JSON with:
@@ -47,6 +50,7 @@ fi
 Use `roadmap get-phase` to validate phase exists:
 
 ```bash
+: "${GSD_WS?}"
 PHASE_CHECK=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick found)
 if [ "$PHASE_CHECK" = "false" ]; then
   echo "ERROR: Phase ${PHASE} not found in roadmap"
@@ -59,5 +63,6 @@ fi
 Use `find-phase` for directory lookup:
 
 ```bash
-PHASE_DIR=$(gsd_run query find-phase "${PHASE}" --raw)
+: "${GSD_WS?}"
+PHASE_DIR=$(gsd_run query find-phase "${PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```

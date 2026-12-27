@@ -2,7 +2,7 @@
 
 From the caller: `PHASE`. Write it into each block that reads it.
 
-Implements @gsd-core/references/loop-hook-dispatch.md for `plan:pre`. Read `activeHooks` from `PLAN_PRE_HOOKS_JSON` in-context. This runs in **manual and auto-chain mode alike**, before the planner is spawned — a resolved hook is dispatched, never silently dropped.
+Implements @~/.claude/gsd-core/references/loop-hook-dispatch.md for `plan:pre`. Read `activeHooks` from `PLAN_PRE_HOOKS_JSON` in-context. This runs in **manual and auto-chain mode alike**, before the planner is spawned — a resolved hook is dispatched, never silently dropped.
 
 **Dedicated sections.** These `capId`s own a `plan:pre` step or gate that a named section of `plan-phase.md` already runs with its own mode-specific behavior. Skip their `step` and `gate` entries here so none runs twice; dispatch **every other** active `step` and `gate`, first-party or third-party, in array order. (Contributions are injected at §5.55 and §8, not here.)
 
@@ -30,7 +30,7 @@ PHASE_DIR="${PHASE_DIR:-$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS#
 PHASE_DIR="${PHASE_DIR:-$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands --pick expected_phase_dir 2>/dev/null)}"
 PHASE_REQ_IDS="${PHASE_REQ_IDS:-$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands --pick phase_req_ids 2>/dev/null)}"
 PHASE_REQ_IDS="${PHASE_REQ_IDS:-TBD}"
-AUTO_CHAIN=$(gsd_run query check auto-mode --pick auto_chain_active 2>/dev/null)
+AUTO_CHAIN=$(gsd_run query check auto-mode --pick auto_chain_active ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
 AUTO_CHAIN="${AUTO_CHAIN:-false}"
 echo "PHASE_DIR=${PHASE_DIR}"
 ```

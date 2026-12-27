@@ -103,7 +103,7 @@ describe('verify-work.md — auto-transition after UAT passes with 0 issues', ()
     const statusIdx = content.indexOf('VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR"');
     const humanNeededIdx = content.indexOf('if [ "$VERIFICATION_STATUS_VALUE" = "human_needed" ]; then');
     const setPassedIdx = content.indexOf('gsd_run query frontmatter.set "$VERIFICATION_FILE" --field status --value passed');
-    const predicateIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification)');
+    const predicateIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification ${GSD_WS:+--ws=${GSD_WS##* }})');
 
     assert.ok(statusIdx !== -1, 'verify-work.md must inspect canonical verification status');
     assert.ok(humanNeededIdx > statusIdx, 'status=passed promotion must be restricted to human_needed');
@@ -115,7 +115,7 @@ describe('verify-work.md — auto-transition after UAT passes with 0 issues', ()
   test('stale verification blocks before phase transition', () => {
     const content = fs.readFileSync(VERIFY_WORK, 'utf-8');
     const staleIdx = content.indexOf(STALE_ARM_ANCHOR);
-    const predicateIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification)');
+    const predicateIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification ${GSD_WS:+--ws=${GSD_WS##* }})');
     const transitionIdx = content.indexOf('transition.md');
 
     assert.ok(staleIdx !== -1, 'verify-work.md must stop on stale verification');
@@ -145,7 +145,7 @@ describe('verify-work.md — canonicalize flip is gated by the UAT predicate (#4
     const content = fs.readFileSync(VERIFY_WORK, 'utf-8');
     const humanNeededIdx = content.indexOf('if [ "$VERIFICATION_STATUS_VALUE" = "human_needed" ]; then');
     // #5118: stderr is kept (no 2>/dev/null) — a hard error must surface.
-    const precheckIdx = content.indexOf('UAT_PRECHECK=$(gsd_run phase uat-passed "{phase}" --uat-only)');
+    const precheckIdx = content.indexOf('UAT_PRECHECK=$(gsd_run phase uat-passed "{phase}" --uat-only ${GSD_WS:+--ws=${GSD_WS##* }})');
     const flipGuardIdx = content.indexOf('if [ "$UAT_PRECHECK_PASSED" = "true" ]; then');
     const setPassedIdx = content.indexOf('gsd_run query frontmatter.set "$VERIFICATION_FILE" --field status --value passed');
 
@@ -158,8 +158,8 @@ describe('verify-work.md — canonicalize flip is gated by the UAT predicate (#4
 
   test('the canonicalize pre-check runs uat-passed without --require-verification (#4663)', () => {
     const content = fs.readFileSync(VERIFY_WORK, 'utf-8');
-    const precheckIdx = content.indexOf('UAT_PRECHECK=$(gsd_run phase uat-passed "{phase}" --uat-only)');
-    const flaggedIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification)');
+    const precheckIdx = content.indexOf('UAT_PRECHECK=$(gsd_run phase uat-passed "{phase}" --uat-only ${GSD_WS:+--ws=${GSD_WS##* }})');
+    const flaggedIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification ${GSD_WS:+--ws=${GSD_WS##* }})');
 
     assert.ok(precheckIdx !== -1, 'the --uat-only pre-check must exist');
     assert.ok(

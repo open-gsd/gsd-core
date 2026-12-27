@@ -14,6 +14,8 @@ Analyze completed phase artifacts (PLAN.md, SUMMARY.md, VERIFICATION.md, UAT.md,
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 <step name="initialize">
 Parse arguments and load project state:
 
@@ -203,7 +205,8 @@ The body follows this structure:
 Rebuild the estimate-vs-actual calibration from every completed phase (#2632, ADR-2629).
 
 ```bash
-gsd_run query estimate-calibrate
+: "${GSD_WS?}"
+gsd_run query estimate-calibrate ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 This pairs each phase's PLAN `estimate` with its SUMMARY `actuals`, writes
@@ -226,8 +229,11 @@ steer every future estimate.
 Update STATE.md to reflect the learning extraction:
 
 ```bash
+: "${GSD_WS?}"
 gsd_run query state.update ${GSD_WS:+--ws=${GSD_WS##* }} "Last Activity" "$(date +%Y-%m-%d)"
 ```
+
+If the write is refused, show the error and go on to the report: the learnings file is already written.
 </step>
 
 <step name="report">

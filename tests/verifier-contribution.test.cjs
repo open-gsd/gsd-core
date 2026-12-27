@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * Capability contributions to the built-in verifier (#5984).
  *

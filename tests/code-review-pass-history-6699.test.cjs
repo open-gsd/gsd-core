@@ -15,7 +15,10 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode, runHook: seamRunHook, OUTCOME } = require('./helpers/process-seam.cjs');
+
+// The shipped blocks run as in a shell that made the workflow's GSD_WS assignment with no workstream named.
+const runHook = (hook, args, options = {}) => seamRunHook(hook, args, { ...options, env: { ...(options.env || process.env), GSD_WS: '' } });
 const { withNeighbourFileIds } = require('./helpers/neighbour-file-ids.cjs');
 const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
@@ -1563,7 +1566,7 @@ describe('#6699 the workflows and agents use the history', () => {
 
   test('row 13: both spawn sites take the seed from --raw alone: a failed seed prints nothing, so there is nothing to pass on', () => {
     for (const text of [reviewer, step(FIX_FLOW, 'auto_iteration_loop')]) {
-      assert.match(text, /ID_SEED=\$\(gsd_run query review\.id-seed --phase-dir "\$PHASE_DIR" --raw\) \|\| ID_SEED=""/);
+      assert.match(text, /ID_SEED=\$\(gsd_run query review\.id-seed --phase-dir "\$PHASE_DIR" --raw \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\) \|\| ID_SEED=""/);
       assert.equal(text.includes('case "$ID_SEED"'), false);
     }
   });
@@ -1580,7 +1583,7 @@ describe('#6699 the workflows and agents use the history', () => {
 
   test('row 15: spawn_fixer builds REVIEW-CARRIED.md and hands it over in required_reading and config', () => {
     const fixer = step(FIX_FLOW, 'spawn_fixer');
-    assert.match(fixer, /CARRIED_PATH=\$\(gsd_run query review\.open-findings --phase-dir "\$PHASE_DIR" --scope "\$FIX_SCOPE" --format carried --carried-out "\$\{PHASE_DIR\}\/\$\{PADDED_PHASE\}-REVIEW-CARRIED\.md"\) \|\| \{ gsd_run lane-evidence-clear "\$REVIEW_PATH" \|\| true; exit 1; \}/);
+    assert.match(fixer, /CARRIED_PATH=\$\(gsd_run query review\.open-findings --phase-dir "\$PHASE_DIR" --scope "\$FIX_SCOPE" --format carried --carried-out "\$\{PHASE_DIR\}\/\$\{PADDED_PHASE\}-REVIEW-CARRIED\.md" \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\) \|\| \{ gsd_run lane-evidence-clear "\$REVIEW_PATH" \|\| true; exit 1; \}/);
     assert.equal(fixer.includes('>"$CARRIED_PATH"'), false, 'the workflow no longer redirects into the carried file: the verb writes it');
     const required = fixer.slice(fixer.indexOf('<required_reading>'), fixer.indexOf('</required_reading>'));
     assert.ok(required.includes('${REVIEW_PATH}') && required.includes('{CARRIED_PATH}'));
@@ -1643,7 +1646,7 @@ describe('#6699 the workflows and agents use the history', () => {
     const status = step(FIX_FLOW, 'check_review_status');
     const gate = status.indexOf('If status is "clean" or "skipped" (#6699)');
     const condition = status.slice(gate, status.indexOf('No issues to fix'));
-    assert.match(condition, /EARLIER_IDS=\$\(gsd_run query review\.open-findings [^\n]*--format ids\) \|\| \{ echo "Error: review history unreadable; not exiting clean\." >&2; gsd_run lane-evidence-clear "\$REVIEW_PATH" \|\| true; exit 1; \}/);
+    assert.match(condition, /EARLIER_IDS=\$\(gsd_run query review\.open-findings [^\n]*--format ids \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\) \|\| \{ echo "Error: review history unreadable; not exiting clean\." >&2; gsd_run lane-evidence-clear "\$REVIEW_PATH" \|\| true; exit 1; \}/);
     assert.match(condition, /exited 0 and echoed `earlier_open_ids: none`/);
     // The shipped gate, run for real: a query that fails prints nothing on stdout, so an empty stdout alone must not read as "no ids".
     const line = condition.split('\n').find((l) => l.startsWith('EARLIER_IDS='));
@@ -1661,7 +1664,7 @@ describe('#6699 the workflows and agents use the history', () => {
 
   test('round 2 B4: the EARLIER re-checks keep stderr visible and say so when the history cannot be read', () => {
     for (const text of [step(FIX_FLOW, 'auto_iteration_loop'), step(FIX_FLOW, 'present_results')]) {
-      assert.match(text, /review\.open-findings [^\n]*--format summary\) \|\| EARLIER="the review history could not be read"/);
+      assert.match(text, /review\.open-findings [^\n]*--format summary \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\) \|\| EARLIER="the review history could not be read"/);
     }
   });
 
@@ -1696,7 +1699,7 @@ describe('#6699 the workflows and agents use the history', () => {
     const call = loop.lastIndexOf('Agent(subagent_type="gsd-code-fixer"');
     assert.ok(respawn !== -1 && call > respawn);
     const before = loop.slice(0, respawn);
-    assert.match(before, /CARRIED_PATH=\$\(gsd_run query review\.open-findings --phase-dir "\$PHASE_DIR" --scope "\$FIX_SCOPE" --fix-report "\$FIX_REPORT_PATH" --format carried --carried-out "\$\{PHASE_DIR\}\/\$\{PADDED_PHASE\}-REVIEW-CARRIED\.md"\) \|\| \{ gsd_run lane-evidence-clear "\$REVIEW_PATH" \|\| true; exit 1; \}/);
+    assert.match(before, /CARRIED_PATH=\$\(gsd_run query review\.open-findings --phase-dir "\$PHASE_DIR" --scope "\$FIX_SCOPE" --fix-report "\$FIX_REPORT_PATH" --format carried --carried-out "\$\{PHASE_DIR\}\/\$\{PADDED_PHASE\}-REVIEW-CARRIED\.md" \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\) \|\| \{ gsd_run lane-evidence-clear "\$REVIEW_PATH" \|\| true; exit 1; \}/);
     assert.ok(before.includes('echo "carried_findings_path: ${CARRIED_PATH:-none}"'), 'the path is echoed where computed');
     assert.ok(before.includes('# {CARRIED_PATH}: as in spawn_fixer (none: drop both lines)'), 'the placeholder rule for `none` is stated before the spawn');
     const prompt = loop.slice(call);
@@ -1928,7 +1931,7 @@ describe('#6699 the workflows and agents use the history', () => {
         const call = region.slice(at);
         assert.ok(loop.includes('echo "id_seed: ${ID_SEED}"'));
         assert.equal(/\$\{?ID_SEED\b/.test(call.slice(0, call.indexOf('</config>'))), false, 'the prompt reads no shell variable set before the boundary');
-        assert.match(afterReviewerSpawn, /^\s*gsd_run query review\.check-ids --phase-dir "\$PHASE_DIR" --raw \|\| :$/m, 'the re-review gets the same id check as the first review');
+        assert.match(afterReviewerSpawn, /^\s*gsd_run query review\.check-ids --phase-dir "\$PHASE_DIR" --raw \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} \|\| :$/m, 'the re-review gets the same id check as the first review');
       });
 
       test('code-review-fix.md: every carried-file removal is guarded and uses a literal path, including the Agent-failure path', () => {

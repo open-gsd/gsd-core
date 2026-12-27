@@ -4,9 +4,12 @@ Calculate the next decimal phase number for urgent insertions.
 
 ## Using gsd-tools
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 # Get next decimal phase after phase 6
-gsd_run query phase.next-decimal 6
+gsd_run query phase.next-decimal 6 ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Output:
@@ -34,13 +37,15 @@ With existing decimals:
 Set `AFTER_PHASE` to the phase to insert after, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
 ```bash
-DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" --pick next)
-BASE_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" --pick base_phase)
+: "${GSD_WS?}"
+DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next)
+BASE_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick base_phase)
 ```
 
 Or with --raw flag:
 ```bash
-DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" --raw)
+: "${GSD_WS?}"
+DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 # Returns just: 06.1
 ```
 
@@ -58,6 +63,7 @@ DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" --raw)
 Decimal phase directories use the full decimal number. Set `DESCRIPTION` to the new phase's description, single-quoted, each `'` written `'\''`:
 
 ```bash
+: "${GSD_WS?}"
 SLUG=$(gsd_run query generate-slug " $DESCRIPTION" --raw)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"

@@ -805,7 +805,7 @@ describe('#6724 parity: every router consumes the one query', () => {
     const text = branch(ROUTER_BRANCHES[0]);
     const routeCall = invocations(text).find((c) => c.pick === 'route');
     assert.ok(routeCall, 'transition yolo reads the route');
-    const stop = /If `([a-z-]+)`: show `--pick next_action` and STOP\. Otherwise exit skill and invoke SlashCommand\("`gsd_run query milestone\.next-step [^`]*--pick next_command`/.exec(text);
+    const stop = /If `([a-z-]+)`: show `--pick next_action` and STOP\. Otherwise exit skill and invoke SlashCommand\("`: "\$\{GSD_WS\?\}"; gsd_run query milestone\.next-step [^`]*--pick next_command`/.exec(text);
     assert.ok(stop, 'transition yolo must STOP on one named route and auto-invoke next_command otherwise');
     for (const state of STATES) {
       cleanup(root);

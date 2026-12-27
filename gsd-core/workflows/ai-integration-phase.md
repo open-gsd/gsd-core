@@ -44,23 +44,27 @@ Parse JSON for: `phase_dir` as `PHASE_DIR`, `phase_number`, `phase_name`, `phase
 
 **File paths:** `state_path`, `roadmap_path`, `requirements_path`, `context_path`.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 Resolve agent models:
 ```bash
-SELECTOR_MODEL=$(gsd_run query resolve-model gsd-framework-selector --pick model 2>/dev/null || true)
-RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ai-researcher --pick model 2>/dev/null || true)
-DOMAIN_MODEL=$(gsd_run query resolve-model gsd-domain-researcher --pick model 2>/dev/null || true)
-PLANNER_MODEL=$(gsd_run query resolve-model gsd-eval-planner --pick model 2>/dev/null || true)
+: "${GSD_WS?}"
+SELECTOR_MODEL=$(gsd_run query resolve-model gsd-framework-selector ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
+RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ai-researcher ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
+DOMAIN_MODEL=$(gsd_run query resolve-model gsd-domain-researcher ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
+PLANNER_MODEL=$(gsd_run query resolve-model gsd-eval-planner ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
 ```
 
 <!-- #2517 model-omit-on-inherit -->
 
 **Omit `model=` entirely when the value a spawn would carry (`SELECTOR_MODEL`, `RESEARCHER_MODEL`, `DOMAIN_MODEL`, `PLANNER_MODEL`) is `inherit` or empty** (#2517) — passing either
 value through as an argument fails the spawn on runtimes without native tier aliases. See
-@gsd-core/references/model-profile-resolution.md.
+@~/.claude/gsd-core/references/model-profile-resolution.md.
 
 Check the settings:
 ```bash
-AI_PHASE_ENABLED=$(gsd_run query config-get workflow.ai_integration_phase --raw 2>/dev/null || echo "true")
+: "${GSD_WS?}"
+AI_PHASE_ENABLED=$(gsd_run query config-get workflow.ai_integration_phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
 **If `AI_PHASE_ENABLED` is `false`:**
@@ -73,9 +77,10 @@ Exit workflow.
 
 ## 2. Parse and Validate Phase
 
-If `PHASE` is empty, this orchestrator (not `gsd-tools.cjs`) detects the next unplanned phase: run `gsd_run query roadmap.analyze` and read its `next_phase` field (the first phase whose `disk_status` is `no_directory`, `empty`, `discussed`, or `researched` — i.e. not yet planned), set `PHASE` to it and run step 1's `init.plan-phase` call again. `query roadmap.get-phase` below hard-requires an explicit `${PHASE}` and does not auto-detect.
+If `PHASE` is empty, this orchestrator (not `gsd-tools.cjs`) detects the next unplanned phase: run `: "${GSD_WS?}"; gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }}` and read its `next_phase` field (the first phase whose `disk_status` is `no_directory`, `empty`, `discussed`, or `researched` — i.e. not yet planned), set `PHASE` to it and run step 1's `init.plan-phase` call again. `query roadmap.get-phase` below hard-requires an explicit `${PHASE}` and does not auto-detect.
 
 ```bash
+: "${GSD_WS?}"
 PHASE_INFO=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 ```
 
@@ -283,7 +288,8 @@ Read the completed AI-SPEC.md. Check that:
 ## 11. Commit
 
 ```bash
-gsd_run query commit "docs({phase_slug}): generate AI-SPEC.md — {primary_framework} + domain context + eval strategy" --files "${AI_SPEC_FILE}"
+: "${GSD_WS?}"
+gsd_run query commit "docs({phase_slug}): generate AI-SPEC.md — {primary_framework} + domain context + eval strategy" --files "${AI_SPEC_FILE}" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 ## 12. Display Completion

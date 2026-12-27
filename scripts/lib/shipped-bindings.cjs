@@ -79,10 +79,14 @@ const VERB_RES = [
 const ARROW_RE = new RegExp(
   `(?:→|->) *(?:store +(?:it +)?as +(?=\`\\$?${NAME}\`)|(?=\`\\$?${NAME}=))(\`\\$?${NAME})`, 'g');
 // "Never Set …" and "Do not Set …", up to the end of the clause.
-const NEGATED_RE = /\b(?:[Nn]ever|NEVER|[Dd]o [Nn]ot|DO NOT)\b[^.;:]*$/;
+const NEGATED_RE = /\b(?:[Nn]ever|NEVER|[Dd]o [Nn]ot|DO NOT)\b/;
+// Only the last clause is read: a pattern anchored at the end takes quadratic time
+// on a long line.
+const negated = (before) =>
+  NEGATED_RE.test(before.slice(Math.max(before.lastIndexOf('.'), before.lastIndexOf(';'), before.lastIndexOf(':')) + 1));
 const instructionNames = (line) =>
   [
-    ...VERB_RES.flatMap((re) => [...line.matchAll(re)]).filter((m) => !NEGATED_RE.test(line.slice(0, m.index))),
+    ...VERB_RES.flatMap((re) => [...line.matchAll(re)]).filter((m) => !negated(line.slice(0, m.index))),
     ...line.matchAll(ARROW_RE),
   ].flatMap((m) => {
     const names = namesIn(m[1]);
@@ -176,4 +180,18 @@ const OPTIONAL = Object.freeze({
   WINDSURF_CONFIG_DIR: 'the Windsurf configuration directory override',
 });
 
-module.exports = { AMBIENT, BINDING_FORMS, CANONICAL_FORMS, OPTIONAL };
+/**
+ * The sentence a file with the workstream guard holds (rule R3b, #6053): it tells
+ * the model what to put in the variable. It counts only as a whole sentence in prose.
+ */
+const WORKSTREAM_SENTENCE = 'Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run\'s '
+  + 'arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, '
+  + 'empty only when neither names one; otherwise stop.';
+
+/** The guard line at the top of a shell block that uses `GSD_WS` (#6053): it fails when the variable is not set. */
+const WORKSTREAM_GUARD = ': "${GSD_WS?}"';
+
+/** A longer line outside a fence is not read for bindings: the forms take quadratic time on it. */
+const MAX_PROSE_LINE = 20000;
+
+module.exports = { AMBIENT, BINDING_FORMS, CANONICAL_FORMS, MAX_PROSE_LINE, OPTIONAL, WORKSTREAM_GUARD, WORKSTREAM_SENTENCE };
