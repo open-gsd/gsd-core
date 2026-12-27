@@ -245,6 +245,35 @@ describe('phases list command', () => {
     );
   });
 
+  for (const ws of [null, 'alpha']) {
+    test(`--include-archived reads plans and summaries from their own directories (${ws || 'root'})`, () => {
+      const scope = ws ? ['workstreams', ws] : [];
+      const base = path.join(tmpDir, '.planning', ...scope);
+      const live = path.join(base, 'phases', '01-live');
+      const archive = path.join(base, 'milestones', 'v1.0-phases', '02-old');
+      for (const [dir, id] of [[live, '01'], [archive, '02']]) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `${id}-01-PLAN.md`), '# Plan');
+        fs.writeFileSync(path.join(dir, `${id}-01-SUMMARY.md`), '# Summary');
+      }
+
+      function list(...args) {
+        const result = runGsdTools(['phases', 'list', '--include-archived', ...args, ...(ws ? ['--ws', ws] : [])], tmpDir);
+        assert.ok(result.success, result.error);
+        return JSON.parse(result.output);
+      }
+
+      assert.deepStrictEqual(list().directories, ['01-live', '02-old [v1.0]']);
+      for (const [type, suffix] of [['plans', 'PLAN'], ['summaries', 'SUMMARY']]) {
+        const file = `02-01-${suffix}.md`;
+        assert.deepStrictEqual(list('--type', type).files, [`01-01-${suffix}.md`, file]);
+        const selected = list('--type', type, '--phase', '2');
+        assert.deepStrictEqual(selected.files, [file]);
+        assert.strictEqual(selected.phase_dir, 'old [v1.0]');
+      }
+    });
+  }
+
   test('--phase filters to specific phase directory', () => {
     const phase01 = path.join(tmpDir, '.planning', 'phases', '01-foundation');
     const phase02 = path.join(tmpDir, '.planning', 'phases', '02-api');
