@@ -321,9 +321,10 @@ function runMain(main: CliMain): void {
  *                      phase by doing nothing — so v1 behavior is
  *                      byte-identical for every caller that never sets its
  *                      own exit code.
- *   thrown ExitError -> process.exitCode = err.code (+ stderr err.message if hasUserMessage && code!=0) (unchanged)
+ *   thrown ExitError -> process.exitCode = err.code (+ stderr err.message if hasUserMessage && code!=0); plain-text stderr escapes control bytes (#7559)
  *   other throw -> when json-error mode is active, emits structured { ok:false, reason, message }
- *                  to stderr; otherwise writes raw stack trace. exit code = 1 in either case. (unchanged)
+ *                  to stderr; otherwise writes the stack trace with control bytes escaped (#7559).
+ *                  exit code = 1 in either case. (unchanged)
  *
  * #6332: the body lives in runMainAsync, which returns the settling promise,
  * so an in-process caller (src/in-process-cli.cts) can wait for the exit code
@@ -423,12 +424,26 @@ function settleMainResult(result: number | string | void): void {
   }
 }
 
+// #7559: C0 controls except newline/tab, DEL, and C1 controls. A failed command
+// can carry a filesystem path (or other text) with terminal control bytes; the
+// router escapes those with formatDiagnosticToken, and this last-resort printer
+// must do the same without importing io/security (see the module header).
+const PLAIN_TEXT_CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+
+/** Escape terminal control bytes as visible `\\uXXXX` text, keeping newline and tab raw. */
+function escapePlainTextControls(text: string): string {
+  return text.replace(
+    PLAIN_TEXT_CONTROL_RE,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
 /** The rejection arm of runMainAsync and runMainSync: an ExitError is its code; anything else is 1, reported. */
 function settleMainError(err: unknown): void {
   // #7392: an outcome declared before the throw is dropped, or the next run in this process takes it.
   setPendingOutcome(undefined);
   if (err instanceof ExitError) {
-    if (err.hasUserMessage && err.code !== 0) process.stderr.write(`${err.message}\n`);
+    if (err.hasUserMessage && err.code !== 0) process.stderr.write(`${escapePlainTextControls(err.message)}\n`);
     process.exitCode = err.code;
     return;
   }
@@ -442,7 +457,7 @@ function settleMainError(err: unknown): void {
     fs.writeSync(2, payload);
   } else {
     const e = err as Error;
-    process.stderr.write(`${e && e.stack ? e.stack : String(err)}\n`);
+    process.stderr.write(`${escapePlainTextControls(e && e.stack ? e.stack : String(err))}\n`);
   }
   process.exitCode = 1;
 }
