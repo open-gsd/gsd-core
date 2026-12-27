@@ -2191,7 +2191,13 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     // is reported as an unreadable config below, never waited on.
     const rawConfig = configLoader.readConfigFileBounded(configPath);
     if (rawConfig !== null) {
-      config = JSON.parse(rawConfig) as Record<string, unknown>;
+      // #7766: a file that is not a JSON object is refused here as it is in
+      // config-get --all and config-set; a bare array or string has no keys and
+      // must not answer from the schema defaults.
+      const parsed: unknown = JSON.parse(rawConfig);
+      const shapeError = configShapeError(parsed);
+      if (shapeError !== null) error(`Failed to read config.json: ${shapeError}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+      config = parsed as Record<string, unknown>;
     } else {
       emitAbsentKey('No config.json found at ' + configPath, ERROR_REASON.CONFIG_NO_FILE);
       return;
@@ -2207,7 +2213,8 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     // CONFIG_NO_FILE) with a nonsense message, plus a duplicate stderr write.
     if (err instanceof ExitError) throw err;
     if ((err as Error).message.startsWith('No config.json')) throw err;
-    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
+    // #7766: name the file the way the other config reads do (printablePath), not raw.
+    failConfigRead(configPath, err);
   }
 
   // Traverse dot-notation path (e.g., "workflow.auto_advance")
