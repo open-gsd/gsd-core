@@ -10,9 +10,6 @@
  * independently-scoped owner answers into one composite record without
  * letting a caller treat a non-answer as data.
  *
- * `buildPlanningSnapshot(cwd)` is the sole export consumers reach for;
- * `worstScope` is exported alongside it for direct unit coverage.
- *
  * Design: .gsd/phase/refactor-3308-planning-snapshot-parsed-projection/40-design.md
  *
  * ADR-457 build-at-publish: source in src/planning-snapshot.cts, compiled to
