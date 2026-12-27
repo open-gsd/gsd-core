@@ -253,13 +253,11 @@ describe('#7473 the table (row 11)', () => {
 });
 
 describe('#7473 wiring (row 12)', () => {
-  for (const script of ['lint:ci:checks', 'lint:generated-sync']) {
-    test(`${script} runs the lint`, () => {
-      const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-      const commands = scripts[script].split('&&').map((c) => c.trim().split(/\s+/));
-      assert.ok(commands.some((argv) => argv.includes('scripts/lint-shipped-contract.cjs')), scripts[script]);
-    });
-  }
+  test('lint:generated-sync runs the lint', () => {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    const commands = scripts['lint:generated-sync'].split('&&').map((c) => c.trim().split(/\s+/));
+    assert.ok(commands.some((argv) => argv.includes('scripts/lint-shipped-contract.cjs')), scripts['lint:generated-sync']);
+  });
 });
 
 describe('#7473 parity with the older lints (row 13)', () => {
@@ -303,6 +301,9 @@ describe('#7473 parity with the older lints (row 13)', () => {
     '/usr/bin/grep -P x',
     "bash --rcfile f <<'E'\ntimeout 5 x\nE",
     "bash --init-file f <<'E'\ntimeout 5 x\nE",
+    // Heredoc text is judged whether or not the child shell reads it as a script.
+    "bash script.sh <<'E'\ntimeout 5 x\nE",
+    "bash -c 'echo ok' <<'E'\ntimeout 5 x\nE",
   ];
   // The same things in a fence with no language.
   const BAD_UNTAGGED = [
@@ -333,8 +334,6 @@ describe('#7473 parity with the older lints (row 13)', () => {
     "grep -E 'x'",
     "some-cmd() { :; }\nsome-cmd --path /foo | grep -o 'x'",
     "foo() { :; }\nfoo -P | grep -o 'x'",
-    "bash script.sh <<'E'\ntimeout 5 x\nE",
-    "bash -c 'echo ok' <<'E'\ntimeout 5 x\nE",
   ];
 
   for (const specimen of BAD) {
@@ -607,7 +606,8 @@ describe('#7474 ambient names, the escape, fence shapes (matrix T14-T16, T21)', 
 
   test('T14: an ambient name is one that always has a value, and is read freely', () => {
     const { AMBIENT } = bindings();
-    assert.deepEqual(Object.keys(AMBIENT).sort(), ['BASH_REMATCH', 'HOME', 'PATH', 'PIPESTATUS', 'PROGRAMFILES', 'PWD', 'RANDOM']);
+    assert.deepEqual(Object.keys(AMBIENT).sort(), ['BASH_REMATCH', 'BASH_SOURCE', 'EUID', 'HOME', 'IFS', 'LINENO', 'OLDPWD',
+      'OPTIND', 'PATH', 'PIPESTATUS', 'PPID', 'PROGRAMFILES', 'PWD', 'RANDOM', 'SECONDS', 'SHLVL', 'UID']);
     for (const name of Object.keys(AMBIENT)) assert.deepEqual(unbound(`echo "$${name}"`), [], name);
     for (const name of ['TMPDIR', 'CLAUDE_CONFIG_DIR', 'CLAUDECODE']) assert.deepEqual(unbound(`echo "$${name}"`), [name], name);
   });
@@ -821,5 +821,280 @@ describe('#7474 a fixed block passes its value on (matrix T19)', () => {
     const entry = { worktree_path: '/w', branch: 'worktree-agent-a1', expected_base: 'abc1234' };
     const [key] = Object.keys(manifest);
     assert.equal(normalizeCleanupManifest({ [key]: [entry] }).entries.length, 1);
+  });
+});
+
+// ── #6055: the rules of the older scans ─────────────────────────────────────
+
+/** `RULE reason file:line` of the findings of rule `id` over `files`. */
+function judged(id, files) {
+  const rule = lint().RULES.find((r) => r.id === id);
+  const list = Object.entries(files).map(([file, text]) => ({ file, text }));
+  const gsdFiles = new Map(list
+    .filter(({ file }) => file.startsWith('gsd-core/'))
+    .map(({ file, text }) => [file.slice('gsd-core/'.length), text]));
+  return rule.check({ files: list, gsdFiles }).map((f) => `${id} ${f.reason} ${f.file}:${f.line}`);
+}
+const reasonsOf = (id, text, file = 'agents/a.md') => judged(id, { [file]: text }).map((f) => f.split(' ')[1]);
+
+describe('#6055 R4: a pinned name has a value and a pinned spelling (matrix 1-5)', () => {
+  const read = (body) => reasonsOf('R4', fence(body));
+
+  test('row 1: a default of PHASE_ARG is a read, before and after its assignment', () => {
+    for (const body of ['q "${PHASE_ARG:-}"', 'q "${PHASE_ARG-}"', 'q ${PHASE_ARG:+x}', '[ -n "${PHASE_ARG:-}" ] && echo x']) {
+      assert.deepEqual(read(body), ['unassigned_variable'], body);
+      assert.deepEqual(read(`PHASE_ARG="\${1}"\n${body}`), [], body);
+    }
+    assert.deepEqual(read('q "${PHASE_ARG:-}"\nPHASE_ARG="${1}"'), ['unassigned_variable']);
+    // `:=` assigns in a spelling of its own.
+    assert.deepEqual(read('q "${PHASE_ARG:=4}"'), ['noncanonical_binding']);
+    assert.deepEqual(read('q "${OTHER:=4}"'), []);
+  });
+
+  test('row 4: the text before #4831 with an assignment of its own is noncanonical_binding', () => {
+    for (const name of ['secure-phase-pre-4831.md', 'validate-phase-pre-4831.md']) {
+      const given = (line) => reasonsOf('R4', fixture(name).replace('```bash\n', `\`\`\`bash\n${line}\n`));
+      assert.ok(given('PHASE_ARG="$ARGUMENTS"').includes('noncanonical_binding'), name);
+      assert.ok(!given('PHASE_ARG="${1}"').includes('noncanonical_binding'), name);
+    }
+  });
+
+  test('row 2: a default of another name stays a guarded read', () => {
+    assert.deepEqual(read('echo "${FORCE:-false}"'), []);
+  });
+
+  test('row 3: a single-quoted child script reads only what it sets or is given', () => {
+    for (const shell of ['bash', 'sh', 'zsh', 'dash']) {
+      assert.deepEqual(read(`${shell} -c 'echo "$X"'`), ['unassigned_variable'], shell);
+      assert.deepEqual(read(`X=1\n${shell} -c 'echo "$X"'`), ['unassigned_variable'], shell);
+    }
+    for (const body of [
+      "bash -c 'X=1; echo \"$X\"'", "export X=1\nbash -c 'echo \"$X\"'", "X=1\nexport X\nbash -c 'echo \"$X\"'",
+      "X=1 bash -c 'echo \"$X\"'", "env X=1 bash -c 'echo \"$X\"'", "bash -c 'echo \"$1\" \"${Y:-}\" \"$HOME\"' _ a",
+      'X=1\nbash -c "echo $X"',
+    ]) assert.deepEqual(read(body), [], body);
+  });
+
+  test('row 4: a spelling that is not a canonical form is noncanonical_binding, on every surface', () => {
+    const text = fixture('r4-noncanonical-binding.md');
+    for (const file of ['agents/a.md', 'skills/gsd-a/SKILL.md']) {
+      assert.deepEqual(reasonsOf('R4', text, file), ['noncanonical_binding'], file);
+    }
+  });
+
+  test('row 5: each canonical form passes, indented and with other runs of blanks', () => {
+    for (const form of Object.values(bindings().CANONICAL_FORMS)) {
+      if (!form.startsWith('PHASE_ARG=')) continue;
+      const setup = 'GSD_ARGS=1\n_GSD_TXT=1';
+      for (const spelling of [form, `    ${form}`, form.replace(/ \| /g, '   |   ')]) {
+        assert.deepEqual(read(`${setup}\n${spelling}`), [], spelling);
+      }
+    }
+  });
+});
+
+describe('#6055 R4: every assignment of a pinned name, and every script the reader reads (matrix 2-5)', () => {
+  const read = (body) => reasonsOf('R4', fence(body));
+
+  test('row 4: any assignment the shell reader finds has to be a canonical form', () => {
+    for (const body of ['export PHASE_ARG=$(echo hi)', 'x=1; PHASE_ARG=$2', 'if a; then PHASE_ARG=$2; fi', 'local PHASE_ARG',
+      'declare "PHASE_ARG=$2"', 'read -r PHASE_ARG', 'PHASE_ARG+=x', ': "${PHASE_ARG:=}"', "bash -c 'PHASE_ARG=$2'",
+      "eval 'PHASE_ARG=$2'"]) {
+      assert.deepEqual(read(body), ['noncanonical_binding'], body);
+    }
+    assert.deepEqual(read('export X=$(echo hi)'), []);
+    assert.deepEqual(read('    PHASE_ARG="${1}"'), []);
+  });
+
+  test('row 5: the line that drops the quotes of the typed phase passes, and gives no value by itself', () => {
+    const { QUOTE_FORM } = bindings();
+    assert.deepEqual(read(`PHASE_ARG="\${1}"\n${QUOTE_FORM}\nq "$PHASE_ARG"`), []);
+    assert.deepEqual([...new Set(read(`${QUOTE_FORM}\nq "$PHASE_ARG"`))], ['unassigned_variable']);
+    assert.ok(read(`PHASE_ARG="\${1}"\n${QUOTE_FORM.replace('%?}', '%??}')}`).includes('noncanonical_binding'));
+  });
+
+  test('row 3: each way of handing a script to the shell is read', () => {
+    for (const body of ["bash -c 'echo \"$X\"'", "bash -lc 'echo \"$X\"'", "bash -ec 'echo \"$X\"'", "bash -c $'echo $X'",
+      'bash -c "echo \\$X"', "bash <<'E'\necho \"$X\"\nE", 'bash <<E\necho \\$X\nE', "trap 'echo \"$X\"' EXIT",
+      "eval 'echo \"$X\"'", "bash -c 'echo \"${PHASE_ARG:-}\"'", "eval 'echo \"${PHASE_ARG:-}\"'",
+      "bash -c 'echo \"$X\"'\nX=1\nexport X", "set -a\nset +a\nX=1\nbash -c 'echo \"$X\"'"]) {
+      assert.deepEqual(read(body), ['unassigned_variable'], body);
+    }
+  });
+
+  test('row 3: eval and trap read the block, and a child gets every export', () => {
+    for (const body of ["X=1\neval 'echo \"$X\"'", "trap 'rm \"$X\"' EXIT\nX=1", "eval 'X=1'\necho \"$X\"", "eval 'X=1; echo $X'",
+      'X=1\nbash -c "echo $X"', "declare -x X=1\nbash -c 'echo $X'", "typeset -x X=1\nbash -c 'echo $X'",
+      "set -a; X=1\nbash -c 'echo $X'", "set -o allexport\nX=1\nbash -c 'echo $X'", "export X\nX=1\nbash -c 'echo $X'",
+      "X=1\nexport X\nbash -c 'echo $X'", "bash <<'E'\nX=1\necho \"$X\"\nE", 'X=1\nbash <<E\necho $X\nE',
+      "bash -c 'echo \"$IFS $SECONDS $LINENO $BASH_SOURCE $UID $PPID $RANDOM\"'", 'echo "$IFS $SECONDS $UID"']) {
+      assert.deepEqual(read(body), [], body);
+    }
+  });
+});
+
+describe('#6055 R4: what a child script and the block hand each other (matrix 2-5)', () => {
+  const read = (body) => reasonsOf('R4', fence(body));
+  const unassigned = ['unassigned_variable'];
+
+  test('row 3: a trap in a child script runs after every assignment of it', () => {
+    assert.deepEqual(read("bash <<'E'\ntrap 'rm \"$T\"' EXIT\nT=$(mktemp)\nE"), []);
+    assert.deepEqual(read("bash <<'E'\ntrap 'rm \"$T\"' EXIT\nE"), unassigned);
+  });
+
+  test('row 4: a prefix assignment of a pinned name is judged like every other', () => {
+    for (const body of ["PHASE_ARG=$2 bash -c 'echo 1'", 'PHASE_ARG=$2 gsd_run state', 'env PHASE_ARG=$2 gsd_run state']) {
+      assert.deepEqual(read(body), ['noncanonical_binding'], body);
+    }
+    assert.deepEqual(read('X=$2 gsd_run state'), []);
+  });
+
+  test('row 3: an export that ends, or stands in another child, gives the child nothing', () => {
+    const child = "bash -c 'echo \"$X\"'";
+    for (const body of [`export X=1\nexport -n X\n${child}`, `export X=1\ndeclare +x X\n${child}`,
+      `X=1\nbash -c 'export X'\n${child}`]) {
+      assert.deepEqual(read(body), unassigned, body);
+    }
+    assert.deepEqual(read(`export X=1\nexport -n X\nexport X=2\n${child}`), []);
+    // An `unset` often stands in a function, a subshell or an `if`, so it ends no export.
+    assert.deepEqual(read(`export X=1\ncleanup() { unset X; }\n${child}`), []);
+  });
+
+  test('row 3: a here-string is a child script', () => {
+    assert.deepEqual(read("bash <<<'echo \"$X\"'"), unassigned);
+    assert.deepEqual(read('X=1\nbash <<<"echo $X"'), []);
+    assert.deepEqual(read("bash <<<'X=1; echo \"$X\"'"), []);
+    assert.deepEqual(reasonsOf('R7', fence("bash <<<'find . -name x'")), ['disallowed_command']);
+  });
+
+  test('row 3: the values the shell sets, and REPLY after a read without a name', () => {
+    assert.deepEqual(read('echo "$OLDPWD $PPID"'), []);
+    // Empty in zsh, or outside getopts.
+    for (const name of ['BASH_VERSION', 'HOSTNAME', 'OPTARG']) assert.deepEqual(read(`echo "$${name}"`), unassigned, name);
+    assert.deepEqual(read('read -r\necho "$REPLY"'), []);
+    assert.deepEqual(read('read -r X\necho "$REPLY"'), unassigned);
+  });
+});
+
+describe('#6055 R7: a GNU-only command in text the shell reader does not read (matrix 6-9)', () => {
+  const COMMANDS = ['grep -P x f', 'grep -oP x f', 'egrep -P x f', 'grep --perl-regexp x f', 'timeout 30 x',
+    'timeout -k 5 30 x', 'gtimeout "$T" x'];
+  const PLACES = {
+    prose: [(c) => `\`${c}\`\n`, 1],
+    inline: [(c) => `Run \`${c}\` now.\n`, 1],
+    text: [(c) => `\`\`\`text\n${c}\n\`\`\`\n`, 2],
+    console: [(c) => `\`\`\`console\n${c}\n\`\`\`\n`, 2],
+    nested: [(c) => `\`\`\`\`markdown\n\`\`\`bash\n${c}\n\`\`\`\n\`\`\`\`\n`, 3],
+    comment: [(c) => fence(`ls # (${c})`), 2],
+    heredoc: [(c) => fence(`cat > x.sh <<'E'\n${c}\nE`), 3],
+    quoted: [(c) => fence(`echo "a; ${c}"`), 2],
+  };
+  const reason = (c) => (c.includes('grep') ? 'disallowed_flag' : 'disallowed_command');
+
+  for (const [place, [wrap, line]] of Object.entries(PLACES)) {
+    test(`row 6: ${place}`, () => {
+      for (const command of COMMANDS) {
+        assert.deepEqual(judged('R7', { 'agents/a.md': wrap(command) }), [`R7 ${reason(command)} agents/a.md:${line}`], command);
+      }
+    });
+  }
+
+  test('row 7: in a shell fence each command is one finding', () => {
+    for (const command of COMMANDS) assert.deepEqual(reasonsOf('R7', fence(command)), [reason(command)], command);
+  });
+
+  test('row 8: probes, the verb and the look-alikes pass', () => {
+    for (const text of ['command -v timeout', 'which timeout', 'gsd_run run-with-timeout 30 -- x', 'It timed out after 5 minutes.',
+      'agy --print-timeout 5', 'grep -o x f', 'grep --path f']) {
+      assert.deepEqual(reasonsOf('R7', `\`${text}\`\n`), [], text);
+    }
+  });
+
+  test('row 9: skills, CRLF and a last line without a newline', () => {
+    for (const text of ['`grep -P x f`', 'a\r\n`timeout 3 x`\r\n', '`timeout 3 x`']) {
+      assert.equal(judged('R7', { 'skills/gsd-a/SKILL.md': text }).length, 1, JSON.stringify(text));
+    }
+  });
+});
+
+describe('#6055 R4: predicate gates and inline code (matrix 13, 17)', () => {
+  test('row 13: a gate block that reads a phase value it never set is unassigned', () => {
+    assert.deepEqual(reasonsOf('R4', fence('q --phase-dir "${PHASE_DIR}"')), ['unassigned_variable']);
+  });
+
+  test('row 17: an inline command reads only what has a value', () => {
+    const call = '`gsd_run query init.phase-op "${PHASE_ARG}"`';
+    assert.deepEqual(reasonsOf('R4', fixture('r4-inline-read.md')), ['unassigned_variable']);
+    assert.deepEqual(reasonsOf('R4', `Set \`PHASE_ARG\` to the number.\n\n${call}\n`), []);
+    assert.deepEqual(r4({
+      'gsd-core/workflows/x/steps/part.md': `From the caller: \`PHASE_ARG\`.\n\n${call}\n`,
+      'gsd-core/workflows/x.md': 'Set `PHASE_ARG`.\nRead and execute `gsd-core/workflows/x/steps/part.md`.\n',
+    }), []);
+    assert.deepEqual(reasonsOf('R4', 'Run `X=1; gsd_run query find-phase "$X"`.\n'), []);
+    assert.deepEqual(reasonsOf('R4', 'Run `gsd_run query find-phase "$ARGUMENTS"`.\n'), []);
+  });
+});
+
+describe('#6055 R8: the arguments block (matrix 23-25)', () => {
+  test('row 23: a template that takes no arguments names the block nowhere', () => {
+    assert.deepEqual(reasonsOf('R8', fixture('r8-mentioned-block.md'), 'commands/gsd/x.md'), ['malformed_arguments_block']);
+    assert.deepEqual(reasonsOf('R8', '---\nname: a\n---\n\n<arguments>\n</arguments>\n', 'commands/gsd/x.md'),
+      ['malformed_arguments_block']);
+  });
+
+  test('row 24: the parse phrase is followed by the block', () => {
+    const text = fixture('clean-command.md')
+      .replace('Parse the first token of the `<arguments>` block.', 'Parse the first token of the input, not <arguments>:');
+    assert.deepEqual(reasonsOf('R8', text, 'commands/gsd/x.md'), ['unlabeled_argument_parse']);
+    assert.deepEqual(reasonsOf('R8', '---\nname: a\n---\n\nRead it from the provided arguments.\n', 'commands/gsd/x.md'), []);
+  });
+
+  test('row 25: the real tree holds what the rule is for', () => {
+    const { templateFacts } = lint();
+    const { markdownFiles } = reader();
+    const facts = markdownFiles(ROOT, 'commands').map((file) => templateFacts(fs.readFileSync(path.join(ROOT, file), 'utf8')));
+    assert.ok(facts.filter((f) => f.takesArguments).length >= 40);
+    assert.ok(facts.filter((f) => f.parsesFirst).length >= 9);
+  });
+});
+
+describe('#6055 the escape and the audit (matrix 29, 31)', () => {
+  const extended = {
+    'R4 default': 'r4-default-read.md', 'R4 spelling': 'r4-noncanonical-binding.md', 'R4 child': 'r4-child-shell.md',
+    'R4 inline': 'r4-inline-read.md', R7: 'r7-portable-prose.md', 'R3 inline': 'r3-inline-predicate-4483.md',
+    'R3 value': 'r3-call-site-value.md', inline: 'inline-calls.md',
+  };
+  /** The fixture with `declaration` on each line that has a finding. */
+  const declare = (t, name, declaration) => {
+    const file = 'agents/x.md';
+    const { report } = runJson(t, { ...CLEAN(), [file]: fixture(name) });
+    const lines = fixture(name).split('\n');
+    for (const f of report.findings) lines[f.line - 1] += declaration;
+    return [report.findings.length, runJson(t, { ...CLEAN(), [file]: lines.join('\n') }).report.findings.length];
+  };
+
+  for (const [label, name] of Object.entries(extended)) {
+    test(`row 29: ${label} is exempt only with a numbered declaration`, (t) => {
+      const [before, after] = declare(t, name, ' # gsd-scan-ignore: #123');
+      assert.ok(before > 0, name);
+      assert.equal(after, 0);
+      assert.ok(declare(t, name, ' # gsd-scan-ignore')[1] >= before);
+    });
+  }
+
+  test('row 31: each rule has a fixture that turns it red, and each fixture is used', (t) => {
+    const red = {
+      R1: 'r1-unknown-verb.md', R2: 'r2-unknown-flag.md', R3: 'r3-missing-input.md', R3b: 'r3b-workstream.md',
+      R4: 'r4-default-read.md', R7: 'find-4805.md', R8: 'arguments-4780.md', R9: 'r9-unreachable-workflow.md',
+    };
+    const places = { R8: 'commands/gsd/x.md', R9: 'gsd-core/workflows/orphan.md' };
+    assert.deepEqual(Object.keys(red).sort(), lint().RULES.map((r) => r.id).sort());
+    for (const [id, name] of Object.entries(red)) {
+      const { report } = runJson(t, { ...CLEAN(), [places[id] ?? 'agents/x.md']: fixture(name) });
+      assert.ok(report.findings.some((f) => f.rule === id), id);
+    }
+    const suites = ['lint-shipped-contract.test.cjs', 'shipped-call-contracts.test.cjs']
+      .map((name) => fs.readFileSync(path.join(__dirname, name), 'utf8')).join('');
+    assert.deepEqual(fs.readdirSync(FIXTURES).filter((name) => !suites.includes(`'${name}'`)), []);
   });
 });

@@ -5,8 +5,11 @@
  * files of the five authored surfaces, their shell fences, and the command
  * words those fences run.
  *
- * Limits of the reader: a command name built at run time is not followed, and a
- * script piped into a shell (`echo '…' | sh`) is not read.
+ * Limits of the reader: a command name built at run time is not followed. Not
+ * read: a script that reaches a shell through a pipe (`echo '…' | sh`) or a
+ * process substitution (`source <(…)`), a heredoc or here-string written before
+ * the shell's name, the words of `eval` or `trap` that hold a `$(…)`, and a
+ * child's `\$X` where the same script also expands `$X` outside.
  */
 
 const fs = require('node:fs');
@@ -225,7 +228,11 @@ function emit(reading, words, heredocs, prefix = []) {
   const push = (name) => {
     const call = placed(reading,
       { name, args: words.slice(1).map((w) => w.value), line: reading.lineAt(head.start) }, head.start);
-    reading.calls.push(Object.defineProperty(call, 'prefix', { value: prefix }));
+    // `raws` holds each argument as written, quotes and escapes included; `inChild`
+    // tells that the call stands in the script of a child shell.
+    const raws = words.slice(1).map((w) => reading.source.slice(w.start, w.end));
+    reading.calls.push(Object.defineProperties(call,
+      { prefix: { value: prefix }, raws: { value: raws }, inChild: { value: !reading.record } }));
   };
   if (head.value === '[' && /^-[nz]$/.test(words[1]?.value)) noteTest(reading, head, words[words.length - 1]);
   let name;
@@ -236,7 +243,7 @@ function emit(reading, words, heredocs, prefix = []) {
     const inner = base ? wrappedIndex(words, base) : -1;
     if (inner !== -1) emit(reading, words.slice(inner), heredocs, prefix);
     if (head.subs || !SHELL_INVOKER_RE.test(head.value)) return;
-    readPayloads(reading, words);
+    readPayloads(reading, words, prefix);
     name = head.value;
   } else {
     name = bareCommandName(head);
@@ -247,33 +254,93 @@ function emit(reading, words, heredocs, prefix = []) {
       assign(reading, bound, words[words.length - 1].end, written?.value.slice(bound.length + 1));
     }
     const inner = wrappedIndex(words, name);
-    if (inner !== -1) emit(reading, words.slice(inner), heredocs, prefix);
-    if (SHELL_INVOKER_RE.test(name)) readPayloads(reading, words);
+    // `env X=1 cmd` gives the command X too.
+    const wrapped = inner === -1 ? [] : words.slice(1, inner).filter((w) => ASSIGNMENT_RE.test(w.value));
+    for (const word of wrapped) notePrefix(reading, word);
+    const given = [...prefix, ...wrapped.map((w) => w.value)];
+    if (inner !== -1) emit(reading, words.slice(inner), heredocs, given);
+    if (SHELL_INVOKER_RE.test(name)) readPayloads(reading, words, prefix);
   }
   if (name === 'eval') {
     const args = words.slice(1);
     // Substitutions inside the words are read with the words.
     if (args.length && !args.some((w) => w.subs)) {
       const line = reading.lineAt(args[0].start);
-      readJudged(reading, args.map((w) => w.value).join(' '), () => line, { offset: args[0].start });
+      const script = args.map((w) => w.value).join(' ');
+      readJudged(reading, script, () => line, { offset: args[0].start });
+      noteOwnScript(reading, script, line, args[0].start);
     }
   }
+  if (name === 'trap') noteTrap(reading, words);
   if (SHELL_INVOKER_RE.test(name) && readsStdin(words.slice(1))) {
-    for (const { body, at, quoted } of heredocs) {
+    for (const { body, at, quoted, to = at + body.length } of heredocs) {
       const first = reading.lineAt(at);
       // Substitutions of an unquoted body are read with the outer script.
       readJudged(reading, body, (offset) => first + body.slice(0, offset).split('\n').length - 1, { deep: quoted, offset: at });
+      // In an unquoted body `\$X` is left for the child shell to expand.
+      const script = quoted ? body : body.replace(/\\([$`\\])/g, '$1');
+      noteChildScript(reading, script, { line: first, from: at, to, prefix });
     }
   }
 }
 
+/** The reads of a script that nothing in it assigns first; a `deferred` one runs after all of it. */
+const unsetReads = (script) => script.reads
+  .filter((read) => !script.assignments.some((a) => a.name === read.name && (read.deferred || a.at <= read.at)));
+
+// `X=1 cmd` and `env X=1 cmd` give X to that command only: the script gets no
+// value, but the text assigns the name all the same.
+function notePrefix(reading, word) {
+  if (!reading.record) return;
+  const name = word.value.slice(0, word.value.search(/[[+=]/));
+  reading.childAssignments.push({ name, line: reading.lineAt(word.start) });
+}
+
+// A script a child shell runs, written between `from` and `to`: it has what it
+// sets itself, what its command is given, and what the file exported. What the
+// outer shell expands into the text is not the child's read.
+function noteChildScript(reading, script, { line, from, to, prefix }) {
+  if (!reading.record) return;
+  const child = readFence({ body: script, startLine: line - 1 });
+  const given = new Set(prefix.map((assignment) => assignment.slice(0, assignment.search(/[[+=]/))));
+  const expanded = new Set(reading.expansions.filter((read) => read.at >= from && read.at < to).map((read) => read.name));
+  for (const { name, line: at, guarded, op } of [...unsetReads(child), ...child.childReads]) {
+    if (!given.has(name) && !expanded.has(name)) reading.childReads.push({ name, line: at, at: from, guarded, op });
+  }
+  reading.childAssignments.push(...child.assignments.map((a) => ({ name: a.name, line: a.line })), ...child.childAssignments);
+}
+
+// `eval` and `trap` run their script in the block's own shell, so it reads the
+// block's variables. `deferred`: it runs when the block ends.
+function noteOwnScript(reading, script, line, at, deferred = false) {
+  if (!reading.record) return;
+  const own = readFence({ body: script, startLine: line - 1 });
+  for (const { name, guarded, op, deferred: later } of unsetReads(own)) {
+    reading.reads.push({ name, guarded, op, at, line, deferred: deferred || later });
+  }
+  // What a trap assigns, it assigns too late for the block.
+  if (!deferred) for (const { name, value } of own.assignments) assign(reading, name, at, value);
+  reading.childReads.push(...own.childReads.map((read) => ({ ...read, line, at })));
+  reading.childAssignments.push(...own.childAssignments);
+}
+
+// `trap '…' EXIT`: the first operand is a script when a signal follows it.
+function noteTrap(reading, words) {
+  const at = words.findIndex((word, i) => i > 0 && !/^-/.test(word.value));
+  if (at === -1 || at === words.length - 1 || words[at].subs) return;
+  noteOwnScript(reading, words[at].value, reading.lineAt(words[at].start), words[at].start, true);
+}
+
 // `bash -c '…'`: the payload is a script of its own.
-function readPayloads(reading, words) {
+function readPayloads(reading, words, prefix) {
   const last = words[words.length - 1];
   const slice = reading.source.slice(words[0].start, last.end);
   for (const payload of shellDashCPayloads(slice)) {
-    const token = words.find((w) => w.value === payload) || words[0];
+    // shellDashCPayloads reads `$'…'` as `$` and a quoted word.
+    const word = words.find((w) => w.value === payload) ?? words.find((w) => `$${w.value}` === payload);
+    const token = word ?? words[0];
     const first = reading.lineAt(token.start);
+    if (word) noteChildScript(reading, word.value, { line: first, from: word.start, to: word.end, prefix });
     // Substitutions already read with the outer word are not read again.
     const { record } = reading;
     reading.record = false;
@@ -350,7 +417,9 @@ function boundNames(name, words) {
       names.push(value.replace(/(\[[^\]]*\])?\+?=[\s\S]*$/, ''));
     }
   }
-  return names.filter((n) => NAME_ONLY_RE.test(n));
+  const bound = names.filter((n) => NAME_ONLY_RE.test(n));
+  // `read` without a name fills REPLY.
+  return name === 'read' && !bound.length ? ['REPLY'] : bound;
 }
 
 // `X=1 cmd` sets X for that command only.
@@ -369,6 +438,7 @@ function readCommand(reading, tokens, at, state) {
   if (isAssignment(token)) {
     if (prefixesCommand(tokens, at)) {
       state.prefix.push(token.value);
+      notePrefix(reading, token);
     } else {
       assign(reading, token.value.slice(0, token.value.search(/[[+=]/)), token.end, token.value.slice(token.value.indexOf('=') + 1));
     }
@@ -419,8 +489,17 @@ function readCommand(reading, tokens, at, state) {
     return afterParen(tokens, at + 1) - 1;
   }
   const { words, end } = simpleCommand(tokens, at);
-  emit(reading, words, tokens.slice(at, end).filter((t) => t.heredoc).map((t) => t.heredoc), prefix);
+  emit(reading, words, inputTexts(reading, tokens.slice(at, end)), prefix);
   return end - 1;
+}
+
+/** The texts a command of `tokens` gets on stdin: its heredocs and here-strings, each as a heredoc. */
+function inputTexts(reading, tokens) {
+  return tokens.flatMap((token) => {
+    if (token.heredoc) return [token.heredoc];
+    if (!token.redir || !reading.source.slice(0, token.start).trimEnd().endsWith('<<<')) return [];
+    return [{ body: token.value, at: token.start, to: token.end, quoted: !token.subs }];
+  });
 }
 
 /** Walks one token list; substitutions inside its words are walked on their own. */
@@ -446,9 +525,11 @@ function walk(reading, tokens, deep) {
 }
 
 function readScript(reading, source, lineAt, deep) {
-  const outer = { source: reading.source, lineAt: reading.lineAt };
+  const outer = { source: reading.source, lineAt: reading.lineAt, expansions: reading.expansions };
   Object.assign(reading, { source, lineAt });
   const tokens = tokenize(source, { shell: true });
+  // Where this script itself expands a variable.
+  reading.expansions = tokens.reads;
   for (const error of tokens.errors) {
     const detail = error.what === 'nesting' ? 'nesting too deep to read' : `unterminated ${error.what}`;
     reading.problems.push({ reason: 'unparsed_shell', line: lineAt(error.at), detail });
@@ -466,12 +547,15 @@ function readScript(reading, source, lineAt, deep) {
  * variables it expands, `reads` (`{ name, at, line, guarded, tested }`, `tested`
  * inside a `[ -n … ]`, `[ -z … ]` or `[[ … ]]`), and the ones it gives a value,
  * `assignments` (`{ name, at, line }`); `at` is an offset in the fence body
- * (#7474).
+ * (#7474). `childReads` (`{ name, line, at, guarded, op }`) are the names that
+ * a child shell's script (`-c`, a heredoc) reads and neither it nor its
+ * command's prefix sets, `childAssignments` (`{ name, line }`) what it assigns.
+ * The reads and assignments of `eval` and `trap` are the block's own (#6055).
  */
 function readFence(fence) {
   const reading = {
-    calls: [], definitions: new Set(), problems: [], reads: [], assignments: [], tests: [], record: true, source: '',
-    lineAt: null,
+    calls: [], definitions: new Set(), problems: [], reads: [], childReads: [], childAssignments: [], assignments: [],
+    tests: [], expansions: [], record: true, source: '', lineAt: null,
   };
   readScript(reading, fence.body, lineMap(fence), true);
   for (const read of reading.reads) read.tested = reading.tests.some((t) => t.from <= read.at && read.at < t.to);
