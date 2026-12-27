@@ -12,7 +12,8 @@
  *                   own bash fence (each fence is its own shell) carries the pinned lines that
  *                   capture GSD_ARGS, derive GSD_WS and bind the phase variable; a variable the
  *                   bind reads from another fence is pinned in SRC_CROSS_FENCE.
- *   5, 6. probes, handler — mode probes and HANDLER_FILE keep scan 4's fence and pass GSD_WS.
+ *   5, 6. probes, handler — mode probes and HANDLER_FILE keep scan 4's fence and pass GSD_WS; a
+ *                   mode probe may instead guard the GSD_WS the agent assigns.
  * The call grammar is `renderHooksCallRe` of lint-verify-lifecycle-writes.cjs: one owner.
  */
 
@@ -23,6 +24,7 @@ const { escapeRegex } = require('../../gsd-core/bin/lib/pattern.cjs');
 const { scanFencedBlocks } = require('../../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { formatDiagnosticToken } = require('../../gsd-core/bin/lib/io.cjs');
 const { joinContinuations, renderHooksCallRe } = require('../lint-verify-lifecycle-writes.cjs');
+const { WORKSTREAM_GUARD } = require('../lib/shipped-bindings.cjs');
 
 // [file, point, count] tuples: how many render-hooks <point> call sites that file has. Scan 4
 // checks that each of them carries --phase, so a --phase-less duplicate is caught, not just a removal.
@@ -350,8 +352,6 @@ function scanSiteFences(root, sites = SITES, pins = SRC_CROSS_FENCE) {
 const PROBE_RE = /--active-cap [a-z]+|query phase\.mvp-mode "\$\{(?:PHASE_NUMBER|phase_number)\}"/;
 const PROBE_COUNT = 5;
 
-const WS_GUARD = ': "${GSD_WS?}"';
-
 // Scan 5: each mode probe of a prompt-layer bash fence passes --ws, and either derives GSD_WS before it or
 // guards the value the agent assigns (CONTRIBUTING.md), which also holds a prompt-named workstream. The pinned
 // count reports a probe that PROBE_RE no longer matches.
@@ -368,7 +368,7 @@ function scanModeProbes(root, count = PROBE_COUNT) {
         const line = f.from + i + 1;
         const bad = (code, message) => violations.push(row(file, line, code, `${file}:${line}: ${message}`));
         if (!text.includes(WS_EXPANSION)) bad('PROBE_WS', `the mode probe lost the ${WS_EXPANSION} expansion`);
-        const guarded = own.slice(0, i).includes(WS_GUARD) && !own.some((l) => assignRe('GSD_WS').test(l));
+        const guarded = own.slice(0, i).includes(WORKSTREAM_GUARD) && !own.some((l) => assignRe('GSD_WS').test(l));
         const problem = guarded ? null : fenceProblem(own, i, { file, positionalBind: null });
         if (problem !== null) bad('PROBE_DERIVE', problem);
       });

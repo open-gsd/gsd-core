@@ -432,7 +432,7 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     assert.deepStrictEqual(phaseSites.scanSiteFences(fixture(t, {}), [], { [key]: 'x' }).map((r) => r.code), ['PIN_STALE']);
   });
 
-  test('PROBE_WS, PROBE_DERIVE, PROBE_COUNT: a mode probe passes --ws, derives GSD_WS before it and is counted', (t) => {
+  test('PROBE_WS, PROBE_DERIVE, PROBE_COUNT: a mode probe passes --ws, derives or guards GSD_WS before it and is counted', (t) => {
     // Fixture provenance (CONTRIBUTING.md): the mode-resolution fence of gsd-core/workflows/execute-phase.md as
     // shipped, copied byte for byte; it holds one probe of each kind. The mutators below are generic.
     const shipped = splitLines(fs.readFileSync(path.join(__dirname, 'fixtures', 'render-hooks-phase-sites', 'execute-probe-fence.sh'), 'utf8')).filter((l) => l !== '');
@@ -450,6 +450,8 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     // a fence that guards the GSD_WS the agent assigns derives nothing, so a prompt-named workstream survives
     const guarded = [': "${GSD_WS?}"', ...shipped.filter((l) => l.includes('_MODE=$('))];
     assert.deepStrictEqual(scan(raw(...guarded)), []);
+    assert.deepStrictEqual(scan(raw(guarded[0], 'GSD_WS=""', ...guarded.slice(1))), ['PROBE_DERIVE', 'PROBE_DERIVE'], 'a guard with an assignment');
+    assert.deepStrictEqual(scan(raw(...guarded.slice(1), guarded[0])), ['PROBE_DERIVE', 'PROBE_DERIVE'], 'a guard after the probes');
     // every prompt root is scanned; a file outside gsd-core/workflows is Read-loaded, so its fence owes the #4772 note
     assert.deepStrictEqual(scan(raw(...noWs), 2, 'commands/gsd/x.md'), ['PROBE_WS', 'PROBE_DERIVE', 'PROBE_WS', 'PROBE_DERIVE']);
     for (const count of [1, 3]) assert.deepStrictEqual(scan(raw(...shipped), count), ['PROBE_COUNT']);
