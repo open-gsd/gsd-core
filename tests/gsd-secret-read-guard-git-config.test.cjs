@@ -2057,6 +2057,24 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     'find . -exec env BASH_ENV=.env ./x.sh \\;',
   ], { path: '.env' });
   blocks(["BASH_ENV=/dev/stdin make <<< 'cat .env'", "BASH_ENV=/dev/fd/3 ./x.sh 3<<< 'cat .env'"]);
+  // The guard resolves no `$` and no brace group in the value, so one holding either may be an fd path (`BASH_ENV=$X`)
+  // and fails closed: text naming a secret on the stdin is a block, though these values name an ordinary file.
+  blocks([
+    `export BASH_ENV="$HOME/.bashrc"; printf 'cat .env' | cat`,
+    `BASH_ENV="$HOME/.bashrc" make <<< 'cat .env'`,
+    "BASH_ENV=$X make <<< 'cat .env'",
+    "BASH_ENV=./{a,b}.sh make <<< 'cat .env'",
+    `ENV="$HOME/.shrc" sh -c : <<< 'cat .env'`,
+  ]);
+  allows([
+    `export BASH_ENV="$HOME/.bashrc"; printf 'echo hi' | cat`,
+    `export BASH_ENV="$HOME/.bashrc"; make`,
+    "export BASH_ENV=./setup.sh; printf 'cat .env' | cat",
+    "BASH_ENV=./setup.sh make <<< 'cat .env'",
+    "BASH_ENV=./{a,b}.sh make <<< 'echo hi'",
+    `ENV="$HOME/.shrc" sh -c : <<< 'echo hi'`,
+    `ENV="$HOME/.shrc" make <<< 'cat .env'`,
+  ]);
   // Behind a leading reserved word the assignment is the command's own all the same (trek-e, #5520).
   blocks([
     "! BASH_ENV=/dev/stdin make <<< 'cat .env'",
