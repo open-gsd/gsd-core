@@ -192,3 +192,35 @@ test('formatShowReport omits the terminal_details line when none are present', (
     assert.doesNotMatch(out, /terminal_details:/, 'no details line when null');
     assert.match(out, /status: running/);
 });
+
+// ─── #7783: default resume_command keeps the submitted workstream ─────────────
+
+function runSubmitFixture(extraArgs) {
+    const { spawnSync } = require('node:child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-slurm-resume-'));
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    const adapter = path.join(__dirname, '..', 'scripts', 'slurm-adapter.cjs');
+    const res = spawnSync(process.execPath, [
+        adapter, 'submit', '--plan', '3.1', '--phase', '3',
+        '--expected', 'out.txt', '--verify', 'true',
+        ...extraArgs,
+        '--', process.execPath, '-e', 'console.log("12345;cluster")',
+    ], { cwd: dir, encoding: 'utf8', env: { ...process.env, GSD_TEST_MODE: '1' } });
+    assert.strictEqual(res.status, 0, 'submit exits 0: ' + res.stderr);
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, '.planning', 'async-jobs', '12345.json'), 'utf8'));
+    cleanup(dir);
+    return manifest;
+}
+
+test('#7783: default resume_command includes --ws when submit names a workstream', () => {
+    const manifest = runSubmitFixture(['--ws', 'alpha']);
+    assert.strictEqual(manifest.resume_command, '/gsd:execute-phase 3 --ws alpha');
+});
+
+test('#7783: default resume_command is unchanged without a workstream or with an explicit --resume', () => {
+    assert.strictEqual(runSubmitFixture([]).resume_command, '/gsd:execute-phase 3');
+    assert.strictEqual(
+        runSubmitFixture(['--ws', 'alpha', '--resume', '/custom resume']).resume_command,
+        '/custom resume'
+    );
+});

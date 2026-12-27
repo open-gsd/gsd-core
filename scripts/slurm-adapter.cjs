@@ -127,7 +127,7 @@ function cmdSubmit(flags) {
   const expected = (flags.expected || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (expected.length === 0) throw new ExitError(1, 'submit requires --expected (comma-separated artifact paths)');
   const verify = flags.verify;
-  const resume = flags.resume || ('/gsd:execute-phase ' + phase);
+  const resume = flags.resume || ('/gsd:execute-phase ' + phase + (flags.ws ? ' --ws ' + flags.ws : ''));
   if (!verify) throw new ExitError(1, 'submit requires --verify (the command that verifies job output)');
 
   // Resolve settings from config/env before any subprocess (env > config > default).
