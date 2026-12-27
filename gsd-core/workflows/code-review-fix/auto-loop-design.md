@@ -8,3 +8,4 @@ Key design decisions for --auto:
 3. **Commit timing**: the fixer commits per finding; REVIEW-FIX.md is committed once, in
    `commit_fix_report`, after all iterations. In --auto that commit also stages REVIEW.md (#3190),
    even when the fix report is invalid or missing (#5527); a malformed report is never staged.
+   An unverified REVIEW.md stays out of the commit (#6916).
