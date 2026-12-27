@@ -442,7 +442,7 @@ PLAN_COUNT=$(gsd_run query find-phase ${W:+$W} "${PHASE_NUMBER}" --pick plan_cou
 [[ "$PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "phase ${PHASE_NUMBER} not found" >&2; exit 1; }
 [ -n "$PHASE_NAME" ] || PHASE_NAME=$(gsd_run query find-phase ${W:+$W} "${PHASE_NUMBER}" --pick phase_name)
 gsd_run query state.begin-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}" &&
-gsd_run query commit "docs: untrack state.json" --staged-migration ${W:+$W}
+gsd_run query commit "docs: untrack state" --staged-migration ${W:+$W}
 ```
 Records counts.
 </step>
