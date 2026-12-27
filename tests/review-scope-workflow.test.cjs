@@ -102,7 +102,7 @@ function runFence(shell, body, root, { runDir, phaseDir, paddedPhase, args, cwd,
   const scriptPath = path.join(root, `fence-${shell.name}-${Math.random().toString(36).slice(2)}.sh`);
   fs.writeFileSync(scriptPath, (stub ?? GSD_RUN_STUB) + filled);
   // The seam closes stdin, so the fence cannot block on it; its backstop is the only bound.
-  const r = requireExited(runHook(scriptPath, [], { interpreter: shell.cmd, cwd: cwd ?? root }), `${shell.name} fence`);
+  const r = requireExited(runHook(scriptPath, [], { interpreter: shell.cmd, cwd: cwd ?? root, env: { ...process.env, GSD_WS: '' } }), `${shell.name} fence`);
   return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
 }
 

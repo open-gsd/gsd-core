@@ -1,6 +1,8 @@
 # Response-Language Directive (#2529)
 
-**If `response_language` is set** (in the init JSON this workflow parses, or printed by `gsd_run query config-get response_language --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}`): ALL user-facing output of this workflow MUST be in that language — narration between tool calls, status updates, progress notes, findings, banners, report prose, questions (AskUserQuestion or plain text), and summaries. Technical terms, code, file paths, commands, and identifiers stay in English.
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
+**If `response_language` is set** (in the init JSON this workflow parses, or printed by `: "${GSD_WS?}"; gsd_run query config-get response_language --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}`): ALL user-facing output of this workflow MUST be in that language — narration between tool calls, status updates, progress notes, findings, banners, report prose, questions (AskUserQuestion or plain text), and summaries. Technical terms, code, file paths, commands, and identifiers stay in English.
 
 Literal English report/banner templates embedded in a workflow are a structural SOURCE, not literal output to copy verbatim — render their prose translated into `{response_language}` while keeping headings' structural markers, table columns, IDs, commands, and file paths unchanged. Exception: blocks a workflow explicitly requires to be emitted byte-for-byte (e.g. pre-rendered checkpoints) are output exactly as rendered.
 

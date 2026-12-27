@@ -12,15 +12,15 @@ routed to `execute-phase`) — and both run every step below, in order, identica
 per-caller branch; what stays in `execute-phase.md` is only its own bookkeeping (the wave summary
 table in `aggregate_results`, the roadmap/state writes after a `passed` verdict).
 
-**Inputs — one bundle for both callers.** The `gsd_run query init.execute-phase "${PHASE_NUMBER}"`
-bundle (execute-phase loaded it in `initialize`; verify-work loads the same query before including
+**Inputs — one bundle for both callers.** The `: "${GSD_WS?}"; gsd_run query init.execute-phase '{phase_number}' ${GSD_WS:+--ws=${GSD_WS##* }}`
+(the number single-quoted, `'` as `'\''`) bundle (execute-phase loaded it in `initialize`; verify-work loads the same query before including
 this file). From it: `phase_dir` (`PHASE_DIR`), `phase_number` (`PHASE_NUMBER`),
 `verifier_model`, `phase_req_ids`, `requirements_path`, `section_manifest`, `response_language`.
 The phase goal is the `**Goal**` of this phase in ROADMAP.md, loaded explicitly below as `PHASE_GOAL`
 (`roadmap.get-phase --pick goal`, the query `verify-work/steps/mvp-uat-framing.md` uses) — the same
 value for both callers, never left for the model to resolve. Resolve the rest the same way:
 
-From the caller: `PHASE_NUMBER`, `PHASE_DIR`. Write their values into each block that reads them.
+From the caller: `PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`. Write their values into each block that reads them, each single-quoted (`'` as `'\''`); when the IDs are null, set `PHASE_REQ_IDS=''`.
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -39,7 +39,7 @@ VERIFIER_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GS
 if [[ "$VERIFIER_HOOKS_JSON" == @file:* ]]; then VERIFIER_HOOKS_JSON=$(cat "${VERIFIER_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
 # A literal closing tag inside a fragment is escaped so third-party text cannot end the block early.
 VERIFIER_CONTRIBUTIONS=$(printf '%s' "$VERIFIER_HOOKS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=(JSON.parse(s).activeHooks||[]).filter(x=>x&&x.kind==="contribution"&&x.into==="verifier"&&x.fragment&&typeof x.fragment.inline==="string"&&x.fragment.inline!=="").map(x=>x.fragment.inline.split("</capability_verifier_rules>").join("<"+String.fromCharCode(92)+"/capability_verifier_rules>"));if(h.length)process.stdout.write("<capability_verifier_rules>\n"+h.join("\n\n")+"\n</capability_verifier_rules>")}catch(e){}})' 2>/dev/null || true)
-CONTEXT_WINDOW=$(gsd_run query config-get context_window --raw 2>/dev/null || echo "200000")
+CONTEXT_WINDOW=$(gsd_run query config-get context_window --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "200000")
 PHASE_GOAL=$(gsd_run query roadmap.get-phase "${PHASE_NUMBER}" ${GSD_WS:+--ws} ${GSD_WS:+"${GSD_WS##*[[:space:]]}"} --pick goal)
 ```
 </step>
@@ -62,7 +62,7 @@ VERIFY_POST_HOOKS_JSON=$(gsd_run loop render-hooks verify:post ${GSD_WS:+--ws=${
 SECURITY_FILE=$(ls "${PHASE_DIR}"/*-SECURITY.md 2>/dev/null | head -1)
 ```
 
-Dispatch every `kind == "step"` hook per @gsd-core/references/loop-hook-dispatch.md (skip when none). The secure-phase routing below applies when that specific hook is active.
+Dispatch every `kind == "step"` hook per @~/.claude/gsd-core/references/loop-hook-dispatch.md (skip when none). The secure-phase routing below applies when that specific hook is active.
 
 If no active secure-phase step hook exists: skip.
 
@@ -95,7 +95,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 EXECUTE_POST_HOOKS_JSON=${EXECUTE_POST_HOOKS_JSON:-$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw)}
 ```
 
-Dispatch `kind == "step"` hooks per @gsd-core/references/loop-hook-dispatch.md. `ref.skill == "code-review"`:
+Dispatch `kind == "step"` hooks per @~/.claude/gsd-core/references/loop-hook-dispatch.md. `ref.skill == "code-review"`:
 
 If no active code-review step hook exists: display "Code review skipped (code-review capability inactive)" and proceed to gate dispatch.
 
@@ -112,10 +112,25 @@ advisory throughout: it never blocks.
 
 **Error handling:** If the Skill invocation fails or throws, catch the error, display "Code review encountered an error (non-blocking): {error}" and proceed to gate dispatch. Review failures must never block execution.
 
-**Execute:post gate hook dispatch.** After code review, dispatch all active gate hooks from `EXECUTE_POST_HOOKS_JSON` where `kind == "gate"`. ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `loop-hook-dispatch.md` § `gate`. For each, run the form below, or — for a `predicate` gate (ADR-2008 / #2008) — `gsd_run check predicate --predicate '<predicate JSON>' --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --raw`:
+**Execute:post gate hook dispatch.** After code review, dispatch all active gate hooks from `EXECUTE_POST_HOOKS_JSON` where `kind == "gate"`. ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `loop-hook-dispatch.md` § `gate`. For a `check.query` gate run:
 
 ```bash
 GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_NUMBER}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
+```
+
+For a `predicate` gate (ADR-2008 / #2008) run the block below. `PHASE_REQ_IDS` is the init bundle's `phase_req_ids`.
+
+```bash
+# same shell as the block above: gsd_run is already defined by its preamble
+: "${GSD_WS?}"
+PHASE_NUMBER='{phase_number}'
+PHASE_DIR='{phase_dir}'
+PHASE_REQ_IDS='{phase_req_ids}'
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+<hook.check.predicate as compact one-line JSON>
+GSD_PREDICATE_END
+PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
+GATE_RESULT=$(gsd_run check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
 `${hook.check.query}` is deliberately left unquoted: it is a multi-word query (verb plus flags) that must word-split, and it is safe only because it is charset-validated first per `loop-hook-dispatch.md` § `gate`.
@@ -160,6 +175,7 @@ Agent(
 Phase directory: {phase_dir}
 Phase goal: {PHASE_GOAL}
 Phase requirement IDs: {phase_req_ids}
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 Check must_haves against actual codebase.
 Cross-reference requirement IDs from PLAN frontmatter against REQUIREMENTS.md — every ID MUST be accounted for.
 Create VERIFICATION.md.
@@ -206,8 +222,11 @@ gsd_run query verification.fingerprint "${PHASE_DIR}" "${COVERED_FILES[@]}"
 
 **Read the regenerated verdict** through the owner, keeping stderr:
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-VERIFICATION=$(gsd_run query verification.status "$PHASE_DIR") || { echo "verification.status refused this phase's report — see the error above. The report the verifier wrote carries a status outside passed | gaps_found | human_needed; fix its frontmatter before continuing." >&2; exit 1; }
+: "${GSD_WS?}"
+VERIFICATION=$(gsd_run query verification.status "$PHASE_DIR" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this phase's report — see the error above. The report the verifier wrote carries a status outside passed | gaps_found | human_needed; fix its frontmatter before continuing." >&2; exit 1; }
 STATUS=$(printf '%s' "$VERIFICATION" | jq -r '.status')
 ROUTE=$(printf '%s' "$VERIFICATION" | jq -r '.route')
 NEXT_ACTION=$(printf '%s' "$VERIFICATION" | jq -r '.next_action')
@@ -216,7 +235,7 @@ shopt -s nullglob 2>/dev/null || setopt NULL_GLOB
 VALIDATION_FILE=""
 for f in "${PHASE_DIR}"/*-VALIDATION.md; do [ -f "$f" ] && { VALIDATION_FILE="$f"; break; }; done
 if [ "$STATUS" = "gaps_found" ] && [ -n "$VALIDATION_FILE" ]; then
-  COMMIT_REASON=$(gsd_run query commit "docs(phase-${PHASE_NUMBER}): record VALIDATION.md after gaps found" --files "${VALIDATION_FILE}" --pick reason) || COMMIT_REASON=failed
+  COMMIT_REASON=$(gsd_run query commit "docs(phase-${PHASE_NUMBER}): record VALIDATION.md after gaps found" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${VALIDATION_FILE}" --pick reason) || COMMIT_REASON=failed
   case "$COMMIT_REASON" in
     committed|nothing_to_commit|skipped*) ;;
     *) echo "WARNING: VALIDATION.md was not committed (${COMMIT_REASON})" >&2 ;;

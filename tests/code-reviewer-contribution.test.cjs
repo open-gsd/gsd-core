@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * Capability contributions to the built-in code reviewer (#4790).
  *
@@ -330,7 +333,8 @@ function reviewerSpawners() {
 /** The prompt a spawn hands over: its shipped template, expanded by bash with the given variables. */
 function expandPrompt(call, vars) {
   const open = 'prompt="';
-  const template = call.slice(call.indexOf(open) + open.length, call.lastIndexOf('"'));
+  // A quote or backslash inside the prompt is prompt text: it must not end or change the bash string.
+  const template = call.slice(call.indexOf(open) + open.length, call.lastIndexOf('"')).replace(/[\\"]/g, '\\$&');
   const seeds = Object.entries(vars).map(([name, value]) => `${name}='${value}'`);
   const r = runHook('-c', [`${seeds.join('\n')}\nprintf '%s' "${template}"\n`], { interpreter: 'bash' });
   assertSeamExit(assert, r, 0);
@@ -378,6 +382,7 @@ describe('every reviewer spawn carries the capability review rules (#6915)', { s
       'files:',
       '  - a.js',
       '</config>',
+      '<workstream>GSD_WS="{GSD_WS}"</workstream>',
       '',
       'Re-review the phase at standard depth. Write findings to phase/01-REVIEW.md.',
       'Do NOT commit the output — the orchestrator handles that.',

@@ -146,3 +146,35 @@ describe('#6054 installed trees name registered command forms', () => {
     });
   }
 });
+
+// #6053: `/gsd:surface` re-stages a command as the install wrote it.
+describe('#6053 a re-staged command of the combined family is the installed one', () => {
+  const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
+  const family = Object.keys(runtimes).filter((id) => runtimes[id].runtime.hostBehaviors?.combinedFamilyInstall);
+  const restage = `
+    const path = require('node:path');
+    const [configDir, runtime] = process.argv.slice(1);
+    const lib = (name) => require(path.join(configDir, 'gsd-core', 'bin', 'lib', name));
+    const { resolveRuntimeArtifactLayout, findInstallSourceRoot } = lib('runtime-artifact-layout.cjs');
+    lib('surface.cjs').applySurface(configDir, resolveRuntimeArtifactLayout(runtime, configDir, 'global'),
+      lib('install-profiles.cjs').loadSkillsManifest(findInstallSourceRoot(configDir)),
+      lib('clusters.cjs').CLUSTERS, lib('capability-registry.cjs'));`;
+
+  for (const runtime of family) {
+    test(`${runtime}: the same bytes after a re-stage`, (t) => {
+      const home = createTempDir('gsd-6053-restage-');
+      t.after(() => cleanup(home));
+      const env = isolatedEnv({ home, claudeConfigDir: path.join(home, 'claude') });
+      requireExited(runNode([path.join(__dirname, '..', 'bin', 'install.js'), `--${runtime}`, '--global'], { cwd: home, env }), 'install');
+      const configDir = path.join(home, '.config', runtime);
+      // Each runtime of the family names its command folder itself.
+      const dir = path.join(configDir, ['command', 'commands'].find((name) => fs.existsSync(path.join(configDir, name))));
+      const commands = () => fs.readdirSync(dir).sort()
+        .map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]);
+      const installed = commands();
+      assert.ok(installed.length > 50, `only ${installed.length} commands installed`);
+      requireExited(runNode(['-e', restage, configDir, runtime], { cwd: home, env }), 're-stage');
+      assert.deepEqual(commands(), installed);
+    });
+  }
+});

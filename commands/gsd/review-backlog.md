@@ -17,8 +17,11 @@ milestone sequence or remove stale entries.
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 1. **List backlog items:**
    ```bash
+   : "${GSD_WS?}"
    PLANNING_ROOT=$(gsd-tools query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
    : "${PLANNING_ROOT:?}"
    _BACKLOG=( "${PLANNING_ROOT}"/phases/999* )
@@ -27,6 +30,7 @@ milestone sequence or remove stale entries.
 
 2. **Read ROADMAP.md** and extract all 999.x phase entries:
    ```bash
+   : "${GSD_WS?}"
    PLANNING_ROOT=$(gsd-tools query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
    : "${PLANNING_ROOT:?}"
    cat "${PLANNING_ROOT}/ROADMAP.md"
@@ -41,7 +45,8 @@ milestone sequence or remove stale entries.
    - Find the next sequential phase number in the active milestone
    - Rename the directory from `999.x-slug` to `{new_num}-slug`. Set `DESCRIPTION` to the item description, single-quoted, each `'` written `'\''`:
      ```bash
-     NEW_NUM=$(gsd-tools query phase.add "${DESCRIPTION}" --raw)
+     : "${GSD_WS?}"
+     NEW_NUM=$(gsd-tools query phase.add "${DESCRIPTION}" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
      ```
    - Move accumulated artifacts to the new phase directory
    - Update ROADMAP.md: move the entry from `## Backlog` section to the active phase list
@@ -54,9 +59,10 @@ milestone sequence or remove stale entries.
 
 6. **Commit changes:**
    ```bash
+   : "${GSD_WS?}"
    PLANNING_ROOT=$(gsd-tools query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
    : "${PLANNING_ROOT:?}"
-   gsd-tools query commit "docs: review backlog — promoted N, removed M" --files "${PLANNING_ROOT}/ROADMAP.md"
+   gsd-tools query commit "docs: review backlog — promoted N, removed M" --files "${PLANNING_ROOT}/ROADMAP.md" ${GSD_WS:+--ws=${GSD_WS##* }}
    ```
 
 7. **Report summary:**

@@ -3,35 +3,19 @@
 /**
  * #4783: execute-phase checkpoint handling step 6 told the orchestrator to spawn the continuation
  * agent "using continuation-prompt.md template", a file that does not ship. The placeholders
- * the step lists are the whole contract, so the step must state it itself instead of pointing at a
- * missing file. A workflow may not name a `*-prompt.md` template that does not exist in the package.
+ * the step lists are the whole contract, so the step states them itself. That a named
+ * `*-prompt.md` file must be installed is rule R6 of the installed check.
  */
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const { readFileNormalized } = require('./helpers.cjs');
 
 const ROOT = path.join(__dirname, '..', 'gsd-core');
 const EXECUTE = path.join(ROOT, 'workflows', 'execute-phase.md');
 
-function shippedFileNames(dir, out = new Set()) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) shippedFileNames(path.join(dir, entry.name), out);
-    else out.add(entry.name);
-  }
-  return out;
-}
-
-describe('#4783 execute-phase continuation spawn does not point at a missing template', () => {
-  test('step 6 does not reference a *-prompt.md template that does not ship', () => {
-    const text = readFileNormalized(EXECUTE);
-    const shipped = shippedFileNames(ROOT);
-    const dangling = [...new Set(text.match(/\b[a-z][a-z-]*-prompt\.md\b/g) || [])].filter((name) => !shipped.has(name));
-    assert.deepEqual(dangling, [], `execute-phase.md names template file(s) that do not ship: ${dangling.join(', ')}`);
-  });
-
+describe('#4783 execute-phase continuation spawn states its own prompt', () => {
   test('step 6 still states the continuation placeholders and the <completed_tasks> tag itself', () => {
     const text = readFileNormalized(EXECUTE);
     const step = /\*\*Spawn continuation agent \(NOT resume[^)]*\)\*\*[\s\S]*?\n7\. /.exec(text);

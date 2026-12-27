@@ -738,7 +738,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
       // which surfaced as `syntax error: unexpected end of file`. stdin stays free for the
       // stubbed `cat >/dev/null`.
       fs.writeFileSync(path.join(tmpDir, 'driver.sh'), driver);
-      const result = runHook('driver.sh', [], { interpreter: 'bash', cwd: tmpDir });
+      const result = runHook('driver.sh', [], { interpreter: 'bash', cwd: tmpDir, env: { ...process.env, GSD_WS: '' } });
       assertSeamExit(assert, result, 0, `driver failed: stdout=${result.stdout}`);
       assert.match(result.stdout, /CODE_REVIEW_POINT=\[execute:post\]/,
         `CODE_REVIEW_POINT must be computed and survive within the SAME fence that later uses it for --point, got: ${result.stdout}`);
@@ -776,7 +776,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
     // eslint-disable-next-line local/no-unbounded-quantifier -- bounded author-controlled workflow markdown
     const stepMatch = workflowContent.match(/<step name="dispatch_reviewer_lanes">([\s\S]*?)<\/step>/);
     const stepContent = stepMatch[1];
-    assert.match(stepContent, /review-lane explicit-from-argv -- "\$@"/,
+    assert.match(stepContent, /review-lane explicit-from-argv \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} -- "\$@"/,
       'must delegate roster/flag matching to the shared explicit-from-argv subcommand');
     assert.ok(!/mergeReviewerLanes/.test(stepContent),
       'the workflow must not re-implement the roster merge inline — that duplicate is exactly what RQ-02 removed');
