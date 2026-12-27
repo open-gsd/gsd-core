@@ -2762,7 +2762,7 @@ The block is always present, so an invocation with no arguments expands to an em
 `<arguments></arguments>`. Reference it from the body ("the first token of the `<arguments>`
 block") instead of splicing `$ARGUMENTS` into a sentence. Skills under `skills/` are generated
 from the commands (`npm run gen:plugin-skills`) and inherit the block.
-`tests/command-arguments-block.test.cjs` fails for any argument-taking template without it.
+Rule R8 of `node scripts/lint-shipped-contract.cjs` fails for any argument-taking template without it.
 
 ---
 

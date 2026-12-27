@@ -37,6 +37,8 @@ Every finding names its **kind**, the agent (or registry), the marker where one 
 | `parse_error` / `unclosed_fence` | The registry table or an agent file is malformed | Fix the row / close the fence; extraction over an unclosed fence is unreliable |
 | `pins-existence` (from `lint-removed-but-needed`) | A test depends on a file this PR deleted | Update the test to assert absence instead — `assert.ok(!content.includes('x.md'))` is the correct post-deletion state |
 
+An `@` include that names no reference file is not a finding of this check: it follows the includes it can and reads nothing for the others. Rule R5 of `npm run lint:installs` reports such a pointer as `dangling_ref`, with the installed file and the line.
+
 ---
 
 ## Pick the right `Kind`
