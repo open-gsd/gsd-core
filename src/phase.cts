@@ -253,7 +253,7 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
   const phasesDir = path.join(planningDir(ctx), 'phases');
   const { type, phase, includeArchived } = options;
 
-  if (!fs.existsSync(phasesDir)) {
+  if (!includeArchived && !fs.existsSync(phasesDir)) {
     if (type) {
       output({ files: [], count: 0 }, raw, '');
     } else {
