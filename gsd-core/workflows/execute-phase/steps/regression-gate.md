@@ -25,7 +25,7 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 # directory, never by a pattern on its number. A decimal phase (03.1 after 03) is a phase of its own, as in
 # init's has-prior-phases check, so it is kept.
 PHASE_NUMBER="{phase_number}"
-PROJECT_ROOT=$(gsd_run query planning.inspect --pick generated_from.cwd)
+PROJECT_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.cwd)
 PHASE_REL=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick directory)
 PHASE_DIR="${PROJECT_ROOT}/${PHASE_REL}"
 [ -n "$PHASE_REL" ] && [ -d "$PHASE_DIR" ] || { echo "ERROR: phase ${PHASE_NUMBER} does not resolve to exactly one phase directory; check the phase number with: gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* } }${PHASE_NUMBER}" >&2; exit 1; }

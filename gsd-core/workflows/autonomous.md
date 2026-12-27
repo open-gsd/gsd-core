@@ -14,6 +14,8 @@ Read all files referenced by the invoking prompt's execution_context before star
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 <step name="initialize" priority="first">
 
 ## 1. Initialize
@@ -96,7 +98,8 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 # Lane flags come from the declared roster (#2800/#2272); --all and --text are not lanes.
 # Keep this block AFTER the launcher preamble: it calls `gsd_run`.
 CONVERGENCE_ARGS=""
-for REVIEW_FLAG in $(gsd_run review-lane flags) --all --text; do
+: "${GSD_WS?}"
+for REVIEW_FLAG in $(gsd_run review-lane flags ${GSD_WS:+--ws=${GSD_WS##* }}) --all --text; do
   if echo "$GSD_ARGS" | grep -qE "(^|[[:space:]])${REVIEW_FLAG}([[:space:]]|$)"; then
     CONVERGENCE_ARGS="${CONVERGENCE_ARGS} ${REVIEW_FLAG}"
   fi
@@ -227,7 +230,8 @@ Exit cleanly.
 Set `PHASE_NUM` to each phase's ROADMAP number (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop) and write it into each block that reads it.
 
 ```bash
-DETAIL=$(gsd_run query roadmap.get-phase ${PHASE_NUM})
+: "${GSD_WS?}"
+DETAIL=$(gsd_run query roadmap.get-phase ${PHASE_NUM} ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Extract `phase_name`, `goal`, `success_criteria` from each. Store for use in execute_phase and transition messages.
@@ -287,7 +291,8 @@ If it lists one, take the "`INTERACTIVE` is set" branch below, whatever `INTERAC
 Otherwise check the settings:
 
 ```bash
-SKIP_DISCUSS=$(gsd_run query config-get workflow.skip_discuss --raw 2>/dev/null || echo "false")
+: "${GSD_WS?}"
+SKIP_DISCUSS=$(gsd_run query config-get workflow.skip_discuss --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 ```
 
 **If SKIP_DISCUSS is `true`:** Skip discuss entirely — the ROADMAP phase description is the spec. Display:
@@ -299,7 +304,8 @@ Phase ${PHASE_NUM}: Discuss skipped (workflow.skip_discuss=true) — using ROADM
 Write a minimal CONTEXT.md so downstream plan-phase has valid input. Get phase details:
 
 ```bash
-DETAIL=$(gsd_run query roadmap.get-phase ${PHASE_NUM})
+: "${GSD_WS?}"
+DETAIL=$(gsd_run query roadmap.get-phase ${PHASE_NUM} ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Extract `goal` and `requirements` from JSON. Read `gsd-core/workflows/autonomous/templates/minimal-context.md` and write it to `${phase_dir}/${padded_phase}-CONTEXT.md`, filling its placeholders (`{PHASE_NUM}`, `{Phase Name}`, `{date}`, the goal) from the roadmap phase.
@@ -307,7 +313,8 @@ Extract `goal` and `requirements` from JSON. Read `gsd-core/workflows/autonomous
 Commit the minimal context:
 
 ```bash
-gsd_run query commit "docs(${PADDED_PHASE}): auto-generated context (discuss skipped)" --files "${phase_dir}/${padded_phase}-CONTEXT.md"
+: "${GSD_WS?}"
+gsd_run query commit "docs(${PADDED_PHASE}): auto-generated context (discuss skipped)" --files "${phase_dir}/${padded_phase}-CONTEXT.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Proceed to 3b.
@@ -351,7 +358,8 @@ Read and execute: `$HOME/.claude/gsd-core/references/autonomous-ui-design-contra
 **If `INTERACTIVE` is set:** Background dispatch is only safe on a runtime where a backgrounded agent can still nest the pipeline's subagents (plan-checker / worktree executors / verifier). The registry's documented dispatch capability decides (#1708); Claude Code's backgrounded agents have no `Agent`/`Task` tool, and every other runtime either prohibits nested subagents or disables them by default. So run **inline** everywhere except where `dispatch-should-flatten` returns `false`. Resolve first:
 
 ```bash
-FLATTEN=$(gsd_run query dispatch-should-flatten --raw 2>/dev/null || echo "true")
+: "${GSD_WS?}"
+FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
 - **If `FLATTEN` is `false`:** Dispatch plan as a background agent to keep the main context lean. While plan runs, the workflow can immediately start discussing the next phase (see step 4).
@@ -405,7 +413,8 @@ When execute-phase returns here, apply 3a's execute-phase stop rule: if it stopp
 **If `INTERACTIVE` is set:** Wait for the plan agent to complete (if not already) and verify plans exist; if it printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans. If its chain ran execute-phase and that stopped before verification (`Execution Stopped`, stuck or waiting), go to handle_blocker with that report; do not execute. As for plan (#1708): run **inline** unless `dispatch-should-flatten` returns `false`. Resolve first:
 
 ```bash
-FLATTEN=$(gsd_run query dispatch-should-flatten --raw 2>/dev/null || echo "true")
+: "${GSD_WS?}"
+FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
 - **If `FLATTEN` is `false`:** Dispatch execute as a background agent:
@@ -468,8 +477,9 @@ Skill(skill="gsd-code-review", args="${PHASE_NUM} --fix --auto${GSD_WS:+ ${GSD_W
 After execute, read canonical verification:
 
 ```bash
+: "${GSD_WS?}"
 VERIFY_ERROR=""  # reset every loop iteration — a prior phase's refusal must not leak into this one
-VERIFY_STATUS=$(gsd_run query verification.status "${PHASE_DIR}" --pick status) || VERIFY_ERROR=1
+VERIFY_STATUS=$(gsd_run query verification.status "${PHASE_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || VERIFY_ERROR=1
 ```
 
 If `PHASE_DIR` is absent, re-fetch `init.phase-op ${PHASE_NUM}` and parse `phase_dir`.
@@ -480,7 +490,7 @@ If `VERIFY_ERROR` is set, handle_blocker with the error printed above — the re
 
 Display `Phase ${PHASE_NUM} ✅ ${PHASE_NAME} — Verification passed`, run `@~/.claude/gsd-core/workflows/transition.md`, then Proceed to iterate step.
 
-**Any status other than `passed`/`human_needed`/`gaps_found`:** execute-phase already ran, so a non-passed route after it is a real blocker — read `gsd_run query verification.status "${PHASE_DIR}" --pick next_action` and handle_blocker with it (#5118: branch on the owner's answer, never on a status word).
+**Any status other than `passed`/`human_needed`/`gaps_found`:** execute-phase already ran, so a non-passed route after it is a real blocker — read `: "${GSD_WS?}"; gsd_run query verification.status "${PHASE_DIR}" --pick next_action ${GSD_WS:+--ws=${GSD_WS##* }}` and handle_blocker with it (#5118: branch on the owner's answer, never on a status word).
 
 **If `human_needed`:**
 
@@ -659,6 +669,7 @@ Skill(skill="gsd-audit-milestone", args="${GSD_WS}")
 After audit completes, detect the result:
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 AUDIT_FILE="${PLANNING_ROOT}/v${milestone_version}-MILESTONE-AUDIT.md"
@@ -741,23 +752,10 @@ When any phase operation fails or a blocker is detected, present 3 options via A
 - [ ] Progress banners displayed between phases
 - [ ] Execute-phase invoked with --no-transition (autonomous manages transitions)
 - [ ] Post-execution verification reads VERIFICATION.md and routes on status
-- [ ] Passed verification → automatic continue to next phase
-- [ ] Human-needed verification → user prompted to validate or skip
-- [ ] Gaps-found → user offered gap closure, continue, or stop
-- [ ] Gap closure limited to 1 retry (prevents infinite loops)
-- [ ] Plan-phase and execute-phase failures route to handle_blocker
-- [ ] ROADMAP.md re-read after each phase (catches inserted phases)
-- [ ] STATE.md checked for blockers before each phase
-- [ ] Blockers handled via user choice (retry / skip / stop)
-- [ ] Final completion or stop summary displayed
 - [ ] After all phases complete, lifecycle step is invoked (not manual suggestion)
 - [ ] Lifecycle transition banner displayed before audit
 - [ ] Audit invoked via Skill(skill="gsd-audit-milestone", args="${GSD_WS}")
-- [ ] Audit result routing: passed → auto-continue, gaps_found → user decides, tech_debt → user decides
-- [ ] Audit technical failure (no file/no status) routes to handle_blocker
 - [ ] Complete-milestone invoked via Skill() with ${milestone_version} arg, plus ${GSD_WS} when set
-- [ ] Cleanup invoked via Skill() — internal confirmation is acceptable (CTRL-01)
-- [ ] Final completion banner displayed after lifecycle
 - [ ] Progress bar uses phase number / total milestone phases (not position among incomplete), with fallback display when phase numbers exceed total
 - [ ] Smart discuss documents relationship to discuss-phase with CTRL-03 note
 - [ ] Frontend phases get UI-SPEC generated before planning (step 3a.5) if not already present

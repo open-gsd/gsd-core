@@ -1215,8 +1215,9 @@ function neutralizeKimiAgentPrompt(content) {
   const { frontmatter, body } = extractFrontmatterAndBody(content);
   let prompt = frontmatter ? body : content;
   prompt = neutralizeAgentReferences(prompt, 'AGENTS.md');
-  prompt = prompt.replace(/~\/\.claude\/gsd-core\b/g, 'GSD core');
-  prompt = prompt.replace(/\$HOME\/\.claude\/gsd-core\b/g, 'GSD core');
+  // The folder by itself only. A path below it is a file the prompt names (#6053).
+  prompt = prompt.replace(/~\/\.claude\/gsd-core\b(?!\/)/g, 'GSD core');
+  prompt = prompt.replace(/\$HOME\/\.claude\/gsd-core\b(?!\/)/g, 'GSD core');
   return prompt.replace(/^\s*\r?\n/, '');
 }
 
@@ -2287,6 +2288,18 @@ function convertClaudeToCodexMarkdown(content) {
   // Runtime-neutral agent name replacement (#766)
   converted = neutralizeAgentReferences(converted, 'AGENTS.md');
   return converted;
+}
+
+/**
+ * #6053: a local Codex install holds its own payload. The converter above names it below the
+ * home config dir, which a local-only install lacks, so those paths take the install prefix.
+ * Only `gsd-core/` below it: the user's own ~/.codex files stay. `localPrefix` is null for a
+ * global install.
+ */
+function retargetCodexLocalPayload(content: string, localPrefix: string | null | undefined): string {
+  if (!localPrefix) return content;
+  const retarget = (body: string) => body.replace(/(?:~|\$HOME)\/\.codex\/gsd-core\//g, () => `${localPrefix}gsd-core/`);
+  return isRelativePathPrefix(localPrefix) ? withShellDefaultsPreserved(content, retarget) : retarget(content);
 }
 
 function getCodexSkillAdapterHeader(skillName) {
@@ -3469,8 +3482,9 @@ function convertClaudeAgentToPiAgent(content) {
  * Applies base markdown conversions, then adds a <codex_agent_role> header
  * and cleans up frontmatter (removes tools/color fields).
  */
-function convertClaudeAgentToCodexAgent(content) {
-  const converted = convertClaudeToCodexMarkdown(content);
+function convertClaudeAgentToCodexAgent(content, isGlobal = undefined, meta = undefined) {
+  const converted = retargetCodexLocalPayload(convertClaudeToCodexMarkdown(content),
+    isGlobal === false ? meta?.pathPrefix : null);
 
   const { frontmatter, body } = extractFrontmatterAndBody(converted);
   if (!frontmatter) return converted;
@@ -3997,6 +4011,13 @@ function _negotiatedDispatchIsolation(runtime: string): string {
   }
 }
 
+/** The forwarded workstream a shipped read may carry, in the two spellings CONTRIBUTING.md allows. */
+const FORWARDED_WORKSTREAM = String.raw`((?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\*(?: |\[\[:space:\]\])\}\})?)`;
+const readOf = (args: string, fallback: string) =>
+  new RegExp(String.raw`config-get ${args} --raw${FORWARDED_WORKSTREAM} 2>\/dev\/null \|\| echo "${fallback}"`, 'g');
+const USE_WORKTREES_READ = readOf(String.raw`workflow\.use_worktrees`, 'true');
+const RUNTIME_READ = readOf('runtime --default claude', 'claude');
+
 /**
  * #1521: Every non-Claude runtime resolves its own runtime identity from a
  * runtime-neutral config. Stamped into the emitted workflow runtime-resolution
@@ -4020,13 +4041,13 @@ function _negotiatedDispatchIsolation(runtime: string): string {
 function _stampNonClaudeRuntimeDefaults(content: string, runtime: string): string {
   if (_negotiatedDispatchIsolation(runtime) === 'none') {
     content = content.replace(
-      /config-get workflow\.use_worktrees --raw 2>\/dev\/null \|\| echo "true"/g,
-      'config-get workflow.use_worktrees --default false --raw 2>/dev/null || echo "false"',
+      USE_WORKTREES_READ,
+      'config-get workflow.use_worktrees --default false --raw$1 2>/dev/null || echo "false"',
     );
   }
   content = content.replace(
-    /config-get runtime --default claude --raw 2>\/dev\/null \|\| echo "claude"/g,
-    `config-get runtime --default ${runtime} --raw 2>/dev/null || echo "${runtime}"`,
+    RUNTIME_READ,
+    `config-get runtime --default ${runtime} --raw$1 2>/dev/null || echo "${runtime}"`,
   );
   return content;
 }
@@ -4195,6 +4216,8 @@ function isRelativePathPrefix(pathPrefix): boolean {
     || /^[A-Za-z]:/.test(pathPrefix));
 }
 
+let shellDefaultMasks = 0;
+
 /**
  * #4377: shield `${VAR:-default}` shell defaults from a RELATIVE path prefix.
  *
@@ -4227,6 +4250,8 @@ function isRelativePathPrefix(pathPrefix): boolean {
  * @returns The rewritten body, with every shell default restored verbatim.
  */
 function withShellDefaultsPreserved(content, rewrite) {
+  // Its own tag per call: a rewrite may call this again, on text that holds the outer marks.
+  const tag = `@@GSD4377.${shellDefaultMasks += 1}:`;
   const preserved: string[] = [];
   let masked = '';
   let copiedThrough = 0;
@@ -4263,12 +4288,12 @@ function withShellDefaultsPreserved(content, rewrite) {
 
     masked += content.slice(copiedThrough, start);
     preserved.push(content.slice(start, end));
-    masked += `@@GSD4377:${preserved.length - 1}@@`;
+    masked += `${tag}${preserved.length - 1}@@`;
     copiedThrough = end;
     searchFrom = end;
   }
   masked += content.slice(copiedThrough);
-  return rewrite(masked).replace(/@@GSD4377:(\d+)@@/g, (_m, i) => preserved[Number(i)]);
+  return rewrite(masked).replace(new RegExp(`${escapeRegExp(tag)}(\\d+)@@`, 'g'), (_m, i) => preserved[Number(i)]);
 }
 
 function _applyRuntimeRewrites(content, runtime, pathPrefix, isGlobal = false, attribution = undefined) {
@@ -4431,6 +4456,7 @@ function _applyRuntimeRewritesInner(content, runtime, pathPrefix, isGlobal = fal
         ...b.localSlash('.claude'),
         ...b.tilde('.codex'),
       ]);
+      content = retargetCodexLocalPayload(content, isGlobal ? null : pathPrefix);
       // #1515 stamp moved to _stampNonClaudeRuntimeDefaults (#1521 generalisation).
       content = processAttribution(content, attribution);
       break;
@@ -4659,6 +4685,21 @@ function applyRuntimeContentRewritesInPlace(stagedDir, runtime, pathPrefix, isGl
 }
 
 /**
+ * One flattened command of an OpenCode-family runtime, from its source text. The single owner for
+ * the install (installOpencodeFamilyCommands) and the re-stage of `/gsd:surface` (#6053).
+ */
+function convertOpencodeFamilyCommand(source: string, runtime: string, pathPrefix: string, attribution?: string | null): string {
+  // #5715: one pass with literal replacement; the converter runs after it, so the prefix is shielded.
+  let content = rewriteOpencodeFamilyConfigDirForms(source, pathPrefix, getDirName(runtime));
+  // #5637: the typed-text capture heredoc ends at a terminator the typed text cannot know.
+  content = processAttribution(stampInstalledContent(content), attribution);
+  const convert = hostBehaviorsFor(runtime).frontmatterDialect === 'kilo'
+    ? convertClaudeToKiloFrontmatter
+    : convertClaudeToOpencodeFrontmatter;
+  return shieldEmittedPrefix(content, pathPrefix, (shielded) => convert(shielded));
+}
+
+/**
  * LOW-LEVEL: Copy-to-temp then rewrite all .md files.
  *
  * pathPrefix and attribution are passed in (already resolved by the caller).
@@ -4684,6 +4725,12 @@ function applyRuntimeContentRewritesForCommandsInPlace(stagedDir, runtime, pathP
     for (const entry of installFs().readdirSync(stagedDir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
       let content = installFs().readFileSync(path.join(stagedDir, entry.name), 'utf8');
+      // #6053: a command of the combined family is converted as its install converts it.
+      if (hostBehaviorsFor(runtime).combinedFamilyInstall) {
+        installFs().writeFileSync(path.join(tempDir, entry.name),
+          convertOpencodeFamilyCommand(content, runtime, pathPrefix, attribution));
+        continue;
+      }
       content = _applyRuntimeRewrites(content, runtime, pathPrefix, isGlobal, attribution);
       // #2097 (ADR-1239): descriptor-driven — commandBodyConverter name comes
       // from runtime.hostBehaviors instead of a hardcoded runtime-name branch.
@@ -4818,7 +4865,8 @@ function rewriteStagedCommandBodies(stagedDir, opts) {
   // here, and every reachable caller passes 'global' | 'local' | undefined —
   // isGlobalScope's throw-on-out-of-union case is unreachable at this site.
   const isGlobal = isGlobalScope(scope);
-  const isOpencode = false;  // #2087: opencode installs via the combined-family engine path, never through the generic rewrite
+  // #6053: the prefix of the runtime's own install, so a re-staged command matches it.
+  const isOpencode = hostBehaviorsFor(runtime).opencodePathPrefix === true;
   const isWindowsHost = platform === 'win32';
   // #4377: localDirName lets a local install emit a project-relative prefix
   // when opted in; ignored for a global install and when the opt-in is off.
@@ -5191,6 +5239,9 @@ export = {
   // Low-level walkers (pathPrefix + attribution pre-resolved by caller):
   applyRuntimeContentRewritesInPlace,
   applyRuntimeContentRewritesForCommandsInPlace,
+  convertOpencodeFamilyCommand,
+  retargetCodexLocalPayload,
+  neutralizeKimiAgentPrompt,
   // High-level wrappers (derive pathPrefix + attribution from opts):
   rewriteStagedSkillBodies,
   rewriteStagedCommandBodies,
