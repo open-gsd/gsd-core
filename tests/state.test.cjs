@@ -5883,10 +5883,11 @@ describe('state planned-phase command', () => {
 
   test('#5320: replan with no Phase: line keeps the plan number when frontmatter current_phase matches', () => {
     const statePath = path.join(tmpDir, '.planning', 'STATE.md');
-    for (const [fmPhase, want] of [['19', { n: 2, ofM: true, m: 6 }], ['18', { n: 0, ofM: true, m: 6 }]]) {
+    // The body header names the other phase, so only a read of `current_phase` gives these results.
+    for (const [fmPhase, bodyPhase, want] of [['19', '18', { n: 2, ofM: true, m: 6 }], ['18', '19', { n: 0, ofM: true, m: 6 }]]) {
       fs.writeFileSync(statePath, [
         '---', 'gsd_state_version: 1.0', 'status: planning', `current_phase: ${fmPhase}`, 'progress:', '  total_phases: 1', '  completed_phases: 0', '  total_plans: 0', '  completed_plans: 0', '  percent: 0', '---', '',
-        '# Project State', '', `**Current Phase:** ${fmPhase}`, '', '## Current Position', '', 'Plan: 2 of 4 in current phase', 'Status: Ready', '',
+        '# Project State', '', `**Current Phase:** ${bodyPhase}`, '', '## Current Position', '', 'Plan: 2 of 4 in current phase', 'Status: Ready', '',
         '## Session Continuity', '', '**Stopped at:** None', '',
       ].join('\n'));
       const r = runGsdTools(['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans', '6'], tmpDir);
