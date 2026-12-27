@@ -8,7 +8,7 @@
  * GREEN means: walking first-parent from the head, the newest Tests run on the
  * first commit that has one succeeded, and that commit differs from the head
  * only by release bookkeeping (the exact version stamp, a CHANGELOG.md edit,
- * deleted changeset fragments). Everything else fails the
+ * changeset fragments deleted while CHANGELOG.md changes). Everything else fails the
  * gate, including anything unreadable. It reads the release ref only as git
  * data, never polls or waits, and needs nothing from `npm ci`.
  *
@@ -47,7 +47,7 @@ const REV_LIST_BATCH = 50;
 const OFFENDERS_SHOWN = 5;
 
 const REGULAR_MODES = new Set(['100644', '100755']);
-const CHANGESET_RE = /^\.changeset\/[^/]+\.md$/;
+const CHANGESET_RE = /^\.changeset\/(?!README\.md$)[^/]+\.md$/;
 const CAPABILITY_RE = /^capabilities\/[^/]+\/capability\.json$/;
 const REGISTRY_PATH = 'gsd-core/bin/lib/capability-registry.cjs';
 
@@ -168,9 +168,15 @@ function bookkeepingDelta({ base, head, git }) {
     return versions;
   };
 
+  const changelogUpdated = entries.some((entry) => entry.status === 'M'
+    && entry.path === 'CHANGELOG.md' && entry.oldMode === entry.newMode
+    && REGULAR_MODES.has(entry.newMode));
+
   const isBookkeeping = (entry) => {
     const { path, status, oldMode, newMode } = entry;
-    if (status === 'D') return CHANGESET_RE.test(path) && REGULAR_MODES.has(oldMode);
+    if (status === 'D') {
+      return changelogUpdated && CHANGESET_RE.test(path) && REGULAR_MODES.has(oldMode);
+    }
     if (status !== 'M' || oldMode !== newMode || !REGULAR_MODES.has(newMode)) return false;
     if (path === 'CHANGELOG.md') return true;
 

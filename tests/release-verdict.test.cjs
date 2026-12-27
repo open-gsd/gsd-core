@@ -154,6 +154,15 @@ describe('#7650: release verdict', () => {
     assert.equal(result.testedSha, green);
   });
 
+  test('deleting .changeset/README.md or an unconsumed fragment is refused', () => {
+    const withReadme = repo.on(green, { '.changeset/README.md': '# Changesets\n' });
+    const droppedReadme = repo.on(withReadme, { '.changeset/README.md': null });
+    assert.deepEqual(offendersOf(droppedReadme, withReadme), ['D .changeset/README.md']);
+
+    const droppedFragment = repo.on(green, { '.changeset/one.md': null });
+    assert.deepEqual(offendersOf(droppedFragment), ['D .changeset/one.md']);
+  });
+
   test('a head that is itself green is GREEN (hotfix)', async () => {
     const head = repo.on(green, { 'src/foo.cts': 'export const a = 3;\n' });
     const result = await verdictOf(head, runsFor(testsRun(head, { event: 'workflow_dispatch' })));
