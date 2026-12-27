@@ -1557,6 +1557,12 @@ function setConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unkno
   requireProjectContext(ctx, 'setConfigValue');
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
+  // #7765: a flag clear with nothing to write takes no lock (docs/CONFIGURATION.md).
+  // Re-checked under the lock below, since another writer may change the file first.
+  if (isNoopFlagClear(ctx, loadConfigJson(ctx), keyPath, parsedValue)) {
+    return { updated: false, key: keyPath, value: parsedValue, previousValue: undefined };
+  }
+
   return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 

@@ -6618,6 +6618,22 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
         assert.equal(result.success, true, `${args[0]}: ${result.error}`);
       }
     });
+
+    test('config-set with nothing to write takes no lock (#7765)', (t) => {
+      const original = '{"workflow":{}}\n';
+      const { dir, configPath, lockPath } = lockProject(t, original);
+      fs.mkdirSync(lockPath);
+      const env = isolatedEnv({ home: dir });
+
+      const noop = runGsdTools(['--json-errors', 'config-set', 'workflow._auto_chain_active', 'false'], dir, env);
+      assert.equal(noop.success, true, noop.output);
+      assert.equal(JSON.parse(noop.output).updated, false);
+      assert.equal(fs.readFileSync(configPath, 'utf8'), original, 'the config is untouched');
+
+      const write = runGsdTools(['--json-errors', 'config-set', 'workflow._auto_chain_active', 'true'], dir, env);
+      assert.equal(write.success, false, write.output);
+      assert.equal(JSON.parse(write.error).reason, 'lock_unavailable', 'a real write still needs the lock');
+    });
   });
 
   // #7517: the lock is published whole, released only by its owner, and never stolen from a writer that has it.
