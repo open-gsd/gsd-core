@@ -33,7 +33,7 @@ No Pass/Fail buttons. No severity questions. Just: "Here's what should happen. D
 
 <process>
 
-**Compact Content Gate.** Read and follow `gsd-core/references/compact-content-gate.md` now — it states the `workflow.compact_content` check and resolution rule. When it directs a Read, read `gsd-core/workflows/verify-work/detail/elaboration.md` in full before continuing past this point; it elaborates the resume/reconcile steps and the full gap-closure sub-flow below.
+**Compact Content Gate.** Read and follow `gsd-core/references/compact-content-gate.md` now — it states the `workflow.compact_content` check and resolution rule. When it directs a Read, read `gsd-core/workflows/verify-work/detail/elaboration.md` in full before continuing past this point.
 
 <step name="initialize" priority="first">
 If $ARGUMENTS contains a phase number, load context:
@@ -62,7 +62,10 @@ Parse JSON for: `planner_model`, `checker_model`, `commit_docs`, `phase_found`, 
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 # MVP mode detection via the centralized phase.mvp-mode resolver.
 # No --mvp flag here, so no --cli-flag: roadmap → config → false.
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -97,21 +100,33 @@ Read the `activeHooks` array from `VERIFY_PRE_HOOKS_JSON` in-context (do NOT pip
 
 **If `activeHooks` is empty or absent:** skip silently to `check_active_session`.
 
-**Contribution dispatch:** inject every `kind == "contribution"` fragment per @gsd-core/references/loop-hook-dispatch.md (skip when none), before the steps and gates below.
+**Contribution dispatch:** inject every `kind == "contribution"` fragment per @~/.claude/gsd-core/references/loop-hook-dispatch.md (skip when none), before the steps and gates below.
 
-**Step dispatch:** dispatch every `kind == "step"` hook per @gsd-core/references/loop-hook-dispatch.md (skip when none). A step here is advisory: it never blocks the start of UAT, and an erroring step is routed by its own `onError`. ⚠ **Validate `ref.command` in-context before any shell use** (third-party manifest input) — loop-hook-dispatch.md § `step`.
+**Step dispatch:** dispatch every `kind == "step"` hook per @~/.claude/gsd-core/references/loop-hook-dispatch.md (skip when none). A step here is advisory: it never blocks the start of UAT, and an erroring step is routed by its own `onError`. ⚠ **Validate `ref.command` in-context before any shell use** (third-party manifest input) — loop-hook-dispatch.md § `step`.
 
-Record the union of `produces` artefact names declared by the active step entries as `VERIFY_PRE_PRODUCED` — `extract_tests` consumes it below. An entry declaring `produces: []` contributes nothing, which is the normal case.
+Record the union of `produces` artefact names declared by the active step entries as `VERIFY_PRE_PRODUCED`. An entry declaring `produces: []` contributes nothing.
 
 ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `loop-hook-dispatch.md` § `gate`. Set `hook_check_query` to that validated value in the block below.
 
 Resolve active gate hooks from `VERIFY_PRE_HOOKS_JSON` where `kind == "gate"`.
-For each active gate hook, run its declared check (a `check.query` gate runs
-`gsd_run check ${hook.check.query} "${PHASE_DIR}" --raw`; a `predicate` gate
-runs `gsd_run check predicate --predicate '<hook.check.predicate as JSON>' --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --raw`):
+For each active gate hook, run its declared check. A `check.query` gate runs `gsd_run check ${hook.check.query}`:
 
 ```bash
 GATE_RESULT=$(gsd_run check "${hook_check_query}" "${PHASE_DIR}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null || echo "false")
+```
+
+A `predicate` gate runs the block below (`PHASE_REQ_IDS` comes from `init.execute-phase`; empty when null):
+
+```bash
+# same shell as the block above: gsd_run is already defined by its preamble
+: "${GSD_WS?}"
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+<hook.check.predicate as compact one-line JSON>
+GSD_PREDICATE_END
+PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
+PHASE_REQ_IDS=$(gsd_run query init.execute-phase "${PHASE_NUMBER}" --pick phase_req_ids ${GSD_WS:+--ws=${GSD_WS##* }}) &&
+GATE_RESULT=$(gsd_run check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null || echo "false")
 ```
 
@@ -127,16 +142,14 @@ GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null ||
   `⚠ {hook.capId} advisory: {GATE_RESULT.message}` and continue. For any gate
   with `block == false`: continue silently.
 
-Example — the `ai-integration` capability's `api-coverage.verify-pre` gate
-(when `workflow.api_coverage_gate` is on) blocks here if the phase integrates an
-external API without a decided COVERAGE.md matrix. Present its `message` and
-point the user at producing COVERAGE.md before re-running verification.
+E.g. `api-coverage.verify-pre` (`workflow.api_coverage_gate`) blocks here on an external API with no decided COVERAGE.md matrix: point the user at producing COVERAGE.md.
 </step>
 
 <step name="check_active_session">
 **First: Check for active UAT sessions**
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
@@ -250,7 +263,7 @@ COVERAGE=$(gsd_run query uat.classify-coverage --summary "$SUMMARY_FILE")
 
 Read the JSON (`mode`, `total`, `all_auto_covered`, `auto_passed[]`, `present[]`, `errors[]`, `missing_block`):
 
-- **`mode: legacy`** (no `coverage:` block, OR an unparseable malformed block) → **fall through** to prose extraction below. Do NOT auto-pass anything. If `errors[]` is non-empty (a `malformed_block`), tell the user the coverage block is broken before proceeding so the SUMMARY can be fixed. If `missing_block` is `true`, tell the user `summary_file` lacks its coverage block.
+- **`mode: legacy`** (no `coverage:` block, OR an unparseable malformed block) → **fall through** to prose extraction below. Do NOT auto-pass anything. If `errors[]` is non-empty (a `malformed_block`), tell the user the coverage block is broken before proceeding. If `missing_block` is `true`, tell the user `summary_file` lacks its coverage block.
 - **`mode: coverage`** →
   - Each `auto_passed[]` entry is recorded in UAT.md as `result: pass`, `source: automated` (see `create_uat_file`) — **not a checkpoint.** Passing tests in its `verification` refs cover it.
   - Each `present[]` entry becomes a human UAT checkpoint: use its `description` as the test and carry its `rationale` into the checkpoint context. The `reason` (`human_judgment` / `no_verification` / `verification_not_passing` / `validation_failed`) says why a human is needed.
@@ -264,12 +277,10 @@ The cold-start smoke test injection below still applies in `coverage` mode.
 Otherwise, for each artefact name in it, locate the artefact the producing step wrote under
 `$PHASE_DIR` and merge its checkpoints into the test list **additively**.
 
-**The artefact contract.** A consumable artefact is a Markdown file holding a list of checkpoint
-entries in the **same shape `extract_tests` already emits and `create_uat_file` already consumes** —
-each entry a `name` (brief test name) and an `expected` (specific, user-observable outcome).
-Nothing else is read: extra fields are ignored, not an error. There is no new schema and no new
-parser — a producing step writes what a checkpoint already looks like. An artefact that yields zero
-parseable entries is treated exactly like an absent one (see below).
+**The artefact contract.** A consumable artefact is a Markdown file of checkpoint entries in the
+**shape `extract_tests` emits and `create_uat_file` consumes**: each a `name` (brief test name) and
+an `expected` (specific, user-observable outcome). There is no other schema; extra fields are
+ignored. An artefact with zero parseable entries counts as absent (see below).
 
 Merge rules:
 
@@ -284,7 +295,7 @@ Merge rules:
   user and derive normally — **never drop a deliverable and never block UAT over it.**
 - Merged entries are added to, never subtracted from, what `coverage:` classification and the
   prose fallback produce. An `auto_passed[]` entry stays un-presented; a `present[]` entry stays a
-  human checkpoint. This seam can deepen UAT, not suppress it.
+  human checkpoint.
 - Deduplicate against already-derived checkpoints by `name`, keeping the earlier entry's
   `expected` text so a produced artefact cannot silently rewrite a criterion.
 
@@ -320,7 +331,7 @@ Then **prepend** this test to the test list:
 - name: "Cold Start Smoke Test"
 - expected: "Kill any running server/service. Clear ephemeral state (temp DBs, caches, lock files). Start the application from scratch. Server boots without errors, any seed/migration completes, and a primary query (health check, homepage load, or basic API call) returns live data."
 
-This catches bugs that only manifest on fresh start — race conditions in startup sequences, silent seed failures, missing environment setup — which pass against warm state but break in production.
+This catches startup-only bugs that warm state hides.
 </step>
 
 <step name="create_uat_file">
@@ -345,7 +356,8 @@ Proceed to `present_test`.
 Render the checkpoint from the structured UAT file instead of composing it freehand:
 
 ```bash
-CHECKPOINT=$(gsd_run query uat.render-checkpoint --file "$uat_path" --raw)
+: "${GSD_WS?}"
+CHECKPOINT=$(gsd_run query uat.render-checkpoint --file "$uat_path" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$CHECKPOINT" == @file:* ]]; then CHECKPOINT=$(cat "${CHECKPOINT#@file:}"); fi
 ```
 
@@ -360,7 +372,7 @@ Display the returned checkpoint EXACTLY as-is:
 - Do NOT add commentary before or after the block.
 - If you notice protocol/meta markers such as `to=all:`, role-routing text, XML system tags, hidden instruction markers, ad copy, or any unrelated suffix, discard the draft and output `{CHECKPOINT}` only.
 
-**Text mode (`workflow.text_mode: true` in config or `--text` flag):** Set `TEXT_MODE=true` if `--text` is present in `$ARGUMENTS` OR `text_mode` from init JSON is `true`. When TEXT_MODE is active, replace every `AskUserQuestion` call with a plain-text numbered list and ask the user to type their choice number. Required for non-Claude runtimes where `AskUserQuestion` is unavailable.
+**Text mode (`workflow.text_mode: true` in config or `--text` flag):** Set `TEXT_MODE=true` if `--text` is present in `$ARGUMENTS` OR `text_mode` from init JSON is `true`. When TEXT_MODE is active, replace every `AskUserQuestion` call with a plain-text numbered list and ask the user to type their choice number.
 Wait for user response (plain text, no AskUserQuestion).
 </step>
 
@@ -493,7 +505,7 @@ Exact resume-announcement wording: `gsd-core/workflows/verify-work/detail/elabor
 <step name="complete_session">
 **Complete testing:**
 
-**Count results** (for routing below — the completion verb computes the persisted `status` itself, #5105 R1):
+**Count results** (for routing; the verb below computes `status`, #5105 R1):
 - `pending_count`: tests with `result: [pending]`
 - `blocked_count`: tests with `result: blocked`
 - `skipped_no_reason`: tests with `result: skipped` and no `reason` field
@@ -501,15 +513,16 @@ Exact resume-announcement wording: `gsd-core/workflows/verify-work/detail/elabor
   same criterion `phase uat-passed` uses (`src/uat-predicate.cts`). Exact definition:
   `gsd-core/workflows/verify-work/detail/elaboration.md` § 4.
 
-Run the completion verb — it independently computes the final status (`complete`/`partial`) from the same rows, clears `## Current Test`, and writes + commits ONLY when something material changed (a session whose UAT was already complete and covered must leave the report fresh, #4981):
+Run the completion verb — it independently computes the final status (`complete`/`partial`) from the same rows, clears `## Current Test`, and writes + commits ONLY when something material changed (#4981):
 
 ```bash
-gsd_run query uat.complete-session "$uat_path" --message "test({phase_num}): complete UAT - {passed} passed, {issues} issues"
+: "${GSD_WS?}"
+gsd_run query uat.complete-session "$uat_path" --message "test({phase_num}): complete UAT - {passed} passed, {issues} issues" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
-`changed: false` → announce that the session was already complete and nothing was written or committed. `changed: true` → the UAT file (frontmatter `status`, `updated`, `## Current Test`) was written and committed in one step.
+`changed: false` → announce that the session was already complete and nothing was written or committed. `changed: true` → the UAT file (frontmatter `status`, `updated`, `## Current Test`) was written and committed.
 
-**If the UAT file has a non-empty `## Deferred Follow-Ups` section,** those items are currently visible only inside this phase's `*-UAT.md` — offer to promote them to the roadmap backlog (#4546; reuses `next.md`'s `prior_phase_completeness` entry mechanism):
+**If the UAT file has a non-empty `## Deferred Follow-Ups` section,** those items are currently visible only inside this phase's `*-UAT.md` — offer to promote them to the roadmap backlog (#4546):
 
 ```
 Deferred follow-ups recorded: {N}
@@ -525,8 +538,8 @@ Choice [K]:
 (TEXT_MODE: present this as a plain-text numbered list per the text-mode convention and wait for the choice.)
 
 **If the user chooses [P]:**
-1. Compute the next backlog number: `{backlog_number}` = the smallest positive integer not already used by an existing `### Phase 999.{n}` heading in the scoped ROADMAP.md (`${PLANNING_ROOT}/ROADMAP.md`) — scan the headings; numbering may be non-contiguous. If that ROADMAP.md does not exist, create it containing only a `## Backlog` section and use `1`.
-2. Append to that `## Backlog` section one backlog entry per deferred follow-up (each with its own `999.{backlog_number}` heading, incrementing per entry), with `test`/`idea`/`deferred_at` verbatim from the section's YAML and `{idea}` flattened to a single line (newlines → spaces; a multi-line response would corrupt the entry):
+1. Compute the next backlog number: `{backlog_number}` = the smallest positive integer not already used by an existing `### Phase 999.{n}` heading in the scoped ROADMAP.md (`${PLANNING_ROOT}/ROADMAP.md`). If that ROADMAP.md does not exist, create it containing only a `## Backlog` section and use `1`.
+2. Append to that `## Backlog` section one backlog entry per deferred follow-up (each with its own `999.{backlog_number}` heading, incrementing per entry), with `test`/`idea`/`deferred_at` verbatim from the section's YAML and `{idea}` flattened to a single line (newlines → spaces):
 
 ```markdown
 ### Phase 999.{backlog_number}: Follow-up — Phase {phase_num} deferred UAT follow-up: Test {test} (BACKLOG)
@@ -540,9 +553,10 @@ Choice [K]:
 
 3. Commit the deferral record:
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs: defer Phase {phase_num} UAT follow-ups to backlog" --files "${PLANNING_ROOT}/ROADMAP.md"
+gsd_run query commit "docs: defer Phase {phase_num} UAT follow-ups to backlog" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${PLANNING_ROOT}/ROADMAP.md"
 ```
 
 **If the user chooses [K]:** continue to the summary unchanged — the deferred items remain in the UAT file's `## Deferred Follow-Ups` section.
@@ -580,9 +594,9 @@ VERIFY_POST_HOOKS_JSON=$(gsd_run loop render-hooks verify:post --after-fingerpri
 SECURITY_FILE=$(ls "${PHASE_DIR}"/*-SECURITY.md 2>/dev/null | head -1)
 ```
 
-**Contribution dispatch:** inject every `kind == "contribution"` fragment from `VERIFY_POST_HOOKS_JSON` per @gsd-core/references/loop-hook-dispatch.md (skip when none), before the steps below.
+**Contribution dispatch:** inject every `kind == "contribution"` fragment from `VERIFY_POST_HOOKS_JSON` per @~/.claude/gsd-core/references/loop-hook-dispatch.md (skip when none), before the steps below.
 
-**Generic step dispatch:** dispatch every `kind == "step"` hook in `activeHooks` of `VERIFY_POST_HOOKS_JSON` per @gsd-core/references/loop-hook-dispatch.md (skip silently when none). Each step is advisory and best-effort — honor `onError` and continue. `--after-fingerprint "$PHASE_DIR"` (#5105) moves a step whose declared artifact already exists in `$PHASE_DIR` into `skippedHooks` (execute-phase dispatched it before its own fingerprint); it is not dispatched again.
+**Generic step dispatch:** dispatch every `kind == "step"` hook in `activeHooks` of `VERIFY_POST_HOOKS_JSON` per @~/.claude/gsd-core/references/loop-hook-dispatch.md (skip silently when none). Each step is advisory and best-effort — honor `onError` and continue. `--after-fingerprint "$PHASE_DIR"` (#5105) moves a step whose declared artifact already exists in `$PHASE_DIR` into `skippedHooks`; it is not dispatched again.
 
 Secure-phase is enabled when `activeHooks` OR `skippedHooks` of `VERIFY_POST_HOOKS_JSON` has a `kind == "step"` entry with `ref.skill == "secure-phase"` (`gsd-core/workflows/verify-work/detail/elaboration.md` § 7).
 
@@ -618,13 +632,14 @@ If `SECURITY_FILE` exists — regardless of whether the secure-phase step hook s
 
 If the secure-phase step hook is not enabled (absent from both `activeHooks` and `skippedHooks`) OR (`SECURITY_FILE` exists AND `threats_open` is `0`):
 
-If execution verification is waiting only on human UAT and this session recorded zero issues, canonicalize the report before the shared completion predicate. (#4663) Zero issues is NOT pass evidence on its own — blocked rows are not issues, so a session that observed nothing (0 passed / 0 issues / N blocked) must NOT flip the report. The flip runs the SAME UAT-row predicate the phase-close uses, in its `--uat-only` form (details: `gsd-core/workflows/verify-work/detail/elaboration.md` § 6). The flagged transition-gate call below stays the final say on canonical verification:
+If execution verification is waiting only on human UAT and this session recorded zero issues, canonicalize the report before the shared completion predicate. (#4663) Zero issues is NOT pass evidence on its own: a session that observed nothing (0 passed / 0 issues / N blocked) must NOT flip the report. The flip runs the SAME UAT-row predicate the phase-close uses, in its `--uat-only` form (details: `gsd-core/workflows/verify-work/detail/elaboration.md` § 6). The flagged transition-gate call below stays the final say on canonical verification:
 
 ```bash
+: "${GSD_WS?}"
 PHASE_DIR=$(printf '%s' "$INIT" | jq -r '.phase_dir // empty')
 VERIFICATION_FILE=$(gsd_run query verification.resolve-file "$PHASE_DIR" --raw 2>/dev/null)
 # #5118: stderr kept; an out-of-set report status is a hard error, never "no result".
-VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR") || { echo "verification.status refused this phase's report — see the error above; fix the report before re-running /gsd:verify-work {phase}." >&2; exit 1; }
+VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this phase's report — see the error above; fix the report before re-running /gsd:verify-work {phase}." >&2; exit 1; }
 VERIFICATION_STATUS_VALUE=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.status')
 VERIFICATION_ROUTE=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.route')
 NEXT_COMMAND=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.next_command')
@@ -633,7 +648,7 @@ PHASE_VERIFICATION_STATUS="$VERIFICATION_STATUS_VALUE"
 if [ "$VERIFICATION_STATUS_VALUE" = "human_needed" ]; then
   # #5170: exit 0 and exit 1 are VERDICTS (1 = the predicate says not passed) — the JSON on stdout is
   # authoritative. Any other status, or exit 1 with nothing on stdout (an error()), means it could not run.
-  UAT_PRECHECK=$(gsd_run phase uat-passed "{phase}" --uat-only) && UAT_EXIT=0 || UAT_EXIT=$?
+  UAT_PRECHECK=$(gsd_run phase uat-passed "{phase}" --uat-only ${GSD_WS:+--ws=${GSD_WS##* }}) && UAT_EXIT=0 || UAT_EXIT=$?
   if [ "$UAT_EXIT" -gt 1 ] || { [ "$UAT_EXIT" -eq 1 ] && [ -z "$UAT_PRECHECK" ]; }; then echo "phase uat-passed could not run (exit $UAT_EXIT) — see the error above." >&2; exit 1; fi
   UAT_PRECHECK_PASSED=$(printf '%s' "$UAT_PRECHECK" | jq -r '.passed // false' 2>/dev/null || echo "false")
   if [ "$UAT_PRECHECK_PASSED" = "true" ]; then
@@ -677,7 +692,8 @@ stop and present its reason; otherwise re-check `verification.status` afterwards
 report is the only authority for the transition — before the completion predicate below:
 
 ```bash
-VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR") || { echo "verification.status refused the regenerated report — see the error above." >&2; exit 1; }
+: "${GSD_WS?}"
+VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused the regenerated report — see the error above." >&2; exit 1; }
 PHASE_VERIFICATION_STATUS=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.status')
 VERIFICATION_ROUTE=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.route')
 NEXT_COMMAND=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.next_command')
@@ -687,7 +703,8 @@ Otherwise, check the shared UAT-plus-verification completion predicate before tr
 
 ```bash
 # #5170: exit codes as in the --uat-only precheck above.
-PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification) && PHASE_COMPLETE_EXIT=0 || PHASE_COMPLETE_EXIT=$?
+: "${GSD_WS?}"
+PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification ${GSD_WS:+--ws=${GSD_WS##* }}) && PHASE_COMPLETE_EXIT=0 || PHASE_COMPLETE_EXIT=$?
 if [ "$PHASE_COMPLETE_EXIT" -gt 1 ] || { [ "$PHASE_COMPLETE_EXIT" -eq 1 ] && [ -z "$PHASE_COMPLETE" ]; }; then echo "phase uat-passed could not run (exit $PHASE_COMPLETE_EXIT) — see the error above." >&2; exit 1; fi
 PHASE_COMPLETE_PASSED=$(printf '%s' "$PHASE_COMPLETE" | jq -r '.passed' 2>/dev/null || echo "false")
 PHASE_COMPLETE_BLOCKERS=$(printf '%s' "$PHASE_COMPLETE" | jq -r '.blockers[]?' 2>/dev/null || true)
@@ -726,21 +743,20 @@ All tests passed. Phase {phase} marked complete.
 <step name="scan_phase_artifacts">
 Run phase artifact scan to surface any open items before marking phase verified:
 
-`audit-open` is CJS-only until registered on `gsd_run query`:
-
 ```bash
-gsd_run query audit-open --json
+: "${GSD_WS?}"
+gsd_run query audit-open --json ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Then read and execute `gsd-core/workflows/verify-work/steps/artifact-check-report.md`: lists open items, asks to proceed.
 </step>
 
 <step name="diagnose_issues">
-When UAT testing found issues, this sub-flow (diagnose_issues -> plan_gap_closure -> verify_gap_plans -> revision_loop) runs before present_ready; a session with zero issues never reaches it. Spawn parallel debug agents (one per issue, via diagnose-issues.md) for root causes, no user prompt; then update UAT.md and go to plan_gap_closure.
+When UAT testing found issues, this sub-flow (diagnose_issues -> plan_gap_closure -> verify_gap_plans -> revision_loop) runs before present_ready. Spawn parallel debug agents (one per issue, via diagnose-issues.md) for root causes, no user prompt; then update UAT.md and go to plan_gap_closure.
 </step>
 
 <step name="plan_gap_closure">
-Spawn gsd-planner in --gaps mode against the UAT (with diagnoses), `{state_path}` (Project State), and `{roadmap_path}` (Roadmap). Each created PLAN.md MUST carry `gap_closure: true` and `gap_ids: [...]` in its frontmatter (#1921) so a later verify-work resume can reconcile it.
+Spawn gsd-planner in --gaps mode against the UAT (with diagnoses), `{state_path}`, and `{roadmap_path}`. Each created PLAN.md MUST carry `gap_closure: true` and `gap_ids: [...]` in its frontmatter (#1921).
 
 <!-- gsd:protected -->
 > **ORCHESTRATOR RULE — CODEX RUNTIME**: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result. This prevents duplicate work, conflicting edits, and wasted context. Only resume when the subagent result is available.

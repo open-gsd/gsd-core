@@ -17,7 +17,9 @@ file and run for every mode.
 
 For each selected area, conduct a focused discussion loop.
 
-**Research-before-questions mode:** Run `gsd_run query config-get workflow.research_before_questions --raw --default false ${GSD_WS:+--ws=${GSD_WS##* }}`. When it prints `true`, before presenting questions for each area:
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
+**Research-before-questions mode:** Run `: "${GSD_WS?}"; gsd_run query config-get workflow.research_before_questions --raw --default false ${GSD_WS:+--ws=${GSD_WS##* }}`. When it prints `true`, before presenting questions for each area:
 1. Do a brief web search for best practices related to the area topic
 2. Summarize the top findings in 2-3 bullet points
 3. Present the research alongside the question so the user can make a more informed decision

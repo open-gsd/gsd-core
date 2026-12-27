@@ -17,6 +17,9 @@
  */
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
@@ -410,8 +413,7 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
       'esac; }',
       beginPhaseFence(),
     ].join('\n');
-    const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, SLUG_OUT: slug, CALL_LOG: log };
-    if (ws) env.GSD_WS = ws; else delete env.GSD_WS;
+    const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, SLUG_OUT: slug, CALL_LOG: log, GSD_WS: ws };
     const res = runHook('-c', [script], { interpreter: 'bash', cwd: repo, env });
     const calls = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : [];
     return { res, calls, begun: calls.filter((c) => c.includes('state.begin-phase')) };
@@ -470,7 +472,8 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
         'Last activity: 2026-08-09 — fixture', '', 'Progress: [░░░░░░░░░░] 0%', '',
       ].join('\n'));
       const env = { ...process.env, GSD_TOOLS };
-      for (const k of ['GSD_WS', 'GSD_WORKSTREAM', 'GSD_PROJECT']) delete env[k];
+      for (const k of ['GSD_WORKSTREAM', 'GSD_PROJECT']) delete env[k];
+      env.GSD_WS = ''; // the assignment the block's guard asks for; no workstream here
       const script = `set -u\ngsd_run() { node "$GSD_TOOLS" "$@"; }\n${beginPhaseFence()}`;
       const res = runHook('-c', [script], { interpreter: 'bash', cwd: proj, env });
       return { res, state: fs.readFileSync(path.join(proj, '.planning', 'STATE.md'), 'utf8') };

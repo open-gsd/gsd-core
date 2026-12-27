@@ -595,6 +595,16 @@ describe('GLOBAL_FLAGS', () => {
       assert.ok(GLOBAL_FLAGS.eqFlags.includes(f), `eqFlags missing ${f}`);
     }
   });
+
+  // #6053: main() reads `--ws <name>` and `--ws=<name>`, so both spellings are declared.
+  test('declares --ws=, which main() accepts before any verb', () => {
+    const { parseCliWorkstream } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+    const { callViolations } = require('../scripts/static-checks/text-contracts/review-lane-declared-flags.cjs');
+    assert.equal(parseCliWorkstream(['--ws=a']).value, 'a');
+    for (const sub of ['explicit-from-argv', 'dispatch-step']) {
+      assert.deepEqual(callViolations({ sub, tokens: ['--ws=a'] }, { CLI_SURFACE, GLOBAL_FLAGS }), [], sub);
+    }
+  });
 });
 
 describe('CLI_SURFACE registry', () => {

@@ -358,7 +358,7 @@ test('#3409 G4: the milestone summary read does not hang with no summaries', (t)
   // still reports TIMED_OUT, so the assertions below keep their meaning.
   const result = runBashScript(t, script, {
     cwd: root,
-    env: { ...process.env, RUNTIME_DIR: REPO_ROOT },
+    env: { ...process.env, RUNTIME_DIR: REPO_ROOT, GSD_WS: '' },
     timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
   });
 

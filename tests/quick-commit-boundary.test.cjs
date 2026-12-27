@@ -83,6 +83,7 @@ describe('quick workflow commit boundary (#1503)', () => {
             cwd: dir,
             env: isolatedEnv({ home: dir, override: {
               TOOLS: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'),
+              GSD_WS: '',
               GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
               GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
             } }),
@@ -307,6 +308,9 @@ describe('quick.md pre-dispatch PLAN.md commit (#2432)', () => {
  */
 
 'use strict';
+
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');

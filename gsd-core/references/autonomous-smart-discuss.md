@@ -27,10 +27,12 @@ Read project-level and prior phase context to avoid re-asking decided questions.
 
 **Read project files:**
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-GSD_WS="${GSD_WS:-}"
 PROJECT_PATH=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)
 cat "${PROJECT_PATH}" 2>/dev/null || true
 cat "${PLANNING_ROOT}/REQUIREMENTS.md" 2>/dev/null || true
@@ -45,6 +47,7 @@ Extract from these:
 **Read all prior CONTEXT.md files:**
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
@@ -110,6 +113,7 @@ Read the 3-5 most relevant files to understand existing patterns.
 **Get phase details:**
 
 ```bash
+: "${GSD_WS?}"
 DETAIL=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM})
 ```
 
@@ -346,7 +350,8 @@ Write the file.
 **Infrastructure skip:** nothing was discussed, so write no discussion log. Commit CONTEXT.md alone:
 
 ```bash
-gsd_run query commit "docs(${PADDED_PHASE}): smart discuss context" --files "${phase_dir}/${padded_phase}-CONTEXT.md"
+: "${GSD_WS?}"
+gsd_run query commit "docs(${PADDED_PHASE}): smart discuss context" --files "${phase_dir}/${padded_phase}-CONTEXT.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 **Otherwise** write `${phase_dir}/${padded_phase}-DISCUSSION-LOG.md` using the template in `gsd-core/workflows/discuss-phase/templates/discussion-log.md` (read it now). It is an audit trail for humans; no downstream agent reads it.
@@ -363,7 +368,8 @@ If no question was decided autonomously, omit that section.
 Commit both files together:
 
 ```bash
-gsd_run query commit "docs(${PADDED_PHASE}): smart discuss context" --files "${phase_dir}/${padded_phase}-CONTEXT.md" "${phase_dir}/${padded_phase}-DISCUSSION-LOG.md"
+: "${GSD_WS?}"
+gsd_run query commit "docs(${PADDED_PHASE}): smart discuss context" --files "${phase_dir}/${padded_phase}-CONTEXT.md" "${phase_dir}/${padded_phase}-DISCUSSION-LOG.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Display confirmation:

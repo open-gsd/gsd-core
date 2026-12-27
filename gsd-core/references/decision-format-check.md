@@ -6,7 +6,10 @@ From the caller: `phase_dir`, `padded_phase`.
 
 Shell variables do not survive between commands: when `phase_dir`, `padded_phase` or `GSD_WS` are not set in this shell, write the literal path of the CONTEXT.md just written and the literal workstream. Define `gsd_run` first with the launcher in `~/.claude/gsd-core/references/gsd-run-resolver.md`, in the same bash call.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 CONTEXT_FILE="${phase_dir}/${padded_phase}-CONTEXT.md"
 CHECK_RESULT=$(gsd_run query check.decision-format ${GSD_WS:+--ws=${GSD_WS##* }} "${CONTEXT_FILE}") && CHECK_EXIT=0 || CHECK_EXIT=$?
 if [[ "$CHECK_RESULT" == @file:* ]]; then CHECK_RESULT=$(cat "${CHECK_RESULT#@file:}"); fi
