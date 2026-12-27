@@ -2693,6 +2693,18 @@ describe('#6053 — clearing workflow._auto_chain_active in a workstream reaches
       assert.equal(fs.readFileSync(rootFile(dir), 'utf8'), rootConfig);
     });
   }
+
+  test('#7765: an absent flag with a held lock takes no lock and leaves the config alone', (t) => {
+    const dir = createTempProject('gsd-7765-');
+    t.after(() => cleanup(dir));
+    const planning = path.join(dir, '.planning');
+    fs.mkdirSync(planning, { recursive: true });
+    fs.writeFileSync(rootFile(dir), '{}\n');
+    fs.mkdirSync(path.join(planning, '.lock'));
+    const cleared = runGsdTools(['config-set', FLAG, 'false'], dir);
+    assert.ok(cleared.success, cleared.error);
+    assert.equal(fs.readFileSync(rootFile(dir), 'utf8'), '{}\n');
+  });
 });
 
 // ─── config-set workflow.test_command (#1216) ────────────────────────────────
