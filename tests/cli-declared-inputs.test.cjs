@@ -292,7 +292,8 @@ describe('#6053 workstreamScoped (row 24)', () => {
   // Each only reads the config of the workstream, which equal output does not show.
   test('row 24: verbs that read only the config of the workstream are declared dependent', () => {
     for (const verb of ['check.decision-coverage-plan', 'check.decision-coverage-verify', 'check.decision-format',
-      'verification.status', 'validate.context', 'capability.list', 'review-lane.sections']) {
+      'verification.status', 'validate.context', 'capability.list', 'review-lane.sections',
+      'external-job.poll', 'external-job.submit']) {
       assert.equal(surface().specFor(verb).workstreamScoped, true, verb);
     }
   });
