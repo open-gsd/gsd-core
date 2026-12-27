@@ -46,16 +46,16 @@ written), and `artifact` (how generated files are produced). A host does not
 have to bind all six — degradation per point is graceful and explicit (see
 `degradationFor` in the reference).
 
-**Eight negotiated axes** describe *how* a given host binds those points, not
+**Nine negotiated axes** describe *how* a given host binds those points, not
 *whether* it does. `embeddingMode`, `commandSurface`, `dispatch`,
-`modelMode`, `hookBus`, `stateIO`, `transport`, and `runtime` form a closed
-vocabulary — a host declares a value from a documented set for each axis (or
+`modelMode`, `hookBus`, `stateIO`, `transport`, `runtime`, and `effortSurface`
+form a closed vocabulary — a host declares a value from a documented set for each axis (or
 the `undocumented` sentinel), and the engine negotiates the resulting
 capability set. The full value tables live in the
 [reference](../reference/host-integration-interface.md#the-nine-negotiated-axes);
 what matters conceptually is that these axes describe the *shape* of a host,
 not its identity — a terminal CLI and a VS Code extension are simply
-different points in the same eight-dimensional space, not different kinds of
+different points in the same nine-dimensional space, not different kinds of
 thing the engine has to special-case.
 
 **A `PROTOCOL_VERSION` handshake** ties the two together over time. A host
