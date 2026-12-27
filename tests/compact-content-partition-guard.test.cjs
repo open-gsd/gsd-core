@@ -145,6 +145,15 @@ function allNonBlankLines(content) {
 }
 
 /**
+ * The one reworded spelling check 4 accepts (#6053): an installed tree resolves a shipped
+ * reference by the `@~/.claude/gsd-core/references/` form and not by `@gsd-core/references/`,
+ * so the two spellings of one reference file compare equal.
+ */
+function canonicalReferenceSpelling(line) {
+  return line.replaceAll('@~/.claude/gsd-core/references/', '@gsd-core/references/');
+}
+
+/**
  * Check 4 (protected content): every line inside a `<!-- gsd:protected -->` sentinel at
  * the OLD spine must still be physically present in the NEW spine. A missing line that
  * now appears in one of the spine's detail parts is reported as `protected_relocated`
@@ -155,13 +164,14 @@ function checkProtectedContentForPair({ splitName, oldSpineContent, newSpineCont
   if (oldSpineContent === null) return [];
   const violations = [];
   const oldBlocks = extractProtectedBlocks(oldSpineContent).blocks;
-  const newSpineLines = new Set(allNonBlankLines(newSpineContent));
+  const newSpineLines = new Set(allNonBlankLines(newSpineContent).map(canonicalReferenceSpelling));
   for (const block of oldBlocks) {
     for (const line of block.lines) {
-      if (newSpineLines.has(line)) continue;
+      const wanted = canonicalReferenceSpelling(line);
+      if (newSpineLines.has(wanted)) continue;
       let relocatedTo = null;
       for (const [relPath, content] of detailPathToContent) {
-        if (allNonBlankLines(content).includes(line)) {
+        if (allNonBlankLines(content).map(canonicalReferenceSpelling).includes(wanted)) {
           relocatedTo = relPath;
           break;
         }
@@ -479,6 +489,29 @@ describe('failing-first fixture: check 1 (completeness)', () => {
   });
 });
 
+describe('check 4: the two spellings of one shipped reference (#6053)', () => {
+  const spine = (...lines) => ['<!-- gsd:protected:start -->', '<contract>', ...lines, '</contract>', '<!-- gsd:protected:end -->'].join('\n');
+  const check = (oldLine, ...newLines) => checkProtectedContentForPair({
+    splitName: 'x',
+    oldSpineContent: spine(oldLine),
+    newSpineContent: spine(...newLines),
+    detailPathToContent: new Map(),
+  }).map((v) => v.line);
+  const bare = 'Rules: @gsd-core/references/a.md';
+  const installed = 'Rules: @~/.claude/gsd-core/references/a.md';
+
+  test('the same file under either spelling passes, in both directions', () => {
+    assert.deepEqual(check(bare, installed), []);
+    assert.deepEqual(check(installed, bare), []);
+  });
+
+  test('another file name, another prefix or a dropped line still fails', () => {
+    assert.deepEqual(check(bare, 'Rules: @~/.claude/gsd-core/references/b.md'), [bare]);
+    assert.deepEqual(check(bare, 'Rules: @~/.codex/gsd-core/references/a.md'), [bare]);
+    assert.deepEqual(check(bare), [bare]);
+  });
+});
+
 describe('failing-first fixture: check 2 (disjointness)', () => {
   test('RED — a non-trivial line appears in both the spine and a detail part', () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-partition-disjoint-'));
@@ -512,6 +545,25 @@ describe('failing-first fixture: check 2 (disjointness)', () => {
       const splits = discoverRegisteredSplits(workflowsDir).filter((s) => s.spineExists);
       const violations = checkDisjointness(splits);
       assert.deepStrictEqual(violations, []);
+    } finally {
+      cleanup(tmpRoot);
+    }
+  });
+});
+
+describe('check 2 (disjointness): the workstream line of an agent prompt (#6053)', () => {
+  test('that line may stand in both, and any other duplicate still fails', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-partition-disjoint-ws-'));
+    try {
+      const workflowsDir = path.join(tmpRoot, 'gsd-core', 'workflows');
+      fs.mkdirSync(path.join(workflowsDir, 'dup', 'detail'), { recursive: true });
+      const shared = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
+      const other = '<workstream>GSD_WS="--ws main"</workstream>';
+      fs.writeFileSync(path.join(workflowsDir, 'dup.md'), `Spine intro.\n\n${shared}\n${other}\n`);
+      fs.writeFileSync(path.join(workflowsDir, 'dup', 'detail', 'part.md'), `Detail intro.\n\n${shared}\n${other}\n`);
+
+      const splits = discoverRegisteredSplits(workflowsDir).filter((s) => s.spineExists);
+      assert.deepStrictEqual(checkDisjointness(splits).map((v) => v.line), [other]);
     } finally {
       cleanup(tmpRoot);
     }

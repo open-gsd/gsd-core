@@ -208,7 +208,7 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     return out;
   };
   const replaceLine = (pattern, to) => (text) => text.replace(pattern, to);
-  const OWNER_LINE = /^(VERIFICATION=\$\(gsd_run query verification\.status "[^"]+"\)) \|\| \{.*\}$/m;
+  const OWNER_LINE = /^(VERIFICATION=\$\(gsd_run query verification\.status "[^"]+" \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\)) \|\| \{.*\}$/m;
   const fieldLine = (field) => new RegExp(`^([A-Z_]+=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\)) \\|\\| \\{.*\\}$`, 'm');
   const FIND_LINE = /^(FOUND=\$\(gsd_run query find-phase [^\n]*\)) \|\| \{.*\}$/m;
   const ARCHIVE_FILTER = 'case "$PHASE_DIR" in\n  */milestones/v"${VERSION#v}"-phases/*) ;;\n  */milestones/v*-phases/*) PHASE_DIR= ;;\nesac';

@@ -20,6 +20,8 @@ A plan that survives review from 2-3 independent AI systems is more robust.
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 <step name="detect_clis">
 Check which AI CLIs are available on the system:
 
@@ -37,7 +39,8 @@ command -v kimi >/dev/null 2>&1 && echo "kimi-code:available" || echo "kimi-code
 
 # Check local model servers (OpenAI-compatible HTTP API — no CLI binary required);
 # hosts and defaults come from each lane's descriptor
-gsd_run review-lane availability || { echo "WARNING: review-lane availability failed or is unsupported by this gsd-tools; treating local lanes as missing" >&2; printf 'ollama:missing\nlm_studio:missing\nllama_cpp:missing\n'; }
+: "${GSD_WS?}"
+gsd_run review-lane availability ${GSD_WS:+--ws=${GSD_WS##* }} || { echo "WARNING: review-lane availability failed or is unsupported by this gsd-tools; treating local lanes as missing" >&2; printf 'ollama:missing\nlm_studio:missing\nllama_cpp:missing\n'; }
 
 # jq prerequisite (#2589). The config/model lookups in this workflow no
 # longer need jq — they use the native --raw/--pick flags. But the lanes listed
@@ -336,7 +339,7 @@ if [ -n "$REVIEWER_RULES" ]; then
 fi
 ```
 
-Dispatch each `kind == "contribution"` hook that `review:pre` returns per @gsd-core/references/loop-hook-dispatch.md. Only an entry whose `into == "reviewer"` is inserted by the block above; every other target is ignored here, and so are `step` and `gate` hooks.
+Dispatch each `kind == "contribution"` hook that `review:pre` returns per @~/.claude/gsd-core/references/loop-hook-dispatch.md. Only an entry whose `into == "reviewer"` is inserted by the block above; every other target is ignored here, and so are `step` and `gate` hooks.
 
 Note: `PHASE_DIR` comes from prompt assembly; `RUN_DIR` is the run-scoped dir from `gather_context` (#2358) re-assigned from `{run_dir}` above. Every lane receives `gsd-review-prompt.md` whole — it is never trimmed per lane (#4559). A lane whose prompt exceeds its cap is refused in `invoke_reviewers`, not shortened.
 </step>
@@ -413,10 +416,11 @@ EXPLICIT_SLUGS="{explicit_slugs}"
 # concurrent requests at a rate-limited provider. Note the `|| echo "false"` fallback is the
 # OPPOSITE polarity from the commit_docs guard, which fails OPEN: there, failing open preserves the
 # user's intent; here it would fire exactly the requests the default exists to prevent.
-PARALLEL_LANES=$(gsd_run query config-get review.parallel_lanes --raw 2>/dev/null || echo "false")
+: "${GSD_WS?}"
+PARALLEL_LANES=$(gsd_run query config-get review.parallel_lanes --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 
 gsd_run query review-lane plan \
-  --selected "$SELECTED_REVIEWERS" --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" \
+  --selected "$SELECTED_REVIEWERS" --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" ${GSD_WS:+--ws=${GSD_WS##* }} \
   > "$RUN_DIR/gsd-review-lanes.json"
 
 # One lane, start to finish. Hoisted into a function so the sequential and concurrent paths share
@@ -444,7 +448,7 @@ run_review_lane() {
   local EXPLICIT_FLAG=""
   case ",$EXPLICIT_SLUGS," in *",$SLUG,"*) EXPLICIT_FLAG=--explicit ;; esac
   gsd_run query review-lane invoke --slug "$SLUG" \
-    --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" $EXPLICIT_FLAG --json \
+    --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" $EXPLICIT_FLAG --json ${GSD_WS:+--ws=${GSD_WS##* }} \
     > "$RUN_DIR/gsd-review-lane-result-$SLUG.json"
 }
 
@@ -528,10 +532,8 @@ Display progress:
 </step>
 
 <step name="write_reviews">
-**#3352 (ADR-3473 §8.5): no artifact from failed inputs.** Before rendering anything, gate on
-whether any lane actually produced a result — "every lane failed" is exactly "the aggregate
-JSONL has zero lines" (§`invoke_reviewers`'s aggregation loop already builds this file as a
-byproduct; a lane that never started or was refused for its prompt cap contributes no line either way).
+Before rendering anything, gate on whether any lane actually produced a result: none did when the
+aggregate JSONL has zero lines.
 
 ```bash
 RUN_DIR="{run_dir}"
@@ -542,11 +544,6 @@ LANE_LINES=0
 TOTAL_LANE_FAILURE="false"
 ALL_LANES_SKIPPED="false"
 if [ "${LANE_LINES:-0}" -eq 0 ]; then
-  # Zero lines means every dispatched lane left no result JSON — either every one
-  # was refused for its prompt cap (N5: a refusal is not a failure) or every one actually failed
-  # to run. Re-derive the dispatched-slug set the same way invoke_reviewers did
-  # (SELECTED_REVIEWERS is a shell block boundary — recompute, do not assume the
-  # earlier step's local DISPATCH_SLUGS variable survived into this block).
   DISPATCH_SLUGS=""
   for SLUG in $(echo "$SELECTED_REVIEWERS" | tr ',' ' '); do
     case " $DISPATCH_SLUGS " in
@@ -807,9 +804,10 @@ fi
 Commit (only reached when `TOTAL_LANE_FAILURE` and `ALL_LANES_SKIPPED` are both `false` — the
 gate above):
 ```bash
+: "${GSD_WS?}"
 RUN_DIR="{run_dir}"
 if [ -s "${RUN_DIR}/.phase-num" ] && [ -s "${RUN_DIR}/.reviews-file" ]; then
-  gsd_run query commit "docs: cross-AI review for phase $(cat "${RUN_DIR}/.phase-num")" --files "$(cat "${RUN_DIR}/.reviews-file")"
+  gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs: cross-AI review for phase $(cat "${RUN_DIR}/.phase-num")" --files "$(cat "${RUN_DIR}/.reviews-file")"
 else
   echo "REVIEW_SCOPE_CARRY_FAILED: the phase number or REVIEWS.md name was not saved by the plan selection; nothing was committed." >&2; false
 fi

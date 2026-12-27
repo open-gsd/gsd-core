@@ -1,0 +1,706 @@
+'use strict';
+
+/**
+ * Judges the `gsd_run` calls of shipped shell fences against the CLI registry:
+ * lint-shipped-contract R1, R2, R3 and R3b (ADR-4909 D4, #6053).
+ *
+ * Limits: a verb built at run time is not judged, a bundle such as `"$@"` or
+ * `$ARGS` hides the inputs of a call from R3 (a flag variable such as
+ * `$WAVE_PARAM` hides only its flags), and only tagged shell fences are read.
+ */
+
+const { buildManifest } = require('./gen-cli-surface-manifest.cjs');
+const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
+const { fencedBlocks, shellFences, logicalLines, readFence } = require('./lib/shipped-markdown.cjs');
+const { BINDING_FORMS, MAX_PROSE_LINE, WORKSTREAM_SENTENCE } = require('./lib/shipped-bindings.cjs');
+
+const LAUNCHERS = new Set(['gsd_run', 'gsd-tools', 'gsd-tools.cjs']);
+const LAUNCHER_PATH_RE = /(?:^|\/)gsd-tools(?:\.cjs)?$|GSD_TOOLS\}?$/;
+const DYNAMIC_RE = /[$`{<]/;
+/** `${X:+…}` and `${X+…}`: the words the shell passes only when X is set. */
+const CONDITIONAL_RE = /^\$\{[A-Za-z_]\w*:?\+([\s\S]*)\}$/;
+/** An expansion that may hold any number of words and flags. */
+const BUNDLE_RE = /^\$(?:[@*]|\{[@*]\}|\{[A-Za-z_]\w*\[[@*]\]\}|\{?(?:ARGUMENTS|ARGS|[A-Z0-9_]*_(?:ARGS|OPTS))\}?)$/;
+/** An expansion that holds flags, and no positional word. */
+const FLAG_BUNDLE_RE = /^\$\{?[A-Z0-9_]*_(?:FLAG|FLAGS|PARAM|PARAMS|FLAG_ARG)\}?$/;
+const PLACEHOLDER = '{GSD_WS}';
+/** The placeholder as a launcher argument or a flag's value; `${GSD_WS}` is the shell's own expansion. */
+const PLACEHOLDER_ARG_RE = /^(?:--[\w-]+=)?\{GSD_WS\}$/;
+const EXPANSION_RE = /\$\{?GSD_WS\b/;
+const FILLED_RE = /(?<!\$)\{GSD_WS\}/;
+const HELD_RE = /\$\{?GSD_WS\b|(?<!\$)\{GSD_WS\}/;
+const ARGUMENTS_RE = /\$ARGUMENTS|GSD_ARGS|<arguments>/;
+/** An argument that is one variable and nothing else: `$X`, `${X}`, `${X:-}` or `${X:+$X}`. */
+const WHOLE_RE = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(?::?-|:?\+\$\{?\2\}?)?\})$/;
+/** A value that only reads `GSD_WS` again: the variable keeps what it held. */
+const SELF_RE = /^\$(?:GSD_WS|\{GSD_WS(?::?[-=]|:?\+\$\{?GSD_WS\}?)?\})$/;
+/**
+ * The variables with which a call chooses its workstream itself
+ * (src/active-workstream-store.cts). `--ws` comes first, then GSD_WORKSTREAM,
+ * then the stored pointer, which GSD_SESSION_KEY, first of the session keys,
+ * selects. So an ambient GSD_WORKSTREAM outranks a GSD_SESSION_KEY prefix. The
+ * exemption holds for that prefix all the same: the call asks for the pointer of
+ * a session it names instead of the run's workstream, and what then outranks it
+ * is a workstream the user set for this shell.
+ */
+const WORKSTREAM_CHOOSERS = new Set(['GSD_WORKSTREAM', 'GSD_SESSION_KEY']);
+/** Innermost expansion or substitution of a value: what is left without them is text of its own. */
+const INNER_EXPANSION_RE = /\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$(?:\w+|[$!#?@*-])/g;
+/** `${X:+}`: empty whatever X holds. */
+const EMPTY_RE = /^(?:\$\{[A-Za-z_]\w*:?\+\})?$/;
+/** `${GSD_WS:=}`: sets the variable to nothing, so no guard after it stops the block. */
+const DEFAULTED_RE = /\$\{GSD_WS:?=\}/;
+/** One expansion: the variable and what follows its name. A command substitution is computed, so it is none. */
+const EXPANDED_RE = /\$\{?([A-Za-z_]\w*)/g;
+/** The operators that leave the name of a `--ws <name>` value. */
+const STRIPPED_RE = /^(?:##?\*(?: |\[\[:space:\]\])|#--ws )\}/;
+/** `--ws` and its name in one word of a conditional: zsh does not split it. */
+const JOINED_RE = /^--ws\s+\S/;
+/** `${GSD_WS?…}`: the shell stops the block when the variable is unset. */
+const GUARD_RE = /^\$\{GSD_WS\?[^}]*\}$/;
+/** `${GSD_WS+…}`: empty only when the variable is unset. */
+const IS_SET_RE = /^\$\{GSD_WS\+[^}]*\}$/;
+/** The end of a sentence before the next one, and the markers that open a block. */
+const SENTENCE_END_RE = /[.!?][*_)"'`]*$/;
+const BLOCK_MARKERS_RE = /^\s*(?:>\s*)*(?:#{1,6}\s+|(?:[-*+]|\d+[.)])\s+)?/;
+
+let surface;
+function loadSurface() {
+  if (surface) return surface;
+  const manifest = buildManifest();
+  const verbs = new Map();
+  for (const entry of manifest.verbs) {
+    for (const name of [entry.verb, ...entry.aliases]) verbs.set(name.replace(/ /g, '.'), entry);
+  }
+  const families = new Set([...verbs.keys()].filter((name) => name.includes('.')).map((name) => name.split('.')[0]));
+  surface = { verbs, families, global: manifest.global.flags };
+  return surface;
+}
+
+/** The arguments the launcher gets from `call`, or null when `call` does not run it. */
+function launcherArgs({ name, args }) {
+  if (LAUNCHERS.has(name)) return args;
+  if (name === 'node' && LAUNCHER_PATH_RE.test(args[0] ?? '')) return args.slice(1);
+  return null;
+}
+
+/** `--ws x`, `--ws=x` or a conditional expansion that passes one of them. */
+const isWsFlag = (token) =>
+  token === '--ws' || token.startsWith('--ws=') || /^--ws(?:[=\s]|$)/.test(CONDITIONAL_RE.exec(token)?.[1] ?? '');
+
+const wholeName = (token) => {
+  const match = WHOLE_RE.exec(token);
+  return match ? match[1] ?? match[2] : null;
+};
+
+/** A value composed from the workstream starts with an expansion of `GSD_WS`. */
+const FROM_WORKSTREAM_RE = /^\$\{?GSD_WS\b/;
+/**
+ * The assignment that gives `name` its value before `pos`, when that value is
+ * taken from `GSD_WS`; else undefined. One that reads `name` again keeps it.
+ * `assignments` are in text order, and the last one in that order decides,
+ * whatever the order the shell would run them in.
+ */
+function derivation(assignments, name, pos) {
+  const again = new RegExp(`^\\$\\{?${name}(?![A-Za-z0-9_])`);
+  const last = assignments.findLast((a) => a.name === name && a.pos < pos
+    && (EMPTY_RE.test(a.value ?? '') || !again.test(a.value ?? '')));
+  const value = last?.value ?? '';
+  return FROM_WORKSTREAM_RE.test(value) && !EMPTY_RE.test(value) ? last : undefined;
+}
+
+/** Whether no part of the token was quoted: a quoted word is no keyword. */
+const bare = (token) => !token.qmask?.includes('1');
+const conditionalWords = (token) => CONDITIONAL_RE.exec(token)?.[1].trim() ?? null;
+
+/** `$X` for every spelling of one variable, so its name alone says what it may hold. */
+const asVariable = (token) => {
+  const name = wholeName(token);
+  return name === null ? token : `$${name}`;
+};
+const isBundle = (token) => BUNDLE_RE.test(asVariable(token));
+const isFlagBundle = (token) => FLAG_BUNDLE_RE.test(asVariable(token));
+
+/**
+ * Whether `value` expands `GSD_WS` with the `--ws ` it holds, itself or through
+ * the variables of `assignments`. The head of `${X:+…}` passes nothing.
+ */
+function holdsPrefix(value, assignments) {
+  const places = new Map();
+  assignments.forEach((a, at) => (places.get(a.name) ?? places.set(a.name, []).get(a.name)).push(at));
+  /** The last assignment of `name` ahead of the one at `end`, or undefined. */
+  const ahead = (name, end) => {
+    const all = places.get(name) ?? [];
+    let low = 0;
+    let high = all.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (all[middle] < end) low = middle + 1;
+      else high = middle;
+    }
+    return all[low - 1];
+  };
+  const seen = new Set();
+  const pending = [[value, assignments.length]];
+  while (pending.length) {
+    const [text, end] = pending.pop();
+    if (text === undefined || text.includes('$(')) continue;
+    for (const match of text.matchAll(EXPANDED_RE)) {
+      const rest = text.slice(match.index + match[0].length);
+      if (STRIPPED_RE.test(rest) || /^:?\+/.test(rest)) continue;
+      if (match[1] === 'GSD_WS') return true;
+      const at = ahead(match[1], end);
+      if (at === undefined || seen.has(at)) continue;
+      seen.add(at);
+      pending.push([assignments[at].value, at]);
+    }
+  }
+  return false;
+}
+
+/**
+ * How `call` passes the workstream. `words` holds the positions of the arguments
+ * that do, so R3 does not count them. A form that zsh passes as one word is
+ * `unsplit`, one that passes `--ws <name>` as the name is `unstripped`; `reads`
+ * lists the offsets at which `GSD_WS` must have been set. `reaching` are the
+ * assignments that reach the block's own shell, `written` all of them.
+ */
+function workstreamOf({ args, pos }, reaching, written) {
+  const words = new Set();
+  const reads = [];
+  const conditions = new Set();
+  let forwards = false;
+  let unsplit = false;
+  let unstripped = false;
+  const before = written.filter((a) => a.pos < pos);
+  /** Notes what `value` passes as the name. */
+  const named = (value) => { unstripped ||= holdsPrefix(value, before); };
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (EXPANSION_RE.test(token)) reads.push(pos);
+    if (token === PLACEHOLDER) {
+      forwards = true;
+      words.add(i);
+      continue;
+    }
+    if (isWsFlag(token)) {
+      forwards = true;
+      words.add(i);
+      const inner = conditionalWords(token);
+      if (inner !== null) {
+        // The flag passes only when this variable is set, so it has to be set.
+        const condition = /^\$\{([A-Za-z_]\w*)/.exec(token)[1];
+        if (condition !== 'GSD_WS') conditions.add(condition);
+        if (JOINED_RE.test(inner)) unsplit = true;
+      }
+      // `--ws x`, and `${X:+--ws} ${X:+"$X"}`: the next argument is the name.
+      const next = args[i + 1];
+      const bare = token === '--ws' || inner === '--ws';
+      const written = inner ?? token;
+      if (written.startsWith('--ws=')) named(written.slice('--ws='.length));
+      if (bare && next !== undefined) {
+        if (EXPANSION_RE.test(next)) reads.push(pos);
+        named(conditionalWords(next) ?? next);
+        i += 1;
+        words.add(i);
+      }
+      continue;
+    }
+    const name = wholeName(token);
+    if (name === null) continue;
+    if (name === 'GSD_WS') {
+      unsplit = true;
+      words.add(i);
+      continue;
+    }
+    const from = derivation(reaching, name, pos);
+    if (!from) continue;
+    words.add(i);
+    if (EXPANSION_RE.test(from.value)) reads.push(from.pos);
+    if (!/--ws=/.test(from.value)) unsplit = true;
+    else {
+      forwards = true;
+      named(token);
+    }
+  }
+  return { words, reads, forwards, unsplit, unstripped, conditions: [...conditions] };
+}
+
+/**
+ * `words` is `args` from the verb on; `flags` holds the names of the flags that
+ * stand before it, beside `query` and the workstream forwards.
+ */
+function beforeVerb(args, global) {
+  const flags = [];
+  let query = false;
+  let at = 0;
+  while (at < args.length) {
+    const token = args[at];
+    if (token.startsWith('--')) {
+      const name = token.slice(2).split('=')[0];
+      flags.push(name);
+      at += global[name] === 'value' && !token.includes('=') ? 2 : 1;
+    } else if (token === PLACEHOLDER || CONDITIONAL_RE.test(token) || wholeName(token) === 'GSD_WS') {
+      at += 1;
+    } else if (token === 'query' && !query) {
+      query = true;
+      at += 1;
+    } else break;
+  }
+  return { words: args.slice(at), flags };
+}
+
+/** `{ entry, used }` for the verb at the start of `words`, `{ unknown }`, or null when it is not judged. */
+function resolveVerb(words) {
+  const { verbs, families } = loadSurface();
+  const [first, second] = words;
+  if (first === undefined || DYNAMIC_RE.test(first) || first.startsWith('-')) return null;
+  const spelled = first === 'check' && second !== undefined ? [first, second.replace(/\./g, '-'), ...words.slice(2)] : words;
+  for (let used = Math.min(3, spelled.length); used > 0; used -= 1) {
+    const entry = verbs.get(spelled.slice(0, used).join('.'));
+    if (entry) return { entry, used };
+  }
+  if (second !== undefined && families.has(first) && DYNAMIC_RE.test(second)) return null;
+  // `state` with no subcommand loads the state.
+  if (first === 'state' && (second === undefined || second.startsWith('-'))) return { entry: verbs.get('state.load'), used: 1 };
+  return { unknown: families.has(first) && second !== undefined ? `${first} ${second}` : first };
+}
+
+/**
+ * What the words after the verb pass: flag names, the number of positionals, and
+ * whether a bundle hides more. `skip` tells which words pass the workstream.
+ */
+function readInputs(entry, args, skip) {
+  const { global } = loadSurface();
+  const passed = new Set();
+  const unknown = [];
+  let positionals = 0;
+  let bundle = false;
+  let flagBundle = false;
+  if (entry.verb === 'run-with-timeout') {
+    // Every word belongs to the command it runs.
+    return { passed, unknown, positionals: args.filter((t, i) => t !== '--' && !skip(i)).length, bundle, flagBundle };
+  }
+  const judged = !entry.openFields && !entry.thirdParty;
+  const known = (name) => Object.hasOwn(entry.flags, name) || (entry.ignored ?? []).includes(name) || Object.hasOwn(global, name);
+  const take = (flag) => {
+    const name = flag.slice(2).split('=')[0];
+    passed.add(name);
+    if (judged && !known(name)) unknown.push(name);
+    return { name, kind: entry.flags[name] ?? global[name], inline: flag.includes('=') };
+  };
+  const consumes = (kind) => kind !== undefined && kind !== 'boolean';
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === '--') break;
+    if (skip(i)) continue;
+    if (isBundle(token)) { bundle = true; continue; }
+    if (isFlagBundle(token)) { flagBundle = true; continue; }
+    const conditional = CONDITIONAL_RE.exec(token);
+    if (conditional) {
+      const inner = conditional[1].split(/\s+/).filter(Boolean);
+      const flags = inner.filter((word) => word.startsWith('--')).map(take);
+      // `${X:+--flag} ${X:+$X}`: the next conditional word is the flag's value.
+      const last = flags.at(-1);
+      if (last && !last.inline && consumes(last.kind) && inner.at(-1).startsWith('--') && CONDITIONAL_RE.test(args[i + 1] ?? '')) i += 1;
+      else if (!flags.length) positionals += 1;
+      continue;
+    }
+    if (token.startsWith('--')) {
+      const { name, kind, inline } = take(token);
+      if (inline || !consumes(kind)) continue;
+      const verbatim = (entry.verbatim ?? []).includes(name);
+      const many = kind === 'list' || kind === 'multiword';
+      while (i + 1 < args.length && (verbatim || !args[i + 1].startsWith('--'))) {
+        if (isBundle(args[i + 1])) bundle = true;
+        if (isFlagBundle(args[i + 1])) flagBundle = true;
+        i += 1;
+        if (!many) break;
+      }
+      continue;
+    }
+    positionals += 1;
+  }
+  return { passed, unknown, positionals, bundle, flagBundle };
+}
+
+const countOf = (member) => Number(/^<(\d+)>$/.exec(member)?.[1] ?? 0);
+const describeMember = (member) =>
+  (countOf(member) ? `${countOf(member)} positional argument(s)` : `--${member}`);
+
+/** The R1, R2 and R3 findings of one launcher call, and the verb it names; `skip` as in readInputs. */
+function judgeCall(args, skip) {
+  const { global } = loadSurface();
+  const { words, flags } = beforeVerb(args, global);
+  const stray = flags.filter((name) => !Object.hasOwn(global, name))
+    .map((name) => ({ rule: 'R2', reason: 'unknown_flag', detail: `gsd-tools has no flag --${name} before the verb` }));
+  const resolved = resolveVerb(words);
+  if (!resolved) return { found: stray, entry: null };
+  if (resolved.unknown) {
+    return { found: [...stray, { rule: 'R1', reason: 'unknown_verb', detail: `gsd-tools has no verb ${resolved.unknown}` }], entry: null };
+  }
+  const { entry, used } = resolved;
+  const offset = args.length - words.length + used;
+  const { passed, unknown, positionals, bundle, flagBundle } = readInputs(entry, words.slice(used), (i) => skip(i + offset));
+  // Global flags before the verb count as passed.
+  for (const name of flags) if (Object.hasOwn(global, name)) passed.add(name);
+  const found = [...stray,
+    ...unknown.map((name) => ({ rule: 'R2', reason: 'unknown_flag', detail: `${entry.verb} has no flag --${name}` }))];
+  const groups = [...entry.needs, ...(entry.callSiteFlags ?? []).map((flag) => [flag])];
+  const met = (member) => (countOf(member) ? positionals >= countOf(member) : passed.has(member));
+  for (const group of bundle ? [] : groups) {
+    // A flag variable may hold any flag, so a group of flags only is not judged.
+    if (flagBundle && !group.some(countOf)) continue;
+    if (!group.some(met)) {
+      found.push({ rule: 'R3', reason: 'missing_required_input', detail: `${entry.verb} needs ${group.map(describeMember).join(' or ')}` });
+    }
+  }
+  return { found, entry };
+}
+
+/** Whether the file holds a workstream: it binds GSD_WS, reads --ws from its arguments, passes or writes it anywhere. */
+function holdsWorkstream(text, readings) {
+  if (HELD_RE.test(text) || readings.some((r) => r.assignments.some((a) => a.name === 'GSD_WS')
+    || r.calls.some((call) => launcherArgs(call)?.some(isWsFlag)))) return true;
+  return text.split(/\r\n?|\n/).some((line) => line.length <= MAX_PROSE_LINE
+    && ((/--ws\b/.test(line) && ARGUMENTS_RE.test(line))
+      || BINDING_FORMS.some((row) => [...row.prose(line)].includes('GSD_WS'))));
+}
+
+/** The last line of the command that starts on `line` and may go on after a `\`. */
+function lastLine(lines, line) {
+  let last = line;
+  while (lines[last - 1]?.endsWith('\\')) last += 1;
+  return last;
+}
+
+const SEQUENTIAL = (op) => op !== '&&' && op !== '||' && op !== '|' && op !== '|&';
+const OPENERS = new Set(['{', 'if', 'for', 'while', 'until', 'case', 'select']);
+const CLOSERS = new Set(['}', 'fi', 'done', 'esac']);
+const PREFIXES = new Set(['then', 'do', 'else', 'elif', '!']);
+
+/** `[[ -z "${GSD_WS+x}" ]]` and its spellings, with `-z` or `-n` as `flag`. */
+function testsWhetherSet(words, flag) {
+  const [head, ...rest] = words;
+  const operands = head === '[[' && rest.at(-1) === ']]' ? rest.slice(0, -1)
+    : head === '[' && rest.at(-1) === ']' ? rest.slice(0, -1)
+      : head === 'test' ? rest : [];
+  return operands.length === 2 && operands[0] === flag && IS_SET_RE.test(operands[1]);
+}
+
+/**
+ * A fence's `guards`, the places from which the block's own shell has stopped
+ * unless `GSD_WS` is set, and `top`, the offsets at which the words of a command
+ * that always runs in that shell end. A guard is `: "${GSD_WS?}"`, or a test for unset
+ * that exits, and it stands where it always runs: at the top level, not after
+ * `&&` or `||`, not in a pipe or in the background. A quoted or escaped `$` is
+ * no expansion, a test behind `!` is turned around, and after `${GSD_WS:=}` the
+ * variable is set. A guard stands at `pos`, the offset from which it has
+ * stopped the block, and is named by its `line`.
+ */
+function readTop(fence) {
+  const tokens = [];
+  for (const { line, tokens: words } of logicalLines(fence)) {
+    for (const token of words) if (!token.redir) tokens.push({ token, line });
+    const last = tokens.at(-1)?.token;
+    if (last && !(last.op && ['&&', '||', '|', '|&', '('].includes(last.value))) tokens.push({ token: { op: true, value: ';' }, line });
+  }
+  const guards = [];
+  const top = new Set();
+  const stack = [];
+  let ends = [];
+  let words = [];
+  let start = 0;
+  let before = ';';
+  let armed = null;
+  let negated = false;
+  let defaulted = false;
+  const guard = (at, pos) => {
+    if (defaulted) return;
+    guards.push({ line: fence.startLine + fence.body.slice(0, at).split('\n').length, pos });
+  };
+  const end = (after) => {
+    if (words.length) {
+      const frame = stack.at(-1);
+      const [head] = words;
+      const always = stack.length === 0 && SEQUENTIAL(before);
+      if (always && !['|', '|&', '&'].includes(after)) for (const at of ends) top.add(at);
+      if (always && head === ':' && words.length === 2 && GUARD_RE.test(words[1]) && SEQUENTIAL(after) && after !== '&') guard(start, ends.at(-1));
+      if (head === 'exit' && armed !== null && before === armed.op) guard(armed.at, ends[0]);
+      if (head === 'exit' && frame?.exits && SEQUENTIAL(before)) guard(frame.at, ends[0]);
+      if (frame?.kind === 'if' && !frame.body) {
+        frame.conditions += 1;
+        frame.test = !negated && frame.top && frame.conditions === 1 && testsWhetherSet(words, '-z');
+      }
+      armed = null;
+      if (!negated && always && testsWhetherSet(words, '-z') && after === '&&') armed = { at: start, op: '&&' };
+      if (!negated && always && testsWhetherSet(words, '-n') && after === '||') armed = { at: start, op: '||' };
+    }
+    words = [];
+    ends = [];
+    negated = false;
+    before = after;
+  };
+  const open = (kind, at) => {
+    const top = stack.length === 0 && SEQUENTIAL(before);
+    const exits = kind === '{' && armed !== null && before === armed.op;
+    stack.push({ kind, at: exits ? armed.at : at, top, exits, conditions: 0, body: false, test: false });
+    armed = null;
+    before = ';';
+  };
+  for (const { token } of tokens) {
+    const { value } = token;
+    if (token.op) {
+      const inCase = stack.at(-1)?.kind === 'case';
+      end(value === '(' || value === ')' ? ';' : value);
+      if (value === '(' && !inCase) open('(', token.start);
+      else if (value === ')' && !inCase) stack.pop();
+      continue;
+    }
+    const keyword = bare(token) ? value : null;
+    if (!words.length && keyword !== null) {
+      if (OPENERS.has(keyword)) { open(keyword, token.start); continue; }
+      if (CLOSERS.has(keyword)) { stack.pop(); continue; }
+      if (PREFIXES.has(keyword)) {
+        if (keyword === '!') negated = true;
+        const frame = stack.at(-1);
+        if (frame?.kind === 'if' && keyword !== '!') {
+          frame.body = keyword === 'then';
+          frame.exits = keyword === 'then' && frame.test;
+          if (keyword !== 'then') frame.test = false;
+        }
+        continue;
+      }
+    }
+    if (words[0] === 'function' && keyword === '{') { words = []; open('{', token.start); continue; }
+    if (!words.length) start = token.start;
+    ends.push(token.end);
+    const raw = fence.body.slice(token.start, token.end);
+    words.push(raw.startsWith("'") || raw.includes('\\$') ? `literal ${value}` : value);
+    if (DEFAULTED_RE.test(value)) defaulted = true;
+  }
+  return { guards, top };
+}
+
+/** A line of markup only, such as `<process>` or `<step name="a">`. */
+const TAG_LINE_RE = /^[^\S\n]*<\/?[A-Za-z][^<>]*>[^\S\n]*$/;
+/** A heading or list item, also quoted: it opens a block of its own. */
+const OPENS_BLOCK_RE = /^[^\S\n]*(?:>[^\S\n]*)*(?:#{1,6}|[-*+]|\d+[.)])[^\S\n]/;
+const HEADING_RE = /^[^\S\n]*(?:>[^\S\n]*)*#{1,6}[^\S\n]/;
+const LIST_ITEM_RE = /^(?:[-*+]|\d+[.)])[^\S\n]/;
+const INDENTED_RE = /^(?: {4}|\t)/;
+
+/**
+ * The prose of a text, one string for each paragraph, heading or list item:
+ * without frontmatter, fences, HTML comments, tag lines and indented code.
+ */
+function proseBlocks(text) {
+  const lines = text.split(/\r\n?|\n/);
+  for (const block of fencedBlocks(text)) {
+    const end = block.closed ? block.startLine + block.body.split('\n').length : lines.length - 1;
+    for (let at = block.startLine - 1; at <= end; at += 1) lines[at] = '';
+  }
+  const joined = lines.join('\n');
+  const frontmatter = locateFrontmatterFence(joined);
+  const shown = joined.slice(frontmatter?.closed ? frontmatter.closingFenceEnd : 0)
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  const blocks = [];
+  let block = [];
+  let inList = false;
+  let afterGap = true;
+  const end = () => {
+    if (block.length) blocks.push(block.join(' ').replace(/\s+/g, ' ').trim());
+    block = [];
+  };
+  for (const line of shown.split('\n')) {
+    // Indented code cannot interrupt a paragraph, and in a list the indent is the item's own.
+    if (!line.trim() || TAG_LINE_RE.test(line) || (afterGap && !inList && INDENTED_RE.test(line))) {
+      end();
+      afterGap = true;
+      continue;
+    }
+    afterGap = false;
+    if (!/^\s/.test(line)) inList = LIST_ITEM_RE.test(line);
+    if (OPENS_BLOCK_RE.test(line)) end();
+    block.push(line.replace(BLOCK_MARKERS_RE, ''));
+    if (HEADING_RE.test(line)) end();
+  }
+  end();
+  return blocks;
+}
+
+/** Whether `sentence` stands in a block as a sentence of its own, bold or not. */
+function states(blocks, sentence) {
+  return blocks.some((block) => {
+    for (let at = block.indexOf(sentence); at !== -1; at = block.indexOf(sentence, at + 1)) {
+      const before = block.slice(Math.max(0, at - 12), at).replace(/[\s*_]+$/, '');
+      if (before === '' || SENTENCE_END_RE.test(before)) return true;
+    }
+    return false;
+  });
+}
+
+/** Whether the call's own prefix sets a chooser to a value that cannot be empty. */
+function choosesWorkstream(call) {
+  return (call.prefix ?? []).some((assignment) => {
+    const at = assignment.indexOf('=');
+    if (!WORKSTREAM_CHOOSERS.has(assignment.slice(0, at))) return false;
+    let text = assignment.slice(at + 1);
+    let before;
+    do { before = text; text = text.replace(INNER_EXPANSION_RE, ''); } while (text !== before);
+    return text.trim() !== '';
+  });
+}
+
+/** A code span of prose, which may wrap but holds no blank line. */
+const SPAN_RE = /(?<!`)(`+)(?!`)((?:(?!\n[^\S\n]*\n)[\s\S])+?)(?<!`)\1(?!`)/g;
+const SPAN_LAUNCHER_RE = /\b(?:gsd_run|gsd-tools(?:\.cjs)?["']?)\s/;
+/** The guard first, or an assignment that is a command of its own. */
+const SPAN_GUARD_RE = /^\s*: "\$\{GSD_WS\?\}"\s*(?:;|&&)/;
+const SPAN_ASSIGNMENT_RE = /(?:^|[;&(]\s*|\bexport\s+)GSD_WS=(?:"[^"]*"|'[^']*'|[^\s;&|]*)\s*(?:;|&&)/;
+
+/** The code spans of prose that run the launcher, each `{ line, command }`. */
+function launcherSpans(text) {
+  const lines = text.split(/\r\n?|\n/);
+  for (const block of fencedBlocks(text)) {
+    const end = block.closed ? block.startLine + block.body.split('\n').length : lines.length - 1;
+    for (let at = block.startLine - 1; at <= end; at += 1) lines[at] = '';
+  }
+  const prose = lines.join('\n');
+  return [...prose.matchAll(SPAN_RE)].filter((match) => SPAN_LAUNCHER_RE.test(match[2]))
+    .map((match) => ({ line: prose.slice(0, match.index).split('\n').length, command: match[2] }));
+}
+
+/**
+ * Whether a command in prose expands GSD_WS with nothing before it that stops on a forgotten
+ * assignment. Whoever runs a code span runs it in a shell of its own.
+ */
+function expandsUnguarded(command) {
+  const use = command.search(EXPANSION_RE);
+  if (use === -1 || SPAN_GUARD_RE.test(command)) return false;
+  const assigned = SPAN_ASSIGNMENT_RE.exec(command);
+  return !assigned || assigned.index >= use;
+}
+
+/**
+ * How each launcher call of a command in prose passes the workstream. `missing` is the entry of a
+ * verb that depends on it, gets none and has an argument of its own: a bare verb only names it.
+ */
+function spanForwards(command) {
+  // A code span that wraps is one command, and `<phase>` stands for an argument, not a redirection.
+  const body = command.replace(/\s*\n\s*(?:>\s*)?/g, ' ').replace(/<[A-Za-z][^<>]*>/g, 'X');
+  const { calls, assignments } = readFence({ body, startLine: 1 });
+  return calls.flatMap((call) => {
+    const args = launcherArgs(call);
+    if (!args) return [];
+    const ws = workstreamOf({ args, pos: call.pos }, assignments, assignments);
+    const { words } = beforeVerb(args, loadSurface().global);
+    const resolved = resolveVerb(words);
+    const missing = !ws.forwards && !choosesWorkstream(call) && resolved?.entry?.workstreamScoped
+      && words.length > resolved.used ? resolved.entry : null;
+    return [{ unsplit: ws.unsplit, unstripped: ws.unstripped, missing }];
+  });
+}
+
+const UNSPLIT = 'zsh passes this as one word: write ${GSD_WS:+--ws=${GSD_WS##* }}';
+const UNSTRIPPED = 'GSD_WS holds "--ws <name>", so this passes all of it as the name: write ${GSD_WS:+--ws=${GSD_WS##* }}';
+
+/** The findings of one file: `{ rule, reason, line, last, detail }`. */
+function judgeText(text) {
+  const fences = shellFences(text);
+  const readings = fences.map(readFence);
+  const held = holdsWorkstream(text, readings);
+  const lines = text.split(/\r\n?|\n/);
+  const guardedAt = [];
+  const found = readings.flatMap((reading, fenceAt) => {
+    const fence = readTop(fences[fenceAt]);
+    // `read` and `unset` take a value away; a guard after `unset` can still stop the block.
+    const removed = reading.calls.filter((c) => c.name === 'read' || c.name === 'unset')
+      .flatMap((c) => c.args.map((name) => ({ name, value: '', pos: c.pos, line: c.line, unset: c.name === 'unset' })));
+    const written = [...reading.assignments, ...removed].sort((a, b) => a.pos - b.pos);
+    // A value counts where it always reaches the block's own shell; nothing, wherever it stands.
+    const reaching = written.filter((a) => (a.value === undefined ? a.name !== 'GSD_WS'
+      : EMPTY_RE.test(a.value) || fence.top.has(a.at) || (a.name === 'GSD_WS' && SELF_RE.test(a.value))));
+    const sets = reaching.filter((a) => a.name === 'GSD_WS');
+    // A variable the fence itself sets to nothing is set, so no guard stops the block.
+    const guards = fence.guards.filter(({ pos }) => {
+      const prior = sets.findLast((a) => a.pos < pos);
+      return !prior || prior.unset || !(EMPTY_RE.test(prior.value) || SELF_RE.test(prior.value));
+    });
+    guardedAt.push(...guards.map((guard) => guard.line));
+    // The last value the fence gives the variable decides; without one, a guard does.
+    const setAt = (pos) => {
+      const last = sets.findLast((a) => a.pos < pos && !SELF_RE.test(a.value));
+      if (last && !last.unset) return !EMPTY_RE.test(last.value);
+      return guards.some((guard) => guard.pos < pos && (!last || guard.pos > last.pos));
+    };
+    const filled = sets.filter((a) => FILLED_RE.test(a.value)).map((a) => ({ rule: 'R3b', reason: 'placeholder_in_call',
+      detail: `${PLACEHOLDER} fills a prompt, not a shell line: set GSD_WS as the sentence of CONTRIBUTING.md says`,
+      line: a.line, last: lastLine(lines, a.line) }));
+    return filled.concat(reading.calls.flatMap((call) => {
+      const args = launcherArgs(call);
+      if (!args) return [];
+      const ws = workstreamOf({ args, pos: call.pos }, reaching, written);
+      const { found, entry } = judgeCall(args, (i) => ws.words.has(i));
+      // A variable of another name is set when the fence takes it from a `GSD_WS` that is set.
+      const taken = ws.conditions.map((name) => [name, derivation(reaching, name, call.pos)]);
+      const untaken = taken.find(([, from]) => !from)?.[0];
+      const reads = [...ws.reads, ...taken.flatMap(([, from]) => (from ? [from.pos] : []))];
+      const r3b = (reason, detail) => found.push({ rule: 'R3b', reason, detail });
+      if (ws.unsplit) {
+        r3b('unsplit_workstream_forward', UNSPLIT);
+      } else if (ws.unstripped) {
+        r3b('unstripped_workstream_forward', UNSTRIPPED);
+      } else if (entry && held && entry.workstreamScoped && !ws.forwards && !choosesWorkstream(call)) {
+        r3b('missing_workstream_forward', `${entry.verb} depends on the workstream: forward \${GSD_WS:+--ws=\${GSD_WS##* }}`);
+      }
+      if (reads.some((pos) => !setAt(pos))) {
+        r3b('unbound_workstream_forward', 'GSD_WS is neither set from a value nor guarded before it is read here: '
+          + 'add : "${GSD_WS?}" before the first use, or set it at the top level of this block '
+          + '(for a condition: GSD_WS="${N:+--ws $N}")');
+      } else if (untaken) {
+        r3b('unbound_workstream_forward', `${untaken} is not taken from GSD_WS in this block: assign it from GSD_WS after `
+          + `: "\${GSD_WS?}", or pass --ws "$${untaken}"`);
+      }
+      if (args.some((token) => PLACEHOLDER_ARG_RE.test(token))) {
+        r3b('placeholder_in_call', `${PLACEHOLDER} fills a prompt, not a shell line: forward \${GSD_WS:+--ws=\${GSD_WS##* }}`);
+      }
+      return found.map((finding) => ({ ...finding, line: call.line, last: lastLine(lines, call.line) }));
+    }));
+  });
+  for (const { line, command } of launcherSpans(text)) {
+    const r3b = (reason, detail) => found.push({ rule: 'R3b', reason, line, last: lastLine(lines, line), detail });
+    if (expandsUnguarded(command)) {
+      r3b('unbound_workstream_forward', 'a command in prose runs in a shell of its own: start it with '
+        + ': "${GSD_WS?}"; or assign GSD_WS first');
+    }
+    for (const { unsplit, unstripped, missing } of spanForwards(command)) {
+      if (unsplit) {
+        r3b('unsplit_workstream_forward', UNSPLIT);
+      } else if (unstripped) {
+        r3b('unstripped_workstream_forward', UNSTRIPPED);
+      } else if (held && missing) {
+        r3b('missing_workstream_forward', `${missing.verb} depends on the workstream: start the command with : "\${GSD_WS?}"; `
+          + 'and forward ${GSD_WS:+--ws=${GSD_WS##* }}');
+      }
+    }
+  }
+  if (guardedAt.length && !states(proseBlocks(text), WORKSTREAM_SENTENCE)) {
+    const line = guardedAt[0];
+    found.push({ rule: 'R3b', reason: 'workstream_sentence_missing', line, last: lastLine(lines, line),
+      detail: 'the file guards GSD_WS without saying what to put in it: add the sentence of CONTRIBUTING.md' });
+  }
+  return found;
+}
+
+const judged = new WeakMap();
+
+/** The findings of rule `id` over the corpus of lint-shipped-contract. */
+function callFindings(id, corpus) {
+  if (!judged.has(corpus)) {
+    judged.set(corpus, corpus.files.flatMap(({ file, text }) => judgeText(text).map((finding) => ({ file, ...finding }))));
+  }
+  return judged.get(corpus).filter((finding) => finding.rule === id);
+}
+
+module.exports = { callFindings };

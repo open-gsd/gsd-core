@@ -1031,11 +1031,14 @@ export function stateCurrentPositionSlice(body: string): string | null {
   return stateCurrentPositionSection(body)?.body ?? null;
 }
 
+/** A heading that opens Current Position, for the readers and the writers alike: the first one wins. */
+export function isCurrentPositionHeading(h: HeadingToken): boolean {
+  return (h.level === 2 || h.level === 3) && h.text.trim().replace(/\s+/g, ' ').toLowerCase() === 'current position';
+}
+
 /** The Current Position section with its place in `body`. */
 export function stateCurrentPositionSection(body: string): ReturnType<typeof collectSection> {
-  const isCurrentPosition = (h: HeadingToken): boolean =>
-    (h.level === 2 || h.level === 3) && h.text.trim().toLowerCase() === 'current position';
-  return collectSection(body, isCurrentPosition, { levelBounded: true });
+  return collectSection(body, isCurrentPositionHeading, { levelBounded: true });
 }
 
 /**
@@ -1591,6 +1594,20 @@ export const STATUS_EXACT_TOKENS: Readonly<Record<string, string>> = Object.free
 } as const);
 
 /**
+ * #7461: the statuses the phase commands write, the whole value, for every id
+ * shape. Both lists below take them from here.
+ */
+const PHASE_STATUS_SHAPES: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
+  // begin-phase / planned transitions write `Executing Phase ${N}`.
+  [/^executing phase\s+\S+$/, 'executing'],
+  [/^planning phase\s+\S+$/, 'planning'],
+  [/^verifying phase\s+\S+$/, 'verifying'],
+  // phase-complete verbs write `Phase ${N} complete` (state.cts) — the exact
+  // shape the #3578 demote guard then re-checks against the disk counters.
+  [/^phase\s+\S+\s+complete$/, 'completed'],
+] as const);
+
+/**
  * #4186: ANCHORED patterns for handler-written raw statuses whose text
  * carries a variable component (a phase number, a milestone version, a
  * #1070 completion glyph). Each pattern is matched against the same
@@ -1602,13 +1619,7 @@ export const STATUS_EXACT_TOKENS: Readonly<Record<string, string>> = Object.free
  * "Complete but needs manual QA".
  */
 export const STATUS_ANCHORED_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
-  // begin-phase / planned transitions write `Executing Phase ${N}`.
-  [/^executing phase\s+\S+$/, 'executing'],
-  [/^planning phase\s+\S+$/, 'planning'],
-  [/^verifying phase\s+\S+$/, 'verifying'],
-  // phase-complete verbs write `Phase ${N} complete` (state.cts) — the exact
-  // shape the #3578 demote guard then re-checks against the disk counters.
-  [/^phase\s+\S+\s+complete$/, 'completed'],
+  ...PHASE_STATUS_SHAPES,
   // milestoneCompleteCore writes `${version} milestone complete` (terminal,
   // ADR-2207); the version label is a single token (milestone.cts's charset
   // validation admits letters, digits, '.', '-', '_').
@@ -1781,6 +1792,8 @@ export const KNOWN_STATUS_PATTERNS: RegExp[] = [
   /^Planning Phase\s+\d+/i,
   /^Phase\s+\d+\s+complete/i,
   /^Verifying Phase\s+\d+/i,
+  // The same for an id that is not a plain number (`11-01`, `AB-29`, `AUTH`).
+  ...PHASE_STATUS_SHAPES.map(([pattern]) => new RegExp(pattern.source, 'i')),
   /^Phase complete/i,
   // #1070: LLM executors (e.g. OpenCode) may write "Complete ✓" or bare "Complete"
   // when finishing a phase.  Only bare terminal markers yield to the next phase's

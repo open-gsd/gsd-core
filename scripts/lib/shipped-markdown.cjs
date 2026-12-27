@@ -185,12 +185,24 @@ function isJudged(name) {
   return Object.hasOwn(EXTERNAL, row) && Boolean(EXTERNAL[row].bannedFlags);
 }
 
+// `pos` orders the calls and assignments of a fence by offset in its body, also
+// those of a script that a word or a heredoc holds. Not enumerable: it is no part
+// of what the script runs.
+function placed(reading, record, offset) {
+  const pos = reading.posAt ? reading.posAt(offset) : offset;
+  return Object.defineProperty(record, 'pos', { value: pos, writable: true, configurable: true });
+}
+
 // Records the judged calls of a script the reader only partly trusts, and
 // returns its problems: with `strict`, a text that does not parse records none.
-function readJudged(reading, source, lineAt, { strict = false, deep = true } = {}) {
+function readJudged(reading, source, lineAt, { strict = false, deep = true, offset = 0 } = {}) {
   const inner = { calls: [], definitions: new Set(), problems: [], source: '', lineAt: null };
   readScript(inner, source, lineAt, deep);
-  if (!strict || !inner.problems.length) reading.calls.push(...inner.calls.filter((call) => isJudged(call.name)));
+  if (!strict || !inner.problems.length) {
+    const calls = inner.calls.filter((call) => isJudged(call.name));
+    // A script of its own runs where the fence hands it over.
+    reading.calls.push(...calls.map((call) => placed(reading, call, offset)));
+  }
   return inner.problems;
 }
 
@@ -207,9 +219,14 @@ function readsStdin(args) {
 }
 
 // Records `words` as a call, then whatever it wraps or runs as a script.
-function emit(reading, words, heredocs) {
+// `prefix` holds the assignments before the command, which set them for it only.
+function emit(reading, words, heredocs, prefix = []) {
   const [head] = words;
-  const push = (name) => reading.calls.push({ name, args: words.slice(1).map((w) => w.value), line: reading.lineAt(head.start) });
+  const push = (name) => {
+    const call = placed(reading,
+      { name, args: words.slice(1).map((w) => w.value), line: reading.lineAt(head.start) }, head.start);
+    reading.calls.push(Object.defineProperty(call, 'prefix', { value: prefix }));
+  };
   if (head.value === '[' && /^-[nz]$/.test(words[1]?.value)) noteTest(reading, head, words[words.length - 1]);
   let name;
   if (isDynamic(head)) {
@@ -217,16 +234,20 @@ function emit(reading, words, heredocs) {
     if (base && isJudged(base)) push(base);
     // A wrapper or a shell named by path still runs what it is given.
     const inner = base ? wrappedIndex(words, base) : -1;
-    if (inner !== -1) emit(reading, words.slice(inner), heredocs);
+    if (inner !== -1) emit(reading, words.slice(inner), heredocs, prefix);
     if (head.subs || !SHELL_INVOKER_RE.test(head.value)) return;
     readPayloads(reading, words);
     name = head.value;
   } else {
     name = bareCommandName(head);
     push(name);
-    for (const bound of boundNames(name, words)) assign(reading, bound, words[words.length - 1].end);
+    for (const bound of boundNames(name, words)) {
+      // `export X=v` gives the value here; `read X` gives none that is written.
+      const written = words.find((w) => w.value.startsWith(`${bound}=`));
+      assign(reading, bound, words[words.length - 1].end, written?.value.slice(bound.length + 1));
+    }
     const inner = wrappedIndex(words, name);
-    if (inner !== -1) emit(reading, words.slice(inner), heredocs);
+    if (inner !== -1) emit(reading, words.slice(inner), heredocs, prefix);
     if (SHELL_INVOKER_RE.test(name)) readPayloads(reading, words);
   }
   if (name === 'eval') {
@@ -234,14 +255,14 @@ function emit(reading, words, heredocs) {
     // Substitutions inside the words are read with the words.
     if (args.length && !args.some((w) => w.subs)) {
       const line = reading.lineAt(args[0].start);
-      readJudged(reading, args.map((w) => w.value).join(' '), () => line);
+      readJudged(reading, args.map((w) => w.value).join(' '), () => line, { offset: args[0].start });
     }
   }
   if (SHELL_INVOKER_RE.test(name) && readsStdin(words.slice(1))) {
     for (const { body, at, quoted } of heredocs) {
       const first = reading.lineAt(at);
       // Substitutions of an unquoted body are read with the outer script.
-      readJudged(reading, body, (offset) => first + body.slice(0, offset).split('\n').length - 1, { deep: quoted });
+      readJudged(reading, body, (offset) => first + body.slice(0, offset).split('\n').length - 1, { deep: quoted, offset: at });
     }
   }
 }
@@ -256,7 +277,11 @@ function readPayloads(reading, words) {
     // Substitutions already read with the outer word are not read again.
     const { record } = reading;
     reading.record = false;
+    const { posAt } = reading;
+    const here = posAt ? posAt(token.start) : token.start;
+    reading.posAt = () => here;
     readScript(reading, payload, (offset) => first + payload.slice(0, offset).split('\n').length - 1, !token.subs);
+    reading.posAt = posAt;
     reading.record = record;
   }
 }
@@ -286,8 +311,8 @@ const ARITHMETIC_RE = /^\(\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:[-+*/%|&^]|<<|>>)?=
 
 // A name the current shell gets a value for, at the offset it has it from. A
 // script a child shell runs assigns nothing here.
-function assign(reading, name, at) {
-  if (reading.record) reading.assignments.push({ name, at, line: reading.lineAt(at) });
+function assign(reading, name, at, value) {
+  if (reading.record) reading.assignments.push(placed(reading, { name, at, line: reading.lineAt(at), value }, at));
 }
 
 // The span of a test of values, from its first word to its last.
@@ -342,12 +367,17 @@ function readCommand(reading, tokens, at, state) {
   const value = bare(token) ? token.value : null;
   if (KEYWORDS.has(value)) return at;
   if (isAssignment(token)) {
-    if (!prefixesCommand(tokens, at)) assign(reading, token.value.slice(0, token.value.search(/[[+=]/)), token.end);
+    if (prefixesCommand(tokens, at)) {
+      state.prefix.push(token.value);
+    } else {
+      assign(reading, token.value.slice(0, token.value.search(/[[+=]/)), token.end, token.value.slice(token.value.indexOf('=') + 1));
+    }
     return at;
   }
   // `time { …; }` and `time ( … )` time a group: the group is read on its own.
   if (value === 'time' && (isOp(tokens[at + 1], '(') || isWord(tokens[at + 1], '{'))) return at;
   state.command = false;
+  const prefix = state.prefix.splice(0);
   if (value === '[[') {
     const end = seek(tokens, at + 1, (t) => isWord(t, ']]'));
     noteTest(reading, token, tokens[end] ?? tokens[tokens.length - 1]);
@@ -389,13 +419,13 @@ function readCommand(reading, tokens, at, state) {
     return afterParen(tokens, at + 1) - 1;
   }
   const { words, end } = simpleCommand(tokens, at);
-  emit(reading, words, tokens.slice(at, end).filter((t) => t.heredoc).map((t) => t.heredoc));
+  emit(reading, words, tokens.slice(at, end).filter((t) => t.heredoc).map((t) => t.heredoc), prefix);
   return end - 1;
 }
 
 /** Walks one token list; substitutions inside its words are walked on their own. */
 function walk(reading, tokens, deep) {
-  const state = { command: true, pattern: false, cases: 0, deep };
+  const state = { command: true, pattern: false, cases: 0, deep, prefix: [] };
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
     if (token.redir) continue;
@@ -447,7 +477,7 @@ function readFence(fence) {
   for (const read of reading.reads) read.tested = reading.tests.some((t) => t.from <= read.at && read.at < t.to);
   // `${X:=v}` assigns where it stands.
   for (const { name, at, line, op } of reading.reads) {
-    if (op === '=' || op === ':=') reading.assignments.push({ name, at, line });
+    if (op === '=' || op === ':=') reading.assignments.push(placed(reading, { name, at, line }, at));
   }
   reading.calls.sort((a, b) => a.line - b.line);
   return reading;

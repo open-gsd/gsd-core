@@ -1,9 +1,12 @@
+// docs-guard-exempt: docs/CONFIGURATION.md is cited in a comment; the one file read is a temporary project's STATE.md
 /**
  * Process-contract cases of the state suite (#6334, ADR-6315 item 16).
  *
  * `state_head` is the commit a STATE.md was written against, read from a real
  * git repository, so the subject of these cases is git itself: they build
  * repositories with real git and assert what the library reads back.
+ * The other process case is two `begin-phase` runs at once (#7461), whose
+ * subject is the STATE.md lock between processes.
  * Everything else about state is tested in-process in tests/state.test.cjs.
  */
 
@@ -358,5 +361,39 @@ const HEX_RE = /^[0-9a-f]{4,40}$/i;
     assert.strictEqual(r.commit_stale, false,
       'an empty sub_repos list is a normal single-repo project — it must resolve');
     assert.strictEqual(r.commits_behind, 0);
+  });
+});
+
+// ─── #7461 row 24: two sessions at once ──────────────────────────────────────
+
+describe('#7461 row 24: two sessions at once', () => {
+  const processSeam = require('./helpers/process-seam.cjs');
+  const { TOOLS_PATH } = require('./helpers.cjs');
+  const env = { GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.parse('2026-12-26T12:00:00.000Z')) };
+
+  test('#7461 row 24: two begin-phase processes -> both exit 0, one phase in every spelling', async (t) => {
+    const dir = createTempProject('gsd-7461-');
+    t.after(() => cleanup(dir));
+    const statePath = path.join(dir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, [
+      '---', 'milestone: v1.0', 'status: executing', 'current_phase: 29', 'current_phase_name: Cur name', '---', '',
+      '# Project State', '', '## Current Position', '',
+      'Phase: 29 (Cur name)', 'Plan: 1 of 2', 'Status: Ready to plan', 'Last activity: 2026-01-01', '',
+    ].join('\n'));
+
+    const names = { 30: 'Next name', 31: 'Third name' };
+    const results = await Promise.all(Object.entries(names).map(([phase, name]) => processSeam.runSeamAsync(
+      process.execPath,
+      [TOOLS_PATH, 'state', 'begin-phase', '--phase', phase, '--name', name, '--plans', '2'],
+      { cwd: dir, env: { ...process.env, ...env } },
+    )));
+
+    assert.deepStrictEqual(results.map((r) => r.exitCode), [0, 0], results.map((r) => r.stderr).join('\n'));
+    const after = fs.readFileSync(statePath, 'utf-8');
+    const phase = /^current_phase: (\d+)$/m.exec(after)?.[1];
+    assert.ok(Object.keys(names).includes(phase), after);
+    assert.match(after, new RegExp(`^current_phase_name: ${names[phase]}$`, 'm'));
+    assert.match(after, new RegExp(`^Phase: ${phase} \\(${names[phase]}\\) — EXECUTING$`, 'm'));
+    assert.match(after, new RegExp(`^Status: Executing Phase ${phase}$`, 'm'));
   });
 });

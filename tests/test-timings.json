@@ -3,9 +3,10 @@
   "generated_by": "scripts/gen-test-timings.cjs",
   "unit": "ms",
   "sources": [
-    "ci-calibrated: per-file test:summary durations from the unit shards of merge_group run 50716807840 on next (83604648b; c8-instrumented, GitHub ubuntu-latest, node 24; artifacts test-timings-ubuntu-unit-job1..3) replace the prior Docker/ci-calibrated entries for the unit files they cover (#7299). Aux-suite (integration/install/security/slow) entries keep their prior measurements; 69 entries for files no longer on disk are dropped."
+    "ci-calibrated: per-file test:summary durations from the unit shards of merge_group run 50716807840 on next (83604648b; c8-instrumented, GitHub ubuntu-latest, node 24; artifacts test-timings-ubuntu-unit-job1..3) replace the prior Docker/ci-calibrated entries for the unit files they cover (#7299). Aux-suite (integration/install/security/slow) entries keep their prior measurements; 69 entries for files no longer on disk are dropped.",
+    "manual: gsd-hook-call.test.cjs (#7539) is measured, about 53.8 s for the file in a gsd-test run of 0160cf0ae4 (Linux, Node 24); the next CI-calibrated refresh replaces it."
   ],
-  "file_count": 1225,
+  "file_count": 1226,
   "timings": {
     "4213-progress-helpers.property.test.cjs": 30,
     "4779-opencode-claude-only-rewrites.test.cjs": 2406,
@@ -469,6 +470,7 @@
     "gsd-agent-isolation-guard.test.cjs": 23023,
     "gsd-check-update-worker-atomic-cache.test.cjs": 600,
     "gsd-check-update-worker-platform-gate.test.cjs": 729,
+    "gsd-hook-call.test.cjs": 54000,
     "gsd-mcp-server-bin.test.cjs": 242,
     "gsd-mcp-server.test.cjs": 1068,
     "gsd-path-export-hook.test.cjs": 494,

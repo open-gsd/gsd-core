@@ -25,6 +25,10 @@ const BLOCK_END_PREFIX = '  "$STATE_STATUS" ';
 const WS_PARSE = 'GSD_WS=$(echo -E " $GSD_ARGS "';
 const AT_REFERENCE_RULE = 'STATE.md `@`-reference is covered by the #6388 section reads';
 const WORKSTREAM_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
+// The declared sentence (scripts/lib/shipped-bindings.cjs); spelled out because a test copies this contract alone.
+const WS_SENTENCE = 'Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run\'s '
+  + 'arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, '
+  + 'empty only when neither names one; otherwise stop.';
 const WS_FLAG = '${GSD_WS:+--ws=${GSD_WS##* }}';
 
 // The `state.get` names each section tries, in order: the headings `state add-decision` and `state add-blocker`
@@ -38,7 +42,7 @@ const SECTION_NAMES = [
 // The rules the reference states after the block, each as a whole line.
 const RULES = [
   '- `STATE_STATUS=missing`: STATE.md is missing or empty. If `.planning/` exists, offer to reconstruct STATE.md or continue without it; if `.planning/` is missing, stop with an error: the project is not initialized.',
-  '- `STATE_STATUS=unchecked`: the existence check failed, so use the sections that came back. If all three are `(empty)`, run `gsd_run query state.load --raw` without `2>/dev/null` and report its error.',
+  '- `STATE_STATUS=unchecked`: the existence check failed, so use the sections that came back. If all three are `(empty)`, run `: "${GSD_WS?}"; gsd_run query state.load --raw ${GSD_WS:+--ws=${GSD_WS##* }}` without `2>/dev/null` and report its error.',
   '- Blockers `(empty)`: none are recorded.',
   '- Decisions `(empty)`: STATE.md may keep its decisions under another heading the state writers accept (such as `### Accumulated Decisions`), which `state.get` cannot name. Read STATE.md and use only its decisions section.',
   '- Read the whole STATE.md only when a task\'s `<read_first>` or action names it, or names a STATE.md section other than these three.',
@@ -130,7 +134,7 @@ module.exports = {
       .lacks('state.load', 'gsd-executor.md must not load the whole STATE.md through state.load');
     agent.slice('<step name="load_project_state" priority="first">', '</step>')
       .satisfies(hasLine(INCLUDE, 'the include'), 'load_project_state must include the read block on its own line')
-      .has('`<workstream>` line, start this shell with its `GSD_WS="…"` assignment', "load_project_state must start its shell with the prompt's workstream line")
+      .has(WS_SENTENCE, 'load_project_state must say how to set GSD_WS')
       .has(`gsd_run query init.execute-phase ${WS_FLAG} "\${PHASE}"`, 'load_project_state must forward GSD_WS to init.execute-phase');
     agent.step('load_plan').has(AT_REFERENCE_RULE, 'load_plan must state the STATE.md @-reference rule');
 

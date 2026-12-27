@@ -32,6 +32,7 @@ const {
   INLINE_RESPONSE_LANGUAGE_DIRECTIVE,
   importsDirectiveReference,
 } = require('../scripts/lint-response-language-coverage.cjs');
+const { WORKSTREAM_SENTENCE } = require('../scripts/lib/shipped-bindings.cjs');
 
 // The canonical launcher preamble, read from its single source of truth. A
 // `sync-runtime-launcher.cjs` propagation rewrites this one line inside every
@@ -266,13 +267,64 @@ function isReadFirstReportSweepLine(file, sign, body) {
 const QUICK_ORDERING_REMOVED_7525_LINE =
   '**Step 4 ordering (#3894):** Check whether `workflow.research_before_questions` is enabled in `{planning_root}/config.json` (`{planning_root}`: the active scope\'s root, from `planning.inspect`) (or the config from init context) — the same check `/gsd:discuss-phase` and `/gsd:new-project` already make. When **enabled**, execute the research-phase section BELOW BEFORE the discussion-phase section: a gray-area answer given without research is written to `<quick_id>-CONTEXT.md` as a locked decision downstream agents are told not to revisit, so the evidence must come first. When **false or unset**, keep the written order (discussion, then research) — behavior unchanged.';
 const QUICK_ORDERING_ADDED_7525_LINE =
-  '**Step 4 ordering (#3894):** Run `gsd_run query config-get workflow.research_before_questions --raw --default false ${GSD_WS:+--ws=${GSD_WS##* }}` — the same check `/gsd:discuss-phase` and `/gsd:new-project` already make. When it prints `true`, execute the research-phase section BELOW BEFORE the discussion-phase section: a gray-area answer given without research is written to `<quick_id>-CONTEXT.md` as a locked decision downstream agents are told not to revisit, so the evidence must come first. When **`false`**, keep the written order (discussion, then research) — behavior unchanged.';
+  '**Step 4 ordering (#3894):** Run `: "${GSD_WS?}"; gsd_run query config-get workflow.research_before_questions --raw --default false ${GSD_WS:+--ws=${GSD_WS##* }}` — the same check `/gsd:discuss-phase` and `/gsd:new-project` already make. When it prints `true`, execute the research-phase section BELOW BEFORE the discussion-phase section: a gray-area answer given without research is written to `<quick_id>-CONTEXT.md` as a locked decision downstream agents are told not to revisit, so the evidence must come first. When **`false`**, keep the written order (discussion, then research) — behavior unchanged.';
 const QUICK_RESEARCH_WORKSTREAM_7525_LINE = 'Workstream option: `GSD_WS=\\"${GSD_WS}\\"`';
 function isConfigNotReadSweepLine(file, sign, body) {
   if (file === QUICK_RESEARCH_STEP_7305) return sign === '+' && body === QUICK_RESEARCH_WORKSTREAM_7525_LINE;
   if (file !== 'gsd-core/workflows/quick.md') return false;
   return (sign === '-' && body === QUICK_ORDERING_REMOVED_7525_LINE)
     || (sign === '+' && body === QUICK_ORDERING_ADDED_7525_LINE);
+}
+
+// #6053: every shipped fence that passes the workstream to a call stops on an unset `GSD_WS`, and
+// its file says once where the value comes from; an include also has to name its installed path.
+// That is the repository-wide call-site contract, not #3676 quick-batch phase work. Carved out
+// exactly: the added guard line, the added sentence (read from its one owner), and a line whose
+// only change is the spelling of one of the four references ordinary quick includes. The forward
+// appended to a call is already the #4772 pair above. Any OTHER line still trips row 48.
+const QUICK_WORKSTREAM_GUARD_6053_LINE = ': "${GSD_WS?}"';
+// The planner's prompt names the workstream too, or the planner would plan on the main project.
+const QUICK_PLANNER_WORKSTREAM_6053_LINE = '**Workstream option:** `GSD_WS="{GSD_WS}"`';
+const QUICK_RESPELLED_REFERENCES_6053 = [
+  'dispatch-isolation-gate.md',
+  'loop-hook-dispatch.md',
+  'model-profile-resolution.md',
+  'runtime-aware-dispatch.md',
+];
+const respell6053 = (body, from, to) => QUICK_RESPELLED_REFERENCES_6053.reduce(
+  (text, name) => text.split(`${from}${name}`).join(`${to}${name}`), body);
+const OLD_REFERENCE_6053 = '@gsd-core/references/';
+const NEW_REFERENCE_6053 = '@~/.claude/gsd-core/references/';
+function isCallSiteContractSweepLine(sign, body, addedBodies, removedBodies) {
+  if (sign === '+' && [QUICK_WORKSTREAM_GUARD_6053_LINE, QUICK_PLANNER_WORKSTREAM_6053_LINE, WORKSTREAM_SENTENCE].includes(body)) return true;
+  // The code reviewer's prompt names it too: the last prompt line lost its closing quote to the new line.
+  if (sign === '-' && body === 'Depth: quick",') return addedBodies.has('Depth: quick');
+  if (sign === '+' && body === 'Depth: quick') return removedBodies.has('Depth: quick",');
+  if (sign === '+' && body === '<workstream>GSD_WS=\\"{GSD_WS}\\"</workstream>",') return true;
+  if (sign === '+') {
+    const old = respell6053(body, NEW_REFERENCE_6053, OLD_REFERENCE_6053);
+    return old !== body && removedBodies.has(old);
+  }
+  const respelled = respell6053(body, OLD_REFERENCE_6053, NEW_REFERENCE_6053);
+  return respelled !== body && addedBodies.has(respelled);
+}
+
+// #6053, the same contract in inline code: a command there runs in a shell of its own, so it starts
+// with the guard and carries the forward. A line counts only when the guard is new, no forward is lost,
+// and its two sides differ in nothing else but the four respellings above: taking one out still trips.
+const QUICK_INLINE_GUARD_6053 = '`: "${GSD_WS?}"; ';
+const QUICK_INLINE_FORWARD_6053 = ' ${GSD_WS:+--ws=${GSD_WS##* }}';
+const withoutInlineCall6053 = (body) => respell6053(
+  body.split(QUICK_INLINE_GUARD_6053).join('`').split(QUICK_INLINE_FORWARD_6053).join(''),
+  OLD_REFERENCE_6053, NEW_REFERENCE_6053);
+function isInlineCallSweepLine(sign, body, addedBodies, removedBodies) {
+  const forwards = (line) => line.split(QUICK_INLINE_FORWARD_6053).length;
+  const swept = (old, now) => now.includes(QUICK_INLINE_GUARD_6053) && !old.includes(QUICK_INLINE_GUARD_6053)
+    && forwards(now) >= forwards(old)
+    && withoutInlineCall6053(old) === withoutInlineCall6053(now);
+  return sign === '+'
+    ? [...removedBodies].some((old) => swept(old, body))
+    : [...addedBodies].some((added) => swept(body, added));
 }
 
 /**
@@ -313,6 +365,8 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (isReadFirstReportSweepLine(file, line[0], body)) return false;
     if (isShellBindingSweepLine(file, line[0], body)) return false;
     if (isConfigNotReadSweepLine(file, line[0], body)) return false;
+    if (isCallSiteContractSweepLine(line[0], body, addedBodies, removedBodies)) return false;
+    if (isInlineCallSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
@@ -582,6 +636,55 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
       assert.equal(isConfigNotReadSweepLine(file, sign === '+' ? '-' : '+', body), false, `other side: ${body}`);
       assert.equal(isConfigNotReadSweepLine(file, sign, `${body} (reworded)`), false, `reworded: ${body}`);
       assert.equal(isConfigNotReadSweepLine('gsd-core/workflows/quick/steps/quick-execution.md', sign, body), false, `other file: ${body}`);
+    }
+  });
+
+  test('the #6053 carve-out exempts the guard, the sentence, the forward and the respelling; any other quick.md change still trips row 48', (t) => {
+    const call = 'gsd_run query config-get commit_docs --raw';
+    const include = 'Read @gsd-core/references/loop-hook-dispatch.md first.';
+    const before = `\`\`\`bash\n${call}\n\`\`\`\n${include}\nordinary prose\n`;
+    const swept = `${WORKSTREAM_SENTENCE}\n\n\`\`\`bash\n  ${QUICK_WORKSTREAM_GUARD_6053_LINE}\n${call}${WS_FORWARD_FLAG}\n\`\`\`\n`
+      + `${include.replace(OLD_REFERENCE_6053, NEW_REFERENCE_6053)}\n${QUICK_PLANNER_WORKSTREAM_6053_LINE}\nordinary prose\n`;
+    const violationsAfter = (quickAfter) => {
+      const { root, env } = makeStalePinRepo(t, {
+        seed: { ...seed, [QUICK]: before }, baseOnly: { 'other.txt': 'x\n' }, pr: { ...phasePr, [QUICK]: quickAfter },
+      });
+      return evaluateRow48({ env, cwd: root }).violations;
+    };
+    assert.deepEqual(violationsAfter(swept), []);
+    for (const [label, quickAfter] of [
+      ['an added line', `${swept}Spawn the executor twice.\n`],
+      ['a removed line', swept.replace('ordinary prose\n', '')],
+      ['another workstream value', swept.replace('GSD_WS="{GSD_WS}"`', 'GSD_WS="--ws main"`')],
+      ['another guard',swept.replace(QUICK_WORKSTREAM_GUARD_6053_LINE, ': "${GSD_WS:?}"')],
+      ['a reworded sentence', swept.replace('otherwise stop.', 'otherwise continue.')],
+      ['a changed call', swept.replace('commit_docs', 'runtime')],
+      ['another respelling', swept.replace(NEW_REFERENCE_6053, '@$HOME/.claude/gsd-core/references/')],
+      ['another reference', swept.replace('loop-hook-dispatch.md', 'checkpoints.md')],
+    ]) {
+      assert.deepEqual(violationsAfter(quickAfter), [QUICK], label);
+    }
+  });
+
+  test('the #6053 inline carve-out exempts only the guard and the forward of a command in inline code', (t) => {
+    const before = 'Run `gsd_run query config-get commit_docs --raw` first.\n';
+    const swept = before.replace('`gsd_run', `${QUICK_INLINE_GUARD_6053}gsd_run`)
+      .replace('--raw', `--raw${QUICK_INLINE_FORWARD_6053}`);
+    const violationsAfter = (quickAfter, quickBefore = before) => {
+      const { root, env } = makeStalePinRepo(t, {
+        seed: { ...seed, [QUICK]: quickBefore }, baseOnly: { 'other.txt': 'x\n' }, pr: { ...phasePr, [QUICK]: quickAfter },
+      });
+      return evaluateRow48({ env, cwd: root }).violations;
+    };
+    assert.deepEqual(violationsAfter(swept), []);
+    assert.deepEqual(violationsAfter(swept, swept.replace(QUICK_INLINE_GUARD_6053, '`')), [], 'only the guard is new');
+    for (const [label, quickAfter, quickBefore] of [
+      ['another edit in the same line', swept.replace('first.', 'last.')],
+      ['another call', swept.replace('commit_docs', 'runtime')],
+      ['the forward taken out again', swept.replace(QUICK_INLINE_FORWARD_6053, ''), swept],
+      ['the guard added and the forward lost', swept.replace(QUICK_INLINE_FORWARD_6053, ''), swept.replace(QUICK_INLINE_GUARD_6053, '`')],
+    ]) {
+      assert.deepEqual(violationsAfter(quickAfter, quickBefore), [QUICK], label);
     }
   });
 

@@ -60,11 +60,11 @@ import planningSnapshotMod = require('./planning-snapshot.cjs');
 const { buildPlanningSnapshot } = planningSnapshotMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- onboard-projection.cjs is an export= CommonJS module
 import onboardProjectionMod = require('./onboard-projection.cjs');
-const { REQUIRED_CODEBASE_MAP_FILES } = onboardProjectionMod;
+const { REQUIRED_CODEBASE_MAP_FILES, codebaseMapInForce } = onboardProjectionMod;
 import { realClock } from './clock.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
-const { planningDir, withPlanningLock } = planningWorkspace;
+const { planningDir, projectConfigPath, withConfigFileLock, withPlanningLock } = planningWorkspace;
 const { extractFrontmatter, parseMustHavesBlock, PLAN_REQUIRED_FIELDS } = frontmatterMod;
 const { readStateHeadFreshness } = stateMod;
 
@@ -2882,12 +2882,15 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
 
   const emit = (payload: unknown) => output(payload, raw);
 
+  // Set once a folder has been looked for: every answer from then on names it.
+  let at: { codebase_dir?: string } = {};
   const skip = (reason: string) => ({
     stamped: [],
     commit: null,
     stamped_at: null,
     skipped: true,
     reason,
+    ...at,
   });
 
   try {
@@ -2896,7 +2899,8 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
     // must not conjure the directory. The per-document existence check inside
     // the lock is the one that matters -- a map deleted after this probe lands
     // on `no-codebase-map` there rather than being recreated as stubs.
-    const codebaseDir = path.join(planningDir(ctx), 'codebase');
+    const { dir: codebaseDir, shown, inProject } = codebaseMapInForce(ctx, only ?? []);
+    at = { codebase_dir: shown };
     if (!fs.existsSync(codebaseDir)) {
       emit(skip('no-codebase-dir'));
       return;
@@ -2930,7 +2934,11 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
     // one that resolved HEAD or listed the present documents before waiting on
     // the lock would write its now-stale sha over the newer one, or recreate a
     // document deleted while it waited as a frontmatter-only stub.
-    const result = withPlanningLock(ctx, () => {
+    // The project's map is shared by its workstreams, so it is written under the project folder's lock.
+    const locked = (write: () => unknown): unknown => inProject
+      ? withConfigFileLock(projectConfigPath(ctx, null), write)
+      : withPlanningLock(ctx, write);
+    const result = locked(() => {
       const revProbe = execGit(['rev-parse', 'HEAD'], { cwd: gitCwd }) as unknown as { exitCode: number; stdout: string };
       if (revProbe.exitCode !== 0) return skip('not-a-git-repo');
       const commit = revProbe.stdout.trim();
@@ -2959,7 +2967,7 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
         }
       }
 
-      return { stamped, failed, commit, stamped_at: stampedAt, skipped: false, reason: null };
+      return { stamped, failed, commit, stamped_at: stampedAt, skipped: false, reason: null, ...at };
     });
 
     emit(result);
