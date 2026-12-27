@@ -2213,3 +2213,74 @@ describe('#3912: pending-outcome cell (runMain precedence + parity)', () => {
     }
   });
 });
+
+// ─── #7559: plain-text stderr must not carry raw terminal controls ───────────
+//
+describe('#7559: runMain escapes terminal controls in plain-text errors', () => {
+  const ESC = '\u001b';
+  const forbiddenControls = (text) => [...text].filter((ch) => {
+    const code = ch.codePointAt(0);
+    return (code < 0x20 && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f);
+  });
+  const hostileMessage = `cannot read 'pro${ESC}[31mred/.planning/active-workstream'\r\nnext\tcolumn\u0007\u0000`;
+
+  function runMainThrow({ errorExpr, jsonMode = false, modulePath = BUILT_CLI_EXIT_PATH }) {
+    const script = [
+      `const io = require(${JSON.stringify(IO_PATH)});`,
+      `const { runMain, ExitError } = require(${JSON.stringify(modulePath)});`,
+      `void ExitError;`,
+      `io.setJsonErrorMode(${jsonMode ? 'true' : 'false'});`,
+      `runMain(() => { throw ${errorExpr}; });`,
+      `setImmediate(() => {});`,
+    ].join('\n');
+    return toLegacyResult(runNode(['-e', script]));
+  }
+
+  test('escapes control bytes in a plain stack trace while keeping newline and tab', () => {
+    for (const modulePath of [BUILT_CLI_EXIT_PATH, SCRIPTS_CLI_EXIT_PATH, HOOKS_CLI_EXIT_PATH]) {
+      const r = runMainThrow({
+        errorExpr: `new Error(${JSON.stringify(hostileMessage)})`,
+        modulePath,
+      });
+      assert.strictEqual(r.status, 1, `${modulePath} stderr: ${JSON.stringify(r.stderr)}`);
+      assert.deepStrictEqual(
+        forbiddenControls(r.stderr),
+        [],
+        `${modulePath} leaked a raw control byte: ${JSON.stringify(r.stderr)}`,
+      );
+      assert.ok(
+        r.stderr.includes('pro\\u001b[31mred/.planning/active-workstream'),
+        `${modulePath} must escape ESC as visible text and still name .planning: ${JSON.stringify(r.stderr)}`,
+      );
+      assert.ok(r.stderr.includes('\\u000d'), `CR must be escaped: ${JSON.stringify(r.stderr)}`);
+      assert.ok(r.stderr.includes('\\u0007'), `BEL must be escaped: ${JSON.stringify(r.stderr)}`);
+      assert.ok(r.stderr.includes('\\u0000'), `NUL must be escaped: ${JSON.stringify(r.stderr)}`);
+      assert.ok(r.stderr.includes('next\tcolumn'), `TAB must stay raw: ${JSON.stringify(r.stderr)}`);
+      assert.ok(r.stderr.includes('\n    at '), `stack newlines must stay raw: ${JSON.stringify(r.stderr)}`);
+    }
+  });
+
+  test('escapes control bytes in an ExitError user message', () => {
+    const message = `state load: 'pro${ESC}[31mred/.planning' cannot be read\t(${ESC}[0m)`;
+    const r = runMainThrow({ errorExpr: `new ExitError(1, ${JSON.stringify(message)})` });
+    assert.strictEqual(r.status, 1, `stderr: ${JSON.stringify(r.stderr)}`);
+    assert.deepStrictEqual(forbiddenControls(r.stderr), [], `leaked a raw control byte: ${JSON.stringify(r.stderr)}`);
+    assert.ok(
+      r.stderr.includes("pro\\u001b[31mred/.planning' cannot be read\t(\\u001b[0m)"),
+      `expected escaped message: ${JSON.stringify(r.stderr)}`,
+    );
+  });
+
+  test('--json-errors output is unchanged for a message with control bytes', () => {
+    const r = runMainThrow({
+      errorExpr: `new Error(${JSON.stringify(hostileMessage)})`,
+      jsonMode: true,
+    });
+    assert.strictEqual(r.status, 1, `stderr: ${JSON.stringify(r.stderr)}`);
+    assert.strictEqual(
+      r.stderr,
+      JSON.stringify({ ok: false, reason: 'sdk_fail_fast', message: hostileMessage }) + '\n',
+      'the JSON error envelope must keep its exact existing bytes',
+    );
+  });
+});
