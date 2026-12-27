@@ -146,6 +146,8 @@ Claude Code (v2.1.117+, the first release whose changelog mentions it, as "Advis
 
 Set it once at the session level with `/advisor <model>` (or the `advisorModel` setting / `--advisor` flag). **Subagents inherit the configured advisor**, so every GSD subagent an orchestrator spawns gets it with no per-agent configuration, subject to the same pairing check against its own model (an advisor ranked below a subagent's model is not applied to that subagent; the default GSD tiers pair with a Fable 5 or Opus advisor). It composes with GSD's tiering: the profile keeps executors cheap where the work is mechanical, and the advisor adds a stronger reviewer inline on the turns that benefit. That inheritance is also a cost you do not set per agent — see the caveats below before turning it on for a long run.
 
+**Effect on verification independence:** GSD’s verifier is independent of the executor in two ways: a separate context and a separate model. An advisor session keeps the first (each subagent’s advisor sees only that subagent’s transcript) but flattens the second, because the same advisor model advises the planner, plan-checker, executor and verifier. If you rely on model diversity between executor and verifier, turn the advisor off for that run with one of the switches below (`/advisor off`, remove `advisorModel`, or `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`).
+
 ### Cost, accounting and the off switch
 
 Per Anthropic's advisor-tool docs and the Claude Code changelog:

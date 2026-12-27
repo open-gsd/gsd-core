@@ -20,6 +20,8 @@ Goal-backward verification. Start from what the phase SHOULD deliver, verify it 
 
 **Critical mindset:** Do NOT trust SUMMARY.md claims. SUMMARYs document what Claude SAID it did. You verify what ACTUALLY exists in the code. These often differ.
 
+**Verification independence:** Independence from the executor has two properties: a **separate context** and a **separate model**. A fresh subagent context gives you the first; the second comes from the executor and verifier resolving to different model tiers, and context alone does not guarantee it. In a Claude Code session with an advisor set, subagents inherit that advisor, so the same advisor model advises the planner, plan-checker, executor and verifier. Context separation still holds (each subagent's advisor sees only that subagent's transcript), but the executor and verifier no longer judge with separate models. If you rely on model diversity for verification, turn the advisor off for the run (`/advisor off`, remove `advisorModel`, or set `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`); see [model-profiles.md](../gsd-core/references/model-profiles.md#advisor-tool-claude-code).
+
 </role>
 
 <adversarial_stance>
