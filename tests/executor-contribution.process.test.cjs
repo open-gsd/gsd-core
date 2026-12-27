@@ -152,16 +152,16 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
     assert.ok(manifest.submit_command.endsWith('--output=Artifacts/jobs/%j/out.log ./run.sh'), manifest.submit_command);
   });
 
-  test('submit reads the config of the named workstream', (t) => {
-    const cwd = project(t);
-    const ws = path.join(cwd, '.planning', 'workstreams', 'alpha');
-    fs.mkdirSync(ws, { recursive: true });
-    fs.writeFileSync(path.join(ws, 'config.json'), JSON.stringify({ external_job: { artifact_dir: 'AlphaJobs' } }));
+  test('the guidance passes the named workstream to submit, before the sbatch command', (t) => {
     const command = fence().replace('GSD_WS=""', 'GSD_WS="--ws alpha"').replaceAll('<plan_id>', '3.1').replaceAll('<phase>', '3')
       .replaceAll('<artifact_path>', 'out.h5').replaceAll('<verification_command>', 'true');
-    const r = run(cwd, command);
+    // A stub prints the argv that the shell hands to gsd_run.
+    const r = requireExited(runHook('-c', [
+      `gsd_run() { "${process.execPath}" -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' -- "$@"; }\n${command}`,
+    ], { interpreter: 'bash', cwd: tmpDir(t, 'ext-job-ws-'), env: isolatedEnv({ home: tmpDir(t, 'ext-job-ws-home-') }) }), 'external-job argv');
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(r.stdout, /^artifact_dir: AlphaJobs$/m);
+    const argv = JSON.parse(r.stdout);
+    assert.deepEqual(argv.slice(0, 3), ['external-job', 'submit', '--ws=alpha']);
   });
 
   // `--json-errors` sits before any `--`: what follows `--` belongs to sbatch.
