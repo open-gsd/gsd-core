@@ -350,7 +350,10 @@ function scanSiteFences(root, sites = SITES, pins = SRC_CROSS_FENCE) {
 const PROBE_RE = /--active-cap [a-z]+|query phase\.mvp-mode "\$\{(?:PHASE_NUMBER|phase_number)\}"/;
 const PROBE_COUNT = 5;
 
-// Scan 5: each mode probe of a prompt-layer bash fence derives GSD_WS before it and passes it. The pinned
+const WS_GUARD = ': "${GSD_WS?}"';
+
+// Scan 5: each mode probe of a prompt-layer bash fence passes --ws, and either derives GSD_WS before it or
+// guards the value the agent assigns (CONTRIBUTING.md), which also holds a prompt-named workstream. The pinned
 // count reports a probe that PROBE_RE no longer matches.
 function scanModeProbes(root, count = PROBE_COUNT) {
   const violations = [];
@@ -365,7 +368,8 @@ function scanModeProbes(root, count = PROBE_COUNT) {
         const line = f.from + i + 1;
         const bad = (code, message) => violations.push(row(file, line, code, `${file}:${line}: ${message}`));
         if (!text.includes(WS_EXPANSION)) bad('PROBE_WS', `the mode probe lost the ${WS_EXPANSION} expansion`);
-        const problem = fenceProblem(own, i, { file, positionalBind: null });
+        const guarded = own.slice(0, i).includes(WS_GUARD) && !own.some((l) => assignRe('GSD_WS').test(l));
+        const problem = guarded ? null : fenceProblem(own, i, { file, positionalBind: null });
         if (problem !== null) bad('PROBE_DERIVE', problem);
       });
     }
