@@ -30,7 +30,7 @@ default `gsd-executor`. `plan_id` (the current plan's id, same scope step 2.5 us
 - A hint naming a GSD non-executor role (for example `gsd-verifier`) is refused:
   `resolve-agent` prints a warning and `EXECUTOR_TYPE` stays `gsd-executor`.
 - `EXECUTOR_CONTRIBUTIONS` is the `into: executor` capability block of `execute:wave:pre` (#7143):
-  advisory, delivered once per executor prompt, re-read for every plan. The block always prints it;
+  advisory, delivered once per executor prompt, re-read for every plan. The second block below always prints it;
   substitute it for `${EXECUTOR_CONTRIBUTIONS}` (empty when none) in that plan's prompts,
   checkpoint continuation included.
 - Effort comes from the hinted agent's own frontmatter; no `effort=` is passed.
@@ -72,6 +72,11 @@ fi
 
 # The orchestrator substitutes each printed KEY=value into the executor prompt.
 printf 'EXECUTOR_TYPE=%s\nEXECUTOR_MODEL=%s\nEXECUTOR_MODEL_SOURCE=%s\n' "$EXECUTOR_TYPE" "$EXECUTOR_MODEL" "$EXECUTOR_MODEL_SOURCE"
+```
+
+Then render the executor contributions (#7143):
+
+```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
