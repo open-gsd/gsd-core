@@ -17,7 +17,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { FLAG_EXPANSION: FLAG, gsdRunCalls } = require('./helpers/gsd-run-calls.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { TEXT_FORM, NOTICE_FORMS } = require('../scripts/lint-phase-arg-assignment.cjs');
+const { TEXT_FORM, NOTICE_FORMS } = require('../scripts/lib/shipped-bindings.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');

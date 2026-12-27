@@ -278,6 +278,7 @@ These govern the system as it stands. Cite these.
 | [ADR-4641](4641-windows-selector-consolidation.md) | One Windows test selector, and a proportional ceiling on the conformance tier | Accepted | — |
 | [ADR-4780](4780-labeled-arguments-block.md) | Command templates label the user's arguments in a standing `&lt;arguments&gt;` block | Accepted | — |
 | [ADR-4908](4908-project-context.md) | One resolved ProjectContext — which checkout a process acts in is decided once | Accepted | — |
+| [ADR-4909](4909-shipped-surface-contract-seam.md) | Shipped workflow bodies are a compiled artifact — two generated manifests and one extractor | Accepted | — |
 | [ADR-4910](4910-planning-document-seam.md) | Planning documents are read and written through one parse → mutate → serialize seam | Accepted | — |
 | [ADR-4962](4962-per-session-pause-and-handoff-claim.md) | Per-session pause — the handoff file is the marker, the role is the identity | Accepted | — |
 | [ADR-5057](5057-one-owner-per-workflow-verdict.md) | One owner per workflow verdict — phase status, verification, gates, runtime activation, planning writes | Accepted | — |
@@ -307,7 +308,6 @@ Decided in principle, not yet ratified. Do not cite as settled architecture.
 | [ADR-4629](4629-state-write-intent-beyond-frontmatter.md) | STATE.md write intent beyond frontmatter — bounded, verified writes | Proposed | — |
 | [ADR-4650](4650-path-containment-and-filename-classification-seam.md) | One path-containment predicate and one filename-classification helper | Proposed | — |
 | [ADR-4795](4795-advisor-prefilter-in-review-pipeline.md) | Advisor pre-filter in the review pipeline — a same-context consult before the cold-subagent gates | Proposed | — |
-| [ADR-4909](4909-shipped-surface-contract-seam.md) | Shipped workflow bodies are a compiled artifact — two generated manifests and one extractor | Proposed | — |
 | [ADR-5182](5182-stall-watch-return-receipt.md) | A plan-phase return receipt holds the agent's complete return | Proposed | — |
 | [ADR-5331](5331-opencode-v2-support-and-v1-sunset.md) | OpenCode 2.x support as a version-gated target of the `opencode` runtime, and sunset of OpenCode 1.x support | Proposed | — |
 | [ADR-6178](6178-quick-hook-execution-contexts.md) | Execution contexts — quick tasks become an opt-in host for capability hooks | Proposed | — |
