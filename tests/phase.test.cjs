@@ -281,7 +281,9 @@ describe('phases list command', () => {
 
     const result = runGsdTools(['phases', 'list', '--include-archived', '--phase', '2', '--type', 'plans'], tmpDir);
     assert.ok(result.success, result.error);
-    assert.deepStrictEqual(JSON.parse(result.output).files, ['02-01-PLAN.md']);
+    const output = JSON.parse(result.output);
+    assert.deepStrictEqual(output.files, ['02-01-PLAN.md']);
+    assert.strictEqual(output.phase_dir, '[ws-past-2026-02-03]');
   });
 
   test('--phase filters to specific phase directory', () => {

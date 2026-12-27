@@ -281,11 +281,17 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
     // physical set; only a question about outstanding WORK wants the live
     // set"): a LOOKUP wants the physical set; only "which phases belong to
     // this milestone" wants the scoped set.
-    const archivedLabels: string[] = includeArchived
-      ? getArchivedPhaseDirs(ctx).map((a) => `${a.name} [${a.milestone}]`)
+    // Match on the directory name and read from its real path. Only the
+    // display label includes the milestone suffix.
+    const archived = includeArchived
+      ? getArchivedPhaseDirs(ctx).map(({ name, milestone, fullPath }) => ({ name, label: `${name} [${milestone}]`, fullPath }))
       : [];
+    const withArchives = (names: string[]) => [
+      ...names.map((name) => ({ name, label: name, fullPath: path.join(phasesDir, name) })),
+      ...archived,
+    ];
 
-    let dirs: string[];
+    let dirs: ReturnType<typeof withArchives> = [];
     // #3185 (ADR-3180 Decision 2): the enumeration's scope, so a consumer
     // can tell a genuinely-empty milestone from one it could not scope. Only
     // the ENUMERATION path scopes anything; the LOOKUP path below has no
@@ -300,33 +306,34 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
       const lookup = resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
       const { matches } = lookupPhaseInDir(phasesDir, lookup, {
         directoryContext,
-        candidates: (entries) => [
-          ...entries.filter((e) => e.isDirectory()).map((e) => e.name).sort((a, b) => comparePhaseNum(a, b)),
-          ...archivedLabels,
-        ],
+        candidates: (entries) => {
+          const names = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort((a, b) => comparePhaseNum(a, b));
+          dirs = withArchives(names);
+          return dirs.map((d) => d.name);
+        },
       });
-      const match = matches[0];
+      const match = dirs.find((d) => d.name === matches[0]);
       if (!match) {
         output({ files: [], count: 0, phase_dir: null, error: 'Phase not found' }, raw, '');
         return;
       }
-      picked = match;
+      const phaseName = match.label.replace(/^\d+(?:\.\d+)*-?/, '');
+      picked = match.label === match.name ? phaseName : phaseName.trimStart();
       dirs = [match];
     } else {
       // ENUMERATION (a): milestone-scoped and sentinel-filtered, plus
       // archived when asked (c).
       const enumerated = listMilestonePhaseDirs(phasesDir, { ctx });
       phaseScope = enumerated.scope;
-      dirs = [...enumerated.value, ...archivedLabels];
+      dirs = withArchives(enumerated.value);
       const directoryContext = phaseDirectoryOptions(ctx);
-      dirs.sort((a, b) => comparePhaseNum(a, b, directoryContext));
+      dirs.sort((a, b) => comparePhaseNum(a.label, b.label, directoryContext));
     }
 
     if (type) {
       const files: string[] = [];
       const warnings: string[] = [];
-      for (const dir of dirs) {
-        const dirPath = path.join(phasesDir, dir);
+      for (const { label: dir, fullPath: dirPath } of dirs) {
         const dirFiles = fs.readdirSync(dirPath);
 
         let filtered: string[];
@@ -364,7 +371,7 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
       const result: Record<string, unknown> = {
         files,
         count: files.length,
-        phase_dir: picked !== null ? picked.replace(/^\d+(?:\.\d+)*-?/, '') : null,
+        phase_dir: picked,
         // #3185 (ADR-3180 Decision 2): the enumeration's scope, so a consumer
         // can tell a genuinely-empty milestone from one it could not scope.
         phase_scope: phaseScope,
@@ -376,7 +383,8 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
 
     // #3185 (ADR-3180 Decision 2): the enumeration's scope, so a consumer
     // can tell a genuinely-empty milestone from one it could not scope.
-    output({ directories: dirs, count: dirs.length, phase_scope: phaseScope }, raw, dirs.join('\n'));
+    const directories = dirs.map((d) => d.label);
+    output({ directories, count: directories.length, phase_scope: phaseScope }, raw, directories.join('\n'));
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     error('Failed to list phases: ' + msg);
