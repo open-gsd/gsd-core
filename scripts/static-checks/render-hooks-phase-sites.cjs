@@ -12,8 +12,7 @@
  *                   own bash fence (each fence is its own shell) carries the pinned lines that
  *                   capture GSD_ARGS, derive GSD_WS and bind the phase variable; a variable the
  *                   bind reads from another fence is pinned in SRC_CROSS_FENCE.
- *   5, 6. probes, handler — mode probes and HANDLER_FILE keep scan 4's fence and pass GSD_WS; a
- *                   mode probe may instead guard the GSD_WS the agent assigns.
+ *   5, 6. probes, handler — keep scan 4's fence and pass GSD_WS; a probe may instead guard it.
  * The call grammar is `renderHooksCallRe` of lint-verify-lifecycle-writes.cjs: one owner.
  */
 
