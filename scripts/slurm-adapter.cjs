@@ -82,7 +82,7 @@ function _str(res, fallback) {
 function usage() {
   return [
     'usage: slurm-adapter.cjs <submit|poll|show> ...',
-    '  submit --plan <id> --phase <n> --expected <p1,p2> --verify <cmd> --resume <cmd> -- sbatch --parsable ...',
+    '  submit --plan <id> --phase <n> [--ws <name>] --expected <p1,p2> --verify <cmd> --resume <cmd> -- sbatch --parsable ...',
     '  poll   --job <job_id> [--plan <plan_id>]',
     '  show   --job <job_id>',
   ].join('\n');
@@ -117,6 +117,12 @@ function findPlanningDir(start) {
   throw new ExitError(1, 'could not locate a .planning directory (walked up 10 levels)');
 }
 
+/** Default resume command for `submit`; names the workstream when `--ws <name>` is given (#7783). */
+function defaultResumeCommand(flags) {
+  const ws = typeof flags.ws === 'string' ? flags.ws.trim() : '';
+  return '/gsd:execute-phase ' + flags.phase + (ws ? ' --ws ' + ws : '');
+}
+
 function cmdSubmit(flags) {
   const plan = flags.plan;
   const phase = flags.phase;
@@ -127,7 +133,7 @@ function cmdSubmit(flags) {
   const expected = (flags.expected || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (expected.length === 0) throw new ExitError(1, 'submit requires --expected (comma-separated artifact paths)');
   const verify = flags.verify;
-  const resume = flags.resume || ('/gsd:execute-phase ' + phase);
+  const resume = flags.resume || defaultResumeCommand(flags);
   if (!verify) throw new ExitError(1, 'submit requires --verify (the command that verifies job output)');
 
   // Resolve settings from config/env before any subprocess (env > config > default).
@@ -264,6 +270,7 @@ if (require.main === module) {
 
 module.exports = {
   parseFlags,
+  defaultResumeCommand,
   findPlanningDir,
   resolveExternalJobSettings,
   formatShowReport,

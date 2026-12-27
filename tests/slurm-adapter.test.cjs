@@ -24,6 +24,7 @@ const os = require('node:os');
 
 const {
     parseFlags,
+    defaultResumeCommand,
     findPlanningDir,
     resolveExternalJobSettings,
     formatShowReport,
@@ -63,6 +64,23 @@ test('parseFlags handles a missing `--` rest gracefully (no rest array)', () => 
     const f = parseFlags(['--job', '123']);
     assert.strictEqual(f.job, '123');
     assert.strictEqual(f['--'], undefined);
+});
+
+// ─── defaultResumeCommand (#7783) ─────────────────────────────────────────────
+
+test('defaultResumeCommand keeps the plain execute-phase command when submit names no workstream', () => {
+    const flags = parseFlags(['--plan', '1', '--phase', '3', '--expected', 'a', '--verify', 'v', '--', 'sbatch']);
+    assert.strictEqual(defaultResumeCommand(flags), '/gsd:execute-phase 3');
+});
+
+test('defaultResumeCommand names the workstream when submit is given --ws', () => {
+    const flags = parseFlags(['--plan', '1', '--phase', '3', '--ws', 'my-ws', '--expected', 'a', '--verify', 'v', '--', 'sbatch']);
+    assert.strictEqual(defaultResumeCommand(flags), '/gsd:execute-phase 3 --ws my-ws');
+});
+
+test('defaultResumeCommand ignores a blank --ws value', () => {
+    const flags = parseFlags(['--plan', '1', '--phase', '3', '--ws', '  ', '--expected', 'a', '--verify', 'v', '--', 'sbatch']);
+    assert.strictEqual(defaultResumeCommand(flags), '/gsd:execute-phase 3');
 });
 
 // ─── findPlanningDir ──────────────────────────────────────────────────────────
