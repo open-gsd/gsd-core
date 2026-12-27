@@ -34,6 +34,7 @@ package_dir: {absolute path to package directory}
 project_context: {INIT JSON with project_root set to package directory}
 {existing_content: | (include full README.md content here if mode is update, else omit)}
 </doc_assignment>
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 
 {AGENT_SKILLS}
 

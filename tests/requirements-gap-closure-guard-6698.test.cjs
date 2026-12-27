@@ -141,7 +141,7 @@ describe('#6698 requirements.ready-ids withholds a gap-closure plan', () => {
 
   function runUpdateRequirements(planPath, reqIds) {
     const block = extractBashBlockContaining(read('gsd-core', 'workflows', 'execute-plan.md'), 'requirements.ready-ids ${GSD_WS');
-    const script = [`gsd_run() { node "${TOOLS_PATH}" "$@"; }`, `PLAN_PATH="${planPath}"`, `REQ_IDS="${reqIds}"`, block].join('\n');
+    const script = [`gsd_run() { node "${TOOLS_PATH}" "$@"; }`, `PLAN_PATH="${planPath}"`, `REQ_IDS="${reqIds}"`, "GSD_WS=''", block].join('\n');
     const r = runHook('-c', [script], {
       interpreter: 'bash',
       cwd: tmpDir,

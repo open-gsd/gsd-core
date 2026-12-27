@@ -336,71 +336,65 @@ function getRoadmapPhaseWithFallback(ctx: ProjectContext, phaseNum: string): str
 
 // ─── cmdRoadmapGetPhase ───────────────────────────────────────────────────────
 
-function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean): void {
-  requireProjectContext(ctx, 'cmdRoadmapGetPhase');
+/** What `roadmap get-phase` answers for `phaseNum`. Throws when ROADMAP.md exists and cannot be read. */
+function lookupRoadmapPhase(ctx: ProjectContext, phaseNum: string): PhaseSearchResult | { found: false; phase_number: string } {
+  requireProjectContext(ctx, 'lookupRoadmapPhase');
   // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this was a local 999-only literal that admitted Phase 0.
   if (isSentinelPhaseId(stripProjectCodePrefix(phaseNum))) {
-    output({ found: false, phase_number: phaseNum }, raw, '');
-    return;
+    return { found: false, phase_number: phaseNum };
   }
   const roadmapPath = planningPaths(ctx).roadmap;
 
   if (!fs.existsSync(roadmapPath)) {
+    return { found: false, phase_number: phaseNum };
+  }
+
+  const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
+  const milestoneContent = extractCurrentMilestone(rawContent, ctx);
+
+  const fullContent = stripShippedMilestones(rawContent);
+  const convention = resolvePhaseIdConvention(ctx);
+
+  // #2121/#2114: iterate the shared lookup-source list (exact → numeric →
+  // prefix-tolerant) so all three roadmap resolvers share one contract and a
+  // bare-number query resolves a drifted `### Phase AB-29:` heading. This
+  // preserves the #3599 exact-prefix-first and #3537 padding-tolerant behavior
+  // (both now encoded in roadmapPhaseLookupSources' ordering). A clean match
+  // (milestone or full, any source) wins immediately; a malformed_roadmap
+  // (checklist-only) candidate is surfaced only if no source finds a real
+  // heading — so a milestone checklist never blocks a full-roadmap header.
+  let malformed: PhaseSearchResult | null = null;
+  for (const source of roadmapPhaseLookupSources(phaseNum)) {
+    const milestoneResult = searchPhaseInContent(milestoneContent, source, phaseNum, convention);
+    if (milestoneResult && !milestoneResult.error) return milestoneResult;
+    const fullResult = searchPhaseInContent(fullContent, source, phaseNum, convention);
+    if (fullResult && !fullResult.error) return fullResult;
+    if (!malformed) malformed = (milestoneResult?.error ? milestoneResult : (fullResult?.error ? fullResult : null));
+  }
+
+  // #3577: no heading or checklist entry matched — fall back to a
+  // markdown-table row declaration (the same last-resort tier
+  // getRoadmapPhaseInternal gained). Zero-pad-tolerant id compare (#3572
+  // lesson: the declared form may be padded).
+  const tableHit = collectTablePhaseRows(milestoneContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum))
+    ?? collectTablePhaseRows(fullContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum));
+  if (tableHit) {
+    return { found: true, phase_number: phaseNum, phase_name: tableHit.name ?? `Phase ${tableHit.id}`, goal: null, section: tableHit.row.trim() };
+  }
+
+  return malformed ?? { found: false, phase_number: phaseNum };
+}
+
+function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRoadmapGetPhase');
+  // A sentinel id is answered as not found whether or not there is a ROADMAP.md.
+  if (!isSentinelPhaseId(stripProjectCodePrefix(phaseNum)) && !fs.existsSync(planningPaths(ctx).roadmap)) {
     output({ found: false, error: 'ROADMAP.md not found' }, raw, '');
     return;
   }
-
   try {
-    const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
-    const milestoneContent = extractCurrentMilestone(rawContent, ctx);
-
-    const fullContent = stripShippedMilestones(rawContent);
-    const convention = resolvePhaseIdConvention(ctx);
-
-    // #2121/#2114: iterate the shared lookup-source list (exact → numeric →
-    // prefix-tolerant) so all three roadmap resolvers share one contract and a
-    // bare-number query resolves a drifted `### Phase AB-29:` heading. This
-    // preserves the #3599 exact-prefix-first and #3537 padding-tolerant behavior
-    // (both now encoded in roadmapPhaseLookupSources' ordering). A clean match
-    // (milestone or full, any source) wins immediately; a malformed_roadmap
-    // (checklist-only) candidate is surfaced only if no source finds a real
-    // heading — so a milestone checklist never blocks a full-roadmap header.
-    let malformed: PhaseSearchResult | null = null;
-    for (const source of roadmapPhaseLookupSources(phaseNum)) {
-      const milestoneResult = searchPhaseInContent(milestoneContent, source, phaseNum, convention);
-      if (milestoneResult && !milestoneResult.error) {
-        output(milestoneResult, raw, milestoneResult.section);
-        return;
-      }
-      const fullResult = searchPhaseInContent(fullContent, source, phaseNum, convention);
-      if (fullResult && !fullResult.error) {
-        output(fullResult, raw, fullResult.section);
-        return;
-      }
-      if (!malformed) malformed = (milestoneResult?.error ? milestoneResult : (fullResult?.error ? fullResult : null));
-    }
-
-    // #3577: no heading or checklist entry matched — fall back to a
-    // markdown-table row declaration (the same last-resort tier
-    // getRoadmapPhaseInternal gained). Zero-pad-tolerant id compare (#3572
-    // lesson: the declared form may be padded).
-    const tableHit = collectTablePhaseRows(milestoneContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum))
-      ?? collectTablePhaseRows(fullContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum));
-    if (tableHit) {
-      output(
-        { found: true, phase_number: phaseNum, phase_name: tableHit.name ?? `Phase ${tableHit.id}`, goal: null, section: tableHit.row.trim() },
-        raw,
-        tableHit.row.trim(),
-      );
-      return;
-    }
-
-    if (malformed) {
-      output(malformed, raw, '');
-      return;
-    }
-
-    output({ found: false, phase_number: phaseNum }, raw, '');
+    const result = lookupRoadmapPhase(ctx, phaseNum);
+    output(result, raw, (result as { section?: string }).section ?? '');
   } catch (e) {
     error('Failed to read ROADMAP.md: ' + (e as Error).message);
   }
@@ -2742,6 +2736,7 @@ function cmdRoadmapAnnotateDependencies(ctx: ProjectContext, phaseNum: string | 
 
 export = {
   cmdRoadmapGetPhase,
+  lookupRoadmapPhase,
   getRoadmapPhaseWithFallback,
   cmdRoadmapAnalyze,
   cmdRoadmapMilestoneScope,

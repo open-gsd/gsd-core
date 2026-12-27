@@ -62,6 +62,7 @@ function runStep0(t, { branch, sequential, linkedWorktree = true, protectedBranc
   const script = path.join(dir, 'guard.sh');
   fs.writeFileSync(script, [
     '#!/usr/bin/env bash',
+    "GSD_WS=''", // the assignment the block's guard asks for; no workstream here
     'git() {',
     '  if [ "$1" = symbolic-ref ]; then printf "%s\\n" "refs/heads/' + branch + '"; return 0',
     '  elif [ "$1" = rev-parse ] && [ "$2" = --abbrev-ref ]; then printf "%s\\n" "' + branch + '"; return 0',

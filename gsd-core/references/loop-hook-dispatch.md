@@ -1,6 +1,6 @@
 # Loop Hook Dispatch Contract
 
-Generic reference for consuming the `--raw` JSON output of `gsd_run loop render-hooks <point>`
+Generic reference for consuming the `--raw` JSON output of `: "${GSD_WS?}"; gsd_run loop render-hooks <point> ${GSD_WS:+--ws=${GSD_WS##* }}`
 in any host-loop workflow. This document is point-agnostic — it applies to every loop
 extension point (discuss:pre, discuss:post, plan:pre, plan:post, execute:pre, execute:wave:pre,
 execute:wave:post, execute:post, verify:pre, verify:post, ship:pre, ship:post).
@@ -56,7 +56,8 @@ Dispatch the referenced unit. Exactly one of `ref.skill`, `ref.agent`, or `ref.c
   displays that prefixed id. For example, in `### Step N: skill:gsd-<name> (<capId>)`, the
   invocable id is `gsd-<name>`; the `skill:` label and capability id are not part of it. Never
   apply another prefix to the rendered heading text.
-- `ref.agent` present → dispatch via the Agent tool with `subagent_type` = `ref.agent`.
+- `ref.agent` present → dispatch via the Agent tool with `subagent_type` = `ref.agent`. Its prompt
+  carries `<workstream>GSD_WS="{GSD_WS}"</workstream>`.
   Before dispatching an agent, print the canonical liveness banner so users know silence
   is expected and do not kill a healthy agent:
 
@@ -73,7 +74,10 @@ Dispatch the referenced unit. Exactly one of `ref.skill`, `ref.agent`, or `ref.c
   record a warning, skip that hook, continue to the next entry. Only a value that has passed
   is run, with the phase number and the workstream appended (the caller's fence sets `GSD_WS`). Set `PHASE_NUMBER` to the number of the phase whose hooks are dispatched, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else skip the hook:
 
+  Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
   ```bash
+  : "${GSD_WS?}"
   gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}
   ```
 
@@ -81,8 +85,8 @@ Wait for the result before continuing to the next hook or the next step.
 
 **`supportsReviewerLanes` (optional, boolean).** A `step` entry may carry
 `supportsReviewerLanes: true` alongside `ref` (#4209). A workflow opts a step into external
-reviewer-lane dispatch by calling `gsd_run review-lane dispatch-step --cap-id <capId> --point
-<point> --explicit <slugs> ...` — `dispatch-step` resolves its OWN active hook for `<point>` (via
+reviewer-lane dispatch by calling `: "${GSD_WS?}"; gsd_run review-lane dispatch-step --cap-id <capId> --point
+<point> --explicit <slugs> ... ${GSD_WS:+--ws=${GSD_WS##* }}` — `dispatch-step` resolves its OWN active hook for `<point>` (via
 `resolveActiveHooksForPoint`, the same in-process resolver `loop render-hooks` itself calls) and
 checks whether `<capId>`'s hook carries this field before proceeding; the workflow does not
 resolve or gate on the trait itself, only passes the two flags naming which step it is. When the
@@ -157,7 +161,7 @@ step in the workflow. No output to the user is needed.
 `execute:task` exists below wave granularity — it is evaluated once per task, inside the
 `execute:wave:pre` / `execute:wave:post` bracket, immediately before that task's `read_first`
 gate. It is **not** one of the 12 points documented above, does not appear in `steps` /
-`contributions` / `gates`, and is never dispatched through `gsd_run loop render-hooks <point>` or
+`contributions` / `gates`, and is never dispatched through `: "${GSD_WS?}"; gsd_run loop render-hooks <point> ${GSD_WS:+--ws=${GSD_WS##* }}` or
 this file's `activeHooks` envelope.
 
 Instead, a capability declares task-content resolution directly in its manifest body via

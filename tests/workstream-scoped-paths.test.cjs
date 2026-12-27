@@ -516,7 +516,7 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
     }
 
     function runFence(fence, env) {
-      const prelude = `gsd_run() { node "${GSD_TOOLS}" "$@" 2>/dev/null; }\nPHASE=1; padded_phase=01; phase_dir=.planning/phases/01-x\n`;
+      const prelude = `gsd_run() { node "${GSD_TOOLS}" "$@" 2>/dev/null; }\nPHASE=1; padded_phase=01; phase_dir=.planning/phases/01-x; GSD_WS=""\n`;
       const r = runHookSeam('-c', [prelude + fence], {
         interpreter: 'bash',
         cwd: repo,

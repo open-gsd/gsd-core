@@ -216,6 +216,32 @@ function listCodebaseMapFiles(ctx: ProjectContext): string[] {
   );
 }
 
+/**
+ * The folder that holds the codebase map in force, for the readers of an existing map (#6053): the active
+ * workstream's when it holds a deciding document, else the project's (no workstream, `GSD_PROJECT` kept).
+ * The deciding documents come from the ones the caller `named`: `STRUCTURE.md` alone when it is among them
+ * (the drift baseline, which the gate reads), else any of them, else any of the seven. A document that cannot
+ * be examined counts as held, so an error is never read as "no map". `inProject` is true when the answer is
+ * outside the active scope; `shown` is the project-relative spelling the verbs print.
+ */
+function codebaseMapInForce(ctx: ProjectContext, named: readonly string[]): { dir: string; shown: string; inProject: boolean } {
+  requireProjectContext(ctx, 'codebaseMapInForce');
+  const own = path.join(planningDir(ctx), 'codebase');
+  const known = REQUIRED_CODEBASE_MAP_FILES.filter((file) => named.includes(file));
+  const some = known.length > 0 ? known : REQUIRED_CODEBASE_MAP_FILES;
+  const deciding = known.includes('STRUCTURE.md') ? ['STRUCTURE.md'] : some;
+  const holds = deciding.some((file) => {
+    try {
+      fs.lstatSync(path.join(own, file));
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code !== 'ENOENT';
+    }
+  });
+  const dir = holds ? own : path.join(planningDir(ctx, null), 'codebase');
+  return { dir, shown: toPosixPath(path.relative(ctx.projectRoot, dir)), inProject: dir !== own };
+}
+
 function getMapReadiness(hasCompleteMap: boolean, hasFastMap: boolean): MapReadiness {
   if (hasCompleteMap) return 'complete';
   if (hasFastMap) return 'fast';
@@ -440,6 +466,7 @@ export = {
   REQUIRED_CODEBASE_MAP_FILES,
   FAST_CODEBASE_MAP_FILES,
   buildOnboardProjection,
+  codebaseMapInForce,
   hasCodeFilesInternal,
   hasPackageFileInternal,
   listCodebaseMapFiles,

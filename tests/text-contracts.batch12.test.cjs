@@ -3185,7 +3185,7 @@ describe('a gaps_found verdict takes back the compliance mark (#7233)', () => {
     ['the fingerprint command ahead of the write', VERIFIER, swap('\n<output>\n', '\n<output>\ngsd_run query verification.fingerprint {phaseDir}\n'), /the write must come before the fingerprint command/],
     ['the commit no longer limited to gaps_found', STEP, swap('[ "$STATUS" = "gaps_found" ] && ', ''), /the status-read fence must end by committing VALIDATION\.md/],
     ['the failed-commit warning gone', STEP, eraseAll('WARNING: VALIDATION.md was not committed'), /a failed commit must be visible/],
-    ['the commit stderr redirected', STEP, swap('after gaps found" --files', 'after gaps found" 2>/dev/null --files'), /the commit's stderr must not be redirected/],
+    ['the commit stderr redirected', STEP, swap('after gaps found" ${GSD_WS:+--ws=${GSD_WS##* }} --files', 'after gaps found" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null --files'), /the commit's stderr must not be redirected/],
     ['the step writing the mark itself', STEP, swap('<step name="verifier_dispatch">', '<step name="verifier_dispatch">\ngsd_run query frontmatter.set x'), /the shared step writes nothing itself/],
   ]) {
     test(`${rel}: ${label}`, (t) => {

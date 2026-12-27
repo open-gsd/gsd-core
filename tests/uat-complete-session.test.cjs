@@ -1982,6 +1982,17 @@ describe('#6390 refusals leave the file untouched', () => {
     assert.equal(refusalOf(record(s.dir, [])), R().INVALID_UAT_PATH);
   });
 
+  // The inputs of the call are checked before any file is opened, so a call without one never answers "file not found".
+  for (const [name, args, refusal] of [
+    ['a flag where the file belongs', ['--result', 'pass'], 'INVALID_UAT_PATH'],
+    ['no --result', ['no-such-UAT.md', '1'], 'INVALID_FLAGS'],
+  ]) {
+    test(`${name} is refused as a missing input`, (t) => {
+      const s = setup(t, BASE);
+      assert.equal(refusalOf(record(s.dir, args)), R()[refusal]);
+    });
+  }
+
   test('a missing file is refused', (t) => {
     const s = setup(t, BASE);
     const r = record(s.dir, ['.planning/phases/05-auth/missing-UAT.md', '1', '--result', 'pass']);

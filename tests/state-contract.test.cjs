@@ -351,11 +351,14 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
       '# Project State', '',
       '(no recognized labels here)',
     ]);
+    const stateMd = path.join(planningDirOf(tmpDir), 'STATE.md');
+    const before = fs.readFileSync(stateMd, 'utf-8');
     const result = runGsdTools(['state', 'planned-phase', '--phase', '3', '--name', 'Polish', '--plans', '1'], tmpDir);
-    assert.ok(result.success, `planned-phase fixture must genuinely succeed: ${result.error}`);
-    const output = JSON.parse(result.output);
-    assert.deepStrictEqual(output.updated, [], 'expected a genuine no-op (zero recognized Current Position labels)');
-    assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), false, 'a no-op transition must not publish state.json');
+    // #7461 row 6: a file with no line for the phase is refused, not answered with a no-op.
+    assert.strictEqual(result.success, false);
+    assert.match(result.error, /state planned-phase refused/);
+    assert.strictEqual(fs.readFileSync(stateMd, 'utf-8'), before);
+    assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), false, 'a refused transition must not publish state.json');
   });
 
   test('beginPhaseNoOpDoesNotPublish', (t) => {
@@ -368,11 +371,14 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
       '',
     ].join('\n'));
     // No `--plans`: with it, a STATE.md that has nowhere to record the count is refused (#6399) rather than no-op'd.
+    const stateMd = path.join(planningDirOf(tmpDir), 'STATE.md');
+    const before = fs.readFileSync(stateMd, 'utf-8');
     const result = runGsdTools(['state', 'begin-phase', '--phase', '3', '--name', 'Polish'], tmpDir);
-    assert.ok(result.success, `begin-phase fixture must genuinely succeed: ${result.error}`);
-    const output = JSON.parse(result.output);
-    assert.deepStrictEqual(output.updated, [], 'expected a genuine no-op (zero recognized body fields)');
-    assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), false, 'a no-op transition must not publish state.json');
+    // #7461 row 6: a file with no line for the phase is refused, not answered with a no-op.
+    assert.strictEqual(result.success, false);
+    assert.match(result.error, /state begin-phase refused/);
+    assert.strictEqual(fs.readFileSync(stateMd, 'utf-8'), before);
+    assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), false, 'a refused transition must not publish state.json');
   });
 
   // Additional no-op path found while auditing `state advance-plan`

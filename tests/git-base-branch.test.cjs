@@ -576,6 +576,7 @@ function writeProtectedBranchWarningScript(prefix, bash) {
   fs.writeFileSync(scriptPath, [
     '#!/usr/bin/env bash',
     'set -eu',
+    "GSD_WS=''", // the assignment the step's guard asks for; no workstream here
     'git() {',
     '  if [ "$#" -ne 2 ] || [ "$1" != branch ] || [ "$2" != --show-current ]; then',
     '    printf "unexpected git invocation\\n" >&2',
@@ -1276,6 +1277,7 @@ function writeExecutorGuardScript(prefix, bash, { branch, headRef, isWorktree, q
   const scriptPath = path.join(scriptDir, 'guard.sh');
   fs.writeFileSync(scriptPath, [
     '#!/usr/bin/env bash',
+    "GSD_WS=''", // the assignment the block's guard asks for; no workstream here
     'git() {',
     '  if [ "$1" = symbolic-ref ]; then',
     headRef === 'DETACHED'
@@ -2597,7 +2599,7 @@ function runHandleBranchingStep(bash, cwd, branchName) {
   // and steers the step into its dirty-tree fallback path.
   const scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-2916-step-'));
   const scriptPath = path.join(scriptDir, 'handle-branching.sh');
-  const script = `#!/usr/bin/env bash\nset -uo pipefail\nBRANCH_NAME="${branchName}"\n${bash}\n`;
+  const script = `#!/usr/bin/env bash\nset -uo pipefail\nGSD_WS=''\nBRANCH_NAME="${branchName}"\n${bash}\n`;
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   try {
     // Bash FAN-OUT (a sequence of git commands under one `bash` interpreter),

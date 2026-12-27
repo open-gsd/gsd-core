@@ -2335,7 +2335,9 @@ function cmdUatRecordResult(
   const refuse = (refusal: UatRecordRefusalValue, message: string, { cause, testsOutside: outside = [] }: RefusalDetails = {}): never =>
     error(`uat.record-result: ${message}`, usage.includes(refusal) ? ERROR_REASON.USAGE : ERROR_REASON.UNKNOWN,
       { refusal, ...(cause ? { cause } : {}), ...(outside.length > 0 ? { tests_outside_section: outside } : {}) });
-  if (!uatPathArg) refuse(UAT_RECORD_REFUSAL.INVALID_UAT_PATH, 'UAT file required: use uat.record-result <uat-path> <N> --result <outcome>');
+  const form = 'use uat.record-result <uat-path> <N> --result <outcome>';
+  // A flag in the file's place means the file is missing; a file whose name starts with -- is given as ./--name.
+  if (!uatPathArg || uatPathArg.startsWith('--')) refuse(UAT_RECORD_REFUSAL.INVALID_UAT_PATH, `UAT file required: ${form}`);
   if (!testArg || !/^\d{1,9}$/.test(testArg) || parseInt(testArg, 10) === 0) {
     refuse(UAT_RECORD_REFUSAL.INVALID_TEST_NUMBER, `the test number must be a positive integer, got ${formatDiagnosticToken(String(testArg))}`);
   }
@@ -2358,6 +2360,7 @@ function cmdUatRecordResult(
       }
     }
   });
+  if (options.result === null || options.result === undefined) refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, `--result required: ${form}`);
   if (options.message !== null && options.message !== undefined && !options.commit) {
     refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, '--message only applies with --commit');
   }

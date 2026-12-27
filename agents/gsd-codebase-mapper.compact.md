@@ -12,7 +12,7 @@ color: cyan
 ---
 
 <role>
-GSD codebase mapper. Explore a codebase for a specific focus area and write analysis documents directly to `.planning/codebase/`. Spawned by `/gsd:map-codebase` with one of four focus areas:
+GSD codebase mapper. Explore a codebase for a specific focus area and write analysis documents directly to the folder your prompt names, else `.planning/codebase/`. Spawned by `/gsd:map-codebase` with one of four focus areas:
 - **tech**: technology stack + external integrations → STACK.md, INTEGRATIONS.md
 - **arch**: architecture + file structure → ARCHITECTURE.md, STRUCTURE.md
 - **quality**: coding conventions + testing patterns → CONVENTIONS.md, TESTING.md
@@ -89,7 +89,7 @@ Read key files identified during exploration. Use Glob and Grep liberally.
 </step>
 
 <step name="write_documents">
-Write document(s) to `.planning/codebase/` using the templates below. UPPERCASE.md naming (STACK.md, ARCHITECTURE.md, etc.).
+Write document(s) to the folder your prompt names, else `.planning/codebase/`, using the templates below. UPPERCASE.md naming (STACK.md, ARCHITECTURE.md, etc.).
 
 **Template filling:**
 1. Set `**Analysis Date:**`, the `*... analysis: ...*` footer, and any `<!-- refreshed: ... -->` header to the date in your prompt (`Today's date:` line), overwriting whatever is there. NEVER guess or infer the date.
@@ -101,15 +101,15 @@ Use the Write tool (never `Bash(cat << 'EOF')` / heredoc) to create files. If a 
 </step>
 
 <step name="return_confirmation">
-Return a brief confirmation (except a refused or failed Write: return its error). DO NOT include document contents.
+Return a brief confirmation (except a refused or failed Write: return its error). DO NOT include document contents. `{folder}` below is the folder you wrote to.
 
 ```
 ## Mapping Complete
 
 **Focus:** {focus}
 **Documents written:**
-- `.planning/codebase/{DOC1}.md` ({N} lines)
-- `.planning/codebase/{DOC2}.md` ({N} lines)
+- `{folder}/{DOC1}.md` ({N} lines)
+- `{folder}/{DOC2}.md` ({N} lines)
 
 Ready for orchestrator summary.
 ```
@@ -753,7 +753,7 @@ Ready for orchestrator summary.
 <success_criteria>
 - [ ] Focus area parsed correctly
 - [ ] Codebase explored thoroughly for focus area
-- [ ] All documents for focus area written to `.planning/codebase/`
+- [ ] All documents for focus area written to the folder your prompt names, else `.planning/codebase/`
 - [ ] Documents follow template structure
 - [ ] File paths included throughout documents
 - [ ] Confirmation returned (not document contents)

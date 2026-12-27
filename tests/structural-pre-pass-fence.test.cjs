@@ -44,7 +44,7 @@ function runPass(t, fallowBody, scope = 'phase') {
     fence('FALLOW_JSON_PATH='),
     'printf \'JSON_PATH=%s\\n\' "$FALLOW_JSON_PATH"',
   ].join('\n');
-  const result = runHook('-c', [script], { interpreter: 'bash', cwd: dir });
+  const result = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: { ...process.env, GSD_WS: '' } });
   requireExited(result, 'structural pre-pass');
   // Empty lines stay but the last: an empty argument must show.
   // printf ends every argument with a newline, so the split leaves one empty string after the last.
@@ -81,7 +81,7 @@ describe('#7473 structural pre-pass fences run as written', { skip: process.plat
     // Named by its variable: the launcher fence before it has an `if [ -z` of its own.
     const body = fence('if [ -z "$FALLOW_BIN" ]');
     for (const [bin, printed] of [['', true], ['/x/fallow', false]]) {
-      const result = runHook('-c', [`FALLOW_BIN='${bin}'\n${body}`], { interpreter: 'bash' });
+      const result = runHook('-c', [`FALLOW_BIN='${bin}'\n${body}`], { interpreter: 'bash', env: { ...process.env, GSD_WS: '' } });
       requireExited(result, 'missing-binary check');
       assert.equal(result.stdout.includes('fallow is enabled but no binary was found'), printed, result.stderr);
       assert.ok(!result.stdout.includes('"'), `no literal quote reaches the message: ${result.stdout}`);

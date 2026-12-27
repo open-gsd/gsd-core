@@ -136,7 +136,10 @@ The phase-level sentinel (written by the "Resolve ISOLATION" step, before any pe
 
 A block that stopped because `gsd_run` is missing is run again with the launcher line; the plan is not dispatched before that.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 # In a new shell, first copy here the whole line of the Part 1 bash block (above) that starts with _GSD_SHIM_NAME=.
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: put the launcher line of the Part 1 block above this block" >&2; exit 1; }
 if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]; then
@@ -148,7 +151,7 @@ if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]; then
   # answer's `decidedAt`, and `--renew-held` keeps it so this plan's record does
   # not restart the hold; the intersection only runs when USE_WORKTREES was not
   # already false, so its own degrade is always a new decision.
-  gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation none ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} >/dev/null 2>&1 || true
+  gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation none ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
 elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
   # No plan-level override — re-resolve normally, still scoped to this plan,
   # so the sentinel's `plan` field always matches the plan about to dispatch.
@@ -159,7 +162,7 @@ elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
   # whatever the phase-level ISOLATION is. Otherwise the plan's isolation is the host's, unchanged.
   # Read only `executorRuntime` and `fallback` from PLAN_DISPATCH: its `isolation` can be a held `none`
   # (#4904) that the force below replaces in the record the guard enforces.
-  PLAN_DISPATCH_JSON=$(gsd_run query dispatch-isolation --json --phase "${PHASE_NUMBER:-}" --plan "$plan_id") || PLAN_DISPATCH_JSON=""
+  PLAN_DISPATCH_JSON=$(gsd_run query dispatch-isolation --json --phase "${PHASE_NUMBER:-}" --plan "$plan_id" ${GSD_WS:+--ws=${GSD_WS##* }}) || PLAN_DISPATCH_JSON=""
   # #4904: this plan decided `true`, so an earlier `none` of its own must not stand: the plain
   # query above holds it, and the guard would then allow a dispatch that omits the flag, past the
   # hold's ten minutes too (an aged `none` governs its own plan). Re-record with the host's declared
@@ -171,11 +174,11 @@ elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
   # `none`, keeps the plain record.
   _PLAN_CAPABILITY=""
   if [ -n "${plan_id:-}" ]; then
-    _PLAN_CAPABILITY=$(gsd_run query inspect-dispatch-isolation --raw 2>/dev/null) || _PLAN_CAPABILITY=""
+    _PLAN_CAPABILITY=$(gsd_run query inspect-dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || _PLAN_CAPABILITY=""
     [ "$_PLAN_CAPABILITY" = "none" ] && _PLAN_CAPABILITY=""
   fi
   if [ -n "$_PLAN_CAPABILITY" ]; then
-    gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation "$_PLAN_CAPABILITY" >/dev/null 2>&1 || true
+    gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation "$_PLAN_CAPABILITY" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
   fi
   printf 'PLAN_DISPATCH=%s\n' "$PLAN_DISPATCH_JSON"
 fi

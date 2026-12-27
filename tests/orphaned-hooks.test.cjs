@@ -329,7 +329,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     });
   }
 
-  test('#338 move: a second spelling of a GSD hook is a second hook, and both stay', (t) => {
+  test('#338 move: a shared call the local file holds under another spelling is not added beside it', (t) => {
     const root = installedTree(t);
     const update = gsdCommand(root, 'gsd-check-update.js');
     const other = `node "${path.join(root, '.claude', 'hooks', 'gsd-check-update.js')}"`;
@@ -339,7 +339,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
 
     reinstall(root);
 
-    assert.strictEqual(scriptCount(readJson(localPath(root)), 'gsd-check-update.js'), 2);
+    assert.strictEqual(scriptCount(readJson(localPath(root)), 'gsd-check-update.js'), 1);
     assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { SessionStart: [shape(sessionGroup(USER))] });
   });
 
@@ -610,7 +610,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
 
   for (const { name, spelled, expected } of [
     { name: 'the installed command', spelled: (root, installed) => installed, expected: 1 },
-    { name: 'another spelling', spelled: (root) => `node "${path.join(root, '.claude', 'hooks', 'gsd-context-monitor.js')}"`, expected: 2 },
+    { name: 'another spelling', spelled: (root) => `node "${path.join(root, '.claude', 'hooks', 'gsd-context-monitor.js')}"`, expected: 1 },
   ]) {
     test(`a context monitor without a matcher, ${name}, put back twice stays at ${expected}`, (t) => {
       const root = installedTree(t);
@@ -999,10 +999,11 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
         settings.hooks.PreToolUse = [structuredClone(kept)];
         const { command: written, shell } = installed.hooks[0];
         // #3981: the installer raises the old budget of a blocking guard, which `present` has, to the current one.
+        // A call that is not this install's (the other installation here has no file) keeps its own (#7539).
         const raised = { ...present, timeout: installed.hooks[0].timeout };
         const expected = form.own
           ? [{ matcher: installed.matcher, hooks: [{ ...raised, command: written, ...(shell && { shell }) }] }]
-          : [{ ...kept, hooks: [raised, installed.hooks[0]] }];
+          : [{ ...kept, hooks: [present, installed.hooks[0]] }];
 
         for (const round of [1, 2, 3]) {
           registerGlobal(targetDir, settings, { platform: 'win32', runtime });
