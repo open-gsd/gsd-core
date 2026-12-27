@@ -1237,6 +1237,10 @@ values derived from its `*_COMMAND_ALIASES` table, in order, and each router mus
 reference its own list. The surface is enumerated once in
 `scripts/lib/alias-drift-families.cjs`.
 
+### Naming a command (ADR-4909 D5)
+
+Write a command as `/gsd:<command>` in shipped content and hooks. The installer rewrites it to the form the runtime registers (`/gsd-`, `$gsd-` or `/skill:gsd-`). Runtime code under `src/` formats a command when it runs, with `formatGsdSlash`, and data holds the authoring token; the ESLint rule `local/no-literal-command-form` rejects a literal there, in `gsd-core/bin`, `bin/` and `hooks/`. `scripts/lint-install-rewrite.cjs`, run by `npm run lint:installs` (part of `npm run lint:ci`), installs every runtime and reports the file, line, found form and expected form. It also reports each `@`-ref and named template or reference file that an installed tree does not hold (`dangling_ref`, `dangling_file`), with the cells that lack it: point at a file the install ships, in a `~/.claude/gsd-core/...` or skill-relative spelling. The installer sets the reads of `workflow.use_worktrees` and `runtime` per runtime by their exact form, so one it does not recognize is reported too (`unrecognized_setting_read`): keep `--raw`, then the workstream forward, then `2>/dev/null || echo "<fallback>"`. It needs `npm run build:lib` first and builds the hooks itself.
+
 ### Editing shipped content (gsd-core/workflows, references, templates, contexts, agents/, commands/gsd/)
 
 Editing the content of a copied shipped file — a `gsd-core/workflows/*.md`, an agent, a
@@ -1487,6 +1491,69 @@ commit picks up.
 `gsd-core/workflows/`, `gsd-core/references/`, `agents/`, `commands/` and `skills/`. Each finding is
 printed as `file:line: rule reason: detail`.
 
+**R1 to R3b, `gsd-tools` calls in shell fences.** Each call is compared with
+[`docs/CLI-SURFACE-MANIFEST.json`](docs/CLI-SURFACE-MANIFEST.json), which is generated from
+`src/cli-surface.cts`.
+
+| Reason | Fix |
+|---|---|
+| `unknown_verb` | Use a verb the manifest lists. |
+| `unknown_flag` | Use a flag of that verb, or declare it ([how to](docs/how-to/declare-a-gsd-tools-flag.md)). Before the verb only the global flags exist. |
+| `missing_required_input` | Pass the flag or the positional words the message names. |
+| `missing_workstream_forward` | The file holds a workstream and the verb depends on it: pass it as shown below. |
+| `unbound_workstream_forward` | The fence expands `GSD_WS`, or another name it does not take from it, without the variable being set: add the guard below before the first use, or set it from a value at the top level of this block (for a condition: `GSD_WS="${N:+--ws $N}"`). `GSD_WS=""`, `GSD_WS="${GSD_WS:-}"` and `${GSD_WS:=}` set nothing, and the last assignment before the call decides. |
+| `unstripped_workstream_forward` | `GSD_WS` holds `--ws <name>`, and the form passes all of it as the name, so the call always fails: strip it as shown below. |
+| `unsplit_workstream_forward` | zsh passes `${GSD_WS:+$GSD_WS}`, `$GSD_WS`, `"${GSD_WS}"` and `${GSD_WS:+--ws $GSD_WS}` as one word: use the form below. |
+| `workstream_sentence_missing` | The file guards `GSD_WS` without saying what to put in it: add the sentence below. |
+| `placeholder_in_call` | `{GSD_WS}` fills a prompt, not a shell line, as an argument or as the value of `GSD_WS` in a shell fence. |
+
+A call passes the workstream as `${GSD_WS:+--ws=${GSD_WS##* }}` (or with `##*[[:space:]]`). A literal `--ws <name>`
+is allowed too.
+
+A fence that expands `GSD_WS` sets it from a value, or starts with the guard:
+
+```bash
+: "${GSD_WS?}"
+```
+
+A test for unset that exits (`[[ -z "${GSD_WS+x}" ]]` then `exit`) counts as the guard. It has to run in the
+block's own shell: at the top level, not in `$( )`, a pipe, a subshell, a function or a condition, not behind `!`,
+not in single quotes, not after `GSD_WS="${GSD_WS:-}"`, and before the calls on its line.
+
+A file with a guard holds this sentence, word for word:
+
+> Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
+It counts as a sentence of its own in prose: in a paragraph, a list item or a quote, at its start or after a
+sentence that ends with `.`, `!` or `?`. It does not count in the frontmatter, in a fence, in indented code, in an
+HTML comment or inside a longer sentence.
+
+Another variable counts when the fence assigns it from a value that starts with a `GSD_WS` expansion, with `GSD_WS`
+set or guarded there, or when it is passed in a form that is loud when empty (`--ws "$X"`, `--ws=$X`).
+
+A verb built at run time is not judged, a call that passes `"$@"` or `$ARGUMENTS` is not judged for
+missing inputs (a flag variable such as `$WAVE_PARAM` hides only its flags), and untagged fences are not read.
+
+**Call-site flags.** The flags of `check predicate` that the manifest marks as call-site flags
+(`--phase-dir`, `--phase-number`, `--phase-req-ids`) take the quoted variable named like the flag
+(`--phase-dir "${PHASE_DIR}"`), a `{…}` or `<…>` placeholder, or one command substitution, and nothing else;
+outside shell fences also an ellipsis. A verb with such flags is judged wherever a text writes it with a flag,
+also in prose and in other fences; a bare mention of the verb is not.
+
+**Commands in inline code.** A `gsd_run` command in inline code that has an argument is judged like one in a
+fence: by R1 to R3b, and by R4 for the variables it reads. A verb written without arguments is only a mention
+and is not judged. An ellipsis (`...` or `…`) that stands alone leaves words out, so the command is judged by
+R3b only; an ellipsis as the value of a flag (`--flag ...`) leaves out only that value. A command in inline code that expands `GSD_WS`
+runs in a shell of its own, so it starts with the guard as well (`` `: "${GSD_WS?}"; gsd_run …` ``), or it is
+`unbound_workstream_forward`. In a file that holds a workstream, a command in it that calls a verb that depends
+on the workstream passes it, or it is `missing_workstream_forward` (a bad form is reported as in a fence).
+
+**R4, `noncanonical_binding`:** every assignment of `PHASE_ARG` that the shell reader finds stands on a line
+that is one of the shared derivation forms in `CANONICAL_FORMS` (an assignment written before a command
+counts too), or is `QUOTE_FORM` (the quote-strip line,
+which gives no value by itself), both in `scripts/lib/shipped-bindings.cjs`. Copy the form that matches how
+the command receives the phase. Indentation and runs of blanks may differ.
+
 **R4, `unassigned_variable`:** a shell fence (`bash`, `sh`, `shell`, `zsh`) reads a variable that
 nothing in the file gives a value. The shell expands it to the empty string and the command runs on
 with it. Give it a value earlier in the same file, in one of these ways:
@@ -1516,12 +1583,35 @@ variables that need no binding; there is no allowlist, and a value GSD computes 
   agent runtime markers). Read it in `[ -n … ]`, `[ -z … ]` or `[[ … ]]`, and freely after such a
   test of the same name in the same fence. Any other unguarded read is a finding.
 
-What the rule cannot see: a name used without `$` in arithmetic (`(( N + 1 ))`), a read inside
-`bash -c '…'`, and whether an assignment runs (one inside `if` or after `&&` counts). It does not read
-untagged fences or inline code, and it cannot tell whether the reader carried a value from one block
-to the next.
+`PHASE_ARG` is the exception: `${PHASE_ARG:-}` is a finding when nothing sets it, because an empty phase
+reads like a missing one.
 
-**R7, commands in shell fences** (`bash`, `sh`, `shell`, `zsh`):
+A script for a child shell (`-c` in any quoting, a heredoc or a here-string) runs in a shell of its own. A
+name it reads must be set in that script, exported before (`export`, `declare -x`, `set -a`; `export -n` and
+`declare +x` take an export back, `unset` does not), or passed in front of the
+command (`X="$X" bash -c '…'`). `PHASE_ARG` goes to a child shell by `export PHASE_ARG`: a prefix is an
+assignment of it, and no canonical form. The scripts of `eval` and `trap` read the block's own variables.
+
+What the rule cannot see: a name used without `$` in arithmetic (`(( N + 1 ))`), and whether an
+assignment runs (one inside `if` or after `&&` counts). It does not read untagged fences, and it cannot
+tell whether the reader carried a value from one block to the next. It also does not read:
+
+- a child's `\$X` when the same script also expands `$X` outside;
+- the words of `eval` or `trap` that hold a `$(…)`;
+- a heredoc or here-string written before the shell's name (`<<E bash`);
+- a script that reaches a shell through a pipe or `source <(…)`;
+- where a `set -a` or an `unset` runs: a `set -a` in a subshell, function or `if` counts, and no `unset`
+  ends an export;
+- an assignment of `PHASE_ARG` in the script of a `trap`.
+
+The presence check of the predicate gates (`predicate-gate-dispatch-4483`) sees the text of a call, so one
+inside `echo` or `if false` counts.
+
+**R7, commands in shell fences** (`bash`, `sh`, `shell`, `zsh`). `grep -P` and `timeout <duration>` are
+also reported in the rest of the text: in prose, inline code, comments, heredocs and other fences. There
+they are found where a command can start (the start of a line or of inline code, after a separator or an
+opening keyword), not in the middle of a sentence. In a shell fence a `grep` the shell reader parsed is
+judged by the reader; the text pattern covers what it does not read.
 
 | Reason | Fix |
 |---|---|
@@ -1568,6 +1658,23 @@ instead. A template that takes no arguments carries no block.
 
 **R9, `unreachable_workflow`:** reference the workflow from a command, agent or skill, directly or
 through a workflow one of them reaches, or delete it.
+
+**R5 and R6, `@` pointers and named files.** These are judged on the installed trees by
+`npm run lint:installs`, not by this script. A pointer that names no installed file is a `dangling_ref`, for
+example `@…/references/tdd.md/extra` or a directory. Write the file's exact path and put nothing after it.
+
+- In an `<execution_context>` block every line that starts with `@` is a pointer. It runs to the next
+  blank, less closing punctuation, and names a file inside the install: a path outside it, `{name}`, `*`,
+  `$X` and `.planning/` are findings. The opening tag starts its line, with only comments and the first
+  pointer after it; a closing tag closes the block whatever follows it.
+- Elsewhere a pointer also ends at a quote, a backtick or a square bracket, and is whole there. One that
+  `(`, `)`, `|`, `,`, `;` or a backslash ends and that goes on right after it (`tdd.md,nope`, `tdd.md)x`,
+  `tdd.md(x)`) is not whole.
+  `@a.md, then`, `(@a.md)` and `@a.md,@b.md` are fine.
+- A file that the text itself writes is no finding: by a redirect, or as in "write it to
+  continuation-prompt.md" and "Save the prompt in foo-prompt.md", verb and name on one line. A verb directly
+  after "never", "not", "don't" or "cannot" writes nothing, and a pointer of an execution context is judged
+  anyway.
 
 The only exemption is `# gsd-scan-ignore: #NNN` (a number from 1 up, or a URL with a host) on the
 finding's own line, for a deliberate counter-example. A marker without that reference is a finding on

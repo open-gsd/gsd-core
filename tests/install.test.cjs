@@ -5968,10 +5968,8 @@ describe('bug #505: dead SDK verification subsystem removed from bin/install.js'
  * /gsd:<cmd> command literals because the hook-copy loop in install.js had
  * no /gsd: → /gsd- rewrite for the claude runtime.
  *
- * Fix: the `.js` branch of the hook-copy loop now applies
- * `content.replace(/gsd:/gi, 'gsd-')` when
- * `shouldNormalizeHyphenNamespaceInAgentBody(runtime)` is true (covers
- * claude, qwen, hermes).
+ * Fix: the `.js` branch of the hook-copy loop applies the command rewrite
+ * (since #6054 `rewriteCommandForms`, for every runtime).
  *
  * Test plan:
  *   1. Claude install to tmp prefix — installed .js hook files must contain
@@ -6066,6 +6064,16 @@ function nonCommentLines(content) {
  */
 function colonRefs(content) {
   return nonCommentLines(content).filter(line => /\/gsd:/.test(line));
+}
+
+/** The string and template literals that name a known command as `gsd:<cmd>`. */
+function commandLiterals(content) {
+  const names = new Set(require('../gsd-core/bin/lib/command-roster.cjs').readGsdCommandNames());
+  return require('espree')
+    .tokenize(content, { ecmaVersion: 'latest' })
+    .filter((token) => token.type === 'String' || token.type === 'Template')
+    .filter((token) => [...token.value.matchAll(/gsd:([a-z0-9-]+)/g)].some((m) => names.has(m[1])))
+    .map((token) => token.value);
 }
 
 // ---------------------------------------------------------------------------
@@ -6228,7 +6236,11 @@ describe('bug #376 — Suite 2: Cursor install still rewrites /gsd: → /gsd- (r
       // Skip infrastructure files whose /gsd: strings are intentional (see above).
       if (INFRA_BASENAMES.has(path.basename(full))) continue;
       const content = fs.readFileSync(full, 'utf-8');
-      const badLines = colonRefs(content);
+      // #6054: gsd-core/bin is copied as the source tree, so its comments keep the
+      // authoring form. What a user can be shown there is a string or a template.
+      const badLines = rel.split(path.sep).join('/').startsWith('gsd-core/bin/')
+        ? commandLiterals(content)
+        : colonRefs(content);
       if (badLines.length > 0) {
         offenders.push({ rel, lines: badLines });
       }
@@ -6237,10 +6249,23 @@ describe('bug #376 — Suite 2: Cursor install still rewrites /gsd: → /gsd- (r
     assert.deepEqual(
       offenders,
       [],
-      'Cursor-installed .js files must not contain /gsd:<cmd> colon refs. ' +
-      'The existing Cursor branch in copyWithPathReplacement must still apply /gsd:/gi → gsd- rewrite. ' +
+      'Cursor-installed .js files must not contain /gsd:<cmd> colon refs a user can be shown. ' +
       'Offenders: ' + JSON.stringify(offenders, null, 2),
     );
+  });
+
+  test('2b control: the bin reader sees a string and a template, not a comment, a mark or a pattern', () => {
+    const source = [
+      '#!/usr/bin/env node',
+      '// see /gsd:undo',
+      '/** Used by /gsd:undo. */',
+      'const re = /\\/gsd:undo/;',
+      'const mark = "<!-- gsd:section -->";',
+      'const a = "run /gsd:undo";',
+      'const b = `run gsd:quick ${a}`;',
+    ].join('\n');
+
+    assert.deepEqual(commandLiterals(source), ['"run /gsd:undo"', '`run gsd:quick ${']);
   });
 
   test('2c: Cursor install creates a hooks/ directory with only Cursor-specific managed hooks', () => {
@@ -6328,50 +6353,6 @@ describe('bug #376 — Suite 3: hooks/ source files are unchanged by install', (
   });
 });
 
-// ---------------------------------------------------------------------------
-// Suite 4 — Pure-function: shouldNormalizeHyphenNamespaceInAgentBody covers claude
-// ---------------------------------------------------------------------------
-describe('bug #376 — Suite 4: shouldNormalizeHyphenNamespaceInAgentBody covers claude', () => {
-  const install = require(INSTALL_PATH);
-
-  test('4a: shouldNormalizeHyphenNamespaceInAgentBody is exported', () => {
-    assert.strictEqual(
-      typeof install.shouldNormalizeHyphenNamespaceInAgentBody,
-      'function',
-      'install.js must export shouldNormalizeHyphenNamespaceInAgentBody',
-    );
-  });
-
-  test('4b: claude is in the hyphen-namespace set', () => {
-    assert.strictEqual(
-      install.shouldNormalizeHyphenNamespaceInAgentBody('claude'),
-      true,
-      'claude must be a hyphen-namespace runtime',
-    );
-  });
-
-  test('4c: qwen is in the hyphen-namespace set', () => {
-    assert.strictEqual(
-      install.shouldNormalizeHyphenNamespaceInAgentBody('qwen'),
-      true,
-    );
-  });
-
-  test('4d: hermes is in the hyphen-namespace set', () => {
-    assert.strictEqual(
-      install.shouldNormalizeHyphenNamespaceInAgentBody('hermes'),
-      true,
-    );
-  });
-
-  test('4e: gemini is NOT in the hyphen-namespace set', () => {
-    assert.strictEqual(
-      install.shouldNormalizeHyphenNamespaceInAgentBody('gemini'),
-      false,
-      'gemini intentionally keeps colon namespace and must not be in the hyphen set',
-    );
-  });
-});
   });
 }
 
@@ -7478,6 +7459,10 @@ const { INSTALL_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeou
 
 const INSTALL = path.join(__dirname, '..', 'bin', 'install.js');
 
+// The shipped, unstamped read of workflow.use_worktrees, with the workstream it forwards (#6053).
+const UNSTAMPED_WORKTREES_READ =
+  'config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true"';
+
 /**
  * Run a real install into a temp config dir and return the emitted
  * execute-phase.md content.
@@ -7531,7 +7516,7 @@ test('real install: codex-emitted execute-phase.md resolves runtime=codex and le
     'codex install stamped use_worktrees=false, which pre-empts the dispatch.isolation negotiation for a host that declares orchestrator-worktree (#2652)',
   );
   assert.ok(
-    c.includes('config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"'),
+    c.includes(UNSTAMPED_WORKTREES_READ),
     'codex install lost the unstamped use_worktrees read — the isolation gate has nothing left to negotiate',
   );
   assert.ok(
@@ -7617,7 +7602,7 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
     // the harness flag would then be empty for a reason unrelated to the flag.
     const quick = readFileNormalized(path.join(dir, 'gsd-core', 'workflows', 'quick.md'));
     assert.ok(
-      quick.includes('config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"'),
+      quick.includes(UNSTAMPED_WORKTREES_READ),
       'cursor-emitted quick.md lost the unstamped use_worktrees read — the isolation negotiation is pre-empted at install time (#2652)',
     );
 
@@ -7666,6 +7651,8 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
       const script = [
         'set -u',
         `gsd_run() { node ${JSON.stringify(tools)} "$@"; }`,
+        // The emitted blocks guard it: this run names no workstream.
+        "GSD_WS=''",
         'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")',
         'RUNTIME=$(gsd_run query config-get runtime --default cursor --raw 2>/dev/null || echo "cursor")',
         resolveBlock,
@@ -7786,7 +7773,7 @@ test('real install: claude-emitted execute-phase.md keeps claude default + workt
     'claude default changed in claude install',
   );
   assert.ok(
-    c.includes('config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"'),
+    c.includes(UNSTAMPED_WORKTREES_READ),
     'claude worktrees default changed (should still be true)',
   );
   assert.ok(

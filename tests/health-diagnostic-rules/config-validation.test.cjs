@@ -446,7 +446,7 @@ describe('W016 — workflow.ai_integration_phase absent', () => {
         code: 'W016',
         severity: SEVERITY.WARNING,
         message:
-          'config.json: workflow.ai_integration_phase absent (defaults to enabled — run /gsd-ai-integration-phase before planning AI system phases)',
+          'config.json: workflow.ai_integration_phase absent (defaults to enabled — run {cmd:ai-integration-phase} before planning AI system phases)',
         remedy: { action: REMEDY_ACTION.ADD_AI_INTEGRATION_PHASE_KEY, risk: REMEDY_RISK.NONE, args: {} },
       },
     ]);

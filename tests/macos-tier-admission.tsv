@@ -54,6 +54,7 @@ tests/claude-md-path.test.cjs	baseline (#6551)
 tests/claude-md.test.cjs	baseline (#6551)
 tests/claude-orchestration-4747.test.cjs	baseline (#6551)
 tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compares real git status paths with the primary checkout's files, so path case and separators are real OS signal
+tests/cli-declared-inputs.test.cjs	#6053: joins the tier: runs the real gsd-tools in git projects and compares output by realpath, which differs on macOS temp directories
 tests/cli-parity.process.test.cjs	baseline (#6551)
 tests/cli-surface-host-router-locks.test.cjs	#6088: joins the tier: its cases run the CLI against projects under the resolved temp directory, which on macOS is a /var to /private/var link
 tests/cli-surface-last-verbs.test.cjs	#6090: joins the tier: runs the CLI against git projects with worktrees under the resolved temp directory, which on macOS is a /var to /private/var link
@@ -145,6 +146,7 @@ tests/git-location-env-scrub.test.cjs	baseline (#6551)
 tests/graphify-query.test.cjs	baseline (#6551)
 tests/graphify-visualization.test.cjs	baseline (#6551)
 tests/gsd-agent-isolation-guard.test.cjs	baseline (#6551)
+tests/gsd-hook-call.test.cjs	#7539: hook paths are compared with the install folder through symlinks, and the macOS temp folder is itself behind one (/var -> /private/var)
 tests/gsd-mcp-server.test.cjs	#6146: joins the tier: its confinement cases create file, directory, dangling and symlinked-root links, real macOS signal for the realpath containment (/var vs /private/var temp roots)
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the `ps` host-process lookup and creates a real directory symlink, behavior only a real macOS lane proves
@@ -211,6 +213,7 @@ tests/launcher-main-checkout-install.test.cjs	#6046: joins the tier: it runs the
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real macOS signal for the pointer read through a symlinked `.planning`
 tests/lint-docs-command-form.test.cjs	baseline (#6551)
 tests/lint-frontmatter-scalar-broad-grep.test.cjs	baseline (#6551)
+tests/lint-install-rewrite.test.cjs	#6054: joins the tier: it walks installed trees below the macOS temporary folder, which is itself behind a symbolic link, and its symlink row counts links there
 tests/lint-retired-runtime-name.test.cjs	baseline (#6551)
 tests/lint-shipped-contract.test.cjs	#7474: joins the tier: it runs the documented blocks that gained a shell value under real bash, with mktemp
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)

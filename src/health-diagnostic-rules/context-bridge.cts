@@ -37,6 +37,7 @@ const { claudeSettingsLayers } = configLoader;
 import { getGlobalConfigDir } from '../runtime-homes.cjs';
 import { PACKAGE_NAME } from '../package-identity.cjs';
 import { resolveProjectContext } from '../project-context.cjs';
+import { gsdHookCallFile } from '../gsd-hook-call.cjs';
 
 /** The gsd-core plugin's key in `enabledPlugins` is `<name>@<marketplace>`. */
 const PLUGIN_KEY_RE = /^gsd-core(?:@|$)/;
@@ -78,6 +79,17 @@ function skillsDirPluginPresent(configDir: string): boolean {
   return false;
 }
 
+/**
+ * #7539: whether the statusLine runs GSD's statusline, alone or as one part of a longer command (`… | cut -c1-80`):
+ * for this advisory rule that is enough, while naming the script is not.
+ */
+function runsStatusline(hook: Record<string, unknown>, installDir: string): boolean {
+  const command = typeof hook['command'] === 'string' ? hook['command'] : '';
+  const parts = command.split(/&&|\|\|?|;|\n/).map((part) => part.replace(/\s\d*>{1,2}\s*[^\s>]+/g, ''));
+  return [hook, ...parts.map((part) => ({ command: part }))]
+    .some((call) => gsdHookCallFile(call, { installDir }) === 'gsd-statusline.js');
+}
+
 function checkContextBridge(snapshot: PlanningSnapshot): Diagnostic[] {
   let pluginEnabled = false;
   let statuslineWired = false;
@@ -88,7 +100,8 @@ function checkContextBridge(snapshot: PlanningSnapshot): Diagnostic[] {
     // `enabledPlugins` key, and its `statusLine` replaces the earlier one. (Managed settings are not read.)
     const files = claudeSettingsLayers(resolveProjectContext(snapshot.cwd, { explicit: snapshot.cwd }), configDir).map((layer) => layer.file).reverse();
     const enabled = new Map<string, boolean>();
-    let statusLineCommand: string | null = null;
+    // The statusLine in effect, and the config folder of the file that sets it.
+    let line: { hook: Record<string, unknown>; installDir: string } | null = null;
     for (const file of files) {
       const settings = readSettings(file);
       if (settings === null) continue;
@@ -100,15 +113,14 @@ function checkContextBridge(snapshot: PlanningSnapshot): Diagnostic[] {
       }
       const statusLine = settings['statusLine'];
       if (statusLine !== null && typeof statusLine === 'object') {
-        const command = (statusLine as Record<string, unknown>)['command'];
-        statusLineCommand = typeof command === 'string' ? command : null;
+        line = { hook: statusLine as Record<string, unknown>, installDir: path.dirname(file) };
       }
     }
     for (const [key, value] of enabled) {
       if (value && PLUGIN_KEY_RE.test(key)) pluginEnabled = true;
     }
     if (!pluginEnabled) pluginEnabled = skillsDirPluginPresent(configDir);
-    statuslineWired = statusLineCommand !== null && statusLineCommand.includes('gsd-statusline');
+    statuslineWired = line !== null && runsStatusline(line.hook, line.installDir);
   } catch {
     // Advisory rule: an unresolvable runtime or any other unexpected failure is no finding, never a thrown
     // exception that would break `/gsd-health` itself.

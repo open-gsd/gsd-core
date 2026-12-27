@@ -2070,25 +2070,9 @@ function installOpencodeFamilyCommands(
     installFs().mkdirSync(destDir, { recursive: true });
   }
 
-  const convertCommand = (source: string): string => {
-    let content = applyOpencodeFamilyPathPrefix(source, runtime, pathPrefix);
-    content = processAttribution(content, resolveAttribution(runtime));
-    // #2093: this commands-kind entry's descriptor `converter` field is
-    // intentionally `null` (see capabilities/{kilo,opencode}/capability.json —
-    // the flattened-command writer above applies its own path/attribution
-    // rewrites and has no per-file converter slot to key on), so there is no
-    // descriptor string to dispatch through here. `frontmatterDialect` is the
-    // documented, intentional dispatch key for frontmatter-shape selection —
-    // it is itself descriptor-driven (not a `runtime === 'kilo'` check), so it
-    // already satisfies the fold-to-descriptor requirement. Only the SKILLS
-    // converter site above (installOpencodeFamilySkills) has a real
-    // `converter` string to key on via SKILLS_CONVERTER_REGISTRY.
-    // #5715: the converter runs after the prefix pass; shield the emitted prefix from it.
-    const frontmatterConverter = hostBehaviorsFor(runtime).frontmatterDialect === 'kilo'
-      ? (c: string) => (runtimeArtifactConversion as any).convertClaudeToKiloFrontmatter(c)
-      : (c: string) => (runtimeArtifactConversion as any).convertClaudeToOpencodeFrontmatter(c);
-    return (runtimeArtifactConversion as any)._shieldEmittedPrefix(content, pathPrefix, frontmatterConverter);
-  };
+  // #2093: the commands kind declares no converter; `frontmatterDialect` picks the frontmatter shape.
+  const convertCommand = (source: string): string =>
+    (runtimeArtifactConversion as any).convertOpencodeFamilyCommand(source, runtime, pathPrefix, resolveAttribution(runtime));
 
   // #7472: the plan walks the sources and names each command file.
   for (const planned of installFilePlan.planFamilyCommands(srcDir, destDir, prefix)) {

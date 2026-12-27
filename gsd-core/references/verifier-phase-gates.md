@@ -32,11 +32,14 @@ no `<decisions>` block.
 
 Set `PHASE_DIR` to the phase directory from your prompt, single-quoted with each `'` written `'\''`.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-GATE_CFG=$(gsd_run query config-get workflow.context_coverage_gate 2>/dev/null || echo "true")
+: "${GSD_WS?}"
+GATE_CFG=$(gsd_run query config-get workflow.context_coverage_gate ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 if [ "$GATE_CFG" != "false" ]; then
   CONTEXT_PATH=$(ls "${PHASE_DIR}"/*-CONTEXT.md 2>/dev/null | head -1)  # #2962: not a for-glob (zsh aborts)
-  DECISION_RESULT=$(gsd_run query check.decision-coverage-verify "${PHASE_DIR}" "${CONTEXT_PATH}") && DECISION_EXIT=0 || DECISION_EXIT=$?
+  DECISION_RESULT=$(gsd_run query check.decision-coverage-verify "${PHASE_DIR}" "${CONTEXT_PATH}" ${GSD_WS:+--ws=${GSD_WS##* }}) && DECISION_EXIT=0 || DECISION_EXIT=$?
 fi
 ```
 

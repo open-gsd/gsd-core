@@ -18,17 +18,17 @@ Parse the command arguments:
 The first block below takes the first word of the arguments that is not a flag into `target` (so `--force` can come first), prints it, and stops unless it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Write the printed value into each later block that reads it: shell variables do not survive between blocks.
 
 Examples:
-  `/gsd-edit-phase 5`       → phase = 5, force = false
-  `/gsd-edit-phase 5 --force` → phase = 5, force = true
-  `/gsd-edit-phase 12.1`    → phase = 12.1, force = false
+  `/gsd:phase --edit 5`       → phase = 5, force = false
+  `/gsd:phase --edit 5 --force` → phase = 5, force = true
+  `/gsd:phase --edit 12.1`    → phase = 12.1, force = false
 
 If no argument provided:
 
 ```
 ERROR: Phase number required
-Usage: /gsd-edit-phase <phase-number> [--force]
-Example: /gsd-edit-phase 5
-Example: /gsd-edit-phase 5 --force
+Usage: /gsd:phase --edit <phase-number> [--force]
+Example: /gsd:phase --edit 5
+Example: /gsd:phase --edit 5 --force
 ```
 
 Exit.
@@ -49,7 +49,7 @@ _GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:spac
 target=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' | head -n 1)
 case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
 [[ -z "$target" || "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$target" >&2; exit 1; }
-[ -n "$target" ] || { echo "ERROR: Phase number required. Usage: /gsd-edit-phase <phase-number> [--force]" >&2; exit 1; }
+[ -n "$target" ] || { echo 'ERROR: Phase number required. Usage: /gsd:phase --edit <phase-number> [--force]' >&2; exit 1; }
 echo "target=$target"
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${target}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
@@ -66,8 +66,11 @@ Exit.
 <step name="load_phase">
 Read the current phase section from ROADMAP.md:
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-PHASE_DATA=$(gsd_run query roadmap get-phase "${target}")
+: "${GSD_WS?}"
+PHASE_DATA=$(gsd_run query roadmap get-phase "${target}" ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Parse the JSON result. If `found` is false:
@@ -95,7 +98,8 @@ Also parse the full section text to extract additional fields not in the SDK res
 Determine the phase status from disk. Compare against STATE.md current phase:
 
 ```bash
-ANALYZE=$(gsd_run query roadmap analyze)
+: "${GSD_WS?}"
+ANALYZE=$(gsd_run query roadmap analyze ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Find the phase entry in the `phases` array. Extract `disk_status`.
@@ -113,7 +117,7 @@ ERROR: Cannot edit Phase {target} — status is {status}
 Editing an in-progress or completed phase may invalidate executed plans.
 
 To edit anyway, run:
-  /gsd-edit-phase {target} --force
+  /gsd:phase --edit {target} --force
 ```
 
 Exit.
@@ -197,7 +201,8 @@ Wait for user input. Use the clarified intent to rewrite all fields:
 If `depends_on` is being updated (or preserved as non-empty), validate that every referenced phase number exists in ROADMAP.md:
 
 ```bash
-ALL_PHASES=$(gsd_run query roadmap analyze)
+: "${GSD_WS?}"
+ALL_PHASES=$(gsd_run query roadmap analyze ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Parse the `phases` array to get all valid phase numbers.
@@ -252,7 +257,8 @@ Wait for confirmation. If the user says `n`, exit without writing.
 Before writing, capture the current milestone scope (window scope + phase set) so the write can be verified against it:
 
 ```bash
-SCOPE_BEFORE=$(gsd_run query roadmap milestone-scope)
+: "${GSD_WS?}"
+SCOPE_BEFORE=$(gsd_run query roadmap milestone-scope ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Write the updated phase back in place in ROADMAP.md.
@@ -262,7 +268,8 @@ Read the full ROADMAP.md content, locate the phase section by its header (`## Ph
 After writing, re-derive the milestone scope and compare it to the capture:
 
 ```bash
-SCOPE_AFTER=$(gsd_run query roadmap milestone-scope)
+: "${GSD_WS?}"
+SCOPE_AFTER=$(gsd_run query roadmap milestone-scope ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 If `scope` or `phases` differs from SCOPE_BEFORE, the replacement text introduced a heading that terminates the current milestone window (a level 1-3 heading carrying a version token, a ✅/📋/🚧/🔄 marker, or the word "Milestone"). Restore ROADMAP.md by replacing the new section text with the original section text, then report and stop — do NOT update STATE.md and do NOT retry the write:
@@ -279,6 +286,7 @@ Exit.
 If the milestone scope is unchanged, update STATE.md Roadmap Evolution:
 
 ```bash
+: "${GSD_WS?}"
 gsd_run query state.add-roadmap-evolution ${GSD_WS:+--ws=${GSD_WS##* }} \
   --phase {target} \
   --action edited \

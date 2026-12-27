@@ -907,7 +907,7 @@ const VALID_CONFIG_FORMATS = new Set(['settings-json', 'toml', 'markdown', 'mark
 // 'none' added #2103 — Marketplace/VSIX-distributed hosts (e.g. VS Code) with
 // no file-projected config directory at all.
 const VALID_CONFIG_HOME_KINDS = new Set(['dot-home', 'dot-home-nested', 'xdg', 'generic-agents-root', 'none']);
-const VALID_COMMAND_STYLES = new Set(['slash-hyphen', 'shell-var']);
+const VALID_COMMAND_STYLES = new Set(['slash-hyphen', 'shell-var', 'skill-slash']);
 const VALID_HOOKS_SURFACES = new Set(['settings-json', 'codex-hooks-json', 'cursor-hooks-json', 'copilot-inline', 'cline-rules', 'kimi-hooks-toml', 'windsurf-hooks-json', 'antigravity-hooks-json', 'none']);
 const VALID_HOOK_EVENTS = new Set(['claude', 'gemini']);
 // extensionEvents — the plugin/extension-system event dialect (ADR-1239 amendment / #1943).
@@ -1377,7 +1377,7 @@ function validateRuntimeBody(cap) {
   // artifactLayout — structured { global, local } per ADR-1016 Decision 3
   errors.push(...validateArtifactLayout(cap.id || '(unknown)', r.artifactLayout));
 
-  // commandStyle — closed 2-enum (ADR-1016 Decision 4); inline literal guard (CodeQL barrier)
+  // commandStyle — closed 3-enum (ADR-1016 Decision 4); inline literal guard (CodeQL barrier)
   if (r.commandStyle === '__proto__' || r.commandStyle === 'constructor' || r.commandStyle === 'prototype') {
     errors.push('runtime.commandStyle "' + r.commandStyle + '" is a reserved name');
   } else if (!VALID_COMMAND_STYLES.has(r.commandStyle)) {
@@ -2060,14 +2060,14 @@ const KNOWN_HOST_BEHAVIORS = new Set([
  * no shipped manifest declares one, and each is removed from the vocabulary in
  * a later release. `tests/reviewer-manifest-body.test.cjs` checks both halves
  * for every key here: it is in the vocabulary, and no shipped manifest
- * declares it. While the set is empty that check runs on nothing; control
- * rows with a synthetic set keep the check itself tested.
- *
- * Empty between deprecation windows; kept, and exported, so the next alias has
- * a place to go. List each entry with the issue that deprecates it and the one
+ * declares it. List each entry with the issue that deprecates it and the one
  * that removes it.
+ *
+ * `hyphenNameAgentBody` (#6054, no removal issue yet) has no effect, because
+ * every installed agent body names commands in the runtime form; it draws its
+ * own `IGNORED_HOST_BEHAVIOR` notice.
  */
-const DEPRECATED_HOST_BEHAVIORS = new Set([]);
+const DEPRECATED_HOST_BEHAVIORS = new Set(['hyphenNameAgentBody']);
 
 /**
  * Frozen reason codes for the non-fatal reviewer diagnostics (ADR-2782 D4.3).
@@ -2089,6 +2089,8 @@ const REVIEWER_WARNING = Object.freeze({
   REMOVED_HOST_BEHAVIOR: 'removed_host_behavior',
   /** A `runtime.hostBehaviors` key outside the closed vocabulary. */
   UNKNOWN_HOST_BEHAVIOR: 'unknown_host_behavior',
+  /** A deprecated `runtime.hostBehaviors` key that no longer does anything. */
+  IGNORED_HOST_BEHAVIOR: 'ignored_host_behavior',
 });
 
 /** Dotted path of the field removed by ADR-2782 D9 / #2801. */
@@ -2299,6 +2301,23 @@ function collectReviewerWarningRecordFields(cap) {
           '⚠ capability "' + capId + '" ' + REMOVED_REVIEWER_CLI_FIELD + ' was removed (ADR-2782 D9) ' +
           '— ignored, and it contributes no reviewer lane. Declare a `reviewer` body instead; see ' +
           'docs/how-to/ship-a-reviewer-lane.md',
+      });
+    }
+
+    // #6054: known, so it draws no unknown-key record, but an author should hear it does nothing.
+    if (
+      typeof hostBehaviors === 'object'
+      && hostBehaviors !== null
+      && !Array.isArray(hostBehaviors)
+      && Object.prototype.hasOwnProperty.call(hostBehaviors, 'hyphenNameAgentBody')
+    ) {
+      records.push({
+        code: REVIEWER_WARNING.IGNORED_HOST_BEHAVIOR,
+        capId,
+        field: 'runtime.hostBehaviors.hyphenNameAgentBody',
+        message:
+          '⚠ capability "' + capId + '" runtime.hostBehaviors.hyphenNameAgentBody is deprecated and ignored ' +
+          '— installed agent bodies always name commands in the runtime\'s form; remove the key',
       });
     }
 
@@ -2669,9 +2688,17 @@ function validateLaneProbe(ctx, probe) {
 
   if (needsBound) {
     if (!isPositiveIntegerMs(probe.timeoutMs)) {
+      // #6054: named in the form the project's runtime registers; required here, on the error path only.
+      let review = 'review';
+      try {
+        review = require('./runtime-slash.cjs').runtimeCommand(process.cwd(), 'review');
+      } catch (err) {
+        // An unbuilt clone has no compiled runtime-slash; the validation error must still be reported.
+        if (err.code !== 'MODULE_NOT_FOUND') throw err;
+      }
       errors.push(
         ctx + ' reviewer.probe.timeoutMs must be a positive integer of milliseconds for kind "' +
-        probe.kind + '" — an unbounded probe hangs every /gsd-review invocation ' +
+        probe.kind + '" — an unbounded probe hangs every ' + review + ' invocation ' +
         '(got: ' + describeValue(probe.timeoutMs) + ')',
       );
     }

@@ -81,6 +81,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    <planning_context>
 
    **Mode:** quick-batch
+   <workstream>GSD_WS="{GSD_WS}"</workstream>
    **Item quick id:** ${quick_id}
    **Item description:**
    DATA_START
@@ -148,12 +149,16 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    this is the single, additive `quick-batch update` verb, never a second
    writer): for each item that produced a PLAN.md this round, read its
    `depends_on`/`files_modified` via
-   `gsd_run query frontmatter.get "${item_dir}/${quick_id}-PLAN.md" depends_on`
-   and `... files_modified`, then write the array described below to a temp file
+   `gsd_run query frontmatter.get '{item_dir}/{quick_id}-PLAN.md' depends_on`
+   (the path single-quoted, `'` as `'\''`) and `... files_modified`, then write the array described below to a temp file
    with the Write tool (never into shell code). Set `LAYER_UPDATES_FILE` to its path.
+
+   Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
    ```bash
+   : "${GSD_WS?}"
    LAYER_UPDATES_JSON=$(cat "$LAYER_UPDATES_FILE"); rm -f -- "$LAYER_UPDATES_FILE"
-   QB_UPDATE_JSON=$(gsd_run quick-batch update --batch "$BATCH_ID" --updates "$LAYER_UPDATES_JSON" --raw)
+   QB_UPDATE_JSON=$(gsd_run quick-batch update --batch "$BATCH_ID" --updates "$LAYER_UPDATES_JSON" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
    ```
    `$LAYER_UPDATES_JSON` is a JSON array of `{quickId, dependsOn, plannedFiles}`
    objects, one per item planned this round. **If this call fails** (an

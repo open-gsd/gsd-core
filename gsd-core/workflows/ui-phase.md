@@ -49,17 +49,21 @@ Detect sketch findings:
 SKETCH_FINDINGS_PATH=$(ls ./.claude/skills/sketch-findings-*/SKILL.md 2>/dev/null | head -1 || true)
 ```
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 Resolve UI agent models:
 
 ```bash
-UI_RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ui-researcher --raw)
-UI_CHECKER_MODEL=$(gsd_run query resolve-model gsd-ui-checker --raw)
+: "${GSD_WS?}"
+UI_RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ui-researcher --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+UI_CHECKER_MODEL=$(gsd_run query resolve-model gsd-ui-checker --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Check the settings:
 
 ```bash
-UI_ENABLED=$(gsd_run query config-get workflow.ui_phase --raw 2>/dev/null || echo "true")
+: "${GSD_WS?}"
+UI_ENABLED=$(gsd_run query config-get workflow.ui_phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
 **If `UI_ENABLED` is `false`:**
@@ -75,6 +79,7 @@ Exit workflow.
 If `PHASE` is empty, detect the next unplanned phase, set `PHASE` to it and run step 1's block again with that number in place of its `PHASE=` line (only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop).
 
 ```bash
+: "${GSD_WS?}"
 PHASE_INFO=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 ```
 
@@ -173,17 +178,19 @@ commit_docs: {commit_docs}
 phase_dir: {phase_dir}
 padded_phase: {padded_phase}
 </config>
+
+**Workstream option:** `GSD_WS="{GSD_WS}"`
 ```
 
 Omit null file paths from `<required_reading>`.
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `: "${GSD_WS?}"; gsd_run query resolve-dispatch-type --requested <role> --raw ${GSD_WS:+--ws=${GSD_WS##* }}`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`UI_RESEARCHER_MODEL`, `UI_CHECKER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`UI_RESEARCHER_MODEL`, `UI_CHECKER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 ```
 Agent(
@@ -216,6 +223,7 @@ Display:
 Get the safety-gate setting for the `<config>` block:
 
 ```bash
+: "${GSD_WS?}"
 gsd_run query config-get workflow.ui_safety_gate --raw ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
@@ -236,6 +244,7 @@ Check all 7 dimensions. Return APPROVED or BLOCKED.
 </required_reading>
 
 ${AGENT_SKILLS_UI_CHECKER}
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 
 <config>
 ui_safety_gate: {value printed above}
@@ -524,12 +533,14 @@ Dimensions: 7/7 passed
 ## 11. Commit (if configured)
 
 ```bash
-gsd_run query commit "docs(${padded_phase}): UI design contract" --files "${PHASE_DIR}/${PADDED_PHASE}-UI-SPEC.md"
+: "${GSD_WS?}"
+gsd_run query commit "docs(${padded_phase}): UI design contract" --files "${PHASE_DIR}/${PADDED_PHASE}-UI-SPEC.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 ## 12. Update State
 
 ```bash
+: "${GSD_WS?}"
 gsd_run query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
   --stopped-at "Phase ${PHASE} UI-SPEC approved" \
   --resume-file "${PHASE_DIR}/${PADDED_PHASE}-UI-SPEC.md"

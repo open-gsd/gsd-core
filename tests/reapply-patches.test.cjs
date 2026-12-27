@@ -608,17 +608,11 @@ describe('Bug #3516: git-enhanced two-way merge filter includes gsd-update arm',
     );
   });
 
-  test('filter excludes legacy gsd:update commits (back-compat)', () => {
+  // #6054: one arm for both spellings; a literal `gsd:update` is rewritten at install and was lost.
+  test('filter excludes gsd:update and gsd-update commits', () => {
     assert.ok(
-      arms.some((arm) => arm === 'gsd:update'),
-      `filter must include 'gsd:update' arm for back-compat; got arms: ${JSON.stringify(arms)}`,
-    );
-  });
-
-  test('filter excludes renamed gsd-update commits (primary fix)', () => {
-    assert.ok(
-      arms.some((arm) => arm === 'gsd-update'),
-      `filter must include 'gsd-update' arm (renamed flow); got arms: ${JSON.stringify(arms)}`,
+      arms.some((arm) => arm === 'gsd[:-]update'),
+      `filter must include the 'gsd[:-]update' arm; got arms: ${JSON.stringify(arms)}`,
     );
   });
 
@@ -636,8 +630,8 @@ describe('Bug #3516: git-enhanced two-way merge filter includes gsd-update arm',
     );
   });
 
-  test('all four expected exclusion patterns are present in the filter', () => {
-    const required = ['gsd:update', 'gsd-update', 'GSD update', 'gsd-install'];
+  test('all expected exclusion patterns are present in the filter', () => {
+    const required = ['gsd[:-]update', 'GSD update', 'gsd-install'];
     const missing = required.filter((p) => !arms.some((arm) => arm === p));
     assert.deepEqual(
       missing,

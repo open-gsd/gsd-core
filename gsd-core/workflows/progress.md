@@ -10,6 +10,8 @@ Read all files referenced by the invoking prompt's execution_context before star
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 <step name="init_context">
 **Load progress context (paths only):**
 
@@ -30,7 +32,8 @@ MILESTONE_VERSION=$(echo "$INIT" | jq -r '.milestone_version // empty')
 Extract from init JSON: `project_exists`, `roadmap_exists`, `state_exists`, `requirements_exists`, `planning_exists`, `milestones_exists`, `init_incomplete`, `phases`, `current_phase` as `CURRENT_PHASE` (write it into each block that reads it), `next_phase`, `milestone_version`, `completed_count`, `phase_count`, `paused_at`, `state_path`, `roadmap_path`, `project_path`, `config_path`, `phase_mvp_mode`.
 
 ```bash
-DISCUSS_MODE=$(gsd_run query config-get workflow.discuss_mode --raw 2>/dev/null || echo "discuss")
+: "${GSD_WS?}"
+DISCUSS_MODE=$(gsd_run query config-get workflow.discuss_mode --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "discuss")
 ```
 
 **If `init_incomplete` is true (#4040 — interrupted bootstrap):**
@@ -76,8 +79,8 @@ If missing both ROADMAP.md and PROJECT.md: suggest `/gsd:new-project`.
 **Use structured extraction from `gsd_run query`:**
 
 Instead of reading full files, use targeted tools to get only the data needed for the report:
-- `ROADMAP=$(gsd_run query roadmap.analyze)`
-- `STATE=$(gsd_run query state-snapshot)`
+- `: "${GSD_WS?}"; ROADMAP=$(gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }})`
+- `: "${GSD_WS?}"; STATE=$(gsd_run query state-snapshot ${GSD_WS:+--ws=${GSD_WS##* }})`
 
 This minimizes orchestrator context usage.
 </step>
@@ -86,6 +89,7 @@ This minimizes orchestrator context usage.
 **Get comprehensive roadmap analysis (replaces manual parsing):**
 
 ```bash
+: "${GSD_WS?}"
 ROADMAP=$(gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
@@ -128,8 +132,9 @@ Use this instead of manually reading/parsing ROADMAP.md.
 **Generate progress bar from `gsd_run query progress` / `progress.json`, then present rich status report:**
 
 ```bash
+: "${GSD_WS?}"
 # Get formatted progress bar
-PROGRESS_BAR=$(gsd_run query progress.bar --raw)
+PROGRESS_BAR=$(gsd_run query progress.bar --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Present:
@@ -253,6 +258,7 @@ excluded) and its completion state from `phase-plan-index`. A SUMMARY file is no
 `status: blocked` leaves its plan open.
 
 ```bash
+: "${GSD_WS?}"
 PHASE_COUNTS=$(gsd_run query find-phase "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
 X=$(echo "$PHASE_COUNTS" | jq -r '.plan_count // 0')
 PHASE_STATE=$(gsd_run query phase-plan-index "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
@@ -269,6 +275,7 @@ State: "This phase has {X} plans; completion: {PHASE_STATE}."
 Check for UAT.md files with status "diagnosed" (has gaps needing fixes).
 
 ```bash
+: "${GSD_WS?}"
 # Check for diagnosed UAT with gaps or partial (incomplete) testing
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
@@ -284,9 +291,10 @@ Track:
 Scan ALL phases for outstanding verification debt using the CLI. Milestone scoping note (#3782): the audit milestone-filters the ACTIVE phase tree (`getMilestonePhaseFilter`), and deliberately adds ARCHIVED milestone trees unfiltered — each archived result carries an `archived_milestone` stamp. `summary.total_items` spans BOTH populations, so never read it as current-milestone debt.
 
 ```bash
+: "${GSD_WS?}"
 DEBT_ERR=$(mktemp "${TMPDIR:-/tmp}/gsd-debt-err-XXXXXX")
 DEBT_RC=0
-DEBT=$(gsd_run query audit-uat --raw 2>"$DEBT_ERR") || DEBT_RC=$?
+DEBT=$(gsd_run query audit-uat --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>"$DEBT_ERR") || DEBT_RC=$?
 NO_PHASES='Error: No phases directory found in planning directory'
 NO_PHASES_JSON='{"ok":false,"reason":"unknown","message":"No phases directory found in planning directory"}'
 if [ "$DEBT_RC" -ne 0 ] && grep -qxF -e "$NO_PHASES" -e "$NO_PHASES_JSON" "$DEBT_ERR"; then
@@ -343,8 +351,9 @@ The unparsed row comes from `results` entries with `parse_gap: true` (`summary.p
 A phase whose verification is anything but `passed` is NOT complete, even when every PLAN.md has a completion record. The count-based status (`roadmap.analyze`) only sees plans and records, so without this check such a phase is reported complete and routing skips straight to the next phase. When `PHASE_STATE` is `complete`, consult the verification report (the same `verification.status` gate `ship` and `execute-phase` use, from #651), on the phase directory the locator resolved (a workstream project does not keep its phases under `.planning/phases/`):
 
 ```bash
-PHASE_DIR=$(gsd_run query find-phase "${CURRENT_PHASE}" --pick directory)
-VERIFICATION=$(gsd_run query verification.status "${PHASE_DIR}") || { echo "verification.status refused phase ${CURRENT_PHASE}'s report — see the error above." >&2; exit 1; }
+: "${GSD_WS?}"
+PHASE_DIR=$(gsd_run query find-phase "${CURRENT_PHASE}" --pick directory ${GSD_WS:+--ws=${GSD_WS##* }})
+VERIFICATION=$(gsd_run query verification.status "${PHASE_DIR}" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused phase ${CURRENT_PHASE}'s report — see the error above." >&2; exit 1; }
 VERIFICATION_STATUS=$(printf '%s' "$VERIFICATION" | jq -r '.status')
 VERIFICATION_NEXT_ACTION=$(printf '%s' "$VERIFICATION" | jq -r '.next_action')
 VERIFICATION_NEXT_COMMAND=$(printf '%s' "$VERIFICATION" | jq -r '.next_command')
@@ -398,6 +407,7 @@ Check if `{phase_num}-CONTEXT.md` exists in phase directory.
 Check if current phase has UI indicators:
 
 ```bash
+: "${GSD_WS?}"
 PHASE_SECTION=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${CURRENT_PHASE}" 2>/dev/null)
 PHASE_HAS_UI=$(echo "$PHASE_SECTION" | grep -qi "UI hint.*yes" && echo "true" || echo "false")
 ```
@@ -604,6 +614,7 @@ Read ROADMAP.md to get the next phase's name and goal.
 Check if next phase has UI indicators:
 
 ```bash
+: "${GSD_WS?}"
 NEXT_PHASE_SECTION=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$((Z+1))" 2>/dev/null)
 NEXT_HAS_UI=$(echo "$NEXT_PHASE_SECTION" | grep -qi "UI hint.*yes" && echo "true" || echo "false")
 ```
@@ -670,11 +681,11 @@ All {N} phases finished!
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
-**Milestone next step** — `gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_action` (audit before close; gaps go to gap closure)
+**Milestone next step** — `: "${GSD_WS?}"; gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_action` (audit before close; gaps go to gap closure)
 
 `/clear` then:
 
-`gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command` (its output, then `${GSD_WS}`; on a `gap-closure` route show the `--pick next_action` line above instead)
+`: "${GSD_WS?}"; gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command` (its output, then `${GSD_WS}`; on a `gap-closure` route show the `--pick next_action` line above instead)
 
 ---
 

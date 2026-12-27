@@ -17,9 +17,12 @@ helper; records a VISIBLE skip when disabled or when the phase has no requiremen
 skip, never a hard-fail). Sets `SPECLESS_FALLBACK`, `EDGE_ABSENT`, `PROHIB_ABSENT`, and
 `SPECLESS_FALLBACK_DISABLED` for §A and the planner prompt.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 # Toggle defaults ON (D-04 / RAIL-05): any value other than literal "false" enables.
-SPECLESS_CFG=$(gsd_run query config-get workflow.specless_probe_fallback 2>/dev/null || echo "true")
+SPECLESS_CFG=$(gsd_run query config-get workflow.specless_probe_fallback ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 SPECLESS_FALLBACK=true; [[ "$SPECLESS_CFG" == "false" ]] && SPECLESS_FALLBACK=false
 
 # Per-section absence (D-05 / RAIL-03): "not supplied" = header absent OR present-but-empty. The

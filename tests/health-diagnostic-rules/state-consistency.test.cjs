@@ -162,7 +162,7 @@ describe('W002 — STATE.md references a phase not declared on disk or ROADMAP',
       risk: REMEDY_RISK.NONE,
       args: {
         command:
-          'Review STATE.md manually before changing it; /gsd-health --repair will not overwrite an existing STATE.md for phase mismatches',
+          'Review STATE.md manually before changing it; {cmd:health} --repair will not overwrite an existing STATE.md for phase mismatches',
       },
     });
   });
@@ -406,7 +406,7 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
       remedy: {
         action: REMEDY_ACTION.ADVISE,
         risk: REMEDY_RISK.NONE,
-        args: { command: 'Run /gsd-progress to re-derive current position, or manually update STATE.md' },
+        args: { command: 'Run {cmd:progress} to re-derive current position, or manually update STATE.md' },
       },
     });
   });
@@ -791,7 +791,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     assert.ok(
       remedy.includes(
         'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a row links to it, ' +
-        'and it deletes every row, including rows without a task directory (logged by /gsd-fast), ' +
+        'and it deletes every row, including rows without a task directory (logged by {cmd:fast}), ' +
         'so copy them out (or trim them) before running archive-quick.',
       ),
       'remedy states the directory-on-disk trigger and that directory-less rows are deleted',
