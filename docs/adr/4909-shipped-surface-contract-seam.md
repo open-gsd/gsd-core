@@ -210,6 +210,6 @@ Status moves to `Accepted` with Phase 5. The phases of [#4909](https://github.co
 | 2, install tree manifest | [#6052](https://github.com/open-gsd/gsd-core/issues/6052), with [#7472](https://github.com/open-gsd/gsd-core/issues/7472) | [#7489](https://github.com/open-gsd/gsd-core/pull/7489), [#7574](https://github.com/open-gsd/gsd-core/pull/7574) |
 | 3, one extractor | [#6053](https://github.com/open-gsd/gsd-core/issues/6053), with [#7473](https://github.com/open-gsd/gsd-core/issues/7473) and [#7474](https://github.com/open-gsd/gsd-core/issues/7474) | [#7484](https://github.com/open-gsd/gsd-core/pull/7484), [#7651](https://github.com/open-gsd/gsd-core/pull/7651), [#7727](https://github.com/open-gsd/gsd-core/pull/7727) |
 | 4, install rewrite | [#6054](https://github.com/open-gsd/gsd-core/issues/6054) | [#7676](https://github.com/open-gsd/gsd-core/pull/7676) |
-| 5, subsumed scans removed | [#6055](https://github.com/open-gsd/gsd-core/issues/6055) | the pull request that adds this section |
+| 5, subsumed scans removed | [#6055](https://github.com/open-gsd/gsd-core/issues/6055) | [#7774](https://github.com/open-gsd/gsd-core/pull/7774) |
 
 The D6 table states what was deleted and what stays.
