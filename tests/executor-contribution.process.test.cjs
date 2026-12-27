@@ -164,7 +164,10 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
     assert.deepEqual(argv.slice(0, 3), ['external-job', 'submit', '--ws=alpha']);
   });
 
-  test('submit --ws loads the config of the named workstream', (t) => {
+  const spawnsTheCli = process.env.GSD_TEST_CLI_MODE === 'process'
+    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which the in-process loader mock cannot reach';
+
+  test('submit --ws loads the config of the named workstream', { skip: spawnsTheCli }, (t) => {
     const cwd = project(t);
     const ws = path.join(cwd, '.planning', 'workstreams', 'alpha');
     fs.mkdirSync(ws, { recursive: true });
@@ -179,7 +182,7 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
       return config;
     });
     const r = runGsdToolsCaptured(['external-job', 'submit', '--ws=alpha', '--plan', '3.1', '--phase', '3',
-      '--expected', 'out', '--verify', 'true', '--', path.join(cwd, 'sbatch')], cwd);
+      '--expected', 'out', '--verify', 'true', '--', path.join(cwd, 'sbatch')], cwd, { GSD_HOME: cwd });
     assert.equal(r.exitCode, 0, r.stderr);
     assert.ok(dirs.includes('AlphaJobs'), JSON.stringify(dirs));
   });
