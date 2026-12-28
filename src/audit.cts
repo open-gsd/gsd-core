@@ -2034,7 +2034,8 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
 
   if (category === 'debug_sessions') {
     if (!slug) ioError('--slug is required for --category debug_sessions');
-    safeFilePath = requireListedFile(path.join(planDir, 'debug'), `${slug as string}.md`, planDir, `debug/${slug as string}.md`);
+    const rootDebug = debugDir(ctx);
+    safeFilePath = requireListedFile(rootDebug, `${slug as string}.md`, rootDebug, `debug/${slug as string}.md`);
     if (!isDebugSessionFile(path.basename(safeFilePath))) {
       ioError(`refusing to acknowledge ${formatDiagnosticToken(`debug/${slug as string}.md`)}: it is not a debug session, the audit does not list it`);
     }
