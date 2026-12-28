@@ -55,9 +55,13 @@ function scanDispatch(root) {
   if (named !== codes) found.push(finding(DISPATCH, 'table', `phase-argument table names "${named}", PHASE_DROP is "${codes}"`));
   if (tokenCheckSource(md) !== PHASE_TOKEN_RE.source) found.push(finding(DISPATCH, 'token', `in-context token check is not ${PHASE_TOKEN_RE.source}`));
   for (const rel of TOKEN_COPIES) {
-    if (fs.existsSync(path.join(root, rel)) && !read(root, rel).includes(`\`${PHASE_TOKEN_RE.source}\``)) {
-      found.push(finding(rel, 'token', `phase token pattern is not ${PHASE_TOKEN_RE.source}`));
+    let copy = '';
+    try {
+      copy = read(root, rel);
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
     }
+    if (!copy.includes(`\`${PHASE_TOKEN_RE.source}\``)) found.push(finding(rel, 'token', `phase token pattern is not ${PHASE_TOKEN_RE.source}`));
   }
   return found;
 }

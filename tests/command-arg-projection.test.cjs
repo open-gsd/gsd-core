@@ -1082,7 +1082,11 @@ describe('#6087 list runs and value flags agree', () => {
       );
       assert.throws(
         () => parseNamedArgs([], { valueFlags: ['n'], eqFlags: ['n'], emptyEqFlags: ['n'], positionals: 0 }),
-        (err) => err instanceof TypeError && err.message.includes('loneEmptyEqFlags'),
+        TypeError,
+      );
+      assert.throws(
+        () => parseNamedArgs([], { valueFlags: ['n'], eqFlags: ['n'], loneEmptyEqFlags: ['n'], positionals: 0 }),
+        TypeError,
       );
       assert.throws(
         () => parseNamedArgs([], { ...base, emptyValueFlags: 'n' }),

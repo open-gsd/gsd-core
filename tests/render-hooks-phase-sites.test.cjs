@@ -478,6 +478,7 @@ describe('phase dispatch contract static check', () => {
       ['gsd-core/references/loop-hook-dispatch.md', 'table'],
       ['gsd-core/references/loop-hook-dispatch.md', 'token'],
       ['commands/gsd/mempalace-capture.md', 'token'],
+      ['commands/gsd/mempalace-recall.md', 'token'],
       ['commands/gsd/mempalace-capture.md', 'hint'],
       ['gsd-core/workflows/plan-phase.md', 'bounce'],
     ]);
@@ -487,11 +488,14 @@ describe('phase dispatch contract static check', () => {
     // Fixture provenance (CONTRIBUTING.md): the phase-argument table and token sentence of
     // gsd-core/references/loop-hook-dispatch.md as shipped, copied byte for byte. The mutators are generic.
     const shipped = fs.readFileSync(path.join(__dirname, 'fixtures', 'render-hooks-phase-sites', 'loop-hook-dispatch.table.md'), 'utf8');
+    const copy = `\`${require('../gsd-core/bin/lib/phase-id.cjs').PHASE_TOKEN_RE.source}\``;
     const scan = (md) => codes(contract.run({ root: fixture(t, {
       'gsd-core/references/loop-hook-dispatch.md': md,
       'gsd-core/workflows/plan-phase.md': 'read and execute `gsd-core/workflows/plan-phase/steps/plan-bounce.md`',
       'capabilities/x/capability.json': JSON.stringify({ steps: [{ ref: { skill: 'good' } }] }),
       'commands/gsd/good.md': command('[phase]'),
+      'commands/gsd/mempalace-capture.md': copy,
+      'commands/gsd/mempalace-recall.md': copy,
     }) })).map(([, code]) => code);
     assert.deepStrictEqual(scan(shipped), []);
     assert.deepStrictEqual(scan(shipped.replace('`AMBIGUOUS`', 'it')), ['table']);
