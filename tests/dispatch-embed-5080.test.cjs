@@ -195,19 +195,19 @@ describe('#5080 <execution_context> note', () => {
     assert.equal(runGsdTools(['config-set', 'workflow.dispatch_embed', 'path'], project).exitCode, 0);
     const { embed } = runRoutingStep(project);
     assert.equal(embed.length, 1);
-    // The rest of the clause that names the printed line: what the orchestrator is told to do on it.
-    const told = (src, end) => {
-      const [, after = ''] = src.split(`printed \`${embed[0]}\``);
-      return after.includes(end) ? after.split(end)[0].replace(/\s+/g, ' ') : '';
-    };
-    // allow-test-rule: source-text-is-the-product (#5080) — these clauses are the only instruction to send paths
-    const note = told(executionContextBlock(), ';');
-    for (const part of ['replace this note', 'Read each file below IN FULL', 'absolute paths']) {
-      assert.ok(note.includes(part), `the <execution_context> note must say "${part}" on the printed line, got: ${note}`);
-    }
+    const flat = (src) => src.replace(/\s+/g, ' ');
+    // allow-test-rule: source-text-is-the-product (#5080) — this clause, condition included, is the only instruction to send paths
+    assert.ok(
+      flat(executionContextBlock()).includes(
+        `if Executor routing printed \`${embed[0]}\` (#5080), replace this note with \`Read each file below IN FULL before you start.\` and the list as absolute paths; else read each file`,
+      ),
+      'the <execution_context> note must send the list as paths on the printed line, and the contents otherwise',
+    );
     // allow-test-rule: source-text-is-the-product (#5080) — the same, for the root-pin guard
-    const pin = told(pinStepSrc, '.');
-    assert.ok(pin.includes('guard by file'), `sequential-root-pin.md must send the guard by file on the printed line, got: ${pin}`);
+    assert.ok(
+      flat(pinStepSrc).includes(`run printed \`${embed[0]}\`, deliver the same bound guard by file instead of copying it into every prompt.`),
+      'sequential-root-pin.md must send the guard by file on the printed line',
+    );
   });
 });
 
