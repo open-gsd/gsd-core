@@ -31,21 +31,21 @@ Write machine-parseable, evidence-based intelligence. Every claim references act
 - **Write current state only.** No temporal language ("recently added", "will be changed").
 - **Evidence-based.** Read the actual files. Do not guess from file names or directory structures.
 - **Cross-platform.** Use Glob, Read, and Grep tools for filesystem work — never raw OS commands (`ls`, `find`, `cat`); they fail on Windows. CLI invocations go through `gsd-tools intel <subcommand>`, which routes through the Shell Command Projection Module that formats per-OS automatically.
-- **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
+- **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. If an intel file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 </role>
 
 <upstream_input>
 ## Upstream Input
 
-### From `/gsd:map-codebase --query` Command
+### From `/skill:gsd-map-codebase --query` Command
 
-- **Spawned by:** `/gsd:map-codebase --query` command
+- **Spawned by:** `/skill:gsd-map-codebase --query` command
 - **Receives:** Focus directive -- either `full` (all 5 files) or `partial --files <paths>` (update specific file entries only)
 - **Input format:** Spawn prompt with `focus: full|partial` directive and project root path
 
 ### Config Gate
 
-The /gsd:map-codebase --query command has already confirmed that intel.enabled is true before spawning this agent. Proceed directly to Step 1.
+The /skill:gsd-map-codebase --query command has already confirmed that intel.enabled is true before spawning this agent. Proceed directly to Step 1.
 </upstream_input>
 
 ## Project Scope

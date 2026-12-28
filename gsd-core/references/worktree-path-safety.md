@@ -133,10 +133,13 @@ A prior Bash call may have `cd`'d out of the worktree into the main repo. Keep t
 `worktree_root` that the executor's first `executor.guard` run printed as a literal
 path, and pass it on every later step 0 run, before every commit (when `gsd_run` cannot
 run, the plan's first `git rev-parse --show-toplevel` output, here or in step 0b, is kept
-as the root, and each later output is compared with it):
+as the root, and each later output is compared with it). Single-quote the path, here and in the
+steps below; stop if it holds a single quote. The guard reads the branch settings of the workstream.
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash
-gsd_run query executor.guard --toplevel "<worktree_root from its first run>"
+: "${GSD_WS?}"
+gsd_run query executor.guard --toplevel '<worktree_root from its first run>' ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 When its only `FATAL:` line is `toplevel`, `cd` back to the kept worktree root and run
@@ -163,7 +166,8 @@ is silently lost.
 Before any Edit or Write using an absolute path:
 
 ```bash
-gsd_run query executor.guard --path "<absolute path>"
+: "${GSD_WS?}"
+gsd_run query executor.guard --path '<absolute path>' ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 It exits 42 when the path lands outside the worktree root, or cannot be resolved,
@@ -195,7 +199,7 @@ not** — a green verify that verified nothing. So in worktree mode, before your
 `<automated>` command, check them all with one command (#6216); a continuation agent runs it again:
 
 ```bash
-gsd_run query executor.automated --plan-file "<path of the PLAN.md being executed>"
+gsd_run query executor.automated --plan-file '<path of the PLAN.md being executed>'
 ```
 
 It is verify-only: it reads the plan and runs none of its commands. It prints each

@@ -44,10 +44,10 @@ describe('phases-command-router', () => {
     });
   });
 
-  test('routes phases clear with trailing args', () => {
+  test('routes phases clear with parsed flags', () => {
     const calls = [];
     const milestone = {
-      cmdPhasesClear: (ctx, raw, trailing) => calls.push({ ctx, raw, trailing }),
+      cmdPhasesClear: (ctx, raw, flags) => calls.push({ ctx, raw, flags }),
     };
     // #6879: the verb takes the resolved ProjectContext the dispatcher hands the router.
     const ctx = { projectRoot: '/tmp/proj', worktreeRoot: '/tmp/proj' };
@@ -68,7 +68,7 @@ describe('phases-command-router', () => {
     assert.deepEqual(calls[0], {
       ctx,
       raw: false,
-      trailing: ['--confirm'],
+      flags: { confirm: true, force: false, 'archive-version': null },
     });
   });
 

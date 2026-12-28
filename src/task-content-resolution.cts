@@ -43,6 +43,10 @@ const { formatDiagnosticToken } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import capabilityLoaderMod = require('./capability-loader.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { fenceFreeLines } from './markdown-sectionizer.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7291: plan-document.cjs is an export= CommonJS module
+import planDocumentMod = require('./plan-document.cjs');
+const { parsePlanDocument, taskBlockSpans } = planDocumentMod;
 
 // ─── Result taxonomy ──────────────────────────────────────────────────────────
 
@@ -499,7 +503,271 @@ function contentTexts(c: ResolvedTaskContent): string[] {
   return [c.action, c.verify, ...c.acceptanceCriteria, ...c.readFirst, c.done].filter((v): v is string => v !== null);
 }
 
+// ─── Tracker tasks of a plan, and the one resolution loop (#7291) ──────────────
+
+/** Stop-at-next-open body (ReDoS-safe, #2128): an UNCLOSED `<!--` does not match, so later tags are kept. */
+const HTML_COMMENT_RE = /<!--(?:(?!<!--)[\s\S])*?-->/g;
+
+interface StrippedPlan {
+  /** The text without its HTML comments and fenced code blocks: what a plan says, not what it quotes. */
+  text: string;
+  /** The offset in the input of the character at offset `at` of `text`. */
+  rawOffset: (at: number) => number;
+  /** The removed fenced blocks, in document order. */
+  fences: FencedBlock[];
+}
+
+interface FencedBlock {
+  closed: boolean;
+  /** What the fence hides: its lines between the delimiters, or all that follows when it is never closed. */
+  hidden: string;
+  /** The line of the opening fence in the input. */
+  line(): number;
+}
+
+/** Start offsets of runs that were copied unchanged: `to` in the output, `from` in the input. Ascending. */
+type OffsetRuns = Array<{ to: number; from: number }>;
+
+function mapOffset(runs: OffsetRuns, at: number): number {
+  let low = 0;
+  let high = runs.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (runs[mid].to <= at) low = mid;
+    else high = mid - 1;
+  }
+  return runs[low].from + (at - runs[low].to);
+}
+
+/** The one definition of "without comments and fences", for the gates and for every reader that cuts the raw text. */
+function stripPlan(raw: string): StrippedPlan {
+  const commentRuns: OffsetRuns = [{ to: 0, from: 0 }];
+  let shrunk = 0;
+  const commentFree = raw.replace(HTML_COMMENT_RE, (comment: string, at: number) => {
+    // A comment becomes one space, so the words around it do not join.
+    commentRuns.push({ to: at - shrunk, from: at });
+    shrunk += comment.length - 1;
+    commentRuns.push({ to: at + comment.length - shrunk, from: at + comment.length });
+    return ' ';
+  });
+
+  const lines = commentFree.split('\n');
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    starts.push(offset);
+    offset += line.length + 1;
+  }
+  const { kept, fences } = fenceFreeLines(lines);
+  const lineRuns: OffsetRuns = [];
+  let length = 0;
+  for (const i of kept) {
+    lineRuns.push({ to: length, from: starts[i] });
+    length += lines[i].length + 1;
+  }
+
+  return {
+    text: kept.map((i) => lines[i]).join('\n'),
+    rawOffset: (at) => mapOffset(commentRuns, lineRuns.length > 0 ? mapOffset(lineRuns, at) : at),
+    fences: fences.map(({ open, close }) => ({
+      closed: close !== null,
+      hidden: lines.slice(open + 1, close ?? lines.length).join('\n'),
+      // Mapped from the delimiter itself: a comment may end on the line that opens the fence.
+      line: () => raw.slice(0, mapOffset(commentRuns, starts[open] + lines[open].search(/[`~]/))).split('\n').length,
+    })),
+  };
+}
+
+/** True when every `</task>` follows its own opening and none is left open; `<task …/>` needs no closing tag. */
+function taskTagsBalance(text: string): boolean {
+  const tag = /<task(?=[\s>])|<\/task\s*>/gi;
+  let depth = 0;
+  for (let match = tag.exec(text); match !== null; match = tag.exec(text)) {
+    if (match[0].startsWith('</')) {
+      depth -= 1;
+      if (depth < 0) return false;
+      continue;
+    }
+    const gt = text.indexOf('>', tag.lastIndex);
+    if (gt === -1) return false;
+    if (text[gt - 1] !== '/') depth += 1;
+    tag.lastIndex = gt + 1;
+  }
+  return depth === 0;
+}
+
+/** `text` without its HTML comments and fenced code blocks. */
+function stripCommentsAndFences(text: string): string {
+  return stripPlan(text).text;
+}
+
+function holdsTrackerTask(text: string): boolean {
+  return parsePlanDocument(text).tasks.some((task) => splitTrackerId(task.trackerId) !== null);
+}
+
+/**
+ * Execution resolves a tracker task wherever it is written, so a fence may hide one only when it is an example:
+ * closed, with balanced `<task>` tags. Returns the opening line of the first other fence that hides a task with a
+ * resolvable id, else `null`.
+ */
+function fenceHidingTrackerTask(planText: string): number | null {
+  const hiding = stripPlan(planText).fences.find(
+    (fence) => !(fence.closed && taskTagsBalance(fence.hidden)) && holdsTrackerTask(fence.hidden),
+  );
+  return hiding ? hiding.line() : null;
+}
+
+/**
+ * The same rule for comments. A comment is real when both its ends lie outside every fence or in the same one,
+ * and its `<task>` tags balance; one that is not may hide no tracker task. Returns the opening line of the first
+ * that does, else `null`.
+ */
+function commentHidingTrackerTask(planText: string): number | null {
+  if (!/\btracker-id\s*=/i.test(planText)) return null;
+  const lineIndex = (at: number): number => planText.slice(0, at).split('\n').length - 1;
+  // Fences as the text is written, comments and all.
+  let fences: ReturnType<typeof fenceFreeLines>['fences'] | undefined;
+  const fenceAt = (at: number): number => {
+    fences ??= fenceFreeLines(planText.split('\n')).fences;
+    const line = lineIndex(at);
+    return fences.findIndex(({ open, close }) => line >= open && (close === null || line <= close));
+  };
+  for (const match of planText.matchAll(HTML_COMMENT_RE)) {
+    const comment = match[0];
+    if (!holdsTrackerTask(comment.slice('<!--'.length, -'-->'.length))) continue;
+    if (fenceAt(match.index) === fenceAt(match.index + comment.length - 1) && taskTagsBalance(comment)) continue;
+    return lineIndex(match.index) + 1;
+  }
+  return null;
+}
+
+interface TrackerTask {
+  trackerId: string;
+  /** The task's `<name>`, or `''`. */
+  name: string;
+  /**
+   * Offsets in the text that was passed in of what the tracker replaces: the whole `<task>` block, or only the
+   * opening tag of a task that is self-closing or has no `</task>`, so the text after it is still read.
+   */
+  start: number;
+  end: number;
+  /** Where the task's own text stops: past `</task>`, else at the next opening tag or the end. Never before `end`. */
+  blockEnd: number;
+}
+
+/**
+ * The tasks of a plan that a tracker holds, in document order. Comments and fences are ignored, so an example
+ * is never resolved; a checkpoint task carries no tracker id (`parsePlanDocument`). An id that no tracker
+ * takes (`splitTrackerId`) makes a plain task; `everyId` lists it too, for the gates, which look up the
+ * installed resolvers for any `tracker-id`.
+ */
+function listTrackerTasks(planText: string, everyId = false): TrackerTask[] {
+  const { text: content, rawOffset } = stripPlan(planText);
+  if (!/\btracker-id\s*=/i.test(content)) return [];
+  const spans = taskBlockSpans(content);
+  const tasks: TrackerTask[] = [];
+  parsePlanDocument(content).tasks.forEach((task, i) => {
+    if (task.trackerId === null || (!everyId && splitTrackerId(task.trackerId) === null)) return;
+    const { start, openEnd, bodyEnd, end } = spans[i];
+    const closed = end > bodyEnd && !content.slice(start, openEnd).endsWith('/>');
+    // An end is exclusive: map the last character it covers, so a removed comment or fence after it is not taken.
+    const past = (at: number): number => rawOffset(at - 1) + 1;
+    let blockEnd = planText.length;
+    if (end > bodyEnd) blockEnd = past(end);
+    else if (end < content.length) blockEnd = rawOffset(end);
+    tasks.push({
+      trackerId: task.trackerId,
+      name: task.name ?? '',
+      start: rawOffset(start),
+      end: past(closed ? end : openEnd),
+      blockEnd,
+    });
+  });
+  return tasks;
+}
+
+/** Aggregate wall-clock budget for all resolver spawns in one run; registry load and each spawn's timeout are inside it (spawn timeouts are clamped to the remainder), so this is the true bound for resolver work. */
+const TRACKER_RESOLVE_BUDGET_MS = 120_000;
+
+/** How the reason of a `no-resolver` result starts; readers that order or group causes match on it. */
+const NO_RESOLVER_REASON = 'no task-content resolver installed';
+
+interface TrackerResolveDeps {
+  loadCapabilities?: (ctx: ProjectContext) => CapabilityLike[];
+  resolveTaskContentFn?: typeof resolveTaskContent;
+  /** Test seam: monotonic-ish clock for the aggregate budget. */
+  now?: () => number;
+}
+
+/** `empty` means the inline body stands. `no-resolver` and `failed` carry why the tracker was not read. */
+type TrackerResolution =
+  | { kind: 'resolved'; content: ResolvedTaskContent }
+  | { kind: 'empty' }
+  | { kind: 'no-resolver'; reason: string }
+  | { kind: 'failed'; reason: string };
+
+interface TrackerResolver {
+  resolve(trackerId: string): TrackerResolution;
+}
+
+/**
+ * The resolution loop every reader of tracker-held tasks shares: the registry is loaded on first use, each id
+ * is resolved once, and one budget covers them all. A resolver failure is a `failed` result; any other error
+ * is thrown again.
+ */
+function createTrackerResolver(ctx: ProjectContext, deps: TrackerResolveDeps = {}): TrackerResolver {
+  requireProjectContext(ctx, 'createTrackerResolver');
+  const resolveFn = deps.resolveTaskContentFn ?? resolveTaskContent;
+  const now = deps.now ?? (() => performance.now());
+  const startedAt = now();
+  const seen = new Map<string, TrackerResolution>();
+  let registry: { capabilities: CapabilityLike[] } | { error: string } | null = null;
+
+  const resolveOnce = (trackerId: string): TrackerResolution => {
+    if (registry === null) {
+      try {
+        registry = { capabilities: (deps.loadCapabilities ?? loadResolverCapabilities)(ctx) };
+      } catch (err) {
+        registry = { error: `capability registry unreadable: ${err instanceof Error ? err.message : String(err)}` };
+      }
+    }
+    if ('error' in registry) return { kind: 'failed', reason: registry.error };
+    // Floor: spawnSync rejects a fractional timeout, and a 0 timeout means unbounded, so a sub-ms remainder is a rejection.
+    const remainingMs = Math.floor(TRACKER_RESOLVE_BUDGET_MS - (now() - startedAt));
+    if (remainingMs <= 0) {
+      return { kind: 'failed', reason: `tracker resolution exceeded the ${TRACKER_RESOLVE_BUDGET_MS} ms aggregate budget` };
+    }
+    try {
+      const result = resolveFn({ trackerId, capabilities: registry.capabilities, timeoutOverrideMs: remainingMs });
+      if (result.kind === TASK_CONTENT_RESULT.NO_RESOLVER) {
+        return { kind: 'no-resolver', reason: `${NO_RESOLVER_REASON} for tracker prefix ${formatDiagnosticToken(splitTrackerId(trackerId)?.prefix ?? '')}` };
+      }
+      return result.kind === TASK_CONTENT_RESULT.RESOLVED ? { kind: 'resolved', content: result.content } : { kind: 'empty' };
+    } catch (err) {
+      if (isResolverFailure(err)) return { kind: 'failed', reason: `tracker task content unresolved: ${err.message}` };
+      throw err;
+    }
+  };
+
+  return {
+    resolve(trackerId) {
+      const cached = seen.get(trackerId);
+      if (cached) return cached;
+      const result = resolveOnce(trackerId);
+      seen.set(trackerId, result);
+      return result;
+    },
+  };
+}
+
 const taskContentResolution = {
+  stripCommentsAndFences,
+  fenceHidingTrackerTask,
+  commentHidingTrackerTask,
+  listTrackerTasks,
+  createTrackerResolver,
+  TRACKER_RESOLVE_BUDGET_MS,
+  NO_RESOLVER_REASON,
   TASK_CONTENT_RESULT,
   splitTrackerId,
   findResolver,
@@ -518,6 +786,10 @@ const taskContentResolution = {
 // eslint-disable-next-line @typescript-eslint/no-namespace
 declare namespace taskContentResolution {
   export {
+    TrackerTask,
+    TrackerResolveDeps,
+    TrackerResolution,
+    TrackerResolver,
     TaskContentResultKind,
     ResolvedTaskContent,
     TaskContentResolution,

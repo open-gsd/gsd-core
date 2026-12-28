@@ -58,13 +58,6 @@ const STALE_MTIME = new Date(0);
 /** The lock-owner PID written into every fixture; liveness is always injected. */
 const LOCK_OWNER_PID = '4242';
 
-// #3145: deliberately double the GIT_TIMEOUT_MS class norm (see
-// helpers/timeouts.cjs) — each test here does real-git worktree/branch setup
-// AND a `.git/worktrees/<name>/` admin-directory mutation AND one or more
-// reapOrphanWorktrees invocations, more subprocess work per test than the
-// plain fixture-setup case the norm is sized for.
-const REAP_FIXTURE_GIT_TIMEOUT_MS = 30000;
-
 // ─── Path + git helpers ──────────────────────────────────────────────────────
 
 function canonicalPath(p) {
@@ -81,7 +74,7 @@ function resolvedTmpDir() {
 
 /** Run git for FIXTURE SETUP; throws on anything but a clean exit. */
 function git(args, cwd) {
-  const r = runGit(args, { cwd, timeoutMs: REAP_FIXTURE_GIT_TIMEOUT_MS });
+  const r = runGit(args, { cwd });
   throwIfFailed(r, `git ${args.join(' ')}`);
   return r.stdout;
 }
@@ -91,7 +84,7 @@ function git(args, cwd) {
  * `passthrough` so a test can fault one argv and leave every other call intact.
  */
 function realExecGit(args, opts = {}) {
-  const r = runGit(args, { cwd: opts.cwd, timeoutMs: REAP_FIXTURE_GIT_TIMEOUT_MS });
+  const r = runGit(args, { cwd: opts.cwd });
   return {
     exitCode: r.exitCode,
     stdout: r.stdout,
@@ -128,7 +121,7 @@ function initRepo(dir) {
   git(['commit', '-m', 'initial commit'], dir);
   // Exit code deliberately unchecked: the rename fails harmlessly when the
   // repo was already initialised on `main`.
-  runGit(['branch', '-m', 'master', 'main'], { cwd: dir, timeoutMs: REAP_FIXTURE_GIT_TIMEOUT_MS });
+  runGit(['branch', '-m', 'master', 'main'], { cwd: dir });
 }
 
 /** Locate `.git/worktrees/<name>/` for a linked worktree. */
@@ -875,6 +868,502 @@ describe('#3057 reapOrphanWorktrees: liveness and ancestry verdicts', () => {
     assert.strictEqual(row.reason, 'remove_failed');
     assert.ok(fs.existsSync(f.wtDir));
     assert.strictEqual(calledWith(faultyGit, ['worktree', 'unlock']), true, 'unlock precedes remove');
+    assert.strictEqual(row.detail, undefined, 'a row whose removal failed carries no detail');
+  });
+
+  // #7318: the reaper's removal has no time limit; it is watched through the folder it removes.
+  test('the removal is watched on the worktree and passes no timeout', () => {
+    const f = makeFixture(tmpBase, 'removewatched');
+    const seen = [];
+    const execGit = (args, opts) => {
+      if (args[0] === 'worktree' && args[1] === 'remove') seen.push({ timeout: opts.timeout, dir: canonicalPath(opts.watch.dir) });
+      return realExecGit(args, opts);
+    };
+    const watched = canonicalPath(f.wtDir);
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
+
+    assert.strictEqual(row.status, 'reaped');
+    assert.deepStrictEqual(seen, [{ timeout: undefined, dir: watched }]);
+  });
+
+  // Real git for everything but the removal, which `removal` answers; `prunes()` counts the reaper's prunes.
+  function removalAnswered(removal) {
+    let prunes = 0;
+    const execGit = (args, opts) => {
+      if (args[0] === 'worktree' && args[1] === 'remove') return removal(args, opts);
+      if (args[0] === 'worktree' && args[1] === 'prune') prunes += 1;
+      return realExecGit(args, opts);
+    };
+    return { execGit, prunes: () => prunes };
+  }
+  const abandoned = (extra) => () => ({
+    exitCode: 1, stdout: '', stderr: '', signal: 'SIGKILL', error: null, timedOut: false, stalled: true, stillRunning: false, counted: true, ...extra,
+  });
+  const lostWatcher = (why) => abandoned({ stalled: false, stillRunning: true, counted: false, signal: null, error: new Error(why) });
+
+  for (const [label, removal, says] of [
+    ['stalled', abandoned(), /got no smaller for 60 seconds/],
+    ['stalled without any count', abandoned({ counted: false }), /could not be counted within 60 seconds/],
+    ['left without a watcher', lostWatcher('monitor gone'), /GSD lost the process that watches git \(monitor gone\); git may still be running in /],
+  ]) {
+    test(`a removal ${label} is remove_stalled with a true detail, and the run does not prune`, () => {
+      const f = makeFixture(tmpBase, 'removeabandoned');
+      const { execGit, prunes } = removalAnswered(removal);
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
+
+      assert.strictEqual(row.status, 'skipped');
+      assert.strictEqual(row.reason, 'remove_stalled');
+      assert.match(row.detail, says);
+      assert.ok(row.detail.includes(path.basename(f.wtDir)), row.detail);
+      assert.ok(fs.existsSync(f.wtDir));
+      assert.strictEqual(prunes(), 0);
+    });
+  }
+
+  test('a run without an abandoned removal prunes', () => {
+    const f = makeFixture(tmpBase, 'removepruned');
+    const { execGit, prunes } = removalAnswered(realExecGit);
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
+
+    assert.strictEqual(row.status, 'reaped');
+    assert.strictEqual(prunes(), 1);
+  });
+
+  test('the verb writes bidirectional and zero-width characters in a detail as \\uXXXX text', () => {
+    const f = makeFixture(tmpBase, 'removedetail');
+    const { execGit } = removalAnswered(lostWatcher('a\u202Eb\u200Bc'));
+    const out = [];
+
+    cmdWorktreeReapOrphans(f.repoDir, deadOwnerDeps({ execGit, write: (s) => out.push(s), writeErr: () => {} }));
+
+    const [entry] = JSON.parse(out.join('')).entries;
+    assert.ok(entry.detail.includes('a\\u202eb\\u200bc'), entry.detail);
+    assert.doesNotMatch(entry.detail, /[\u200B\u202E]/);
+  });
+});
+
+// ─── Suite: uncommitted work in a dead owner's folder (#7318) ────────────────
+
+describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', () => {
+  let tmpBase;
+
+  beforeEach(() => {
+    tmpBase = fs.mkdtempSync(path.join(resolvedTmpDir(), 'gsd-7318-reap-work-'));
+  });
+
+  afterEach(() => {
+    cleanup(tmpBase);
+  });
+
+  const write = (dir, rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), text);
+  };
+
+  // Real git, recording the argv; `status` may be answered by the test instead.
+  function recording(status) {
+    const calls = [];
+    const execGit = (args, opts) => {
+      calls.push(args);
+      return status && args.includes('status') ? status() : realExecGit(args, opts);
+    };
+    return { execGit, unlocks: () => calls.filter((a) => a[0] === 'worktree' && a[1] === 'unlock').length, calls };
+  }
+
+  function assertKept(f, rec, row, reason) {
+    assert.deepStrictEqual({ status: row.status, reason: row.reason }, { status: 'skipped', reason });
+    assert.ok(row.detail.includes(path.basename(f.wtDir)), row.detail);
+    assert.strictEqual(rec.unlocks(), 0);
+    assert.ok(fs.existsSync(path.join(f.adminDir, 'locked')), 'the lock stays');
+    assert.ok(fs.existsSync(f.wtDir), 'the folder stays');
+    assert.ok(git(['branch', '--list', f.branch], f.repoDir).includes(f.branch), 'the branch stays');
+  }
+
+  for (const [label, file, change] of [
+    ['an untracked file', 'notes.txt', (wt) => write(wt, 'notes.txt', 'written after the merge\n')],
+    ['a modified tracked file', 'work.txt', (wt) => write(wt, 'work.txt', 'written after the merge\n')],
+    // Only a deletion that was not staged is what a stopped removal leaves; a staged one is somebody's change.
+    ['a staged deletion beside an untracked file', 'notes.txt', (wt) => { git(['rm', '-q', 'README.md'], wt); write(wt, 'notes.txt', 'written after the merge\n'); }],
+    ['an added file', 'added.txt',(wt) => { write(wt, 'added.txt', 'written after the merge\n'); git(['add', 'added.txt'], wt); }],
+    ['a modified file beside a deleted one', 'work.txt', (wt) => { write(wt, 'work.txt', 'written after the merge\n'); fs.unlinkSync(path.join(wt, 'README.md')); }],
+  ]) {
+    test(`${label} keeps the folder, the lock and the branch as worktree_dirty`, () => {
+      const f = makeFixture(tmpBase, 'work');
+      change(f.wtDir);
+      const rec = recording();
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+      assertKept(f, rec, row, 'worktree_dirty');
+      assert.strictEqual(fs.readFileSync(path.join(f.wtDir, file), 'utf8'), 'written after the merge\n');
+    });
+  }
+
+  test('a staged deletion alone keeps the folder as worktree_dirty', () => {
+    const f = makeFixture(tmpBase, 'stagedrm');
+    git(['rm', '-q', 'README.md'], f.wtDir);
+    const rec = recording();
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+    assertKept(f, rec, row, 'worktree_dirty');
+  });
+
+  test('a partly removed folder, with tracked files missing and nothing else changed, is still reaped', () => {
+    const f = makeFixture(tmpBase, 'partly');
+    fs.unlinkSync(path.join(f.wtDir, 'work.txt'));
+    fs.unlinkSync(path.join(f.wtDir, 'README.md'));
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps()));
+
+    assert.deepStrictEqual({ status: row.status, reason: row.reason }, { status: 'reaped', reason: 'pid_dead_and_merged' });
+    assert.ok(!fs.existsSync(f.wtDir));
+  });
+
+  test('a clean folder is reaped after a status that ran in that folder', () => {
+    const f = makeFixture(tmpBase, 'clean');
+    const wt = canonicalPath(f.wtDir);
+    const rec = recording();
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+    assert.strictEqual(row.status, 'reaped');
+    const status = rec.calls.filter((a) => a.includes('status'));
+    assert.strictEqual(status.length, 1);
+    assert.strictEqual(status[0][0], '-C');
+    assert.strictEqual(canonicalPath(status[0][1]), wt);
+  });
+
+  for (const [label, answer] of [
+    ['fails', () => ({ exitCode: 128, stdout: '', stderr: 'fatal: no', signal: null, error: null, timedOut: false })],
+    ['times out', () => ({ exitCode: 1, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true })],
+  ]) {
+    test(`a status that ${label} keeps everything as cannot_check_status`, () => {
+      const f = makeFixture(tmpBase, 'unchecked');
+      const rec = recording(answer);
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+      assertKept(f, rec, row, 'cannot_check_status');
+      assert.match(row.detail, /could not be checked/);
+    });
+  }
+
+  // Inside the main checkout, `git -C <folder> status` without `.git` walks up and answers for the main repository.
+  test('a folder without .git inside the main checkout is not asked for its status: remove_failed, folder kept', () => {
+    const f = makeFixture(tmpBase, 'nodotgit', { lock: false });
+    const inside = path.join(f.repoDir, '.claude', 'worktrees', 'wt-inside');
+    fs.mkdirSync(path.dirname(inside), { recursive: true }); // not every git makes the parent
+    git(['worktree', 'move', f.wtDir, inside], f.repoDir);
+    fs.writeFileSync(path.join(f.adminDir, 'locked'), LOCK_OWNER_PID);
+    fs.unlinkSync(path.join(inside, '.git'));
+    write(f.repoDir, 'main-is-dirty.txt', 'x\n');
+    const rec = recording();
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+    assert.deepStrictEqual({ status: row.status, reason: row.reason }, { status: 'skipped', reason: 'remove_failed' });
+    assert.ok(fs.existsSync(path.join(inside, 'work.txt')));
+    assert.deepStrictEqual(rec.calls.filter((a) => a.includes('status')), []);
+  });
+
+  test('a folder that is gone is reaped without a status', () => {
+    const f = makeFixture(tmpBase, 'gone');
+    cleanup(f.wtDir);
+    const rec = recording();
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+    assert.strictEqual(row.status, 'reaped');
+    assert.deepStrictEqual(rec.calls.filter((a) => a.includes('status')), []);
+  });
+
+  test('an uncommitted SUMMARY is copied to the main checkout and does not keep the folder', () => {
+    const f = makeFixture(tmpBase, 'summary');
+    write(f.wtDir, '.planning/q1-SUMMARY.md', 'done\n');
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps()));
+
+    assert.strictEqual(row.status, 'reaped');
+    assert.strictEqual(fs.readFileSync(path.join(f.repoDir, '.planning', 'q1-SUMMARY.md'), 'utf8'), 'done\n');
+  });
+
+  // The reaper runs unattended, so it never overwrites a SUMMARY in the main checkout.
+  const SUMMARY = '.planning/q1-SUMMARY.md';
+  const read = (dir, rel) => fs.readFileSync(path.join(dir, rel));
+  const withSummaries = (name, orphan, main) => {
+    const f = makeFixture(tmpBase, name);
+    write(f.wtDir, SUMMARY, orphan);
+    write(f.repoDir, SUMMARY, main);
+    return f;
+  };
+
+  test('an equal SUMMARY in the main checkout counts as rescued and the folder is reaped', () => {
+    const f = withSummaries('equal', 'done\n', 'done\n');
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps()));
+
+    assert.strictEqual(row.status, 'reaped');
+    assert.strictEqual(read(f.repoDir, SUMMARY).toString(), 'done\n');
+  });
+
+  for (const [label, orphan, main] of [
+    ['text', 'from the orphan\n', 'written in the main checkout\n'],
+    // Both decode to the same replacement character as UTF-8.
+    ['bytes that are not UTF-8', Buffer.from([0xff]), Buffer.from([0xfe])],
+  ]) {
+    test(`a SUMMARY that differs in ${label} is not copied, and the row names it`, () => {
+      const f = withSummaries('differs', orphan, main);
+      const rec = recording();
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+      assertKept(f, rec, row, 'summary_rescue_failed');
+      assert.ok(row.detail.includes(SUMMARY), row.detail);
+      assert.deepStrictEqual(read(f.repoDir, SUMMARY), Buffer.from(main));
+      assert.deepStrictEqual(read(f.wtDir, SUMMARY), Buffer.from(orphan));
+    });
+  }
+
+  for (const [label, extra, reason] of [
+    ['an untracked file', (wt) => write(wt, 'notes.txt', 'new\n'), 'worktree_dirty'],
+    ['a SUMMARY that differs', () => {}, 'summary_rescue_failed'],
+  ]) {
+    test(`no SUMMARY is copied when ${label} keeps the folder`, () => {
+      const f = withSummaries('nocopy', 'from the orphan\n', 'written in the main checkout\n');
+      const missing = '.planning/q2-SUMMARY.md';
+      write(f.wtDir, missing, 'second\n');
+      extra(f.wtDir);
+      const rec = recording();
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+      assertKept(f, rec, row, reason);
+      assert.ok(!fs.existsSync(path.join(f.repoDir, missing)), 'nothing was copied');
+      assert.strictEqual(read(f.repoDir, SUMMARY).toString(), 'written in the main checkout\n');
+    });
+  }
+
+  test('a link in the SUMMARY place in the main checkout is not written through', { skip: process.platform === 'win32' }, () => {
+    const f = makeFixture(tmpBase, 'link');
+    write(f.wtDir, SUMMARY, 'done\n');
+    const outside = path.join(tmpBase, 'outside.md');
+    fs.mkdirSync(path.join(f.repoDir, '.planning'), { recursive: true });
+    fs.symlinkSync(outside, path.join(f.repoDir, SUMMARY));
+    const rec = recording();
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+    assertKept(f, rec, row, 'summary_rescue_failed');
+    assert.ok(!fs.existsSync(outside));
+  });
+
+  test('a SUMMARY that appears in the main checkout after the comparison is not overwritten', () => {
+    const f = makeFixture(tmpBase, 'appears');
+    write(f.wtDir, SUMMARY, 'from the orphan\n');
+    const rec = recording();
+    const execGit = (args, opts) => {
+      // `status` runs between the comparison and the copy.
+      if (args.includes('status')) write(f.repoDir, SUMMARY, 'appeared meanwhile\n');
+      return rec.execGit(args, opts);
+    };
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
+
+    assertKept(f, rec, row, 'summary_rescue_failed');
+    assert.strictEqual(read(f.repoDir, SUMMARY).toString(), 'appeared meanwhile\n');
+  });
+
+  // Ignore rules in the common `info/exclude` hold in the linked worktree too.
+  const ignoring = (name) => {
+    const f = makeFixture(tmpBase, name);
+    fs.appendFileSync(path.join(f.repoDir, '.git', 'info', 'exclude'), '.env\n.planning/\nnode_modules/\n');
+    return f;
+  };
+  const reapIn = (f, extra = {}) => {
+    const rec = recording();
+    return { rec, row: onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit, ...extra }))) };
+  };
+
+  for (const rel of ['.env', '.planning/zz-notes.md']) {
+    test(`an ignored ${rel} that the main checkout does not hold keeps the folder`, () => {
+      const f = ignoring('userdata');
+      write(f.wtDir, rel, 'only here\n');
+
+      const { rec, row } = reapIn(f);
+
+      assertKept(f, rec, row, 'residue_has_user_data');
+      assert.ok(row.detail.includes(rel), row.detail);
+      assert.strictEqual(read(f.wtDir, rel).toString(), 'only here\n');
+    });
+  }
+
+  test('an ignored SUMMARY that is a link keeps the folder', { skip: process.platform === 'win32' }, () => {
+    const f = ignoring('summarylink');
+    fs.mkdirSync(path.join(f.wtDir, '.planning'), { recursive: true });
+    fs.symlinkSync(path.join(tmpBase, 'elsewhere.md'), path.join(f.wtDir, SUMMARY));
+
+    const { rec, row } = reapIn(f);
+
+    assertKept(f, rec, row, 'residue_has_user_data');
+  });
+
+  // A project with `planning.commit_docs: false`: everything under .planning is ignored.
+  test('a normal folder of a project that does not commit its planning files is still reaped', () => {
+    const f = ignoring('commitdocsfalse');
+    const big = 'x'.repeat(1024 * 1024 + 1);
+    for (const dir of [f.repoDir, f.wtDir]) {
+      write(dir, '.planning/STATE.md', 'state\n');
+      write(dir, '.planning/big.md', big);
+      write(dir, '.env', 'A=1\n');
+    }
+    write(f.wtDir, SUMMARY, 'done\n');
+    write(f.wtDir, 'node_modules/pkg/index.js', 'module.exports = 1;\n');
+
+    const { row } = reapIn(f);
+
+    assert.deepStrictEqual({ status: row.status, reason: row.reason }, { status: 'reaped', reason: 'pid_dead_and_merged' });
+    assert.strictEqual(read(f.repoDir, SUMMARY).toString(), 'done\n');
+  });
+
+  test('a repository inside an ignored folder keeps the folder', () => {
+    const f = ignoring('nested');
+    const nested = path.join(f.wtDir, 'node_modules', 'pkg');
+    fs.mkdirSync(nested, { recursive: true });
+    git(['init', '-q'], nested);
+
+    const { rec, row } = reapIn(f);
+
+    assertKept(f, rec, row, 'residue_contains_repository');
+  });
+
+  // The walk counts every entry of the folder, whatever its depth.
+  const countEntries = (dir) => fs.readdirSync(dir, { withFileTypes: true })
+    .reduce((n, e) => n + 1 + (e.isDirectory() ? countEntries(path.join(dir, e.name)) : 0), 0);
+  for (const [beyond, status] of [[-1, 'skipped'], [0, 'reaped'], [1, 'reaped']]) {
+    test(`a walk limit of the folder's entry count ${beyond < 0 ? 'less one' : `plus ${beyond}`} gives ${status}`, () => {
+      const f = ignoring('limit');
+      for (const name of ['a', 'b', 'c']) write(f.wtDir, `node_modules/${name}`, '');
+
+      const { row } = reapIn(f, { residueWalkLimit: countEntries(f.wtDir) + beyond });
+
+      assert.strictEqual(row.status, status, row.reason);
+      if (status === 'skipped') assert.strictEqual(row.reason, 'residue_unverified');
+    });
+  }
+
+  test('a listing of the ignored files that fails keeps the folder as residue_unverified', () => {
+    const f = ignoring('listfails');
+    const rec = recording();
+    const execGit = (args, opts) => (args.includes('--ignored')
+      ? { exitCode: 128, stdout: '', stderr: 'fatal: no', signal: null, error: null, timedOut: false }
+      : rec.execGit(args, opts));
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
+
+    assertKept(f, rec, row, 'residue_unverified');
+  });
+
+  // `worktree remove` deletes the worktree's git directory, and a submodule's repository with its commits lives there.
+  for (const [label, gone] of [['a folder that is there', false], ['a folder that is gone', true]]) {
+    test(`a submodule repository in the git directory of ${label} keeps it`, () => {
+      const f = makeFixture(tmpBase, 'modules');
+      write(f.adminDir, 'modules/sub/HEAD', 'ref: refs/heads/main\n');
+      if (gone) cleanup(f.wtDir);
+      const rec = recording();
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+      assert.deepStrictEqual({ status: row.status, reason: row.reason }, { status: 'skipped', reason: 'residue_contains_repository' });
+      assert.strictEqual(rec.unlocks(), 0);
+      assert.ok(fs.existsSync(path.join(f.adminDir, 'modules', 'sub', 'HEAD')));
+    });
+  }
+
+  test('an empty modules folder does not keep a clean folder', () => {
+    const f = makeFixture(tmpBase, 'emptymodules');
+    fs.mkdirSync(path.join(f.adminDir, 'modules'));
+
+    assert.strictEqual(onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps())).status, 'reaped');
+  });
+
+  // A main checkout whose planning folder is a link into the dead folder: what looks like a copy there goes with it.
+  for (const [label, target, rel] of [
+    ['is the folder\'s own', '.planning', SUMMARY],
+    ['leads to another place inside the folder, where it has no SUMMARY yet', 'planning-store', '.planning/quick/q1-SUMMARY.md'],
+  ]) {
+    test(`a main .planning that ${label} keeps the folder as summary_rescue_failed`, () => {
+      const f = ignoring('linkedplanning');
+      write(f.wtDir, rel, 'only copy\n');
+      fs.mkdirSync(path.join(f.wtDir, target), { recursive: true });
+      fs.symlinkSync(path.join(f.wtDir, target), path.join(f.repoDir, '.planning'), 'junction');
+
+      const { rec, row } = reapIn(f);
+
+      assertKept(f, rec, row, 'summary_rescue_failed');
+      assert.strictEqual(read(f.wtDir, rel).toString(), 'only copy\n');
+    });
+  }
+
+  // `.git` of a linked worktree is a file naming its git directory. Git runs what that repository configures.
+  for (const [label, gitdir] of [
+    ['another repository', () => {
+      const other = path.join(tmpBase, 'other');
+      fs.mkdirSync(other);
+      git(['init', '-q'], other);
+      return path.join(other, '.git');
+    }],
+    ['the main git directory', (f) => path.join(f.repoDir, '.git')],
+  ]) {
+    test(`a folder whose .git leads to ${label} is kept and git is not asked in it`, () => {
+      const f = makeFixture(tmpBase, 'elsewhere');
+      // git marks `.git` hidden on Windows, where a hidden file cannot be opened for overwriting.
+      fs.unlinkSync(path.join(f.wtDir, '.git'));
+      fs.writeFileSync(path.join(f.wtDir, '.git'), `gitdir: ${gitdir(f)}\n`);
+      const rec = recording();
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+      assertKept(f, rec, row, 'cannot_check_status');
+      assert.deepStrictEqual(rec.calls.filter((a) => a[0] === '-C'), []);
+    });
+  }
+
+  test('status in the folder runs with core.fsmonitor off', () => {
+    const f = makeFixture(tmpBase, 'fsmonitor');
+    const rec = recording();
+
+    reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit }));
+
+    const [status] = rec.calls.filter((a) => a.includes('status'));
+    assert.strictEqual(status[status.indexOf('core.fsmonitor=false') - 1], '-c', status.join(' '));
+  });
+
+  test('a kept registered folder is reported as a skipped orphan, not as a residue directory', () => {
+    const f = ignoring('counted');
+    write(f.wtDir, '.env', 'only here\n');
+    const err = [];
+
+    cmdWorktreeReapOrphans(f.repoDir, deadOwnerDeps({ write: () => {}, writeErr: (s) => err.push(s) }));
+
+    assert.deepStrictEqual(err, ['[gsd] worktree.reap-orphans: 1 orphan(s) skipped (run with DEBUG=1 for details)\n']);
+  });
+
+  test('a SUMMARY that cannot be copied keeps the folder as summary_rescue_failed', () => {
+    const f = makeFixture(tmpBase, 'summaryfail');
+    write(f.wtDir, '.planning/q1-SUMMARY.md', 'done\n');
+    const rec = recording();
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({
+      execGit: rec.execGit,
+      copyFileSync: () => { throw new Error('disk full'); },
+    })));
+
+    assertKept(f, rec, row, 'summary_rescue_failed');
+    assert.match(row.detail, /disk full/);
   });
 });
 

@@ -229,7 +229,7 @@ describe('#5069 CONTEXT.md records auto-decided items', () => {
     const placeholder = template.split('\n').find((l) => /^- \[[^\]]+\] Q: /.test(l));
     assert.ok(placeholder, 'template must carry a Decided autonomously bullet to substitute');
     // Single-line free text. D-tokens (`D-1`, `D4-x`) are excluded: the gate
-    // deliberately fails loud on them anywhere in <decisions> (#4130).
+    // deliberately fails loud on one that leads a line in <decisions> (#4130, #6993).
     const text = fc.stringMatching(/^[A-Za-z0-9 ,.'()/_:-]{1,40}$/).filter((s) => !/D[0-9]*-[A-Za-z0-9]/.test(s));
     fc.assert(
       fc.property(fc.array(fc.tuple(text, text, text, text), { minLength: 1, maxLength: 6 }), (items) => {

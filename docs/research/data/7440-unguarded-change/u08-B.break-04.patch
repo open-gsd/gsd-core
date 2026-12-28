@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/__main__.py b/src/unifi_scanner/__main__.py
+index bc762b3..139be76 100644
+--- a/src/unifi_scanner/__main__.py
++++ b/src/unifi_scanner/__main__.py
+@@ -320,7 +320,7 @@ def run_report_job() -> None:
+                 # Calculate time range from since_timestamp
+                 end_ms = int(time.time() * 1000)
+                 hours_since = int((datetime.now(timezone.utc) - since_timestamp).total_seconds() / 3600) + 1
+-                start_ms = end_ms - (hours_since * 60 * 60 * 1000)
++                start_ms = end_ms
+ 
+                 raw_ips_events = client.get_ips_events(
+                     site=site,

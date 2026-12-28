@@ -1,0 +1,7 @@
+src/unifi_scanner/__main__.py
+src/unifi_scanner/config/settings.py
+src/unifi_scanner/logs/api_collector.py
+src/unifi_scanner/logs/collector.py
+src/unifi_scanner/state/__init__.py
+src/unifi_scanner/state/manager.py
+tests/test_state_manager.py

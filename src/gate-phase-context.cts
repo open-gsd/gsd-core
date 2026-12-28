@@ -14,7 +14,6 @@
  */
 
 import type { PhaseDirectoryContext } from './phase-id.cjs';
-import fs from 'node:fs';
 import path from 'node:path';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import { gateUsageFailure, gateUnreadable, GATE_FAILURE_CODE } from './gate-verdict.cjs';
@@ -33,7 +32,7 @@ import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { planningDir, planningRoot } = planningWorkspaceMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
+const { phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectoryLookup, lookupPhaseInDir } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapModule = require('./roadmap.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -117,9 +116,8 @@ export function resolvePhaseDir(ctx: ProjectContext, phase: string): Evidence<st
  * It is NOT `resolvePhaseDir`: that one asks the phase locator (`findPhaseInternal`), which looks
  * through the current milestone's phases AND the milestone archives and reads the active workstream.
  * The drift gates are handed ONE phases directory and must look nowhere else, and they resolve
- * through the canonical phase-directory matcher (`matchPhaseDirs`, never a naive substring test: a
- * bare `.includes(phaseArg)` lets a non-existent phase match a different phase whose directory merely
- * contains the token, e.g. "1" matching "11-expansion"), then fall back to an exact directory name
+ * by phase token (`lookupPhaseInDir`, never a substring test: "1" would match "11-expansion"),
+ * then fall back to an exact directory name
  * contained in `phasesDir` (a name escaping it resolves to nothing). Folding it into
  * `resolvePhaseDir` would widen what those gates inspect, so the two stay apart and each states its
  * scope. Throws when `phasesDir` cannot be listed; both callers sit inside their non-blocking catch.
@@ -133,11 +131,11 @@ export function resolvePhaseDirByToken(
   requireProjectContext(ctx, 'resolvePhaseDirByToken');
   const dirCtx = directoryContext ?? phaseDirectoryOptions(ctx);
   const lookup = resolvePhaseDirectoryLookup(ctx, phaseArg, undefined, dirCtx);
-  const dirEntries = fs.readdirSync(phasesDir, { withFileTypes: true });
-  const dirNames = dirEntries.filter((e) => e.isDirectory()).map((e) => e.name);
   // #4304: both drift gates resolve a directory in the current checkout.
   // Bracket is the only opt-in grammar; all other conventions remain legacy.
-  const matched = matchPhaseDirsForLookup(dirNames, lookup, undefined, dirCtx).matches[0];
+  const { matches, readError } = lookupPhaseInDir(phasesDir, lookup, { directoryContext: dirCtx });
+  if (readError) throw readError;
+  const matched = matches[0];
   if (matched) return path.join(phasesDir, matched);
   const contained = tryWithinRoot(phaseArg, phasesDir);
   if (contained !== null && statEvidence(contained).kind === 'found') return contained;

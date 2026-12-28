@@ -225,12 +225,13 @@ See [PLAN.md schema](plan-md.md) for the full field reference.
 
 ```yaml
 actuals:
-  tokens: 74000    # estimateTokens scale (chars/4) over the realized diff
+  tokens: 74000    # chars/4 over the diff + the files each task read + the verification output
+  basis: touched   # only if tokens counts all three parts, else leave it out; without it the sample is ignored
   tasks: 5
   commits: 7
 ```
 
-`tokens` uses the **same scale as the estimate**, not a harness-reported token count — an executor subagent cannot read its own consumption, and a ratio between two different measurement methods would measure the methods rather than the miss. `/gsd-extract-learnings` pairs each phase's estimate with its actuals via `gsd_run query estimate-calibrate`, writes `.planning/estimation-calibration.json`, and the planner applies the resulting factor to subsequent estimates. Additive and optional: a summary without `actuals` simply contributes no calibration sample.
+`tokens` covers the same parts as the estimate: the diff, the files each task read and the verification output. Only actuals marked `basis: touched` calibrate; summaries written before the marker stay valid and are skipped, so the factor is 1 until three marked plans exist. `tokens` uses the **same scale as the estimate**, not a harness-reported token count — an executor subagent cannot read its own consumption, and a ratio between two different measurement methods would measure the methods rather than the miss. `/gsd-extract-learnings` pairs each phase's estimate with its actuals via `gsd_run query estimate-calibrate`, writes `.planning/estimation-calibration.json`, and the planner applies the resulting factor to subsequent estimates. Additive and optional: a summary without `actuals` simply contributes no calibration sample.
 
 ### `<NN>-VERIFICATION.md`
 

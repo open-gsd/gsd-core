@@ -80,7 +80,7 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
   });
 
   test('step 0a passes --toplevel back on step 0 runs, in the executor and in worktree-path-safety.md (#6216)', () => {
-    assert.match(read('agents/gsd-executor.md'), /pass it back as `--toplevel` on every later step 0 run/);
+    assert.match(read('agents/gsd-executor.md'), /pass it back as `--toplevel` on every later step 0\s+run/);
     assert.match(read('gsd-core/references/worktree-path-safety.md'), /pass it on every later step 0 run, before every commit/);
   });
 
@@ -92,7 +92,7 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
       return doc.slice(start, end);
     };
     // The same toplevel exception, word for word, in executor step 0 and worktree-path-safety.md step 0a.
-    const toplevelRetry = /When its only `FATAL:`\s+line is `toplevel`(?: \(step 0a\))?, `cd` back to the kept worktree root and run\s+it again\. On any other\s+non-zero exit, HALT/;
+    const toplevelRetry = /When its only `FATAL:`\s+line is `toplevel`(?: \(step 0a\))?, `cd` back to the\s+kept worktree root and run\s+it again\. On any other\s+non-zero exit, HALT/;
     // The step 0b fallback's root test, in both texts.
     const rootTest = /an absolute (?:one|path) is used only when it\s+begins with the\s+worktree root followed by a path separator and has no `\.` or `\.\.`\s+segment[;,] (?:and )?otherwise HALT/i;
 
@@ -105,7 +105,7 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     assert.match(flat(step0b), /``` On any non-zero exit \(unless `gsd_run` cannot run, below\), do not write to that path\./);
     assert.match(step0b, /If `gsd_run` cannot run, use a relative path; /);
     assert.match(step0b.replace(/\s+/g, ' '), new RegExp(rootTest.source.replace(/\\s\+/g, ' '), 'i'));
-    assert.match(step0b, /root is the literal kept from the plan's first `git rev-parse --show-toplevel` run, here or in step\s+0's fallback, whichever came first; run it now if neither has run/);
+    assert.match(flat(step0b), /root is the literal step 0's fallback keeps; run its `git rev-parse --show-toplevel` now if it has not run\./);
     const step0 = between(executor, '**0. Pre-commit HEAD safety assertion', '**1. Check modified files:**');
     assert.match(step0, toplevelRetry);
     assert.match(flat(step0), /non-zero exit, HALT \(unless `gsd_run` cannot run, below\)/);
@@ -214,7 +214,7 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     assert.match(fragFallback, /`git rev-parse HEAD` must print `\{EXPECTED_BASE\}` \(or a non-empty `\{EXPECTED_BASE_ALTERNATE\}`\)/);
   });
 
-  test('the pre-commit fallback states the base-branch rule the pre-commit guard applies (#6216)', (t) => {
+  test('the pre-commit fallback refuses every branch the pre-commit guard refuses, and never opens the config file (#6216, #7525)', (t) => {
     const { cleanup, createTempDir, isolateGitConfigEnv } = require('./helpers.cjs');
     const { gitOrThrow } = require('./helpers/git-fixture.cjs');
     const { evaluateGuard } = require('../gsd-core/bin/lib/executor-guard.cjs');
@@ -236,6 +236,8 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/dev');
     fs.mkdirSync(path.join(repo, '.planning'));
     const config = (gitConfig) => fs.writeFileSync(path.join(repo, '.planning', 'config.json'), JSON.stringify({ git: gitConfig }));
+    // The fallback's config rule: the branch in double quotes anywhere in the file.
+    const named = (branch) => fs.readFileSync(path.join(repo, '.planning', 'config.json'), 'utf8').includes(`"${branch}"`);
     const refused = (branch) => {
       git(repo, 'checkout', '-q', '-B', branch);
       const result = evaluateGuard({ projectRoot: repo }, { sequential: true, invokedFrom: repo });
@@ -244,11 +246,15 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
 
     config({ protected_branches: ['prod'], base_branch: 'stable' });
     assert.equal(refused('feature-ctl'), false, 'a branch no rule names passes');
+    assert.equal(named('feature-ctl'), false, 'and the fallback finds no such name');
     assert.equal(refused('prod'), true, 'git.protected_branches');
+    assert.equal(named('prod'), true, 'the fallback finds a protected branch');
     assert.equal(refused('stable'), true, 'git.base_branch');
+    assert.equal(named('stable'), true, 'the fallback finds the base branch');
     assert.equal(refused('dev'), false, 'git.base_branch takes the place of origin/HEAD');
     fs.writeFileSync(path.join(repo, '.planning', 'config.json'), JSON.stringify({ base_branch: 'legacy' }));
     assert.equal(refused('legacy'), true, 'a top-level base_branch');
+    assert.equal(named('legacy'), true, 'the fallback finds a top-level base_branch');
     config({ protected_branches: ['prod'] });
     assert.equal(refused('dev'), true, 'without git.base_branch, the branch origin/HEAD names');
     config({ allow_default_branch_commits: true });
@@ -261,9 +267,9 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     const at = executor.indexOf('**If `gsd_run` cannot run (named fallback');
     const fallback = executor.slice(at, executor.indexOf('**Run each git command', at)).replace(/\s+/g, ' ');
     for (const phrase of [
-      'not one the project config.json lists in `git.protected_branches`',
-      'and not the base branch unless that file sets `git.allow_default_branch_commits: true`',
-      'The base branch is `git.base_branch` (or a top-level `base_branch`) from that file; without it, the branch `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` prints after `origin/`; if that prints nothing, the `HEAD branch:` line of `git remote show origin`.',
+      'nor the one `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` prints after `origin/` (if that prints nothing, the `HEAD branch:` line of `git remote show origin`)',
+      'nor one the project names: look for it, in double quotes, with `Grep`, `output_mode: files_with_matches`, on `.planning/config.json` (and a workstream\'s own copy): a match means HALT, as does a `Grep` without that mode.',
+      'Never open the file, it holds API keys (#7525).',
     ]) {
       assert.ok(fallback.includes(phrase), `executor step 0 fallback must state: ${phrase}`);
     }

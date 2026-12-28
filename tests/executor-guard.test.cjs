@@ -608,6 +608,25 @@ describe('#4799 / #3819 / #2924 behaviours, now held by executor.guard', () => {
     assert.deepEqual(failed(res), ['not-protected']);
   });
 
+  test('#6053 the branch settings are those of the workstream --ws names; the ledger and the plan check answer the same without one', (t) => {
+    const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
+    assert.deepEqual(['guard', 'automated', 'ledger'].map((v) => CLI_SURFACE[`executor.${v}`].workstreamScoped), [true, false, false]);
+    const { tmp, main } = mkFixture(t);
+    write(path.join(main, '.planning', 'workstreams', 'api', 'STATE.md'), '# State\n');
+    write(path.join(main, '.planning', 'workstreams', 'api', 'config.json'), JSON.stringify({ git: { protected_branches: ['feature-x'] } }));
+    git(['checkout', '-q', '-b', 'feature-x'], main);
+    const root = run(['executor.guard'], main, tmp);
+    assert.equal(root.exitCode, 0, root.error);
+    const ws = run(['executor.guard', '--ws=api'], main, tmp);
+    assert.equal(ws.exitCode, GUARD_EXIT_CODE, ws.output);
+    assert.deepEqual(failed(ws), ['not-protected']);
+    // From a linked worktree without `.planning/`, as an isolated executor runs it.
+    const wt = addWorktree(tmp, main, 'agent-ws');
+    write(path.join(main, '.planning', 'workstreams', 'api', 'config.json'), JSON.stringify({ git: { protected_branches: ['agent-ws'] } }));
+    assert.equal(run(['executor.guard'], wt, tmp).exitCode, 0);
+    assert.deepEqual(failed(run(['executor.guard', '--ws=api'], wt, tmp)), ['not-protected']);
+  });
+
   test('#3819 non-worktree on an unprotected branch passes', (t) => {
     const { tmp, main } = mkFixture(t);
     git(['checkout', '-q', '-b', 'feature-x'], main);

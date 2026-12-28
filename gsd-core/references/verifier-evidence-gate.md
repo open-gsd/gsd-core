@@ -54,7 +54,7 @@ which case it is in-contract and blocks unconditionally, evidence or not:
 2. **Regression** — the flagged file was modified since the previous
    VERIFICATION.md's `verified:` timestamp. Check file-level, not
    line-level — an LLM agent re-deriving precise line provenance mid-pass is
-   unreliable; file-level modification is a single, robust command:
+   unreliable; file-level modification is a single, robust command. Set `PREV_VERIFIED_TS` and `file` to that timestamp and the flagged file's path, single-quoted with each `'` written `'\''`:
 
    ```bash
    git log --since="$PREV_VERIFIED_TS" --oneline -- "$file"

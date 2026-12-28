@@ -1,9 +1,9 @@
 /**
- * GSD Tools Tests - codex-config.cjs (part 1 of 3, #5807)
+ * GSD Tools Tests - codex-config.cjs (part 1 of 4, #5807)
  *
  * Tests for Codex adapter header, agent conversion, config.toml generation/merge,
  * per-agent .toml generation, and uninstall cleanup. The install-heavy blocks live in
- * codex-config-agents-part-2.test.cjs and codex-config-agents-part-3.test.cjs so each file
+ * codex-config-agents-part-2.test.cjs, -part-3.test.cjs and -part-4.test.cjs so each file
  * fits a run-tests chunk on Windows, where one install() takes seconds.
  */
 

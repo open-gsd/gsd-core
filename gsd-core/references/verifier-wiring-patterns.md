@@ -3,6 +3,21 @@
 Full pattern bodies for `agents/gsd-verifier.md`, extracted per
 `DEFECT.AGENT-FILE-SIZE-CAP-BREACH` (issue #2995, epic #1671 Phase 6.4). The agent
 keeps the step and its checklist; the per-pattern detail and shell recipes live here.
+Level 3 (import and usage), Level 4 (data flow) and the key-link patterns follow.
+
+The recipes read shell variables. Set `artifact_name`, `artifact`, `STATE_VAR`, `source_file`, `COMPONENT_NAME`, `component`, `api_path`, `route`, `model` and `state_var` to the name or path under check, single-quoted with each `'` written `'\''`, in each block that reads them.
+
+## Level 3: import and usage
+
+```bash
+# Import check
+grep -r "import.*$artifact_name" "${search_path:-src/}" --include="*.ts" --include="*.tsx" 2>/dev/null | wc -l
+
+# Usage check (beyond imports)
+grep -r "$artifact_name" "${search_path:-src/}" --include="*.ts" --include="*.tsx" 2>/dev/null | grep -v "import" | wc -l
+```
+
+## Level 4: data flow
 
 Artifacts that pass Levels 1-3 (exist, substantive, wired) can still be hollow if their data source produces empty or hardcoded values. Level 4 traces upstream from the artifact to verify real data flows through the wiring.
 
@@ -62,6 +77,8 @@ grep -r -A 3 "<${COMPONENT_NAME}" "${search_path:-src/}" --include="*.tsx" 2>/de
 | ✓ | ✓ | ✗ | - | ⚠️ ORPHANED |
 | ✓ | ✗ | - | - | ✗ STUB |
 | ✗ | - | - | - | ✗ MISSING |
+
+## Key-link patterns
 
 ### Pattern: Component → API
 

@@ -51,6 +51,10 @@ import configLoaderMod = require('./config-loader.cjs');
 import phaseLocatorMod = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6089: command-arg-projection.cts is an export= CommonJS module
+import projection = require('./command-arg-projection.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6089: cli-surface.cts is an export= CommonJS module
+import cliSurface = require('./cli-surface.cjs');
 
 // Type-only: erased at emit, so pulling in the leaf modules' exact exported
 // shapes here does not violate the "lazy require of the heavy module inside
@@ -122,51 +126,11 @@ function disabledResponse(): { disabled: true; message: string } {
 // phase id" rule.
 const PHASE_VALUE_RE = /^0*[1-9]\d*(?:\.\d+)*$/;
 
-interface FlagRead {
-  present: boolean;
-  value: string;
-  duplicated: boolean;
-  /** True when `--flag` was followed by another flag-shaped token (or nothing) instead of a value. */
-  flagShaped: boolean;
-}
+/** The parsed flags of one verb. Each value flag lists every occurrence, '' for one without a value. */
+type Flags = ReturnType<typeof cliSurface.readVerbArgs>['flags'];
 
-/**
- * Reads a `--flag value` or `--flag=value` occurrence from `args`. Repeated
- * occurrences are reported via `duplicated` (the last one wins in `value`,
- * but callers should treat `duplicated` as invalid input). A token
- * immediately following `--flag` that itself starts with `--` (or the flag
- * being the last token) is NOT consumed as a value — `flagShaped` is set and
- * `value` stays `''`, so `--phase --raw` never silently swallows `--raw`.
- */
-function readFlag(args: string[], flag: string): FlagRead {
-  let present = false;
-  let value = '';
-  let count = 0;
-  let flagShaped = false;
-  const eqPrefix = `${flag}=`;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === flag) {
-      count++;
-      present = true;
-      const next = args[i + 1];
-      if (next === undefined) {
-        value = '';
-      } else if (next.startsWith('--')) {
-        value = '';
-        flagShaped = true;
-      } else {
-        value = next;
-        flagShaped = false;
-      }
-    } else if (a.startsWith(eqPrefix)) {
-      count++;
-      present = true;
-      value = a.slice(eqPrefix.length);
-      flagShaped = false;
-    }
-  }
-  return { present, value, duplicated: count > 1, flagShaped };
+function occurrences(flags: Flags, name: string): string[] {
+  return (flags[name] as string[] | undefined) ?? [];
 }
 
 /**
@@ -177,21 +141,22 @@ function readFlag(args: string[], flag: string): FlagRead {
  * was given but rejected). Never throws.
  */
 function requirePhaseArg(
-  args: string[],
+  flags: Flags,
   complexity: ComplexityModule,
   usage: string,
 ): { ok: true; phase: string } | { ok: false; result: unknown } {
-  const flag = readFlag(args, '--phase');
-  if (!flag.present) {
+  const given = occurrences(flags, 'phase');
+  if (given.length === 0) {
     return { ok: false, result: makeInvalidArgs('phase', usage, complexity.REASON.REFACTOR_USAGE) };
   }
-  const trimmed = flag.value.trim();
-  if (flag.duplicated || flag.flagShaped || trimmed === '' || !PHASE_VALUE_RE.test(trimmed)) {
+  const value = given[given.length - 1];
+  const trimmed = value.trim();
+  if (given.length > 1 || trimmed === '' || !PHASE_VALUE_RE.test(trimmed)) {
     return {
       ok: false,
       result: makeInvalidArgs(
         'phase',
-        `Invalid --phase value: ${JSON.stringify(flag.value)}. ${usage}`,
+        `Invalid --phase value: ${JSON.stringify(value)}. ${usage}`,
         complexity.REASON.REFACTOR_INVALID_PHASE,
       ),
     };
@@ -707,7 +672,7 @@ function finalizeEvaluation(opts: FinalizeEvaluationOptions): Record<string, unk
 }
 
 function handleEvaluate(
-  args: string[],
+  flags: Flags,
   ctx: ProjectContext,
   raw: boolean,
   c: CoreModule,
@@ -715,8 +680,7 @@ function handleEvaluate(
   git: GitModule,
   windowsOverride: WindowsModule | undefined,
 ): unknown {
-  const rest = args.slice(2);
-  const phaseCheck = requirePhaseArg(rest, complexity, EVALUATE_USAGE);
+  const phaseCheck = requirePhaseArg(flags, complexity, EVALUATE_USAGE);
   if (!phaseCheck.ok) return phaseCheck.result;
 
   // Step 3: resolve PHASE_DIR + anchor (phaseStartCommit, or --since override).
@@ -727,8 +691,7 @@ function handleEvaluate(
   }
   const { phaseDir, padded } = resolved;
 
-  const sinceFlag = readFlag(rest, '--since');
-  const sinceOverride = sinceFlag.present && !sinceFlag.flagShaped ? sinceFlag.value.trim() : '';
+  const sinceOverride = occurrences(flags, 'since').at(-1)?.trim() ?? '';
   const sinceRef = sinceOverride !== '' ? sinceOverride : git.phaseStartCommit(ctx, phaseDir);
   if (sinceRef === null) {
     c.output({ verdict: complexity.VERDICT.SKIPPED, reason: complexity.REASON.REFACTOR_GIT_UNAVAILABLE, phase: padded }, raw);
@@ -819,22 +782,15 @@ function scanProposals(
   return results;
 }
 
-function handleStatus(args: string[], ctx: ProjectContext, raw: boolean, c: CoreModule, complexity: ComplexityModule): unknown {
-  const rest = args.slice(2);
-  const phaseFlag = readFlag(rest, '--phase');
-  if (!phaseFlag.present) {
+function handleStatus(flags: Flags, ctx: ProjectContext, raw: boolean, c: CoreModule, complexity: ComplexityModule): unknown {
+  if (occurrences(flags, 'phase').length === 0) {
     c.output({ proposals: scanProposals(ctx, complexity) }, raw);
     return undefined;
   }
 
-  const trimmed = phaseFlag.value.trim();
-  if (phaseFlag.duplicated || phaseFlag.flagShaped || trimmed === '' || !PHASE_VALUE_RE.test(trimmed)) {
-    return makeInvalidArgs(
-      'phase',
-      `Invalid --phase value: ${JSON.stringify(phaseFlag.value)}. ${STATUS_USAGE}`,
-      complexity.REASON.REFACTOR_INVALID_PHASE,
-    );
-  }
+  const phaseCheck = requirePhaseArg(flags, complexity, STATUS_USAGE);
+  if (!phaseCheck.ok) return phaseCheck.result;
+  const trimmed = phaseCheck.phase;
 
   const resolved = resolvePhaseDirForArg(ctx, trimmed);
   if (resolved === null) {
@@ -893,27 +849,25 @@ function dispositionUsage(kind: 'accept' | 'decline'): string {
 
 function handleDisposition(
   kind: 'accept' | 'decline',
-  args: string[],
+  flags: Flags,
   ctx: ProjectContext,
   raw: boolean,
   c: CoreModule,
   complexity: ComplexityModule,
   windowsOverride: WindowsModule | undefined,
 ): unknown {
-  const rest = args.slice(2);
   const usage = dispositionUsage(kind);
 
-  const phaseCheck = requirePhaseArg(rest, complexity, usage);
+  const phaseCheck = requirePhaseArg(flags, complexity, usage);
   if (!phaseCheck.ok) return phaseCheck.result;
 
   let reasonText = '';
   if (kind === 'decline') {
-    const reasonFlag = readFlag(rest, '--reason');
-    const trimmedReason = reasonFlag.value.trim();
-    if (!reasonFlag.present || reasonFlag.flagShaped || trimmedReason === '') {
+    const reason = occurrences(flags, 'reason').at(-1) ?? '';
+    if (reason.trim() === '') {
       return makeInvalidArgs('reason', usage, complexity.REASON.REFACTOR_DECLINE_REASON_EMPTY);
     }
-    reasonText = reasonFlag.value;
+    reasonText = reason;
   }
 
   const resolved = resolvePhaseDirForArg(ctx, phaseCheck.phase);
@@ -1022,6 +976,8 @@ function withActiveComplexity(
 
 function routeRefactorTriggerCommand({ args, ctx, raw, error, _complexity, _git, _windows, _core }: RouteRefactorTriggerCommandOptions): void {
   const c: CoreModule = _core ?? _defaultCore;
+  /** Read inside the capability gate, so a disabled capability answers `disabled` for any argv. */
+  const read = (verb: string): Flags => cliSurface.readVerbArgs(args, `refactor.${verb}`, error).flags;
 
   routeHubCommandFamily({
     family: 'refactor',
@@ -1032,16 +988,23 @@ function routeRefactorTriggerCommand({ args, ctx, raw, error, _complexity, _git,
       evaluate: () => withActiveComplexity(ctx, raw, c, _complexity, (complexity) => {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const git: GitModule = _git ?? (require('./git-base-branch.cjs') as GitModule);
-        return handleEvaluate(args, ctx, raw, c, complexity, git, _windows);
+        // A declared value-if-given flag without its value takes the handler's reason code, not the seam's.
+        const spec = cliSurface.specFor('refactor.evaluate');
+        const parsed = projection.parseNamedArgs(args, spec);
+        const needValue = (spec.nonEmptyFlags ?? []).map((flag) => `--${flag}`);
+        if (!parsed.ok && needValue.includes(parsed.arg)) {
+          return makeInvalidArgs(parsed.arg.slice(2), parsed.reason, complexity.REASON.REFACTOR_USAGE);
+        }
+        return handleEvaluate(read('evaluate'), ctx, raw, c, complexity, git, _windows);
       }),
-      status: () => withActiveComplexity(ctx, raw, c, _complexity, (complexity) => handleStatus(args, ctx, raw, c, complexity)),
+      status: () => withActiveComplexity(ctx, raw, c, _complexity, (complexity) => handleStatus(read('status'), ctx, raw, c, complexity)),
       accept: () => withActiveComplexity(
         ctx, raw, c, _complexity,
-        (complexity) => handleDisposition('accept', args, ctx, raw, c, complexity, _windows),
+        (complexity) => handleDisposition('accept', read('accept'), ctx, raw, c, complexity, _windows),
       ),
       decline: () => withActiveComplexity(
         ctx, raw, c, _complexity,
-        (complexity) => handleDisposition('decline', args, ctx, raw, c, complexity, _windows),
+        (complexity) => handleDisposition('decline', read('decline'), ctx, raw, c, complexity, _windows),
       ),
     },
     unknownMessage: (subcommand: string, available: string[]) =>

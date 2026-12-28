@@ -54,7 +54,7 @@ function script(parts, args) {
 
 function bashEnv(sessionId) {
   const git = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' };
-  return { ...process.env, ...git, GSD_TEST_TOOLS: TOOLS, ...NO_KEYS, ...(sessionId ? { GSD_SESSION_KEY: sessionId } : {}) };
+  return { ...process.env, ...git, GSD_WS: '', GSD_TEST_TOOLS: TOOLS, ...NO_KEYS, ...(sessionId ? { GSD_SESSION_KEY: sessionId } : {}) };
 }
 
 function runBash(cwd, text, sessionId) {

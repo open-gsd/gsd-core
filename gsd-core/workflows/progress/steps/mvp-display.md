@@ -10,7 +10,7 @@ Phase 1 — User Auth MVP
   ✅ Walking Skeleton complete           ← from SKELETON.md existence
   ✅ Register flow working               ← from PLAN.md task with summary
   ✅ Login flow working                  ← from PLAN.md task with summary
-  🔄 Password reset (in progress)        ← from PLAN.md task without summary
+  🔄 Password reset (in progress)        ← from PLAN.md task without a completion record
   ⬜ Email verification                  ← from PLAN.md task not yet started
 ```
 

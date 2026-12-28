@@ -60,6 +60,9 @@ const HOOKS_TO_COPY = [
   // Windsurf/Cascade lifecycle hooks (ADR-1239/#2100 Stage 2): 2 blocking events
   'gsd-windsurf-pre-write.js',
   'gsd-windsurf-pre-command.js',
+  // Antigravity protocol adapter (#6648): hooks.json commands run it, and it runs the shared guard
+  // scripts above with the Claude-shaped payload and translates their verdict.
+  'gsd-antigravity-adapter.js',
   // Claude Code FileChanged hook (#770) — hot-reloads gsd config when
   // .planning/config.json changes mid-session. Must ship to dist so the
   // installer can copy it to the target hooks/ dir and register FileChanged.

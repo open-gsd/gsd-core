@@ -122,18 +122,18 @@ Display posts from followed users in a scrollable feed. Users can view posts and
 ## Implementation Decisions
 
 ### Layout style
-- Card-based layout, not timeline or list
-- Each card shows: author avatar, name, timestamp, full post content, reaction counts
-- Cards have subtle shadows, rounded corners — modern feel
+- **D-01:** Card-based layout, not timeline or list
+- **D-02:** Each card shows: author avatar, name, timestamp, full post content, reaction counts
+- **D-03:** Cards have subtle shadows, rounded corners — modern feel
 
 ### Loading behavior
-- Infinite scroll, not pagination
-- Pull-to-refresh on mobile
-- New posts indicator at top ("3 new posts") rather than auto-inserting
+- **D-04:** Infinite scroll, not pagination
+- **D-05:** Pull-to-refresh on mobile
+- **D-06:** New posts indicator at top ("3 new posts") rather than auto-inserting
 
 ### Empty state
-- Friendly illustration + "Follow people to see posts here"
-- Suggest 3-5 accounts to follow based on interests
+- **D-07:** Friendly illustration + "Follow people to see posts here"
+- **D-08:** Suggest 3-5 accounts to follow based on interests
 
 ### Claude's Discretion
 - Loading skeleton design
@@ -195,19 +195,19 @@ CLI command to backup database to local file or S3. Supports full and incrementa
 ## Implementation Decisions
 
 ### Output format
-- JSON for programmatic use, table format for humans
-- Default to table, --json flag for JSON
-- Verbose mode (-v) shows progress, silent by default
+- **D-01:** JSON for programmatic use, table format for humans
+- **D-02:** Default to table, --json flag for JSON
+- **D-03:** Verbose mode (-v) shows progress, silent by default
 
 ### Flag design
-- Short flags for common options: -o (output), -v (verbose), -f (force)
-- Long flags for clarity: --incremental, --compress, --encrypt
-- Required: database connection string (positional or --db)
+- **D-04:** Short flags for common options: -o (output), -v (verbose), -f (force)
+- **D-05:** Long flags for clarity: --incremental, --compress, --encrypt
+- **D-06:** Required: database connection string (positional or --db)
 
 ### Error recovery
-- Retry 3 times on network failure, then fail with clear message
-- --no-retry flag to fail fast
-- Partial backups are deleted on failure (no corrupt files)
+- **D-07:** Retry 3 times on network failure, then fail with clear message
+- **D-08:** --no-retry flag to fail fast
+- **D-09:** Partial backups are deleted on failure (no corrupt files)
 
 ### Claude's Discretion
 - Exact progress bar implementation
@@ -266,19 +266,19 @@ Organize existing photo library into structured folders. Handle duplicates and a
 ## Implementation Decisions
 
 ### Grouping criteria
-- Primary grouping by year, then by month
-- Events detected by time clustering (photos within 2 hours = same event)
-- Event folders named by date + location if available
+- **D-01:** Primary grouping by year, then by month
+- **D-02:** Events detected by time clustering (photos within 2 hours = same event)
+- **D-03:** Event folders named by date + location if available
 
 ### Duplicate handling
-- Keep highest resolution version
-- Move duplicates to _duplicates folder (don't delete)
-- Log all duplicate decisions for review
+- **D-04:** Keep highest resolution version
+- **D-05:** Move duplicates to _duplicates folder (don't delete)
+- **D-06:** Log all duplicate decisions for review
 
 ### Naming convention
-- Format: YYYY-MM-DD_HH-MM-SS_originalname.ext
-- Preserve original filename as suffix for searchability
-- Handle name collisions with incrementing suffix
+- **D-07:** Format: YYYY-MM-DD_HH-MM-SS_originalname.ext
+- **D-08:** Preserve original filename as suffix for searchability
+- **D-09:** Handle name collisions with incrementing suffix
 
 ### Claude's Discretion
 - Exact clustering algorithm

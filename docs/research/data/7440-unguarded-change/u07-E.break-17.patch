@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/analysis/engine.py b/src/unifi_scanner/analysis/engine.py
+index c7aaa23..ec3129a 100644
+--- a/src/unifi_scanner/analysis/engine.py
++++ b/src/unifi_scanner/analysis/engine.py
+@@ -214,7 +214,7 @@ class AnalysisEngine:
+         context["ap_to_name"] = raw.get("ap_to_name", raw.get("ap_to", "Unknown"))
+ 
+         # RSSI to quality translation
+-        rssi = raw.get("rssi") or raw.get("signal")
++        rssi = raw.get("rssi")
+         if isinstance(rssi, (int, float)):
+             context["rssi"] = int(rssi)
+             context["rssi_quality"] = rssi_to_quality(int(rssi))

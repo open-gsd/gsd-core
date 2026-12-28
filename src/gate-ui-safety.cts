@@ -15,6 +15,7 @@
 
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { locateUiSpec, lookupRoadmapPhase } from './gate-phase-context.cjs';
 import { resolveEvaluationScope } from './gate-evaluation-scope.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
@@ -116,7 +117,9 @@ export function computeUiSafetyGate(ctx: ProjectContext, phase: string): UiSafet
 export function evaluateUiSafetyGate(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
   requireProjectContext(input.ctx, 'evaluateUiSafetyGate');
   const ctx = input.ctx;
-  const phase = input.args[0] || '';
+  const read = readGateArgs('ui-safety-gate', input.args);
+  if ('failure' in read) return read;
+  const phase = read.words[0] ?? '';
   if (!phase) {
     return gateUsageFailure(GATE_FAILURE_CODE.SDK_MISSING_ARG, 'ui-safety-gate requires a phase argument: check ui-safety-gate <phase>');
   }

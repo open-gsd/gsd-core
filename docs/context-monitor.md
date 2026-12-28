@@ -1,6 +1,6 @@
 # Context Window Monitor
 
-A post-tool hook (`PostToolUse` for Claude Code, `AfterTool` for Antigravity CLI) that warns the agent when context window usage is high.
+A post-tool hook (`PostToolUse` for Claude Code) that warns the agent when context window usage is high.
 
 ## Problem
 
@@ -44,7 +44,7 @@ auto-compact off, it is the model window.
 
 The resolution rules are built around one constraint: the hook never blocks a tool call, so it never throws on a bad value. An unusable value falls back to its own default first, and only the resulting pair is checked. An inconsistent pair (`critical >= warning`) falls back to **both** defaults, because it has no coherent reading and honouring one side would silently discard the other. `warning` 0 and `critical` 100 are in range but have no legal partner, so they always resolve to both defaults. The how-to lists each case.
 
-The keys live in the root project config only. The monitor reads `<cwd>/.planning/config.json`, the same scope `hooks.context_warnings` has always had, and ignores sub-project and workstream configs. The keys are also read by `hooks/gsd-context-monitor.js` and nothing else, so on a runtime without the monitor they are inert; Codex is that case today, because the metrics bridge the monitor reads is written only by `hooks/gsd-statusline.js`, which Codex never installs (#2586).
+The keys live in the root project config only. The monitor reads `<cwd>/.planning/config.json`, the same scope `hooks.context_warnings` has always had, and ignores sub-project and workstream configs; only the autopause wording of its messages may follow the directory the session started in ([autopause contract](reference/autopause-contract.md#state-directory)). The keys are also read by `hooks/gsd-context-monitor.js` and nothing else, so on a runtime without the monitor they are inert; Codex is that case today, because the metrics bridge the monitor reads is written only by `hooks/gsd-statusline.js`, which Codex never installs (#2586).
 
 ## Debounce
 
@@ -95,7 +95,7 @@ Statusline Hook (gsd-statusline.js)
 /tmp/claude-ctx-{session_id}.json
     ^ reads
     |
-Context Monitor (gsd-context-monitor.js, PostToolUse/AfterTool)
+Context Monitor (gsd-context-monitor.js, PostToolUse)
     | injects
     v
 additionalContext -> Agent sees warning
@@ -132,7 +132,7 @@ At CRITICAL in a GSD project the hook also records a `Stopped At` breadcrumb (`c
 
 Both hooks are registered automatically during `npx @opengsd/gsd-core` installation — no manual steps are needed under normal circumstances. For hook configuration details, threshold overrides, and manual registration examples, see [Configuration](CONFIGURATION.md).
 
-As a brief reference: the statusline hook registers as `statusLine` in `settings.json`; the context monitor (`gsd-context-monitor.js`) registers as a `PostToolUse` hook (or `AfterTool` for Antigravity CLI). Both entries use the absolute Node executable path that ran the installer. On Windows PowerShell, prefix quoted executable paths with `&`.
+As a brief reference: the statusline hook registers as `statusLine` in `settings.json`; the context monitor (`gsd-context-monitor.js`) registers as a `PostToolUse` hook for Claude Code. Both entries use the absolute Node executable path that ran the installer. On Windows PowerShell, prefix quoted executable paths with `&`.
 
 ## Safety
 
@@ -147,7 +147,7 @@ As a brief reference: the statusline hook registers as `statusLine` in `settings
 The monitor only works on a host that also installs the statusline hook, because
 the statusline is the sole writer of the bridge file. GSD wires that writer for
 Claude Code alone, so Claude Code is the only host that registers the monitor
-on the tool-completion event (`PostToolUse` / `AfterTool`), the registration
+on the tool-completion event (`PostToolUse`), the registration
 that emits warnings. The extended lifecycle events some hosts declare
 (`SubagentStop`, `Stop`, `PreCompact`, `SubagentStart`) keep their existing
 wiring. Every other host declares `context-warnings` unsupported in its capability

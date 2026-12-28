@@ -135,7 +135,7 @@ function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute
     return {
       safe: false,
       resolved: resolvedPath,
-      error: `Path escapes allowed directory: ${resolvedPath} is outside ${resolvedBase}`,
+      error: `Path escapes allowed directory: ${sanitizeLabel(resolvedPath)} is outside ${sanitizeLabel(resolvedBase)}`,
     };
   }
   return { safe: true, resolved: resolvedPath };

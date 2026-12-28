@@ -1,0 +1,44 @@
+diff --git a/src/platforms/executor.test.ts b/src/platforms/executor.test.ts
+index e5cbf7e..bd8f02e 100644
+--- a/src/platforms/executor.test.ts
++++ b/src/platforms/executor.test.ts
+@@ -289,4 +289,39 @@ describe('postToAllPlatforms integration', () => {
+       'Check out this awesome update!\n\nhttps://github.com/user/repo'
+     );
+   });
++
++  it('returns the Ghost post id in the Ghost result', async () => {
++    const { postToAllPlatforms } = await import('./executor.js');
++
++    const ghostPlugin = {
++      name: 'ghost',
++      isConfigured: () => true,
++      post: async () => ({
++        success: true,
++        platformPostId: 'ghost-123',
++        platformUrl: 'https://blog.example.com/daily-digest',
++      }),
++    };
++
++    const summary = await postToAllPlatforms([ghostPlugin], state);
++
++    expect(summary.results[0].postId).toBe('ghost-123');
++  });
++
++  it('returns the Ghost error message in the Ghost result', async () => {
++    const { postToAllPlatforms } = await import('./executor.js');
++
++    const ghostPlugin = {
++      name: 'ghost',
++      isConfigured: () => true,
++      post: async () => ({
++        success: false,
++        error: 'Ghost API error',
++      }),
++    };
++
++    const summary = await postToAllPlatforms([ghostPlugin], state);
++
++    expect(summary.results[0].error).toBe('Ghost API error');
++  });
+ });

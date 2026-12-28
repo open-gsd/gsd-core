@@ -31,7 +31,7 @@ fix and returns `## FIX REJECTED BY GUARDRAIL`.
    mutant** means the test asserts the symptom, not the root cause, and the fix
    is **rejected**. `mutationScore = killed / totalValid`.
 
-3. **No-op / behavior-deleting detector** — inspect `git diff` of the fix. If
+3. **No-op / behavior-deleting detector** — inspect `git diff -- ':/' ':(top,exclude,glob)**/.planning/**/config.json*'` of the fix. If
    the net change only **deletes** or short-circuits behavior (removed branches,
    early returns that skip logic, weakened assertions, comment-outs, blanket
    `return null`), the fix is **rejected** unless the `reasoning_checkpoint`

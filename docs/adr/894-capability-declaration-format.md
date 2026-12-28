@@ -371,6 +371,9 @@ reviewer prompt rendered no hooks.
   `${AGENT_SKILLS_REVIEWER}`. The per-project `agent_skills.gsd-code-reviewer` channel is unchanged and
   is never replaced. Because delivery lives in the review workflow, a standalone `/gsd-code-review`
   receives the same rules as a review run from the execute loop.
+  The `--auto` re-review in `code-review-fix.md` spawns the same reviewer, so it appends the same block
+  to its own prompt ([#6915](https://github.com/open-gsd/gsd-core/issues/6915)). Both workflows gather it
+  with one shared step, `code-review/steps/reviewer-rules.md`.
 - **Delivery is advisory.** A failure to resolve the point, render the hooks or parse the envelope leaves
   the prompt without the fragments; it never blocks the review. A literal closing tag inside a fragment
   is escaped so third-party text cannot end the block early.

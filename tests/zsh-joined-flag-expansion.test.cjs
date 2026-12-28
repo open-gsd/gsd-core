@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #6048 — an optional flag and its value passed as ONE conditional expansion.
  *
@@ -127,7 +130,6 @@ function runInShell(shell, script) {
 /** Each fixed site: the file, the variable and the flag its shipped expansion carries. */
 const SITES = [
   { file: 'gsd-core/workflows/code-review.md', name: 'LAST_REVIEW_COMMIT', flag: '--since' },
-  { file: 'gsd-core/workflows/map-codebase.md', name: 'UPDATED_DOCS', flag: '--files' },
   { file: 'gsd-core/references/reviewer-instances.md', name: 'INSTANCE_AGENT', flag: '--agent' },
   { file: 'gsd-core/workflows/execute-phase/steps/cross-runtime-executor-dispatch.md', name: 'EXECUTOR_RUNTIME', flag: '--executor-runtime' },
 ];

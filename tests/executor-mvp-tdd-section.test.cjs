@@ -165,7 +165,7 @@ describe('bug #3097: cwd-drift sentinel in gsd-executor.md', () => {
       'step 0a must keep the first run\'s worktree_root and pass it back as --toplevel');
     assert.ok(/refuses a cwd whose worktree\s+root is anywhere else/.test(step0a),
       'step 0a must say the guard refuses a drifted cwd');
-    assert.ok(protocol.includes('gsd_run query executor.guard --toplevel "<worktree_root from its first run>"'),
+    assert.ok(protocol.includes(`gsd_run query executor.guard --toplevel '<worktree_root from its first run>' \${GSD_WS:+--ws=\${GSD_WS##* }}`),
       'step 0 must run the guard with --toplevel set to the first run\'s worktree_root');
   });
 
@@ -191,7 +191,7 @@ describe('bug #3099: absolute-path safety guidance in gsd-executor.md', () => {
       'task_commit_protocol missing absolute-path safety guidance — #3099 fix not applied',
     );
     // #6216: the containment check is the verb's --path (behaviour: tests/executor-guard.test.cjs).
-    assert.ok(protocol.includes('gsd_run query executor.guard --path "<absolute path>"'),
+    assert.ok(protocol.includes(`gsd_run query executor.guard --path '<absolute path>' \${GSD_WS:+--ws=\${GSD_WS##* }}`),
       'step 0b must check an absolute path with `gsd_run query executor.guard --path`');
   });
 
@@ -212,7 +212,7 @@ describe('bug #3099: absolute-path safety guidance in gsd-executor.md', () => {
     const ref = fs.readFileSync(path.join(ROOT, 'gsd-core', 'references', 'worktree-path-safety.md'), 'utf8');
     assert.ok(/## `<automated>` command guard — step 0c \(#4767\)/.test(ref), 'worktree-path-safety.md lacks the step 0c section');
     // #6216: one verify-only command, in the agent and in the reference (behaviour: tests/executor-automated.test.cjs).
-    const command = 'gsd_run query executor.automated --plan-file "<path of the PLAN.md being executed>"';
+    const command = `gsd_run query executor.automated --plan-file '<path of the PLAN.md being executed>'`;
     assert.ok(guard.includes(command), 'step 0b must name the step 0c command');
     const step0c = ref.slice(ref.indexOf('## `<automated>` command guard — step 0c (#4767)'));
     const fenced = step0c.split('```');
@@ -264,11 +264,11 @@ describe('bug #3099: absolute-path safety guidance in gsd-executor.md', () => {
     // #6216: both guards are now `executor.guard` runs (the sentinel file and WT_ROOT are gone).
     assert.ok(safetySrc.includes('## cwd-drift check — step 0a'),
       'worktree-path-safety.md missing the cwd-drift step 0a section');
-    assert.ok(safetySrc.includes('gsd_run query executor.guard --toplevel "<worktree_root from its first run>"'),
+    assert.ok(safetySrc.includes(`gsd_run query executor.guard --toplevel '<worktree_root from its first run>' \${GSD_WS:+--ws=\${GSD_WS##* }}`),
       'worktree-path-safety.md step 0a must run executor.guard --toplevel');
     assert.ok(safetySrc.includes('## Absolute-path guard — step 0b'),
       'worktree-path-safety.md missing the absolute-path step 0b section');
-    assert.ok(safetySrc.includes('gsd_run query executor.guard --path "<absolute path>"'),
+    assert.ok(safetySrc.includes(`gsd_run query executor.guard --path '<absolute path>' \${GSD_WS:+--ws=\${GSD_WS##* }}`),
       'worktree-path-safety.md step 0b must run executor.guard --path');
   });
 });

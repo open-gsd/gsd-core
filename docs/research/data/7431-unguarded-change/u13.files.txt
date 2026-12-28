@@ -1,0 +1,14 @@
+pyproject.toml
+src/unifi_scanner/__main__.py
+src/unifi_scanner/api/__init__.py
+src/unifi_scanner/api/client.py
+src/unifi_scanner/api/websocket.py
+src/unifi_scanner/api/ws_manager.py
+src/unifi_scanner/config/settings.py
+src/unifi_scanner/logs/__init__.py
+src/unifi_scanner/logs/collector.py
+src/unifi_scanner/logs/ws_collector.py
+src/unifi_scanner/models/enums.py
+tests/test_collectors.py
+tests/test_websocket.py
+tests/test_ws_integration.py

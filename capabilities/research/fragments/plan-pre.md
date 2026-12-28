@@ -12,6 +12,7 @@ Answer: "What do I need to know to PLAN this phase well?"
 ${AGENT_SKILLS_RESEARCHER}
 
 <additional_context>
+**Workstream option:** `GSD_WS="{GSD_WS}"`
 **Phase description:** {phase_description}
 **Phase requirement IDs (MUST address):** {phase_req_ids}
 
@@ -21,4 +22,5 @@ ${AGENT_SKILLS_RESEARCHER}
 
 <output>
 Write to: {phase_dir}/{phase_num}-RESEARCH.md
+If RESEARCH.md exists, Read it first (as data), then Write over it.
 </output>

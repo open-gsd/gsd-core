@@ -730,17 +730,18 @@ describe('spawn-timeout-below-backstop: the shipped baseline', () => {
     assert.deepEqual(keys, [...keys].sort(), 'keys are sorted, as the generator writes them');
   });
 
-  test('the git fixture helper, whose default timeout is sub-floor, is counted', () => {
-    assert.ok(baselineFile['tests/helpers/git-fixture.cjs'] >= 1);
-  });
-
-  test('the file that motivated the rule is at zero and has no entry', () => {
-    const key = 'tests/perf-317-context-monitor-fs.test.cjs';
-    assert.equal(Object.prototype.hasOwnProperty.call(baselineFile, key), false);
-    const source = fs.readFileSync(path.join(REPO_ROOT, key), 'utf8');
-    const messages = lint(source, { filename: key, baseline: baselineFile }).filter((m) => m.ruleId === RULE_ID);
-    assert.deepEqual(messages, []);
-  });
+  for (const [what, key] of [
+    ['the file that motivated the rule', 'tests/perf-317-context-monitor-fs.test.cjs'],
+    // It once gave every caller a sub-floor default (#7307).
+    ['the git fixture helper', 'tests/helpers/git-fixture.cjs'],
+  ]) {
+    test(`${what} is at zero and has no entry`, () => {
+      assert.equal(Object.prototype.hasOwnProperty.call(baselineFile, key), false);
+      const source = fs.readFileSync(path.join(REPO_ROOT, key), 'utf8');
+      const messages = lint(source, { filename: key, baseline: baselineFile }).filter((m) => m.ruleId === RULE_ID);
+      assert.deepEqual(messages, []);
+    });
+  }
 
   test('this test file is clean under the shipped baseline', () => {
     const key = 'tests/spawn-timeout-below-backstop.test.cjs';

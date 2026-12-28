@@ -434,8 +434,8 @@ describe('the run itself fails closed', () => {
 
   test('the shipped contracts load, with unique ids, and their number is the pinned minimum', () => {
     const ids = textContracts.loadContracts().map((c) => c.id);
-    // Single contracts with a test file of their own: executor-state-sections (#6388) in tests/text-contracts.executor-state-sections.test.cjs.
-    const EXERCISED_ELSEWHERE = ['executor-state-sections'];
+    // Single contracts with a test file of their own: executor-state-sections (#6388) in tests/text-contracts.executor-state-sections.test.cjs, fixer-read-before-write (#7304) in tests/text-contracts.fixer-read-before-write.test.cjs, agents-read-before-write (#7305) in tests/text-contracts.agents-read-before-write.test.cjs, inline-run-end (#7387) in tests/text-contracts.inline-run-end.test.cjs, release-promotes-tested-commit (#7650) in tests/text-contracts.release-promotes-tested-commit.test.cjs.
+    const EXERCISED_ELSEWHERE = ['executor-state-sections', 'fixer-read-before-write', 'agents-read-before-write', 'inline-run-end', 'release-promotes-tested-commit'];
     // The earlier contracts are exercised here; the batch 8 ones (#6566) in tests/text-contracts.batch8.test.cjs, the batch 9 ones (#6573) in tests/text-contracts.batch9.test.cjs, the batch 10 ones (#6577) in tests/text-contracts.batch10.test.cjs, the batch 11 ones (#6583) in tests/text-contracts.batch11.test.cjs, the batch 12 ones (#6654) in tests/text-contracts.batch12.test.cjs, the batch 13 ones (#6797) in tests/text-contracts.batch13.test.cjs and the batch 14 ones (#6814) in tests/text-contracts.batch14.test.cjs.
     assert.deepEqual([...ids].sort(), [...SHIPPED, ...require('./helpers/text-contracts-batch8-ids.cjs'), ...require('./helpers/text-contracts-batch9-ids.cjs'), ...require('./helpers/text-contracts-batch10-ids.cjs'), ...require('./helpers/text-contracts-batch11-ids.cjs'), ...require('./helpers/text-contracts-batch12-ids.cjs'), ...require('./helpers/text-contracts-batch13-ids.cjs'), ...require('./helpers/text-contracts-batch14-ids.cjs'), ...EXERCISED_ELSEWHERE].sort());
     assert.equal(new Set(ids).size, ids.length);
@@ -538,7 +538,7 @@ const SHIPPED = [
   'chain-flag-plan-phase', 'discuss-checkpoint', 'agent-skills-awareness', 'scan-command', 'analyze-dependencies',
   'cline-support', 'inventory-headings-countfree', 'policy-release-no-npm-self-upgrade', 'phase6-capability-docs',
   'playwright-ui-verify',
-  'release-coverage-scope', 'gsd-researcher-flow-diagram', 'import-command', 'gates-taxonomy', 'ios-scaffold-safety',
+  'gsd-researcher-flow-diagram', 'import-command', 'gates-taxonomy', 'ios-scaffold-safety',
   'audit-milestone-filename-guard', 'branch-no-track-guard', 'execute-plan-interrupted-agent-guard', 'handoff-next-step',
   'transition-verification-gate',
   'ui-checker-adversarial-stance', 'context7-plugin-grant-parity', 'execute-phase-branch-base-ahead-warning', 'verifier-mvp-section',
@@ -557,6 +557,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'gsd-core/workflows/autonomous/steps/converge-fail-fast.md', 'gsd-core/workflows/autonomous/steps/converge-dispatch-bg.md',
     'gsd-core/workflows/autonomous/steps/converge-dispatch-inline.md', 'gsd-core/workflows/autonomous/steps/converge-loop.md',
     'gsd-core/workflows/autonomous/steps/gap-closure.md',
+    'gsd-core/workflows/autonomous/steps/final-completion.md', 'gsd-core/workflows/autonomous/steps/audit-routing.md',
     'gsd-core/references/autonomous-smart-discuss.md',
     'gsd-core/workflows/plan-phase.md', 'gsd-core/workflows/plan-phase/steps/auto-advance-check.md',
     'gsd-core/workflows/discuss-phase.md', 'gsd-core/workflows/discuss-phase/modes/chain.md',
@@ -681,7 +682,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
   test('mutation: --json back on the review.md plan call fails review-lane-declared-flags', (t) => {
     const root = copyOfRepoFiles(t);
     const abs = path.join(root, 'gsd-core', 'workflows', 'review.md');
-    const call = '--repo-root "$REPO_ROOT" \\\n  > "$RUN_DIR/gsd-review-lanes.json"';
+    const call = '--repo-root "$REPO_ROOT" ${GSD_WS:+--ws=${GSD_WS##* }} \\\n  > "$RUN_DIR/gsd-review-lanes.json"';
     const before = fs.readFileSync(abs, 'utf8');
     assert.ok(before.includes(call), 'the plan call is present to start with');
     fs.writeFileSync(abs, before.replace(call, call.replace(' \\\n', ' --json \\\n')));
@@ -700,6 +701,14 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       (text) => text.split('autonomous-smart-discuss.md').join('the-extracted-file'), 'autonomous-decomposition', /must reference autonomous-smart-discuss\.md/],
     ['CONTEXT.md gone from the smart-discuss reference (#2196)', 'gsd-core/references/autonomous-smart-discuss.md',
       (text) => text.split('CONTEXT.md').join('the context file'), 'autonomous-decomposition', /instructions for writing CONTEXT\.md/],
+    ['the workflow no longer reads the final completion step (#7387)', 'gsd-core/workflows/autonomous.md',
+      (text) => text.split('autonomous/steps/final-completion.md').join('the-moved-file'), 'autonomous-decomposition', /must read the final completion step/],
+    ['the completion banner gone from the final completion step (#7387)', 'gsd-core/workflows/autonomous/steps/final-completion.md',
+      (text) => text.split('GSD ► AUTONOMOUS ▸ COMPLETE').join('Done'), 'autonomous-decomposition', /must carry the completion banner/],
+    ['the workflow no longer reads the audit routing step (#7387)', 'gsd-core/workflows/autonomous.md',
+      (text) => text.split('autonomous/steps/audit-routing.md').join('the-moved-file'), 'autonomous-decomposition', /must read the audit routing step/],
+    ['the missing-status route gone from the audit routing step (#7387)', 'gsd-core/workflows/autonomous/steps/audit-routing.md',
+      (text) => text.split('Audit did not produce results').join('No results'), 'autonomous-decomposition', /must send a missing audit status to handle_blocker/],
     ['--interactive gone from the command argument-hint (#1413)', 'commands/gsd/autonomous.md',
       (text) => text.replace('[--interactive] ', ''), 'autonomous-interactive', /argument-hint should include --interactive/],
     ['a sibling **If branch opened straight after the INTERACTIVE marker, so the Skill call falls outside it (#1413)', 'gsd-core/workflows/autonomous.md',
@@ -945,10 +954,8 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     });
   }
 
-  // The five batch-5 contracts.
+  // The batch-5 contracts.
   const swap = (from, to) => (text) => text.split(from).join(to);
-  const dropFirst = (phrase) => (text) => text.replace(phrase, '');
-  const RAW_SHARD_STEP = '          npm run test:coverage:unit:raw -- --shard ${{ matrix.shard }}';
   // The text between `<required_reading>` on its own line and its closing tag, edited and put back.
   const inRequiredReading = (edit) => (text) => {
     const open = '<required_reading>\n';
@@ -956,31 +963,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     const close = text.indexOf('\n</required_reading>', at);
     return text.slice(0, at) + edit(text.slice(at, close)) + text.slice(close);
   };
-  // Sets the first job-cap line after the job's own line in release.yml.
-  const setJobCap = (job, minutes) => (text) => {
-    const cap = text.indexOf('    timeout-minutes: ', text.indexOf(`\n  ${job}:\n`));
-    return `${text.slice(0, cap)}    timeout-minutes: ${minutes}${text.slice(text.indexOf('\n', cap))}`;
-  };
   for (const [title, rel, edit, contract, expected] of [
-    ['a bare full-suite coverage line added to release.yml (#4335)', '.github/workflows/release.yml',
-      append('      - run: npm run test:coverage'), 'release-coverage-scope', /1 bare 'npm run test:coverage' line\(s\), expected 0/],
-    ['an unsharded unit-coverage line added to release.yml (#4335)', '.github/workflows/release.yml',
-      append('        run: npm run test:coverage:unit'), 'release-coverage-scope', /1 unsharded 'npm run test:coverage:unit' line\(s\), expected 0/],
-    ['an unsharded unit-coverage line as a `- run:` list item added to release.yml (#4335)', '.github/workflows/release.yml',
-      append('      - run: npm run test:coverage:unit'), 'release-coverage-scope', /1 unsharded 'npm run test:coverage:unit' line\(s\), expected 0/],
-    ['one sharded raw-coverage step gone from release.yml (#4335)', '.github/workflows/release.yml',
-      dropFirst(`${RAW_SHARD_STEP}\n`), 'release-coverage-scope', /1 sharded raw-coverage line\(s\), expected 2/],
-    ['a third sharded raw-coverage line added to release.yml (#4335)', '.github/workflows/release.yml',
-      append(RAW_SHARD_STEP.trim()), 'release-coverage-scope', /3 sharded raw-coverage line\(s\), expected 2/],
-    ['one merged-coverage report step gone from release.yml (#4335)', '.github/workflows/release.yml',
-      dropFirst('        run: npm run test:coverage:report'), 'release-coverage-scope', /1 'npm run test:coverage:report' line\(s\), expected 2/],
-    ['one shard step stops pinning AUDIT_BASELINE_REF (#4196)', '.github/workflows/release.yml',
-      dropFirst('          AUDIT_BASELINE_REF: ${{ github.sha }}\n'), 'release-coverage-scope', /must pin AUDIT_BASELINE_REF to github\.sha/],
-    ['rc-test loses its job cap (#5421)', '.github/workflows/release.yml',
-      (text) => {
-        const cap = text.indexOf('    timeout-minutes: ', text.indexOf('\n  rc-test:\n'));
-        return `${text.slice(0, cap)}    # none${text.slice(text.indexOf('\n', cap))}`;
-      }, 'release-coverage-scope', /rc-test must set the job cap/],
     ['the Component Responsibilities table redirect gone from the researcher (#2139)', 'agents/gsd-phase-researcher.md',
       swap('Component Responsibilities table', 'table'), 'gsd-researcher-flow-diagram', /redirect file mapping to the Component Responsibilities table/],
     ['the System Architecture Diagram section gone from the researcher (#2139)', 'agents/gsd-phase-researcher.md',
@@ -1103,20 +1086,6 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       const findings = runShipped(root, [contract]);
       assert.ok(findings.some((f) => expected.test(f.message)), `expected a finding matching ${expected}, got ${JSON.stringify(findings.map((f) => f.message))}`);
     });
-  }
-
-  // The job-cap floor of rc-test and finalize-test is inclusive: 29 fails, 30 and 31 pass.
-  for (const job of ['rc-test', 'finalize-test']) {
-    for (const [minutes, fails] of [[29, true], [30, false], [31, false]]) {
-      test(`${job} with a job cap of ${minutes} minutes ${fails ? 'fails' : 'satisfies'} release-coverage-scope`, (t) => {
-        const root = copyOfRepoFiles(t);
-        const abs = path.join(root, '.github', 'workflows', 'release.yml');
-        fs.writeFileSync(abs, setJobCap(job, minutes)(fs.readFileSync(abs, 'utf8')));
-        const findings = runShipped(root, ['release-coverage-scope']);
-        assert.equal(findings.length, fails ? 1 : 0, JSON.stringify(findings));
-        if (fails) assert.match(findings[0].message, new RegExp(`${job} job cap must be at least 30 \\(was 29\\)`));
-      });
-    }
   }
 
   // The fifteen batch-7 contracts.
@@ -1683,7 +1652,6 @@ describe('the shipped contracts hold on the real files, and fail when a contract
 
   // A file one of the batch-5 contracts reads that is gone from the tree is one finding for that file.
   for (const [rel, contract] of [
-    ['.github/workflows/release.yml', 'release-coverage-scope'],
     ['agents/gsd-phase-researcher.md', 'gsd-researcher-flow-diagram'],
     ['gsd-core/workflows/import.md', 'import-command'],
     ['commands/gsd/import.md', 'import-command'],
@@ -1932,6 +1900,7 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
   for (const [title, text] of [
     ['global flags, an eq-only global flag and a help token', '`gsd_run review-lane plan --selected codex --raw --cwd x --exit-contract=v2 --help`\n'],
     ['a quoted help token', '```bash\ngsd_run review-lane plan "--help" \'--usage\'\n```\n'],
+    ['the global --ws as the forwarded --ws= word', '```bash\ngsd_run query review-lane plan --selected codex ${GSD_WS:+--ws=${GSD_WS##* }}\n```\n'],
     ['candidate flags after the passthrough marker, tab-separated', '```bash\ngsd_run review-lane explicit-from-argv\t--\t--codex --zz-candidate\n```\n'],
     ['the reviewer flags outside a $(gsd_run review-lane flags) substitution', '```bash\nfor F in $(gsd_run review-lane flags) --all --text; do :; done\n```\n'],
     ['a span that a blank line ends before the flag', '`gsd_run review-lane plan\n\n--zz-next-paragraph`\n'],

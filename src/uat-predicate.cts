@@ -28,10 +28,10 @@ import phaseIdMod = require('./phase-id.cjs');
 const { scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtils = require('./core-utils.cjs');
-const { normalizeLineEndings, countMatchedSummaries } = coreUtils;
+const { normalizeLineEndings } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planScanMod = require('./plan-scan.cjs');
-const { isRootPlanFile } = planScanMod;
+const { isRootPlanFile, isRootSummaryFile } = planScanMod;
 
 // Two CommonMark-legal line terminators (LINE SEPARATOR, PARAGRAPH SEPARATOR)
 // that a naive `split('\n')`-only scan would not treat as line breaks.
@@ -501,7 +501,9 @@ function isTestGapResolved(entries: GapEntry[], testNum: number, dirEntries: str
     // single-plan/single-candidate-set query reuses the exact matching rules
     // scanPhasePlans's own summaryCount is built from, rather than a
     // hand-rolled `-PLAN.md` → `-SUMMARY.md` suffix swap.
-    if (countMatchedSummaries([e.resolvedBy], dirEntries) !== 1) return false;
+    // #7392: a `status: blocked` SUMMARY means the plan did not finish, so it resolved no gap.
+    const summaries = dirEntries.filter(isRootSummaryFile);
+    if (planScanMod.planCompletion(phaseFullDir, [e.resolvedBy], summaries).incompletePlans.length > 0) return false;
     // Fail closed on an entry with no gap_id to cross-reference — there is
     // nothing to verify the named plan actually resolved THIS gap against.
     if (!e.gapId) return false;

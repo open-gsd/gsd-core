@@ -576,6 +576,7 @@ function writeProtectedBranchWarningScript(prefix, bash) {
   fs.writeFileSync(scriptPath, [
     '#!/usr/bin/env bash',
     'set -eu',
+    "GSD_WS=''", // the assignment the step's guard asks for; no workstream here
     'git() {',
     '  if [ "$#" -ne 2 ] || [ "$1" != branch ] || [ "$2" != --show-current ]; then',
     '    printf "unexpected git invocation\\n" >&2',
@@ -1246,8 +1247,11 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     const fence = step0.indexOf('```bash\n');
     assert.notStrictEqual(fence, -1, 'step 0 must carry a bash block');
     const body = step0.slice(fence + '```bash\n'.length, step0.indexOf('\n```', fence + 1));
-    assert.match(body, /^gsd_run query executor\.guard( |$)/, 'the block must be the executor.guard command');
-    assert.ok(!body.includes('\n'), 'the block must be ONE command, not a script');
+    const lines = body.split('\n');
+    assert.equal(lines[0], ': "${GSD_WS?}"', 'the block starts with the workstream guard (#6053)');
+    assert.equal(lines.length, 2, 'after it the block must be ONE command, not a script');
+    assert.match(lines[1], /^gsd_run query executor\.guard /, 'the block must be the executor.guard command');
+    assert.ok(lines[1].endsWith(' ${GSD_WS:+--ws=${GSD_WS##* }}'), 'the guard reads the branch settings of the workstream (#6053)');
   });
 
   test('#3819 step 0 halts on a protected/default branch, or one it cannot verify, and never self-recovers', () => {
@@ -2369,7 +2373,7 @@ function runHandleBranchingStep(bash, cwd, branchName) {
   // and steers the step into its dirty-tree fallback path.
   const scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-2916-step-'));
   const scriptPath = path.join(scriptDir, 'handle-branching.sh');
-  const script = `#!/usr/bin/env bash\nset -uo pipefail\nBRANCH_NAME="${branchName}"\n${bash}\n`;
+  const script = `#!/usr/bin/env bash\nset -uo pipefail\nGSD_WS=''\nBRANCH_NAME="${branchName}"\n${bash}\n`;
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   try {
     // Bash FAN-OUT (a sequence of git commands under one `bash` interpreter),
@@ -2561,6 +2565,8 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'set -u',
       'TARGET=main',
       'PR_BRANCH=pr',
+      // #7151: the workflow has the agent carry detect_state's root into verify.
+      'PROJECT_ROOT=$PWD',
       'FORBIDDEN_RE="^\\.planning/(phases|quick|research|threads|todos|debug|seeds|codebase|ui-reviews)/"',
       'STRUCTURAL_RE="^\\.planning/(STATE|ROADMAP|MILESTONES|PROJECT|REQUIREMENTS)\\.md$|^\\.planning/milestones/"',
       verifyBash,
@@ -2602,6 +2608,8 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'set -u',
       'TARGET=main',
       'PR_BRANCH=pr',
+      // #7151: the workflow has the agent carry detect_state's root into verify.
+      'PROJECT_ROOT=$PWD',
       'FORBIDDEN_RE="^\\.planning/(phases|quick|research|threads|todos|debug|seeds|codebase|ui-reviews)/"',
       'STRUCTURAL_RE="^\\.planning/(STATE|ROADMAP|MILESTONES|PROJECT|REQUIREMENTS)\\.md$|^\\.planning/milestones/"',
       verifyBash,

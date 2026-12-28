@@ -42,7 +42,8 @@ const DISPATCH_PHASE_TOKEN_SOURCE = '\\d+[A-Za-z]?(?:\\.\\d+)*';
 //   sibling key — enforced structurally by the negated character class, not
 //   by a separate validation pass.
 // Global flag so `findMarker` can scan forward through a large prompt.
-const MARKER_RE = /\[gsd:dispatch((?:\s+[A-Za-z][A-Za-z0-9_-]{0,31}="[^"\]\r\n]{0,200}")*)\s*\]/g;
+// #6054: `-` too, because an older install rewrote the mark in workflow files a user may still keep.
+const MARKER_RE = /\[gsd[:-]dispatch((?:\s+[A-Za-z][A-Za-z0-9_-]{0,31}="[^"\]\r\n]{0,200}")*)\s*\]/g;
 const MARKER_KV_RE = /([A-Za-z][A-Za-z0-9_-]{0,31})="([^"\]\r\n]{0,200})"/g;
 
 // Prose fallback frame: `execute plan <token> of phase <PHASE TOKEN>`.

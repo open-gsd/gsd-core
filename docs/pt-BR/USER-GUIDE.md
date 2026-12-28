@@ -45,12 +45,12 @@ A v1.40 traz seis **meta-habilidades de namespace** como pontos de entrada de pr
 
 | Namespace | Roteador | Encaminha para |
 |-----------|--------|-----------|
-| Pipeline de fases | `/gsd-workflow` | discuss / plan / execute / verify / phase / progress |
-| Ciclo de vida do projeto | `/gsd-project` | milestones, audits, summary |
-| Gates de qualidade | `/gsd-quality` | code review, debug, audit, security, eval, ui |
-| Inteligência de codebase | `/gsd-context` | map, graphify, docs, learnings |
-| Gerenciamento | `/gsd-manage` | config, workspace, workstreams, thread, update, ship, inbox |
-| Exploração e captura | `/gsd-ideate` | explore, sketch, spike, spec, capture |
+| Pipeline de fases | `/gsd-ns-workflow` | discuss / plan / execute / verify / phase / progress |
+| Ciclo de vida do projeto | `/gsd-ns-project` | milestones, audits, summary |
+| Gates de qualidade | `/gsd-ns-review` | code review, debug, audit, security, eval, ui |
+| Inteligência de codebase | `/gsd-ns-context` | map, graphify, docs, learnings |
+| Gerenciamento | `/gsd-ns-manage` | config, workspace, workstreams, thread, update, ship, inbox |
+| Exploração e captura | `/gsd-ns-ideate` | explore, sketch, spike, spec, capture |
 
 Você quase nunca precisa digitar um roteador de namespace diretamente. Seu valor está na camada de roteamento que o modelo usa para descobrir a sub-habilidade correta — eles existem para que o prompt do sistema possa listar 6 entradas em vez de 86. Se você já conhece o comando concreto (ex.: `/gsd-plan-phase`), invoque-o diretamente.
 
