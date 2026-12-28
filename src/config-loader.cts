@@ -12,17 +12,26 @@
  * the module boundary moved. The core.cjs re-export spine was retired in
  * epic #1267; callers import loadConfig from config-loader.cjs directly.
  *
- * Dependencies (leaf modules only):
- *   - node:fs / node:os / node:path (stdlib)
+ * Dependencies (not leaf modules: several import other local modules in turn):
+ *   - node:fs / node:path (stdlib)
  *   - ./configuration.cjs    (normalizeLegacyKeys, isConfigSection, CONFIG_DEFAULTS as CANONICAL_CONFIG_DEFAULTS)
- *   - ./unusable-input.cjs   (warnUnusableInput, UNUSABLE_REASON — #3760)
- *   - ./config-schema.cjs    (VALID_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS)
+ *   - ./secrets.cjs          (splitGlobalKeys, knownSettings, maskIfSecret)
+ *   - ./unusable-input.cjs   (UNUSABLE_REASON, warnUnusableInput — #3760)
+ *   - ./config-schema.cjs    (VALID_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS, isCentralConfigKey)
  *   - ./planning-workspace.cjs (planningDir, planningRoot)
  *   - ./project-context.cjs  (requireProjectContext, ProjectContext — the loader takes the resolved context, #6934)
+ *   - ./invocation-scope.cjs (registerInvocationReset — late import, #6332)
  *   - ./shell-command-projection.cjs (execGit, platformWriteSync)
- *   - ./config-file-read.cjs (CONFIG_MAX_BYTES, readConfigFileBounded — bounded regular-file read, #5759)
+ *   - ./config-file-read.cjs (CONFIG_MAX_BYTES, readConfigFileBounded, readConfigFileForWrite, printablePath, jsonErrorMessage, configShapeError, NOT_A_JSON_OBJECT — bounded regular-file read, #5759)
  *   - ./core-utils.cjs       (detectSubRepos)
  *   - ./model-catalog.cjs    (KNOWN_RUNTIMES, KNOWN_PROVIDERS, ADAPTIVE_TIER_VALUES)
+ *   - ./git-commit-timeout.cjs (isValidCommitTimeoutMs, COMMIT_TIMEOUT_DEFAULT_MS, COMMIT_TIMEOUT_MAX_MS)
+ *   - ./runtime-slash.cjs    (readInstallRuntimeMarker — #4717)
+ *   - ./runtime-homes.cjs    (resolveGsdHome — #4717)
+ *   - ./runtime-name-policy.cjs (canonicalizeRuntimeName, resolveRuntimeNameFromCandidates — #4717)
+ *   - ./federated-config.cjs (mergeFederatedConfig — ADR-857 phase 3b)
+ *   - ./capability-registry.cjs (generated first-party config schema, ADR-1244 D2)
+ * ./capability-loader.cjs (loadRegistry) is required lazily inside _federatedConfigSchema.
  */
 
 import fs from 'node:fs';
