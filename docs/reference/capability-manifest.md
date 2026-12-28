@@ -131,7 +131,7 @@ See [ADR-3646](../adr/3646-per-task-content-resolution-seam.md) for the full des
 [Develop a task-content resolver capability](../how-to/develop-a-task-content-resolver-capability.md)
 for the authoring walkthrough.
 
-The resolved `verify` holds `<automated>` and, where the direction is checked, `<fails_when>`, as in a plan. A non-blank `verify` without an `<automated>` block leaves the verify-command checks incomplete.
+The resolved `verify` holds `<automated>` and, where the direction is checked, `<fails_when>`, as in a plan. A non-blank `verify` that holds no `<automated>` block and is not made up only of `<human-check>` blocks leaves the verify-command checks incomplete.
 
 | Sub-field | Type | Required | Description |
 |---|---|---|---|
