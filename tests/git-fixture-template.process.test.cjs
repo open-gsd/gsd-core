@@ -108,6 +108,9 @@ describe('git fixtures copied from a template (#6336)', () => {
         assert.equal(repo.author, 'Test <test@test.com>');
         assert.deepEqual(repo.identity, ['Test', 'test@test.com']);
         assert.equal(repo.gpgsign, 'false');
+        // #6088: no detached `git maintenance` run after the commit, or its lock vanishes under the copy.
+        assert.equal(ok(dir, ['config', '--local', '--default', 'unset', '--get', 'maintenance.auto']), 'false');
+        assert.equal(ok(dir, ['config', '--local', '--default', 'unset', '--get', 'gc.auto']), '0');
         assert.equal(repo.excludeFile, false);
         assert.deepEqual(fs.readdirSync(path.join(dir, '.git', 'hooks')), []);
         assert.deepEqual(fs.readdirSync(path.join(dir, '.git', 'info')), []);

@@ -55,7 +55,7 @@ function runFence(cwd, body, typed) {
   const r = runHook('-c', [script], {
     interpreter: 'bash',
     cwd,
-    env: { ...process.env, GSD_TOOLS: TOOLS_PATH },
+    env: { ...process.env, GSD_TOOLS: TOOLS_PATH, GSD_WS: '' },
   });
   throwIfFailed(r, 'bash <archive_milestone fence>');
   return r.stdout;

@@ -67,7 +67,7 @@ type Rule = healthDiagnosticTypesMod.Rule;
 // Populated by concatenating each rule group's exported `RULES` array (design
 // doc, "Rule table organization" section) — the rule functions extracted
 // from `cmdValidateHealth` in `src/verify.cts`, plus the rules added since
-// (W028, W029, W030, W031, W032, W033). The count is asserted only by
+// (W028, W029, W030, W031, W032, W033, W034). The count is asserted only by
 // `tests/health-diagnostic.test.cjs`'s frozen RULES test;
 // `scripts/lint-health-diagnostic-rule-table.cjs` checks that every code is
 // unique, every severity is valid and every code has a fixture test (except
@@ -142,6 +142,9 @@ const { planningDir } = planningWorkspaceMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderMod = require('./config-loader.cjs');
 const { CONFIG_DEFAULTS } = configLoaderMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7417: config-file-read exports through `export =`
+import configFileReadMod = require('./config-file-read.cjs');
+const { jsonErrorMessage, configShapeError } = configFileReadMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo } = roadmapParserMod;
@@ -365,8 +368,14 @@ function runRepairAction(
 
     case REMEDY_ACTION.CREATE_CONFIG:
     case REMEDY_ACTION.RESET_CONFIG: {
-      platformWriteSync(configPath, JSON.stringify(defaultConfigPayload(), null, 2));
-      return { success: true, path: 'config.json' };
+      return planningWorkspaceMod.withConfigFileLock(configPath, (): RepairOutcome => {
+        // #7517: the finding was read before the lock; a file that is there by now is not replaced.
+        if (action === REMEDY_ACTION.CREATE_CONFIG && fs.existsSync(configPath)) {
+          return { success: false, error: 'config.json already exists, so it is left as it is' };
+        }
+        platformWriteSync(configPath, JSON.stringify(defaultConfigPayload(), null, 2));
+        return { success: true, path: 'config.json' };
+      });
     }
 
     case REMEDY_ACTION.REGENERATE_STATE: {
@@ -413,19 +422,34 @@ function runRepairAction(
     case REMEDY_ACTION.ADD_NYQUIST_KEY:
     case REMEDY_ACTION.ADD_AI_INTEGRATION_PHASE_KEY: {
       const key = action === REMEDY_ACTION.ADD_NYQUIST_KEY ? 'nyquist_validation' : 'ai_integration_phase';
-      // Bounded read (#5759): a FIFO/device/oversized config throws (the repair fails, never blocks).
-      const configRaw = configLoaderMod.readConfigFileBounded(configPath);
-      if (configRaw === null) {
-        throw Object.assign(new Error(`ENOENT: no such file or directory, open '${configPath}'`), { code: 'ENOENT' });
-      }
-      const configParsed = JSON.parse(configRaw) as Record<string, unknown>;
-      if (!configParsed['workflow']) configParsed['workflow'] = {};
-      const wf = configParsed['workflow'] as Record<string, unknown>;
-      if (wf[key] === undefined) {
-        wf[key] = true;
-        platformWriteSync(configPath, JSON.stringify(configParsed, null, 2));
-      }
-      return { success: true, path: 'config.json' };
+      // #7517: read and write under one lock, or a key another command saves in between is lost.
+      return planningWorkspaceMod.withConfigFileLock(configPath, (): RepairOutcome => {
+        // Bounded read (#5759): a FIFO/device/oversized config throws (the repair fails, never blocks), and so does
+        // one that is not valid UTF-8 (#7517).
+        const configRaw = configFileReadMod.readConfigFileForWrite(configPath);
+        if (configRaw === null) {
+          throw Object.assign(new Error(`ENOENT: no such file or directory, open '${configPath}'`), { code: 'ENOENT' });
+        }
+        let configParsed: Record<string, unknown>;
+        try {
+          configParsed = JSON.parse(configRaw) as Record<string, unknown>;
+        } catch (err) {
+          return { success: false, error: jsonErrorMessage(err, 'file') };
+        }
+        // #7517: only a JSON object keeps the key, and only an object `workflow` section can take it.
+        const shapeError = configShapeError(configParsed);
+        if (shapeError !== null) return { success: false, error: shapeError };
+        if (configParsed['workflow'] === undefined) configParsed['workflow'] = {};
+        if (configShapeError(configParsed['workflow']) !== null) {
+          return { success: false, error: 'workflow does not hold a JSON object, so the key is not added' };
+        }
+        const wf = configParsed['workflow'] as Record<string, unknown>;
+        if (wf[key] === undefined) {
+          wf[key] = true;
+          platformWriteSync(configPath, JSON.stringify(configParsed, null, 2));
+        }
+        return { success: true, path: 'config.json' };
+      });
     }
 
     case REMEDY_ACTION.BACKFILL_MILESTONES: {

@@ -125,3 +125,8 @@ consumers is checkable. This one went four ADRs and several epics without being 
 an interface be shaped by test access while everyone believed it was shaped by callers. Before
 adding a compatibility layer, enumerate what it is compatible *for*; if the answer is "the tests",
 the honest fix is to point the tests at the owning module.
+
+## Amendment — 2026-12-24 (#7472): `computePathPrefix` is public
+
+ADR-4909 made `computePathPrefix` a public export of the Runtime Artifact Conversion Module, and
+removed `_computePathPrefix`. The text above that calls it private records the decision of its date.

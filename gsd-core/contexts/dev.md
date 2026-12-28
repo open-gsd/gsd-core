@@ -1,6 +1,6 @@
 # Dev Context Profile
 
-Agent output guidance for dev mode. Loaded when `context: dev` is set in config.json.
+Agent output guidance for dev mode. Loaded when the `context` setting is `dev`.
 
 ## Output Style
 

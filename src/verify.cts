@@ -21,7 +21,9 @@ import stateMod = require('./state.cjs');
 import modelProfilesMod = require('./model-profiles.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module
 import coreUtilsMod = require('./core-utils.cjs');
-const { findOrphanSummaries, findUnsummarizedPlans } = coreUtilsMod;
+const { findOrphanSummaries } = coreUtilsMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module (#7392)
+import planScanMod = require('./plan-scan.cjs');
 import { execGit, execArgvQuarantined, platformReadSync as safeReadFile } from './shell-command-projection.cjs';
 import { readOnlyGitEnv } from './read-only-git-env.cjs';
 import { tryWithinRoot } from './security.cjs';
@@ -58,11 +60,11 @@ import planningSnapshotMod = require('./planning-snapshot.cjs');
 const { buildPlanningSnapshot } = planningSnapshotMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- onboard-projection.cjs is an export= CommonJS module
 import onboardProjectionMod = require('./onboard-projection.cjs');
-const { REQUIRED_CODEBASE_MAP_FILES } = onboardProjectionMod;
+const { REQUIRED_CODEBASE_MAP_FILES, codebaseMapInForce } = onboardProjectionMod;
 import { realClock } from './clock.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
-const { planningDir, withPlanningLock } = planningWorkspace;
+const { planningDir, projectConfigPath, withConfigFileLock, withPlanningLock } = planningWorkspace;
 const { extractFrontmatter, parseMustHavesBlock, PLAN_REQUIRED_FIELDS } = frontmatterMod;
 const { readStateHeadFreshness } = stateMod;
 
@@ -1983,7 +1985,7 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
 
   // #3183 (lint-plan-count-drift / ADR-3180 Decision 2): source plans/
   // summaries and their pairing from the single owner (scanPhasePlans +
-  // findUnsummarizedPlans/findOrphanSummaries) instead of a bespoke
+  // planCompletion/findOrphanSummaries) instead of a bespoke
   // root-only `-PLAN.md`/`-SUMMARY.md` filter and exact-suffix-stem
   // Set-diff. The prior pairing missed bare PLAN.md/SUMMARY.md, nested
   // (#3139 layout) plans, and any of the canonical pairing's other
@@ -1999,14 +2001,23 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
   }
   const { planFiles, summaryFiles } = scan.value;
 
-  const incompletePlans = findUnsummarizedPlans(planFiles, summaryFiles);
-  if (incompletePlans.length > 0) {
-    errors.push(`Plans without summaries: ${incompletePlans.join(', ')}`);
+  // #7392: a `status: blocked` SUMMARY is not a completion record; the error says which it is.
+  const { incompletePlans, blockedPlans } = planScanMod.planCompletion(phaseDir, planFiles, summaryFiles);
+  const blocked = new Set(blockedPlans);
+  const unsummarized = incompletePlans.filter((plan) => !blocked.has(plan));
+  if (unsummarized.length > 0) {
+    errors.push(`Plans without summaries: ${unsummarized.map(planScanMod.printableName).join(', ')}`);
+  }
+  if (blockedPlans.length > 0) {
+    errors.push(
+      `Plans not complete, their SUMMARY says status: blocked: ${blockedPlans.map(planScanMod.printableName).join(', ')}. ` +
+        'Run each plan again, or retire it with `status: superseded` in its PLAN frontmatter.',
+    );
   }
 
   const orphanSummaries = findOrphanSummaries(planFiles, summaryFiles);
   if (orphanSummaries.length > 0) {
-    warnings.push(`Summaries without plans: ${orphanSummaries.join(', ')}`);
+    warnings.push(`Summaries without plans: ${orphanSummaries.map(planScanMod.printableName).join(', ')}`);
   }
 
   emitVerbVerdict(
@@ -2014,6 +2025,7 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
       complete: errors.length === 0,
       phase: phaseInfo['phase_number'],
       plan_count: planFiles.length,
+      // Every SUMMARY file the scan lists, blocked ones included: not a count of completed plans.
       summary_count: summaryFiles.length,
       incomplete_plans: incompletePlans,
       orphan_summaries: orphanSummaries,
@@ -2579,9 +2591,12 @@ function repairFixText(slash: (name: string) => string, action: string): string 
  * caller to skip a fix that would have worked.
  */
 function diagnosticToIssueEntry(diagnostic: HealthDiagnostic, slash: (name: string) => string): IssueEntry {
-  const { code, message, remedy } = diagnostic;
+  const { code, remedy } = diagnostic;
+  // Rule text names a command as `{cmd:<name>}`; the runtime's form is filled in here (#6054).
+  const named = (text: string): string => text.replace(/\{cmd:([a-z0-9-]{1,64})\}/g, (_token, name: string) => slash(name));
+  const message = named(diagnostic.message);
   if (remedy.action === REMEDY_ACTION.ADVISE) {
-    return { code, message, fix: remedy.args['command'] as string, repairable: false };
+    return { code, message, fix: named(remedy.args['command'] as string), repairable: false };
   }
   return {
     code,
@@ -2867,12 +2882,15 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
 
   const emit = (payload: unknown) => output(payload, raw);
 
+  // Set once a folder has been looked for: every answer from then on names it.
+  let at: { codebase_dir?: string } = {};
   const skip = (reason: string) => ({
     stamped: [],
     commit: null,
     stamped_at: null,
     skipped: true,
     reason,
+    ...at,
   });
 
   try {
@@ -2881,7 +2899,8 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
     // must not conjure the directory. The per-document existence check inside
     // the lock is the one that matters -- a map deleted after this probe lands
     // on `no-codebase-map` there rather than being recreated as stubs.
-    const codebaseDir = path.join(planningDir(ctx), 'codebase');
+    const { dir: codebaseDir, shown, inProject } = codebaseMapInForce(ctx, only ?? []);
+    at = { codebase_dir: shown };
     if (!fs.existsSync(codebaseDir)) {
       emit(skip('no-codebase-dir'));
       return;
@@ -2915,7 +2934,11 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
     // one that resolved HEAD or listed the present documents before waiting on
     // the lock would write its now-stale sha over the newer one, or recreate a
     // document deleted while it waited as a frontmatter-only stub.
-    const result = withPlanningLock(ctx, () => {
+    // The project's map is shared by its workstreams, so it is written under the project folder's lock.
+    const locked = (write: () => unknown): unknown => inProject
+      ? withConfigFileLock(projectConfigPath(ctx, null), write)
+      : withPlanningLock(ctx, write);
+    const result = locked(() => {
       const revProbe = execGit(['rev-parse', 'HEAD'], { cwd: gitCwd }) as unknown as { exitCode: number; stdout: string };
       if (revProbe.exitCode !== 0) return skip('not-a-git-repo');
       const commit = revProbe.stdout.trim();
@@ -2944,7 +2967,7 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
         }
       }
 
-      return { stamped, failed, commit, stamped_at: stampedAt, skipped: false, reason: null };
+      return { stamped, failed, commit, stamped_at: stampedAt, skipped: false, reason: null, ...at };
     });
 
     emit(result);

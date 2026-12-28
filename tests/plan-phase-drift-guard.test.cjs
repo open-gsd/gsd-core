@@ -1093,7 +1093,9 @@ describe('plan-phase workflow: post-planning-gaps gap-analysis uses gsd_run laun
 
   test('post-planning-gaps block still gates on workflow.post_planning_gaps and preserves required args', () => {
     const hasGate = workflow.includes('workflow.post_planning_gaps');
-    const hasPhaseDir = workflow.includes('gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}"');
+    // § 13e reads this step file for the gate dispatch itself.
+    const gates = fs.readFileSync(path.join(path.dirname(WORKFLOW_PATH), 'plan-phase', 'steps', 'plan-post-gates.md'), 'utf8');
+    const hasPhaseDir = gates.includes('gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}"');
     const hasPickArg = workflow.includes('--pick phase_req_ids');
     assert.ok(
       hasGate,
@@ -1849,12 +1851,17 @@ describe('plan-phase step 13b records the phase name and plan count (#6257)', ()
   const HAS_BASH = !bashAbsent;
 
   // The fence that calls state.planned-phase, exactly as shipped; the placeholder is what the runtime fills in.
-  function step13bFence() {
-    const lines = splitLines(workflow);
+  // Step 13b lives in its own step file, which plan-phase.md loads (#7290). The CLI bootstrap line is left out so
+  // that the stub below is the `gsd_run` the fence calls.
+  function step13bFence(args = '01') {
+    assert.ok(workflow.includes('plan-phase/steps/record-planning.md'), 'plan-phase.md must load step 13b');
+    const lines = splitLines(require('fs').readFileSync(
+      require('path').join(__dirname, '..', 'gsd-core', 'workflows', 'plan-phase', 'steps', 'record-planning.md'), 'utf8'));
     const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
       && lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n').includes('state.planned-phase'));
     assert.ok(hit, 'step 13b must still call state.planned-phase in a fence');
-    return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).join('\n').replaceAll('{phase_number}', '01');
+    return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n')
+      .replace('$ARGUMENTS', () => args).replaceAll('{phase_number}', '01');
   }
 
   // `gsd_run` is a stub that answers the lookups by their --pick field and logs every call. `set -u`: a variable
@@ -1868,11 +1875,11 @@ describe('plan-phase step 13b records the phase name and plan count (#6257)', ()
       '  roadmap.get-phase:*"--pick phase_name") printf %s "$NAME_OUT"; return "$NAME_RC";;',
       '  find-phase:*"--pick plan_count") printf %s "$COUNT_OUT";;',
       'esac; }',
-      step13bFence(),
+      step13bFence(`01 ${ws}`),
     ].join('\n');
     try {
       const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, CALL_LOG: log };
-      if (ws) env.GSD_WS = ws; else delete env.GSD_WS;
+      delete env.GSD_WS;
       const res = requireExited(runBash('-c', [script], { interpreter: 'bash', env }), 'step 13b stub');
       const calls = fs13.existsSync(log) ? splitLines(fs13.readFileSync(log, 'utf8')).filter(Boolean) : [];
       return { res, calls, planned: calls.filter((c) => c.includes('state.planned-phase')) };

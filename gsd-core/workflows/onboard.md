@@ -14,6 +14,7 @@ Parse `$ARGUMENTS`:
 Run the standard `gsd_run` resolver from the reference above, then run the projection from the runtime root:
 
 ```bash
+_GSD_RUNTIME_ROOT="${_GSD_RUNTIME_ROOT:-${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}}"
 # If --fast was parsed from $ARGUMENTS:
 INIT=$(gsd_run --cwd "$_GSD_RUNTIME_ROOT" init onboard --fast --raw)
 # Otherwise:
@@ -37,7 +38,7 @@ Parse JSON fields from `INIT`:
 
 Set:
 - `TEXT_MODE=true` if `--text` is present or `text_mode` is true. When `TEXT_MODE` is active, replace every `AskUserQuestion` call below with a plain-text numbered list and ask the user to type their choice number — required for non-Claude runtimes (OpenAI Codex, Antigravity, etc.) where `AskUserQuestion` is not available.
-- `ONBOARDING_ROOT={git_worktree_root || _GSD_RUNTIME_ROOT}`.
+- Set `ONBOARDING_ROOT` to `{git_worktree_root || _GSD_RUNTIME_ROOT}` in each block that reads it.
 
 If `has_git` and `in_nested_subdir` are true, warn that onboarding artifacts belong to the outer worktree at `git_worktree_root`. Do not run `git init`.
 

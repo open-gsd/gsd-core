@@ -43,6 +43,8 @@
  * `docs/adr/2782-reviewer-lane-capability-surface.md`.
  */
 
+import { maskIfSecret } from './secrets.cjs';
+
 interface RegistryReviewerCapability {
   reviewer?: { slug?: unknown };
 }
@@ -127,6 +129,7 @@ function laneSlugForAlias(name: string, lanes?: ReadonlyArray<LaneAliases>): str
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const roster = lanes ?? (require('./review-lane-descriptor.cjs') as { REVIEWER_LANES: ReadonlyArray<LaneAliases> }).REVIEWER_LANES;
     // `l.slug !== name`: an undetected canonical slug (`--codex` flag) is not an alias.
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: a lane's declared flag, not argv
     return roster.find((l) => l.slug !== name && l.flags.includes(`--${name}`))?.slug;
   } catch {
     return undefined;
@@ -214,7 +217,7 @@ export function normalizeConfiguredDefaultReviewers(
       continue;
     }
     if (!/^[a-zA-Z0-9_-]+$/.test(item)) {
-      errors.push(`invalid reviewer slug in review.default_reviewers: ${item}`);
+      errors.push(`invalid reviewer slug in review.default_reviewers: ${String(maskIfSecret('review.default_reviewers', item))}`);
       continue;
     }
     const slug = item.toLowerCase();

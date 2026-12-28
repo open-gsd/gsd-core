@@ -233,7 +233,8 @@ function criticalStoppedAt(usedPct) {
  */
 function autopauseView(cwd) {
   try {
-    const config = require('./lib/autopause-shared.js').autopauseConfig({ cwd });
+    // The session's project, which is not `cwd` once the session has left it (#7314): the same answer the hooks use.
+    const { config } = require('./lib/autopause-shared.js').sessionProject({ cwd });
     return config.enabled === true ? { enabled: true, threshold_used_pct: config.threshold_used_pct } : null;
   } catch {
     return null;

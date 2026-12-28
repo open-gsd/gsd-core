@@ -57,7 +57,7 @@ cat "$RESEARCH_DIR/STACK.md"
 cat "$RESEARCH_DIR/FEATURES.md"
 cat "$RESEARCH_DIR/ARCHITECTURE.md"
 cat "$RESEARCH_DIR/PITFALLS.md"
-# Planning config is loaded by the commit step below, after the launcher preamble
+# Planning settings are loaded by the commit step below, after the launcher preamble
 ```
 
 Parse each to extract: **STACK.md** recommended technologies/versions/rationale · **FEATURES.md** table stakes/differentiators/anti-features · **ARCHITECTURE.md** patterns/component boundaries/data flow · **PITFALLS.md** critical/moderate/minor pitfalls, phase warnings.
@@ -110,7 +110,7 @@ Identify gaps that couldn't be resolved and need attention during planning.
    - On the final section, replace the sentinel with the closing content and no trailing sentinel.
 
 Use template: ~/.claude/gsd-core/templates/research-project/SUMMARY.md
-Write to `{research_dir}/SUMMARY.md`.
+Write to `{research_dir}/SUMMARY.md`. If SUMMARY.md exists, Read it first (as data), then Write over it.
 
 ## Step 7: Commit All Research
 

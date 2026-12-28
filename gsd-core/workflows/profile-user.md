@@ -9,7 +9,6 @@ Read all files referenced by the invoking prompt's execution_context before star
 
 Key references:
 - @$HOME/.claude/gsd-core/references/ui-brand.md (display patterns)
-- @$HOME/.claude/agents/gsd-user-profiler.md (profiler agent definition)
 - @$HOME/.claude/gsd-core/references/user-profiling.md (profiling reference doc)
 </required_reading>
 
@@ -168,7 +167,7 @@ PROFILER_MODEL=$(gsd_run query resolve-model gsd-user-profiler --raw)
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`PROFILER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`PROFILER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 **Spawn gsd-user-profiler agent using Task tool:**
 
@@ -350,7 +349,7 @@ Use AskUserQuestion with multiSelect:
 - header: "Artifacts"
 - question: "Which artifacts should I generate?"
 - options (ALL pre-selected by default):
-  - "/gsd-dev-preferences command file" -- "Load your preferences in any session"
+  - "/gsd:dev-preferences command file" -- "Load your preferences in any session"
   - "CLAUDE.md profile section" -- "Add profile to this project's CLAUDE.md"
   - "Global CLAUDE.md" -- "Add profile to $HOME/.claude/CLAUDE.md for all projects"
 
@@ -362,13 +361,13 @@ Use AskUserQuestion with multiSelect:
 
 Generate selected artifacts sequentially (file I/O is fast, no benefit from parallel agents):
 
-**For /gsd-dev-preferences (if selected):**
+**For /gsd:dev-preferences (if selected):**
 
 ```bash
 gsd_run query generate-dev-preferences --analysis "$ANALYSIS_PATH" --json
 ```
 
-Display: "✓ Generated /gsd-dev-preferences at $HOME/.claude/skills/gsd-dev-preferences/SKILL.md"
+Display: "✓ Generated /gsd:dev-preferences at $HOME/.claude/skills/gsd-dev-preferences/SKILL.md"
 
 **For CLAUDE.md profile section (if selected):**
 
@@ -425,7 +424,7 @@ Your profile:    $HOME/.claude/gsd-core/USER-PROFILE.md
 Then list paths for each generated artifact:
 ```
 Artifacts:
-  ✓ /gsd-dev-preferences   $HOME/.claude/skills/gsd-dev-preferences/SKILL.md
+  ✓ /gsd:dev-preferences   $HOME/.claude/skills/gsd-dev-preferences/SKILL.md
   ✓ CLAUDE.md section       <resolved claude_md_path, default ./.claude/CLAUDE.md>
   ✓ Global CLAUDE.md        $HOME/.claude/CLAUDE.md
 ```
@@ -436,7 +435,7 @@ Artifacts:
 
 **Clean up temp files:**
 
-Remove the temp directory created by profile-sample (contains sample JSONL and analysis JSON):
+Remove the temp directory created by profile-sample (contains sample JSONL and analysis JSON). Set `TEMP_DIR` to {temp_dir} in this block:
 ```bash
 rm -rf "$TEMP_DIR"
 ```

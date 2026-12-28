@@ -34,7 +34,7 @@ import fs from 'node:fs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output: coreOutput, error: coreError } = ioMod;
+const { output: coreOutput, error: coreError, printableArg } = ioMod;
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import activationMod = require('./capability-activation.cjs');
@@ -581,7 +581,7 @@ function resolveCapabilityRuntimeState(
           // the alias manifest (e.g. "grok"). The warning surfaces via the
           // `warnings[]` channel consumed by cmdCapabilityState/cmdLoopRenderHooks.
           warnings.push(
-            `--runtime "${runtimeOverride}" is not a known runtime; falling back to auto-detected/persisted runtime resolution`,
+            `--runtime "${printableArg(runtimeOverride)}" is not a known runtime; falling back to auto-detected/persisted runtime resolution`,
           );
         }
       }

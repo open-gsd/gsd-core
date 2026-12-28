@@ -106,5 +106,3 @@ This is the payoff: a resolved prohibition becomes a checkable negative the goal
 - [`/gsd-spec-phase`](../COMMANDS.md#gsd-spec-phase) — command reference and flags
 - [Plan a phase](plan-a-phase.md) — where resolved prohibitions become `must_haves.prohibitions`
 - [docs index](../README.md)
-</content>
-</invoke>

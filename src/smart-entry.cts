@@ -45,6 +45,8 @@ import { hasOwnHandoff, resolveIdentity } from './session-store.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output } = ioMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cjs is an export= CommonJS module
+import cliSurface = require('./cli-surface.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningPaths, resolvePhaseIdConvention } = planningWorkspace;
@@ -59,7 +61,7 @@ import roadmapParser = require('./roadmap-parser.cjs');
 const { extractCurrentMilestone, scanMilestonePhaseIds } = roadmapParser;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateDocument = require('./state-document.cjs');
-const { stateFieldValue, normalizeStateStatus, statusKey } = stateDocument;
+const { stateFieldValue, normalizeStateStatus, statusKey, readProgressPercent } = stateDocument;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseId = require('./phase-id.cjs');
 const { comparePhaseNum, extractPhaseToken, customPhaseQuery, customDirectoryOwner, parsePhaseFromProse, stripProjectCodePrefix } = phaseId;
@@ -520,9 +522,10 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
   const totalPhasesRaw: string | null =
     fmScalarKey(progressFm, 'total_phases') ??
     stateFieldValue(fm, body, 'total_phases', 'Total Phases').value;
-  const progressRaw: string | null =
-    fmScalarKey(progressFm, 'percent') ??
-    stateFieldValue(fm, body, 'progress', 'Progress').value;
+  // #7455: a progress block without `percent` withholds it, so the body line is not read.
+  const progressRaw: string | null = progressFm
+    ? fmScalarKey(progressFm, 'percent')
+    : stateFieldValue(fm, body, 'progress', 'Progress').value;
 
   // Blockers list: `- <text>` items under a `## Blockers` heading.
   const blockers: string[] = [];
@@ -589,7 +592,7 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
     current_phase: phaseTokenFromState(currentPhaseRaw),
     total_phases: parseIntOrNull(totalPhasesRaw),
     status: (statusRaw || '').toLowerCase(),
-    progress: parseIntOrNull(progressRaw),
+    progress: readProgressPercent(progressRaw),
     has_planning: hasPlanning,
     has_roadmap: hasRoadmap,
     git_dirty: git.dirty,
@@ -910,7 +913,7 @@ export function classifyProject(ctx: ProjectContext, now: () => number = Date.no
 export function runSmartEntry(ctx: ProjectContext, args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'runSmartEntry');
   const cwd = ctx.projectRoot;
-  const json = args.includes('--json');
+  const json = cliSurface.readVerbArgs(args, 'smart-entry', ioMod.error, 1).flags.json as boolean;
   const result = classifyProject(ctx);
   if (json) {
     output(result, raw, undefined);

@@ -51,6 +51,40 @@ Use these escape hatches when a decision genuinely doesn't need plan
 coverage — implementation discretion, future ideas captured for the
 record, or items already deferred to a later phase.
 
+## The write-time format check
+
+The two gates read only decisions written with a `D-NN` id. A section of decisions without ids has no
+trackable decision, so the plan gate skips it and nothing checks those decisions. To catch this where it is
+cheap to fix, discuss-phase (interactive, assumptions mode and power mode) runs
+[`check decision-format`](../reference/check-decision-format.md) right after it writes CONTEXT.md. When the
+check fails, the workflow rewrites the form of the listed lines, at most twice. If it still fails, the
+workflow stops before the commit and names the lines.
+
+A stop renames the file to `NN-CONTEXT-DRAFT.md`. A draft without a CONTEXT.md is an unfinished discussion,
+and only discuss-phase finishes it: autonomous, manager and `/gsd-progress --next` go to discuss-phase, and plan-phase
+names the draft when it asks about the missing context. No command counts a draft as context. (A phase
+whose plans are not all executed yet still resumes execution first, as it does without a draft.) There are two
+ways on: run discuss-phase again, which offers to continue from the draft (with `--auto` it continues) or to
+start over; or fix the listed lines and rename the file back to `NN-CONTEXT.md`. Hooks at `discuss:post` run
+when discuss-phase runs again, not when you rename the draft by hand. A draft is deleted when the check
+passes in a run that continued from it or started over, and a new stop replaces it; a draft that the run neither
+continued nor started over from is first renamed with a timestamp, and the stop names it. If the stop followed
+"Update it", the earlier committed CONTEXT.md is still in git. If the file cannot be renamed, the stop says
+that it must not be planned from.
+
+In power mode, "Continue from the draft" keeps an existing QUESTIONS.json with its answers and waits for
+"finalize"; without that file it loads the draft as prior answers. Only "Start over" writes new questions over
+old ones.
+
+A check that did not run (a nonzero exit status, or output without `passed`) stops the workflow the same
+way: the file is set aside as a draft, so an unchecked file is not taken for a finished one. Only the
+first line of the stop differs, and the way on is to fix what the output names and run discuss-phase again.
+
+The check is stricter than the plan gate on purpose: the plan gate accepts a section of prose or id-less
+bullets, while this check fails one, because the writer is still there to fix it. The plan gate is not made
+stricter, since a CONTEXT.md written by smart discuss (in `/gsd-autonomous`) records decisions without ids
+by design. Smart discuss is not checked, and neither are the express paths of plan-phase.
+
 ---
 
 ## Related

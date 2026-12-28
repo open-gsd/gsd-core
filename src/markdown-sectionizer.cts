@@ -175,36 +175,48 @@ export function stripFencedCode(content: string): StripFencedResult {
     return { text: '', unterminatedFence: false };
   }
   const lines = content.split('\n');
-  const kept: string[] = [];
+  const { kept, fences } = fenceFreeLines(lines);
+  return { text: kept.map((i) => lines[i]).join('\n'), unterminatedFence: fences.some((f) => f.close === null) };
+}
+
+/**
+ * The indices of the lines `stripFencedCode` keeps, and of the opening and closing lines of each fence
+ * (`close` is `null` for one still open at the end). The offset-mapping caller (#7291) needs both.
+ */
+export function fenceFreeLines(lines: string[]): { kept: number[]; fences: Array<{ open: number; close: number | null }> } {
+  const kept: number[] = [];
+  const fences: Array<{ open: number; close: number | null }> = [];
   let openFence: FenceState | null = null;
 
-  for (const rawLine of lines) {
+  for (const [i, rawLine] of lines.entries()) {
     const m = matchFenceDelimiter(rawLine);
     if (m) {
       if (openFence === null) {
         // CommonMark §4.5: backtick fence info string must not contain a backtick.
         // If it does, this line is NOT a valid fence opener (treat as ordinary content).
         if (!m.canOpen) {
-          kept.push(rawLine);
+          kept.push(i);
           continue;
         }
         // Opening delimiter — record fence state, drop this line
         openFence = { char: m.char, len: m.len };
+        fences.push({ open: i, close: null });
       } else if (m.closes(openFence)) {
         // Closing delimiter (same char, sufficient length, no trailing content) — close and drop
         openFence = null;
+        fences[fences.length - 1].close = i;
       }
       // else: mismatched delimiter inside fence — treat as content, still drop (it's a fence line)
       continue; // all delimiter lines are dropped
     }
 
     if (openFence === null) {
-      kept.push(rawLine); // non-fence content: keep as-is (preserve original \r if any)
+      kept.push(i); // non-fence content: keep as-is (preserve original \r if any)
     }
     // Lines inside a fence are silently dropped
   }
 
-  return { text: kept.join('\n'), unterminatedFence: openFence !== null };
+  return { kept, fences };
 }
 
 // ─── stripInlineCode ──────────────────────────────────────────────────────────
@@ -340,6 +352,17 @@ export interface FencedBlockRecord {
 const LIST_MARKER_BEFORE_FENCE_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) {1,4}(?=[`~])/;
 
 /**
+ * Where a delimiter may start on `line`, with list-marker openers. Outside a block (`markerWidth` null): past one list
+ * marker. Inside one: past up to `markerWidth` spaces, the marker width of its opening line.
+ */
+export function listFenceStart(line: string, markerWidth: number | null): number {
+  if (markerWidth === null) return LIST_MARKER_BEFORE_FENCE_RE.exec(line)?.[0].length ?? 0;
+  let start = 0;
+  while (start < markerWidth && line[start] === ' ') start++;
+  return start;
+}
+
+/**
  * Shared low-level fence-scanning engine. Walks `lines` and returns every
  * fenced block found, applying the EXACT SAME CommonMark delimiter rules as
  * `stripFencedCode` (≥3 backticks/tildes, ≤3-space indent tolerance, a closer
@@ -373,11 +396,8 @@ export function scanFencedBlocks(
 
   for (let i = 0; i < lines.length; i++) {
     let start = 0;
-    if (open !== null) {
-      while (start < markerWidth && lines[i][start] === ' ') start++;
-    } else if (listMarkerOpeners) {
-      start = LIST_MARKER_BEFORE_FENCE_RE.exec(lines[i])?.[0].length ?? 0;
-    }
+    if (open !== null) start = listFenceStart(lines[i], markerWidth);
+    else if (listMarkerOpeners) start = listFenceStart(lines[i], null);
     const m = matchFenceDelimiter(lines[i].slice(start));
     if (!m) continue;
 
@@ -1006,11 +1026,11 @@ export function updateHeading(
  * Generalises `decisions.cts`'s bespoke `matchAll(/<decisions>([\s\S]*?)<\/decisions>/g)`
  * so tier T1 can drop its own copy (tracked duplication until T1 lands).
  */
-export function extractTaggedBlocks(content: string, tagName: string, allowAttributes = false): string[] {
+export function extractTaggedBlocks(content: string, tagName: string, allowAttributes = false, caseSensitive = true): string[] {
   if (typeof content !== 'string' || content.length === 0) return [];
   if (typeof tagName !== 'string' || tagName.length === 0) return [];
 
-  const pattern = taggedBlockPattern(tagName, 'g', allowAttributes);
+  const pattern = taggedBlockPattern(tagName, caseSensitive ? 'g' : 'gi', allowAttributes);
   const results: string[] = [];
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(content)) !== null) {

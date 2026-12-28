@@ -32,6 +32,7 @@ const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { INSTALL_TIMEOUT_MS, FIXTURE_HOOK_TIMEOUT_SECONDS } = require('./helpers/timeouts.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 // Bounds a scoped/targeted runNode([INSTALL_SCRIPT, ...]) invocation — a
 // lighter shape than the shared full-install INSTALL_TIMEOUT_MS class
@@ -1185,7 +1186,7 @@ describe('#976 regression: installer does not duplicate managed hooks when regis
 // ─── #1004 — http-form hook presence detection ────────────────────────────────
 //
 // Claude Code hooks support a type:"http" form where the hook identity lives
-// in h.url (no command, no args).  Pre-fix, referencesHook() only inspected
+// in h.url (no command, no args).  Pre-fix, referencesHook() (now registersHook()) only inspected
 // h.command and h.args, so an http-form entry was invisible and a stock
 // string-command entry was appended on every install, running the hook twice.
 // This is the same duplicate-append failure as #976 (args-form), one shape further.
@@ -1275,7 +1276,7 @@ describe('#1004 regression: installer does not duplicate managed hooks when regi
         'Expected exactly 1 hook entry referencing gsd-check-update after install,',
         `got ${matching.length}.`,
         'The installer added a duplicate because it could not detect the http-form registration.',
-        'referencesHook() must check h.url in addition to h.command and h.args. (#1004)',
+        'registersHook() must check h.url in addition to h.command and h.args. (#1004)',
         `All matching entries: ${JSON.stringify(matching)}`,
       ].join(' '),
     );
@@ -1598,7 +1599,7 @@ describe('#1924: user artifacts survive a wipe via the durable staging path (use
       const content = '# My Profile\n\nSurvives via durable staging (#2875).\n';
       fs.writeFileSync(path.join(destDir, 'USER-PROFILE.md'), content);
       const stagingRoot = path.join(configDir, '.gsd-staging', 'user-artifacts');
-      const deadPid = '999999';
+      const deadPid = String(NEVER_LIVE_PID);
       mod.stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: deadPid });
 
       // Simulate the #1874-F19 crash window: the wipe ran, the process died

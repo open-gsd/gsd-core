@@ -52,7 +52,10 @@ const STRIPPED_PREFIXES = ['GSD_', 'RUN_TESTS_'];
 //  - BASH_ENV: sourced by non-interactive bash BEFORE the script, which is after
 //    this scrub is applied — so one inherited var re-injects any of the others.
 //    Measured: a BASH_ENV exporting CODEX_HOME turned the launcher (H) fixture red.
-const STRIPPED_NAMES = new Set(['NODE_TEST_CONTEXT', 'BASH_ENV', 'CLAUDE_ENV_FILE']);
+//  - CLAUDE_PROJECT_DIR: the directory a Claude Code session started in. The
+//    autopause hooks read it (#7314), so an ambient one points a spawned hook at
+//    the developer's own project.
+const STRIPPED_NAMES = new Set(['NODE_TEST_CONTEXT', 'BASH_ENV', 'CLAUDE_ENV_FILE', 'CLAUDE_PROJECT_DIR']);
 
 function isStripped(key) {
   const upper = key.toUpperCase();

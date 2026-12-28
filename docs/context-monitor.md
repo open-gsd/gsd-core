@@ -44,7 +44,7 @@ auto-compact off, it is the model window.
 
 The resolution rules are built around one constraint: the hook never blocks a tool call, so it never throws on a bad value. An unusable value falls back to its own default first, and only the resulting pair is checked. An inconsistent pair (`critical >= warning`) falls back to **both** defaults, because it has no coherent reading and honouring one side would silently discard the other. `warning` 0 and `critical` 100 are in range but have no legal partner, so they always resolve to both defaults. The how-to lists each case.
 
-The keys live in the root project config only. The monitor reads `<cwd>/.planning/config.json`, the same scope `hooks.context_warnings` has always had, and ignores sub-project and workstream configs. The keys are also read by `hooks/gsd-context-monitor.js` and nothing else, so on a runtime without the monitor they are inert; Codex is that case today, because the metrics bridge the monitor reads is written only by `hooks/gsd-statusline.js`, which Codex never installs (#2586).
+The keys live in the root project config only. The monitor reads `<cwd>/.planning/config.json`, the same scope `hooks.context_warnings` has always had, and ignores sub-project and workstream configs; only the autopause wording of its messages may follow the directory the session started in ([autopause contract](reference/autopause-contract.md#state-directory)). The keys are also read by `hooks/gsd-context-monitor.js` and nothing else, so on a runtime without the monitor they are inert; Codex is that case today, because the metrics bridge the monitor reads is written only by `hooks/gsd-statusline.js`, which Codex never installs (#2586).
 
 ## Debounce
 

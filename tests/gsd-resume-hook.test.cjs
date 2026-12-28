@@ -69,7 +69,8 @@ const text = (result) => (result.output === null ? null : result.output.hookSpec
  * A scratch project with a role's handoff pair, a STATE.md and a fresh pending record for host pid 4242, plus the seams.
  * Options: role, autopause (project config), defaults (user defaults `autopause`), env, host, pending (null: none;
  * object: merged over the standard record), pendingAgeMs, md, state (null: no STATE.md), git, resumeStatus, commands,
- * commitStatus and commitStdout (what `query commit` exits with and prints).
+ * commitStatus and commitStdout (what `query commit` exits with and prints), from (the event's cwd, as
+ * `(project) => dir`; default the project) and startDir (CLAUDE_PROJECT_DIR, as `(project) => value`; default unset).
  */
 function world(opts = {}) {
   const cwd = tmp();
@@ -96,7 +97,7 @@ function world(opts = {}) {
   }
   const events = [];
   const deps = {
-    env: opts.env || {},
+    env: { ...(opts.env || {}), ...(opts.startDir ? { CLAUDE_PROJECT_DIR: opts.startDir(cwd) } : {}) },
     home,
     now: () => NOW,
     host,
@@ -117,9 +118,54 @@ function world(opts = {}) {
     },
     gitState: (dir2, rels) => Object.fromEntries(rels.map((rel) => [rel, (opts.git && opts.git[rel]) || { tracked: true, clean: true }])),
   };
-  const input = { session_id: NEW_SID, cwd, hook_event_name: 'SessionStart', source: 'clear', ...(opts.input || {}) };
+  const eventCwd = opts.from ? opts.from(cwd) : cwd;
+  const input = { session_id: NEW_SID, cwd: eventCwd, hook_event_name: 'SessionStart', source: 'clear', ...(opts.input || {}) };
   return { cwd, home, dir, names, host, events, deps, input, run: () => hook.decide(input, deps) };
 }
+
+// #7314: the event's cwd follows the session's `cd`; CLAUDE_PROJECT_DIR keeps naming the directory it started in.
+describe('the session is outside its project (#7314)', () => {
+  const sub = (project) => {
+    const dir = path.join(project, 'src');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  for (const [place, from] of [['a subdirectory of the project', sub], ['another directory', () => tmp()]]) {
+    test(`movedClearResumesTheProject: from ${place}, claims and injects the project's handoff`, () => {
+      const w = world({ from, startDir: (project) => project, defaults: { claim_command: 'claim' } });
+      const injected = text(w.run());
+      assert.notEqual(injected, null);
+      assert.match(injected, /Next: execute plan 03/);
+      assert.equal(fs.existsSync(path.join(w.cwd, '.planning', w.names.json)), false, 'the slot is claimed');
+      assert.equal(fs.existsSync(path.join(w.dir, 'resumed.4242.json')), true);
+      assert.ok(w.events.length > 0);
+      for (const event of w.events) assert.equal(event.cwd, w.cwd, event.kind);
+      assert.equal(w.events.find((event) => event.kind === 'command').env.GSD_RESUME_CWD, w.cwd);
+      assert.equal(fs.existsSync(path.join(w.input.cwd, '.planning')), false);
+    });
+  }
+
+  for (const [label, options] of [['the resumed handoff', {}], ['the listing of unclaimed handoffs', { pending: null }]]) {
+    test(`movedTextNamesTheProject: ${label} begins with one sentence giving the cd command`, () => {
+      const itself = { startDir: (project) => project };
+      const moved = world({ ...options, ...itself, from: () => tmp() });
+      const [lead, ...rest] = text(moved.run()).split('\n');
+      assert.match(lead, /to which the handoff's paths and git state are relative/);
+      assert.ok(lead.endsWith(`: cd -- '${moved.cwd.replace(/'/g, "'\\''")}'`), lead);
+      // The same event from the project itself: the text as it always was.
+      const plain = text(world({ ...options, ...itself }).run());
+      assert.doesNotMatch(plain, /cd -- /);
+      assert.equal(rest.join('\n'), plain);
+    });
+  }
+
+  test('noStartDirectory: from another directory with autopause on in the project only, nothing is touched', () => {
+    const w = world({ from: () => tmp() });
+    const before = snapshot(w.cwd);
+    assert.equal(w.run().output, null);
+    assert.deepEqual(snapshot(w.cwd), before);
+  });
+});
 
 const planning = (w, name) => path.join(w.cwd, '.planning', name);
 
@@ -1169,5 +1215,42 @@ describe('end to end: pause, clear, resume on a scratch git project', { skip: e2
     assert.deepEqual(snapshot(planningFile(cwd, 'autopause')).sort(), [
       `pending.${alpha.pid}.claimed.json`, `pending.${beta.pid}.claimed.json`, `resumed.${alpha.pid}.json`, `resumed.${beta.pid}.json`,
     ].sort());
+  });
+
+  // #7314: every event carries a cwd outside the project; only CLAUDE_PROJECT_DIR names it.
+  test('e2eMovedSession: pause request, handoff, clear and resume happen in the project, nothing is written outside', async () => {
+    const cwd = project(['alpha']);
+    const outside = tmp();
+    const home = tmp();
+    const bridgeDir = tmp();
+    const log = clearStub(home);
+    const names = shared.handoffPairNames('alpha');
+    const handoff = [planningFile(cwd, names.json), planningFile(cwd, names.md)];
+    // Older than the host process, so the first Stop finds no settled pair and asks for the pause.
+    const earlier = new Date(Date.now() - 3_600_000);
+    for (const file of handoff) fs.utimesSync(file, earlier, earlier);
+    write(path.join(cwd, '.planning', 'sessions', 'old-m.json'), { session_id: 'old-m', role_id: 'alpha' });
+    write(path.join(bridgeDir, 'claude-ctx-old-m.json'), { session_id: 'old-m', used_pct: 90, timestamp: Math.floor(Date.now() / 1000) });
+    const env = isolatedEnv({
+      home,
+      claudeConfigDir: path.join(home, '.claude'),
+      override: { GSD_HOME: home, CLAUDE_PROJECT_DIR: cwd, TMPDIR: bridgeDir, TEMP: bridgeDir, TMP: bridgeDir },
+    });
+    const stop = { script: PAUSE_HOOK, cwd: outside, env, payload: { session_id: 'old-m', cwd: outside, hook_event_name: 'Stop', stop_hook_active: false } };
+    const result = underClaude([
+      stop,
+      { ...stop, touch: handoff },
+      { script: HOOK, cwd: outside, env, payload: { session_id: 'new-m', cwd: outside, hook_event_name: 'SessionStart', source: 'clear' } },
+    ]);
+    const [request, clear, resume] = result.out;
+    for (const step of result.out) assert.equal(step.status, 0, step.stderr);
+    const asked = JSON.parse(request.stdout);
+    assert.equal(asked.decision, 'block');
+    assert.ok(asked.reason.endsWith(`: cd -- '${cwd.replace(/'/g, "'\\''")}'`), asked.reason);
+    assert.equal(clear.stdout, '');
+    assert.deepEqual(await clearedRoles(log, 1), ['alpha']);
+    assert.match(JSON.parse(resume.stdout).hookSpecificOutput.additionalContext, /role alpha: next is plan 03/);
+    assert.equal(fs.existsSync(planningFile(cwd, `autopause/resumed.${result.pid}.json`)), true);
+    assert.deepEqual(snapshot(outside), []);
   });
 });

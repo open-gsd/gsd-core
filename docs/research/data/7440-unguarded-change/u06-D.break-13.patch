@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/config/settings.py b/src/unifi_scanner/config/settings.py
+index 2c36ec9..316a30f 100644
+--- a/src/unifi_scanner/config/settings.py
++++ b/src/unifi_scanner/config/settings.py
+@@ -216,7 +216,7 @@ class UnifiSettings(BaseSettings):
+ 
+     # State persistence settings
+     initial_lookback_hours: int = Field(
+-        default=24,
++        default=48,
+         description="Hours of history to process on first run (when no state file exists)",
+         gt=0,
+         le=720,  # Max 30 days to match API limits

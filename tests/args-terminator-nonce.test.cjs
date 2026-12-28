@@ -15,7 +15,7 @@ const fc = require('fast-check');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { runMinimalInstall, RUNTIME_META } = require('./helpers/install-shared.cjs');
+const { runMinimalInstall, RUNTIME_META, foldInstallNonce } = require('./helpers/install-shared.cjs');
 const { runNode, runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
@@ -29,6 +29,7 @@ const {
 } = require('../gsd-core/bin/lib/args-terminator.cjs');
 
 const REPO = path.join(__dirname, '..');
+const TOKENS = ARGS_TERMINATORS.join('|');
 const RUNTIME_NAMES = Object.keys(RUNTIME_META);
 const NONCE = '0123456789abcdef0123456789abcdef';
 const CAPTURE = [
@@ -93,7 +94,7 @@ describe('#5637 the terminator stamp', () => {
 
   test('stamps the quick-batch terminator the same way', () => {
     const fence = ["gsd_run quick-batch parse-args --raw --stdin <<'GSD_QUICK_BATCH_ARGS_END'", 'text', 'GSD_QUICK_BATCH_ARGS_END'].join('\n');
-    assert.deepEqual(ARGS_TERMINATORS, ['GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END']);
+    assert.deepEqual(ARGS_TERMINATORS, ['GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END', 'GSD_TERM_END']);
     assert.equal(
       stampArgsTerminator(fence, NONCE),
       fence.replace(/GSD_QUICK_BATCH_ARGS_END/g, `GSD_QUICK_BATCH_ARGS_END_${NONCE}`),
@@ -150,8 +151,8 @@ describe('#5637 the terminator stamp', () => {
   test('property: only exact terminator lines and quoted openers change, whatever surrounds them', () => {
     const line = fc.oneof(
       fc.constantFrom(
-        'GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END',
-        "cmd <<'GSD_ARGS_END' || true", "cmd <<'GSD_QUICK_BATCH_ARGS_END'",
+        'GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END', 'GSD_TERM_END',
+        "cmd <<'GSD_ARGS_END' || true", "cmd <<'GSD_QUICK_BATCH_ARGS_END'", "cmd <<'GSD_TERM_END' || true",
         ' GSD_ARGS_END', 'GSD_ARGS_END ', '\tGSD_ARGS_END', 'GSD_ARGS_END_ffffffffffffffffffffffffffffffff',
         'the `GSD_ARGS_END` line ends it', 'NOT_GSD_ARGS_END', 'GSD_ARGS_ENDX', "<<-'GSD_ARGS_END'", '<<GSD_ARGS_END',
       ),
@@ -168,10 +169,10 @@ describe('#5637 the terminator stamp', () => {
         inRows.forEach((row, i) => {
           const body = row.replace(/\r?\n$/, '');
           const tail = row.slice(body.length);
-          const isCloser = body === 'GSD_ARGS_END' || body === 'GSD_QUICK_BATCH_ARGS_END';
+          const isCloser = ARGS_TERMINATORS.includes(body);
           const expected = isCloser
             ? `${body}_${nonce}${tail}`
-            : row.replace(/<<'(GSD_ARGS_END|GSD_QUICK_BATCH_ARGS_END)'/g, (_m, t) => `<<'${t}_${nonce}'`);
+            : row.replace(new RegExp(`<<'(${TOKENS})'`, 'g'), (_m, t) => `<<'${t}_${nonce}'`);
           assert.equal(outRows[i], expected, JSON.stringify(row));
         });
       }),
@@ -193,7 +194,7 @@ describe('#5637 the terminator stamp', () => {
     let seen = 0;
     for (const file of files) {
       splitLines(fs.readFileSync(file, 'utf8')).forEach((l, i) => {
-        const m = /<<[-~]?\s*["']?(GSD_(?:QUICK_BATCH_)?ARGS_END)\b/.exec(l);
+        const m = new RegExp(`<<[-~]?\\s*["']?(${TOKENS})\\b`).exec(l);
         if (!m) return;
         seen++;
         assert.ok(l.includes(`<<'${m[1]}'`), `${path.relative(REPO, file)}:${i + 1} opens ${m[1]} in a form the stamp does not recognize`);
@@ -233,7 +234,7 @@ describe('#5637 typed text that names the terminator (real shells)', () => {
 });
 
 describe('#5637 what an install writes', () => {
-  const BARE_RE = /^GSD_(?:QUICK_BATCH_)?ARGS_END\r?$|<<'GSD_(?:QUICK_BATCH_)?ARGS_END'/m;
+  const BARE_RE = new RegExp(`^(?:${TOKENS})\\r?$|<<'(?:${TOKENS})'`, 'm');
   const STAMPED_RE = /^GSD_ARGS_END_[0-9a-f]{32}\r?$/m;
   // The raw corpus under gsd-core/commands and gsd-core/agents is hash-verified against the install manifest
   // before /gsd-surface trusts it, so it stays canonical; /gsd-surface re-stamps what it re-stages.
@@ -410,12 +411,21 @@ describe('#5637 what an install writes', () => {
       const { root, configDir } = runMinimalInstall({ runtime, scope: 'global' });
       try {
         let stamped = 0;
+        let openers = 0;
         for (const { file, rel } of installedMarkdown(configDir)) {
           const text = fs.readFileSync(file, 'utf8');
           assert.equal(BARE_RE.test(text), false, `${rel} still has a bare terminator`);
           if (STAMPED_RE.test(text)) stamped++;
+          const lines = splitLines(text);
+          lines.forEach((l, i) => {
+            for (const [, closer] of l.matchAll(new RegExp(`<<'((?:${TOKENS})_[0-9a-f]{32})'`, 'g'))) {
+              openers++;
+              assert.ok(lines.indexOf(closer, i + 1) > i, `${rel}:${i + 1} opens a heredoc that no later line ${closer} closes`);
+            }
+          });
         }
         assert.ok(stamped > 0, `${runtime}: nothing was stamped`);
+        assert.ok(openers > 0, `${runtime}: no stamped heredoc opener was found`);
       } finally {
         cleanup(root);
       }
@@ -435,10 +445,24 @@ describe('#5637 what an install writes', () => {
     }
   });
 
+  // A local windsurf install reads its commands from gsd-core/commands, which `installedMarkdown` leaves out.
+  test('windsurf local scope: the commands under gsd-core/commands/gsd are stamped', () => {
+    const { root, configDir } = runMinimalInstall({ runtime: 'windsurf', scope: 'local' });
+    try {
+      for (const [name, token] of [['graphify.md', 'GSD_TERM_END'], ['quick-batch.md', 'GSD_QUICK_BATCH_ARGS_END']]) {
+        const text = fs.readFileSync(path.join(configDir, 'gsd-core', 'commands', 'gsd', name), 'utf8');
+        assert.equal(BARE_RE.test(text), false, `${name} still has a bare terminator`);
+        assert.match(text, new RegExp(`^${token}_[0-9a-f]{32}\\r?$`, 'm'), name);
+      }
+    } finally {
+      cleanup(root);
+    }
+  });
+
   test('generated Pi package skills stay canonical: a build-time nonce would be a constant shared by every user', () => {
     const text = fs.readFileSync(path.join(REPO, 'pi', 'package-skills', 'gsd-quick-batch', 'SKILL.md'), 'utf8');
     assert.ok(/^GSD_QUICK_BATCH_ARGS_END\r?$/m.test(text));
-    assert.equal(/ARGS_END_[0-9a-f]{32}/.test(text), false);
+    assert.equal(foldInstallNonce(text), text, 'the template carries a stamped terminator');
   });
 
   test('one install uses one nonce across its workflows, and two installs use different ones', () => {

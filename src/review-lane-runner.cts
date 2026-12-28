@@ -1031,6 +1031,7 @@ export function antigravityArgv(
   let supportsAddDir = false;
   try {
     const help = deps.spawn('agy', ['--help'], { timeoutMs: 5_000 });
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: agy's help text, not argv
     supportsAddDir = `${help.stdout}\n${help.stderr}`.includes('--add-dir');
   } catch {
     supportsAddDir = false;

@@ -364,3 +364,135 @@ describe('state paths and handoff pair names', () => {
     }
   });
 });
+
+describe('the session project (#7314)', () => {
+  test('cdCommand: a plain name, and a name with a single quote', () => {
+    assert.equal(shared.cdCommand('/tmp/plain'), "cd -- '/tmp/plain'");
+    assert.equal(shared.cdCommand("/tmp/it's"), "cd -- '/tmp/it'\\''s'");
+  });
+
+  const ON = { autopause: { enabled: true } };
+  const off = () => home();
+  const on = () => home(ON);
+  const find = (cwd, start, h = off()) => shared.sessionProject({ cwd, env: start === undefined ? {} : { CLAUDE_PROJECT_DIR: start }, home: h });
+  const planning = (name) => {
+    const dir = tmp();
+    fs.mkdirSync(path.join(dir, '.planning'));
+    fs.writeFileSync(path.join(dir, '.planning', name), '');
+    return dir;
+  };
+
+  test('cwdEnabledProject: the cwd wins over an enabled start project', () => {
+    const cwd = project(ON);
+    const found = find(cwd, project(ON));
+    assert.equal(found.root, cwd);
+    assert.equal(found.moved, false);
+    assert.equal(found.config.enabled, true);
+  });
+
+  test('startProject: used when the cwd is no project, with its own configuration', () => {
+    const start = project({ autopause: { enabled: true, threshold_used_pct: 41 } });
+    const found = find(tmp(), start);
+    assert.equal(found.root, start);
+    assert.equal(found.moved, true);
+    assert.equal(found.config.threshold_used_pct, 41);
+  });
+
+  test('startProject: used when the cwd project has autopause off', () => {
+    const start = project(ON);
+    assert.equal(find(project({ autopause: { enabled: false } }), start).root, start);
+  });
+
+  test('cwdEnabledByDefaultsOnly: a directory that is no project gives way to the start project', () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, '.planning', 'autopause'), { recursive: true });
+    const start = project({});
+    assert.equal(find(cwd, start, on()).root, start);
+  });
+
+  const directories = ['phases', 'workstreams', 'spikes', 'sketches', 'deliberations'];
+  const planningDir = (name) => {
+    const dir = tmp();
+    fs.mkdirSync(path.join(dir, '.planning', name), { recursive: true });
+    return dir;
+  };
+
+  for (const name of directories) {
+    test(`projectMarker: a directory whose .planning/ holds ${name}/ keeps its place`, () => {
+      const cwd = planningDir(name);
+      assert.equal(find(cwd, project({}), on()).root, cwd);
+      const start = planningDir(name);
+      assert.equal(find(tmp(), start, on()).root, start);
+    });
+  }
+
+  for (const name of ['autopause', 'sessions']) {
+    test(`projectMarker: .planning/${name}/ and a handoff file make no project`, () => {
+      const cwd = planningDir(name);
+      fs.writeFileSync(path.join(cwd, '.planning', 'HANDOFF.json'), '{}');
+      const start = project({});
+      assert.equal(find(cwd, start, on()).root, start);
+    });
+  }
+
+  for (const marker of ['config.json', 'PROJECT.md', 'ROADMAP.md', 'STATE.md']) {
+    test(`projectMarker: .planning/${marker} makes a directory a project`, () => {
+      const start = planning(marker);
+      assert.equal(find(tmp(), start, on()).root, start);
+      const cwd = planning(marker);
+      assert.equal(find(cwd, project({}), on()).root, cwd);
+    });
+  }
+
+  test('startIsCwd: the same directory is not a move', () => {
+    const cwd = project(ON);
+    assert.equal(find(cwd, cwd).moved, false);
+    assert.equal(find(cwd, cwd + path.sep).moved, false);
+  });
+
+  const unusable = [
+    ['unset', () => undefined],
+    ['empty', () => ''],
+    ['relative', () => { const rel = path.relative(process.cwd(), project(ON)); return path.isAbsolute(rel) ? path.basename(rel) : rel; }],
+    ['missing', () => path.join(tmp(), 'no-such-directory')],
+    ['a file', () => path.join(project(ON), '.planning', 'config.json')],
+    ['only .planning/autopause', () => { const dir = tmp(); fs.mkdirSync(path.join(dir, '.planning', 'autopause'), { recursive: true }); return dir; }],
+    ['autopause off', () => project({ autopause: { enabled: false } })],
+  ];
+  for (const [label, start] of unusable) {
+    test(`unusableStart: ${label} leaves the cwd`, () => {
+      const cwd = tmp();
+      const h = label === 'autopause off' ? off() : on();
+      const found = find(cwd, start(), h);
+      assert.equal(found.root, cwd);
+      assert.equal(found.moved, false);
+    });
+  }
+
+  // Every state the rule distinguishes, against a four-line model of it.
+  test('precedence: cwd project, else start project, else cwd, over generated states', () => {
+    const state = fc.record({
+      kind: fc.constantFrom('missing', 'plain', 'project'),
+      own: fc.constantFrom(true, false, undefined),
+    });
+    const make = ({ kind, own }) => {
+      if (kind === 'missing') return path.join(tmp(), 'gone');
+      if (kind === 'plain') return tmp();
+      return project(own === undefined ? {} : { autopause: { enabled: own } });
+    };
+    fc.assert(fc.property(state, state, fc.boolean(), fc.boolean(), (here, there, relative, byDefault) => {
+      const cwd = make(here);
+      const start = make(there);
+      const rel = path.relative(process.cwd(), start);
+      const given = relative ? (path.isAbsolute(rel) ? path.basename(rel) : rel) : start;
+      const enabled = (s) => (s.kind === 'project' && s.own !== undefined ? s.own : byDefault);
+      const qualifies = (s) => s.kind === 'project' && enabled(s);
+      const moves = !qualifies(here) && !relative && qualifies(there);
+      const found = find(cwd, given, byDefault ? on() : off());
+      assert.deepEqual(
+        { root: found.root, moved: found.moved, enabled: found.config.enabled },
+        { root: moves ? start : cwd, moved: moves, enabled: enabled(moves ? there : here) },
+      );
+    }), { seed: 7314, numRuns: 200 });
+  });
+});

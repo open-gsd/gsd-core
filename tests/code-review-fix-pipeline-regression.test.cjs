@@ -216,10 +216,10 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
 });
 
 describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
-  test('the loop consults the helper before iterating and after every fixer pass', () => {
+  test('the loop checks the fix scope before iterating and after every fixer pass', () => {
     const region = stepRegion(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'auto_iteration_loop');
-    const calls = region.split('_gsd_fix_scope_empty "${FIX_REPORT_PATH}"').length - 1;
-    assert.ok(calls >= 2, 'helper must gate the loop entry and each iteration: found ' + calls);
+    const checks = region.split('2>/dev/null <"${FIX_REPORT_PATH}"; then').length - 1;
+    assert.ok(checks >= 2, 'the check must gate the loop entry and each iteration: found ' + checks);
     assert.ok(region.includes('while [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -lt $MAX_ITERATIONS ]; do'),
       'the loop must not start once nothing is in scope');
     assert.ok(region.includes('if [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -ge $MAX_ITERATIONS ]; then'),

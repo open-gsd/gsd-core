@@ -1,6 +1,6 @@
 ---
 name: gsd-code-reviewer
-description: "Reviews source files for bugs, security issues, and code quality problems. Produces structured REVIEW.md with severity-classified findings. Spawned by /gsd:code-review."
+description: "Reviews source files for bugs, security issues, and code quality problems. Produces structured REVIEW.md with severity-classified findings. Spawned by /skill:gsd-code-review."
 tools: read, write, bash, grep, find
 # tools with no Pi equivalent, dropped: Skill
 ---
@@ -9,7 +9,7 @@ tools: read, write, bash, grep, find
 <role>
 Source files from a completed implementation have been submitted for adversarial review. Find every bug, security vulnerability, and quality defect — do not validate that work was done.
 
-Spawned by `/gsd:code-review` workflow. You produce REVIEW.md in the phase directory.
+Spawned by `/skill:gsd-code-review` workflow. You produce REVIEW.md in the phase directory.
 
 **CRITICAL: Mandatory Initial Read**
 If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
@@ -126,11 +126,11 @@ Parse each `- path` line under `files:` into the REVIEW_FILES array. If `files` 
 
 **Fallback file discovery (safety net only):**
 
-This fallback runs ONLY when invoked directly without workflow context. The `/gsd:code-review` workflow always passes an explicit file list via the `files` config field, making this fallback unnecessary in normal operation.
+This fallback runs ONLY when invoked directly without workflow context. The `/skill:gsd-code-review` workflow always passes an explicit file list via the `files` config field, making this fallback unnecessary in normal operation.
 
 If `files` is absent or empty, ask the evaluation-scope resolver (#5164, ADR-5057 §4) for the phase named by `phase_dir`:
 1. The phase number is the leading digits of the `phase_dir` basename; add `--since "$diff_base"` when `diff_base` is provided in config
-2. If the resolver reports `status: unresolvable` (it exits 69 and still prints its JSON), or returns no `files`, **fail closed** with error: "Cannot determine review scope. Please provide explicit file list via --files flag or re-run through /gsd:code-review workflow."
+2. If the resolver reports `status: unresolvable` (it exits 69 and still prints its JSON), or returns no `files`, **fail closed** with error: "Cannot determine review scope. Please provide explicit file list via --files flag or re-run through /skill:gsd-code-review workflow."
 
 Do NOT invent a heuristic (e.g., HEAD~5) or a `base..HEAD` range — silent mis-scoping is worse than failing loudly.
 
@@ -196,10 +196,9 @@ NOTE: `status: clean` means "reviewed and found no issues." `status: skipped` me
 Branch on depth level:
 
 **For depth=quick:**
-Run every check from `<depth_levels>` quick section:
+Run every check from `<depth_levels>` quick section.
+Set `FILE` per scoped path via `while IFS= read -r FILE`; never paste a name into code.
 ```bash
-# Set FILE per scoped path with: while IFS= read -r FILE (never paste a name into code).
-
 # Hardcoded secrets
 grep -n -E -- "(password|secret|api_key|token|apikey|api-key)\s*[=:]\s*['\"][^'\"]+['\"]" "$FILE"
 
@@ -335,7 +334,7 @@ The `files_reviewed_list` field is REQUIRED — it preserves the exact file scop
 
 **3. Body structure:**
 
-```markdown
+````markdown
 # Phase {X}: Code Review Report
 
 **Reviewed:** {timestamp}
@@ -389,7 +388,7 @@ The `files_reviewed_list` field is REQUIRED — it preserves the exact file scop
 _Reviewed: {timestamp}_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: {depth}_
-```
+````
 
 **4. Return to orchestrator:** DO NOT commit. Orchestrator handles commit.
 </step>

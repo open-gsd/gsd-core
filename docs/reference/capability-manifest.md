@@ -42,7 +42,7 @@ Feature capabilities declare owned artefacts, lifecycle hooks, a federated confi
 
 | Sub-field | Type | Description |
 |---|---|---|
-| `skills` | string[] | Owned skill stems. Exactly one capability may own each stem across the entire merged registry (first-party ∪ overlay). |
+| `skills` | string[] | Owned skill stems. Exactly one capability may own each stem across the entire merged registry (first-party ∪ overlay). A third-party skill is staged only if its stem is one directory name: no `/`, `\`, `<`, `>`, `:`, `"`, `\|`, `?`, `*`, control character or format character (such as a zero-width one), no `~` followed by a digit, and not `.`, `..` or a spelling of `dev-preferences`. |
 | `agents` | string[] | Owned agent stems. Same uniqueness constraint as skills. |
 
 The `skills` stems declared here are disclosed by name as **instruction surfaces** in the pre-install consent summary ([ADR-2363](../adr/2363-capability-instruction-surface-trust.md)). Bodies are installed verbatim and are not content-scanned — see [the capability trust model](../explanation/capability-trust-model.md).
@@ -131,6 +131,8 @@ See [ADR-3646](../adr/3646-per-task-content-resolution-seam.md) for the full des
 [Develop a task-content resolver capability](../how-to/develop-a-task-content-resolver-capability.md)
 for the authoring walkthrough.
 
+The resolved `verify` holds `<automated>` and, where the direction is checked, `<fails_when>`, as in a plan. A non-blank `verify` without an `<automated>` block leaves the verify-command checks incomplete.
+
 | Sub-field | Type | Required | Description |
 |---|---|---|---|
 | `trackerPrefix` | string (kebab-case) | Yes | Matches the prefix of a task's `<task tracker-id="beads:GSD-42">` attribute — everything before the **first** `:`. Text after the first colon, including further colons, is passed through verbatim as the id. Must be unique across the merged first-party ∪ overlay capability set. |
@@ -192,7 +194,7 @@ Runtime capabilities describe how GSD projects its artefacts onto one host CLI. 
 | Local config dir | `runtime.localConfigDir` | Required dot-prefixed string. The runtime's **local** content-rewrite directory — the `./` target GSD stamps into rewritten artefact bodies (e.g. `./.claude/` → `./<localConfigDir>/`) and the local install dir basename. Backs `getDirName()` (registry-derived, #1679). Usually `.<runtime>` (the runtime's home dot-dir), but **three runtimes diverge** because they read GSD's content from a non-home directory: `copilot` → `.github` (GitHub Copilot reads custom instructions from `.github/copilot-instructions.md` / `.github/instructions/`; see `convertClaudeToCopilotContent` rewrites in `src/runtime-artifact-conversion.cts`), `antigravity` → `.agents` (local agent/workflow dir; see the antigravity rewrites in `src/runtime-artifact-conversion.cts`), `kimi` → `.kimi-code`. Distinct from `configHome.name` (the **global** install home, which for these three is `.copilot` / `antigravity` / `agents`). Byte-parity-proven against the prior hand-maintained mapping by the golden-install-parity harness. |
 | Config format | `runtime.configFormat` | Closed enum: `settings-json` \| `toml` \| `markdown` \| `markdown-dir` \| `none`. |
 | Artefact layout | `runtime.artifactLayout` | Object with `global` and `local` arrays of `ArtifactKind` (`kind`, `destSubpath`, `prefix`, `nesting`, `recursive`, `stage`). An `agents` entry may add `excludeSuffixes`, agent filename suffixes it skips at staging (claude and pi declare `[".compact.md"]`). |
-| Command style | `runtime.commandStyle` | Closed enum: `slash-hyphen` \| `shell-var`. |
+| Command style | `runtime.commandStyle` | Closed enum: `slash-hyphen` (`/gsd-<cmd>`) \| `shell-var` (`$gsd-<cmd>`) \| `skill-slash` (`/skill:gsd-<cmd>`). |
 | Hooks surface | `runtime.hooksSurface` | Closed enum: `settings-json` \| `codex-hooks-json` \| `cursor-hooks-json` \| `copilot-inline` \| `cline-rules` \| `kimi-hooks-toml` \| `none`. |
 | Sandbox tier | `runtime.sandboxTier` | Closed enum: `none` \| `codex-agent-sandbox`. |
 | Support tier | `runtime.supportTier` | Integer: `1` (fully tested first-party) \| `2` (shipped, lower coverage). |
@@ -217,7 +219,6 @@ The vocabulary holds 80 keys: 80 are set by a shipped capability, 55 of them by 
 | `reapplyCommand` | 9 |
 | `skipSharedHooksInstall` | 8 |
 | `frontmatterDialect` | 5 |
-| `hyphenNameAgentBody` | 3 |
 | `legacyCommandsGsdInstallMigration` | 3 |
 | `legacyCommandsGsdUninstall` | 3 |
 | `nativePlugin` | 3 |

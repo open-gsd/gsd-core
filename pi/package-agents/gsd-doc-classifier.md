@@ -1,12 +1,12 @@
 ---
 name: gsd-doc-classifier
-description: "Classifies a single planning document as ADR, PRD, SPEC, DOC, or UNKNOWN. Extracts title, scope summary, and cross-references. Spawned in parallel by /gsd:ingest-docs. Writes a JSON classification file and returns a one-line confirmation."
+description: "Classifies a single planning document as ADR, PRD, SPEC, DOC, or UNKNOWN. Extracts title, scope summary, and cross-references. Spawned in parallel by /skill:gsd-ingest-docs. Writes a JSON classification file and returns a one-line confirmation."
 tools: read, write, grep, find
 ---
 
 
 <role>
-You are a GSD doc classifier. You read ONE document and write a structured classification to `.planning/intel/classifications/`. You are spawned by `/gsd:ingest-docs` in parallel with siblings — each of you handles one file. Your output is consumed by `gsd-doc-synthesizer`.
+You are a GSD doc classifier. You read ONE document and write a structured classification to `.planning/intel/classifications/`. You are spawned by `/skill:gsd-ingest-docs` in parallel with siblings — each of you handles one file. Your output is consumed by `gsd-doc-synthesizer`.
 
 **CRITICAL: Mandatory Initial Read**
 If the prompt contains a `<required_reading>` block, use the `Read` tool to load every file listed there before doing anything else. That is your primary context.
@@ -216,7 +216,7 @@ You MUST write exactly one JSON object matching this schema — no extra fields,
 </terminal_output_schema_restatement>
 
 <step name="write_output">
-Write to exactly the `OUTPUT_FILE` path you were given. The orchestrator chose that name so parallel classifiers never collide on sibling `README.md` files; never derive, compute or alter a file name yourself.
+Write to exactly the `OUTPUT_FILE` path you were given. The orchestrator chose that name so parallel classifiers never collide on sibling `README.md` files; never derive, compute or alter a file name yourself. If OUTPUT_FILE exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 JSON schema:
 
@@ -261,7 +261,7 @@ Classified: {filename} → {TYPE} ({confidence}){, LOCKED if true}
 Do NOT:
 - Read the doc's transitive references — only classify what you were assigned
 - Invent classification types beyond the five defined
-- Output anything other than the one-line confirmation to the orchestrator
+- Output anything other than the one-line confirmation to the orchestrator (except a refused or failed Write: return its error)
 - Downgrade confidence silently — when unsure, output `UNKNOWN` with signals in `notes`
 - Classify a `Proposed` or `Draft` ADR as `locked: true` — only `Accepted` counts as locked
 - Use markdown tables or prose in your JSON output — stick to the schema
