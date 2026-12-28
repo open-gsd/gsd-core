@@ -117,6 +117,10 @@ const VALID_REPO_TAGGING_MODES: readonly string[] = Object.freeze(['single', 'pe
 /** Allowed values of `workflow.post_merge_gate` (#5822): `always` is the default. */
 const VALID_POST_MERGE_GATE_MODES: readonly string[] = Object.freeze(['always', 'on_merge']);
 
+/** Allowed values of `workflow.dispatch_embed` (#5080): `inline` is the default. The `case` in
+ *  `execute-phase/steps/per-plan-executor-routing.md` must know each of them. */
+const VALID_DISPATCH_EMBED_MODES: readonly string[] = Object.freeze(['inline', 'path']);
+
 // ADR-612 PR-5: configuration accepts every convention the runtime can read.
 // Keep this distinct from roadmap-upgrade's supported target set: sequential
 // is valid project configuration but is not a migration destination.
@@ -1923,7 +1927,6 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   if (kp === 'workflow.human_verify_mode') assertEnumValue(parsedValue, val, VALID_HUMAN_VERIFY_MODES, 'workflow.human_verify_mode');
 
   // execute-phase executor-prompt embed mode (#5080)
-  const VALID_DISPATCH_EMBED_MODES = ['inline', 'path'];
   if (kp === 'workflow.dispatch_embed') assertEnumValue(parsedValue, val, VALID_DISPATCH_EMBED_MODES, 'workflow.dispatch_embed');
 
   // Context exhaustion guard mode (#1452)
@@ -2527,6 +2530,7 @@ function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
 
 export = {
   VALID_CONFIG_KEYS,
+  VALID_DISPATCH_EMBED_MODES,
   VALID_PHASE_ID_CONVENTIONS,
   cmdConfigEnsureSection,
   cmdConfigSet,

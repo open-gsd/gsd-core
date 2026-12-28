@@ -25,6 +25,7 @@ const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { VALID_DISPATCH_EMBED_MODES } = require('../gsd-core/bin/lib/config.cjs');
 
 const ROOT = path.join(__dirname, '..');
 // allow-test-rule: source-text-is-the-product (#5080)
@@ -230,6 +231,25 @@ describe('#5080 routing step: the printed embed mode', { skip: BASH_SKIP }, () =
       assert.equal(res.exitCode, 0, res.stderr);
       assert.deepEqual(embed, [`DISPATCH_EMBED=${mode}`]);
       assert.deepEqual(printedSource, [`DISPATCH_EMBED_SOURCE=${source}`]);
+    });
+  }
+});
+
+describe('#5080 routing step: every value the config accepts', { skip: BASH_SKIP }, () => {
+  test('the config accepts at least the default and path', () => {
+    assert.ok(VALID_DISPATCH_EMBED_MODES.includes('inline') && VALID_DISPATCH_EMBED_MODES.includes('path'));
+  });
+
+  for (const mode of VALID_DISPATCH_EMBED_MODES) {
+    test(`${mode}, set with config-set: printed as set, source config`, (t) => {
+      const project = createTempProject('gsd-5080-parity-');
+      t.after(() => cleanup(project));
+      const set = runGsdTools(['config-set', 'workflow.dispatch_embed', mode], project);
+      assert.equal(set.exitCode, 0, set.output);
+      const { res, embed, source } = runRoutingStep(project);
+      assert.equal(res.exitCode, 0, res.stderr);
+      assert.deepEqual(embed, [`DISPATCH_EMBED=${mode}`]);
+      assert.deepEqual(source, ['DISPATCH_EMBED_SOURCE=config']);
     });
   }
 });
