@@ -764,10 +764,16 @@ describe('#4728 Gemini CLI prose retired from localized docs and runtime-loaded 
       assert.ok(configuration.includes('GEMINI_API_KEY'),
         `docs/${locale}/CONFIGURATION.md must still document GEMINI_API_KEY`);
 
+      // #6648: Antigravity reads its own hooks.json under PreToolUse/PostToolUse; it no longer
+      // inherits the gemini `AfterTool` name, and it registers no context monitor.
+      assert.match(architecture, /Antigravity.*`hooks\.json`.*PreToolUse|Antigravity.*PreToolUse.*`hooks\.json`/,
+        `docs/${locale}/ARCHITECTURE.md must still document how Antigravity's hooks are registered`);
+
       const contextMonitor = fs.readFileSync(path.join(ROOT, 'docs', locale, 'context-monitor.md'), 'utf8');
-      assert.ok(contextMonitor.includes('AfterTool'),
-        `docs/${locale}/context-monitor.md must still document AfterTool, the hook dialect Antigravity `
-          + 'inherits — re-attributed on gemini removal, never deleted');
+      assert.match(contextMonitor, /Context Monitor|Monitor de Contexto/,
+        `docs/${locale}/context-monitor.md must still document the context monitor`);
+      assert.ok(contextMonitor.includes('PostToolUse'),
+        `docs/${locale}/context-monitor.md must still name the event the monitor registers on`);
     }
   });
 

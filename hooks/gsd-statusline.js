@@ -818,7 +818,8 @@ function parseStateMd(content) {
     if (bodyStatus) {
       const raw = bodyStatus[1].trim().toLowerCase();
       if (raw.includes('ready to plan') || raw.includes('planning')) state.status = 'planning';
-      else if (raw.includes('execut')) state.status = 'executing';
+      else if (raw.includes('ready to execute')) state.status = 'planned';
+      else if (raw.includes('execut') || normalizeStateStatus(raw, null) === 'executing') state.status = 'executing';
       else if (raw.includes('complet') || raw.includes('archived') || normalizeStateStatus(raw, null) === 'completed') state.status = 'complete';
     }
   }
@@ -980,7 +981,7 @@ function contextTokenSuffix(currentUsage) {
 /**
  * Collapse GSD's status value to a single keyword, built on the canonical
  * normalizer (#2162 approval condition): normalizeStateStatus() in
- * state-document.cjs owns the status vocabulary (discussing / planning /
+ * state-document.cjs owns the status vocabulary (discussing / planning / planned /
  * executing / verifying / completed / paused) so the two can't drift.
  * #4186: the normalizer recognizes the DECLARED vocabulary by anchored
  * whole-field match — vocabulary values (the state writer persists tokens)
@@ -992,7 +993,7 @@ function contextTokenSuffix(currentUsage) {
  * capped at 16 chars so a rogue STATE.md can't blow up the line.
  * Returns null for empty input.
  */
-const CANONICAL_STATUSES = ['discussing', 'planning', 'executing', 'verifying', 'completed', 'paused'];
+const CANONICAL_STATUSES = ['discussing', 'planning', 'planned', 'executing', 'verifying', 'completed', 'paused'];
 
 function shortGsdStatus(status) {
   if (!status) return null;

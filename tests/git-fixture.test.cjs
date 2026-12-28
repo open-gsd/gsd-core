@@ -7,10 +7,10 @@
  * the real seam against real `git` in a temp fixture repo. Covers matrix
  * section E of .gsd/phase/chore-3143-no-unbounded-spawn-guard/50-test-matrix.md.
  *
- * E10 needs to observe the exact `timeoutMs` value `gitOrThrow` forwards to
- * the seam without any wall-clock measurement (both the documented default
- * and the seam's own bare default would let a normal git command succeed,
- * so a black-box timing test cannot distinguish them). This file installs a
+ * E10 needs to observe the `timeoutMs` value `gitOrThrow` forwards to the
+ * seam without any wall-clock measurement (a normal git command succeeds
+ * under any generous bound, so a black-box timing test cannot distinguish
+ * them). This file installs a
  * pass-through call-recording spy on `process-seam.cjs`'s `runGit` *before*
  * `helpers/git-fixture.cjs` is required for the first time in this process,
  * so `gitOrThrow`'s own `const { runGit } = require('./process-seam.cjs')`
@@ -30,14 +30,11 @@ const { OUTCOME } = processSeam;
 const runGitSpy = mock.method(processSeam, 'runGit');
 after(() => mock.restoreAll());
 
-const { gitOrThrow, throwIfFailed, toLegacyResult, DEFAULT_GIT_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, throwIfFailed, toLegacyResult } = require('./helpers/git-fixture.cjs');
 
 /**
- * Deliberately NOT DEFAULT_GIT_TIMEOUT_MS or any real class norm — chosen
- * specifically to differ from it, to prove gitOrThrow's timeoutMs override
- * plumbing actually threads a caller-supplied value through rather than
- * silently keeping the default. See the E11 test's own
- * assert.notEqual(..., DEFAULT_GIT_TIMEOUT_MS) a few lines below.
+ * Deliberately not the seam's default or any class norm, so E11 can only see
+ * this value if gitOrThrow passed the caller's own through.
  */
 const ARBITRARY_OVERRIDE_TIMEOUT_MS = 12345;
 const { createTempDir, cleanup } = require('./helpers.cjs');
@@ -160,20 +157,18 @@ describe('git-fixture: E — gitOrThrow', () => {
     assert.equal(caught.outcome, OUTCOME.TIMED_OUT);
   });
 
-  test('E10: omitted timeout uses the documented default, not silence', () => {
+  test('E10: omitted timeout passes no limit, so the seam default holds', () => {
     runGitSpy.mock.resetCalls();
     gitOrThrow(['--version'], { cwd: dir });
     assert.equal(runGitSpy.mock.calls.length, 1);
-    assert.equal(runGitSpy.mock.calls[0].arguments[1].timeoutMs, DEFAULT_GIT_TIMEOUT_MS);
-    assert.equal(DEFAULT_GIT_TIMEOUT_MS, 15000);
+    assert.strictEqual(runGitSpy.mock.calls[0].arguments[1].timeoutMs, undefined);
   });
 
-  test('E11: explicit timeoutMs overrides the default', () => {
+  test('E11: explicit timeoutMs is passed on', () => {
     runGitSpy.mock.resetCalls();
     gitOrThrow(['--version'], { cwd: dir, timeoutMs: ARBITRARY_OVERRIDE_TIMEOUT_MS });
     assert.equal(runGitSpy.mock.calls.length, 1);
     assert.equal(runGitSpy.mock.calls[0].arguments[1].timeoutMs, ARBITRARY_OVERRIDE_TIMEOUT_MS);
-    assert.notEqual(ARBITRARY_OVERRIDE_TIMEOUT_MS, DEFAULT_GIT_TIMEOUT_MS);
   });
 
   test('E12: shell-string args are rejected', () => {

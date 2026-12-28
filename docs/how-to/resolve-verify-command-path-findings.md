@@ -35,6 +35,8 @@ Treat a `ran: false` entry as an unverified example. Re-root absolute paths in e
 gsd-tools query init.plan-phase N --pick prior_verify_commands
 ```
 
+With `--skip-prior-verify-commands` the list is left out and `prior_verify_commands_read_error` says so.
+
 If that returns commands, the fix is usually a copy-paste, not a new path.
 
 ### 2. Ground the path yourself if there is nothing to inherit
@@ -82,9 +84,9 @@ Act on `severity`, not on `status` — a row can be `status: ok` and still carry
 
 | What you see | What it means |
 |---|---|
-| `commands: []`, `readError: null` | The phase's plans contain no `<automated>` blocks to probe. |
+| `commands: []`, `readError: null` | The phase's scheduled plans contain no `<automated>` blocks to probe. Superseded plans are checked only with `--dir`. |
 | `commands: [...]`, every `severity: none` | Every command's target resolved. This is the clean case. |
-| `readError` is a non-empty string | The probe **could not look** — the phase directory or a plan file was unreadable. Not a pass. |
+| `readError` is a non-empty string | The probe **could not look** at everything: a directory or plan file was unreadable, a plan held more than 20000 blocks, a `tracker-id` task was not resolved (no resolver installed, the resolver failed, or its time budget ran out), its `verify` has no `<automated>` block, a code fence that is not an example hides it (never closed, or its `<task>` tags do not balance), or a comment hides it that runs into or out of a code fence or whose `<task>` tags do not balance. A `<task>` named in prose inside the fence or comment counts as a tag, so such an example is reported. A tracker task here is one whose `tracker-id` reads `<prefix>:<id>`; any other id leaves a plain task, checked from the plan text. The message names which, at most 20 causes and then a count of the rest; missing resolvers are named last, and a cause over 500 characters keeps its start and end, with `…[cut]…` between them. Not a pass: `status` is `unresolvable` (exit 69) unless a command is `broken`. |
 | `status: not_applicable` rows | Those commands have no `cd` or `--prefix` to resolve; they run at the project root. |
 | `status: pending_creation` rows | An earlier task in this phase creates that directory. Correct and expected on a greenfield phase. |
 

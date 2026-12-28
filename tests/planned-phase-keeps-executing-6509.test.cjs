@@ -121,12 +121,16 @@ describe('#6509 state planned-phase leaves a different executing phase alone', (
 
   test('[security] a newline or semicolon in --name never starts another line or entry, and re-planning replaces the entry', () => {
     write(STATE());
-    plan('--phase', '3', '--name', 'x\nStatus: Done\n## Session; Phase 9 (Evil)', '--plans', '5');
+    // #7461 (B7): a line break in --name is a usage error, and nothing is written.
+    const before = read();
+    assert.throws(() => plan('--phase', '3', '--name', 'x\nStatus: Done', '--plans', '5'), /--name must be a single line/);
+    assert.equal(read(), before);
+    plan('--phase', '3', '--name', 'x Status: Done ## Session; Phase 9 (Evil)', '--plans', '5');
     const state = read();
     assert.equal(state.split('\n').filter((l) => l.startsWith('Also planned:')).length, 1);
     assert.match(state, /^Status: Executing; next 02-03$/m);
     assert.ok(!/^Status: Done$/m.test(state));
-    plan('--phase', '3', '--name', 'x\nStatus: Done\n## Session; Phase 9 (Evil)', '--plans', '6');
+    plan('--phase', '3', '--name', 'x Status: Done ## Session; Phase 9 (Evil)', '--plans', '6');
     const line = read().split('\n').find((l) => l.startsWith('Also planned:'));
     assert.equal(line.split('Phase 3').length, 2, line);
     assert.match(line, /6 plans/);

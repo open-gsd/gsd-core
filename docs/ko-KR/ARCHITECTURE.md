@@ -121,7 +121,7 @@ GSD Core는 사용자와 AI 코딩 에이전트(Claude Code, Kimi CLI, OpenCode,
 
 #### 2단계 계층적 라우팅 (v1.40, [#2792](https://github.com/open-gsd/gsd-core/issues/2792))
 
-열망적 스킬 목록 토큰 비용을 낮게 유지하기 위해 v1.40은 구체적인 하위 스킬 위에 계층화된 여섯 개의 네임스페이스 **메타 스킬** (`gsd-workflow`, `gsd-project`, `gsd-quality`, `gsd-context`, `gsd-manage`, `gsd-ideate` — `commands/gsd/ns-*.md`에서 소싱되지만 호출 가능한 `name:`은 여기 표시된 간단한 형식)을 도입한다. 모델은 평평한 86개 스킬 목록(~2,150 토큰) 대신 6개의 네임스페이스 라우터(~120 토큰)를 보고, 네임스페이스를 선택한 다음 네임스페이스 라우터 본문에 내장된 라우팅 테이블을 통해 구체적인 하위 스킬로 라우팅한다. 네임스페이스 스킬은 **가산적**이다 — 모든 구체적인 명령어는 여전히 직접 호출 가능하다.
+열망적 스킬 목록 토큰 비용을 낮게 유지하기 위해 v1.40은 구체적인 하위 스킬 위에 계층화된 여섯 개의 네임스페이스 **메타 스킬** (`gsd-ns-workflow`, `gsd-ns-project`, `gsd-ns-review`, `gsd-ns-context`, `gsd-ns-manage`, `gsd-ns-ideate` — `commands/gsd/ns-*.md`에서 소싱되며 호출 가능한 이름은 파일 이름을 따른 여기 표시된 형식)을 도입한다. 모델은 평평한 86개 스킬 목록(~2,150 토큰) 대신 6개의 네임스페이스 라우터(~120 토큰)를 보고, 네임스페이스를 선택한 다음 네임스페이스 라우터 본문에 내장된 라우팅 테이블을 통해 구체적인 하위 스킬로 라우팅한다. 네임스페이스 스킬은 **가산적**이다 — 모든 구체적인 명령어는 여전히 직접 호출 가능하다.
 
 라우터 설명은 ~40% 토큰 비용으로 프로세 대비 키워드 밀도 태그가 라우팅에서 더 뛰어나다는 Tool Attention 연구에 따라 도구당 파이프로 구분된 키워드 태그(≤ 60자)를 사용한다.
 
@@ -239,7 +239,7 @@ GSD 워크플로우에 thinking 클래스 모델(o3, o4-mini, Gemini 2.5 Pro)을
 | 훅 | 이벤트 | 목적 |
 |------|-------|---------|
 | `gsd-statusline.js` | `statusLine` | 모델, 작업, 디렉터리, 컨텍스트 사용 바 표시 |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | 잔여 35%/25% 시점에 에이전트 대면 컨텍스트 경고 주입 |
+| `gsd-context-monitor.js` | `PostToolUse` | 잔여 35%/25% 시점에 에이전트 대면 컨텍스트 경고 주입 |
 | `gsd-check-update.js` | `SessionStart` | 백그라운드 업데이트 확인을 위한 포어그라운드 트리거 |
 | `gsd-check-update-worker.js` | (헬퍼) | `gsd-check-update.js`가 생성하는 백그라운드 워커; 직접 이벤트 등록 없음 |
 | `gsd-prompt-guard.js` | `PreToolUse` | `.planning/` 쓰기에서 프롬프트 인젝션 패턴 스캔 (자문적) |
@@ -309,7 +309,7 @@ CJS 명령어 패밀리 라우터는 `CommandRoutingHub`를 통해 디스패치�
     │
     ├── 결과 수집
     │
-    └── 상태 업데이트: gsd-tools.cjs state update / state patch / state advance-plan
+    └── 상태 업데이트: gsd-tools.cjs state update/patch/advance-plan
 ```
 
 ### 주요 에이전트 생성 범주
@@ -579,7 +579,7 @@ UI-SPEC.md (단계별) ───────────────────
   - Kilo: Kilo 설정 경로로 OpenCode 변환 파이프라인 재사용
   - Codex: commands에서 TOML config + skills 생성
   - Copilot: 도구 이름 매핑 (Read→read, Bash→execute 등)
-  - Antigravity: Google 모델 등가물을 사용한 skills-first; 훅 이벤트 이름 조정 (`PostToolUse` 대신 `AfterTool`)
+  - Antigravity: Google 모델 등가물을 사용한 skills-first; 자체 `hooks.json`에 훅 등록 (`PreToolUse`/`PostToolUse`)
   - Cursor: Cursor 규칙 참조를 사용한 skills-first
   - Windsurf: Windsurf 규칙 참조를 사용한 skills-first
   - Trae: `settings.json` 또는 훅 통합 없이 `~/.trae` / `./.trae`에 skills-first 설치
@@ -618,7 +618,7 @@ UI-SPEC.md (단계별) ───────────────────
     │   읽기: stdin (세션 JSON)
     │   쓰기: stdout (형식화된 상태), /tmp/claude-ctx-{session}.json (브리지)
     │
-    ├── PostToolUse/AfterTool 이벤트 ──► gsd-context-monitor.js
+    ├── PostToolUse 이벤트 ──► gsd-context-monitor.js
     │   읽기: stdin (도구 이벤트 JSON), /tmp/claude-ctx-{session}.json (브리지)
     │   쓰기: stdout (additionalContext 경고가 있는 hookSpecificOutput)
     │
@@ -705,7 +705,7 @@ GSD는 통합된 명령어/워크플로우 아키텍처를 통해 여러 AI 코�
 | Kilo | `~/.config/kilo` | `./.kilo` | `command/gsd-*.md` | `agents/gsd-*.md` | `kilo.json` 또는 `kilo.jsonc`; GSD 훅 없음 |
 | Codex | `~/.codex` | `./.codex` | `skills/gsd-*/SKILL.md` | `agents/` 소스 마크다운 + 에이전트별 TOML | `config.toml` `[agents.gsd-*]`, `[features].hooks` (정규; 레거시 별칭 `codex_hooks`는 인식되며 재설치 시 마이그레이션됨, #3566), 훅 테이블 |
 | GitHub Copilot | `~/.copilot` | `./.github` | `skills/gsd-*/SKILL.md` 및 `copilot-instructions.md` | `.agent.md` 파일 | GSD 훅 또는 statusline 없음 |
-| Antigravity | 자동 감지: `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, 또는 `~/.gemini/antigravity-cli` | `./.agent` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | GSD가 설치 시 Gemini 스타일 `settings.json` 훅 항목 |
+| Antigravity | 자동 감지: `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, 또는 `~/.gemini/antigravity-cli` | `./.agents` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | `~/.gemini/config/hooks.json`(전역) 또는 `.agents/hooks.json`(로컬)의 `gsd-*` 명명 훅 |
 | Cursor | `~/.cursor` | `./.cursor` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | `rules/` 하의 규칙 참조; GSD 훅 없음 |
 | Windsurf | `~/.codeium/windsurf` | `./.windsurf` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | `rules/` 하의 규칙 참조; GSD 훅 없음 |
 | Augment Code | `~/.augment` | `./.augment` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | GSD 훅 또는 statusline 없음 |
@@ -729,7 +729,7 @@ GSD는 통합된 명령어/워크플로우 아키텍처를 통해 여러 AI 코�
 ### 추상화 포인트
 
 1. **도구 이름 매핑** — 각 런타임은 고유한 도구 이름을 가진다 (예: Claude의 `Bash` → Copilot의 `execute`)
-2. **훅 이벤트 이름** — Claude는 `PostToolUse`를 사용하고 Antigravity는 `AfterTool`을 사용한다
+2. **훅 이벤트 이름** — Claude와 Antigravity는 `PreToolUse`/`PostToolUse`를 사용한다; Antigravity는 자체 `hooks.json`에서 읽는다
 3. **에이전트 전문** — 각 런타임은 고유한 에이전트 정의 형식을 가진다
 4. **경로 컨벤션** — 각 런타임은 서로 다른 디렉터리에 설정을 저장한다
 5. **모델 참조** — `inherit` 프로필은 GSD가 런타임의 모델 선택에 위임하도록 한다

@@ -574,8 +574,8 @@ describe('#2845 — Dimension 7 contract text', () => {
   });
 
   test('is not scoped by workflow.ui_safety_gate — that clause belongs to Dimension 6 alone', () => {
-    assert.ok(dim6().includes('workflow.ui_safety_gate'), 'Dimension 6 keeps its config gate');
-    assert.ok(!dim7().includes('workflow.ui_safety_gate'), 'Dimension 7 must not inherit it');
+    assert.ok(dim6().includes('`ui_safety_gate`'), 'Dimension 6 keeps its config gate');
+    assert.ok(!dim7().includes('ui_safety_gate'), 'Dimension 7 must not inherit it');
   });
 });
 

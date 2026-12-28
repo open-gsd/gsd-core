@@ -43,7 +43,6 @@ const { cleanup } = require('./helpers.cjs');
 const { acquireStateLock, releaseStateLock } = require('../gsd-core/bin/lib/state.cjs');
 
 const originalOpenSync = fs.openSync;
-const originalReadFileSync = fs.readFileSync;
 
 /** Fresh temp project dir with a STATE.md, for a single test. */
 function makeTempState() {
@@ -252,11 +251,12 @@ describe('#3057 B2: acquireStateLock steal decision — unreadable lock body vs.
     assert.throws(
       () => withFaultyFs(
         {
-          readFileSync: (p, ...rest) => {
-            if (String(p) === lockPath) {
-              throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+          // The body read opens the lock without O_CREAT; the exclusive create passes through.
+          openSync: (p, flags, ...rest) => {
+            if (String(p) === lockPath && (flags & fs.constants.O_CREAT) === 0) {
+              throw Object.assign(new Error('EIO: i/o error, open'), { code: 'EIO' });
             }
-            return originalReadFileSync(p, ...rest);
+            return originalOpenSync(p, flags, ...rest);
           },
         },
         () => acquireStateLock(statePath, fastClock),

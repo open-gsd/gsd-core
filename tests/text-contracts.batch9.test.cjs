@@ -158,15 +158,18 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     'commands/gsd/phase.md',
     'commands/gsd/progress.md',
     'docs/CONFIGURATION.md',
+    'docs/adr/2629-phase-effort-estimation-calibration.md',
     'docs/adr/550-spec-phase-probe-contract.md',
     'docs/ja-JP/reference/state-md.md',
     'docs/ko-KR/reference/state-md.md',
     'docs/pt-BR/reference/state-md.md',
     'docs/reference/plan-md.md',
+    'docs/reference/planning-artifacts.md',
     'docs/reference/state-md.md',
     'docs/zh-CN/reference/state-md.md',
     'gsd-core/bin/shared/config-defaults.manifest.json',
     'gsd-core/references/artifact-types.md',
+    'gsd-core/references/context-budget.md',
     'gsd-core/references/debugger-bug-taxonomy.md',
     'gsd-core/references/debugger-fix-acceptance.md',
     'gsd-core/references/debugger-philosophy.md',
@@ -189,6 +192,12 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     'gsd-core/templates/planner-subagent-prompt.md',
     'gsd-core/templates/research.md',
     'gsd-core/templates/spec.md',
+    'gsd-core/templates/summary-complex.md',
+    'gsd-core/templates/summary-minimal.md',
+    'gsd-core/templates/summary-standard.md',
+    'gsd-core/templates/summary.compact.md',
+    'gsd-core/templates/summary.md',
+    'pi/package-agents/gsd-executor.md',
     'gsd-core/workflows/add-backlog.md',
     'gsd-core/workflows/add-phase.md',
     'gsd-core/workflows/add-tests.md',
@@ -378,6 +387,7 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     'gsd-core/workflows/verify-work/steps/automated-ui-verification.md',
     'gsd-core/workflows/verify-work/steps/mvp-uat-framing.md',
     'hooks/gsd-agent-isolation-guard.js',
+    'hooks/gsd-antigravity-adapter.js',
     'hooks/gsd-check-update-worker.js',
     'hooks/gsd-check-update.js',
     'hooks/gsd-config-reload.js',
@@ -623,47 +633,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         ['every skip wording gone from the reference', 'gsd-core/references/debugger-sbfl.md', (text) => text.replace(/skip/gi, 'x'), 'debugger-sbfl', /a skip must be logged/],
         ['Evidence gone from the reference', 'gsd-core/references/debugger-sbfl.md', erase(/evidence/gi), 'debugger-sbfl', /the reference must document that the ranking lands in the Evidence section/],
         ['every determinism wording gone from the reference', 'gsd-core/references/debugger-sbfl.md', erase(/bohrbug|deterministic|flaky|heisenbug|mandelbug/gi), 'debugger-sbfl', /the reference must note SBFL suits deterministic bugs/],
-        // release-shard-lane-sharding
-        ['rc: a numerator missing from the shard set', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-test'].strategy.matrix.shard = ['1/3', '2/3']; }), 'release-shard-lane-sharding', /are not a complete set/],
-        ['rc: a duplicated numerator in the shard set', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-test'].strategy.matrix.shard = ['1/3', '2/3', '2/3']; }), 'release-shard-lane-sharding', /are not a complete set/],
-        ['rc: mixed denominators in the shard set', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-test'].strategy.matrix.shard = ['1/3', '2/3', '3/4']; }), 'release-shard-lane-sharding', /are not a complete set/],
-        ['rc: a single-entry shard set', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-test'].strategy.matrix.shard = ['1/1']; }), 'release-shard-lane-sharding', /rc-test is not actually sharded/],
-        ['rc: no matrix on the test job', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['rc-test'].strategy; }), 'release-shard-lane-sharding', /rc-test is not actually sharded/],
-        ['rc: the test job removed', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['rc-test']; }), 'release-shard-lane-sharding', /release\.yml declares no rc-test job/],
-        ['rc: the unit step no longer passes the shard', '.github/workflows/release.yml', yamlEdit((w) => { const step = w.jobs['rc-test'].steps.find((s) => typeof s.run === 'string' && s.run.includes('test:coverage:unit:raw')); step.run = step.run.split('--shard ${{ matrix.shard }}').join(''); }), 'release-shard-lane-sharding', /the unit step does not pass matrix\.shard through to run-tests/],
-        ['rc: the unit step removed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-test'].steps = w.jobs['rc-test'].steps.filter((s) => !(typeof s.run === 'string' && s.run.includes('test:coverage:unit:raw'))); }), 'release-shard-lane-sharding', /no step in rc-test runs the raw unit coverage script/],
-        ['rc: the artifact upload renamed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-test'].steps.find((s) => String(s.uses || '').includes('upload-artifact')).with.name = 'coverage-tmp-other-${{ strategy.job-index }}'; }), 'release-shard-lane-sharding', /does not start with coverage-tmp-rc-shard-/],
-        ['rc: the artifact upload without a name', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['rc-test'].steps.find((s) => String(s.uses || '').includes('upload-artifact')).with.name; }), 'release-shard-lane-sharding', /does not start with coverage-tmp-rc-shard-/],
-        ['rc: the artifact upload removed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-test'].steps = w.jobs['rc-test'].steps.filter((s) => !String(s.uses || '').includes('upload-artifact')); }), 'release-shard-lane-sharding', /no upload-artifact step in rc-test/],
-        ['rc: the coverage gate removed', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['rc-coverage-gate']; }), 'release-shard-lane-sharding', /release\.yml declares no rc-coverage-gate job/],
-        ['rc: the coverage gate no longer needs the test job', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].needs = ['validate-version']; }), 'release-shard-lane-sharding', /rc-coverage-gate does not depend on rc-test/],
-        ['rc: the coverage gate with no needs', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['rc-coverage-gate'].needs; }), 'release-shard-lane-sharding', /rc-coverage-gate does not depend on rc-test/],
-        ['rc: the shard artifacts downloaded without merge-multiple', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].steps.find((s) => String(s.uses || '').includes('download-artifact')).with['merge-multiple'] = false; }), 'release-shard-lane-sharding', /shard artifacts with merge-multiple/],
-        ['rc: the shard artifacts downloaded by another pattern', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].steps.find((s) => String(s.uses || '').includes('download-artifact')).with.pattern = 'coverage-tmp-other-*'; }), 'release-shard-lane-sharding', /shard artifacts with merge-multiple/],
-        ['rc: the shard artifact download removed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].steps = w.jobs['rc-coverage-gate'].steps.filter((s) => !String(s.uses || '').includes('download-artifact')); }), 'release-shard-lane-sharding', /shard artifacts with merge-multiple/],
-        ['rc: the coverage report step removed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].steps = w.jobs['rc-coverage-gate'].steps.filter((s) => !(typeof s.run === 'string' && s.run.includes('test:coverage:report'))); }), 'release-shard-lane-sharding', /rc-coverage-gate never runs the coverage report and gate script/],
-        ['rc: the final job no longer needs the coverage gate', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc'].needs = ['validate-version']; }), 'release-shard-lane-sharding', /rc does not depend on rc-coverage-gate/],
-        ['rc: the final job removed', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['rc']; }), 'release-shard-lane-sharding', /release\.yml declares no rc job/],
-        ['finalize: a numerator missing from the shard set', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-test'].strategy.matrix.shard = ['1/3', '2/3']; }), 'release-shard-lane-sharding', /are not a complete set/],
-        ['finalize: a duplicated numerator in the shard set', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-test'].strategy.matrix.shard = ['1/3', '2/3', '2/3']; }), 'release-shard-lane-sharding', /are not a complete set/],
-        ['finalize: mixed denominators in the shard set', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-test'].strategy.matrix.shard = ['1/3', '2/3', '3/4']; }), 'release-shard-lane-sharding', /are not a complete set/],
-        ['finalize: a single-entry shard set', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-test'].strategy.matrix.shard = ['1/1']; }), 'release-shard-lane-sharding', /finalize-test is not actually sharded/],
-        ['finalize: no matrix on the test job', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['finalize-test'].strategy; }), 'release-shard-lane-sharding', /finalize-test is not actually sharded/],
-        ['finalize: the test job removed', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['finalize-test']; }), 'release-shard-lane-sharding', /release\.yml declares no finalize-test job/],
-        ['finalize: the unit step no longer passes the shard', '.github/workflows/release.yml', yamlEdit((w) => { const step = w.jobs['finalize-test'].steps.find((s) => typeof s.run === 'string' && s.run.includes('test:coverage:unit:raw')); step.run = step.run.split('--shard ${{ matrix.shard }}').join(''); }), 'release-shard-lane-sharding', /the unit step does not pass matrix\.shard through to run-tests/],
-        ['finalize: the unit step removed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-test'].steps = w.jobs['finalize-test'].steps.filter((s) => !(typeof s.run === 'string' && s.run.includes('test:coverage:unit:raw'))); }), 'release-shard-lane-sharding', /no step in finalize-test runs the raw unit coverage script/],
-        ['finalize: the artifact upload renamed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-test'].steps.find((s) => String(s.uses || '').includes('upload-artifact')).with.name = 'coverage-tmp-other-${{ strategy.job-index }}'; }), 'release-shard-lane-sharding', /does not start with coverage-tmp-finalize-shard-/],
-        ['finalize: the artifact upload without a name', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['finalize-test'].steps.find((s) => String(s.uses || '').includes('upload-artifact')).with.name; }), 'release-shard-lane-sharding', /does not start with coverage-tmp-finalize-shard-/],
-        ['finalize: the artifact upload removed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-test'].steps = w.jobs['finalize-test'].steps.filter((s) => !String(s.uses || '').includes('upload-artifact')); }), 'release-shard-lane-sharding', /no upload-artifact step in finalize-test/],
-        ['finalize: the coverage gate removed', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['finalize-coverage-gate']; }), 'release-shard-lane-sharding', /release\.yml declares no finalize-coverage-gate job/],
-        ['finalize: the coverage gate no longer needs the test job', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-coverage-gate'].needs = ['validate-version']; }), 'release-shard-lane-sharding', /finalize-coverage-gate does not depend on finalize-test/],
-        ['finalize: the coverage gate with no needs', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['finalize-coverage-gate'].needs; }), 'release-shard-lane-sharding', /finalize-coverage-gate does not depend on finalize-test/],
-        ['finalize: the shard artifacts downloaded without merge-multiple', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-coverage-gate'].steps.find((s) => String(s.uses || '').includes('download-artifact')).with['merge-multiple'] = false; }), 'release-shard-lane-sharding', /shard artifacts with merge-multiple/],
-        ['finalize: the shard artifacts downloaded by another pattern', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-coverage-gate'].steps.find((s) => String(s.uses || '').includes('download-artifact')).with.pattern = 'coverage-tmp-other-*'; }), 'release-shard-lane-sharding', /shard artifacts with merge-multiple/],
-        ['finalize: the shard artifact download removed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-coverage-gate'].steps = w.jobs['finalize-coverage-gate'].steps.filter((s) => !String(s.uses || '').includes('download-artifact')); }), 'release-shard-lane-sharding', /shard artifacts with merge-multiple/],
-        ['finalize: the coverage report step removed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-coverage-gate'].steps = w.jobs['finalize-coverage-gate'].steps.filter((s) => !(typeof s.run === 'string' && s.run.includes('test:coverage:report'))); }), 'release-shard-lane-sharding', /finalize-coverage-gate never runs the coverage report and gate script/],
-        ['finalize: the final job no longer needs the coverage gate', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize'].needs = ['validate-version']; }), 'release-shard-lane-sharding', /finalize does not depend on finalize-coverage-gate/],
-        ['finalize: the final job removed', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['finalize']; }), 'release-shard-lane-sharding', /release\.yml declares no finalize job/],
         // release-tarball-smoke-workflow
         ['the workflow_call trigger removed', '.github/workflows/install-smoke.yml', yamlEdit((w) => { delete w.on.workflow_call; }), 'release-tarball-smoke-workflow', /must keep the workflow_call trigger/],
         ['every trigger removed', '.github/workflows/install-smoke.yml', yamlEdit((w) => { delete w.on; }), 'release-tarball-smoke-workflow', /must keep the workflow_call trigger/],
@@ -676,12 +645,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         ['the upload-artifact step removed', '.github/workflows/install-smoke.yml', yamlEdit((w) => { for (const job of Object.values(w.jobs)) job.steps = (job.steps || []).filter((s) => !String(s.uses || '').startsWith('actions/upload-artifact')); }), 'release-tarball-smoke-workflow', /an actions\/upload-artifact step must exist/],
         ['the upload-artifact action replaced by another that merely contains the name', '.github/workflows/install-smoke.yml', yamlEdit((w) => { for (const job of Object.values(w.jobs)) for (const s of job.steps || []) if (String(s.uses || '').startsWith('actions/upload-artifact')) s.uses = 'other/actions/upload-artifact@v1'; }), 'release-tarball-smoke-workflow', /an actions\/upload-artifact step must exist/],
         // review round 1
-        ['rc: the coverage gate needs a longer job name as a string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].needs = 'rc-test-extra'; }), 'release-shard-lane-sharding', /rc-coverage-gate does not depend on rc-test/],
-        ['rc: the final job needs a longer gate name as a string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc'].needs = 'rc-coverage-gate-extra'; }), 'release-shard-lane-sharding', /rc does not depend on rc-coverage-gate/],
-        ['rc: the coverage gate needs only a longer job name in a list', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].needs = ['rc-test-extra']; }), 'release-shard-lane-sharding', /rc-coverage-gate does not depend on rc-test/],
-        ['finalize: the coverage gate needs a longer job name as a string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-coverage-gate'].needs = 'finalize-test-extra'; }), 'release-shard-lane-sharding', /finalize-coverage-gate does not depend on finalize-test/],
-        ['finalize: the final job needs a longer gate name as a string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize'].needs = 'finalize-coverage-gate-extra'; }), 'release-shard-lane-sharding', /finalize does not depend on finalize-coverage-gate/],
-        ['finalize: the coverage gate needs only a longer job name in a list', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-coverage-gate'].needs = ['finalize-test-extra']; }), 'release-shard-lane-sharding', /finalize-coverage-gate does not depend on finalize-test/],
         ['triggers written as a list without workflow_call', '.github/workflows/install-smoke.yml', yamlEdit((w) => { w.on = ['push']; }), 'release-tarball-smoke-workflow', /must keep the workflow_call trigger/],
         ['triggers written as the string push', '.github/workflows/install-smoke.yml', yamlEdit((w) => { w.on = 'push'; }), 'release-tarball-smoke-workflow', /must keep the workflow_call trigger/],
         ['a URL before an untyped read on the same line is not a comment', 'hooks/gsd-prompt-guard.js', append("const u = 'http://x'; const leaked = payload.tool_input.file_path;"), 'kimi-guard-typed-payload-reads', /must not read a model-supplied payload path field/],
@@ -855,9 +818,10 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         ['required_reading gone from the executor prompt', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', eraseAll('<required_reading>'), 'executor-isolation-prompt-contract', /the prompt must carry the required-reading contract/],
         ['the explicit plan path gone from the executor prompt', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', eraseAll('{phase_dir}/{plan_file}'), 'executor-isolation-prompt-contract', /the prompt must name the explicit plan path/],
         ['project_rel gone from the executor prompt', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', eraseAll('{project_rel}'), 'executor-isolation-prompt-contract', /project context is required reading/],
-        ['STATE.md back in the executor required reading (#6388)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', swap('- ${PROJECT_ROOT}/{config_rel} (Config, if exists)', '- ${PROJECT_ROOT}/STATE.md (State)\n- ${PROJECT_ROOT}/{config_rel} (Config, if exists)'), 'executor-isolation-prompt-contract', /state is not required reading \(#6388\)/],
-        ['the state_rel placeholder back in the executor prompt and its substitution instruction (#6388)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', (text) => swap('`{project_rel}`, `{config_rel}`', '`{project_rel}`, `{state_rel}`, `{config_rel}`')(text).replace('```text\n', '```text\nState: {state_rel}\n'), 'executor-isolation-prompt-contract', /no \{state_rel\} placeholder is left to substitute \(#6388\)/],
-        ['config_rel gone from the executor prompt', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', eraseAll('{config_rel}'), 'executor-isolation-prompt-contract', /config is required reading/],
+        ['STATE.md back in the executor required reading (#6388)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', swap('- ${PROJECT_ROOT}/CLAUDE.md (Project instructions', '- ${PROJECT_ROOT}/STATE.md (State)\n- ${PROJECT_ROOT}/CLAUDE.md (Project instructions'), 'executor-isolation-prompt-contract', /state is not required reading \(#6388\)/],
+        ['the state_rel placeholder back in the executor prompt and its substitution instruction (#6388)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', (text) => swap('`{project_rel}`, `{prior_wave_summaries}`', '`{project_rel}`, `{state_rel}`, `{prior_wave_summaries}`')(text).replace('```text\n', '```text\nState: {state_rel}\n'), 'executor-isolation-prompt-contract', /no \{state_rel\} placeholder is left to substitute \(#6388\)/],
+        ['config_rel back in the executor required reading (#7525)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', swap('- ${PROJECT_ROOT}/CLAUDE.md (Project instructions', '- ${PROJECT_ROOT}/{config_rel} (Config)\n- ${PROJECT_ROOT}/CLAUDE.md (Project instructions'), 'executor-isolation-prompt-contract', /the config file holds API keys and is not required reading \(#7525\)/],
+        ['config.json back in the executor required reading (#7525)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', swap('- ${PROJECT_ROOT}/CLAUDE.md (Project instructions', '- ${PROJECT_ROOT}/.planning/config.json (Config)\n- ${PROJECT_ROOT}/CLAUDE.md (Project instructions'), 'executor-isolation-prompt-contract', /the config file holds API keys and is not required reading \(#7525\)/],
         ['a root .planning/ literal in the executor prompt', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', (text) => text.replace('```text\n', '```text\n.planning/PROJECT.md\n'), 'executor-isolation-prompt-contract', /no root \.planning\/ literal in required reading/],
         ['execution_context gone from the executor prompt', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', eraseAll('<execution_context>'), 'executor-isolation-prompt-contract', /the prompt must carry an execution_context block/],
         ['execute-plan.md gone from the executor prompt', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', eraseAll('execute-plan.md'), 'executor-isolation-prompt-contract', /execute-plan\.md must be embedded/],
@@ -923,6 +887,20 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         ['tasks gone from the planner estimate block', 'agents/gsd-planner.md', erase(/^(\s+)tasks:/gm), 'planner-estimate-emission', /the estimate block must carry tokens, tasks and confidence \(missing tasks\)/],
         ['no indent before confidence: in the planner template', 'agents/gsd-planner.md', (text) => text.replace(/^ {2}confidence:/m, 'confidence:'), 'planner-estimate-emission', /the estimate block must carry tokens, tasks and confidence \(missing confidence\)/],
         ['no indent before confidence: leaves the confidence line unshown', 'agents/gsd-planner.md', (text) => text.replace(/^ {2}confidence:/m, 'confidence:'), 'planner-estimate-emission', /\(the template must show the confidence field\)/],
+        ['the scope marker gone from the executor actuals block', 'agents/gsd-executor.md', erase(/^ {2}basis: touched.*\n/m), 'planner-estimate-emission', /does not carry the scope marker/],
+        ['the scope marker gone from the packaged pi executor', 'pi/package-agents/gsd-executor.md', erase(/^ {2}basis: touched.*\n/m), 'planner-estimate-emission', /does not carry the scope marker/],
+        ['another marker value in the summary template', 'gsd-core/templates/summary.md', swap('basis: touched', 'basis: diff'), 'planner-estimate-emission', /does not carry the scope marker/],
+        ['the actuals block gone from the complex summary template', 'gsd-core/templates/summary-complex.md', swap('\nactuals:', '\nfigures:'), 'planner-estimate-emission', /no actuals: block/],
+        ['the diff no longer named in the compact summary template', 'gsd-core/templates/summary.compact.md', swap('over the diff +', 'over'), 'planner-estimate-emission', /does not name the diff/],
+        ['the files read no longer named in the minimal summary template', 'gsd-core/templates/summary-minimal.md', swap('files each task read', 'files changed'), 'planner-estimate-emission', /does not name the files each task read/],
+        ['the verification output no longer named in the standard summary template', 'gsd-core/templates/summary-standard.md', swap('verification output', 'test runs'), 'planner-estimate-emission', /does not name the verification output/],
+        ['the scope marker gone from the planning artifacts reference', 'docs/reference/planning-artifacts.md', erase(/^ {2}basis: touched.*\n/m), 'planner-estimate-emission', /does not carry the scope marker/],
+        ['the files read gone from the estimate rule', 'gsd-core/references/context-budget.md', swap('implementation + the files each task reads + verification output', 'implementation + verification output'), 'planner-estimate-emission', /the estimate rule does not name the files each task read/],
+        ['the estimate cost line reworded away', 'gsd-core/references/context-budget.md', swap('cost across the plan:', 'cost:'), 'planner-estimate-emission', /no "cost across the plan:" line/],
+        ['the marker condition gone from the executor', 'agents/gsd-executor.md', swap('otherwise leave the line out', 'otherwise keep it'), 'planner-estimate-emission', /when the marker may be written/],
+        ['the marker condition gone from the packaged pi executor', 'pi/package-agents/gsd-executor.md', swap('otherwise leave the line out', 'otherwise keep it'), 'planner-estimate-emission', /when the marker may be written/],
+        ['the scope marker gone from ADR-2629', 'docs/adr/2629-phase-effort-estimation-calibration.md', erase(/^ {2}basis: touched.*\n/m), 'planner-estimate-emission', /does not carry the scope marker/],
+        ['the marker condition gone from the summary template', 'gsd-core/templates/summary.md', swap('only if tokens counts all three parts', 'always'), 'planner-estimate-emission', /does not say when the marker may be written/],
         ['the gated section of discuss-phase-assumptions with no matching id', 'gsd-core/workflows/discuss-phase-assumptions.md', swap('id="auto-advance-dispatch"', 'id="auto-advance-other"'), 'section-marker-inversion-guard', /expected exactly one parsed section with id "auto-advance-dispatch", found 0/],
         ['the Step 5.6 of spec-phase as the last section', 'gsd-core/workflows/spec-phase.md', (text) => text.slice(0, text.indexOf('## Step 5.6') + 12), 'prohibition-probe.spec-phase-contract', /closing marker .* not found/],
         ['a marker on the last line of an unclosed bash block', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', (text) => `${text}\n\`\`\`bash\necho "<objective>"`, 'executor-isolation-prompt-contract', /<objective> sits in a bash block/],
@@ -1527,12 +1505,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     passes('stability-stress gone from the Heisenbug row while record-replay remains', 'gsd-core/references/debugger-bug-taxonomy.md', swap(' \u2192 stability-stress', ''), 'debugger-bug-taxonomy');
     passes('note wording gone while log wording remains on the skip lines', 'gsd-core/references/debugger-sbfl.md', (text) => text.replace(/note/gi, 'y'), 'debugger-sbfl');
     passes('log wording gone while note wording remains on the skip lines', 'gsd-core/references/debugger-sbfl.md', (text) => text.replace(/log/gi, 'x'), 'debugger-sbfl');
-    passes('rc: the coverage gate needs written as a single string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].needs = 'rc-test'; }), 'release-shard-lane-sharding');
-    passes('rc: the final job needs the coverage gate written as a single string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc'].needs = 'rc-coverage-gate'; }), 'release-shard-lane-sharding');
-    passes('rc: a fourth shard with a matching denominator', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-test'].strategy.matrix.shard = ['1/4', '2/4', '3/4', '4/4']; }), 'release-shard-lane-sharding');
-    passes('finalize: the coverage gate needs written as a single string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-coverage-gate'].needs = 'finalize-test'; }), 'release-shard-lane-sharding');
-    passes('finalize: the final job needs the coverage gate written as a single string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize'].needs = 'finalize-coverage-gate'; }), 'release-shard-lane-sharding');
-    passes('finalize: a fourth shard with a matching denominator', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-test'].strategy.matrix.shard = ['1/4', '2/4', '3/4', '4/4']; }), 'release-shard-lane-sharding');
     passes('the lifecycle smoke step moved to another job', '.github/workflows/install-smoke.yml', yamlEdit((w) => { const step = w.jobs.smoke.steps.find((s) => typeof s.run === 'string' && s.run.includes('release-tarball-smoke.cjs')); w.jobs.smoke.steps = w.jobs.smoke.steps.filter((s) => s !== step); w.jobs['smoke-unpacked'].steps.push(step); }), 'release-tarball-smoke-workflow');
     passes('the triggers written as a mapping with workflow_call first', '.github/workflows/install-smoke.yml', yamlEdit((w) => { const paths = w.on.pull_request.paths; w.on = { workflow_call: null, pull_request: { paths } }; }), 'release-tarball-smoke-workflow');
     passes('an extra pull_request path and trigger', '.github/workflows/install-smoke.yml', yamlEdit((w) => { w.on.pull_request.paths.push('docs/**'); w.on.workflow_dispatch = null; }), 'release-tarball-smoke-workflow');
@@ -1543,8 +1515,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     passes('a prompt-first spawn with parentheses and a quote inside a triple-quoted prompt and a model after it', 'gsd-core/workflows/quick.md', append('Agent(prompt="""x ) ( "q" """, subagent_type="gsd-code-reviewer", model="{M}")'), 'model-routing-spawn-threading');
     passes('a spawn whose single-quoted prompt holds an escaped quote and a model after it', 'gsd-core/workflows/quick.md', append('Agent(prompt="a \\" ) b", subagent_type="gsd-code-fixer", model="{M}")'), 'model-routing-spawn-threading');
     passes('a spawn whose prompt holds a nested call and a model after it', 'gsd-core/workflows/quick.md', append('Agent(prompt=f(x), subagent_type="gsd-code-fixer", model="{M}")'), 'model-routing-spawn-threading');
-    passes('rc: the coverage gate needs a longer job name beside the real one in a list', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].needs = ['rc-test-extra', 'rc-test']; }), 'release-shard-lane-sharding');
-    passes('finalize: the coverage gate needs a longer job name beside the real one in a list', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['finalize-coverage-gate'].needs = ['finalize-test-extra', 'finalize-test']; }), 'release-shard-lane-sharding');
     {
       const caseOf = (title, onValue) => test(title, (t) => {
         const root = copyOfRepoFiles(t);
@@ -1608,11 +1578,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     passes('a heading holding a paragraph separator in the English reference is skipped', 'docs/reference/state-md.md', append('# a\u2029b'), 'docs-state-md-locale-parity');
     passes('an extra heading in a locale reference is no missing section', 'docs/ja-JP/reference/state-md.md', append('## An extra section'), 'docs-state-md-locale-parity');
     passes('a translated heading text in a locale reference is no missing section', 'docs/ja-JP/reference/state-md.md', (text) => text.replace(/^## .*$/m, '## Translated again'), 'docs-state-md-locale-parity');
-    findsOne('release.yml that is not YAML', '.github/workflows/release.yml', () => '{{{', 'release-shard-lane-sharding', /release\.yml is not valid YAML/);
-    findsOne('release.yml that is a sequence', '.github/workflows/release.yml', () => '- a\n- b\n', 'release-shard-lane-sharding', /release\.yml has no jobs mapping/);
-    findsOne('release.yml with no jobs', '.github/workflows/release.yml', () => 'name: x\n', 'release-shard-lane-sharding', /release\.yml has no jobs mapping/);
-    findsOne('release.yml with a null jobs value', '.github/workflows/release.yml', () => 'jobs:\n', 'release-shard-lane-sharding', /release\.yml has no jobs mapping/);
-    findsOne('release.yml that is only a comment', '.github/workflows/release.yml', () => '# nothing\n', 'release-shard-lane-sharding', /release\.yml has no jobs mapping/);
     findsOne('install-smoke.yml that is not YAML', '.github/workflows/install-smoke.yml', () => '{{{', 'release-tarball-smoke-workflow', /install-smoke\.yml is not valid YAML/);
     findsOne('install-smoke.yml that is a sequence', '.github/workflows/install-smoke.yml', () => '- a\n', 'release-tarball-smoke-workflow', /install-smoke\.yml is not a mapping/);
     findsOne('install-smoke.yml that is only a comment', '.github/workflows/install-smoke.yml', () => '# nothing\n', 'release-tarball-smoke-workflow', /install-smoke\.yml is not a mapping/);
@@ -1737,7 +1702,7 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     // executor-isolation-prompt-contract: the placeholder floor, the substitution gap and the mapped-value length
     const DISPATCH_FRAGMENT = 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md';
     const QUICK_FRAGMENT = 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md';
-    const PLACEHOLDER_NAMES = ['plan_number', 'phase_number', 'phase_name', 'phase_dir', 'plan_file', 'plan_id', 'plan_padded', 'project_rel', 'config_rel'];
+    const PLACEHOLDER_NAMES = ['plan_number', 'phase_number', 'phase_name', 'phase_dir', 'plan_file', 'plan_id', 'plan_padded', 'project_rel'];
     const substitutionList = (count) => (text) => text.replace(/Substitute this plan's[\s\S]{0,400}?placeholders/, `Substitute this plan's ${PLACEHOLDER_NAMES.slice(0, count).map((name) => `{${name}}`).join(', ')} placeholders`);
     findsOne('a substitution list of one placeholder under the floor', DISPATCH_FRAGMENT, substitutionList(6), 'executor-isolation-prompt-contract', /the substitution list names 6 placeholders, expected at least 7/);
     passes('a substitution list of exactly the floor', DISPATCH_FRAGMENT, substitutionList(7), 'executor-isolation-prompt-contract');
@@ -2347,7 +2312,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     ['docs/zh-CN/reference/state-md.md', 'docs-state-md-locale-parity'],
     ['docs/ko-KR/reference/state-md.md', 'docs-state-md-locale-parity'],
     ['docs/pt-BR/reference/state-md.md', 'docs-state-md-locale-parity'],
-    ['.github/workflows/release.yml', 'release-shard-lane-sharding'],
     ['.github/workflows/install-smoke.yml', 'release-tarball-smoke-workflow'],
     ['gsd-core/workflows/discuss-phase-assumptions.md', 'model-routing-spawn-threading'],
     ['gsd-core/workflows/code-review.md', 'model-routing-spawn-threading'],
@@ -2384,6 +2348,16 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     ['agents/gsd-planner.md', 'planner-estimate-emission'],
     ['docs/CONFIGURATION.md', 'planner-estimate-emission'],
     ['docs/reference/plan-md.md', 'planner-estimate-emission'],
+    ['docs/reference/planning-artifacts.md', 'planner-estimate-emission'],
+    ['docs/adr/2629-phase-effort-estimation-calibration.md', 'planner-estimate-emission'],
+    ['agents/gsd-executor.md', 'planner-estimate-emission'],
+    ['pi/package-agents/gsd-executor.md', 'planner-estimate-emission'],
+    ['gsd-core/templates/summary.md', 'planner-estimate-emission'],
+    ['gsd-core/templates/summary.compact.md', 'planner-estimate-emission'],
+    ['gsd-core/templates/summary-minimal.md', 'planner-estimate-emission'],
+    ['gsd-core/templates/summary-standard.md', 'planner-estimate-emission'],
+    ['gsd-core/templates/summary-complex.md', 'planner-estimate-emission'],
+    ['gsd-core/references/context-budget.md', 'planner-estimate-emission'],
     ['gsd-core/bin/shared/config-defaults.manifest.json', 'planner-estimate-emission'],
     ['gsd-core/templates/planner-subagent-prompt.md', 'edge-probe-planner-contract'],
     ['gsd-core/workflows/plan-phase.md', 'edge-probe-planner-contract'],

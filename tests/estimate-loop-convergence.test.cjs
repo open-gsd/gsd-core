@@ -56,7 +56,7 @@ function runPhase(tmpDir, phaseIndex) {
     `---\nphase: p\nestimate:\n  tokens: ${emitted}\n  raw_tokens: ${RAW_PROJECTION}\n`
     + `  tasks: 3\n  confidence: low\nmust_haves:\n---\nx\n`);
   fs.writeFileSync(path.join(dir, '01-SUMMARY.md'),
-    `---\nphase: p\nactuals:\n  tokens: ${TRUE_COST}\n  tasks: 3\n  commits: 5\n---\nx\n`);
+    `---\nphase: p\nactuals:\n  tokens: ${TRUE_COST}\n  tasks: 3\n  commits: 5\n  basis: touched\n---\nx\n`);
 
   runGsdTools('query estimate-calibrate', tmpDir);
 
@@ -111,7 +111,7 @@ describe('estimation feedback loop', () => {
       fs.writeFileSync(path.join(dir, '01-PLAN.md'),
         `---\nphase: p\nestimate:\n  tokens: 50000\n  raw_tokens: 50000\n  tasks: 3\n  confidence: low\nmust_haves:\n---\nx\n`);
       fs.writeFileSync(path.join(dir, '01-SUMMARY.md'),
-        `---\nphase: p\nactuals:\n  tokens: ${cost}\n  tasks: 3\n  commits: 5\n---\nx\n`);
+        `---\nphase: p\nactuals:\n  tokens: ${cost}\n  tasks: 3\n  commits: 5\n  basis: touched\n---\nx\n`);
     });
 
     const out = JSON.parse(runGsdTools('query estimate-calibrate', tmpDir).output);
@@ -134,7 +134,7 @@ describe('estimation feedback loop', () => {
       fs.writeFileSync(path.join(dir, '01-PLAN.md'),
         `---\nphase: p\nestimate:\n  tokens: 60000\n  raw_tokens: 60000\n  tasks: 3\n  confidence: low\nmust_haves:\n---\nx\n`);
       fs.writeFileSync(path.join(dir, '01-SUMMARY.md'),
-        `---\nphase: p\nactuals:\n  tokens: 60000\n  tasks: 3\n  commits: 5\n---\nx\n`);
+        `---\nphase: p\nactuals:\n  tokens: 60000\n  tasks: 3\n  commits: 5\n  basis: touched\n---\nx\n`);
     }
 
     const out = JSON.parse(runGsdTools('query estimate-calibrate', tmpDir).output);

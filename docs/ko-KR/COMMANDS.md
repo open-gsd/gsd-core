@@ -19,12 +19,12 @@ v1.40에서 여섯 개의 네임스페이스 라우터가 1단계 진입점으�
 
 | 명령어 | 라우팅 대상 |
 |---------|-----------|
-| `/gsd-workflow` | 단계 파이프라인 — discuss / plan / execute / verify / phase / progress |
-| `/gsd-project` | 프로젝트 수명 주기 — 마일스톤, 감사, 요약 |
-| `/gsd-quality` | 품질 게이트 — 코드 리뷰, 디버그, 감사, 보안, 평가, UI |
-| `/gsd-context` | 코드베이스 인텔리전스 — 맵, 그래프화, 문서, 학습 내용 |
-| `/gsd-manage` | 관리 — config, workspace, workstreams, thread, update, ship, inbox |
-| `/gsd-ideate` | 탐색 및 캡처 — explore, sketch, spike, spec, capture |
+| `/gsd-ns-workflow` | 단계 파이프라인 — discuss / plan / execute / verify / phase / progress |
+| `/gsd-ns-project` | 프로젝트 수명 주기 — 마일스톤, 감사, 요약 |
+| `/gsd-ns-review` | 품질 게이트 — 코드 리뷰, 디버그, 감사, 보안, 평가, UI |
+| `/gsd-ns-context` | 코드베이스 인텔리전스 — 맵, 그래프화, 문서, 학습 내용 |
+| `/gsd-ns-manage` | 관리 — config, workspace, workstreams, thread, update, ship, inbox |
+| `/gsd-ns-ideate` | 탐색 및 캡처 — explore, sketch, spike, spec, capture |
 
 네임스페이스 스킬은 **추가적** 방식으로 동작합니다 — 기존의 모든 구체적인 명령어(예: `/gsd-plan-phase`, `/gsd-code-review --fix`)는 여전히 직접 호출할 수 있습니다.
 

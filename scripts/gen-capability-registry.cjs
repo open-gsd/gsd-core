@@ -38,7 +38,9 @@ const { getWiredKinds } = require('./gen-loop-host-contract.cjs');
 
 // Capability validator — shared runtime-callable module extracted per ADR-1244 D2.
 const capValidator = require('../gsd-core/bin/lib/capability-validator.cjs');
-const { transformContentToHyphen, readCmdNames } = require('./fix-slash-commands.cjs');
+const { transformContentToHyphen } = require('./fix-slash-commands.cjs');
+// The shipped list, which also names the commands written at run time (#6054).
+const { COMMAND_NAMES } = require('../gsd-core/bin/lib/command-names.generated.cjs');
 // Destructure only what the generator's own function bodies reference directly.
 // Everything else is re-exported from capValidator in module.exports below.
 const {
@@ -801,7 +803,7 @@ function serializeRegistry(registry, capMap) {
   // reaches them — so the colon form `/gsd:<cmd>` (the repo-source spelling, which no
   // install route registers) is rewritten to the hyphen form here. Same-length rewrite,
   // restricted to known command names, so `/gsd:section` and other tokens are untouched.
-  return transformContentToHyphen(lines.join('\n'), readCmdNames());
+  return transformContentToHyphen(lines.join('\n'), COMMAND_NAMES);
 }
 
 // ─── --check diff helper ──────────────────────────────────────────────────────

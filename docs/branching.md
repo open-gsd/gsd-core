@@ -153,8 +153,8 @@ The workflow:
 2. Creates `hotfix/1.27.1` from that tag.
 3. Cherry-picks every `fix:` / `chore:` commit on `next` (or `main`) that
    isn't already in `v1.27.0`, oldest-first.
-4. Bumps versions, pushes the branch.
-5. You review the branch. Trigger `finalize` when ready.
+4. Bumps versions, pushes the branch, and starts a `Tests` run on it.
+5. You review the branch. Trigger `finalize` when that run is green.
 6. `finalize` publishes to npm `@latest`, tags `v1.27.1`, opens
    merge-back PRs to **both** `main` and `next`.
 
@@ -177,6 +177,9 @@ When `next` has accumulated enough work to ship a new minor/major.
    - Each fix should also be PR'd to `next` so the next release has it too
      (or wait for the auto-back-merge after finalize)
    - Trigger `rc` action to publish RC builds: 1.28.0-rc.1, rc.2, ...
+   - `rc` and `finalize` run no tests. They need a green `Tests` run on the branch's code:
+     a branch just cut from a green `next` already has one, and each fix you push starts one
+     (see "The release gate" in VERSIONING.md)
    - Each `rc` run also prints a non-destructive preview of the curated `## [X.Y.0]` CHANGELOG section in the Actions job summary — rendered from the `.changeset/` fragments without consuming them — so you can review the upcoming release notes during RC testing.
 
 4. When stable: trigger `finalize`.
@@ -268,10 +271,9 @@ the base branch — no need to recreate the PR.
   ```
 - **Phasing in:** see the migration notes in
   `docs/adr/230-introduce-next-integration-branch.md`.
-- **Updating release.yml:** this workflow currently branches from `main` and
-  cherry-picks from `main`. After phase-2 of the migration it should branch
-  from `next` (release) and cherry-pick from `next` (hotfix). The patches
-  are inlined in the ADR.
+- **release.yml:** a release branch starts from the branch the workflow is
+  started on (`next`), and a hotfix cherry-picks from `next`, falling back to
+  `main` only when `next` does not exist.
 
 ---
 

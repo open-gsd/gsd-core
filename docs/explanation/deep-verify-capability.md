@@ -25,6 +25,8 @@ Listing the full-results file would make the seam parse every passed behavior as
 
 Once on, it runs only on UI phases, which the agent recognizes by a phase-scoped `{phase}-UI-SPEC.md` in the phase directory (it cannot read the init payload, and nothing in core relays it). `workflow.deep_verify_all_phases` widens it to every phase; on its own it activates nothing.
 
+The agent has no shell, so it cannot run `config-get`. It takes `deep_verify_all_phases` and `live_dom_uat` with `Grep` in file-names-only mode: a match means `true`, and the file, which holds API keys, is never opened or printed.
+
 ## Why the browser contract is the existing two-family one
 
 `mcp__playwright__*` is driven whenever it responds; the Chrome-family servers only while `workflow.live_dom_uat` is also `true`. The browser grants live on the agent's own `tools:` line, which carries no `Bash` ([ADR-1244](../adr/1244-capability-ecosystem.md) D2); `gsd-executor` is not widened.

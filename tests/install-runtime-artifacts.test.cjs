@@ -42,6 +42,7 @@ const { createTempDir, cleanup, sandboxHome, writePackageSourceMarkerFixture } =
 const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 function useIsolatedHome(t) {
   // A Windows temp directory is normally inside the caller's home directory.
@@ -1535,18 +1536,23 @@ describe('skills wrapper threads install scope into converter isGlobal (regressi
   // string) as the converter's 3rd positional arg. For antigravity/copilot that
   // param was `isGlobal`, so LOCAL installs always took the GLOBAL path branch and
   // leaked ~/.gemini/antigravity or ~/.copilot instead of the workspace path.
-  for (const { runtime, globalMarker, localMarker } of [
-    { runtime: 'antigravity', globalMarker: '~/.gemini/antigravity', localMarker: '.agents' },
-    { runtime: 'copilot', globalMarker: '~/.copilot', localMarker: '.github' },
+  for (const { runtime, defaultHome, localMarker } of [
+    { runtime: 'antigravity', defaultHome: '.gemini/antigravity', localMarker: '.agents' },
+    { runtime: 'copilot', defaultHome: '.copilot', localMarker: '.github' },
   ]) {
+    const globalMarker = `~/${defaultHome}`;
     test(`${runtime}: local skill content uses workspace path, not global home`, (t) => {
-      const globalDir = createTempDir(`gsd-ial-g-${runtime}-`);
+      const homeDir = createTempDir(`gsd-ial-g-${runtime}-`);
       const localDir = createTempDir(`gsd-ial-l-${runtime}-`);
-      t.after(() => { cleanup(globalDir); cleanup(localDir); });
+      t.after(() => { cleanup(homeDir); cleanup(localDir); });
       // #3738: antigravity's global skills kind resolves its `home` override
       // from os.homedir(); sandbox HOME (with the #3712 marker) so the global
-      // install writes inside globalDir instead of the runner's real home.
-      sandboxHome(t, globalDir);
+      // install writes inside homeDir instead of the runner's real home.
+      // The config dir is the runtime's default one because antigravity names
+      // the dir it is installed into (#6906).
+      sandboxHome(t, homeDir);
+      const globalDir = path.join(homeDir, ...defaultHome.split('/'));
+      fs.mkdirSync(globalDir, { recursive: true });
 
       installRuntimeArtifacts(runtime, globalDir, 'global', RESOLVED_CORE);
       installRuntimeArtifacts(runtime, localDir, 'local', RESOLVED_CORE);
@@ -4032,8 +4038,7 @@ describe('#778 (b) Qwen skills priority', () => {
     const result = convertClaudeCommandToClaudeSkill(
       mk('plan-phase', 'Plan a phase', 'Body.'),
       'gsd-plan-phase',
-      'qwen',
-      []
+      'qwen'
     );
     const m = result.match(/^priority:\s*(\d+)\s*$/m);
     assert.ok(m, 'priority field present for gsd-plan-phase');
@@ -4042,10 +4047,10 @@ describe('#778 (b) Qwen skills priority', () => {
 
   test('core loop ranks higher than mid-tier (higher = earlier per spec)', () => {
     const np = convertClaudeCommandToClaudeSkill(
-      mk('new-project', 'Start a project', 'Body.'), 'gsd-new-project', 'qwen', []
+      mk('new-project', 'Start a project', 'Body.'), 'gsd-new-project', 'qwen'
     ).match(/^priority:\s*(\d+)/m);
     const help = convertClaudeCommandToClaudeSkill(
-      mk('help', 'Help', 'Body.'), 'gsd-help', 'qwen', []
+      mk('help', 'Help', 'Body.'), 'gsd-help', 'qwen'
     ).match(/^priority:\s*(\d+)/m);
     assert.ok(np && help, 'both core and mid-tier get a priority');
     assert.ok(
@@ -4056,7 +4061,7 @@ describe('#778 (b) Qwen skills priority', () => {
 
   test('utility command NOT in the priority map gets no priority field', () => {
     const result = convertClaudeCommandToClaudeSkill(
-      mk('stats', 'Show stats', 'Body.'), 'gsd-stats', 'qwen', []
+      mk('stats', 'Show stats', 'Body.'), 'gsd-stats', 'qwen'
     );
     assert.ok(!/^priority:/m.test(result), 'no priority emitted for unmapped utility');
   });
@@ -4064,7 +4069,7 @@ describe('#778 (b) Qwen skills priority', () => {
   test('does NOT emit priority for non-qwen runtimes (scoped to qwen)', () => {
     for (const rt of [null, 'claude', 'hermes']) {
       const result = convertClaudeCommandToClaudeSkill(
-        mk('plan-phase', 'Plan a phase', 'Body.'), 'gsd-plan-phase', rt, []
+        mk('plan-phase', 'Plan a phase', 'Body.'), 'gsd-plan-phase', rt
       );
       assert.ok(!/^priority:/m.test(result), `no priority for runtime=${rt}`);
     }
@@ -5222,12 +5227,12 @@ before(() => {
 });
 
 // ---------------------------------------------------------------------------
-// _computePathPrefix unit tests
+// computePathPrefix unit tests
 // ---------------------------------------------------------------------------
 
-describe('_computePathPrefix', () => {
+describe('computePathPrefix', () => {
   test('global under home → $HOME/... form', () => {
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -5238,7 +5243,7 @@ describe('_computePathPrefix', () => {
   });
 
   test('non-global → resolvedTarget/ form', () => {
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: false,
       isOpencode: false,
       isWindowsHost: false,
@@ -5250,7 +5255,7 @@ describe('_computePathPrefix', () => {
 
   test('global opencode skips $HOME shorthand', () => {
     // OpenCode uses ~/.config/opencode which breaks $HOME shorthand in content
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: true,
       isWindowsHost: false,
@@ -5261,7 +5266,7 @@ describe('_computePathPrefix', () => {
   });
 
   test('a sibling directory that merely starts with the home path is NOT under home (#5123)', () => {
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -5272,7 +5277,7 @@ describe('_computePathPrefix', () => {
   });
 
   test('global target equal to home → $HOME/ (#5123)', () => {
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -5283,7 +5288,7 @@ describe('_computePathPrefix', () => {
   });
 
   test('global target outside home → resolvedTarget/ form', () => {
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -5298,14 +5303,14 @@ describe('_computePathPrefix', () => {
     // Both win32=true and win32=false return '$HOME/.cursor/' for a home-relative target.
     // If a future Windows-specific branch is added, this tripwire fails and forces
     // an explicit decision about what to return on Windows.
-    const withWindows = conversion._computePathPrefix({
+    const withWindows = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: true,
       resolvedTarget: 'C:/Users/matte/.cursor',
       homeDir: 'C:/Users/matte',
     });
-    const withoutWindows = conversion._computePathPrefix({
+    const withoutWindows = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -5321,7 +5326,7 @@ describe('_computePathPrefix', () => {
     // substituted into markdown @-references which must use POSIX paths.
     // Without normalization the backslashes leak into workflow file content
     // and break substring checks on Windows CI.
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: false,
       isOpencode: false,
       isWindowsHost: true,
@@ -5573,7 +5578,7 @@ describe('rewriteStagedCommandBodies', () => {
 // #4377: project-relative includes for local installs
 // ---------------------------------------------------------------------------
 
-describe('#4377 _computePathPrefix — project-relative local includes', () => {
+describe('#4377 computePathPrefix — project-relative local includes', () => {
   // This block sits inside the enh-1511 fold, whose scope has its own
   // `conversion` binding and does NOT see the outer file's
   // `runtimeNamePolicy` (that one belongs to the fold that closed above).
@@ -5588,7 +5593,7 @@ describe('#4377 _computePathPrefix — project-relative local includes', () => {
   // Every arm below passes `projectRelative` explicitly rather than leaning on
   // the environment default, so these assertions cannot flip on an ambient
   // GSD_RELATIVE_INCLUDES leaking in from the runner.
-  const prefix = (over) => conversion._computePathPrefix({
+  const prefix = (over) => conversion.computePathPrefix({
     isGlobal: false,
     isOpencode: false,
     isWindowsHost: false,
@@ -5611,7 +5616,7 @@ describe('#4377 _computePathPrefix — project-relative local includes', () => {
     // touch it — a relative include in a global install would resolve against
     // whatever project the user happens to be sitting in.
     assert.equal(
-      conversion._computePathPrefix({
+      conversion.computePathPrefix({
         isGlobal: true, isOpencode: false, isWindowsHost: false,
         resolvedTarget: '/home/u/.cursor', homeDir: '/home/u',
         projectRelative: true, localDirName: '.cursor',
@@ -5973,7 +5978,7 @@ describe('single-owner duplicate-body guard (ADR-1508 / #1511 Phase 2, AST-based
   // actual re-implemented body instead of staying a pointer to the single
   // conversion-module owner.
   const REFERENCE_ONLY_NAMES = [
-    ['computePathPrefix', '_computePathPrefix'],
+    ['computePathPrefix', 'computePathPrefix'],
     ['_applyRuntimeRewrites', '_applyRuntimeRewrites'],
     ['convertClaudeToWindsurfMarkdown', 'convertClaudeToWindsurfMarkdown'],
     ['applyClaudeCodeBrandSwap', 'applyClaudeCodeBrandSwap'],
@@ -6163,8 +6168,8 @@ describe('Bug #2973: profile-user.md confirmation message references the skills 
     const md = fs.readFileSync(WORKFLOW, 'utf-8');
     // Match the structured Display: line; capture the path value.
     // eslint-disable-next-line local/no-unbounded-quantifier -- parses maintainer-authored profile-user.md workflow, bounded prose, not adversarial input
-    const m = md.match(/Display:\s*"[^"]*Generated\s*\/gsd-dev-preferences\s*at\s*([^"]+)"/);
-    assert.notEqual(m, null, 'expected a Display: "Generated /gsd-dev-preferences at <path>" line');
+    const m = md.match(/Display:\s*"[^"]*Generated\s*\/gsd:dev-preferences\s*at\s*([^"]+)"/);
+    assert.notEqual(m, null, 'expected a Display: "Generated /gsd:dev-preferences at <path>" line');
     const referencedPath = m[1].trim();
     assert.equal(referencedPath, '$HOME/.claude/skills/gsd-dev-preferences/SKILL.md',
       `workflow references ${referencedPath}; expected skills path (#2973)`);
@@ -7561,7 +7566,7 @@ describe('Gap 1 (end-to-end CLI): installed capability install uses the real hos
       delete env.GSD_TEST_MODE;
       const res = spawnSync(
         process.execPath,
-        [installedTools, 'capability', 'install', src, '--scope', 'global', '--yes', '--json'],
+        [installedTools, 'capability', 'install', src, '--scope', 'global', '--yes'],
         { cwd, env, encoding: 'utf8', timeout: CAPABILITY_INSTALL_TIMEOUT_MS },
       );
       const combined = `${res.stdout || ''}\n${res.stderr || ''}`;
@@ -8393,7 +8398,7 @@ describe('#2875: user-artifact-staging — call-site integration (C7 anti-inertn
     // file WITHOUT restoring or discarding. This is exactly the state a
     // process death between the wipe and the restore leaves behind.
     const stagingRoot = _resolveUserArtifactStagingRoot(first.configDir);
-    const staged = stageUserArtifacts(gsdCoreDir, ['USER-PROFILE.md'], stagingRoot, { runId: '999999' });
+    const staged = stageUserArtifacts(gsdCoreDir, ['USER-PROFILE.md'], stagingRoot, { runId: String(NEVER_LIVE_PID) });
     assert.deepEqual(staged.names, ['USER-PROFILE.md'], 'precondition: the orphan really did stage');
     fs.unlinkSync(profilePath);
     assert.ok(!fs.existsSync(profilePath), 'precondition: the file is genuinely gone before the second run');
@@ -8741,7 +8746,7 @@ describe('install() global codex — @~/.claude include rewrite (#4667)', () => 
     assert4667.ok(fs.existsSync(agentFile), 'the advisor-researcher agent must be installed');
     const content = fs4667.readFileSync(agentFile, 'utf8');
     assert4667.ok(
-      content.includes('@~/.codex/gsd-core/references/untrusted-input-boundary.md'),
+      content.includes('@$HOME/codex-config/gsd-core/references/untrusted-input-boundary.md'),
       'the include must point at the codex install'
     );
     assert4667.ok(!content.includes('@~/.claude/'), 'no @~/.claude include may survive');
@@ -8752,7 +8757,7 @@ describe('install() global codex — @~/.claude include rewrite (#4667)', () => 
     assert4667.ok(fs4667.existsSync(cmdFile), 'the plan-review-convergence command must be installed');
     const content = fs4667.readFileSync(cmdFile, 'utf8');
     assert4667.ok(
-      content.includes('@$HOME/.codex/gsd-core/workflows/plan-review-convergence.md'),
+      content.includes('@$HOME/codex-config/gsd-core/workflows/plan-review-convergence.md'),
       'the $HOME-anchored include must point at the codex install'
     );
     assert4667.ok(!content.includes('@$HOME/.claude/'), 'no @$HOME/.claude include may survive');
@@ -8820,8 +8825,11 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
     const manifest = JSON.parse(fs4667.readFileSync(path5123.join(root, 'gsd-file-manifest.json'), 'utf8'));
     return Object.keys(manifest.files)
       .filter((rel) => /\.(md|toml)$/.test(rel) && path5123.basename(rel) !== 'CHANGELOG.md')
-      .map((rel) => [root, ...extraRoots].map((base) => path5123.join(base, rel)).find((file) => fs4667.existsSync(file)))
-      .filter(Boolean);
+      .map((rel) => {
+        const file = [root, ...extraRoots].map((base) => path5123.join(base, rel)).find((candidate) => fs4667.existsSync(candidate));
+        assert.ok(file, `manifest key ${rel} names no file on disk`);
+        return file;
+      });
   }
 
   const INCLUDE_RE = /@((?:~|\$HOME)\/[^\s`"')\]]+?\.md|\/[^\s`"')\]]+?\.md|[A-Za-z]:\/[^\s`"')\]]+?\.md)/g;
@@ -9001,7 +9009,7 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
       const home = tempDir(`${label}-home`);
       runtimeInstall(flag, home, null);
       const root = (label === 'copilot') ? path5123.join(home, '.copilot') : path5123.join(home, '.gemini', 'antigravity');
-      const files = manifestArtifacts(root);
+      const files = manifestArtifacts(root, extraRootsFor(home));
       assertIncludesResolve(files, home, `${label} default install`);
       const kept = files.filter((f) => fs4667.readFileSync(f, 'utf8').includes(defaultLiteral));
       assert.ok(kept.length > 0, `${label}: the default install must keep ${defaultLiteral} includes unchanged`);
@@ -9433,6 +9441,25 @@ describe('retargetInstalledIncludes (#5123)', () => {
   test('is idempotent', () => {
     const once = retarget('@~/.copilot/gsd-core/references/a.md', 'copilot', '/opt/cfg/');
     assert.equal(retarget(once, 'copilot', '/opt/cfg/'), once);
+  });
+
+  test('an install root under the default home: a resolved include is kept, a default one is retargeted once', () => {
+    for (const [runtime, home] of [['copilot', '.copilot'], ['antigravity', '.gemini/antigravity']]) {
+      const prefix = `$HOME/${home}/p.p/`;
+      const resolved = `@~/${home}/p.p/gsd-core/a.md @$HOME/${home}/p.p/gsd-core/b.md`;
+      assert.equal(retarget(resolved, runtime, prefix), resolved, runtime);
+      const once = retarget(`@~/${home}/gsd-core/a.md @~/${home}/pxp/b.md`, runtime, prefix);
+      assert.equal(once, `@${prefix}gsd-core/a.md @${prefix}pxp/b.md`, runtime);
+      assert.equal(retarget(once, runtime, prefix), once, runtime);
+      // the plain (no `@`) form that already names the nested root is kept too
+      const plain = `~/${home}/p.p/gsd-core/c.md`;
+      assert.equal(retarget(plain, runtime, prefix), plain, runtime);
+      // an install root itself named `gsd-core`: the default gsd-core include is still retargeted, once
+      const nested = `$HOME/${home}/gsd-core/`;
+      const nestedOnce = retarget(`@~/${home}/gsd-core/a.md`, runtime, nested);
+      assert.equal(nestedOnce, `@${nested}gsd-core/a.md`, runtime);
+      assert.equal(retarget(nestedOnce, runtime, nested), nestedOnce, runtime);
+    }
   });
 
   test('the compiled-rule cache stays bounded across 1000 distinct install prefixes (#6747)', () => {

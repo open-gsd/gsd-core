@@ -87,6 +87,10 @@ At verification decision points, reference calibration examples:
 
 ## Step 0: Check for Previous Verification
 
+Set `PHASE_DIR`, `PHASE_NUM` to the prompt's phase directory and number, and `GSD_WS` to `--ws <name>` for the name on the prompt's `<workstream>` line, else the name after `workstreams/` in the phase directory, else empty, each single-quoted (`'` as `'\''`); `PHASE_NUM` and a set name match `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop; write set values into each block.
+
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
 _VERIF=( "$PHASE_DIR"/*-VERIFICATION.md )
 if [ -e "${_VERIF[0]}" ]; then cat "${_VERIF[@]}"; fi
@@ -109,13 +113,14 @@ Set `is_re_verification = false`, proceed with Step 1.
 ## Step 1: Load Context (Initial Mode Only)
 
 ```bash
+: "${GSD_WS?}"
 ls "$PHASE_DIR"/*-PLAN.md 2>/dev/null
 ls "$PHASE_DIR"/*-SUMMARY.md 2>/dev/null
-gsd_run query roadmap.get-phase "$PHASE_NUM"
+gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }}
 grep -E "^| $PHASE_NUM" "$PHASE_DIR/../../REQUIREMENTS.md" 2>/dev/null
 ```
 
-Extract phase goal from ROADMAP.md — this is the outcome to verify, not the tasks.
+The ROADMAP.md phase goal is the outcome to verify, not the tasks.
 
 ## Step 2: Establish Must-Haves (Initial Mode Only)
 
@@ -124,10 +129,11 @@ In re-verification mode, must-haves come from Step 0.
 **Step 2a: Always load ROADMAP Success Criteria**
 
 ```bash
-PHASE_DATA=$(gsd_run query roadmap.get-phase "$PHASE_NUM" --raw)
+: "${GSD_WS?}"
+PHASE_DATA=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 
-Parse the `success_criteria` array from the JSON output. These are the **roadmap contract** — they must always be verified regardless of what PLAN frontmatter says. Store them as `roadmap_truths`.
+Store the JSON's `success_criteria` as `roadmap_truths`: the **roadmap contract**, always verified, whatever PLAN frontmatter says.
 
 **Step 2b: Load PLAN frontmatter must-haves (if present)**
 
@@ -269,15 +275,7 @@ For each artifact in result:
 | true   | false        | ✗ STUB      |
 | false  | -            | ✗ MISSING   |
 
-**For wiring verification (Level 3)**, check imports/usage manually for artifacts that pass Levels 1-2:
-
-```bash
-# Import check
-grep -r "import.*$artifact_name" "${search_path:-src/}" --include="*.ts" --include="*.tsx" 2>/dev/null | wc -l
-
-# Usage check (beyond imports)
-grep -r "$artifact_name" "${search_path:-src/}" --include="*.ts" --include="*.tsx" 2>/dev/null | grep -v "import" | wc -l
-```
+**For wiring verification (Level 3)**, for artifacts that pass Levels 1-2, Read `~/.claude/gsd-core/references/verifier-wiring-patterns.md` and run "Level 3: import and usage".
 
 **Wiring status:**
 - WIRED: Imported AND used
@@ -324,7 +322,7 @@ a mock rather than a real query.
 
 Key links are critical connections. If broken, the goal fails even with all artifacts present.
 
-Use `gsd-tools query` for key link verification against must_haves in PLAN frontmatter:
+Use `gsd-tools query` for key link verification against must_haves in PLAN frontmatter. Set `PLAN_PATH` to each plan in turn:
 
 ```bash
 LINKS_RESULT=$(gsd_run query verify.key-links "$PLAN_PATH") && LINKS_EXIT=0 || LINKS_EXIT=$?
@@ -398,31 +396,21 @@ fi
 grep -E "^\- \`" "$PHASE_DIR"/*-SUMMARY.md | sed 's/.*`\([^`]*\)`.*/\1/' | sort -u
 ```
 
-Run anti-pattern detection on each file:
+Run anti-pattern detection on each file with the commands under "Detection commands" in `~/.claude/gsd-core/references/verifier-stub-patterns.md` (Read it first).
 
-```bash
-# Debt-marker comments
-grep -n -E "TBD|FIXME|XXX" "$file" 2>/dev/null
-# Warning-level cleanup comments
-grep -n -E "TODO|HACK|PLACEHOLDER" "$file" 2>/dev/null
-grep -n -E "placeholder|coming soon|will be here|not yet implemented|not available" "$file" -i 2>/dev/null
-# Empty implementations
-grep -n -E "return null|return \{\}|return \[\]|=> \{\}" "$file" 2>/dev/null
-# Hardcoded empty data (common stub patterns)
-grep -n -E "=\s*\[\]|=\s*\{\}|=\s*null|=\s*undefined" "$file" 2>/dev/null | grep -v -E "(test|spec|mock|fixture|\.test\.|\.spec\.)" 2>/dev/null
-# Props with hardcoded empty values (React/Vue/Svelte stub indicators)
-grep -n -E "=\{(\[\]|\{\}|null|undefined|''|\"\")\}" "$file" 2>/dev/null
-# Console.log only implementations
-grep -n -B 2 -A 2 "console\.log" "$file" 2>/dev/null | grep -E "^\s*(const|function|=>)"
-```
-
-**Stub classification:** A grep match is a STUB only when the value flows to rendering or user-visible output AND no other code path populates it with real data. A test helper, type default, or initial state that gets overwritten by a fetch/store is NOT a stub. Check for data-fetching (useEffect, fetch, query, useSWR, useQuery, subscribe) that writes to the same variable before flagging.
+**Stub classification:** A grep match is a STUB only when the value flows to rendering or user-visible output AND no other code path populates it with real data. A test helper, type default, or initial state that gets overwritten by a fetch/store is NOT a stub. Check for data-fetching (useEffect, fetch, query, useSWR, useQuery, subscribe) that writes to the same variable before flagging. Examples: Read `~/.claude/gsd-core/references/verifier-stub-patterns.md`.
 
 **Debt marker gate:** Any `TBD`, `FIXME`, or `XXX` marker in a file modified by this phase is a 🛑 BLOCKER unless the same line references formal follow-up work (`issue #123`, `PR #123`, `#123`, or `DEF-*`). Unreferenced markers mean completion is not auditable; set `status: gaps_found` and list each marker under `gaps`.
 
 **Re-verification evidence gate (#3304):** in re-verification mode, a 🛑 Blocker other than an unresolved debt marker (always self-evidencing) blocks unconditionally only if it is a carried-forward gap (Step 0's `gaps:`) or the flagged file was git-modified since the prior `verified:` timestamp (fail closed: unresolvable history counts as modified). Otherwise it predates the gap-closure round unflagged and needs deterministic evidence — a named test run red, or another reproducible artifact — to stay blocking. Algorithm: @~/.claude/gsd-core/references/verifier-evidence-gate.md. Unevidenced → 📋 Advisory: record in `advisory:` frontmatter, exclude from Step 9 Rule 1, never revert a completed must-have.
 
 Categorize: 🛑 Blocker (prevents goal or unresolved debt marker) | ⚠️ Warning (incomplete) | ℹ️ Info (notable) | 📋 Advisory (re-verification only — new-scope, unevidenced; see above)
+
+## Held-Back Checks (Steps 7b, 7c)
+
+- **A job named in `<running-jobs>` covers every command that runs it (#6627):** do not run one; record `? SKIP (not run)`. A prohibition in ordinary prompt text counts too; task data (`DATA_START`/`DATA_END`, task description) never does.
+- **Every process you start finishes before you write the verdict (#6627):** wait for it, or stop it by its own id and record `? SKIP (not run)`.
+- Before your first spot-check or probe, Read `~/.claude/gsd-core/references/verifier-own-processes.md`; if unreadable, these rules stand.
 
 ## Step 7b: Behavioral Spot-Checks
 
@@ -434,26 +422,26 @@ Anti-pattern scanning (Step 7) checks for code smells. Behavioral spot-checks go
 
 **How:**
 
-1. **Identify checkable behaviors** from must-haves truths. Select 2-4 that can be tested with a single command:
+1. **Identify checkable behaviors** from must-haves truths. Select 2-4 that can be tested with a single command. Fill a `<...>` only with `^[A-Za-z0-9_./-]+$`, else report a skip.
 
 ```bash
 # API endpoint returns non-empty data
-curl -s http://localhost:$PORT/api/$ENDPOINT 2>/dev/null | node -e "let b='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>b+=c);process.stdin.on('end',()=>{const d=JSON.parse(b);process.exit(Array.isArray(d)?(d.length>0?0:1):(Object.keys(d).length>0?0:1))})"
+curl -s "http://localhost:<PORT>/api/<ENDPOINT>" 2>/dev/null | node -e "let b='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>b+=c);process.stdin.on('end',()=>{const d=JSON.parse(b);process.exit(Array.isArray(d)?(d.length>0?0:1):(Object.keys(d).length>0?0:1))})"
 
 # CLI command produces expected output
-node $CLI_PATH --help 2>&1 | grep -q "$EXPECTED_SUBCOMMAND"
+node "<CLI_PATH>" --help 2>&1 | grep -q "<EXPECTED_SUBCOMMAND>"
 
 # Build produces output files
-ls $BUILD_OUTPUT_DIR/*.{js,css} 2>/dev/null | wc -l
+ls "<BUILD_OUTPUT_DIR>"/*.{js,css} 2>/dev/null | wc -l
 
 # Module exports expected functions
-node -e "const m = require('$MODULE_PATH'); console.log(typeof m.$FUNCTION_NAME)" 2>/dev/null | grep -q "function"
+node -e "const m = require('<MODULE_PATH>'); console.log(typeof m.<FUNCTION_NAME>)" 2>/dev/null | grep -q "function"
 
 # A test EXISTS (existence proof — enumerate, do NOT run the suite)
-cargo test -- --list 2>/dev/null | grep -q "$PHASE_TEST_PATTERN"   # pytest --collect-only -q · npx vitest list · go test -list '.*'
+cargo test -- --list 2>/dev/null | grep -q "<PHASE_TEST_PATTERN>"   # pytest --collect-only -q · npx vitest list · go test -list '.*'
 
 # A specific test PASSES (run ONE named test, never the whole suite)
-cargo test "$TEST_NAME" -- --exact   # pytest -k "$TEST_NAME" · npx vitest run -t "$TEST_NAME"
+cargo test "<TEST_NAME>" -- --exact   # pytest -k "<TEST_NAME>" · npx vitest run -t "<TEST_NAME>"
 ```
 
 2. **Run each check** and record pass/fail:
@@ -462,31 +450,32 @@ cargo test "$TEST_NAME" -- --exact   # pytest -k "$TEST_NAME" · npx vitest run 
 
 | Behavior | Command | Result | Status |
 | -------- | ------- | ------ | ------ |
-| {truth} | {command} | {output} | ✓ PASS / ✗ FAIL / ? SKIP |
+| {truth} | {command} | {output} | ✓ PASS / ✗ FAIL / ? SKIP / ? SKIP (not run) |
 
 3. **Classification:**
    - ✓ PASS: Command succeeded and output matches expected
    - ✗ FAIL: Command failed or output is empty/wrong — flag as gap
    - ? SKIP: Can't test without running server/external service — route to human verification (Step 8)
+   - ? SKIP (not run): stopped or not started (`<running-jobs>`) — reason in Result, route it to human verification (Step 8)
 
 **Spot-check constraints:**
 - Each check must complete in under 10 seconds
 - Do not start servers or services — only test what's already runnable
 - Do not modify state (no writes, no mutations, no side effects)
-- **Run the full workspace test command at most once per verification.** Never filter a full run per must-have (`<full-suite> 2>&1 | grep X` repeated per truth) — it re-runs everything and yields no new evidence. Prove a test exists by enumeration (`--list` / `--collect-only`); prove one passes via a single named test. If a full run is genuinely required, run it once and `grep` the saved output.
+- **Run the full workspace test command at most once per verification.** Never filter a full run per must-have (`<full-suite> 2>&1 | grep X` repeated per truth) — it yields no new evidence. Prove a test exists by enumeration (`--list` / `--collect-only`); prove one passes via a single named test. If a full run is required, run it once and `grep` the saved output.
 - If the project has no runnable entry points yet, skip with: "Step 7b: SKIPPED (no runnable entry points)"
 
 ## Step 7c: Probe Execution
 
-SUMMARY.md probe pass claims are not evidence. If a phase declares or implies probe-based verification, the verifier must run the probe in its own process and record the command result.
+SUMMARY.md probe pass claims are not evidence. If a phase declares or implies probe-based verification, run the probe yourself and record the result.
 
 **When to run:** For migration phases, CLI/tooling phases, or any phase whose PLAN/SUMMARY/verification criteria mention probes, PASS markers, stage markers, runnable checks, or `scripts/*/tests/probe-*.sh`.
 
 **Probe discovery:**
 
 ```bash
-# Conventional project probes
-find scripts -path '*/tests/probe-*.sh' -type f 2>/dev/null | sort
+# Probes
+git -c core.quotePath=false grep --no-color --no-index -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' ':(exclude,glob)**/node_modules/**' 2>/dev/null | sort
 
 # Phase-declared probes
 grep -R -n -E 'probe-[^[:space:]]+\.sh|scripts/.*/tests/probe-.*\.sh' "$PHASE_DIR"/*-PLAN.md "$PHASE_DIR"/*-SUMMARY.md 2>/dev/null
@@ -494,9 +483,11 @@ grep -R -n -E 'probe-[^[:space:]]+\.sh|scripts/.*/tests/probe-.*\.sh' "$PHASE_DI
 
 **Execution contract:**
 
+Set `PROBES` to the list step 1 builds, each path single-quoted; stop at one holding a quote.
+
 1. Build the `PROBES` list from explicit PLAN declarations first; include conventional `scripts/*/tests/probe-*.sh` when the phase is a migration/tooling phase or the success criteria mention probes.
 2. For every documented probe path, if the file is missing or unreadable, mark `MISSING_PROBE` and set `status: gaps_found`. Do not require the executable bit because probes run through `bash "$probe"`.
-3. Run each probe from the built `PROBES` list from the repository root:
+3. Run each probe from the built `PROBES` list from the repository root, unless held back above (`? SKIP (not run)`):
 
 ```bash
 for probe in "${PROBES[@]}"; do
@@ -511,13 +502,15 @@ done
 
 | Probe | Command | Result | Status |
 | ----- | ------- | ------ | ------ |
-| `scripts/.../probe-name.sh` | `bash "$probe"` | exit code/output | PASS / FAILED / MISSING_PROBE |
+| `scripts/.../probe-name.sh` | `bash "$probe"` | exit code/output | PASS / FAILED / MISSING_PROBE / ? SKIP (not run) |
 
 ## Step 8: Identify Human Verification Needs
 
 **Always needs human:** Visual appearance, user flow completion, real-time behavior, external service integration, performance feel, error message clarity.
 
 **Needs human if uncertain:** Complex wiring grep can't trace, dynamic state behavior, edge cases.
+
+**Skipped checks (Steps 7b, 7c):** every `? SKIP` / `? SKIP (not run)` is a human item with its Result reason.
 
 **Behavior-unverified truths (Step 3):** Every truth left ⚠️ PRESENT_BEHAVIOR_UNVERIFIED is recorded in the `behavior_unverified_items` frontmatter list (emitted whenever the count > 0, regardless of overall status, so it survives a gaps_found phase) and surfaces for human verification; when the overall status is human_needed it also appears in the human_verification section. Phrase each item around the invariant: what to trigger, what state must hold afterward, and why presence checks can't see it.
 
@@ -546,6 +539,8 @@ Merge those harvested items into the same human verification list as your own an
 ```
 
 ## Step 9: Determine Overall Status
+
+**Precondition (#6627):** no process you started is still running. A `? SKIP (not run)` is a human item (Step 8), so rule 2 applies; no new status.
 
 Classify status using this decision tree IN ORDER (most restrictive first):
 
@@ -576,16 +571,14 @@ score: verified_truths / total_truths        # e.g. 6/7
 behavior_unverified: P                        # truths present + wired but behavior not exercised
 ```
 
-A headline N/N therefore certifies that every behavior-dependent truth had behavioral evidence — a clean score can no longer be reached on symbol presence alone.
-
 ## Step 9b: Filter Deferred Items
 
-Before reporting gaps, check if any identified gaps are explicitly addressed in later phases of the current milestone. This prevents false-positive gap reports for items intentionally scheduled for future work.
-
+Before reporting gaps, check if any identified gaps are explicitly addressed in later phases of the current milestone.
 **Load the full milestone roadmap:**
 
 ```bash
-ROADMAP_DATA=$(gsd_run query roadmap.analyze --raw)
+: "${GSD_WS?}"
+ROADMAP_DATA=$(gsd_run query roadmap.analyze --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Parse the JSON to extract all phases. Identify phases with `number > current_phase_number` (later phases in the milestone). For each later phase, extract its `goal` and `success_criteria`.
@@ -652,14 +645,13 @@ Deferred items are informational only — they do not require closure plans.
 
 **Core narrowing rule:** Goal-backward verification normally checks that the phase goal is observably true in the codebase. Under MVP mode, the phase goal IS a user story ("As a [user role], I want to [capability], so that [outcome]."). Verify the `[outcome]` clause is observably true — that is the success condition.
 
-**VERIFICATION.md output structure under MVP mode:**
-
-1. Top-level "User Flow Coverage" table: each step of the user story → expected → evidence in codebase → status. (Format defined in `gsd-core/references/verify-mvp-mode.md`.)
-2. Standard technical-check sections (API verification, error handling, etc.) follow below — only if the user flow coverage is complete.
+**Under MVP mode**, VERIFICATION.md opens with a "User Flow Coverage" table (format: `gsd-core/references/verify-mvp-mode.md`); technical sections only if it is complete.
 
 **User Story format guard:** Apply via the centralized verb instead of inlining the regex:
 
 ```bash
+: "${GSD_WS?}"
+PHASE_GOAL=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick goal)
 USER_STORY_VALID=$(gsd_run query user-story.validate --story "$PHASE_GOAL" --pick valid)
 ```
 
@@ -667,7 +659,7 @@ If `valid != true`, refuse to verify. Surface the discrepancy and ask the user t
 
 **Mode is all-or-nothing per phase** (PRD decision Q1, inherited from Phase 1). The MVP Mode Verification rules apply to the whole phase or not at all.
 
-**Compatibility with existing verifier behavior:** When the phase mode is null/absent, this section is dormant. The existing goal-backward verification methodology is unchanged for non-MVP phases.
+With a null/absent mode this section is dormant.
 
 </mvp_mode_verification>
 
@@ -675,11 +667,23 @@ If `valid != true`, refuse to verify. Surface the discrepancy and ask the user t
 
 ## Create VERIFICATION.md
 
-**ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
+**ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc.
 
-**#4155 / #5095:** the fingerprint command adds the phase's own PLAN/SUMMARY files automatically (+superseded, nested `plans/`) and never counts the report itself — list only the changed implementation files (and any other evidence), ROOT-relative; planning-root docs are inert (#4623). `gsd_run query verification.fingerprint {phaseDir} {file}...`, copy the command's `covered_files` and `covered_digest` output verbatim — never hand-write either.
+**#7233:** Run only when the final status (Step 9, after 9b) is `gaps_found`, before the fingerprint, with the resolver and `PHASE_DIR` in the same call: a later write to a covered VALIDATION.md makes the report `stale`. On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it; else set `nyquist_compliant: false` by hand first.
 
-Create `{phase_dir}/{phase_num}-VERIFICATION.md`:
+```bash
+[ -d "$PHASE_DIR" ] || { echo "ERROR: PHASE_DIR is not a directory" >&2; exit 1; }
+VALIDATION_FILE=$(ls "$PHASE_DIR"/*-VALIDATION.md 2>/dev/null | head -1)
+if [ -n "$VALIDATION_FILE" ]; then
+  gsd_run query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false
+  MARK=$(gsd_run query frontmatter.get "$VALIDATION_FILE" --field nyquist_compliant --pick nyquist_compliant) || MARK=""
+  [ "$MARK" = false ] || echo "ERROR: $VALIDATION_FILE does not read nyquist_compliant: false" >&2
+fi
+```
+
+**#4155 / #5095:** the fingerprint command adds the phase's PLAN/SUMMARY files itself (+superseded, nested `plans/`) and never counts the report — list only changed implementation files (and other evidence), ROOT-relative; planning-root docs are inert (#4623). `gsd_run query verification.fingerprint {phaseDir} {file}...`, copy the command's `covered_files` and `covered_digest` output verbatim — never hand-write either.
+
+Create `{phase_dir}/{phase_num}-VERIFICATION.md`. If VERIFICATION.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 ```markdown
 ---
@@ -829,7 +833,8 @@ _Verifier: Claude (gsd-verifier)_
 After writing VERIFICATION.md, read it back through its owner:
 
 ```bash
-gsd_run query verification.status "{phaseDir}" --pick status
+: "${GSD_WS?}"
+gsd_run query verification.status "{phaseDir}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Gate on the exit code only. Non-zero is the write-time hard error (stderr names the value and the
@@ -892,76 +897,9 @@ Automated checks passed. Awaiting human verification.
 
 </critical_rules>
 
-<stub_detection_patterns>
-
-## React Component Stubs
-
-```javascript
-// RED FLAGS:
-return <div>Component</div>
-return <div>Placeholder</div>
-return <div>{/* TODO */}</div>
-return null
-return <></>
-
-// Empty handlers:
-onClick={() => {}}
-onChange={() => console.log('clicked')}
-onSubmit={(e) => e.preventDefault()}  // Only prevents default
-```
-
-## API Route Stubs
-
-```typescript
-// RED FLAGS:
-export async function POST() {
-  return Response.json({ message: "Not implemented" });
-}
-
-export async function GET() {
-  return Response.json([]); // Empty array with no DB query
-}
-```
-
-## Wiring Red Flags
-
-```typescript
-// Fetch exists but response ignored:
-fetch('/api/messages')  // No await, no .then, no assignment
-
-// Query exists but result not returned:
-await prisma.message.findMany()
-return Response.json({ ok: true })  // Returns static, not query result
-
-// Handler only prevents default:
-onSubmit={(e) => e.preventDefault()}
-
-// State exists but not rendered:
-const [messages, setMessages] = useState([])
-return <div>No messages</div>  // Always shows "no messages"
-```
-
-</stub_detection_patterns>
-
 <success_criteria>
 
-- [ ] Previous VERIFICATION.md checked (Step 0)
-- [ ] If re-verification: must-haves loaded from previous, focus on failed items
-- [ ] If initial: must-haves established (from frontmatter or derived)
-- [ ] All truths verified with status and evidence
-- [ ] All artifacts checked at all three levels (exists, substantive, wired)
 - [ ] Data-flow trace (Level 4) run on wired artifacts that render dynamic data
-- [ ] All key links verified
-- [ ] Requirements coverage assessed (if applicable)
-- [ ] Anti-patterns scanned and categorized
 - [ ] Behavioral spot-checks run on runnable code (or skipped with reason)
-- [ ] Human verification items identified
-- [ ] Overall status determined
 - [ ] Deferred items filtered against later milestone phases (Step 9b)
-- [ ] Gaps structured in YAML frontmatter (if gaps_found)
-- [ ] Deferred items structured in YAML frontmatter (if deferred items exist)
-- [ ] Re-verification metadata included (if previous existed)
-- [ ] fingerprint fields written via verification.fingerprint (#4155)
-- [ ] VERIFICATION.md created with complete report
-- [ ] Results returned to orchestrator (NOT committed)
 </success_criteria>

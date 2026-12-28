@@ -92,8 +92,9 @@ describe('evaluateProhibitionEnforcementGate: usage', () => {
     assert.deepStrictEqual(inline('{not json'), USAGE);
   });
 
-  test('--json with no value falls back to the path form and is the usage failure', () => {
-    assert.deepStrictEqual(evaluate(['--json']), USAGE);
+  // #6089: an optional value flag given without a value is refused, not read as the path form.
+  test('--json with no value is refused as a missing value', () => {
+    assert.deepStrictEqual(evaluate(['--json']), { failure: { code: 'usage', message: 'Missing value for --json' } });
   });
 
   // A document with nothing to read a request from is a usage failure, never a throw.

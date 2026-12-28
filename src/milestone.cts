@@ -41,6 +41,7 @@ const { publishStateContract } = stateContract;
 import phaseIdMod = require('./phase-id.cjs');
 const { isSentinelPhaseId, isSentinelPhaseDir, buildPhaseHeadingScanRegex, PHASE_HEADING_BASELINE } = phaseIdMod;
 import { escapeRegex } from './pattern.cjs';
+import type { ScalarNamedArgs } from './command-arg-projection.cjs';
 import {
   loadReleaseMapFile,
   renderReleaseMapMarkdown,
@@ -68,6 +69,9 @@ const { extractOneLinerFromBody, countMatchedSummaries } = coreUtilsMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module
 import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans } = planScanMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-dependency-graph.cjs is an export= CommonJS module (#7319)
+import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
+const { isSummaryFileBlocked, isSummaryFileHalted } = planDependencyGraphMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
 import phaseLocatorMod = require('./phase-locator.cjs');
 const { phaseDirectoryOptions, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
@@ -371,15 +375,16 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
 /**
  * #2388: a requirement ID shared by more than one plan in a phase must not be
  * handed to `cmdRequirementsMarkComplete` until every plan declaring it has
- * finished (i.e. has a `*-SUMMARY.md`) — otherwise the ID reads `Complete` in
+ * finished (has a `*-SUMMARY.md` that is neither `blocked` nor `halted`, #7319)
+ * — otherwise the ID reads `Complete` in
  * REQUIREMENTS.md ~20 minutes before its sibling plans even run, and long
  * before `verify_phase_goal` has a chance to catch a gap.
  *
  * Pure read-only gate: scans sibling `*-PLAN.md` files in the SAME phase
  * directory as `planPath` (excluding `planPath` itself) and, for each
  * candidate ID, blocks it only when a sibling plan ALSO declares that ID in
- * its own `requirements:` frontmatter AND that sibling has no matching
- * `*-SUMMARY.md` yet. An ID no sibling declares is never blocked — a
+ * its own `requirements:` frontmatter AND either that sibling is unfinished or
+ * the asking plan's own SUMMARY is `blocked` or `halted`. An ID no sibling declares is never blocked — a
  * single-plan (non-shared) ID is always `ready`, preserving immediate
  * marking with no added latency (acceptance criterion 4). Does not read or
  * write REQUIREMENTS.md itself; callers pass the `ready` subset on to
@@ -438,7 +443,28 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
   // filter — a superseded sibling that still declares reqId with no SUMMARY
   // used to block the ID forever (false-block); it is now excluded upstream.
   const phaseScan = scanPhasePlans(phaseDir);
+  // #7392: a sibling in a directory that cannot be listed may declare the same ID, so none is ready.
+  if (phaseScan.scope !== SCOPE.COMPLETE) {
+    const shownDir = path.relative(cwd, phaseDir).split(path.sep).join('/');
+    process.stderr.write(`[gsd-tools] WARNING: requirements ready-ids marked nothing ready — ${planScanMod.unlistablePlansAdvice(shownDir)}\n`);
+    output(
+      { ready: [], blocked: reqIds, total: reqIds.length, reason: 'plan_scan_incomplete' },
+      raw,
+      `0/${reqIds.length} requirement(s) ready to mark complete (the plan directory of this phase could not be listed)`,
+    );
+    return;
+  }
   const siblingPlanFiles = phaseScan.planFiles.filter((f) => f !== currentRelative);
+  // #7319: a `blocked` or `halted` SUMMARY does not finish a plan here. Canonical
+  // pairing via countMatchedSummaries (root+nested, all three naming forms).
+  const finishedSummaries = phaseScan.summaryFiles.filter((f) => {
+    const summaryPath = path.join(phaseDir, f);
+    return !isSummaryFileBlocked(summaryPath) && !isSummaryFileHalted(summaryPath);
+  });
+  const isFinished = (planFile: string): boolean => countMatchedSummaries([planFile], finishedSummaries) > 0;
+  // The executor writes its SUMMARY before it asks; without one, the asking plan holds nothing.
+  const askingPlanStopped =
+    countMatchedSummaries([currentRelative], phaseScan.summaryFiles) > 0 && !isFinished(currentRelative);
 
   const parseFrontmatterReqIds = (content: string, sourcePath?: string): string[] => {
     const fm = extractFrontmatter(content, sourcePath);
@@ -473,12 +499,8 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
       const siblingDeclaresId = siblingReqIds.some((id) => id.toLowerCase() === reqId.toLowerCase());
       if (!siblingDeclaresId) continue;
 
-      // Sibling declares the SAME ID — it must have finished (produced a
-      // SUMMARY) before this ID is ready to mark Complete. Canonical pairing
-      // via countMatchedSummaries (root+nested, all three naming forms)
-      // instead of a bespoke -PLAN.md→-SUMMARY.md regex swap.
-      const siblingHasSummary = countMatchedSummaries([siblingFile], phaseScan.summaryFiles) > 0;
-      if (!siblingHasSummary) {
+      // Sibling declares the SAME ID: it and the asking plan's SUMMARY must allow it.
+      if (askingPlanStopped || !isFinished(siblingFile)) {
         blockedBySibling = true;
         break;
       }
@@ -852,7 +874,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
         try {
           return fs
             .readdirSync(phasesDir, { withFileTypes: true })
-            .filter((e) => e.isDirectory())
+            .filter((e) => e.isDirectory() && !coreUtilsMod.isRemovalLeftover(e.name))
             .map((e) => e.name);
         } catch {
           return [];
@@ -1406,33 +1428,27 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   publishStateContract(ctx);
 }
 
-function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void {
+/** `flags` is `phases clear`'s argv read through its spec (`phases.clear`). */
+function cmdPhasesClear(ctx: ProjectContext, raw: boolean, flags: ScalarNamedArgs): void {
   requireProjectContext(ctx, 'cmdPhasesClear');
   // #6879 (ADR-4908 §3): the uncommitted-changes guard asks the repository that holds `.planning/phases`, so
   // git runs in the project root with a root-relative pathspec (never a relative() across two roots).
   const cwd = ctx.projectRoot;
   const phasesDir = planningPaths(ctx).phases;
-  const confirm = Array.isArray(args) && args.includes('--confirm');
+  const confirm = flags['confirm'] === true;
   // --force skips only the uncommitted-changes guard (#1447); the directories,
   // uncommitted edits included, are still archived.
-  const force = Array.isArray(args) && args.includes('--force');
+  const force = flags['force'] === true;
   // #2288: explicit outgoing-version override for the archive destination.
   // new-milestone.md runs `state.milestone-switch` BEFORE `phases.clear --confirm`,
   // so a live read of STATE.md would already report the NEW milestone version by
   // the time we get here. Callers that know the outgoing version pass it explicitly;
   // absent an override, archivePhaseDirectories falls back to the live read.
-  const avIndex = Array.isArray(args) ? args.indexOf('--archive-version') : -1;
+  // A missing, flag-shaped or blank value is refused by the spec, so a truncated invocation never falls
+  // through to the live read and re-files the archive under the new milestone (#2288).
+  const rawArchiveVersion = flags['archive-version'] as string | null;
   let archiveVersionOverride: string | null = null;
-  if (avIndex !== -1) {
-    const rawArchiveVersion = args[avIndex + 1];
-    // Missing / flag-shaped value: fail loud instead of silently dropping the
-    // override. A truncated invocation (e.g. a broken template substitution
-    // leaving `--archive-version` with no value) must NOT fall through to the
-    // live read — that silently re-files the archive under the new milestone,
-    // the exact #2288 bug this flag exists to prevent.
-    if (typeof rawArchiveVersion !== 'string' || rawArchiveVersion.startsWith('--') || rawArchiveVersion.trim() === '') {
-      error('--archive-version requires a value (a milestone version token, e.g. v1.0)');
-    }
+  if (rawArchiveVersion !== null) {
     const trimmed = rawArchiveVersion.trim();
     // #2288 security: reject path separators / `..` so a crafted value cannot
     // relocate phase history outside `.planning/milestones/` (phase dirs are
@@ -1455,7 +1471,7 @@ function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void
     // never saw bracket sentinel dirs (GSD.999-07-icebox), so they were
     // counted for archiving here while the disk guards (post-#3639) preserve
     // them; this path must not be the one blind reader left.
-    const dirs = entries.filter((e) => e.isDirectory() && !isSentinelPhaseDir(e.name));
+    const dirs = entries.filter((e) => e.isDirectory() && !coreUtilsMod.isRemovalLeftover(e.name) && !isSentinelPhaseDir(e.name));
 
     if (dirs.length > 0 && !confirm) {
       error(

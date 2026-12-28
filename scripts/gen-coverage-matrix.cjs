@@ -528,10 +528,9 @@ function collectInputs() {
   if (!flags.ok) throw new ExitError(1, flags.error);
   return {
     commands: listFiles('commands/gsd', (f) => f.endsWith('.md') && !f.includes('/')).map((f) => {
-      const text = read('commands/gsd/' + f);
-      // The router commands (`ns-workflow.md`, ...) are invoked by their frontmatter name, not their file name.
-      const name = frontmatterField(text, 'name').replace(/^gsd[:-]/, '');
-      return { stem: name || f.slice(0, -3), argumentHint: frontmatterField(text, 'argument-hint') };
+      // The install registers the file name (#6054), also for the router commands (`ns-workflow.md`,
+      // ...) whose frontmatter name differs.
+      return { stem: f.slice(0, -3), argumentHint: frontmatterField(read('commands/gsd/' + f), 'argument-hint') };
     }),
     verbs: manifest.verbs.map((v) => ({ verb: v.verb, aliases: v.aliases || [], flags: Object.keys(v.flags || {}) })),
     configKeys: [...VALID_CONFIG_KEYS],

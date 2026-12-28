@@ -3,10 +3,12 @@
  *
  * Regression contract: on a static-frontmatter runtime (codex/opencode/kilo), if
  * `.planning/config.json` or `~/.gsd/defaults.json` was edited AFTER the
- * installed agent files were baked, `warnIfStaleBake` MUST emit a single
- * stderr warning naming the config path and the remediation command. Before
- * this module existed, the same condition was silent — the sub-agent would
- * keep using the base model with no signal (the #1650 failure mode).
+ * installed agent files were baked (its file time is newer than theirs),
+ * `warnIfStaleBake` MUST emit a single stderr warning naming the config path and
+ * the remediation command. Only file times are compared, and the text says so
+ * (#7312). Before this module existed, the same condition was silent — the
+ * sub-agent would keep using the base model with no signal (the #1650 failure
+ * mode).
  *
  * Conventions: behavioural assertions only (no readFileSync+.includes on
  * source), boundary coverage at the mtime threshold (limit-1 / limit /
@@ -100,6 +102,22 @@ describe('stale-bake-guard.formatStaleBakeWarning (pure formatter)', () => {
       formatStaleBakeWarning({ runtime: 'opencode', configPath: '/x', configMtimeMs: 100, agentMtimeMs: 200 }),
       '',
     );
+  });
+
+  test('every runtime: the warning says which file is newer, what was compared and what is not known (#7312)', () => {
+    for (const runtime of STATIC_FRONTMATTER_RUNTIMES) {
+      const configPath = '/home/u/.gsd/defaults.json';
+      const w = formatStaleBakeWarning({ runtime, configPath, configMtimeMs: 1_700_000_000_000, agentMtimeMs: 1 });
+      const prose = w.replace(/\s+/g, ' ');
+      assert.ok(w.includes(`${configPath} is newer than the installed ${runtime} agent files`), w);
+      assert.ok(w.includes('file time 2023-11-14T22:13:20.000Z'), w);
+      assert.ok(prose.includes('Only file times were compared'), w);
+      assert.ok(prose.includes('a checkout or a copy also changes them'), w);
+      assert.ok(prose.includes('not known whether model settings changed'), w);
+      assert.ok(w.includes(`gsd install --${runtime}`), w);
+      assert.ok(w.includes("'gsd update'"), w);
+      assert.doesNotMatch(prose, /changed since|new model_overrides/, runtime);
+    }
   });
 
   test('opencode warning includes path, ISO date, runtime name, --opencode flag, and gsd update', () => {
@@ -282,7 +300,7 @@ describe('stale-bake-guard.warnIfStaleBake (orchestrator, fixtures)', () => {
       setMtime(path.join(agentDir, 'gsd-executor.md'), OLDER);
       const wrote = warnIfStaleBake(tmpRoot, { stderr: stderrStub, homedir: () => tmpRoot, env: ocEnv(agentParent) });
       assert.equal(wrote, true, label);
-      assert.match(chunks[0], /changed since agents were last baked/, label);
+      assert.match(chunks[0], /is newer than the installed opencode agent files/, label);
     }
   });
 
@@ -303,7 +321,7 @@ describe('stale-bake-guard.warnIfStaleBake (orchestrator, fixtures)', () => {
     const wrote = warnIfStaleBake(tmpRoot, { stderr: stderrStub, homedir: () => tmpRoot, env: ocEnv(agentParent) });
     assert.equal(wrote, true);
     assert.equal(chunks.length, 1);
-    assert.match(chunks[0], /model config in .*config\.json changed since agents were last baked/);
+    assert.match(chunks[0], /config\.json is newer than the installed opencode agent files/);
     assert.match(chunks[0], /'opencode'/);
     assert.match(chunks[0], /gsd install --opencode/);
   });
@@ -325,7 +343,7 @@ describe('stale-bake-guard.warnIfStaleBake (orchestrator, fixtures)', () => {
     const wrote = warnIfStaleBake(tmpRoot, { stderr: stderrStub, homedir: () => tmpRoot, env: koEnv(agentParent) });
     assert.equal(wrote, true);
     assert.equal(chunks.length, 1);
-    assert.match(chunks[0], /model config in .*config\.json changed since agents were last baked/);
+    assert.match(chunks[0], /config\.json is newer than the installed kilo agent files/);
     assert.match(chunks[0], /'kilo'/);
     assert.match(chunks[0], /gsd install --kilo/);
   });

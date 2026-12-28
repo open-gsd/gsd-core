@@ -76,13 +76,15 @@ Reports status across errors, warnings, and informational notes:
 | `DEGRADED` | Warnings that should be addressed but work can continue |
 | `BROKEN` | Critical errors that will block execution |
 
-Common auto-repairable issues (errors E004, E005; warnings W003, W008):
+Common auto-repairable issues (warnings W003, W008, W016):
 
 ```bash
 /gsd-health --repair
 ```
 
-This recreates missing `STATE.md`, resets a corrupt `config.json` to defaults, and adds any missing configuration keys. It will not overwrite `PROJECT.md` or `ROADMAP.md`.
+This creates a missing `config.json` and adds missing configuration keys. It will not overwrite `PROJECT.md` or `ROADMAP.md`.
+
+It does not repair a missing `STATE.md` (E004) or an unusable `config.json` (E005): each repair would write a new file over your state or settings, so `--repair` refuses it and reports the refusal. For E004, restore `STATE.md` from git. For E005, fix the problem the message names in `config.json`, or restore it from git.
 
 ### If STATE.md references a phase that does not exist
 
@@ -385,7 +387,7 @@ npx @opengsd/gsd-core@latest --codex --global
 Prefer the sync if you have hand-edited your `.toml` files — a reinstall regenerates them.
 
 If you are on an **API-key** account and genuinely want a pinned model, name a real Codex model id
-per agent instead — see [How to configure model profiles](configure-model-profiles.md#codex-does-not-do-tier-routing--pin-explicitly-instead).
+per agent instead — see [How to configure model profiles](configure-model-profiles.md#codex-routes-tiers-at-spawn-time-when-supported).
 
 > The check is read-only. It reports what is wrong and does not edit your files.
 

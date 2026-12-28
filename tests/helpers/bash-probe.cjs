@@ -13,7 +13,31 @@
  * `GSD_REQUIRE_BASH_TOOLS` is set (docs/how-to/make-a-missing-test-tool-fail.md).
  */
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { runHook, OUTCOME } = require('./process-seam.cjs');
+
+/**
+ * Fixed search dirs (not a split of the inherited PATH) so `findExecutable` answers the same on
+ * every host and never picks up a node-bearing wrapper dir.
+ */
+const EXECUTABLE_DIRS = ['/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin'];
+
+/**
+ * Absolute path of the first executable regular file `name` in EXECUTABLE_DIRS, or null. A test
+ * that runs under a PATH of stub dirs spawns shells by this path: a bare `bash` would not resolve
+ * there and the spawn would fail (#6810).
+ */
+function findExecutable(name) {
+  for (const dir of EXECUTABLE_DIRS) {
+    const candidate = path.join(dir, name);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch { /* not in this dir */ }
+  }
+  return null;
+}
 
 /**
  * The switches under which a missing tool is a failure, never a skip: a skipped suite there would
@@ -71,4 +95,18 @@ function createSkipUnless({ have: haveTool = have, env = process.env, announce =
  */
 const skipUnless = createSkipUnless();
 
-module.exports = { have, skipUnless, createSkipUnless, platformSkip, REQUIRE_ENV_KEYS };
+/**
+ * Skip the running test, announced, when an OPTIONAL shell (one the file does not require and some CI
+ * images lack, such as zsh on ubuntu) is absent from the fixed system dirs. Call it first inside the
+ * test body with the test context: `if (skipIfNoShell(t, 'zsh')) return;`. It never throws, under CI
+ * or not, and it skips per test (not per describe) so the skip shows in the run summary. A tool the
+ * file cannot do without (bash) stays on `skipUnless`, which fails under CI. Same shape as
+ * `find` is a seam for tests (tests/bash-probe.test.cjs).
+ */
+function skipIfNoShell(t, name, find = findExecutable) {
+  if (find(name)) return false;
+  t.skip(`${name} is not installed`);
+  return true;
+}
+
+module.exports = { have, findExecutable, EXECUTABLE_DIRS, skipUnless, createSkipUnless, skipIfNoShell, platformSkip, REQUIRE_ENV_KEYS };
