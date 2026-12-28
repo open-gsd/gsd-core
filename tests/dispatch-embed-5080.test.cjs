@@ -516,6 +516,20 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
     assert.equal(fs.readFileSync(marker, 'utf8'), 'W');
   });
 
+  test('immediate submodule of the pinned checkout: the guard reaches its ok line and the write runs', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-submodule-');
+    const source = createTempGitProject('gsd-5080-subsource-');
+    t.after(() => cleanup(source));
+    gitOrThrow(['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'module'], { cwd: lane });
+    const pin = writeGuardFile(lane, bindGuard(lane), lane);
+    assert.equal(pin.res.exitCode, 0, pin.res.stderr);
+    const moduleRoot = path.join(lane, 'module');
+    const marker = path.join(moduleRoot, 'submodule-marker');
+    const r = runBlockThenWrite(pin, moduleRoot, marker);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'W');
+  });
+
   test('other checkout: exits 1 and the write does not run', (t) => {
     const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-foreign-');
     const pin = writeGuardFile(lane, bindGuard(lane), lane);
