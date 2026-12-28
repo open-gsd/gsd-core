@@ -376,6 +376,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     nonEmptyFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
     // `--phase=` reaches the resolver as '' (it warns and drops); a bare `--phase` reads as omitted.
     emptyEqFlags: ['phase', 'phase-dir'],
+    loneEmptyEqFlags: ['phase', 'phase-dir'],
     // Only the `=` form was ever trimmed; a space-form value reaches the handler as typed.
     trimEqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'phase', 'phase-dir', 'runtime'],
   },

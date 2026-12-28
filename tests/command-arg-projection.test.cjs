@@ -1081,13 +1081,17 @@ describe('#6087 list runs and value flags agree', () => {
         (err) => err instanceof TypeError && err.message.includes('emptyEqFlags') && err.message.includes('eqFlags'),
       );
       assert.throws(
+        () => parseNamedArgs([], { valueFlags: ['n'], eqFlags: ['n'], emptyEqFlags: ['n'], positionals: 0 }),
+        (err) => err instanceof TypeError && err.message.includes('loneEmptyEqFlags'),
+      );
+      assert.throws(
         () => parseNamedArgs([], { ...base, emptyValueFlags: 'n' }),
         (err) => err instanceof TypeError && err.message.includes('emptyValueFlags'),
       );
     });
 
-    test('T-N5b: emptyEqFlags without nonEmptyFlags reads --n= as "" and a bare --n as null, never refused', () => {
-      const spec = { valueFlags: ['n'], eqFlags: ['n'], emptyEqFlags: ['n'], booleanFlags: ['b'], positionals: 0 };
+    test('T-N5b: a loneEmptyEqFlags member reads --n= as "" and a bare --n as null, never refused', () => {
+      const spec = { valueFlags: ['n'], eqFlags: ['n'], emptyEqFlags: ['n'], loneEmptyEqFlags: ['n'], booleanFlags: ['b'], positionals: 0 };
       assert.deepStrictEqual(parseNamedArgs(['--n='], spec), { ok: true, data: { n: '', b: false } });
       assert.deepStrictEqual(parseNamedArgs(['--n'], spec), { ok: true, data: { n: null, b: false } });
       assert.deepStrictEqual(parseNamedArgs(['--n', '--b'], spec), { ok: true, data: { n: null, b: true } });

@@ -107,10 +107,6 @@ diverges from it whenever one phase plans/verifies while another executes.
 
 ## Consequences
 
-- The shared flag-spec validator (`src/command-arg-projection.cts`) no longer requires each `emptyEqFlags`
-  name to be in `nonEmptyFlags` or `repeatableFlags`, an assert that #7509 added for every verb spec.
-  `loop.render-hooks` needs `emptyEqFlags` alone, so that `--phase=` reads as `''` and a bare `--phase` is not
-  refused. The validator now accepts that shape from any verb spec.
 - `context` appears in the `loop render-hooks` envelope only when `--phase` is
   passed and resolves. Without `--phase`, the envelope is unchanged. A dropped `--phase`
   carries `phaseDrop`, the typed reason code, and `phaseEchoed`, the values its warning echoes
