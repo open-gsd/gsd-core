@@ -28,7 +28,7 @@ Then proceed to Step 1.
 
 ## Step 1 -- Config Gate
 
-Check whether the MemPalace capability is enabled from the project settings, printed with their API keys masked. Never open `config.json` with the Read tool or print it: it holds API keys. (`--ws <name>` in `<arguments>` is the workstream. It is never the phase slug; if it is the only argument, infer the phase as with empty arguments)
+Check whether the MemPalace capability is enabled from the project settings, printed with their API keys masked. Never open `config.json` with the Read tool or print it: it holds API keys. (`--ws <name>` in `<arguments>` is the workstream. It is never the phase; if it is the only argument, infer the phase as with empty arguments)
 
 1. Run the command below. Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
@@ -64,7 +64,15 @@ This step is `onError: skip` at `plan:pre` -- recall never blocks planning.
    - `replace` — resolve recall *through the palace as the source of truth*; consult native artifacts only as a fallback when the palace is unreachable.
    In every mode an unreachable palace degrades to native memory — recall never blocks (`onError: skip`).
 3. **Transport.** Prefer the **MCP tools** (`mempalace_*`) in interactive runs *when your MemPalace MCP server is registered and your runtime permits those tools*. Otherwise — headless/cron/autonomous runs, or runtimes that don't grant the MemPalace MCP tools — use the **CLI** (`mempalace wake-up`, `mempalace search`), which this skill's `Bash` allow-tool always covers. If neither is reachable, go to Step 4.
-4. **Topic.** Read the phase `CONTEXT.md` (the consumed artifact). Derive a short search query from its title, goal, and key decisions.
+4. **Phase directory.** A token in `<arguments>` other than `--ws <name>` is the phase. It outranks `STATE.current_phase`, artifact order and file times. Run the command below only when the whole token matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+
+   ```bash
+   : "${GSD_WS?}"
+   gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "<phase>" --pick directory
+   ```
+
+   The printed directory, relative to the project root, is the phase directory for this run. When the token fails the pattern or the command prints nothing, **STOP** and report the recall as skipped. Never use another phase.
+5. **Topic.** Read the `CONTEXT.md` of the phase directory (the consumed artifact; its name is `CONTEXT.md` or ends in `-CONTEXT.md`). Derive a short search query from its title, goal, and key decisions.
 
 ## Step 3 -- Retrieve (read-only)
 

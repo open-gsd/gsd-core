@@ -53,14 +53,22 @@ This step is `onError: skip` at `discuss:post` / `plan:post` / `verify:post` -- 
 
 ## Step 2 -- Resolve target
 
-1. **Artifact and phase.** Read the `<arguments>` block. Only `CONTEXT.md`, `PLAN.md` or `SUMMARY.md` is an artifact. Any other token is the phase: file that phase's artifact. `--ws <name>` is neither. If no artifact is given, infer from the loop point: `discuss:post` → `CONTEXT.md`, `plan:post` → `PLAN.md`, `verify:post` → `SUMMARY.md`.
-2. **Room.** Map artifact → room:
+1. **Artifact and phase.** Read the `<arguments>` block. Only `CONTEXT.md`, `PLAN.md` or `SUMMARY.md` is an artifact. Any other token is the phase. `--ws <name>` is neither. If no artifact is given, infer from the loop point: `discuss:post` → `CONTEXT.md`, `plan:post` → `PLAN.md`, `verify:post` → `SUMMARY.md`.
+2. **Phase directory.** With a phase argument, file from that phase only. It outranks `STATE.current_phase`, artifact order and file times. Run the command below only when the whole token matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+
+   ```bash
+   : "${GSD_WS?}"
+   gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "<phase>" --pick directory
+   ```
+
+   The artifact path is the file in that directory, relative to the project root, whose name is the artifact name or ends in `-<artifact name>` (for example `05-CONTEXT.md`). File each match. When the token fails the pattern, the command prints nothing or no file matches, report the capture as skipped (Step 4). Never take another phase's artifact.
+3. **Room.** Map artifact → room:
    - `CONTEXT.md` → `decisions`
    - `PLAN.md` → `planning`
    - `SUMMARY.md` → `milestones`
    (Confirmed problem→fix pairs go to `problems` — see the `capture-problems` fragment used at `execute:post`.)
-3. **Wing.** `config.mempalace.wing` if non-empty, else `config.project_code`, else the repo directory name.
-4. **Mode / transport.** Read `config.mempalace.memory_mode`. Prefer MCP (`mempalace_*`) when your MemPalace MCP server is registered and your runtime permits those tools; otherwise use the `mempalace` CLI (covered by this skill's `Bash` allow-tool), as in `mempalace-recall`.
+4. **Wing.** `config.mempalace.wing` if non-empty, else `config.project_code`, else the repo directory name.
+5. **Mode / transport.** Read `config.mempalace.memory_mode`. Prefer MCP (`mempalace_*`) when your MemPalace MCP server is registered and your runtime permits those tools; otherwise use the `mempalace` CLI (covered by this skill's `Bash` allow-tool), as in `mempalace-recall`.
 
 ## Step 3 -- File verbatim (idempotent)
 
