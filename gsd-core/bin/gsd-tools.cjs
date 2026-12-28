@@ -5612,13 +5612,12 @@ const HOST_COMMAND_ROUTERS = {
         // Only a workstream init resolves (the directory its config loader reads): a --ws naming none adds no guard baseline.
         // A run with no session id (a terminal, CI, an older host) has no dispatching session to carry for: it only sweeps.
         const session = process.env.CLAUDE_CODE_SESSION_ID;
-        const rootCtx = resolveProjectContext(root, { explicit: root });
-        if (flagged && session && fs.statSync(planningDir(rootCtx, ws.ws), { throwIfNoEntry: false })?.isDirectory() === true) {
-          if (!store.recordInitWorkstream(rootCtx, session, ws.ws, now)) {
+        if (flagged && session && fs.statSync(planningDir(ctx.ctx, ws.ws), { throwIfNoEntry: false })?.isDirectory() === true) {
+          if (!store.recordInitWorkstream(ctx.ctx, session, ws.ws, now)) {
             process.stderr.write(`${esc.formatNotRecorded(ws.ws)}\n`);
           }
         } else {
-          store.pruneInitWorkstreams(rootCtx, now);
+          store.pruneInitWorkstreams(ctx.ctx, now);
         }
       }
     } catch (e) {
