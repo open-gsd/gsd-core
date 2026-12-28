@@ -39,7 +39,7 @@ Check whether the MemPalace capability is enabled from the project settings, pri
    ```
 
 2. If the `config-get` command of item 1 fails (no `config.json`, or one that cannot be read): find the phase directory (item 4), write the "unavailable" stub (Step 4) and **STOP**.
-3. Parse the JSON that item 1 printed as `config`. Proceed to Step 2 only if `config.mempalace && config.mempalace.enabled === true` **and** `config.mempalace.recall_on_plan !== false`. Otherwise display the disabled message and **STOP** (`recall_on_plan: false` turns plan-time recall off while leaving the rest of the capability enabled).
+3. Parse the JSON that item 1 printed as `config`. Continue with item 4, then Step 2, only if `config.mempalace && config.mempalace.enabled === true` **and** `config.mempalace.recall_on_plan !== false`. Otherwise display the disabled message and **STOP** (`recall_on_plan: false` turns plan-time recall off while leaving the rest of the capability enabled).
 4. **Phase directory.** A token in `<arguments>` is the phase, except `--ws <name>` and any token that starts with `-` (such as `--auto`). With no phase token, the phase is the value this prints:
 
    ```bash
