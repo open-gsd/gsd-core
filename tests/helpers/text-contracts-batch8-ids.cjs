@@ -29,7 +29,7 @@ module.exports = [
   'debug-symptoms-prefilled-arguments',
   'doc-writer-no-run-mode',
   'release-finalize-notes-5922',
-  'check-predicate-dispatch-phase-flags-4483',
+  'predicate-gate-dispatch-4483',
   'package-manifest',
   'ship-note',
   'external-job-waiting',

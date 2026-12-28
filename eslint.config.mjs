@@ -51,6 +51,7 @@ import directiveNamesIssue from './eslint-rules/directive-names-issue.cjs';
 import maxCommentBlockLines from './eslint-rules/max-comment-block-lines.cjs';
 import noAdhocEnvIsolation from './eslint-rules/no-adhoc-env-isolation.cjs';
 import noRawRootResolution from './eslint-rules/no-raw-root-resolution.cjs';
+import noLiteralCommandForm from './eslint-rules/no-literal-command-form.cjs';
 
 const unconfinedPathJoinAllowlist = require('./eslint-rules/no-unconfined-path-join.allowlist.json');
 const adhocConfigMergeAllowlist = require('./eslint-rules/no-adhoc-config-merge.allowlist.json');
@@ -112,6 +113,7 @@ const localPlugin = {
     'max-comment-block-lines': maxCommentBlockLines,
     'no-adhoc-env-isolation': noAdhocEnvIsolation,
     'no-raw-root-resolution': noRawRootResolution,
+    'no-literal-command-form': noLiteralCommandForm,
   },
 };
 
@@ -137,6 +139,9 @@ export default tseslint.config(
       // undefined, which reads as the plugin being broken rather than as scratch space.
       '.stryker-tmp/**',
       '**/*.generated.cjs',
+      // #6054: written by scripts/gen-command-names.cjs, with no src/*.cts. Linted, as the other
+      // script-generated bin/lib files are (#551).
+      '!gsd-core/bin/lib/command-names.generated.cjs',
       // ADR-457: tsc-generated runtime artifact — lint the src/*.cts source, not the emitted .cjs.
       'gsd-core/bin/lib/config-value-resolver.cjs',
       'gsd-core/bin/lib/config-schema-defaults.cjs',
@@ -168,6 +173,7 @@ export default tseslint.config(
       // src/user-artifact-staging.cts source, not this.
       'gsd-core/bin/lib/user-artifact-staging.cjs',
       'gsd-core/bin/lib/commonjs-marker.cjs',
+      'gsd-core/bin/lib/gsd-hook-call.cjs',
       'gsd-core/bin/lib/capability-loader.cjs',
       'gsd-core/bin/lib/capability-source.cjs',
       'gsd-core/bin/lib/capability-ledger.cjs',
@@ -519,6 +525,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/state-io.cjs',
       // #5048: tsc-generated runtime artifact — lint the src/read-only-git-env.cts source.
       'gsd-core/bin/lib/read-only-git-env.cjs',
+      // #7318: tsc-generated runtime artifact — lint the src/watched-git.cts source.
+      'gsd-core/bin/lib/watched-git.cjs',
       'gsd-core/bin/lib/external-descriptor-trust.cjs',
       'gsd-core/bin/lib/mcp-server.cjs',
       // #3072: tsc-generated runtime artifact — lint the src/mcp-catalog.cts source.
@@ -651,6 +659,8 @@ export default tseslint.config(
       // command that never opens the index suppresses with
       // `// allow-index-refresh: <reason>`.
       'local/require-read-only-git-env': 'error',
+      // #6054: a command is named in the runtime's form, built by formatGsdSlash.
+      'local/no-literal-command-form': 'error',
     },
   },
 
@@ -672,6 +682,17 @@ export default tseslint.config(
       // #5048: see the src/**/*.cts block above. The rule scopes itself to
       // hooks/**/*.js by path, so bin/install.js is untouched.
       'local/require-read-only-git-env': 'error',
+    },
+  },
+
+  // #6054: a hook holds the authoring form only; the install rewrites it.
+  {
+    files: ['hooks/**/*.js'],
+    plugins: {
+      local: localPlugin,
+    },
+    rules: {
+      'local/no-literal-command-form': 'error',
     },
   },
 
@@ -932,6 +953,22 @@ export default tseslint.config(
     },
   },
 
+  // ── hand-written CLI files — no-literal-command-form (#6054, ADR-4909 D5) ──
+  // The compiled siblings are ignored globally (their src/*.cts is linted). The two tables are
+  // generated from capability and workflow sources and hold authored text: fragment text is
+  // formatted when read. Capability and config-key descriptions keep the authored form, since no
+  // shipped code prints them (`capability list` prints titles, which name no command).
+  {
+    files: ['gsd-core/bin/**/*.cjs', 'bin/**/*.js'],
+    ignores: ['gsd-core/bin/lib/capability-registry.cjs', 'gsd-core/bin/lib/loop-host-contract.cjs'],
+    plugins: {
+      local: localPlugin,
+    },
+    rules: {
+      'local/no-literal-command-form': 'error',
+    },
+  },
+
   // ── first-party source — no-adhoc-config-merge (#6032, ADR-1411 Decision 5) ──
   // Every surface that can read a configuration layer file: the TypeScript source, the shipped hooks,
   // the committed CLI/lib .cjs, the scripts and the installer. tests/** is excluded — a test builds
@@ -1155,12 +1192,18 @@ export default tseslint.config(
   },
 
   // ── #6087 (ADR-4909 D1, P1a of #6051): flag declarations come only from the CLI surface registry ──
-  // Every gsd-tools host router reads its flags through `parseNamedArgsOrExit(args, specFor('<verb>'),
-  // error)` (src/cli-surface.cts); an inline spec or a hand-written flag read (`indexOf('--x')`,
-  // `=== '--x'`, `startsWith('--x')`) is a lint error. The rule widens to `src/` routers as each
-  // later sub-PR (#6088-#6090) migrates them.
+  // Every gsd-tools verb reads its flags through `parseNamedArgsOrExit(args, specFor('<verb>'),
+  // error)` or `readVerbArgs` (src/cli-surface.cts); an inline spec or a hand-written flag read
+  // (`indexOf('--x')`, `=== '--x'`, `startsWith('--x')`, `args.includes(name)`) is a lint error.
+  // #6088 to #6090 moved the last verbs onto the registry, so the rule covers every source file and
+  // the hand-written routers. A read that stays carries a line disable with its reason.
   {
-    files: ['gsd-core/bin/gsd-tools.cjs'],
+    files: [
+      'gsd-core/bin/gsd-tools.cjs',
+      'gsd-core/bin/lib/capability-command-router.cjs',
+      'gsd-core/bin/lib/profile-pipeline-command-router.cjs',
+      'src/**/*.cts',
+    ],
     rules: { 'local/named-args-spec-from-registry': 'error' },
   },
 

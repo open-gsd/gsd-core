@@ -27,6 +27,9 @@
 
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -775,6 +778,19 @@ describe('#7233: the shared step commits the corrected VALIDATION.md on gaps_fou
     runStatusReadFence(projectDir, phaseDir);
 
     assert.strictEqual(git(projectDir, 'rev-parse', 'HEAD'), head);
+  });
+
+  // The step finds the file with a glob loop (#7473): the name stays one word.
+  test('a VALIDATION.md whose name holds a space is the one committed', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath, declared } = buildFingerprintedPhase(t);
+    fs.renameSync(validationPath, path.join(phaseDir, '01 b-VALIDATION.md'));
+    writeReport(projectDir, phaseDir, declared.filter((f) => !f.endsWith('-VALIDATION.md')), 'gaps_found');
+    const head = git(projectDir, 'rev-parse', 'HEAD');
+
+    const res = runStatusReadFence(projectDir, phaseDir);
+
+    assert.strictEqual(git(projectDir, 'rev-list', '--count', `${head}..HEAD`), '1', res.stderr);
+    assert.strictEqual(git(projectDir, 'show', '--name-only', '--format=', 'HEAD'), '.planning/phases/01-foo/01 b-VALIDATION.md');
   });
 
   test('no VALIDATION.md → no commit, no warning', posixOnly, (t) => {

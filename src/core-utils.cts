@@ -369,14 +369,28 @@ function getPhaseFileStats(phaseDir: string): PhaseFileStats {
 }
 
 /**
- * Read immediate child directories from a path.
+ * #7521: the name prefix of what `phase remove` has not finished with, in `.planning/` or `phases/`.
+ * `phase remove` refuses while one is there, and `validate health` reports it (W034).
+ */
+const UNFINISHED_REMOVAL_PREFIX = '.removing-';
+
+/**
+ * #7521: whether a name under `phases/` is something `phase remove` set aside, finished (`.removed-`)
+ * or not. No reader of phase folders takes one for a phase.
+ */
+function isRemovalLeftover(name: string): boolean {
+  return name.startsWith(UNFINISHED_REMOVAL_PREFIX) || name.startsWith('.removed-');
+}
+
+/**
+ * Read immediate child directories from a path, without what `phase remove` set aside.
  * Returns [] if the path doesn't exist or can't be read.
  * Pass sort=true to apply comparePhaseNum ordering.
  */
 function readSubdirectories(dirPath: string, sort = false): string[] {
   try {
     const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-    const dirs = entries.filter(e => e.isDirectory()).map(e => e.name);
+    const dirs = entries.filter(e => e.isDirectory() && !isRemovalLeftover(e.name)).map(e => e.name);
     return sort ? dirs.sort((a, b) => phaseIdModule.comparePhaseNum(a, b)) : dirs;
   } catch {
     return [];
@@ -606,6 +620,8 @@ export = {
   transliterateForSlug,
   getPhaseFileStats,
   readSubdirectories,
+  UNFINISHED_REMOVAL_PREFIX,
+  isRemovalLeftover,
   timeAgo,
   extractCanonicalPlanId,
   countMatchedSummaries,

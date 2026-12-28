@@ -55,6 +55,7 @@ const {
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { sanitizeForReport } = require('../scripts/lib/drift-scan.cjs');
+const { copyScriptWithDeps } = require('./helpers/copy-script-fixture.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const DRIFT_SCRIPT = path.join(REPO_ROOT, 'scripts', 'lint-unreachable-guard-drift.cjs');
@@ -360,11 +361,8 @@ describe('Escape marker — # gsd-scan-ignore:', () => {
     assert.ok(!ISSUE_REF_RE.test('no issue here'));
   });
 
-  // Tightened predicate (deliberate divergence from
-  // tests/commit-files-pathspec.test.cjs's own looser ISSUE_REF_RE — see this
-  // module's ISSUE_REF_RE comment): `#0` and a bare scheme-only URL both
-  // satisfied the copied form's FORMAT-only check without naming anything
-  // real. Regex-level checks first (mirrors the existing convention just
+  // The predicate is the one scripts/lib/shipped-command-scan.cjs exports:
+  // `#0` and a bare scheme-only URL name nothing. Regex-level checks first (mirrors the existing convention just
   // above), then the same two shapes driven through the CLI so the outcome
   // is pinned on the structured REASON.* code, never on rendered text.
   test('ISSUE_REF_RE rejects #0 (not a positive integer) and a bare http:// with no host', () => {
@@ -852,22 +850,14 @@ describe('Property tests', () => {
 // A `--update` spawn of the REAL script would therefore overwrite the
 // repo's own committed baseline, which "No test may mutate the repo's
 // committed baseline file" forbids outright. `buildIsolatedGuard` copies
-// the script AND its `./lib/drift-scan.cjs` dependency into a throwaway
-// root, so the copy's own `__dirname` resolves inside the temp tree and
-// every one of its filesystem effects (reads AND `--update`'s write) stay
-// fully isolated — this is still the real CLI end-to-end, not a pure-
-// function call, just running from a location that makes isolation
-// possible.
+// the script AND everything it requires into a throwaway root, so the
+// copy's own `__dirname` resolves inside the temp tree and every one of its
+// filesystem effects (reads AND `--update`'s write) stay fully isolated —
+// this is still the real CLI end-to-end, not a pure-function call, just
+// running from a location that makes isolation possible.
 
 function buildIsolatedGuard(root) {
-  const scriptsDir = path.join(root, 'scripts');
-  fs.mkdirSync(path.join(scriptsDir, 'lib'), { recursive: true });
-  fs.copyFileSync(DRIFT_SCRIPT, path.join(scriptsDir, 'lint-unreachable-guard-drift.cjs'));
-  fs.copyFileSync(
-    path.join(REPO_ROOT, 'scripts', 'lib', 'drift-scan.cjs'),
-    path.join(scriptsDir, 'lib', 'drift-scan.cjs'),
-  );
-  return path.join(scriptsDir, 'lint-unreachable-guard-drift.cjs');
+  return copyScriptWithDeps(REPO_ROOT, root, path.relative(REPO_ROOT, DRIFT_SCRIPT));
 }
 
 describe('Integration — CLI end-to-end', () => {

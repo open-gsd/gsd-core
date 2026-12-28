@@ -46,9 +46,9 @@
  *     separate top-level `hook-bus.cjs` entry, which is genuinely unrostered.
  *   • Subsections (`###`), column count, column order, CRLF, and trailing HTML
  *     comments (`| … |<!-- gsd-allow-legacy-name -->`) are all irrelevant.
- *   • COMMANDS MATCH ON THEIR SOURCE LINK, not their rendered name. Six namespace
- *     routers deliberately render `/gsd-workflow` while sourcing
- *     `commands/gsd/ns-workflow.md`; the display value is not the file identity.
+ *   • COMMANDS MATCH ON THEIR SOURCE LINK, not their rendered name. The six namespace
+ *     routers render the file name (`/gsd-ns-workflow`), which their frontmatter name
+ *     is not; the display value is not the file identity.
  *     `docs/INVENTORY.md:63` documents every command row as carrying "a link to the
  *     source file", so the link is both the documented shape and the only
  *     collision-free key.

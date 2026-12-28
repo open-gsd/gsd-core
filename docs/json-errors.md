@@ -99,7 +99,7 @@ Some verbs return a companion result alongside the key, which is the shape that 
 clearest:
 
 ```console
-$ gsd-tools roadmap get-phase --phase 1      # no ROADMAP.md
+$ gsd-tools roadmap get-phase 1              # no ROADMAP.md
 {
   "found": false,
   "error": "ROADMAP.md not found"
@@ -149,7 +149,7 @@ fi
    the JSON object rather than bare text — but eleven sites do pass one and behave differently.
    Do not infer either behavior from `--raw` alone; check the verb.
 3. **Not every degraded result is an absent artifact.** A missing required argument is reported the
-   same way — `gsd-tools state add-blocker` with no `--text` returns `{"error":"text required"}` and
+   same way — `gsd-tools state resolve-blocker` with no `--text` returns `{"error":"text required"}` and
    exits 0. So is unusable input: `gsd-tools state advance-plan` against a STATE.md it cannot parse
    returns an `{"error": …}` naming the plan-position shapes it accepts (the list is derived from
    `STATE_FIELD_SCHEMA.current_plan.acceptedShapes`, so do not quote it verbatim), also exit
@@ -282,6 +282,15 @@ text (unstable).
 | `usage` | `--pick` flag used without a following value |
 | `usage` | Version flag (`--version`, `-v`) which gsd-tools never accepts |
 | `usage` | Top-level no-args invocation (usage text) |
+| `usage` | A declared command given a flag it does not take, a positional word it does not take, a required flag missing, a flag without the value it needs, or a `single` flag twice (see [the rejection table](CLI-TOOLS.md#command-flags-and-the-cli-surface-manifest)) |
+| `usage` | `init` phase verbs, `state` and `phase` commands given two different phases in one call; `init todos` given two different areas |
+| `usage` | A `phase` subcommand given a flag it does not take (`phase <verb> does not support --x`, `--json` on `phase insert` included), and `init` phase verbs given `--phase` without a value |
+
+The commands of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate`, `verification`, `milestone` and `audit` families are declared since #6088: an undeclared flag or a stray word there is refused instead of ignored, and `phase <verb> does not support --x` and a missing `init … --phase` value report `usage` where they reported `unknown`. A message that the handler itself raises after parsing, such as `phase number required (positional or --phase N)`, keeps the reason it had.
+
+The `quick-batch`, `claude-orchestration`, `refactor`, `graphify` and `check` families are declared since #6089 and refuse an undeclared flag or a stray word with `usage`. A handler's own message keeps its reason, such as `refactor_usage` or `emit-workflow requires --waves <path>` (`unknown`).
+
+Every remaining command is declared since #6090 and refuses an undeclared flag, a stray word, or a flag without the value it needs. The reason is `usage`, except for `windows`, which reports `windows_usage`. A `worktree` refusal exits 2; `worktree base-check` given a bad `--mode` or `--observed-fork-base` now answers that way too, with no stack trace.
 
 ### `--pick <field>` errors (ADR-3473 §8.4, #3884)
 
@@ -296,12 +305,13 @@ text (unstable).
 |------|-------------|
 | `config_key_not_found` | `config-get` for a key that is absent from the config file |
 | `config_no_file` | Config operation when `.planning/config.json` does not exist |
-| `config_parse_failed` | Config file exists but is not valid JSON; also `config-save-defaults` for `__proto__`, `prototype` or `constructor` as an entry the schema accepts (`model_overrides.constructor`, `agent_skills.constructor`), which the prototype-pollution guard then refuses. Where the schema accepts no such key (a setting or section name, an entry of `models` or `phase_commit_docs`) they are unknown keys (`config_invalid_key`) |
+| `config_parse_failed` | Config file exists but is not valid JSON, or `config-get --all` / `config-set` / `config-set-model-profile` / `migrate-config` find that it does not hold a JSON object (an array, a string, a number or `null`); `config-set`, `config-set-model-profile` and `migrate-config` also refuse one that is not valid UTF-8; these commands also report a file they cannot read; also `config-save-defaults` for `__proto__`, `prototype` or `constructor` as an entry the schema accepts (`model_overrides.constructor`, `agent_skills.constructor`), which the prototype-pollution guard then refuses. Where the schema accepts no such key (a setting or section name, an entry of `models` or `phase_commit_docs`) they are unknown keys (`config_invalid_key`) |
 | `usage` | `config-save-defaults` for settings that are not one JSON object (an empty or blank argument included), that give both spellings of one setting (`commit_docs` and `planning.commit_docs`), or that give `commit_docs` or `search_gitignored`, under either spelling, a value that is neither a boolean nor `null` (an object that holds only empty objects, `{}` included, sets nothing and is not refused), or `parallelization` a value that is neither a boolean, an object nor `null`, a malformed number such as `context_window`, an extra argument, or an unknown flag; nothing is written. A `commit_docs`, `search_gitignored` or `parallelization` refused for its type carries `key`, `expected` (the accepted types besides `null`) and `got` (the value as text) (#5681) |
 | `config_invalid_key` | `config-set` for a key outside the allowed whitelist; `config-save-defaults` for a key that is not a known setting, is written dotted (`workflow.research` rather than nested), or gives a section a scalar. The error carries `key`, and `suggestion` for a known misspelling; for a dotted key or a scalar section it carries `verb`, the command that refused it, and for a scalar section `expected` (`["object"]`) |
 | `config_defaults_invalid` | `config-save-defaults` when `$GSD_HOME/.gsd/defaults.json` exists but cannot be read (for example, permission denied), is not a regular file (a FIFO or device), is larger than 1 MiB, is not valid JSON, is not a JSON object, is a link whose target cannot be resolved, disappears while it is read, or is nested too deeply to merge into; the store is left as it was (#5681, #5759) |
 | `config_defaults_write_failed` | `config-save-defaults` when writing the merged store fails, or when the merged store, written as 2-space JSON, would be larger than 1 MiB; the store is left as it was (#5681, #5759) |
 | `config_defaults_lock_unavailable` | `config-save-defaults` when the installer lock on `$GSD_HOME/.gsd/` cannot be taken within 30 s, for example while another install or save holds it; the error carries `lock_path`, `holder_pid` when the lock names an owner, and `holder_since` when it records one. The message says to remove the lock file when no install or save is running (a lock that names no owner is never reclaimed) or, when it names an owner, when that pid is not running. Nothing is written (#5681) |
+| `lock_unavailable` | A command that writes under `.planning/` cannot take its `.lock` file: a running process holds it, it cannot be read, or it cannot be created. The message says which and names the file. Nothing is written (#7517) |
 | `config_defaults_lock_release_failed` | `config-save-defaults` saved the store but could not release the lock; the error carries `saved`, `created`, `path` and `skipped` (#5681) |
 
 ### Phase / workflow errors

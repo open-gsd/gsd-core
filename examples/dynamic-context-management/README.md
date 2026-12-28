@@ -21,7 +21,7 @@ hand-citing a 200 KB file.
 
 - `context-predicates.cjs` — parser + selector + deterministic index builder (self-contained).
 - `gen-context-index.cjs` — `--check` / `--write` drift-guarded generator + `--select`.
-- `CONTEXT-INDEX.json` — sample generated output (415 predicates, 20 classes).
+- `CONTEXT-INDEX.json` — sample generated output.
 - `demo.cjs` — runnable usage example.
 
 ## Run (from the repo root)

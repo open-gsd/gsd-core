@@ -6,6 +6,6 @@
   ],
   "fixture": "prohibition",
   "stdout": "",
-  "stderr": "Error: prohibition-enforcement requires a JSON request: check prohibition-enforcement <request.json> | --json '{\"prohibition\":{...},\"check\":{...}}'\n",
+  "stderr": "Error: Missing value for --json\n",
   "exitCode": 1
 }

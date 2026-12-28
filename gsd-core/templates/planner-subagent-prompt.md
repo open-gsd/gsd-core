@@ -11,6 +11,7 @@ Template for spawning gsd-planner agent. The agent contains all planning experti
 
 **Phase:** {phase_number}
 **Mode:** {standard | gap_closure}
+**Workstream option:** `GSD_WS="{GSD_WS}"`
 
 **Project State:**
 @.planning/STATE.md
@@ -62,6 +63,7 @@ Before returning PLANNING COMPLETE:
 | `{phase_number}` | From roadmap/arguments | `5` or `2.1` |
 | `{phase_dir}` | Phase directory name | `05-user-profiles` |
 | `{phase}` | Phase prefix | `05` |
+| `{GSD_WS}` | Your own workstream option; empty when there is none | `--ws <name>` |
 | `{standard \| gap_closure}` | Mode flag | `standard` |
 
 ---

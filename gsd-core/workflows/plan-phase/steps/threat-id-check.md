@@ -10,6 +10,8 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 
 ## After planning
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 After plan writes and before committing phase plans, scan fresh. Run this block in the same shell as the CLI bootstrap above. Bind `PHASE` to the target phase and `GSD_WS` to the normalized `--ws name` option (a set but empty string for root scope). Callers supply these values from their init or dispatch context. Missing scope, missing phase, command failures, and invalid payloads block the commit. The scan reports IDs claimed by multiple readable live PLAN files, with the reserved SC row exempt. The `init.plan-phase` producer can omit unreadable files or files in unreadable or truncated directories. An empty result only clears the plans the producer scanned.
 
 ```bash
@@ -22,7 +24,7 @@ if [[ -z "${PHASE:-}" ]]; then
   echo "BLOCKED: threat-ID scan needs a phase" >&2
   exit 1
 fi
-THREAT_SCAN=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || { echo "BLOCKED: threat-ID scan failed" >&2; exit 1; }
+THREAT_SCAN=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --skip-prior-verify-commands) || { echo "BLOCKED: threat-ID scan failed" >&2; exit 1; }
 if [[ "$THREAT_SCAN" == @file:* ]]; then THREAT_SCAN=$(cat "${THREAT_SCAN#@file:}") || { echo "BLOCKED: cannot read threat-ID scan payload" >&2; exit 1; }; fi
 THREAT_ID_ISSUES=$(THREAT_SCAN="$THREAT_SCAN" node -e 'const j=JSON.parse(process.env.THREAT_SCAN);if(j.phase_found===false)throw new Error("threat-ID scan phase not found");if(j.phase_found!==true||!Array.isArray(j.threat_id_duplicates)||j.threat_id_duplicate_count!==j.threat_id_duplicates.length)throw new Error("invalid threat-ID scan");const issues=j.threat_id_duplicates.map(d=>{if(typeof d.id!=="string"||!Array.isArray(d.plans)||d.plans.length<2)throw new Error("invalid duplicate claim");return {plan:d.plans.join(", "),dimension:"threat_id_uniqueness",severity:"blocker",required_property:"A numbered threat ID is claimed by at most one live plan in the phase.",description:d.id+" claimed by "+d.plans.join(", "),fix_hint:"Assign the colliding row a new phase threat ID and update its references."}});process.stdout.write(JSON.stringify(issues))') || { echo "BLOCKED: cannot validate threat-ID scan" >&2; exit 1; }
 ```
@@ -82,7 +84,7 @@ On the collision-only path, `prev_issue_count` resets to `Infinity` and only the
 
 ## After a bounce: commit
 
-Plan bounce runs this after § After planning, in the same shell as the CLI bootstrap above. Bind `GSD_WS` as § After planning does, `PHASE_DIR` as the phase directory in use (init's `phase_dir`, or `expected_phase_dir` when step 2 created it), and `padded_phase` from init. Append this fence to the bootstrap and scan fences and run them together as one Bash invocation, only when the scan is clear and at least one bounced plan survives.
+Plan bounce runs this after § After planning, in the same shell as the CLI bootstrap above. Set `GSD_WS`, `PHASE_DIR` and `padded_phase`: `GSD_WS` as § After planning does, `PHASE_DIR` as the phase directory in use (init's `phase_dir`, or `expected_phase_dir` when step 2 created it), `padded_phase` from init. Append this fence to the bootstrap and scan fences and run them together as one Bash invocation, only when the scan is clear and at least one bounced plan survives.
 
 ```bash
 if [[ -z "${GSD_WS+x}" ]]; then

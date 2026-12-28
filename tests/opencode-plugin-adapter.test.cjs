@@ -80,6 +80,14 @@ test('export survives the loader loop as an ESM/Bun namespace (default + synthes
   }
 });
 
+// #6054: dev-preferences is written at run time and has no command file to list.
+test('both plugins rewrite every shipped command name, the one without a command file too', () => {
+  for (const host of ['.opencode', '.kilo']) {
+    const { rewriteContent } = require(path.join(__dirname, '..', host, 'plugins', 'gsd-core.js')).server._internals;
+    assert.equal(rewriteContent('run /gsd:dev-preferences then /gsd:quick'), 'run /gsd-dev-preferences then /gsd-quick', host);
+  }
+});
+
 test('mapToolName maps OpenCode tool names to Claude names', () => {
   assert.equal(_internals.mapToolName('read'), 'Read');
   assert.equal(_internals.mapToolName('write'), 'Write');

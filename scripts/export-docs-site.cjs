@@ -353,10 +353,15 @@ function parseArgs(argv) {
 
 const describeViolation = (v) => `${v.file}${v.line ? `:${v.line}` : ''}: ${v.reason}${v.target ? ` ${v.target}` : ''}`;
 
+/** The plan for the folder `options.docs` under the shipped config. */
+function planDocs(options) {
+  const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  return planExport({ ...options, ...readDocs(options.docs), config, stat: statIn(options.docs) });
+}
+
 function main() {
   const options = parseArgs(process.argv.slice(2));
-  const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-  const plan = planExport({ ...options, ...readDocs(options.docs), config, stat: statIn(options.docs) });
+  const plan = planDocs(options);
   const violations = [...plan.violations];
   if (!options.check) violations.push(...foreignTargets(options.out, plan.files));
 
@@ -376,7 +381,7 @@ function main() {
   return 0;
 }
 
-// Guarded: the tests require this module for its pure conversion.
+// Guarded: the tests require this module.
 if (require.main === module) runMain(main);
 
-module.exports = { REASON, convertPage, headingSlug, planExport };
+module.exports = { REASON, convertPage, headingSlug, planExport, planDocs };

@@ -17,8 +17,11 @@ Parse JSON for: `mapper_model`, …
 When the agent type is only known at runtime — a capability hook naming its own agent, for
 example — resolve it directly instead:
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-AGENT_MODEL=$(gsd_run query resolve-model "<agent-type>" --raw)
+: "${GSD_WS?}"
+AGENT_MODEL=$(gsd_run query resolve-model "<agent-type>" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Both surfaces return the same thing: a model string for the active runtime, or the **empty

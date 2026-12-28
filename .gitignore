@@ -75,6 +75,7 @@ build/
 /gsd-core/bin/lib/config-schema-defaults.cjs
 /gsd-core/bin/lib/settings-jsonc.cjs
 /gsd-core/bin/lib/commonjs-marker.cjs
+/gsd-core/bin/lib/gsd-hook-call.cjs
 /gsd-core/bin/lib/broken-windows.cjs
 /gsd-core/bin/lib/complexity-trigger.cjs
 /gsd-core/bin/lib/refactor-trigger-command-router.cjs
@@ -240,6 +241,7 @@ build/
 /gsd-core/bin/lib/gsd-tool-dir.cjs
 /gsd-core/bin/lib/dispatch-isolation.cjs
 /gsd-core/bin/lib/worktree-safety.cjs
+/gsd-core/bin/lib/watched-git.cjs
 /gsd-core/bin/lib/planning-workspace.cjs
 /gsd-core/bin/lib/planning-scope.cjs
 /gsd-core/bin/lib/planning-snapshot.cjs

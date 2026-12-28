@@ -1,7 +1,12 @@
 Run this block after the plan's tasks are committed. It resolves `PLAN_PATH`, then marks only requirement IDs that are ready. It fails closed: an unresolved plan, an ambiguous plan, or a failed lookup marks nothing.
 
+From the caller: `REQ_IDS`. Each ID must match `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
+
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
 # Locate assigned plan path for ready-ids check; fail closed if not found (#4944).
+: "${GSD_WS?}"
 # Integers longer than 9 digits are rejected before arithmetic so bash and zsh cannot wrap them.
 PLAN_PATH="${PLAN_PATH:-}"
 _nf=0; _ng=0; _ws=0; _fg=0
@@ -39,6 +44,7 @@ _pph() {
   [ "${#_digits}" -ge 2 ] || _digits="0$_digits"
   printf '%s%s' "$_digits" "$_suffix"
 }
+P="${PLAN:-}"
 # First frontmatter block only. CR and a leading UTF-8 BOM are ignored.
 _fm() {
   _b=$(tr -d '\r' <"$1") || return 1
@@ -60,7 +66,6 @@ _in() {
   case "$_f" in "$_d"/*) ;; *) return 1;; esac
 }
 _bad=0; _mc=0
-P="${PLAN:-}"
 case "${PLAN:-}" in ''|*[!0-9]*) ;; *) P=$(_pad "${PLAN:-}") || _bad=1;; esac
 if [ "$_bad" = 1 ]; then
   echo "WARN: plan number too long (${PLAN:-})" >&2

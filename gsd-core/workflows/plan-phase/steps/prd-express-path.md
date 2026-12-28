@@ -4,6 +4,8 @@ Apply response_language to all user-facing prose — narration between tool call
 
 Runs when `--prd <filepath>` is provided (§3.5 of `plan-phase.md`).
 
+From the caller: `PRD_FILE`, `padded_phase`, `PHASE_DIR`. Write these values into each block that reads them, `PRD_FILE` single-quoted and only if the path holds no quote, `$`, backquote or newline, else stop; write a leading `~/` as `"$HOME"/` before the quoted rest.
+
 1. Read the PRD file:
 ```bash
 PRD_CONTENT=$(cat "$PRD_FILE" 2>/dev/null)
@@ -98,7 +100,8 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs(${padded_phase}): generate context from PRD" --files "${PHASE_DIR}/${padded_phase}-CONTEXT.md"
 ```
 

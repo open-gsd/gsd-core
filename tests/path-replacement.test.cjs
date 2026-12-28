@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { foldInstallNonce } = require('./helpers/install-shared.cjs');
 
 const repoRoot = path.join(__dirname, '..');
 
@@ -1828,7 +1829,8 @@ describe('#5715: --config-dir containing .claude/ and $& on every runtime with a
         else if (/\.(md|toml)$/.test(entry.name)) {
           let text = fs.readFileSync(full, 'utf8');
           for (const h of homes) text = text.split(h).join('@HOME');
-          out.set(path.relative(configDir, full), text.replace(/GSD_(QUICK_BATCH_)?ARGS_END_[0-9a-f]{32}/g, 'ARGS_END_N'));
+          // A stamped token folds to `<token>_N`, so one left bare in one of two installs still differs.
+          out.set(path.relative(configDir, full), foldInstallNonce(text, '$1_N'));
         }
       }
     };

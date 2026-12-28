@@ -48,7 +48,7 @@ function extractTrackShippingScript() {
 }
 
 // Runs the step's bash block with gsd_run / git / gh stubbed; records every call.
-function runTrackShipping({ failPush = false } = {}) {
+function runTrackShipping({ failPush = false, unsetWs = false } = {}) {
   const tmpDir = createTempDir('gsd-ship-note-');
   const callsPath = path.join(tmpDir, 'calls.log');
   try {
@@ -60,22 +60,27 @@ function runTrackShipping({ failPush = false } = {}) {
       'git() { printf "git %s\\n" "$*" >> "$CALLS"; if [ "$1" = push ] && [ -n "$FAIL_PUSH" ]; then return 1; fi; }',
       'gh() { printf "gh %s\\n" "$*" >> "$CALLS"; }',
     ].join('\n');
+    const env = {
+      ...process.env,
+      // As a shell after the workflow's declared assignment: no workstream is named.
+      GSD_WS: '',
+      CALLS: callsPath,
+      FAIL_PUSH: failPush ? '1' : '',
+      CURRENT_BRANCH: 'fix/ship-note',
+      PHASE_NUMBER: '7',
+      PR_NUMBER: '123',
+      padded_phase: '07',
+    };
+    if (unsetWs) delete env.GSD_WS;
     const result = spawnSync('bash', ['-c', `${preamble}\n${extractTrackShippingScript()}`], {
       cwd: tmpDir,
       encoding: 'utf8',
       timeout: QUICK_SPAWN_TIMEOUT_MS,
-      env: {
-        ...process.env,
-        CALLS: callsPath,
-        FAIL_PUSH: failPush ? '1' : '',
-        CURRENT_BRANCH: 'fix/ship-note',
-        PHASE_NUMBER: '7',
-        PR_NUMBER: '123',
-        padded_phase: '07',
-      },
+      env,
     });
-    assert.strictEqual(result.status, 0, `track_shipping failed: ${result.stderr}`);
-    return { calls: fs.readFileSync(callsPath, 'utf8').split(/\r?\n/).filter(Boolean), stdout: result.stdout };
+    if (!unsetWs) assert.strictEqual(result.status, 0, `track_shipping failed: ${result.stderr}`);
+    const calls = fs.readFileSync(callsPath, 'utf8').split(/\r?\n/).filter(Boolean);
+    return { calls, stdout: result.stdout, status: result.status };
   } finally {
     cleanup(tmpDir);
   }
@@ -121,6 +126,13 @@ describe('#6173 executing track_shipping', { skip: process.platform === 'win32' 
     const commitIdx = calls.indexOf(commits[0]);
     assert.ok(stateIdx !== -1 && stateIdx < commitIdx && commitIdx < pushIdx,
       `order must be state.update, then commit, then push; calls: ${calls.join(' | ')}`);
+  });
+
+  test('with GSD_WS unset the step stops before the CLI is called', () => {
+    const { calls, status } = runTrackShipping({ unsetWs: true });
+    assert.strictEqual(typeof status, 'number', 'bash must exit on its own');
+    assert.notStrictEqual(status, 0);
+    assert.deepStrictEqual(calls, []);
   });
 
   test('a failed push leaves the commit in place, warns and does not fail the step (control)', () => {

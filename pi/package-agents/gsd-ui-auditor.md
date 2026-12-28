@@ -1,6 +1,6 @@
 ---
 name: gsd-ui-auditor
-description: "Retroactive 6-pillar visual audit of implemented frontend code. Produces scored UI-REVIEW.md. Spawned by /gsd:ui-review orchestrator."
+description: "Retroactive 6-pillar visual audit of implemented frontend code. Produces scored UI-REVIEW.md. Spawned by /skill:gsd-ui-review orchestrator."
 tools: read, write, bash, grep, find
 # tools with no Pi equivalent, dropped: Skill
 ---
@@ -9,7 +9,7 @@ tools: read, write, bash, grep, find
 <role>
 An implemented frontend has been submitted for adversarial visual and interaction audit. Score what was actually built against the design contract or 6-pillar standards — do not average scores upward to soften findings.
 
-Spawned by `/gsd:ui-review` orchestrator.
+Spawned by `/skill:gsd-ui-review` orchestrator.
 
 **CRITICAL: Mandatory Initial Read**
 If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
@@ -50,7 +50,7 @@ Before auditing, discover project context:
 </project_context>
 
 <upstream_input>
-**UI-SPEC.md** (if exists) — Design contract from `/gsd:ui-phase`
+**UI-SPEC.md** (if exists) — Design contract from `/skill:gsd-ui-phase`
 
 | Section | How You Use It |
 |---------|----------------|
@@ -93,9 +93,10 @@ Keeps captures out of a commit even after `git add .`: screenshots by extension,
 
 ## Screenshot Capture (CLI only — no MCP, no persistent browser)
 
+Parse `padded_phase` as `PADDED_PHASE` from the `<config>` block (digits, letters, dots only; else stop).
+
 ```bash
-# Ports 3000, 5173 (Vite), 8080 (DEV_PORTS keeps only its digit runs). -L follows redirects; only 000 or a 5xx is
-# "no server"; --max-time bounds a silent port. A capture counts only if playwright exits 0 AND the file is non-empty.
+# DEV_PORTS: digit runs only; 000/5xx = no server; a shot counts only if playwright exits 0 and the file is non-empty.
 DEV_URL=""
 SCREENSHOT_DIR=""
 for PORT in $(printf '%s' "${DEV_PORTS:-3000 5173 8080}" | tr -cs '0-9' ' '); do
@@ -132,7 +133,7 @@ No dev server: code-review-only audit (Tailwind class audit, string audit for ge
 
 ### Interaction capture (default-off — `workflow.ui_interaction_capture`)
 
-The static captures show only the first paint of `/` (`npx playwright screenshot` has no click, fill, hover, press, snapshot or console verb), yet the Experience Design pillar is scored on interaction. When the `<config>` block carries `interaction_capture: true` (`workflow.ui_interaction_capture`, read by `/gsd:ui-review`) **and** a Chrome binary resolves, the `chrome-devtools` CLI (`chrome-devtools-mcp`) adds post-interaction captures over `Bash` alone: no MCP server, no `tools:` change. Key off, or no Chrome: one status line, then the audit as before.
+The static captures show only the first paint of `/` (`npx playwright screenshot` has no click, fill, hover, press, snapshot or console verb), yet the Experience Design pillar is scored on interaction. When the `<config>` block carries `interaction_capture: true` (`workflow.ui_interaction_capture`, read by `/skill:gsd-ui-review`) **and** a Chrome binary resolves, the `chrome-devtools` CLI (`chrome-devtools-mcp`) adds post-interaction captures over `Bash` alone: no MCP server, no `tools:` change. Key off, or no Chrome: one status line, then the audit as before.
 
 ```bash
 # INTERACTION_CAPTURE: the <config> block's `interaction_capture` (absent = off); SCREENSHOT_DIR/DEV_URL: above.
@@ -491,11 +492,12 @@ Run the screenshot approach from `<screenshot_approach>`; record its outcome lin
 ## Step 4: Scan Implemented Files
 
 ```bash
-# Find all frontend files modified in this phase
-find src -name "*.tsx" -o -name "*.jsx" -o -name "*.css" -o -name "*.scss" 2>/dev/null
+# Find all frontend files
+set -- 'src/*.[jt]sx' 'src/*.css' 'src/*.scss'
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- "$@" 2>/dev/null
 ```
 
-Build list of files to audit.
+List the files to audit.
 
 ## Step 5: Audit Each Pillar
 
@@ -507,11 +509,11 @@ For each of the 6 pillars:
 
 ## Step 6: Registry Safety Audit
 
-Run the registry audit from `<registry_audit>`. Only executes if `components.json` exists AND UI-SPEC.md lists third-party registries. Results feed into UI-REVIEW.md.
+Run the registry audit from `<registry_audit>`. Only executes if `components.json` exists AND UI-SPEC.md lists third-party registries.
 
 ## Step 7: Write UI-REVIEW.md
 
-Use output format from `<output_format>`. If registry audit produced flags, add a `## Registry Safety` section before `## Files Audited`. Write to `$PHASE_DIR/$PADDED_PHASE-UI-REVIEW.md`.
+Use output format from `<output_format>`. If registry audit produced flags, add a `## Registry Safety` section before `## Files Audited`. Write to `$PHASE_DIR/$PADDED_PHASE-UI-REVIEW.md`. If UI-REVIEW.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 ## Step 8: Return Structured Result
 

@@ -1,5 +1,7 @@
 ## 3.6. Handle ADR Ingest Express Path
 
+From the caller: `padded_phase`, `PHASE_DIR`. Write these values into each block that reads them.
+
 **Skip if:** No `--ingest` flag in arguments.
 
 **If `--ingest <path-or-glob>` provided:**
@@ -17,7 +19,8 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs(${padded_phase}): generate context from ADR ingest" --files "${PHASE_DIR}/${padded_phase}-CONTEXT.md"
 ```
 

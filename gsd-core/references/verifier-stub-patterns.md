@@ -4,6 +4,8 @@ Detection commands and examples for Step 7 of `agents/gsd-verifier.md`.
 
 ## Detection commands
 
+Set `file` to each file under check, single-quoted with each `'` written `'\''`.
+
 ```bash
 # Debt-marker comments
 grep -n -E "TBD|FIXME|XXX" "$file" 2>/dev/null

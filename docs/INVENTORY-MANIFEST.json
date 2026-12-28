@@ -404,6 +404,7 @@
       "codex-agent-toml.cjs",
       "command-aliases.cjs",
       "command-arg-projection.cjs",
+      "command-names.generated.cjs",
       "command-roster.cjs",
       "command-routing-hub.cjs",
       "commands.cjs",
@@ -474,6 +475,7 @@
       "git-info-exclude.cjs",
       "graphify-command-router.cjs",
       "graphify.cjs",
+      "gsd-hook-call.cjs",
       "gsd-tool-dir.cjs",
       "gsd2-import.cjs",
       "handshake-serialized.cjs",
@@ -674,6 +676,7 @@
       "verify-command-grounding.cjs",
       "verify-command-router.cjs",
       "verify.cjs",
+      "watched-git.cjs",
       "workflow-fragments.cjs",
       "workstream-inventory-builder.cjs",
       "workstream-inventory.cjs",
@@ -734,11 +737,13 @@
       "help/modes/topic.md"
     ],
     "workflow_steps": [
+      "autonomous/steps/audit-routing.md",
       "autonomous/steps/converge-banner.md",
       "autonomous/steps/converge-dispatch-bg.md",
       "autonomous/steps/converge-dispatch-inline.md",
       "autonomous/steps/converge-fail-fast.md",
       "autonomous/steps/converge-loop.md",
+      "autonomous/steps/final-completion.md",
       "autonomous/steps/gap-closure.md",
       "code-review/steps/dispatch-fix.md",
       "code-review/steps/reviewer-rules.md",
@@ -755,6 +760,8 @@
       "execute-phase/steps/executor-isolation-dispatch.md",
       "execute-phase/steps/executor-progress-policy.md",
       "execute-phase/steps/gap-closure-artifacts.md",
+      "execute-phase/steps/human-needed-uat.md",
+      "execute-phase/steps/inline-run-end.md",
       "execute-phase/steps/partial-wave.md",
       "execute-phase/steps/per-plan-executor-routing.md",
       "execute-phase/steps/per-plan-worktree-gate.md",
@@ -819,8 +826,10 @@
       "review/steps/scope-select.md",
       "transition/steps/workstream-collision-check.md",
       "update/steps/channel-banner.md",
+      "verify-work/steps/artifact-check-report.md",
       "verify-work/steps/automated-ui-verification.md",
-      "verify-work/steps/mvp-uat-framing.md"
+      "verify-work/steps/mvp-uat-framing.md",
+      "verify-work/steps/uat-file-format.md"
     ],
     "workflow_detail": [
       "complete-milestone/detail/elaboration.md",
