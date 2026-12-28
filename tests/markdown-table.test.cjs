@@ -287,6 +287,31 @@ describe('ensureQuickTasksSection (#6532)', () => {
     });
   }
 
+  // An opening fence that never closes is no frontmatter, so its lines are Markdown and a heading among them counts.
+  for (const eol of ['\n', '\r\n']) {
+    const lines = (...rows) => rows.join(eol) + eol;
+    const OPEN = ['---', '### Quick Tasks Completed', 'key: 1', '', '# S'];
+    const TABLE = ['', '### Quick Tasks Completed', '', '| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|'];
+
+    test(`an unterminated frontmatter that holds the heading is not repaired: ${JSON.stringify(eol)}`, () => {
+      const input = lines(...OPEN);
+      assert.equal(ensureQuickTasksSection(input), input);
+      assert.equal(appendQuickTaskRow(input, FIELDS).ok, false);
+    });
+
+    test(`an unterminated frontmatter does not hide a section with a table: ${JSON.stringify(eol)}`, () => {
+      const input = lines(...OPEN, ...TABLE);
+      const { ok, value } = appendQuickTaskRow(ensureQuickTasksSection(input), FIELDS);
+      assert.equal(ok, true);
+      assert.ok(value.content.startsWith(input.trimEnd()));
+    });
+
+    test(`an unterminated frontmatter without the heading gets the section: ${JSON.stringify(eol)}`, () => {
+      const out = ensureQuickTasksSection(lines('---', 'key: 1', '', '# S'));
+      assert.equal(appendQuickTaskRow(out, FIELDS).ok, true);
+    });
+  }
+
   test('a file that has the section is returned as it is, a table it cannot read included', () => {
     for (const body of ['', '| Odd | Table |\n|---|---|\n', '| # | Description | Date | Commit | Status | Directory |\n|---|---|---|---|---|---|\n']) {
       const input = `# S\n\n### Quick Tasks Completed (v1.1+)\n\n${body}\n## End\n`;
