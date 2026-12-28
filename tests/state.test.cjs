@@ -27468,6 +27468,15 @@ describe('#7585: resolve the blockers state-snapshot lists', () => {
     for (const text of listed) assert.ok(result.stdout.includes(text), result.stdout);
   });
 
+  test('an explicit Blockers field still takes precedence over a section', (t) => {
+    for (const field of ['Blockers: none', '**Blockers:** none']) {
+      const project = project7458(t, settled7458(field, '', ...local));
+      const result = runGsdToolsCaptured(['state', 'get', 'Blockers', '--raw'], project.dir, env7458);
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+      assert.strictEqual(result.stdout.trim(), 'none');
+    }
+  });
+
   test('only listed matches go, and add-blocker still appends above the subheading', (t) => {
     const protectedLines = ['### Decisions', '', '- Vendor', '', '## Blockers/Concerns', '', '- Keep',
       '', '### Archive', '', '- Vendor', '', '## Blockers', '', '```', '- Vendor', '```', '<!--', '- Vendor', '-->', '- End'];
