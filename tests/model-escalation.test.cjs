@@ -122,6 +122,8 @@ test('readEscalation: an unusable record is one stderr diagnostic, an absent or 
     unusable._resetUnusableInputWarningsForTests();
     assert.deepEqual([readEscalation(root, 'gsd-executor'), unusable._unusableInputEmissionCountForTests()], [want, warnings], label);
   }
+  fs.writeFileSync(escalationFile(root, 'gsd-debugger'), JSON.stringify(expired));
+  assert.equal(readEscalation(root, 'gsd-debugger'), null, 'an unguarded agent type has no record');
 });
 
 test('guardApplies: false when the guard is off, the root config is unreadable, or the runtime has no native tier aliases; true for warn and deny on claude', (t) => {
