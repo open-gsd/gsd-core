@@ -2537,8 +2537,7 @@ function findRoadmapPhaseInContent(content: string, phaseNum: unknown, phaseSour
   const sectionEnd = nextHeading ? nextHeading.offset : content.length;
   const section = content.slice(heading.offset, sectionEnd).trim();
 
-  const goalMatch = section.match(/\*\*Goal(?:\*\*:|\*?\*?:\*\*)\s*([^\n]+)/i);
-  const goal = goalMatch ? goalMatch[1].trim() : null;
+  const goal = extractPhaseFieldMultiline(section, 'Goal');
 
   return {
     found: true,
@@ -3693,6 +3692,7 @@ export = {
   // #3641: the scope axis's phase-ENTRY predicate, exported so roadmap
   // validate's V004 document-level check routes through the same single
   // owner (and its convention gate) instead of a private inline copy.
+  extractPhaseFieldLine,
   extractPhaseFieldMultiline,
   hasPhaseEntries,
   isPhaseEntryHeading,
@@ -3730,6 +3730,20 @@ export = {
 };
 
 
+// A value must start on the label line, even when it can wrap. Keep the
+// colon optional for the older Goal and Requirements forms.
+function matchPhaseField(section: string, label: string): RegExpMatchArray | null {
+  const colon = label === 'Mode' || label === 'Depends on' ? ':' : ':?';
+  return section.match(new RegExp(
+    '^[ \\t]*\\*\\*' + label + '(?::\\*\\*|\\*\\*[ \\t]*' + colon + ')([^\\r\\n]*)',
+    'im',
+  ));
+}
+
+function extractPhaseFieldLine(section: string, label: 'Mode' | 'Depends on'): string | null {
+  return matchPhaseField(section, label)?.[1].trim() || null;
+}
+
 /**
  * #4731 — extract a bold-labeled phase field (Goal, Requirements, ...) reading
  * past hard-wrapped continuation lines. The roadmapper soft-wraps long fields
@@ -3737,23 +3751,16 @@ export = {
  * Goal/Requirements. Stops at: another `**Field**` label line, a blank line,
  * or any heading. Wrapped lines are trimmed and joined with single spaces; a
  * single-line field is returned unchanged (trimmed). Returns null when the
- * label is absent.
+ * label is absent or empty.
  */
 function extractPhaseFieldMultiline(section: string, label: string): string | null {
-  // #2769 label shapes: `**X:**`, `**X**:`, and the spaced `**X** :`.
-  // #4837: anchored to line start (`^[ \t]*`, `m` flag) so an inline
-  // `**Label**` mention embedded in an EARLIER field's own body text cannot
-  // shadow the real field's own declaration line. `[ \t]*` (not `\s*`) keeps
-  // the anchor scoped to same-line leading whitespace under the `m` flag.
-  const labelRe = new RegExp(
-    '^[ \\t]*\\*\\*' + label + '(?::\\*\\*|\\*\\*\\s*:?)\\s*([^\\n]+)',
-    'im',
-  );
-  const match = section.match(labelRe);
+  const match = matchPhaseField(section, label);
   if (!match) return null;
   const startIdx = match.index ?? 0;
   const after = section.slice(startIdx + match[0].length);
   const firstLine = match[1].trim();
+  if (!firstLine) return null;
+  if (label === 'Requirements' && /^TBD$/i.test(firstLine)) return firstLine;
   // #4837 (isolated-review finding): the continuation loop's fence-stop check
   // only ever sees lines AFTER the label's own line — a fence opener on the
   // SAME line as the label (`**Requirements:** ```js`) was invisible to it,
@@ -3777,7 +3784,7 @@ function extractPhaseFieldMultiline(section: string, label: string): string | nu
     // #4837: case-insensitive label-start character class — a
     // lowercase-first-letter label (`**requirements:**`) is as much a field
     // boundary as a capitalized one.
-    if (/^\s*\*\*[A-Za-z][A-Za-z ]*:?(\*\*)?:?\s/.test(raw)) break;
+    if (/^\s*\*\*[A-Za-z][A-Za-z ]*:?(\*\*)?:?(?:\s|$)/.test(raw)) break;
     if (/^\s*#{1,4}\s/.test(raw)) break;
     if (/^\s*\|/.test(raw)) break;
     // #4837: a fenced code block opener stops the scan — folding fence

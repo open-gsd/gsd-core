@@ -258,8 +258,7 @@ function searchPhaseInContent(content: string, escapedPhase: string, phaseNum: s
 
   // Mode: vertical-MVP slice mode flag. Lowercased + trimmed for canonical
   // comparison; unrecognized values are preserved verbatim for forward-compat.
-  const modeMatch = section.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i);
-  const mode = modeMatch ? modeMatch[1].trim().toLowerCase() : null;
+  const mode = roadmapParserModule.extractPhaseFieldLine(section, 'Mode')?.toLowerCase() ?? null;
 
   // Extract success criteria as structured array. A criterion may wrap onto extra
   // indented lines (no `N.` prefix); those continuations must fold INTO their
@@ -557,8 +556,8 @@ function collectAnalyzePhases(
     };
 
     const goal = field((text) => roadmapParserModule.extractPhaseFieldMultiline(text, 'Goal'));
-    const mode = field((text) => text.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i)?.[1].trim().toLowerCase() ?? null);
-    const depends_on = field((text) => text.match(/\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i)?.[1].trim() ?? null);
+    const mode = field((text) => roadmapParserModule.extractPhaseFieldLine(text, 'Mode'))?.toLowerCase() ?? null;
+    const depends_on = field((text) => roadmapParserModule.extractPhaseFieldLine(text, 'Depends on'));
 
     // Check completion on disk
     const lookup = resolvePhaseDirectoryLookup(ctx, phaseNum, undefined, directoryContext);

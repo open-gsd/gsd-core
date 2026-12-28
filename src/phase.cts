@@ -518,8 +518,7 @@ function getRoadmapModeForPhase(ctx: ProjectContext, phaseNum: string): string |
       ? sectionStart + headerMatchLength + (nextHeader.index as number)
       : content.length;
     const section = content.slice(sectionStart, sectionEnd);
-    const modeMatch = section.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i);
-    if (modeMatch) return modeMatch[1].trim().toLowerCase();
+    return roadmapParserMod.extractPhaseFieldLine(section, 'Mode')?.toLowerCase() ?? null;
   }
 
   return null;
