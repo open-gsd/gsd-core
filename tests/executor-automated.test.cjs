@@ -532,21 +532,24 @@ describe('#6216: Windows paths, in the spelling Git Bash uses and with a drive l
     for (const flag of ['', '-P ']) assert.match(String(scanCommand(`cd ${flag}//gsd-test.invalid/share && ls`, roots())), LEAVES);
     scanCommand('ls && cd scripts', roots());
     assert.ok(looked.length > 0, 'the lookups are seen');
-    assert.deepEqual(looked.filter((p) => p.includes('gsd-test.invalid')), []);
+    assert.deepEqual(looked.filter((p) => p.toLowerCase().includes('gsd-test.invalid')), []);
   });
 
   test('judges the checkouts’ own shares, in any letter case', (t) => {
     const [main, worktree] = ['\\\\gsd-test.invalid\\m\\main', '\\\\gsd-test.invalid\\w\\wt'];
     // The network answers from here, in any letter case as a share does: a link in the worktree to the main checkout, and nothing else.
+    const link = `${worktree}\\link`.toLowerCase();
     t.mock.method(fs.realpathSync, 'native', (p) => {
-      if (path.normalize(p).toLowerCase() === `${worktree}\\link`) return main;
+      if (path.normalize(p).toLowerCase() === link) return main;
       throw new Error('ENOENT');
     });
     t.mock.method(fs, 'readlinkSync', () => { throw new Error('ENOENT'); });
     const judged = (command) => scanCommand(command, { main, worktree });
-    for (const host of ['//gsd-test.invalid', '//GSD-TEST.INVALID', '\\\\?\\UNC\\gsd-test.invalid']) {
+    for (const host of ['//gsd-test.invalid', '//GSD-TEST.INVALID', '\\\\?\\UNC\\gsd-test.invalid', '\\\\?\\UNC\\GSD-TEST.INVALID']) {
       assert.match(String(judged(`cat '${host}/m/main/x'`)), LEAVES, host);
+      assert.match(String(judged(`cat '${host}/M/MAIN/x'`)), LEAVES, host);
       assert.match(String(judged(`cd '${host}/w/wt/link' && ls`)), LEAVES, host);
+      assert.match(String(judged(`cd '${host}/W/WT/LINK' && ls`)), LEAVES, host);
       assert.equal(judged(`cd '${host}/w/wt/scripts' && ls`), null, host);
       assert.equal(judged(`cat '${host}/other/main/x'`), null, host);
     }
