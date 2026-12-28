@@ -9,6 +9,9 @@
  * - "phaseDirectoryOptions: the escaped-root marker skip is opt-in (#6746)"
  * - "find-phase, phase-plan-index and roadmap analyze ignore the escaped-root skip (#6746)"
  * - "planning inspect opens no file outside the planning directory (#6746)"
+ *
+ * The #7392 describe needs file names holding a control character, which Windows cannot create; the
+ * #7392 test after it creates a link and is skipped there too.
  */
 
 const { test, describe, beforeEach, afterEach } = require('node:test');
@@ -20,7 +23,7 @@ const phaseLocator = require('../gsd-core/bin/lib/phase-locator.cjs');
 const planningSnapshot = require('../gsd-core/bin/lib/planning-snapshot.cjs');
 const planningInspect = require('../gsd-core/bin/lib/planning-inspect.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
-const { runGsdTools, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { runGsdTools, runGsdToolsCaptured, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
 
 // Symlink creation needs privilege on Windows; the symlinked-phases fixtures are skipped there.
 const WIN32_SKIP = process.platform === 'win32' ? 'symlink creation needs privilege on Windows' : false;
@@ -410,4 +413,78 @@ describe('planning inspect opens no file outside the planning directory (#6746)'
     assert.deepEqual(unread.perPhaseOrphanSummaries, { value: [], scope: 'unreadable' });
     assert.deepEqual(unread.perPhaseWaveMissingPlans, { value: [], scope: 'unreadable' });
   });
+});
+
+// ─── #7392: a file name is repository content, so no message prints its control characters ────
+describe('#7392: gate messages and control characters in file names', {
+  skip: process.platform === 'win32' ? 'Windows rejects control characters in file names' : false,
+}, () => {
+  test('verify phase-completeness and state advance-plan replace them', (t) => {
+    const tmpDir = createTempProject('gsd-7392-names-');
+    t.after(() => cleanup(tmpDir));
+    const planning = path.join(tmpDir, '.planning');
+    const phaseDir = path.join(planning, 'phases', '01-demo');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## Phase Details\n\n### Phase 1: Demo\n**Goal**: demo\n');
+    fs.writeFileSync(
+      path.join(planning, 'STATE.md'),
+      '---\nstatus: executing\n---\n\n# Project State\n\n## Current Position\n\nPhase: 1\nPlan: 2 of 2\nStatus: Executing\nLast activity: 2026-01-01\n',
+    );
+    const write = (name, status) => fs.writeFileSync(path.join(phaseDir, name), `---\n${status}\n---\n`);
+    write('01-01-a\u001bb-PLAN.md', 'wave: 1');
+    write('01-01-a\u001bb-SUMMARY.md', 'status: blocked');
+    write('01-02-c\u001bd-PLAN.md', 'wave: 2');
+    write('01-09-e\u001bf-SUMMARY.md', 'status: complete');
+
+    const verdict = JSON.parse(runGsdTools(['verify', 'phase-completeness', '1'], tmpDir).output);
+    const messages = [...verdict.errors, ...verdict.warnings].join('\n');
+    assert.match(messages, /01-01-a\?b-PLAN\.md/);
+    assert.match(messages, /01-02-c\?d-PLAN\.md/);
+    assert.match(messages, /01-09-e\?f-SUMMARY\.md/);
+    assert.ok(!messages.includes('\u001b'), messages);
+
+    const advance = runGsdToolsCaptured(['state', 'advance-plan'], tmpDir);
+    assert.match(advance.stderr, /01-01-a\?b-PLAN\.md/);
+    assert.ok(!advance.stderr.includes('\u001b'), advance.stderr);
+  });
+
+  test('state advance-plan escapes the phase directory name', (t) => {
+    const tmpDir = createTempProject('gsd-7392-dirname-');
+    t.after(() => cleanup(tmpDir));
+    const planning = path.join(tmpDir, '.planning');
+    const phaseDir = path.join(planning, 'phases', '01-de\u009bmo');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## Phase Details\n\n### Phase 1: Demo\n**Goal**: demo\n');
+    fs.writeFileSync(
+      path.join(planning, 'STATE.md'),
+      '---\nstatus: executing\n---\n\n# Project State\n\n## Current Position\n\nPhase: 1\nPlan: 1 of 1\nStatus: Executing\nLast activity: 2026-01-01\n',
+    );
+    fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '---\nwave: 1\n---\n');
+
+    const advance = runGsdToolsCaptured(['state', 'advance-plan'], tmpDir);
+    assert.ok(advance.stderr.includes('01-de\\u009bmo'), advance.stderr);
+    assert.ok(!advance.stderr.includes('\u009b'), 'no raw C1 control');
+  });
+});
+
+test('#7392: a plans link that leads nowhere is a directory that cannot be listed', { skip: WIN32_SKIP }, (t) => {
+  const tmpDir = createTempProject('gsd-7392-link-');
+  t.after(() => cleanup(tmpDir));
+  const planning = path.join(tmpDir, '.planning');
+  const phaseDir = path.join(planning, 'phases', '01-demo');
+  fs.mkdirSync(phaseDir, { recursive: true });
+  fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## Phase Details\n\n### Phase 1: Demo\n**Goal**: demo\n');
+  fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '---\nwave: 1\n---\n');
+  fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), '---\nstatus: complete\n---\n');
+  try {
+    fs.symlinkSync(path.join(tmpDir, 'gone'), path.join(phaseDir, 'plans'));
+  } catch (err) {
+    if (err.code === 'EPERM' || err.code === 'ENOSYS') { t.skip('symlinks unavailable'); return; }
+    throw err;
+  }
+  const index = JSON.parse(runGsdTools(['phase-plan-index', '1', '--json'], tmpDir).output);
+  assert.strictEqual(Object.hasOwn(index, 'completion'), false);
+  const gate = runGsdTools(['--json-errors', 'phase', 'complete', '1'], tmpDir);
+  assert.strictEqual(gate.success, false);
+  assert.strictEqual(JSON.parse(gate.error).reason, 'phase_plan_coverage_incomplete', gate.error);
 });

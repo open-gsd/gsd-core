@@ -4,6 +4,9 @@
 
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #6511: the post-merge build/test gate ran against the main checkout's pre-merge `node_modules`. After a wave
  * merged a plan that changed the lockfile, the build and tests failed on missing modules that describe the

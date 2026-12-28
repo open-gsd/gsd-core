@@ -729,7 +729,7 @@ describe('capability gate dispatch — manifest input is validated before shell 
       `${found.length} (${found.join(', ')}). A near-zero count means SHELL_INTERPOLATED_QUERY no ` +
       'longer matches the deployed form and this whole section is passing vacuously.',
     );
-    for (const expected of ['execute-phase/steps/verify-phase-goal.md', 'plan-phase.md', 'ship.md', 'verify-work.md']) {
+    for (const expected of ['execute-phase/steps/verify-phase-goal.md', 'plan-phase/steps/plan-post-gates.md', 'ship.md', 'verify-work.md']) {
       assert.ok(found.includes(expected), `${expected} must be in the dispatch family, got ${found.join(', ')}`);
     }
   });

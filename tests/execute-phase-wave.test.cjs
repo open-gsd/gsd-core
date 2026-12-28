@@ -1407,7 +1407,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the rule keeps its strictness, scoped to the read that finds the dependencies complete');
     assert.match(text, /the run stops at the waiting condition when nothing is ready, at step 1 or at a refresh/,
       'the fail-closed paragraph must not read as "a not-ready plan ends the run"');
-    assert.match(text, /A run that executes its plans inline \(`--interactive`, or Copilot's `COPILOT_SEQUENTIAL`\) makes no later read, so there a not-ready plan waits for the next run/,
+    assert.match(text, /A run that executes its plans inline \(`--interactive`, or Copilot's `COPILOT_SEQUENTIAL`\) reads the index again only to end \(`execute-phase\/steps\/inline-run-end\.md`\), so there a not-ready plan waits for the next run/,
       'an inline run never reads wave-refresh.md, so the gate must not promise it that read');
   });
 
@@ -1677,7 +1677,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const auto = flat(read(path.join(WORKFLOWS, 'autonomous.md')));
     // step 1's `exit-blocked` and `exit-not-ready` print no `Execution Stopped` heading, and a retry of a stopped phase can end in either
     const reports = 'is headed `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors';
-    const stop = auto.indexOf(`If execute-phase stopped before verification, go to handle_blocker with its report instead of running 3c.5 and 3d. Such a report ${reports}.`);
+    const stop = auto.indexOf('When execute-phase returns here, apply 3a\'s execute-phase stop rule: if it stopped before verification (`Execution Stopped`, stuck or waiting), go to handle_blocker with that report; no 3c.5 or 3d.');
     assert.ok(stop > auto.indexOf('**3c. Execute**') && stop < auto.indexOf('**3c.5. Code Review and Fix**'),
       'autonomous reads the stop after it executes and before it reviews and fixes a phase with incomplete plans');
     const gap = flat(read(path.join(WORKFLOWS, 'autonomous', 'steps', 'gap-closure.md')));
@@ -1685,9 +1685,9 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.ok(gapStop > gap.indexOf('Re-execute:') && gapStop < gap.indexOf('Re-read verification status:'),
       'a stopped gap closure must not read the verification status an earlier run left');
     // plan-phase launches execute-phase itself under --auto and `workflow.auto_advance`, so each step that runs it reads the stop too
-    const discussed = auto.indexOf('If that chain ran execute-phase and it stopped before verification (3c names the reports), go to handle_blocker with its report and execute (3c) as the failed step.');
+    const discussed = auto.indexOf('If an execute-phase run stopped before verification (`Execution Stopped`, stuck or waiting), here or after 3b or 3c: go to handle_blocker with that report, with 3c as the failed step; no rerun, 3c.5 or 3d.');
     assert.ok(discussed >= 0 && discussed < auto.indexOf('**3a.5. UI Design Contract'), 'after the interactive discuss chain');
-    const planned = auto.indexOf('If plan-phase went on to run execute-phase (`workflow.auto_advance`) and it stopped before verification (3c names the reports), go to handle_blocker with its report and execute (3c) as the failed step, instead of executing the phase again');
+    const planned = auto.indexOf('If plan-phase\'s chain ran execute-phase and that stopped before verification (`Execution Stopped`, stuck or waiting), go to handle_blocker with that report; do not go on to 3c.');
     assert.ok(planned > discussed && planned < auto.indexOf('**3c. Execute**'), 'after plan-phase, before 3c would execute the phase again');
     assert.match(gap.substring(0, gap.indexOf('Re-execute:')), /If it went on to run execute-phase and that run stopped as described below, go to handle_blocker with its report and the re-execute step below as the failed step\./,
       'handle_blocker re-runs the failed step, and a partly executed phase must not be planned again');
@@ -1783,8 +1783,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(rule, /headed `## Phase \{X\}: \{Name\} Execution Stopped`, those last two words in English whatever `response_language` is/,
       'the heading row 19 has the callers look for');
     assert.match(rule, /present the footer of `wave-refresh\.md` § When the run stops, and exit\./, 'the how-to sends the user to the command there');
-    assert.match(rule, /A run that has `--wave` or executes its plans inline, and skipped such a plan, ends the same way after its other plans, before `aggregate_results`, instead of reporting a finished wave or going on to verification\. Only a plan that the run's filters keep counts: with `--wave 1`, one skipped in wave 3 does not end the run this way\./,
-      'an inline run makes no later read that would find the plan incomplete, and aggregate_results prints "Execution Complete"');
+    assert.match(rule, /A run that has `--wave` and skipped such a plan ends the same way after its other plans, before `aggregate_results`, instead of reporting a finished wave or going on to verification\. A run that executes its plans inline, with `--wave` or without, reads `execute-phase\/steps\/inline-run-end\.md` after its other plans instead: it finds such a plan incomplete and names it\. Only a plan that the run's filters keep counts: with `--wave 1`, one skipped in wave 3 does not end the run this way\./,
+      'aggregate_results prints "Execution Complete", so neither run may reach it with such a plan left');
     assert.match(flat(stepBlock(workflow(), 'execute_waves')), /## Wave \{N\} Complete/, 'control: the heading the next rule replaces');
     assert.match(rule, /step 6 of `execute_waves` does not call such a plan's wave complete: it prints `## Wave \{N\}: \{skipped plan ids\} not done` in place of `## Wave \{N\} Complete`\./);
     // partial-wave.md is the last file a --wave run reads, so it must not call that wave finished.
@@ -1793,8 +1793,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(ending, /skipped a plan of wave \{WAVE_FILTER\} for its external job, or because the user chose to `mark-and-skip` it\*\* \(with `--gaps-only`, only a plan that filter keeps counts\): the wave is not finished, so neither case below applies\. The run ends by the rule in `gsd-core\/workflows\/execute-phase\/steps\/ready-wave-gate\.md`\. - Do NOT run phase verification - Do NOT mark the phase complete in ROADMAP\/STATE - Name each skipped plan with its reason, in the report headed `Execution Stopped`/);
     assert.ok(!/finished successfully/.test(ending));
     assert.match(flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md'))),
-      /3\. After all plans: proceed to verification \(same as normal mode\), unless step 1 skipped a plan for its external job or for `mark-and-skip`: that run ends as `gsd-core\/workflows\/execute-phase\/steps\/ready-wave-gate\.md` says/);
-    assert.match(flat(stepBlock(workflow(), 'check_interactive_mode')), /After all plans, proceed to verification as normal/, 'control: what the rule overrides');
+      /3\. After the last plan, read `execute-phase\/steps\/inline-run-end\.md`: it names the plans left incomplete, or goes on to verification \(same as normal mode\) when none is\./);
+    assert.match(flat(stepBlock(workflow(), 'check_interactive_mode')), /After the last plan, or on a stop, read `execute-phase\/steps\/inline-run-end\.md`\./);
   });
 
   test('#5966 row 28: a refresh does not delegate a plan again after the user chose skip', () => {
@@ -1817,9 +1817,9 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'without the report the callers see neither a verified phase nor `Execution Stopped`');
     assert.match(text, /from `cross_ai_delegation` when delegation leaves `execute_waves` no plan to run or the user aborts it\./);
     const branches = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
-    assert.match(branches, /- \*\*abort\*\* — stop execution entirely, preserve state for resume\. A run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops in `gsd-core\/workflows\/execute-phase\/steps\/wave-refresh\.md`, which prints its report/,
+    assert.match(branches, /- \*\*abort\*\* — stop execution entirely, preserve state for resume\. A run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops in `gsd-core\/workflows\/execute-phase\/steps\/wave-refresh\.md`, which prints its report \(#5966\)\. In an inline run, read `execute-phase\/steps\/inline-run-end\.md` at once\./,
       'the abort choice is read here, so this is where it has to say how the run ends');
-    assert.match(flat(gate()), /On \*\*abort\*\*, a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops of `wave-refresh\.md`, which prints its report\./,
+    assert.match(flat(gate()), /On \*\*abort\*\*, a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops of `wave-refresh\.md`, which prints its report\. An inline run reads `execute-phase\/steps\/inline-run-end\.md` at once\./,
       'elaboration.md is not read when workflow.compact_content is on; the gate is');
   });
 
@@ -2185,12 +2185,12 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
   }
 
   /** One of the two reads above, filled in as the orchestrator does and run in a shell of its own. */
-  function runHostRead([file, assigned], proj, { args = '1', gsdRun = REAL_GSD_RUN, env = {} } = {}) {
-    const script = [gsdRun, fillFence(hostReadFence(file, assigned), { phase: '1', args })].join('\n');
-    return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...REFRESH_ENV, ...env } }), `${path.basename(file)} read`);
+  function runHostRead([file, assigned], proj, { gsdRun = REAL_GSD_RUN, bound = "GSD_WS='' PHASE_NUMBER='1'" } = {}) {
+    const script = [gsdRun, bound, hostReadFence(file, assigned)].join('\n');
+    return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), `${path.basename(file)} read`);
   }
 
-  test('the step 1 read and the --wave re-read take the workstream and phase from the command, not an earlier shell', (t) => {
+  test('the step 1 read and the --wave re-read take the workstream their shell names, and stop when it names none', (t) => {
     const proj = refreshFixture(t);
     const wsPhase = path.join(proj, '.planning', 'workstreams', 'other', 'phases', '01-alpha');
     fs.mkdirSync(wsPhase, { recursive: true });
@@ -2202,8 +2202,11 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
         assert.equal(r.exitCode, 0, `${name}: ${r.stderr}`);
         return JSON.parse(r.stdout).plans.map((plan) => plan.id);
       };
-      assert.deepEqual(ids({ args: '1 --ws other' }), ['01-02'], `${name} reads the workstream --ws names`);
-      assert.deepEqual(ids({ env: { GSD_WS: '--ws other', PHASE_NUMBER: '9' } }), ['01-01'], `${name} reads no value left in the environment`);
+      assert.deepEqual(ids({ bound: "GSD_WS='--ws other' PHASE_NUMBER='1'" }), ['01-02'], `${name} reads the workstream GSD_WS names`);
+      assert.deepEqual(ids(), ['01-01'], `${name} reads the project's own plans when GSD_WS is empty`);
+      const unset = runHostRead(read, proj, { bound: "PHASE_NUMBER='1'" });
+      assert.notEqual(unset.exitCode, 0, `${name} stops when no line gave GSD_WS a value`);
+      assert.equal(unset.stdout, '', `${name} prints no index then`);
     }
   });
 
@@ -2316,6 +2319,7 @@ function runFence(proj, phaseDir, testExit, wavePlanIds = '01-01 01-02') {
   const requirementsPath = path.join(proj, '.planning', 'REQUIREMENTS.md');
   const script = [
     `gsd_run() { node '${POST_WAVE_TOOLS}' "$@"; }`,
+    "GSD_WS=''", // the assignment the fence's guard asks for; no workstream here
     `jq() { node -e '${JQ_STUB.replace(/'/g, "'\\''")}' -- "$@"; }`,
     `TEST_EXIT=${testExit} PHASE_DIR='${phaseDir}' PHASE_NUMBER=1 N=1`,
     fenceOf().split('{requirements_path}').join(requirementsPath).split('{completed_plan_ids}').join(wavePlanIds),
@@ -2436,7 +2440,8 @@ const BEFORE = '2026-03-10T09:00:00Z';
 /** The fence as the orchestrator runs it: `{plan_padded}` substituted, the orchestrator's own variables set. */
 function runProbe(proj, { dispatchTs = DISPATCH, plan = '01', phase = '08', gsdRun = null, fence = probeFence() } = {}) {
   const run = gsdRun ?? `gsd_run() { node '${STALL_TOOLS}' "$@"; }`;
-  const script = [run, `DISPATCH_TS='${dispatchTs}' PHASE_NUMBER='${phase}'`, fence.split('{plan_padded}').join(plan), 'printf "%s" "$LAST_PLAN_COMMIT"'].join('\n');
+  // GSD_WS: the assignment the fence's guard asks for; no workstream here.
+  const script = [run, `GSD_WS='' DISPATCH_TS='${dispatchTs}' PHASE_NUMBER='${phase}'`, fence.split('{plan_padded}').join(plan), 'printf "%s" "$LAST_PLAN_COMMIT"'].join('\n');
   const r = spawnStall('bash', ['-c', script], { cwd: proj, encoding: 'utf8', timeout: STALL_TIMEOUT_MS });
   assert.equal(r.status, 0, `the probe must run clean: ${r.stderr}`);
   return r.stdout.trim();

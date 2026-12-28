@@ -446,7 +446,7 @@ describe('portability-vocab drift guard', () => {
 
     // Collect every top-level function-declaration AND const/let/var name defined
     // in the installer (path helpers may be `function foo(){}` OR a const import
-    // like `const computePathPrefix = runtimeArtifactConversion._computePathPrefix`).
+    // like `const computePathPrefix = runtimeArtifactConversion.computePathPrefix`).
     const defined = new Set();
     for (const node of ast.body) {
       if (node.type === 'FunctionDeclaration' && node.id) defined.add(node.id.name);

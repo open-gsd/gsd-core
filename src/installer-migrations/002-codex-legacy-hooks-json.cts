@@ -63,11 +63,12 @@ function isStructurallyEmpty(value: JsonValue): boolean {
   return true;
 }
 
-function isManagedCodexHookCommand(command: unknown, configDir: string): boolean {
-  return isManagedHookCommand(command, {
+function isManagedCodexHookCommand(hook: { [key: string]: JsonValue }, configDir: string): boolean {
+  return isManagedHookCommand(hook['command'], {
     surface: 'codex-hooks-json',
     includeLegacyAliases: true,
     configDir,
+    args: Array.isArray(hook['args']) ? hook['args'] : undefined,
   });
 }
 
@@ -86,8 +87,7 @@ function pruneLegacyCodexHooksJsonValue(value: JsonValue, configDir: string): Pr
 
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const valueObj = value as Record<string, JsonValue>;
-    const command = valueObj['command'];
-    if (isManagedCodexHookCommand(command, configDir)) {
+    if (isManagedCodexHookCommand(valueObj, configDir)) {
       return { value: null, changed: true };
     }
 

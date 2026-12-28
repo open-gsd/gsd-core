@@ -13,6 +13,9 @@
  * CONTRIBUTING.md "no-source-grep" testing standard.
  */
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

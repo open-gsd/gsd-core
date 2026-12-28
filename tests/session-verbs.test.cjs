@@ -361,6 +361,93 @@ describe('session verbs', () => {
         assert.equal(out.status.before, out.status.after);
         assert.match(state(), /^status: executing$/m);
       });
+
+      // #7459: session-resume takes STATE.md's lock twice, to record the session and then to repair the status.
+      const projection = () => require('../gsd-core/bin/lib/shell-command-projection.cjs');
+      /** Every STATE.md write from the second on goes through `change`: the second one is the repair's. */
+      function onRepairWrite(change) {
+        const real = projection().platformWriteSync;
+        let writes = 0;
+        mock.method(projection(), 'platformWriteSync', (file, content, options) => {
+          if (!String(file).endsWith('STATE.md') || (writes += 1) < 2) return real(file, content, options);
+          return real(file, change(content), options);
+        });
+      }
+      const ready = () => {
+        fs.writeFileSync(path.join(planning, 'STATE.md'), legacy('Status: Executing'));
+        put('HANDOFF.s1.json', {});
+      };
+      function assertLeftPaused(out) {
+        assert.equal(out.recorded, true);
+        assert.equal(out.status.cleared, false);
+        assert.equal(typeof out.status.reason, 'string');
+        assert.match(state(), /^status: paused$/m);
+        assert.match(state(), /Session resumed/);
+        assert.equal(exists('HANDOFF.s1.json'), false);
+      }
+
+      test('#7459 row 23: a `Paused At` written before the repair takes the lock keeps the pause', () => {
+        ready();
+        const real = fs.openSync;
+        let locks = 0;
+        mock.method(fs, 'openSync', (file, ...rest) => {
+          if (String(file).endsWith('STATE.md.lock') && (locks += 1) === 2) {
+            fs.writeFileSync(path.join(planning, 'STATE.md'), state().replace('Status: Executing', 'Status: Executing\nPaused At: 2026-01-02'));
+          }
+          return real.call(fs, file, ...rest);
+        });
+        assertLeftPaused(resume(['--session', 's1']));
+      });
+
+      test('#7459 row 24: a repair whose write does not land -> exit 0, session recorded, handoff consumed, reason', () => {
+        ready();
+        onRepairWrite((content) => content.replace(/^status: executing$/m, 'status: paused'));
+        assertLeftPaused(resume(['--session', 's1']));
+      });
+
+      test('#7459 row 24: a repair whose write throws -> exit 0, session recorded, handoff consumed, reason', () => {
+        ready();
+        onRepairWrite(() => { throw Object.assign(new Error('ENOSPC: simulated'), { code: 'ENOSPC' }); });
+        assertLeftPaused(resume(['--session', 's1']));
+      });
+
+      test('#7459 row promise-1: a repair whose sync adds a key -> exit 0, refused, the key named', () => {
+        ready();
+        const openSync = fs.openSync;
+        let locks = 0;
+        mock.method(fs, 'openSync', (file, ...rest) => {
+          if (String(file).endsWith('STATE.md.lock')) locks += 1;
+          return openSync.call(fs, file, ...rest);
+        });
+        // Under the repair's lock, the first two texts normalized that differ from the file are the write's own.
+        const normalize = projection().normalizeContent;
+        let seen = 0;
+        mock.method(projection(), 'normalizeContent', (file, content, options) => {
+          const stray = locks === 2 && String(file).endsWith('STATE.md') && content !== options?.prior && (seen += 1) <= 2;
+          return normalize(file, stray ? content.replace(/^status: executing$/m, 'status: executing\nrisk_level: high') : content, options);
+        });
+        const out = resume(['--session', 's1']);
+        assertLeftPaused(out);
+        assert.match(out.status.reason, /refused.*risk_level/);
+        assert.doesNotMatch(state(), /risk_level/);
+      });
+
+      test('#7459 row 24: a repair that reads back different -> the status the file holds, with a reason', () => {
+        ready();
+        onRepairWrite((content) => `${content}added by another writer\n`);
+        const out = resume(['--session', 's1']);
+        assert.match(state(), /^status: executing$/m);
+        assert.deepEqual([out.status.after, out.status.cleared], ['executing', true]);
+        assert.match(out.status.reason, /written.*differed/);
+      });
+
+      test('#7459 row 24c: a repair that succeeds -> cleared:true from the file', () => {
+        ready();
+        const out = resume(['--session', 's1']);
+        assert.deepEqual(out.status, { before: 'paused', after: 'executing', cleared: true });
+        assert.match(state(), /^status: executing$/m);
+        assert.equal(exists('HANDOFF.s1.json'), false);
+      });
     });
   });
 

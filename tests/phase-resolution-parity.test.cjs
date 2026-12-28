@@ -951,12 +951,12 @@ describe('#7254 each lookup keeps its own order and failure policy', () => {
     .includes('audit_acknowledged'));
 
   for (const [label, flags, expected] of [
-    ['active', [], ['phases/01-alpha']],
-    ['archived', ['--archived-milestone', 'v1.1'], ['milestones/v1.1-phases/01-alpha']],
+    ['active', ['--phase', '01-alpha'], ['phases/01-alpha']],
+    ['archived', ['--phase', '01', '--archived-milestone', 'v1.1'], ['milestones/v1.1-phases/01-alpha']],
   ]) {
     test(`audit acknowledge picks the target its milestone names (${label})`, (t) => {
       const root = auditProject(t);
-      const out = runJson([...ACKNOWLEDGE, '--phase', '01', ...flags], root);
+      const out = runJson([...ACKNOWLEDGE, ...flags], root);
       assert.strictEqual(out.acknowledged, true);
       assert.deepStrictEqual(marked(root), expected);
     });
@@ -965,6 +965,7 @@ describe('#7254 each lookup keeps its own order and failure policy', () => {
   for (const [label, flags] of [
     ['unknown milestone', ['--phase', '01', '--archived-milestone', 'v9.9']],
     ['unpadded phase', ['--phase', '1']],
+    ['a number two folders share', ['--phase', '01']],
   ]) {
     test(`audit acknowledge picks the target its milestone names (${label}: none)`, (t) => {
       const root = auditProject(t);

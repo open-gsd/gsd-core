@@ -1,4 +1,7 @@
 <step name="dispatch_fix">
+From the caller: `PHASE_ARG`, `FIX_FLAG`, `FIX_ALL`, `FIX_AUTO`.
+Write their values into the block below: shell variables do not survive between blocks.
+
 If the `--fix` flag was passed (`FIX_FLAG=true`), delegate to the `code-review-fix.md` workflow
 to auto-apply findings from the REVIEW.md that was just written (or that already existed).
 
@@ -24,17 +27,21 @@ if [ "$FIX_FLAG" = "true" ]; then
     FIX_ARGS="${FIX_ARGS} --auto"
   fi
 
-  # Load and execute the code-review-fix workflow.
-  # The fix workflow is the canonical implementation for all fix logic:
-  # gsd-code-fixer agent dispatch, --auto iteration loop, REVIEW-FIX.md commit,
-  # and result presentation. Do not duplicate that logic here.
-  Workflow(workflow="gsd-core/workflows/code-review-fix.md", args="${FIX_ARGS}")
-
-  # Exit after fix workflow completes — present_results is for review-only output.
-  # The fix workflow has its own present_results step.
-  # Exit workflow.
+  echo "fix_args: ${FIX_ARGS}"
 fi
 ```
+
+If `FIX_FLAG` is `true`, then load and execute the code-review-fix workflow with those arguments.
+The fix workflow is the canonical implementation for all fix logic: gsd-code-fixer agent dispatch,
+the `--auto` iteration loop, the REVIEW-FIX.md commit and result presentation. Do not duplicate that
+logic here.
+
+```text
+Workflow(workflow="gsd-core/workflows/code-review-fix.md", args="${FIX_ARGS}")
+```
+
+Exit the workflow after the fix workflow completes: `present_results` is for review-only output, and
+the fix workflow has its own `present_results` step.
 
 If `FIX_FLAG` is false, skip this step entirely and proceed to `present_results`.
 </step>

@@ -103,7 +103,7 @@ describe('verify-work.md — auto-transition after UAT passes with 0 issues', ()
     const statusIdx = content.indexOf('VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR"');
     const humanNeededIdx = content.indexOf('if [ "$VERIFICATION_STATUS_VALUE" = "human_needed" ]; then');
     const setPassedIdx = content.indexOf('gsd_run query frontmatter.set "$VERIFICATION_FILE" --field status --value passed');
-    const predicateIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification)');
+    const predicateIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification ${GSD_WS:+--ws=${GSD_WS##* }})');
 
     assert.ok(statusIdx !== -1, 'verify-work.md must inspect canonical verification status');
     assert.ok(humanNeededIdx > statusIdx, 'status=passed promotion must be restricted to human_needed');
@@ -115,7 +115,7 @@ describe('verify-work.md — auto-transition after UAT passes with 0 issues', ()
   test('stale verification blocks before phase transition', () => {
     const content = fs.readFileSync(VERIFY_WORK, 'utf-8');
     const staleIdx = content.indexOf(STALE_ARM_ANCHOR);
-    const predicateIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification)');
+    const predicateIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification ${GSD_WS:+--ws=${GSD_WS##* }})');
     const transitionIdx = content.indexOf('transition.md');
 
     assert.ok(staleIdx !== -1, 'verify-work.md must stop on stale verification');
@@ -145,7 +145,7 @@ describe('verify-work.md — canonicalize flip is gated by the UAT predicate (#4
     const content = fs.readFileSync(VERIFY_WORK, 'utf-8');
     const humanNeededIdx = content.indexOf('if [ "$VERIFICATION_STATUS_VALUE" = "human_needed" ]; then');
     // #5118: stderr is kept (no 2>/dev/null) — a hard error must surface.
-    const precheckIdx = content.indexOf('UAT_PRECHECK=$(gsd_run phase uat-passed "{phase}" --uat-only)');
+    const precheckIdx = content.indexOf('UAT_PRECHECK=$(gsd_run phase uat-passed "{phase}" --uat-only ${GSD_WS:+--ws=${GSD_WS##* }})');
     const flipGuardIdx = content.indexOf('if [ "$UAT_PRECHECK_PASSED" = "true" ]; then');
     const setPassedIdx = content.indexOf('gsd_run query frontmatter.set "$VERIFICATION_FILE" --field status --value passed');
 
@@ -158,8 +158,8 @@ describe('verify-work.md — canonicalize flip is gated by the UAT predicate (#4
 
   test('the canonicalize pre-check runs uat-passed without --require-verification (#4663)', () => {
     const content = fs.readFileSync(VERIFY_WORK, 'utf-8');
-    const precheckIdx = content.indexOf('UAT_PRECHECK=$(gsd_run phase uat-passed "{phase}" --uat-only)');
-    const flaggedIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification)');
+    const precheckIdx = content.indexOf('UAT_PRECHECK=$(gsd_run phase uat-passed "{phase}" --uat-only ${GSD_WS:+--ws=${GSD_WS##* }})');
+    const flaggedIdx = content.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification ${GSD_WS:+--ws=${GSD_WS##* }})');
 
     assert.ok(precheckIdx !== -1, 'the --uat-only pre-check must exist');
     assert.ok(
@@ -260,11 +260,12 @@ describe('bug #3381: verify-work forwards workstream context', () => {
     // #6218: verify-work parses --ws with the same canonical line as every other workflow (one optional quote
     // before the name) and strips a quoted value whole; the earlier grep-based copy is gone.
     assert.ok(
-      workflow.includes(String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)`),
+      // #7474: the line also reads --ws=<name>; the stop on the next line refuses a --ws without a name.
+      workflow.includes(String.raw`GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')`),
       'verify-work must extract the --ws flag pair from $GSD_ARGS with the canonical parse line',
     );
     assert.ok(
-      workflow.includes(require('../scripts/lint-phase-arg-assignment.cjs').CANONICAL_FORMS.positional),
+      workflow.includes(require('../scripts/lib/shipped-bindings.cjs').CANONICAL_FORMS.positional),
       'verify-work must derive PHASE_ARG after removing --ws',
     );
     // After #3797 architectural fix, callsites use gsd_run

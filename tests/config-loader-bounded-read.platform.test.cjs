@@ -1218,8 +1218,8 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     });
   }
 
-  test('roadmap-upgrade applyMigration throws and rolls back on a FIFO config instead of writing to it', () => {
-    // A clean working tree is a precondition of applyMigration; the FIFO is excluded from status.
+  /** A committed project for applyMigration, which needs a clean tree; `config.json` is excluded from status. */
+  function commitForMigration() {
     const git = (...args) => gitOrThrow(['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], {
       cwd: tmpDir,
     });
@@ -1228,11 +1228,17 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'line a\n');
     git('add', '-A');
     git('commit', '-qm', 'init');
+  }
+
+  /** Applies a one-edit plan in a child, after running the `before` lines there; returns the error message. */
+  function applyInChild(before = []) {
     const script = [
+      'const fs = require("node:fs");',
       'const path = require("node:path");',
       'const m = require(path.join(process.argv[1], "roadmap-upgrade.cjs"));',
       'const cwd = process.argv[2];',
       'const plan = { alreadyMigrated: false, phases: [], roadmapEdits: [{ file: "ROADMAP.md", from: "a", to: "b" }], crossRefEdits: [] };',
+      ...before,
       'let message = "";',
       'try { m.applyMigration(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), plan, { dryRun: false }); } catch (e) { message = String(e.message); }',
       'process.stdout.write(JSON.stringify({ message }));',
@@ -1244,7 +1250,63 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     });
 
     assertExitedByItself(r);
-    assert.ok(JSON.parse(r.stdout).message.includes('ENXIO'), r.stdout);
+    return JSON.parse(r.stdout).message;
+  }
+
+  const roadmapText = () => fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+
+  test('roadmap-upgrade applyMigration refuses a FIFO config before its first write', () => {
+    commitForMigration();
+
+    const message = applyInChild();
+
+    assert.ok(message.startsWith('config.json cannot be updated: ') && message.includes('ENXIO'), message);
+    assert.strictEqual(roadmapText(), 'line a\n');
+  });
+
+  test('roadmap-upgrade applyMigration rolls back when the config turns into a FIFO during the migration', () => {
+    const configPath = path.join(tmpDir, '.planning', 'config.json');
+    fs.unlinkSync(configPath);
+    fs.writeFileSync(configPath, '{}\n');
+    // git status does not list a FIFO, so the tree stays clean.
+    makeFifo(path.join(tmpDir, 'spare.fifo'));
+    commitForMigration();
+
+    // The FIFO takes the config's place as ROADMAP.md is written: after the first config read, before the second.
+    const message = applyInChild([
+      'const realWrite = fs.writeFileSync;',
+      'let swapped = false;',
+      'fs.writeFileSync = function (file, ...rest) {',
+      '  const out = realWrite.call(this, file, ...rest);',
+      '  if (!swapped && String(file).endsWith("ROADMAP.md")) { swapped = true; fs.renameSync(path.join(cwd, "spare.fifo"), path.join(cwd, ".planning", "config.json")); }',
+      '  return out;',
+      '};',
+    ]);
+
+    assert.ok(message.startsWith('Migration failed and rolled back: config.json cannot be updated: ') && message.includes('ENXIO'), message);
+    assert.strictEqual(roadmapText(), 'line a\n');
+  });
+
+  test('roadmap-upgrade planners refuse a FIFO config, without blocking', () => {
+    const script = [
+      'const path = require("node:path");',
+      'const m = require(path.join(process.argv[1], "roadmap-upgrade.cjs"));',
+      'const ctx = require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(process.argv[2]);',
+      'const messages = [{}, { convention: "bracket" }].map((options) => {',
+      '  try { m.computeMigrationPlan(ctx, options); return "planned"; } catch (e) { return String(e.message); }',
+      '});',
+      'process.stdout.write(JSON.stringify(messages));',
+    ].join('\n');
+
+    const r = runNode(['-e', script, LIB_DIR, tmpDir], {
+      cwd: tmpDir,
+      env: installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: '' }),
+    });
+
+    assertExitedByItself(r);
+    for (const message of JSON.parse(r.stdout)) {
+      assert.ok(message.startsWith('config.json cannot be updated: ') && message.includes('ENXIO'), message);
+    }
   });
 
   test('isRealInstallFs is true by default and false while a fake adapter is injected', () => {

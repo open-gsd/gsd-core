@@ -44,12 +44,12 @@ v1.40 提供了六个**命名空间元技能**，作为分层路由的第一阶�
 
 | 命名空间 | 路由器 | 路由目标 |
 |-----------|--------|-----------|
-| 阶段流水线 | `/gsd-workflow` | discuss / plan / execute / verify / phase / progress |
-| 项目生命周期 | `/gsd-project` | milestones, audits, summary |
-| 质量关卡 | `/gsd-quality` | code review, debug, audit, security, eval, ui |
-| 代码库情报 | `/gsd-context` | map, graphify, docs, learnings |
-| 管理 | `/gsd-manage` | config, workspace, workstreams, thread, update, ship, inbox |
-| 探索与捕获 | `/gsd-ideate` | explore, sketch, spike, spec, capture |
+| 阶段流水线 | `/gsd-ns-workflow` | discuss / plan / execute / verify / phase / progress |
+| 项目生命周期 | `/gsd-ns-project` | milestones, audits, summary |
+| 质量关卡 | `/gsd-ns-review` | code review, debug, audit, security, eval, ui |
+| 代码库情报 | `/gsd-ns-context` | map, graphify, docs, learnings |
+| 管理 | `/gsd-ns-manage` | config, workspace, workstreams, thread, update, ship, inbox |
+| 探索与捕获 | `/gsd-ns-ideate` | explore, sketch, spike, spec, capture |
 
 您几乎不需要亲自输入命名空间路由器。它们的价值在于为模型提供发现正确子技能的路由层——其存在使系统提示只需列出 6 条而非 86 条。如果您已经知道具体命令（例如 `/gsd-plan-phase`），可直接调用。
 

@@ -14,6 +14,8 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 AUDIT=$(gsd_run query audit-uat --raw)
 ```
 
+If the command fails, show its error and stop: this check reports nothing.
+
 Parse JSON for `results` array and `summary` object.
 
 If `summary.files_scanned` is 0 (the field is present and zero), the audit read no UAT, VERIFICATION or deferred-items file at all, so there is nothing to call clear — an empty scan is not an all-clear:

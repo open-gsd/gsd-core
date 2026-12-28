@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { scanFencedBlocks } from './markdown-sectionizer.cjs';
+import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { checkPhaseDirPath } from './review-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6699 CJS interop import, as in the sibling modules
@@ -62,9 +63,16 @@ const ID_SOURCE = '(CR|BL|WR|IN)-(\\d+)';
 // `###` only: the disposition ledger's own ID_RE (execute-phase/steps/code-review-disposition.md) takes no other level, so an id the seed counts is an id the ledger keys on.
 const HEADING_ID_RE = new RegExp(`^(###)[ \\t]+${ID_SOURCE}(?:[ \\t]*:[ \\t]*(.*))?[ \\t]*$`);
 // allow-adhoc-markdown: the ledger row is the one this module's id-seed contract pins; it needs the id cell and the disposition cell only
-const LEDGER_ROW_RE = /^\|\s*((?:CR|BL|WR|IN)-\d+)\s*\|\s*([^|]*?)\s*\|\s*([A-Za-z]+)\s*\|\s*(.*?)\s*\|?\s*$/;
+const LEDGER_ROW_RE = /^\|\s*((?:CR|BL|WR|IN)-\d+)\s*\|([^|]*)\|\s*([A-Za-z]+)\s*\|/;
 const LEDGER_FM_ID_RE = new RegExp(`^\\s*-\\s+id:\\s*${ID_SOURCE}\\s*$`);
 const LEDGER_ROW_ID_RE = new RegExp(`^\\|\\s*${ID_SOURCE}\\s*\\|`);
+const LEDGER_TITLE_RE = /^# Phase .*: Code Review Disposition\s*$/;
+const LEDGER_LEGEND_RE = /^Dispositions: `open` \(/;
+// allow-adhoc-markdown: the ledger's own header and separator, as the shipped ledger script reads them
+const LEDGER_HEADER_RE = /^\s*\|\s*Finding\s*\|\s*Severity\s*\|\s*Disposition\s*\|\s*Source\s*(\|\s*)?$/;
+/** With a `-` in the line, a table separator. */
+const SEPARATOR_RE = /^\s*\|[-:|\s]*$/;
+const PIPE_RE = /^\s*\|/;
 
 // The padded phase the workflows validate (`^[0-9]+[A-Z]?(\.[0-9]+)*$`): a name must be exactly `<padded>-REVIEW...`, so
 // `<padded>-UI-REVIEW.md` and `<padded>-EVAL-REVIEW.md` (the ui-review and eval-review reports) are never this phase's review.
@@ -190,14 +198,118 @@ function forEachHeadingId(text: string, visit: (prefix: string, digits: string) 
   });
 }
 
-function scanLedgerIds(text: string, seed: IdSeed): void {
-  const lines = text.split('\n');
-  const fenced = fencedLines(lines);
+/** A ledger row whose disposition is one of the four. */
+const isLedgerRow = (line: string): boolean => {
+  const m = LEDGER_ROW_RE.exec(line);
+  return m !== null && LEDGER_DISPOSITIONS.includes(m[3].toLowerCase());
+};
+
+/** The lines of `lines[from, to)` inside a fence that opens and closes there, delimiters included. */
+function closedFences(lines: string[], from: number, to: number, into: Set<number>): void {
+  for (const block of scanFencedBlocks(lines.slice(from, to))) {
+    for (let i = block.openLineIdx; block.closeLineIdx >= 0 && i <= block.closeLineIdx; i++) into.add(from + i);
+  }
+}
+
+/**
+ * The lines of a disposition ledger that hold ledger data, by the rule of execute-phase/steps/code-review-disposition.md
+ * (#7394). An unfenced line wins over a fenced one for each generated part. The title is chosen first: one with a ledger
+ * header below it, or an unfenced one in a file with no ledger header. The frontmatter is the last block above it that
+ * starts with `phase:` and holds a `recorded:` or `titles:` line; the table is under the ledger's four-column header,
+ * before the first legend; the legend is the first one below it. Rows are the lines of the ledger's
+ * shape between title and legend, and the table's other pipe lines; there a fence counts only when it opens and closes
+ * between title and table, or between table and legend; a table with a header of its own and no ledger row is a person's
+ * text. Keys are the frontmatter's, and without one, those of the unfenced lines before the legend.
+ */
+function ledgerLines(text: string): string[] {
+  const lines = text.replace(/^\uFEFF/, '').split('\n').map((line) => line.replace(/\r$/, ''));
+  const find = (from: number, test: (line: string, i: number) => boolean): number =>
+    lines.findIndex((line, i) => i >= from && test(line, i));
+  const separator = (i: number): boolean => SEPARATOR_RE.test(lines[i] ?? '') && lines[i].includes('-');
+  const header = (line: string, i: number): boolean => LEDGER_HEADER_RE.test(line) && separator(i + 1);
+  const rowed = (line: string, i: number): boolean => header(line, i) && PIPE_RE.test(lines[i + 2] ?? '');
+  const quoted = new Set<number>();
+  closedFences(lines, 0, lines.length, quoted);
+  const bare = (test: (line: string, i: number) => boolean) => (line: string, i: number): boolean => !quoted.has(i) && test(line, i);
+  const pick = (from: number, test: (line: string, i: number) => boolean): number => {
+    const unfenced = find(from, bare(test));
+    return unfenced < 0 ? find(from, test) : unfenced;
+  };
+  /** A frontmatter fence line: the opening form, which the fence owner reads, with any trailing blanks. */
+  const delimiter = (line: string): boolean => {
+    // A loop, not `[ \t]+$`: that expression is quadratic on a long run of blanks, and `trimEnd` strips more than these two.
+    let end = line.length;
+    while (line[end - 1] === ' ' || line[end - 1] === '\t') end--;
+    return locateFrontmatterFence(`${line.slice(0, end)}\n`) !== null;
+  };
+  // The frontmatter candidates, in one pass over the lines.
+  const blocks: Array<[number, number]> = [];
+  let open = -1;
+  let marked = false;
   lines.forEach((line, i) => {
-    if (fenced[i]) return;
+    const fenceLine = delimiter(line);
+    if (open >= 0 && fenceLine) {
+      if (marked) blocks.push([open, i]);
+      open = -1;
+    }
+    if (open < 0 && fenceLine && locateFrontmatterFence(`${line}\n`) !== null && /^phase: /.test(lines[i + 1] ?? '')) {
+      open = i;
+      marked = false;
+    } else if (/^(recorded|titles): /.test(line)) marked = true;
+  });
+  const lastHeader = lines.reduce((last, line, i) => (header(line, i) ? i : last), -1);
+  const titled = (line: string, i: number): boolean => LEDGER_TITLE_RE.test(line) && (lastHeader < 0 ? !quoted.has(i) : i < lastHeader);
+  const firstBlock = blocks.find(([at]) => !quoted.has(at)) ?? blocks[0];
+  let title = firstBlock ? pick(firstBlock[1] + 1, titled) : -1;
+  if (title < 0) title = pick(0, titled);
+  const ledgerAbove = find(0, bare(rowed));
+  const near = blocks.filter(([, close]) => close < (title >= 0 ? title : ledgerAbove >= 0 ? ledgerAbove : lines.length));
+  const plain = near.filter(([at]) => !quoted.has(at));
+  const [top, fmEnd] = (plain.length ? plain : near).pop() ?? [-1, -1];
+  const start = (title < 0 ? fmEnd : title) + 1;
+  const isLegend = (line: string): boolean => LEDGER_LEGEND_RE.test(line);
+  const firstLegend = pick(start, isLegend);
+  const search = (before: number): number => {
+    for (const test of [bare(rowed), bare(header), header]) {
+      const i = find(start, test);
+      if (i >= 0 && i < before) return i;
+    }
+    return -1;
+  };
+  const bound = firstLegend < 0 ? lines.length : firstLegend;
+  let table = search(bound);
+  if (table < 0 && !lines.slice(start, bound).some(isLedgerRow)) table = search(lines.length);
+  const legend = table < 0 ? firstLegend : pick(table + 2, isLegend);
+  const end = legend < 0 ? lines.length : legend;
+  const rows = new Set<number>();
+  const fenced = new Set<number>();
+  const place = (from: number, to: number): void => {
+    closedFences(lines, from, to, fenced);
+    const pipe = (i: number): boolean => i < to && PIPE_RE.test(lines[i]) && !fenced.has(i);
+    for (let i = from, j = from; i < to; i = j + 1) {
+      for (j = i; pipe(j); j++);
+      const own = j - i > 1 && separator(i + 1);
+      if (own && !lines.slice(i, j).some(isLedgerRow)) continue;
+      for (let k = i; k < j; k++) {
+        if (isLedgerRow(lines[k]) || (!(own && k === i) && !separator(k) && !/^\s*\|\s*Finding\s*\|/.test(lines[k]))) rows.add(k);
+      }
+    }
+  };
+  if (table < 0) place(start, end);
+  else {
+    place(start, table);
+    place(table + 2, end);
+  }
+  return lines.filter(
+    (line, i) => rows.has(i) || (!PIPE_RE.test(line) && (top < 0 ? i < end && !fenced.has(i) : i > top && i < fmEnd))
+  );
+}
+
+function scanLedgerIds(text: string, seed: IdSeed): void {
+  for (const line of ledgerLines(text)) {
     const m = LEDGER_ROW_ID_RE.exec(line) ?? LEDGER_FM_ID_RE.exec(line);
     if (m) raise(seed, m[1], m[2]);
-  });
+  }
 }
 
 /**
@@ -323,11 +435,11 @@ function parseLedger(text: string): LedgerRow[] {
   let titlesJson = false;
   let inFindings = false;
   let fmId: string | null = null;
-  for (const line of text.split('\n')) {
+  for (const line of ledgerLines(text)) {
     const m = LEDGER_ROW_RE.exec(line);
     if (m && LEDGER_DISPOSITIONS.includes(m[3].toLowerCase())) {
       byId.set(m[1], { id: m[1], severity: '', disposition: m[3].toLowerCase(), title: null });
-      if (LEDGER_SEVERITIES.includes(m[2])) cellSev.set(m[1], m[2]);
+      if (LEDGER_SEVERITIES.includes(m[2].trim())) cellSev.set(m[1], m[2].trim());
       continue;
     }
     if (m) continue;

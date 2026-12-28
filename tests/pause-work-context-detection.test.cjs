@@ -148,7 +148,7 @@ function runBlock(setup) {
     const probe = `${contextDetectionBlock}\n` +
       'printf \'phase=%s\\nspike=%s\\nsketch=%s\\ndeliberation=%s\\n\' ' +
       '"$phase" "$spike" "$sketch" "$deliberation"\n';
-    const result = runHook('-c', [probe], { interpreter: 'bash', cwd: tmpDir });
+    const result = runHook('-c', [probe], { interpreter: 'bash', cwd: tmpDir, env: { ...process.env, GSD_WS: '' } });
     assert.equal(result.outcome, OUTCOME.EXITED, `bash exited abnormally: ${result.stderr}`);
     assert.equal(result.exitCode, 0, `bash exited ${result.exitCode}: ${result.stderr}`);
     const out = {};
@@ -170,7 +170,7 @@ describe('regression #4112: pause-work.md Context Detection block', () => {
         'regression here; this is still proven on the gsd-test Linux bench, where /bin/sh is dash');
       return;
     }
-    const result = runHook('-c', [contextDetectionBlock], { interpreter: posixShell });
+    const result = runHook('-c', [contextDetectionBlock], { interpreter: posixShell, env: { ...process.env, GSD_WS: '' } });
     assert.equal(result.outcome, OUTCOME.EXITED, `${posixShell} exited abnormally: ${result.stderr}`);
     assert.equal(result.exitCode, 0, `${posixShell} rejected the fixed block: ${result.stderr}`);
   });

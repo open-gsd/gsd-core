@@ -365,12 +365,13 @@ describe('getLiveCommandTokens() — fixture contract', () => {
     assert.ok(registry.has(`$gsd-${slug}`), `must have $gsd-${slug}`);
   });
 
-  test('parses gsd-slug frontmatter (ns-* commands) and emits 3 tokens', () => {
-    // ns-context.md has name: gsd-context (dash-style, no colon)
+  test('names a command by its file name, not its frontmatter (ns-* commands)', () => {
+    // ns-context.md has name: gsd-context and installs as gsd-ns-context (#6054).
     const registry = getLiveCommandTokens();
-    assert.ok(registry.has('/gsd-context'), 'must have /gsd-context (from ns-context.md)');
-    assert.ok(registry.has('/gsd:context'), 'must have /gsd:context (Gemini form)');
-    assert.ok(registry.has('$gsd-context'), 'must have $gsd-context (Codex form)');
+    assert.ok(registry.has('/gsd-ns-context'), 'must have /gsd-ns-context (from ns-context.md)');
+    assert.ok(registry.has('/gsd:ns-context'), 'must have /gsd:ns-context (Gemini form)');
+    assert.ok(registry.has('$gsd-ns-context'), 'must have $gsd-ns-context (Codex form)');
+    assert.ok(!registry.has('/gsd-context'), 'the frontmatter name is not a command');
   });
 });
 
@@ -611,23 +612,15 @@ function parseFrontmatter(content) {
 
 /**
  * Returns the set of slash-base-names actually shipped under commands/gsd/.
- * A "slash-base-name" is the part after `/gsd-` — e.g. for frontmatter
- * `name: gsd:foo` or `name: gsd-foo`, the slash-base-name is `foo`.
+ * A "slash-base-name" is the part after `/gsd-`: the file name, which is what
+ * the install registers (#6054). The namespace routers differ from their
+ * frontmatter: ns-review.md holds `name: gsd-quality` and installs as
+ * gsd-ns-review.
  */
 function listShippedSlashBaseNames() {
-  const names = new Set();
-  for (const entry of fs.readdirSync(COMMANDS_DIR, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-    const content = fs.readFileSync(path.join(COMMANDS_DIR, entry.name), 'utf8');
-    const fm = parseFrontmatter(content);
-    if (!fm || !fm.name) continue;
-    const fmName = fm.name;
-    let base = null;
-    if (fmName.startsWith('gsd:')) base = fmName.slice(4);
-    else if (fmName.startsWith('gsd-')) base = fmName.slice(4);
-    if (base && /^[a-z][a-z0-9-]*$/.test(base)) names.add(base);
-  }
-  return names;
+  return new Set(fs.readdirSync(COMMANDS_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => entry.name.slice(0, -'.md'.length)));
 }
 
 function extractSlashReferences(contents) {

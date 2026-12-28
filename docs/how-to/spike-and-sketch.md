@@ -139,6 +139,8 @@ This is the recommended sequence when you are uncertain about both technical fea
 
 The spike findings inform the sketch (real data shapes, real interaction states, realistic constraints). Both wrap-ups persist decisions that the planner and UI researcher load automatically, so you do not need to re-explain choices during `/gsd-discuss-phase` or `/gsd-ui-phase`.
 
+Each wrap-up adds a routing line to your CLAUDE.md, outside the `GSD:` marker comments, because the text between a start and end marker is generated and gets replaced.
+
 ---
 
 ## How a spike or sketch feeds into a phase

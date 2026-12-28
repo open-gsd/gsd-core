@@ -1,6 +1,6 @@
 # Custom phase IDs
 
-The identity rules for phases created with `"phase_naming": "custom"`: how an ID becomes a directory, which IDs are refused, and how readers resolve a directory to its owner. The keys are in [Core Settings](../CONFIGURATION.md#custom-phase-directories); the verb is `gsd-tools phase add --id` in the [CLI reference](../CLI-TOOLS.md).
+The identity rules for phases created with `"phase_naming": "custom"`: how an ID becomes a directory, which IDs are refused, and how readers resolve a directory to its owner. The keys are in [Core Settings](../CONFIGURATION.md#custom-phase-directories); the verb is `phase add` with `--id`, in the [CLI reference](../CLI-TOOLS.md).
 
 `gsd-tools phase add "Product boundary" --id PRODUCT-BOUNDARY` creates
 `.planning/phases/CCM-PRODUCT-BOUNDARY-product-boundary/`. The optional

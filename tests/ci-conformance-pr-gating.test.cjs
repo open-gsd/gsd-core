@@ -230,6 +230,7 @@ describe('#5604: the required gate tolerates a skipped lane', () => {
     PRODUCT_CHANGED: 'true',
     CHANGES_RESULT: 'success',
     LINT_RESULT: 'success',
+    LINT_INSTALLS_RESULT: 'success',
     TEST_RESULT: 'success',
     TEST_CONFORMANCE_RESULT: 'success',
     INERT_RESULT: 'skipped',
@@ -264,5 +265,55 @@ describe('#5604: the required gate tolerates a skipped lane', () => {
       const result = runGate(t, { TEST_CONFORMANCE_RESULT: bad });
       assert.equal(result.exitCode, 1, `TEST_CONFORMANCE_RESULT=${bad}`);
     }
+  });
+
+  test('the gate reads the result of the install check job (#7539)', () => {
+    const { env } = gate.steps.find((step) => typeof step.run === 'string' && step.env);
+    assert.ok(gate.needs.includes('lint-installs'));
+    assert.equal(env.LINT_INSTALLS_RESULT, '${{ needs.lint-installs.result }}');
+  });
+
+  test('an install check that did not pass fails the gate, also when no code changed (#7539)', (t) => {
+    for (const bad of ['failure', 'cancelled', 'skipped']) {
+      for (const CODE_CHANGED of ['true', 'false']) {
+        const result = runGate(t, { LINT_INSTALLS_RESULT: bad, CODE_CHANGED });
+        assert.equal(result.exitCode, 1, `LINT_INSTALLS_RESULT=${bad} CODE_CHANGED=${CODE_CHANGED}`);
+      }
+    }
+  });
+});
+
+// lint-tests ran into its 5-minute limit with the install check inside it, so the
+// check runs in a job of its own. `npm run lint:ci` and the two jobs must still
+// run the same commands.
+describe('#7539: the lint jobs run what lint:ci runs', () => {
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  const INSTALL_CHECK = 'node scripts/lint-install-rewrite.cjs';
+
+  // The commands of a `&&` or newline separated line, with `npm run <script>` replaced by the script's own.
+  function commandsOf(line) {
+    return line.split(/&&|\n/).map((part) => part.trim()).filter(Boolean).flatMap((command) => {
+      const called = /^npm run (\S+)$/.exec(command);
+      if (!called) return [command];
+      assert.ok(Object.hasOwn(scripts, called[1]), `package.json has no script ${called[1]}`);
+      return commandsOf(scripts[called[1]]);
+    });
+  }
+
+  const lintCommandsOf = (jobName) => doc.jobs[jobName].steps
+    .filter((step) => /^npm run lint\b/.test(step.run || ''))
+    .flatMap((step) => commandsOf(step.run));
+
+  test('every command of lint:ci runs in a lint job that required-tests needs, and no other', () => {
+    for (const jobName of ['lint-tests', 'lint-installs']) {
+      assert.ok(doc.jobs['required-tests'].needs.includes(jobName), jobName);
+    }
+    const inJobs = [...lintCommandsOf('lint-tests'), ...lintCommandsOf('lint-installs')];
+    assert.deepEqual([...new Set(inJobs)].sort(), [...new Set(commandsOf(scripts['lint:ci']))].sort());
+  });
+
+  test('the install check runs in lint-installs and not in lint-tests', () => {
+    assert.ok(lintCommandsOf('lint-installs').includes(INSTALL_CHECK));
+    assert.ok(!lintCommandsOf('lint-tests').includes(INSTALL_CHECK));
   });
 });

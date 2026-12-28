@@ -62,6 +62,22 @@
       "type": ["string", "array"],
       "description": "Path (relative to plugin root) to the commands directory, ending with '/', or an array of paths. A `commands` key REPLACES Claude Code's default commands/ scan; GSD declares [] so the nested commands/gsd/ is not registered a second time (#5504)."
     },
+    "agents": {
+      "anyOf": [
+        {
+          "type": "string",
+          "allOf": [{ "pattern": "^\\.\\/.*" }, { "pattern": ".*\\.md$" }]
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "allOf": [{ "pattern": "^\\.\\/.*" }, { "pattern": ".*\\.md$" }]
+          }
+        }
+      ],
+      "description": "Agent .md files (no directories); replaces the default agents/ scan. From https://www.schemastore.org/claude-code-plugin-manifest.json (#6052)."
+    },
     "hooks": {
       "type": "string",
       "description": "Path (relative to plugin root) to the hooks.json file."
