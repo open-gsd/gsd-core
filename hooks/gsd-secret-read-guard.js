@@ -82,8 +82,9 @@
 //   segment's names as the sub-command's read operands, as `xargs cat <<< .env` does a here-string's words.
 //
 // Dollar-quoting (#5255): a command holding `$'…'` or `$"…"`, a run of `$`
-// before `{` or `(`, a quote and zsh's arithmetic (`((`, `$[`), or a heredoc tag
-// with a quote inside its `${…}`, is scanned under bash's, zsh's and dash's reading
+// before `{` or `(`, a quote and zsh's arithmetic (`((`, `$[`), a heredoc tag
+// with a quote inside its `${…}`, or a `${…}` word that can hold a command or hide
+// its `}` (#6115, readingTrigger), is scanned under bash's, zsh's and dash's reading
 // of it, then the scan as it was before #5255, and denied on any; a `$'…'` word with no
 // value to check is denied as `ansi-c-unterminated` / `ansi-c-undecodable`.
 // The readings, and what they do not reach, are in "Bash command scan —
@@ -176,10 +177,10 @@
 //   reading alone, so a command that needs one of them and #5255's reading of a
 //   `$'…'` span at once is not reached: `zsh -c $'{cat .env}'` (zsh) and
 //   `\r#;cat $'\''; cat .env #'` (bash). The tests pin each as allowed. Nor is
-//   a lone `'` after an escaped bracket in zsh's `$[ \[ ' … ]` (#6132), a
-//   quoted substitution after an escaped paren or bracket in arithmetic inside
-//   an unquoted `${x:-…}`, or what bash 3.2 runs after arithmetic that leaves a
-//   `${` open in `((…))` or a `$(` open in `$[ ]` (`(( ${x ))`, `: $[${$(]`).
+//   a lone `'` after an escaped bracket in zsh's `$[ \[ ' … ]` (#6132), nor
+//   every quoted substitution after an escaped paren or bracket in arithmetic
+//   inside an unquoted `${x:-…}`, nor what bash 3.2 runs after arithmetic that
+//   leaves a `${` open in `((…))` (`(( ${x ))`).
 //   The promise is "no looser than the retired rules on plain commands, without
 //   arming the compound-`cd` prompt". Writes to secret files are out of scope
 //   (Write/Edit were never gated).
@@ -3491,7 +3492,6 @@ function braceWordText(word, inTag) {
 // #5518: bash 5.3 runs the command of `${ cmd; }` and `${| cmd; }` in the current shell, as ksh93 does the first.
 // The scans run once more with `funsubs` set when one met such an opener (funsubSeen), and tokenize then reads each as the
 // `$( )` it is to this guard. The scans before that read the text as they always did, so nothing they deny is allowed.
-// One in an unquoted `${x:-…}` is not read, as a `$( )` there is not.
 const FUNSUB_RE = /\$(?:\\\n)*\{(?:\\\n)*[ \t\n|]/;
 const FUNSUB_OPENER_RE = /\$(?:\\\n)*\{((?:\\\n)*)[ \t\n|]/g;
 // While that scan runs, the texts already rewritten, as commands and as heredoc bodies. The walk reads a `${…}` word by
@@ -7729,8 +7729,9 @@ function probeBudgetLent(trigger) {
 // (`${x-${y} #}`, which ends at the second `}`),
 // sends the command through the readings, which pair the braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in
 // the word (ansiCBraceClose); one with a `=( )` zsh can run is denied (zshRunsFileSub).
-// A `${` with no `}` anywhere after it has no first `}`: each reading takes it to the end, as the plain one does. Not so
-// beside a `$[` or `((`, which bash can end while a `${` in it is open (#6132), so there it still calls for the readings.
+// A `${` with no `}` anywhere after it has no first `}` and is not such a word: by itself it does not call for the readings.
+// Beside a `$[` or `((`, which bash can end while a `${` in it is open (#6132), it still does, and so does a `${` that a line
+// continuation splits (readingTrigger).
 // One pass, so the test stays linear in the command.
 function paramWordNeedsReading(text) {
   const end = text.includes('$[') || text.includes('((') ? text.length : text.lastIndexOf('}');
