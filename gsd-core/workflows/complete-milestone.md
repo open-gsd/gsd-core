@@ -94,7 +94,7 @@ SECURITY_AUDIT_PHASE=$(gsd_run query config-get workflow.security_audit_phase --
 
 If `SECURITY_AUDIT_PHASE` is not `"true"`: skip this step silently — zero output.
 
-If `"true"`: look for evidence that a security audit of the code this milestone ships was performed during the milestone (e.g. a security-audit report or record in the milestone's phase artifacts, verification summaries, or notes in the milestone's own planning root — the workstream's planning directory when `--ws` is used). Per-phase `secure-phase` verification and code review are NOT a whole-codebase security audit and do not count as evidence.
+If `"true"`: look for evidence that a security audit of the code this milestone ships was performed during the milestone (e.g. a security-audit report or record in the milestone's phase artifacts, verification summaries, or notes in the milestone's own planning root — the workstream's planning directory when `--ws` is used; resolve it with the same scoped lookup the close uses below: `: "${GSD_WS?}"; gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root`). Per-phase `secure-phase` verification and code review are NOT a whole-codebase security audit and do not count as evidence.
 
 **If evidence exists:** note it in one line and continue.
 
