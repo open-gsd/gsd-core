@@ -427,6 +427,8 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
     assert.equal(isLedgerIgnoreFile(wt, '.gsd/executor-ledger/.gitignore'), true, `${left}`);
     fs.renameSync(path.join(dir, left[0]), path.join(dir, `${left[0]}0`));
     assert.equal(isLedgerIgnoreFile(wt, '.gsd/executor-ledger/.gitignore'), false, 'a name record does not write is not its own');
+    fs.renameSync(path.join(dir, `${left[0]}0`), path.join(dir, left[0].slice(0, -1)));
+    assert.equal(isLedgerIgnoreFile(wt, '.gsd/executor-ledger/.gitignore'), false, 'nor is one that is a character short');
   });
 
   test('ids of 63 and 64 characters are recorded and read back; 65 is refused before anything is written', (t) => {
@@ -622,7 +624,7 @@ describe('#4799 / #3819 / #2924 behaviours, now held by executor.guard', () => {
     assert.deepEqual(failed(res), ['not-protected']);
   });
 
-  test('#6053 the branch settings are those of the workstream --ws names; the ledger and the plan check answer the same without one', (t) => {
+  test('#6053 the branch settings are those of the workstream --ws names; the ledger and the plan check are declared not to read one', (t) => {
     const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
     assert.deepEqual(['guard', 'automated', 'ledger'].map((v) => CLI_SURFACE[`executor.${v}`].workstreamScoped), [true, false, false]);
     const { tmp, main } = mkFixture(t);

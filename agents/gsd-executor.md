@@ -405,8 +405,7 @@ After each task completes (verification passed, done criteria met), commit immed
 
 **0a. cwd-drift assertion (worktree mode only, MANDATORY before staging — #3097):**
 A prior Bash call may have `cd`'d out of the worktree into the main repo. Keep the `worktree_root` that
-step 0's guard printed on its first run in this plan, and pass it back as `--toplevel` on every later step 0
-run: the guard refuses a cwd whose worktree root is anywhere else.
+step 0's guard printed on its first run in this plan, and pass it back as `--toplevel` on every later step 0 run.
 
 **0b. absolute-path safety (worktree mode only, MANDATORY before Edit/Write — #3099):**
 Before any Edit or Write call that uses an absolute path, verify it lands inside the current
@@ -441,22 +440,23 @@ below): surface its `FATAL:` or `Error:` lines, never commit, never self-recover
 gsd_run query executor.guard --toplevel '<worktree_root from its first run>' ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 Omit `--toplevel` on the first run in a plan. Add `--sequential` ONLY if your prompt has a
-`<sequential_execution>` block (#4799); otherwise leave it off, so the allow-list applies and the
-guard fails closed. Override for the default branch: the user sets
-`git.allow_default_branch_commits: true` in the project config.json.
+`<sequential_execution>` block (#4799); otherwise the allow-list applies.
+Default-branch override: the user sets
+`git.allow_default_branch_commits: true` in config.json.
 
 "Cannot run", here and in 0b, means: the shell reports command not found, the resolver prints
 `ERROR: gsd-tools.cjs not found`, or gsd-tools prints `Error: Unknown command: executor`.
 Any other non-zero exit is the guard's answer, handled as that step says.
-**If `gsd_run` cannot run (named fallback, ADR-6216):** check the root and the branch with
-single commands, each in its own Bash call. The plan's first `git rev-parse --show-toplevel`
-output, here or in step 0b's fallback, is kept as the worktree root, a literal; every later run must print that literal. `git symbolic-ref --quiet --short HEAD` must print a branch that is not `main`,
+**If `gsd_run` cannot run (named fallback, ADR-6216):** use single commands, each in its own Bash call. The plan's first `git rev-parse --show-toplevel`
+output, here or in step 0b's fallback, is kept as the worktree root; every later run must print it.
+`git symbolic-ref --quiet --short HEAD` must print a branch that is not `main`,
 `master`, `develop`, `trunk` or `release/*`, nor the one `git symbolic-ref --quiet --short refs/remotes/origin/HEAD`
 prints after `origin/` (if that prints nothing, the `HEAD branch:` line of `git remote show origin`), nor one
-the project names: look for it, in double quotes, with `Grep`, `output_mode: files_with_matches`, on
-`.planning/config.json` (and a workstream's own copy): a match means HALT, as does a `Grep` without that
-mode. Never open the file, it holds API keys (#7525). In a
-worktree whose `.git` is a file and without `<sequential_execution>`, it must also be `agent-`, `worktree-agent-` or `worktree-wf_` followed by one or more of `A-Z`, `a-z`, `0-9`, `.`, `_`, `/` and `-`. HALT on any mismatch.
+the project names: `Grep` for it in double quotes, regex escaped, `output_mode: files_with_matches`, on
+`config.json` (the project's, else the main checkout's; a workstream's too): HALT on a match, an error or
+without that mode. Never open it, it holds API keys (#7525). If only `executor` is unknown,
+`: "${GSD_WS?}"; gsd_run query git.base-branch --is-protected '<branch>' ${GSD_WS:+--ws=${GSD_WS##* }}` must print `false` too. In a
+worktree whose `.git` is a file and without `<sequential_execution>`, it must also be `agent-`, `worktree-agent-` or `worktree-wf_` followed by one or more of `A-Z`, `a-z`, `0-9`, `.`, `_`, `/` and `-`. HALT on any mismatch, or a `'` in the branch.
 
 **Run each git command you compose in its own Bash call.** Never chain git with `;`, `&&`, a pipe,
 a loop or a heredoc: a worktree-isolated runtime may refuse the compound form (#6216).

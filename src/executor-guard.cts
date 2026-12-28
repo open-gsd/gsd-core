@@ -588,8 +588,9 @@ function ensureRealDir(dir: string, want: string, create: boolean): void {
 }
 
 /** The name `writeOnce` writes under first, and the pattern `isLedgerEntry` knows one by when a killed process left it. */
-const tempName = (): string => `.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
-const TEMP_NAME_RE = /^\.tmp-\d+-[0-9a-f]{12}$/;
+const TEMP_RANDOM_BYTES = 6;
+const tempName = (): string => `.tmp-${process.pid}-${randomBytes(TEMP_RANDOM_BYTES).toString('hex')}`;
+const TEMP_NAME_RE = new RegExp(`^\\.tmp-\\d+-[0-9a-f]{${2 * TEMP_RANDOM_BYTES}}$`);
 
 /**
  * Create `file` in `dir` with `body`, whole or not at all: written to a temporary name, then

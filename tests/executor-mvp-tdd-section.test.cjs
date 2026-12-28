@@ -163,8 +163,7 @@ describe('bug #3097: cwd-drift sentinel in gsd-executor.md', () => {
     const step0a = protocol.slice(protocol.indexOf('0a. cwd-drift assertion'), protocol.indexOf('0b. absolute-path safety'));
     assert.ok(step0a.includes('`worktree_root`') && step0a.includes('`--toplevel`'),
       'step 0a must keep the first run\'s worktree_root and pass it back as --toplevel');
-    assert.ok(/refuses a cwd whose worktree\s+root is anywhere else/.test(step0a),
-      'step 0a must say the guard refuses a drifted cwd');
+    // That the guard refuses a drifted cwd is driven in executor-guard.test.cjs ('--toplevel refuses a cwd …').
     assert.ok(protocol.includes(`gsd_run query executor.guard --toplevel '<worktree_root from its first run>' \${GSD_WS:+--ws=\${GSD_WS##* }}`),
       'step 0 must run the guard with --toplevel set to the first run\'s worktree_root');
   });

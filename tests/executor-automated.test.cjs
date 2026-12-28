@@ -506,6 +506,7 @@ describe('#6216: Windows paths, in the spelling Git Bash uses and with a drive l
     ['the same with entries ahead of it and behind it', () => `PYTHONPATH='lib:a:${gitBash(fx.main)}/lib:b' pytest`],
     ['the same behind two entries of one letter, one a path', () => `PYTHONPATH='a:/b:${gitBash(fx.main)}/lib' pytest`],
     ['the same in a `;` list', () => `PYTHONPATH='lib;a:${gitBash(fx.main)}/lib' pytest`],
+    ['the same with three slashes ahead of the drive', () => `PYTHONPATH='a://${gitBash(fx.main)}/lib' pytest`],
     ['a `;` list naming C:/<main>', () => `PYTHONPATH='lib;${drive(fx.main)}/lib' pytest`],
     ['a file URL of C:/<main>', () => `curl 'file:///${drive(fx.main)}/secret.txt'`],
     ['/c/<main> with more slashes ahead of it', () => `cat '//${gitBash(fx.main)}/secret.txt'`],

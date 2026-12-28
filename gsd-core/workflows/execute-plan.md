@@ -463,7 +463,6 @@ Set `FILE_COUNT` to the number of files this plan changed.
 
 ```bash
 : "${GSD_WS?}"
-# Auto-detect parallel mode: .git is a file in worktrees, a directory in main repo
 IS_WORKTREE=$([ -f .git ] && echo "true" || echo "false")
 
 # Skip in parallel mode — orchestrator handles STATE.md centrally
@@ -531,12 +530,11 @@ across siblings; the orchestrator owns the post-merge sync centrally
 
 ```bash
 : "${GSD_WS?}"
-# Auto-detect worktree mode: .git is a file in worktrees, a directory in main repo.
-# This mirrors the use_worktrees config flag for the executing handler.
+# .git is a file in worktrees, a directory in main repo.
 IS_WORKTREE=$([ -f .git ] && echo "true" || echo "false")
 
 if [ "$IS_WORKTREE" != "true" ]; then
-  # use_worktrees: false → this handler is the sole post-plan sync point (#2661)
+  # use_worktrees: false → the sole post-plan sync point (#2661)
   PROGRESS=$(gsd_run query roadmap.update-plan-progress ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
 fi
 ```
@@ -571,7 +569,6 @@ execute-phase.md step 5.5).
 Task code already committed per-task. Commit plan metadata:
 
 ```bash
-# Auto-detect parallel mode: .git is a file in worktrees, a directory in main repo
 IS_WORKTREE=$([ -f .git ] && echo "true" || echo "false")
 
 # In parallel mode: exclude STATE.md and ROADMAP.md (orchestrator commits these)
@@ -583,7 +580,7 @@ else
 fi
 ```
 
-Single-repo: remove the plan's ledger record (ADR-6216; surface any `Error:`) only once this
+Single-repo: remove the plan's ledger record (surface any `Error:`) only once this
 run's SUMMARY is committed (not after a failure, nor when `skipped_files` lists it) or its commit
 returned `skipped: true`:
 

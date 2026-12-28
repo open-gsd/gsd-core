@@ -45,10 +45,10 @@ const WIN = process.platform === 'win32';
 const PATH_LIST_RE = WIN ? /;|:(?![\\/])|(?<!(?:^|[^\w.\-\\/])[\\/]*[A-Za-z]):/ : /:/;
 
 /**
- * The `:` that PATH_LIST_RE takes for a drive's, where a Git Bash drive (`/c/`) follows: `a:/c/x` is also a list of `a` and
- * `/c/x`. Another path after it is left alone: in `D:/repo/x` it would be read on the current drive.
+ * The `:` that PATH_LIST_RE takes for a drive's, where a Git Bash drive (`/c/`, or `///c/` as `native` reads it) follows: `a:/c/x` is also
+ * a list of `a` and `/c/x`. Another path after it is left alone: in `D:/repo/x` it would be read on the current drive.
  */
-const AFTER_ONE_LETTER_RE = /:(?=\/[A-Za-z]\/)/;
+const AFTER_ONE_LETTER_RE = /:(?=(?:\/|\/{3,})[A-Za-z]\/)/;
 
 /** The two checkouts a command is judged against, both resolved. */
 export interface CommandRoots {

@@ -112,8 +112,8 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     assert.match(flat(step0), cannotRun);
     // Step 0 re-runs a `toplevel` failure and step 0b skips the path, so neither text may say every exit halts.
     assert.doesNotMatch(flat(executor), /guard's answer, and halts/);
-    assert.match(step0, /The plan's first `git rev-parse --show-toplevel`\s+output, here or in step 0b's fallback, is kept as the worktree root, a literal/);
-    assert.match(step0, /every later run must print that literal/);
+    assert.match(step0, /The plan's first `git rev-parse --show-toplevel`\s+output, here or in step 0b's fallback, is kept as the worktree root;/);
+    assert.match(step0, /every later run must print it\./);
 
     const fragment = read('gsd-core/references/worktree-branch-check.md');
     const block = flat(between(fragment, '<worktree_branch_check>\nFIRST ACTION', '</worktree_branch_check>'));
@@ -214,7 +214,7 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     assert.match(fragFallback, /`git rev-parse HEAD` must print `\{EXPECTED_BASE\}` \(or a non-empty `\{EXPECTED_BASE_ALTERNATE\}`\)/);
   });
 
-  test('the pre-commit fallback refuses every branch the pre-commit guard refuses, and never opens the config file (#6216, #7525)', (t) => {
+  test('the pre-commit fallback refuses a branch under each protected-branch rule of the pre-commit guard, and never opens the config file (#6216, #7525)', (t) => {
     const { cleanup, createTempDir, isolateGitConfigEnv } = require('./helpers.cjs');
     const { gitOrThrow } = require('./helpers/git-fixture.cjs');
     const { evaluateGuard } = require('../gsd-core/bin/lib/executor-guard.cjs');
@@ -268,8 +268,10 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     const fallback = executor.slice(at, executor.indexOf('**Run each git command', at)).replace(/\s+/g, ' ');
     for (const phrase of [
       'nor the one `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` prints after `origin/` (if that prints nothing, the `HEAD branch:` line of `git remote show origin`)',
-      'nor one the project names: look for it, in double quotes, with `Grep`, `output_mode: files_with_matches`, on `.planning/config.json` (and a workstream\'s own copy): a match means HALT, as does a `Grep` without that mode.',
-      'Never open the file, it holds API keys (#7525).',
+      'nor one the project names: `Grep` for it in double quotes, regex escaped, `output_mode: files_with_matches`, on `config.json` (the project\'s, else the main checkout\'s; a workstream\'s too): HALT on a match, an error or without that mode.',
+      'Never open it, it holds API keys (#7525).',
+      'HALT on any mismatch, or a `\'` in the branch.',
+      'If only `executor` is unknown, `: "${GSD_WS?}"; gsd_run query git.base-branch --is-protected \'<branch>\' ${GSD_WS:+--ws=${GSD_WS##* }}` must print `false` too.',
     ]) {
       assert.ok(fallback.includes(phrase), `executor step 0 fallback must state: ${phrase}`);
     }
