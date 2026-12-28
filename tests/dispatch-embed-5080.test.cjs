@@ -233,6 +233,21 @@ describe('#5080 routing step: the printed embed mode', { skip: BASH_SKIP }, () =
       assert.deepEqual(printedSource, [`DISPATCH_EMBED_SOURCE=${source}`]);
     });
   }
+
+  test("a run in a workstream: reads that workstream's config, not the project's", (t) => {
+    const project = createTempProject('gsd-5080-ws-');
+    t.after(() => cleanup(project));
+    const lane = path.join(project, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(lane, { recursive: true });
+    fs.writeFileSync(path.join(lane, 'config.json'), '{"workflow":{"dispatch_embed":"path"}}');
+    fs.writeFileSync(configFile(project), '{}');
+    for (const [gsdWs, mode] of [['--ws alpha', 'path'], ['', 'inline']]) {
+      const { res, embed, source } = runRoutingStep(project, gsdWs);
+      assert.equal(res.exitCode, 0, res.stderr);
+      assert.deepEqual(embed, [`DISPATCH_EMBED=${mode}`], `GSD_WS="${gsdWs}"`);
+      assert.deepEqual(source, ['DISPATCH_EMBED_SOURCE=config'], `GSD_WS="${gsdWs}"`);
+    }
+  });
 });
 
 describe('#5080 routing step: every value the config accepts', { skip: BASH_SKIP }, () => {
