@@ -53,7 +53,7 @@ This step is `onError: skip` at `discuss:post` / `plan:post` / `verify:post` -- 
 
 ## Step 2 -- Resolve target
 
-1. **Artifact and phase.** Read the `<arguments>` block. Only `CONTEXT.md`, `PLAN.md` or `SUMMARY.md` is an artifact. Any other token is the phase. `--ws <name>` is neither. If no artifact is given, infer from the loop point: `discuss:post` → `CONTEXT.md`, `plan:post` → `PLAN.md`, `verify:post` → `SUMMARY.md`.
+1. **Artifact and phase.** Read the `<arguments>` block. Only `CONTEXT.md`, `PLAN.md` or `SUMMARY.md` is an artifact. `--ws <name>` and any token that starts with `-` (such as `--auto`) are flags, never the phase. Any other token is the phase. If no artifact is given, infer from the loop point: `discuss:post` → `CONTEXT.md`, `plan:post` → `PLAN.md`, `verify:post` → `SUMMARY.md`.
 2. **Phase directory.** With a phase argument, file from that phase only. It outranks `STATE.current_phase`, artifact order and file times. Run the command below only when the whole token matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
 
    ```bash
@@ -61,7 +61,7 @@ This step is `onError: skip` at `discuss:post` / `plan:post` / `verify:post` -- 
    gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "<phase>" --pick directory
    ```
 
-   The artifact path is the file in that directory, relative to the project root, whose name is the artifact name or ends in `-<artifact name>` (for example `05-CONTEXT.md`). File each match. When the token fails the pattern, the command prints nothing or no file matches, report the capture as skipped (Step 4). Never take another phase's artifact.
+   The artifact path is the file in that directory, relative to the project root, whose name is the artifact name or ends in `-<artifact name>` (for example `05-CONTEXT.md`). File each match. When the token fails the pattern, the command prints nothing, the directory is under `.planning/milestones/` (an archived phase) or no file matches, report the capture as skipped (Step 4). Never take another phase's artifact.
 3. **Room.** Map artifact → room:
    - `CONTEXT.md` → `decisions`
    - `PLAN.md` → `planning`

@@ -38,8 +38,16 @@ Check whether the MemPalace capability is enabled from the project settings, pri
    gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }}
    ```
 
-2. If it fails (no `config.json`, or one that cannot be read): write the "unavailable" stub (Step 4) and **STOP**.
-3. Parse the printed JSON as `config`. Proceed to Step 2 only if `config.mempalace && config.mempalace.enabled === true` **and** `config.mempalace.recall_on_plan !== false`. Otherwise display the disabled message and **STOP** (`recall_on_plan: false` turns plan-time recall off while leaving the rest of the capability enabled).
+2. **Phase directory.** A token in `<arguments>` is the phase, except `--ws <name>` and any token that starts with `-` (such as `--auto`). With no phase token, the phase is the value that `: "${GSD_WS?}"; gsd_run query state-snapshot ${GSD_WS:+--ws=${GSD_WS##* }} --pick current_phase` prints. The phase outranks artifact order and file times; a token also outranks `STATE.current_phase`. Run the command below only when the whole phase matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+
+   ```bash
+   : "${GSD_WS?}"
+   gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "<phase>" --pick directory
+   ```
+
+   The printed directory, relative to the project root, is the phase directory for this run. When the phase fails the pattern, the command prints nothing or the directory is under `.planning/milestones/` (an archived phase), **STOP** and report the recall as skipped. Never use another phase.
+3. If it fails (no `config.json`, or one that cannot be read): write the "unavailable" stub (Step 4) and **STOP**.
+4. Parse the printed JSON as `config`. Proceed to Step 2 only if `config.mempalace && config.mempalace.enabled === true` **and** `config.mempalace.recall_on_plan !== false`. Otherwise display the disabled message and **STOP** (`recall_on_plan: false` turns plan-time recall off while leaving the rest of the capability enabled).
 
 **Disabled message:**
 
@@ -64,15 +72,7 @@ This step is `onError: skip` at `plan:pre` -- recall never blocks planning.
    - `replace` — resolve recall *through the palace as the source of truth*; consult native artifacts only as a fallback when the palace is unreachable.
    In every mode an unreachable palace degrades to native memory — recall never blocks (`onError: skip`).
 3. **Transport.** Prefer the **MCP tools** (`mempalace_*`) in interactive runs *when your MemPalace MCP server is registered and your runtime permits those tools*. Otherwise — headless/cron/autonomous runs, or runtimes that don't grant the MemPalace MCP tools — use the **CLI** (`mempalace wake-up`, `mempalace search`), which this skill's `Bash` allow-tool always covers. If neither is reachable, go to Step 4.
-4. **Phase directory.** A token in `<arguments>` other than `--ws <name>` is the phase. It outranks `STATE.current_phase`, artifact order and file times. Run the command below only when the whole token matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
-
-   ```bash
-   : "${GSD_WS?}"
-   gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "<phase>" --pick directory
-   ```
-
-   The printed directory, relative to the project root, is the phase directory for this run. When the token fails the pattern or the command prints nothing, **STOP** and report the recall as skipped. Never use another phase.
-5. **Topic.** Read the `CONTEXT.md` of the phase directory (the consumed artifact; its name is `CONTEXT.md` or ends in `-CONTEXT.md`). Derive a short search query from its title, goal, and key decisions.
+4. **Topic.** Read the `CONTEXT.md` of the phase directory of Step 1 (the consumed artifact; its name is `CONTEXT.md` or ends in `-CONTEXT.md`). Derive a short search query from its title, goal, and key decisions.
 
 ## Step 3 -- Retrieve (read-only)
 
@@ -89,7 +89,7 @@ All calls in this step are side-effect-free. On any error or timeout, stop retri
 
 ## Step 4 -- Write MEMORY-RECALL.md
 
-Write `MEMORY-RECALL.md` in the current phase directory. The planner consumes it.
+Write `MEMORY-RECALL.md` in the phase directory of Step 1. The planner consumes it.
 
 When recall succeeded, structure it as:
 
