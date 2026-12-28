@@ -7729,10 +7729,13 @@ function probeBudgetLent(trigger) {
 // (`${x-${y} #}`, which ends at the second `}`),
 // sends the command through the readings, which pair the braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in
 // the word (ansiCBraceClose); one with a `=( )` zsh can run is denied (zshRunsFileSub).
+// A `${` with no `}` anywhere after it has no first `}`: each reading takes it to the end, as the plain one does. Not so
+// beside a `$[` or `((`, which bash can end while a `${` in it is open (#6132), so there it still calls for the readings.
 // One pass, so the test stays linear in the command.
 function paramWordNeedsReading(text) {
+  const end = text.includes('$[') || text.includes('((') ? text.length : text.lastIndexOf('}');
   let open = false;
-  for (let i = 0; i < text.length; i++) {
+  for (let i = 0; i < end; i++) {
     const ch = text[i];
     if (ch === '$' && text[i + 1] === '{') {
       if (open) return true;

@@ -1692,6 +1692,15 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       }
     });
 
+    // With no `}` after it a `${` has no word to pair, so it costs the four passes it cost before #6115. Beside a `$[`, which
+    // bash can end while a `${` in it is open (#6132), it still calls for the readings, whether or not a `}` follows.
+    test('a `${` that no `}` follows does not call for the readings, except beside a `$[`', () => {
+      const open = `echo ${'${x '.repeat(1000)}`;
+      assert.equal(checkBashCommand(open), null);
+      assert.equal(hookApi.workSpent().scan, 4 * open.length);
+      assert.deepEqual(checkBashCommand(': $[${`]\ncat .env'), SECRET_READ);
+    });
+
     // The guard denied both commands before #6115 too (control).
     test('a read after a plain expansion, and a plain read, stay denied (control)', () => {
       for (const cmd of ['echo ${x:-a}; cat .env', 'cat .env']) assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
