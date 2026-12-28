@@ -3784,7 +3784,7 @@ function extractPhaseFieldMultiline(section: string, label: string): string | nu
     // #4837: case-insensitive label-start character class — a
     // lowercase-first-letter label (`**requirements:**`) is as much a field
     // boundary as a capitalized one.
-    if (/^\s*\*\*[A-Za-z][A-Za-z ]*:?(\*\*)?:?(?:\s|$)/.test(raw)) break;
+    if (/^\s*\*\*[A-Za-z][A-Za-z ]*(?::\*\*|\*\*[ \t]*:|:?(?:\*\*)?(?:\s|$))/.test(raw)) break;
     if (/^\s*#{1,4}\s/.test(raw)) break;
     if (/^\s*\|/.test(raw)) break;
     // #4837: a fenced code block opener stops the scan — folding fence
