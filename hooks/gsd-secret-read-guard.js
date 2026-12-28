@@ -1231,14 +1231,14 @@ function opensWordProcsub(str, i, shell, inDq) {
   return wordRule(shell === 'bash' && str[afterContinuations(str, i + 1)] === '(', str[i + 1] === '(' && (!inDq || shell === 'bash'));
 }
 
-function ansiCBraceClose(str, i, shell, nested, inDq) {
+function ansiCBraceClose(str, i, shell, nested, inDq, inWord = false) {
   if (asBefore) return ansiCBraceCloseBefore(str, i, shell);
   const quotes = !inDq || shell === 'bash' || (shell === 'dash' && bracePatternOp(str, i));
   const span = (from, to) => { if (nested) nested.push(str.slice(from, to)); return to + 1; };
   const start = i;
   let op; // FILE_SUB_FREE's match at `start`, looked for at the first `=(`
   let read = i;
-  if (shell === 'dash') i = dashWordFrom(str, i);
+  if (shell === 'dash' && !inWord) i = dashWordFrom(str, i); // `inWord`: `i` is past the operator already (queueDashRest)
   while (i < str.length) {
     chargeReader(i + 1 - read);
     read = i + 1;
@@ -4344,7 +4344,7 @@ function queueDashRest(str, i, nested, further) {
   further.dashQueued = true;
   const start = DASH_QUOTE_OPERATOR_RE.lastIndex;
   if (!str.includes('}', start)) return; // the reader below recurses once per `"${`: a long run with no `}` spends the budget
-  const close = ansiCBraceClose(str, start, 'dash', null, true);
+  const close = ansiCBraceClose(str, start, 'dash', null, true, true);
   if (close !== -1) nested.push(`"${str.slice(close + 1)}`);
 }
 

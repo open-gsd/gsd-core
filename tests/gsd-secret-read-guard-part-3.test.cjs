@@ -1684,6 +1684,14 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       });
     }
 
+    // #6132 hands the dash reader a word from after the `"` dash takes as the operator, so the reader does not look for a
+    // name and an operator in it again: the escaped `}` stays part of the word, and what follows the next `}` is queued.
+    test('the text queued after a `${x"…}` dash reads as one word starts after the `}` that ends it (control)', () => {
+      for (const word of ['${x"\\}b}', '${x:"\\}b}', '${x"+}']) {
+        assert.deepEqual(hookApi.tokenize(`echo "${word}"|cat a`).nested, ['""|cat a'], word);
+      }
+    });
+
     // The guard denied both commands before #6115 too (control).
     test('a read after a plain expansion, and a plain read, stay denied (control)', () => {
       for (const cmd of ['echo ${x:-a}; cat .env', 'cat .env']) assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
