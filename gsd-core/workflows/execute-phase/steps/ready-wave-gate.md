@@ -56,8 +56,9 @@ reads the index, not the manifests or the user's choice, so with every other pla
 because the workflows that launch this one look for them, name each incomplete plan the run's filters keep with
 its reason, present the footer of `wave-refresh.md` § When the run stops, and exit. A run that has `--wave` and
 skipped such a plan ends the same way after its other plans, before `aggregate_results`, instead of reporting a
-finished wave or going on to verification. A run that executes its plans inline, with `--wave` or without, reads
-`execute-phase/steps/inline-run-end.md` after its other plans instead: it finds such a plan incomplete and names it. Only a plan that the run's
+finished wave or going on to verification. A run that executes its plans inline, with `--wave` or without, never ends
+this way: with no plan left, or after its other plans, it reads `execute-phase/steps/inline-run-end.md`, which finds
+such a plan incomplete and names it. Only a plan that the run's
 filters keep counts: with `--wave 1`, one skipped in wave 3 does not end the run this way. In any run, step 6 of
 `execute_waves` does not call such a plan's wave complete: it prints `## Wave {N}: {skipped plan ids} not done` in
 place of `## Wave {N} Complete`.
@@ -101,7 +102,8 @@ place of `## Wave {N} Complete`.
 - **skip and abort.** On **skip**, if the failed attempt left a `SUMMARY.md` for the plan, tell the user and delete it:
   the index would count the plan complete, and no executor would run it. On **abort**, a run without `--wave`,
   `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops of `wave-refresh.md`, which prints its report.
-  An inline run reads `execute-phase/steps/inline-run-end.md` at once.
+  An inline run reads `execute-phase/steps/inline-run-end.md` at once and counts the aborted plan as failed there, also
+  when its `SUMMARY.md` is written: the index would count it complete.
 
 **Waiting is not done (#4628).** In step 1's all-filtered decision (the
 `exit-not-ready` outcome of `verification all-summarized`, #6096), after the

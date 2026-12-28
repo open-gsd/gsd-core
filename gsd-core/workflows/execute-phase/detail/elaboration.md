@@ -138,10 +138,11 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw ${GS
        in whichever wave it runs: a wave-boundary refresh does not delegate it again
        (`gsd-core/workflows/execute-phase/steps/wave-refresh.md`, #5966). If the failed attempt left a
        `SUMMARY.md` for the plan, tell the user and delete it: the index would count the plan complete
-     - **abort** — stop execution entirely, preserve state for resume. A run without `--wave`,
+     - **abort** — stop execution entirely, preserve state for resume. Remove the files as below first. A run without `--wave`,
        `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops in
        `gsd-core/workflows/execute-phase/steps/wave-refresh.md`, which prints its report (#5966).
-       In an inline run, read `execute-phase/steps/inline-run-end.md` at once.
+       In an inline run, read `execute-phase/steps/inline-run-end.md` at once. Count the plan as failed there, also when
+       its `SUMMARY.md` is written.
 
    Then, once the summary and the errors have been read, remove this try's two files. On **retry** keep
    `TASK_PROMPT_FILE` (step 3 reads it again):

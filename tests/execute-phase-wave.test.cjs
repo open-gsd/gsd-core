@@ -1447,6 +1447,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.ok(!/ORCHESTRATOR_WT:-/.test(text), 'no fallback to the drifted cwd');
     assert.match(text, /PLAN_INDEX=\$\(cd "\$ORCHESTRATOR_WT" && gsd_run query phase-plan-index \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} "\$\{PHASE_NUMBER\}"\)/);
     const t = flat(text);
+    assert.match(t, /Give it the value step 1's read had: another one would read another set of plans\./,
+      'the two reads must name the same workstream');
     assert.match(t, /Apply § Filtering from step 1 again, the #4628 readiness skip and the `blocked_by` skip included/,
       'readiness and the halted-plan skip still apply at every refresh');
     assert.match(t, /keep only plans in `RUN_SCOPE`/, 'the refresh stays inside the original scope');
@@ -1783,8 +1785,11 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(rule, /headed `## Phase \{X\}: \{Name\} Execution Stopped`, those last two words in English whatever `response_language` is/,
       'the heading row 19 has the callers look for');
     assert.match(rule, /present the footer of `wave-refresh\.md` § When the run stops, and exit\./, 'the how-to sends the user to the command there');
-    assert.match(rule, /A run that has `--wave` and skipped such a plan ends the same way after its other plans, before `aggregate_results`, instead of reporting a finished wave or going on to verification\. A run that executes its plans inline, with `--wave` or without, reads `execute-phase\/steps\/inline-run-end\.md` after its other plans instead: it finds such a plan incomplete and names it\. Only a plan that the run's filters keep counts: with `--wave 1`, one skipped in wave 3 does not end the run this way\./,
+    assert.match(rule, /A run that has `--wave` and skipped such a plan ends the same way after its other plans, before `aggregate_results`, instead of reporting a finished wave or going on to verification\. A run that executes its plans inline, with `--wave` or without, never ends this way: with no plan left, or after its other plans, it reads `execute-phase\/steps\/inline-run-end\.md`, which finds such a plan incomplete and names it\. Only a plan that the run's filters keep counts: with `--wave 1`, one skipped in wave 3 does not end the run this way\./,
       'aggregate_results prints "Execution Complete", so neither run may reach it with such a plan left');
+    const inventory = stepBlock(workflow(), 'discover_and_group_plans');
+    const gateRead = inventory.indexOf('read and follow `execute-phase/steps/ready-wave-gate.md`');
+    assert.ok(gateRead >= 0 && gateRead < inventory.indexOf('**If all filtered'), 'step 1 reads the gate before it decides on an empty selection');
     assert.match(flat(stepBlock(workflow(), 'execute_waves')), /## Wave \{N\} Complete/, 'control: the heading the next rule replaces');
     assert.match(rule, /step 6 of `execute_waves` does not call such a plan's wave complete: it prints `## Wave \{N\}: \{skipped plan ids\} not done` in place of `## Wave \{N\} Complete`\./);
     // partial-wave.md is the last file a --wave run reads, so it must not call that wave finished.
@@ -1817,9 +1822,9 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'without the report the callers see neither a verified phase nor `Execution Stopped`');
     assert.match(text, /from `cross_ai_delegation` when delegation leaves `execute_waves` no plan to run or the user aborts it\./);
     const branches = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
-    assert.match(branches, /- \*\*abort\*\* — stop execution entirely, preserve state for resume\. A run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops in `gsd-core\/workflows\/execute-phase\/steps\/wave-refresh\.md`, which prints its report \(#5966\)\. In an inline run, read `execute-phase\/steps\/inline-run-end\.md` at once\./,
+    assert.match(branches, /- \*\*abort\*\* — stop execution entirely, preserve state for resume\. Remove the files as below first\. A run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops in `gsd-core\/workflows\/execute-phase\/steps\/wave-refresh\.md`, which prints its report \(#5966\)\. In an inline run, read `execute-phase\/steps\/inline-run-end\.md` at once\. Count the plan as failed there, also when its `SUMMARY\.md` is written\./,
       'the abort choice is read here, so this is where it has to say how the run ends');
-    assert.match(flat(gate()), /On \*\*abort\*\*, a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops of `wave-refresh\.md`, which prints its report\. An inline run reads `execute-phase\/steps\/inline-run-end\.md` at once\./,
+    assert.match(flat(gate()), /On \*\*abort\*\*, a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops of `wave-refresh\.md`, which prints its report\. An inline run reads `execute-phase\/steps\/inline-run-end\.md` at once and counts the aborted plan as failed there, also when its `SUMMARY\.md` is written: the index would count it complete\./,
       'elaboration.md is not read when workflow.compact_content is on; the gate is');
   });
 
@@ -1899,16 +1904,14 @@ function refreshFixture(t, phaseDirs = ['01-alpha']) {
   return proj;
 }
 
-/** A fence as the orchestrator runs it: the init JSON's values substituted for their placeholders, and the command's
- * arguments written in place of `$ARGUMENTS` (#4772). */
-function fillFence(fence, { phase, args }) {
-  return refreshSplitLines(fence.split('{phase_number}').join(phase))
-    .map((line) => (line === '$ARGUMENTS' ? args : line)).join('\n');
+/** A fence as the orchestrator runs it: the init JSON's values substituted for their placeholders. */
+function fillFence(fence, { phase }) {
+  return refreshSplitLines(fence.split('{phase_number}').join(phase)).join('\n');
 }
 
 /** The re-read fence, with a `gsd_run` in place of the launcher's. */
-function runRefresh(proj, { phase = '1', args = phase, gsdRun = REAL_GSD_RUN, env = {} } = {}) {
-  const script = [gsdRun, fillFence(refreshFence(), { phase, args })].join('\n');
+function runRefresh(proj, { phase = '1', bound = "GSD_WS=''", gsdRun = REAL_GSD_RUN, env = {} } = {}) {
+  const script = [gsdRun, bound, fillFence(refreshFence(), { phase })].join('\n');
   // TMPDIR is the project, so the copy of the index the block leaves behind goes with it
   return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...REFRESH_ENV, TMPDIR: proj, ...env } }), 'wave-refresh fence');
 }
@@ -2038,21 +2041,20 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     assert.match(r.stderr, /FATAL: the phase-plan-index re-read is not a plan index/);
   });
 
-  test('a run given --ws reads that workstream\'s index, not the flat one', (t) => {
+  test('the refresh reads the workstream its shell names, as the step 1 read does, and stops when it names none', (t) => {
     const proj = refreshFixture(t);
     const wsPhase = path.join(proj, '.planning', 'workstreams', 'other', 'phases', '01-alpha');
     fs.mkdirSync(wsPhase, { recursive: true });
     fs.writeFileSync(path.join(wsPhase, '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\nwave: 1\n---\n# Plan 02\n');
     const flatRun = runRefresh(proj);
     assert.equal(flatRun.exitCode, 0, flatRun.stderr);
-    assert.deepEqual(JSON.parse(flatRun.stdout).plans.map((plan) => plan.id), ['01-01'], 'control: no --ws reads the flat index');
-    const wsRun = runRefresh(proj, { args: '1 --ws other' });
+    assert.deepEqual(JSON.parse(flatRun.stdout).plans.map((plan) => plan.id), ['01-01'], 'control: an empty GSD_WS reads the flat index');
+    const wsRun = runRefresh(proj, { bound: "GSD_WS='--ws other'" });
     assert.equal(wsRun.exitCode, 0, wsRun.stderr);
     assert.deepEqual(JSON.parse(wsRun.stdout).plans.map((plan) => plan.id), ['01-02'], 'the refresh reads the workstream the run was given');
-    // the block parses --ws from the run's arguments, so a GSD_WS left in the caller's environment is not what it reads
-    const envRun = runRefresh(proj, { env: { GSD_WS: '--ws other' } });
-    assert.equal(envRun.exitCode, 0, envRun.stderr);
-    assert.deepEqual(JSON.parse(envRun.stdout).plans.map((plan) => plan.id), ['01-01'], 'a GSD_WS in the environment is not read: these arguments name no workstream');
+    const unset = runRefresh(proj, { bound: '' });
+    assert.notEqual(unset.exitCode, 0, 'no line gave GSD_WS a value');
+    assert.equal(unset.stdout, '', 'no index is printed then');
   });
 
   /** A `gsd_run` that answers `phase-plan-index` with `answer` (a shell command) and passes other commands to the real CLI. */
