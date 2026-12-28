@@ -55,6 +55,9 @@ const {
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6532: `export =` module, as above
 import activeWorkstreamStore = require('./active-workstream-store.cjs');
 const { rootAccess } = activeWorkstreamStore;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6532: `export =` module, as above
+import ioMod = require('./io.cjs');
+const { formatDiagnosticToken, printableArg } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: an export= CommonJS module (readModifyWriteStateMd)
 import stateMod = require('./state.cjs');
 const { readModifyWriteStateMd, withStateLock } = stateMod;
@@ -267,7 +270,9 @@ function collectExistingQuickIds(quickDir: string): Set<string> {
 
 /**
  * Existing quick ids (and batch ids) already claimed by SIBLING batches under
- * `.planning/quick-batches/*` — mutates `used` in place. This is what makes
+ * `quick-batches/*` of the run's own scope — mutates `used` in place. Another
+ * scope can hold the same id: item directories and STATE.md rows are per scope,
+ * and `findBatchScope` never guesses between scopes. This is what makes
  * two concurrent (lock-serialized) `createBatch` calls collision-free even
  * before either batch has dispatched any real `.planning/quick/<id>-<slug>`
  * directory (#3675 design lock row 8/15): the second call's allocation scan
@@ -826,7 +831,7 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
       return { ok: false, reason: `item ${it.quick_id} has an invalid worktree field` };
     }
     if (typeof it.worktree === 'string' && it.worktree !== '' && !fs.existsSync(it.worktree)) {
-      return { ok: false, reason: `item ${it.quick_id} references a worktree that does not exist on disk: ${it.worktree}` };
+      return { ok: false, reason: `item ${it.quick_id} references a worktree that does not exist on disk: ${formatDiagnosticToken(it.worktree)}` };
     }
     // #3677: dispatched_worktree/branch/base deliberately carry NO
     // existence check (unlike `worktree` above) — they must stay readable
@@ -878,7 +883,7 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
   for (const it of items) {
     for (const dep of it.depends_on) {
       if (!seenIds.has(dep)) {
-        return { ok: false, reason: `item ${it.quick_id} depends on ${dep}, which is not present in this batch` };
+        return { ok: false, reason: `item ${it.quick_id} depends on ${formatDiagnosticToken(dep)}, which is not present in this batch` };
       }
     }
   }
@@ -1022,10 +1027,10 @@ function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManif
  * GSD_WORKSTREAM or a stored pointer, so `access` names what is in the way.
  */
 function scopeLabel(ws: string | null, access: ReturnType<typeof rootAccess>): string {
-  if (ws !== null) return `workstream ${ws} (run with --ws ${ws})`;
+  if (ws !== null) return `workstream ${formatDiagnosticToken(ws)} (run with --ws ${printableArg(ws)})`;
   const first: string[] = [];
   if (access.clear_argv) first.push(`run \`${access.clear_argv.join(' ')}\``);
-  if (access.remove_file) first.push(`delete ${access.remove_file}, the marker that sessions without a workstream of their own inherit`);
+  if (access.remove_file) first.push(`delete ${formatDiagnosticToken(access.remove_file)}, the marker that sessions without a workstream of their own inherit`);
   return `the root .planning/ (${first.map((step) => `${step}; `).join('')}`
     + `${first.length > 0 ? 'then ' : ''}run without --ws and with ${access.unset_env.join(', ')} unset)`;
 }
@@ -1047,18 +1052,20 @@ function scopeLabel(ws: string | null, access: ReturnType<typeof rootAccess>): s
  */
 function findBatchScope(ctx: ProjectContext, batchId: string): Result<string | null> | DetailedFailure {
   if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
-    return { ok: false, reason: `invalid batch id: ${String(batchId)}` };
+    return { ok: false, reason: `invalid batch id: ${formatDiagnosticToken(String(batchId))}` };
   }
   const own = resolveEnvWorkstream();
   if (fs.existsSync(batchManifestPath(ctx, batchId, own))) return { ok: true, value: own };
 
+  // With GSD_PROJECT the other scopes are that project's: a batch is always written below the project it ran in, so one
+  // in `.planning/workstreams/`, where `workstream create` works for every project, is the root project's.
   const others = [null, ...listAvailableWorkstreams(ctx, planningDir(ctx, null)).filter(isPlanningSegment).sort()]
     .filter((ws) => ws !== own && fs.existsSync(batchManifestPath(ctx, batchId, ws)));
   if (others.length === 0) return { ok: true, value: own }; // the load reports it as missing
   const access = rootAccess(ctx);
   const elsewhere: DetailedFailure = {
     ok: false,
-    reason: `no BATCH.json found for batch ${batchId} in ${own === null ? 'the root .planning/' : `workstream ${own}`}; `
+    reason: `no BATCH.json found for batch ${batchId} in ${own === null ? 'the root .planning/' : `workstream ${formatDiagnosticToken(own)}`}; `
       + `it is in ${others.map((ws) => scopeLabel(ws, access)).join(' and in ')}`,
     batch_locations: others,
     ...(others.includes(null) ? { root_access: access } : {}),
@@ -1084,12 +1091,12 @@ function loadBatchIn(ctx: ProjectContext, batchId: string, ws: string | null): R
       ok: false,
       reason: e.code === 'ENOENT'
         ? `no BATCH.json found for batch ${batchId}`
-        : `unable to read BATCH.json for batch ${batchId}: ${e.message}`,
+        : `unable to read BATCH.json for batch ${batchId}: ${printableArg(e.message)}`,
     };
   }
   const parsed = safeJsonParse(raw, { maxLength: BATCH_JSON_MAX_LENGTH });
   if (!parsed.ok) {
-    return { ok: false, reason: `BATCH.json for batch ${batchId} is not valid JSON: ${parsed.error ?? 'unknown parse error'}` };
+    return { ok: false, reason: `BATCH.json for batch ${batchId} is not valid JSON: ${printableArg(parsed.error ?? 'unknown parse error')}` };
   }
   return validateBatchSchema(parsed.value, batchId);
 }
@@ -1169,8 +1176,8 @@ function completeQuickItem(
       const appendRow = (stateContent: string): string => {
         if (hasQuickTaskRow(stateContent, quickId)) return stateContent;
         // #6532: neither the STATE.md template nor `workstream create` has the
-        // section, so the first row creates it. A missing STATE.md is still refused.
-        const appendResult = appendQuickTaskRow(fs.existsSync(statePath) ? ensureQuickTasksSection(stateContent) : stateContent, {
+        // section, so the first row creates it. A missing or empty STATE.md is still refused.
+        const appendResult = appendQuickTaskRow(stateContent === '' ? stateContent : ensureQuickTasksSection(stateContent), {
           description: fields.description,
           date: fields.date,
           commit: fields.commit,
@@ -1190,6 +1197,7 @@ function completeQuickItem(
       } else {
         // #6532: `readModifyWriteStateMd` syncs the frontmatter from the ROADMAP.md and phases of the active
         // scope, which are not those of this batch's STATE.md, so only the row is written here, under the same lock.
+        // The frontmatter it would preserve is not touched: the row changes the body alone.
         withStateLock(statePath, () => {
           const before = platformReadBytesSync(statePath)?.toString('utf-8') ?? '';
           const after = appendRow(before);
@@ -1402,7 +1410,7 @@ function resumeBatch(
           + (manifest.head_revision !== null ? `last recorded batch head is ${manifest.head_revision}, ` : '')
           + `current is ${options.currentBaseRevision}. `
           + `If the commits since then are this batch's own (a step was interrupted before it recorded its head), `
-          + `record the current head with \`${repairArgv.join(' ')}\` and resume again; `
+          + `record the current head with \`${repairArgv.map(printableArg).join(' ')}\` and resume again; `
           + `otherwise start a fresh batch.`,
         repair_argv: repairArgv,
       };

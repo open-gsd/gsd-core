@@ -1850,8 +1850,9 @@ function cmdInitQuickBatch(
     const bases = [...new Set([planningRoot(ctx), planningDir(ctx, null)])];
     const available = [...new Set(bases.flatMap((base) => listAvailableWorkstreams(ctx, base)))].sort();
     const searched = bases.map((base) => toPosixPath(path.relative(ctx.projectRoot, path.join(base, 'workstreams'))));
+    const named = (values: string[]): string[] => values.map(io.formatDiagnosticToken);
     error(
-      `workstream ${workstream} does not exist in ${searched.join(' or ')} (available: ${available.join(', ') || 'none'})`,
+      `workstream ${io.formatDiagnosticToken(workstream)} does not exist in ${named(searched).join(' or ')} (available: ${named(available).join(', ') || 'none'})`,
       ERROR_REASON.USAGE,
       { available_workstreams: available, searched_directories: searched },
     );

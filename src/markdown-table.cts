@@ -750,8 +750,14 @@ export const QUICK_TASKS_SECTION_ABSENT = 'no Quick Tasks Completed section';
 const isQuickTasksHeading = (h: HeadingToken): boolean =>
   /^quick tasks completed\b/i.test(h.text.trim());
 
-/** Where the Markdown of `content` starts: a `#` line in its frontmatter is a YAML comment, not a heading (#6532). */
-const frontmatterEnd = (content: string): number => locateFrontmatterFence(content)?.closingFenceEnd ?? 0;
+/**
+ * Where the Markdown of `content` starts: a `#` line in its frontmatter is a YAML comment, not a heading (#6532).
+ * An opening fence that never closes is no frontmatter, so that file is Markdown from its first line.
+ */
+const frontmatterEnd = (content: string): number => {
+  const fence = locateFrontmatterFence(content);
+  return fence?.closed ? fence.closingFenceEnd : 0;
+};
 
 /**
  * #3860: among ALL heading-matching sections, pick the first whose body is a
@@ -780,7 +786,7 @@ function selectQuickTasksSection(stateContent: string): Section | null {
   return sections.find((section) => quickTasksTableOf(section) !== null) ?? sections[0] ?? null;
 }
 
-/** Every heading-matching section in document order, bounded as above; none starts in the frontmatter (#6532). */
+/** Every heading-matching section in document order, bounded as above; none starts in a closed frontmatter (#6532). */
 function quickTasksSections(stateContent: string): Section[] {
   const bodyStart = frontmatterEnd(stateContent);
   return collectSections(stateContent, (h: HeadingToken) => h.offset >= bodyStart && isQuickTasksHeading(h))
@@ -930,8 +936,8 @@ export function appendQuickTaskRow(
 /**
  * `stateContent` with an empty Quick Tasks Completed section, for a STATE.md
  * that has none (#6532): the section `workflows/quick.md` Step 7b creates, in
- * its no-Status form, after `### Blockers/Concerns` or, without such a heading,
- * at the end. Only blank lines around it change. A file that has the section is returned
+ * its no-Status form, after the `Blockers/Concerns` section (a heading of level 3
+ * or shallower) or, without one, at the end. Only blank lines around it change. A file that has the section is returned
  * unchanged, whatever its table looks like.
  */
 export function ensureQuickTasksSection(stateContent: string): string {

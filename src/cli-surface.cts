@@ -587,6 +587,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     valueFlags: ['resume'],
     singleFlags: ['resume'],
     nonEmptyFlags: ['resume'],
+    blankIsMissingFlags: ['resume'],
     booleanFlags: ['research', 'validate'],
   },
   'init.ingest-docs': { positionals: 2 },
