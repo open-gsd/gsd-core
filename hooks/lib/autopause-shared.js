@@ -238,6 +238,39 @@ function autopauseConfig({ cwd, env = process.env, home = os.homedir() } = {}) {
   return result;
 } // allow-adhoc-config-merge: a hook cannot require the compiled resolver (#3582); the layers and their order are fixed by ADR-7025 Decision 4
 
+// --- The session's project ----------------------------------------------------------------------------
+
+// What makes a directory's `.planning/` a project's. `autopause/`, `sessions/` and handoff files do not count: older
+// versions left them wherever a session happened to stand.
+const PROJECT_MARKERS = Object.freeze([
+  'config.json', 'PROJECT.md', 'ROADMAP.md', 'STATE.md', 'phases', 'workstreams', 'spikes', 'sketches', 'deliberations',
+]);
+const isProject = (dir) => PROJECT_MARKERS.some((name) => fs.existsSync(path.join(dir, '.planning', name)));
+
+// Control, format and line-separator characters: a path holding one cannot be shown to the session as it is.
+const UNSHOWABLE_RE = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+
+/** The shell command that goes to `dir`, POSIX-quoted, so that nobody has to decode or quote the name (#7314). */
+const cdCommand = (dir) => `cd -- '${dir.replace(/'/g, "'\\''")}'`;
+
+/**
+ * The project a session event belongs to, `{ root, moved, config }` with `config` the autopauseConfig of `root` (#7314).
+ * The event's `cwd` follows the session's `cd`; `CLAUDE_PROJECT_DIR` names the directory the session started in. `cwd`
+ * wins when it is a project with autopause enabled, then the start directory when it is one (`moved`), else `cwd`.
+ * A start directory that is relative, or whose path holds a control, format or line-separator character, is not used.
+ * No upward search.
+ */
+function sessionProject({ cwd, env = process.env, home = os.homedir() } = {}) {
+  const config = autopauseConfig({ cwd, env, home });
+  const stay = { root: cwd, moved: false, config };
+  const start = env.CLAUDE_PROJECT_DIR;
+  if (typeof start !== 'string' || !path.isAbsolute(start) || UNSHOWABLE_RE.test(start)) return stay;
+  if (config.enabled === true && isProject(cwd)) return stay;
+  if (!isProject(start)) return stay;
+  const there = autopauseConfig({ cwd: start, env, home });
+  return there.enabled === true ? { root: start, moved: true, config: there } : stay;
+}
+
 // --- Bounded record reads and writes ------------------------------------------------------------------
 
 const RECORD_MAX_BYTES = 4096;
@@ -293,20 +326,45 @@ function writeExclusive(file, record) {
   }
 }
 
-/** The arming record the pause command leaves for a host process: `{mode: 'request-now'|'keep-session', at}`, or null. */
+/**
+ * The arming record the pause command leaves for a host process: `{mode: 'request-now'|'keep-session', at,
+ * host_started_at}`, or null. `at` and `host_started_at` are as the file has them; a record of an older version has no
+ * `host_started_at`.
+ */
 function readRequest(dir, pid) {
   const file = pidRecordPath(dir, 'request', pid);
   const body = file === null ? null : readSmallJson(file);
-  return body !== null && (body.mode === 'request-now' || body.mode === 'keep-session') ? { mode: body.mode, at: body.at } : null;
+  if (body === null || (body.mode !== 'request-now' && body.mode !== 'keep-session')) return null;
+  const request = { mode: body.mode, at: body.at };
+  if (body.host_started_at !== undefined) request.host_started_at = body.host_started_at;
+  return request;
 }
 
-/** Retire a request record by renaming it, so a hook that acted on it never acts on it twice. Never throws. */
+/** When a request was armed, in ms; NaN when `at` is not a string that parses (parsing an object could throw). */
+const requestTime = (request) => (typeof request.at === 'string' ? Date.parse(request.at) : NaN);
+
+/**
+ * Retire a request record by renaming it, so a hook that acted on it never acts on it twice. True when this call performed
+ * the rename. Never throws.
+ */
 function consumeRequest(dir, pid) {
+  const file = pidRecordPath(dir, 'request', pid);
+  if (file === null) return false;
+  try {
+    fs.renameSync(file, path.join(dir, `request.${pid}.done.json`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Put a record taken by consumeRequest back. Never throws. */
+function restoreRequest(dir, pid) {
   const file = pidRecordPath(dir, 'request', pid);
   if (file === null) return;
   try {
-    fs.renameSync(file, path.join(dir, `request.${pid}.done.json`));
-  } catch { /* already gone */ }
+    fs.renameSync(path.join(dir, `request.${pid}.done.json`), file);
+  } catch { /* stays spent */ }
 }
 
 /** False when the state directory or its parent is present but not a plain directory (a committed symlink must not redirect a record). */
@@ -416,6 +474,9 @@ function psReadProc(pid, now = Date.now()) {
   }
 }
 
+/** True when a record's `host_started_at` is the start of `host`, within the tolerance of the two ways to read it. */
+const sameHostStart = (startedAt, host) => Number.isFinite(startedAt) && Math.abs(startedAt - host.startedAt) <= HOST_START_SKEW_MS;
+
 /**
  * The host agent process this hook runs under, or null (fail closed, ADR-7025 Decision 3). The hook's own process
  * ancestry is walked to a `claude` executable; its `<configDir>/sessions/<pid>.json` (an unpublished host file)
@@ -464,6 +525,7 @@ module.exports = {
   COMMAND_KEYS,
   SESSION_ENV_KEYS,
   autopauseConfig,
+  cdCommand,
   classifyHandoffName,
   claimedHandoffName,
   consumeRequest,
@@ -480,10 +542,14 @@ module.exports = {
   readPending,
   readRequest,
   removePending,
+  requestTime,
   restorePending,
+  restoreRequest,
   readSmallJson,
   resolveSessionId,
+  sameHostStart,
   sanitizeSessionId,
+  sessionProject,
   statePaths,
   writeExclusive,
   writeReplace,

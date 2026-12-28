@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/logs/collector.py b/src/unifi_scanner/logs/collector.py
+index be7c660..cc79836 100644
+--- a/src/unifi_scanner/logs/collector.py
++++ b/src/unifi_scanner/logs/collector.py
+@@ -111,7 +111,7 @@ class LogCollector:
+                     client=self.client,
+                     site=self.site,
+                     history_hours=history_hours,
+-                    since_timestamp=since_timestamp,
++                    since_timestamp=None,
+                 )
+                 entries = api_collector.collect()
+ 

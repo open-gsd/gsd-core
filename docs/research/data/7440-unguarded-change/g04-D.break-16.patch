@@ -1,0 +1,13 @@
+diff --git a/src/platforms/executor.ts b/src/platforms/executor.ts
+index 5ccbfcd..76f6c30 100644
+--- a/src/platforms/executor.ts
++++ b/src/platforms/executor.ts
+@@ -73,7 +73,7 @@ export async function postToAllPlatforms(
+         success: ghostResult.success,
+         postId: ghostResult.platformPostId,
+         postUrl: ghostResult.platformUrl,
+-        error: ghostResult.error,
++        error: undefined,
+       });
+ 
+       // Step 2: Update state with Ghost result

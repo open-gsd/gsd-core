@@ -22,9 +22,10 @@ provides:
 affects: [list of phase names or keywords that will need this context]
 
 # Actuals (#2632) — pairs with the plan's `estimate` to calibrate future estimates.
-# Same estimateTokens scale (chars/4 over the realized diff), never a harness token count.
+# Same estimateTokens scale (chars/4) and the same parts as the estimate, never a harness token count.
 actuals:
-  tokens: [chars/4 over files actually changed]
+  tokens: [chars/4 over the diff + the files each task read + the verification output]
+  basis: touched  # only if tokens counts all three parts; else delete this line
   tasks: [tasks completed]
   commits: [commits made]
 

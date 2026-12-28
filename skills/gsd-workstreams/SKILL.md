@@ -36,30 +36,30 @@ If no subcommand given, default to `list`.
 ## Step 2: Execute Operation
 
 ### list
-Run: `gsd_run query workstream.list --raw --cwd "$CWD"`
+Run: `gsd_run query workstream.list --raw`
 Display the workstreams in a table format showing name, status, current phase, and progress.
 
 ### create
-Run: `gsd_run query workstream.create <name> --raw --cwd "$CWD"`
+Run: `gsd_run query workstream.create <name> --raw`
 After creation, display the new workstream path and suggest next steps:
 - `/gsd-new-milestone --ws <name>` to set up the milestone
 
 ### status
-Run: `gsd_run query workstream.status <name> --raw --cwd "$CWD"`
+Run: `gsd_run query workstream.status <name> --raw`
 Display detailed phase breakdown and state information.
 
 ### switch
-Run: `gsd_run query workstream.set <name> --raw --cwd "$CWD"`
+Run: `gsd_run query workstream.set <name> --raw`
 Also set `GSD_WORKSTREAM` for the current session when the runtime supports it.
 If the runtime exposes a session identifier, GSD also stores the active workstream
 session-locally so concurrent sessions do not overwrite each other.
 
 ### progress
-Run: `gsd_run query workstream.progress --raw --cwd "$CWD"`
+Run: `gsd_run query workstream.progress --raw`
 Display a progress overview across all workstreams.
 
 ### complete
-Run: `gsd_run query workstream.complete <name> --raw --cwd "$CWD"`
+Run: `gsd_run query workstream.complete <name> --raw`
 Archive the workstream to milestones/.
 
 ### resume

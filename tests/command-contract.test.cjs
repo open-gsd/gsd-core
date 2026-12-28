@@ -35,11 +35,17 @@ const {
   workflowPathRefs,
   unreachableWorkflows,
 } = require('../scripts/command-contract-helpers.cjs');
+const { lintTree } = require('../scripts/lint-shipped-contract.cjs');
 
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
-const LINT_SCRIPT = path.join(ROOT, 'scripts', 'lint-command-contract.cjs');
+function writeTree(dir, files) {
+  for (const [rel, body] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), body);
+  }
+}
 
 const commandFiles = fs
   .readdirSync(COMMANDS_DIR)
@@ -437,113 +443,41 @@ describe('#3560 — unreachableWorkflows closure', () => {
     assert.equal(result.length, 1);
     assert.deepEqual(result, [orphan]);
   });
+
+  test('R9: a workflow named only from docs/ is unreachable (#6055)', (t) => {
+    const dir = createTempDir('gsd-6055-docs-only-');
+    t.after(() => cleanup(dir));
+    writeTree(dir, {
+      'commands/gsd/c.md': '@~/.claude/gsd-core/workflows/live.md\n',
+      'gsd-core/workflows/live.md': '# live\n',
+      'gsd-core/workflows/orphan.md': '# orphan\n',
+      'docs/SOMETHING.md': 'See gsd-core/workflows/orphan.md for details.\n',
+    });
+    const found = lintTree(dir).findings.filter((finding) => finding.rule === 'R9');
+    assert.deepEqual(found.map((finding) => finding.file), ['gsd-core/workflows/orphan.md']);
+  });
 });
 
-describe('#3560 — rule 6 fails the build on a real orphan', () => {
-  // Builds the minimal fixture tree the lint CLI needs to satisfy rules 1-5
-  // for a single command file, plus an eagerly-loaded live.md workflow.
-  // `extra` lets each test layer on exactly the additional state it needs
-  // without coupling test execution order to shared mutable fixture state.
-  function buildBaseFixture(dir) {
-    fs.mkdirSync(path.join(dir, 'commands', 'gsd'), { recursive: true });
-    fs.mkdirSync(path.join(dir, 'gsd-core', 'workflows'), { recursive: true });
-    fs.mkdirSync(path.join(dir, 'agents'), { recursive: true });
-    fs.mkdirSync(path.join(dir, 'skills'), { recursive: true });
-
-    fs.writeFileSync(
-      path.join(dir, 'commands', 'gsd', 'fixture-command.md'),
-      [
-        '---',
-        'name: gsd:fixture-command',
-        'description: Fixture command for the #3560 rule-6 regression tests.',
-        'allowed-tools:',
-        '  - Read',
-        '  - Bash',
-        '---',
-        '',
-        '<execution_context>',
-        '@~/.claude/gsd-core/workflows/live.md',
-        '</execution_context>',
-        '',
-      ].join('\n'),
-    );
-
-    fs.writeFileSync(
-      path.join(dir, 'gsd-core', 'workflows', 'live.md'),
-      '# live workflow\n\nNothing special here.\n',
-    );
+describe('#6055: the command line of lint-command-contract', () => {
+  const frontmatter = (name) => ['---', ...name, 'description: d', 'allowed-tools:', '  - Read', '---', ''];
+  const command = (name, ref) => [...frontmatter(name), '<execution_context>', ref, '</execution_context>', ''].join('\n');
+  const REF = '@~/.claude/gsd-core/workflows/live.md';
+  const rows = [
+    ['a clean command', command(['name: gsd:c'], REF), 0, /0 violations/],
+    ['trailing prose on an @ line', command(['name: gsd:c'], `${REF} see this`), 1, /trailing prose/],
+    ['a missing name', command([], REF), 1, /name: field missing/],
+  ];
+  for (const [label, content, exitCode, output] of rows) {
+    test(`${label}: exit ${exitCode}`, (t) => {
+      const dir = createTempDir('gsd-6055-contract-');
+      t.after(() => cleanup(dir));
+      writeTree(dir, { 'commands/gsd/c.md': content });
+      const result = runNode([path.join(ROOT, 'scripts', 'lint-command-contract.cjs'), '--root', dir]);
+      assert.equal(result.outcome, OUTCOME.EXITED);
+      assert.equal(result.exitCode, exitCode, result.stderr);
+      assert.match(result.stdout + result.stderr, output);
+    });
   }
-
-  function runLint(dir) {
-    return runNode([LINT_SCRIPT, '--root', dir]);
-  }
-
-  test('clean fixture passes', (t) => {
-    const dir = createTempDir('gsd-3560-clean-');
-    t.after(() => cleanup(dir));
-    buildBaseFixture(dir);
-
-    const result = runLint(dir);
-    assert.equal(result.outcome, OUTCOME.EXITED);
-    assert.equal(result.exitCode, 0);
-  });
-
-  test('a planted orphan fails the build', (t) => {
-    const dir = createTempDir('gsd-3560-orphan-');
-    t.after(() => cleanup(dir));
-    buildBaseFixture(dir);
-    fs.writeFileSync(
-      path.join(dir, 'gsd-core', 'workflows', 'orphan.md'),
-      '# orphan workflow\n\nNo loader references this file.\n',
-    );
-
-    const result = runLint(dir);
-    assert.equal(result.outcome, OUTCOME.EXITED);
-    assert.equal(result.exitCode, 1);
-    assert.ok(
-      (result.stdout + result.stderr).includes('gsd-core/workflows/orphan.md'),
-      'diagnostic output must name the orphaned file path',
-    );
-  });
-
-  test('an orphan referenced only from docs/ still fails', (t) => {
-    const dir = createTempDir('gsd-3560-docs-only-');
-    t.after(() => cleanup(dir));
-    buildBaseFixture(dir);
-    fs.writeFileSync(
-      path.join(dir, 'gsd-core', 'workflows', 'orphan.md'),
-      '# orphan workflow\n\nNo loader references this file.\n',
-    );
-    fs.mkdirSync(path.join(dir, 'docs'), { recursive: true });
-    fs.writeFileSync(
-      path.join(dir, 'docs', 'SOMETHING.md'),
-      'See gsd-core/workflows/orphan.md for details.\n',
-    );
-
-    const result = runLint(dir);
-    assert.equal(result.outcome, OUTCOME.EXITED);
-    assert.equal(result.exitCode, 1);
-  });
-
-  test('an orphan reachable only transitively passes', (t) => {
-    const dir = createTempDir('gsd-3560-transitive-');
-    t.after(() => cleanup(dir));
-    buildBaseFixture(dir);
-    fs.writeFileSync(
-      path.join(dir, 'gsd-core', 'workflows', 'orphan.md'),
-      '# orphan workflow\n\nReachable transitively via live.md.\n',
-    );
-    // live.md itself now names orphan.md; live.md is eagerly loaded by the
-    // fixture command, so orphan.md becomes reachable one hop out.
-    fs.writeFileSync(
-      path.join(dir, 'gsd-core', 'workflows', 'live.md'),
-      '# live workflow\n\nSee workflows/orphan.md for the follow-up.\n',
-    );
-
-    const result = runLint(dir);
-    assert.equal(result.outcome, OUTCOME.EXITED);
-    assert.equal(result.exitCode, 0);
-  });
 });
 
 describe('#3560 — deleted orphan workflows do not ship', () => {

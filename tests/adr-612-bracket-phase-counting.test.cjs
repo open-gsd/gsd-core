@@ -845,7 +845,7 @@ describe('#612 PR-2: the disk-side filter scopes bracket dirs — all five numbe
     assert.deepEqual(legacy, [3, 1, 3, 1, 33]);
   });
 
-  test('shape 2 WRITE (#2761 Major 1 fix): bracket closes to 33% (matches read); legacy stays at the disclosed 60%', () => {
+  test('shape 2 WRITE (#2761 Major 1 fix): bracket and legacy sync both write the read path\'s 33%', () => {
     // UPDATED by #2761 Major 1 — this test used to pin the BUG this fix
     // closes, titled "the DISCLOSED legacy gap, mirrored — not closed":
     // cmdStateSync did its own `fs.readdirSync` and never called the
@@ -854,18 +854,14 @@ describe('#612 PR-2: the disk-side filter scopes bracket dirs — all five numbe
     // bracket and legacy alike, since the divergence was engine-wide, not
     // bracket-specific.
     //
-    // Major 1 gates cmdStateSync's disk scan by getMilestonePhaseFilter under
-    // `phase_id_convention === 'bracket'` ONLY — deliberately NOT
-    // unconditionally: an unconditional filter would ALSO move every legacy
-    // repo's persisted percent, which is out of this fix's scope (the
-    // binding constraint is "legacy stays byte-identical"). So: bracket now
-    // closes to 33% (agrees with the read path — repro3's fix, verified
-    // here on a SECOND fixture with real prior-milestone noise dirs);
-    // legacy stays at the pre-existing 60% (unchanged, deliberately).
+    // Major 1 gated cmdStateSync's disk scan by getMilestonePhaseFilter under
+    // `phase_id_convention === 'bracket'`, leaving legacy at 60%. #7455: `state
+    // sync` takes the percent from the same composition every resyncing write
+    // uses, so legacy writes 33% too.
     writeProject(TWO_MILESTONE_BRACKET, 'bracket', TWO_BRACKET_DIRS);
-    assert.equal(syncedPercent(), 33, 'bracket: the gap is now closed, agrees with the read path');
+    assert.equal(syncedPercent(), 33, 'bracket: agrees with the read path');
     writeProject(TWO_MILESTONE_LEGACY, undefined, TWO_LEGACY_DIRS);
-    assert.equal(syncedPercent(), 60, 'legacy: the gap remains — moving it is out of this fix\'s scope');
+    assert.equal(syncedPercent(), 33, 'legacy: agrees with the read path (#7455)');
   });
 
   test('shape 2 WRITE frontmatter agrees with `state json` on both spellings', () => {
@@ -2823,7 +2819,7 @@ describe('#612 PR-2 round-5 Major 2: state sync excludes the bracket 999 icebox 
     assert.equal(syncedPercent(), readPercent, 'pinned 33 (vs read-path 50) before this fix — one STATE.md, two disagreeing numbers');
   });
 
-  test('PIN (G1 LEGACY control): the pre-existing legacy read/write divergence on the same shape is unchanged', () => {
+  test('PIN (G1 LEGACY control): legacy sync writes the read path\'s percent (#7455)', () => {
     writeProject(`# Roadmap
 
 ## Milestone v2.0: Foundation
@@ -2840,7 +2836,7 @@ describe('#612 PR-2 round-5 Major 2: state sync excludes the bracket 999 icebox 
     const r = runGsdTools(['state', 'json'], tmpDir);
     assert.ok(r.success, `state json failed: ${r.error}`);
     assert.equal(JSON.parse(r.output).progress?.percent, 50);
-    assert.equal(syncedPercent(), 33, 'the legacy asymmetry is genuinely pre-existing — deliberately unchanged');
+    assert.equal(syncedPercent(), 50, '#7455: state sync and state json write the same percent');
   });
 });
 

@@ -60,11 +60,14 @@ if [ -n "$DIRTY" ]; then
 fi
 ```
 
-Resolve the filter mode from config. A non-zero exit or an unset key means the default
-mode; only the literal string `true` selects strict.
+Resolve the filter mode from config, under `planning.pr_strict` or the top-level `pr_strict`.
+A non-zero exit or an unset key means the default mode; only the literal string `true` selects
+strict.
 
 ```bash
+# config-get answers each spelling on its own (#5470), so ask the top-level `pr_strict` too.
 PR_STRICT=$(gsd_run query config-get planning.pr_strict --raw 2>/dev/null)
+[ "$PR_STRICT" = "true" ] || PR_STRICT=$(gsd_run query config-get pr_strict --raw 2>/dev/null)
 if [ "$PR_STRICT" = "true" ]; then PR_MODE="strict"; else PR_MODE="default"; PR_STRICT="false"; fi
 ```
 
@@ -94,7 +97,7 @@ Root:    {PROJECT_ROOT}
 </step>
 
 <step name="handle_sub_repos">
-Read the sub-repo list from config using the canonical key path — `planning.sub_repos`.
+Read the sub-repo list by its canonical key path: `gsd_run query config-get planning.sub_repos`.
 A non-zero exit code means the key is absent; treat that as "no sub-repos configured".
 
 ```bash
@@ -170,7 +173,8 @@ If the user chooses **skip**, remove the temp file and continue to `analyze_comm
 For each selected sub-repo `$REPO_REL`, delegate all git work to the `pr-subrepo` query
 seam — it stages explicit changed files (never `git add -A`), creates the branch,
 commits, and pushes with `--set-upstream`. Branch names include the repo slug to avoid
-colliding with the root `PR_BRANCH` that `create_pr_branch` creates later:
+colliding with the root `PR_BRANCH` that `create_pr_branch` creates later.
+Set `REPO_REL` to this sub-repo's path, single-quoted (each `'` written `'\''`), in each block below that reads it:
 
 ```bash
 # Replace path separators to make the name safe as a branch component
@@ -310,22 +314,21 @@ else
   # needs concrete paths to `git rm`, so resolve which `<milestone>-phases/`
   # directories actually exist in this worktree (#4605). A project with no
   # milestones yet (`.planning/milestones/` absent) yields nothing here, same as
-  # any other empty FILTER_PATHS entry. `-exec printf ... \;` rather than
-  # `for D in $(find ...)`: a `for` over unquoted `find` output word-splits a
-  # milestone slug containing a space into two spurious entries (ShellCheck
-  # SC2044) — the exact class of bug #4109 already fixed once in this file.
-  # `2>/dev/null` also swallows a genuine `find` failure (e.g. an unreadable
-  # `.planning/milestones/`), not just the expected-absent case — the unsafe
-  # direction, since a real failure then silently leaves those paths
-  # unfiltered rather than aborting. Accepted here because `$FORBIDDEN_RE`
-  # still asserts their absence downstream in `verify`, catching what this
-  # step misses.
+  # any other empty FILTER_PATHS entry. A glob loop with `printf` per name: a
+  # slug containing a space stays one entry, with no word splitting (ShellCheck
+  # SC2044) — the class of bug #4109 already fixed once in this file. An
+  # unreadable `.planning/milestones/` gives no match, the unsafe direction:
+  # those paths are left unfiltered rather than aborting. Accepted here because
+  # `$FORBIDDEN_RE` still asserts their absence downstream in `verify`,
+  # catching what this step misses. Only a real directory is printed: `-d` drops
+  # the pattern left literal where neither `shopt` nor `setopt` exists, and `-L`
+  # skips a link. `dotglob` takes in a slug that starts with a dot.
   if [ -z "${PROJECT_ROOT:-}" ]; then
     echo "PROJECT_ROOT is not set: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
     exit 1
   fi
   cd "$PROJECT_ROOT" || exit 1
-  MILESTONE_PHASE_DIRS=$(find .planning/milestones -mindepth 1 -maxdepth 1 -type d -name '*-phases' -exec printf '%s/\n' {} \; 2>/dev/null)
+  MILESTONE_PHASE_DIRS=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in .planning/milestones/*-phases/; do [ ! -d "$d" ] || [ -L "${d%/}" ] || printf '%s\n' "$d"; done)
   # Appended as its own LINE, and only when non-empty so no blank entry is
   # introduced. The separator is a literal newline inside the quotes — `$(...)`
   # has already stripped the trailing one off each side.
@@ -336,7 +339,7 @@ ${MILESTONE_PHASE_DIRS}"
 fi
 ```
 
-For each commit, check what it touches:
+For each commit, check what it touches. Set `HASH` to its hash in this block:
 
 ```bash
 # For each commit hash. Carry `$PROJECT_ROOT` from detect_state: as in verify, `.planning/`
@@ -345,6 +348,7 @@ if [ -z "${PROJECT_ROOT:-}" ] || [ ! -d "$PROJECT_ROOT" ]; then
   echo "PROJECT_ROOT is not set or cannot be entered: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
   exit 1
 fi
+case "${HASH:-}" in ''|*[!0-9a-fA-F]*) echo "ERROR: HASH is not a commit hash" >&2; exit 1 ;; esac
 if ! ALL_FILES=$(git diff-tree --no-commit-id --name-only -r "$HASH") \
   || ! FILES=$(git -C "$PROJECT_ROOT" -c core.quotePath=false diff-tree --relative --no-commit-id --name-only -r "$HASH"); then
   echo "git could not read the commit '$HASH': see the error above." >&2
@@ -365,10 +369,10 @@ condition is explicit and computable so no reading of it is ambiguous:
   **default** mode; **EXCLUDE** in strict mode, which has no structural carve-out
 - **Mixed planning commits (#4447)**: `NON_PLANNING == 0` and `STRUCTURAL > 0` and
   `STRUCTURAL < PLANNING_COUNT` (some but not all `.planning/` files touched are structural —
-  the rest are transient and/or the "other" bucket, e.g. `config.json`/`intel/`) → INCLUDE in
+  the rest are transient and/or the "other" bucket, e.g. the GSD settings file and `intel/`) → INCLUDE in
   **default** mode (the transient-dir subset of the non-structural paths is filtered out by
   `create_pr_branch`'s universal per-commit filter exactly as for a mixed code+planning commit;
-  any "other" non-structural, non-transient path — `config.json`, `intel/`, etc. — is simply
+  any "other" non-structural, non-transient path — the GSD settings file, `intel/`, etc. — is simply
   preserved, same as default mode already does for such paths on any commit); **EXCLUDE** in
   strict mode
 - **Transient-only planning commits**: `NON_PLANNING == 0` and `STRUCTURAL == 0` and
@@ -414,6 +418,8 @@ files would be overwritten by merge"*, and every remaining commit is silently dr
 
 Carry `$PROJECT_ROOT` into this block from `detect_state`. It is not resolved again here: the
 checkout above may have removed the `.planning/` that identifies the project.
+
+Set `INCLUDED_COMMITS` to the hashes classified INCLUDE in analyze_commits, oldest first, space-separated, and write that value into the block below.
 
 ```bash
 if [ -z "${PROJECT_ROOT:-}" ] || ! cd "$PROJECT_ROOT"; then
@@ -591,7 +597,7 @@ PR_COMMITS=$(git rev-list --count "$TARGET".."$PR_BRANCH")
 PLANNING_DELETIONS=$(printf '%s\n' "$DIFF_STATUS" | grep "^D" | grep -c "\.planning/" || true)
 
 # Default mode preserves anything under .planning/ that is neither transient nor
-# structural — config.json, intel/, workstreams/. That is deliberate and unchanged, but it
+# structural — the settings file, intel/, workstreams/. That is deliberate and unchanged, but it
 # must not be silent: report it so the user can choose strict mode knowingly.
 OTHER=$(echo "$PROJECT_PATHS" | grep "^\.planning/" | grep -Ev "$FORBIDDEN_RE" | grep -Ev "$STRUCTURAL_RE" || true)
 ```

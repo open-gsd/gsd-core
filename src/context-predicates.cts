@@ -168,7 +168,7 @@ export interface ContextIndex {
 // class contains `.`, so N consecutive dots have exponentially many
 // backtick-partitionings for the regex engine to try on a failed match
 // (measured: ~565ms for 40 consecutive dots, doubling roughly every 5).
-// `.github/workflows/test.yml` runs `lint:ci` -> `lint:generated-sync` ->
+// `.github/workflows/test.yml` runs `lint:ci:checks` -> `lint:generated-sync` ->
 // `gen-context-index.cjs --check` on `pull_request`, which parses the PR's
 // own CONTEXT.md — so any external contributor could hang the shared CI
 // runner with one crafted line, no write access required.

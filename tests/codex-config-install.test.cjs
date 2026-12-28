@@ -26,6 +26,7 @@ const { cleanup, createTempDir } = require('./helpers.cjs');
 const { INSTALL_SCRIPT, commitAgentlessSurface } = require('./helpers/install-shared.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 const fc = require('fast-check');
 const { CLAUDE_AGENT_ALIASES: _CLAUDE_AGENT_ALIASES } = require('../gsd-core/bin/lib/model-resolver.cjs');
 const { escapeRegex: _escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
@@ -1755,16 +1756,17 @@ describe('#712: positive-boundary slash-command conversion', () => {
     );
   });
 
-  test('double-quote wrapped: "/gsd-resume" → "$gsd-resume"', () => {
-    const input = 'Call "/gsd-resume" to continue.';
+  test('double-quote wrapped: "/gsd-resume-work" → "$gsd-resume-work"', () => {
+    // #6054: known command names only, so this row names a command that exists.
+    const input = 'Call "/gsd-resume-work" to continue.';
     const result = convertSlashCommandsToCodexSkillMentions(input);
     assert.ok(
-      result.includes('"$gsd-resume"'),
-      `Expected "/gsd-resume" to be converted to "$gsd-resume". Got: ${result}`,
+      result.includes('"$gsd-resume-work"'),
+      `Expected "/gsd-resume-work" to be converted to "$gsd-resume-work". Got: ${result}`,
     );
     assert.ok(
-      !result.includes('"/gsd-resume"'),
-      `Expected original "/gsd-resume" to be replaced. Got: ${result}`,
+      !result.includes('"/gsd-resume-work"'),
+      `Expected original "/gsd-resume-work" to be replaced. Got: ${result}`,
     );
   });
 
@@ -3559,7 +3561,7 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
         const profileContent = '# My Profile\n';
         fs.writeFileSync(profile, profileContent);
         // A dead owner pid marks the staging entry as a crashed run's, not a live one's.
-        stageUserArtifacts(gsdDir, ['USER-PROFILE.md'], path.join(codexHome, '.gsd-staging', 'user-artifacts'), { runId: '999999' });
+        stageUserArtifacts(gsdDir, ['USER-PROFILE.md'], path.join(codexHome, '.gsd-staging', 'user-artifacts'), { runId: String(NEVER_LIVE_PID) });
         fs.unlinkSync(profile);
         const tree = snapshotCodexHome();
 

@@ -780,7 +780,7 @@ describe('#7254 lookup seams in the phase locator', () => {
 
   function inMilestone(ctx, phasesDir, query, phaseIdConvention) {
     const directoryContext = phaseLocator.phaseDirectoryOptions(ctx);
-    return phaseLocator.lookupPhaseInMilestone(ctx, phasesDir, query, { directoryContext, phaseIdConvention });
+    return phaseLocator.lookupPhasesInMilestone(ctx, phasesDir, query, { directoryContext, phaseIdConvention });
   }
 
   const BRACKET_FIVE = Object.freeze({
@@ -790,22 +790,22 @@ describe('#7254 lookup seams in the phase locator', () => {
     normalized: '05', legacyNormalized: undefined, convention: undefined, bracketContext: undefined,
   });
 
-  test('lookupPhaseInMilestone prefers the current milestone', (t) => {
+  test('lookupPhasesInMilestone prefers the current milestone', (t) => {
     const { ctx, phasesDir } = bracketWindowProject(t);
-    assert.equal(inMilestone(ctx, phasesDir, BRACKET_FIVE, 'bracket'), 'CK.02-05-new');
+    assert.deepEqual(inMilestone(ctx, phasesDir, BRACKET_FIVE, 'bracket'), ['CK.02-05-new']);
   });
 
-  test('lookupPhaseInMilestone falls back to the whole directory, else null', (t) => {
+  test('lookupPhasesInMilestone falls back to the whole directory, else empty', (t) => {
     const { root, ctx, phasesDir } = project(t, ['05-outside']);
     writePlanning(root, 'ROADMAP.md', ['# Roadmap', '', '## v2.0 Current', '', '### Phase 1: One', ''].join('\n'));
-    assert.equal(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), '05-outside');
-    assert.equal(inMilestone(ctx, phasesDir, { ...PLAIN_FIVE, normalized: '09' }, null), null);
+    assert.deepEqual(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), ['05-outside']);
+    assert.deepEqual(inMilestone(ctx, phasesDir, { ...PLAIN_FIVE, normalized: '09' }, null), []);
   });
 
-  test('lookupPhaseInMilestone is null when the directory is unreadable', (t) => {
+  test('lookupPhasesInMilestone is empty when the directory is unreadable', (t) => {
     const { ctx, phasesDir } = project(t, ['05-alpha']);
     failListing(t, phasesDir, 'EACCES');
-    assert.equal(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), null);
+    assert.deepEqual(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), []);
   });
 
   test('selectPhaseTarget honours the milestone exactly', () => {
@@ -815,10 +815,12 @@ describe('#7254 lookup seams in the phase locator', () => {
     const sibling = { dir: '01-beta', fullPath: '/x/phases/01-beta' };
     const targets = [archived, later, active, sibling];
     const select = (phase, milestone) => phaseLocator.selectPhaseTarget(targets, phase, milestone);
-    assert.equal(select('01', null), active);
-    assert.equal(select('01', 'v1.1'), later);
-    assert.equal(select('01', 'v9.9'), null);
-    assert.equal(select('1', null), null);
-    assert.equal(phaseLocator.selectPhaseTarget([archived], '01', null), null);
+    assert.deepEqual(select('01', null), [active, sibling], 'a shared number answers with every folder, not the first');
+    assert.deepEqual(select('01-beta', null), [sibling], 'a folder name picks its folder');
+    assert.deepEqual(select('01', 'v1.1'), [later]);
+    assert.deepEqual(select('01-alpha', 'v1.0'), [archived]);
+    assert.deepEqual(select('01', 'v9.9'), []);
+    assert.deepEqual(select('1', null), []);
+    assert.deepEqual(phaseLocator.selectPhaseTarget([archived], '01', null), []);
   });
 });

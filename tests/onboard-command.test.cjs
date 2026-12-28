@@ -429,7 +429,7 @@ describe('/gsd:onboard command contract', () => {
     assert.match(content, /next_action\.kind/);
     assert.match(content, /map_readiness/);
     assert.match(content, /codebase_map_summary_status/);
-    assert.match(content, /ONBOARDING_ROOT=\{git_worktree_root \|\| _GSD_RUNTIME_ROOT\}/);
+    assert.match(content, /Set `ONBOARDING_ROOT` to `\{git_worktree_root \|\| _GSD_RUNTIME_ROOT\}` in each block that reads it\./);
 
     for (const action of [
       'map-codebase',

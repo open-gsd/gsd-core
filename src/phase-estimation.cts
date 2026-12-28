@@ -22,7 +22,8 @@
  *   2. Estimate and actual share ONE measurement scale — estimateTokens() from
  *      prompt-budget. A ratio between two different measurement methods would
  *      measure the methods, not the miss. measureTokens() below is the single
- *      re-export so no consumer reaches for a second estimator.
+ *      re-export so no consumer reaches for a second estimator. The two also
+ *      cover the same parts, not only the same scale (#7268).
  *
  * ADR-457 build-at-publish: source here, compiled to
  * gsd-core/bin/lib/phase-estimation.cjs (gitignored).
@@ -109,7 +110,11 @@ export const CALIBRATION_FACTOR_MIN = 0.5;
 export const CALIBRATION_FACTOR_MAX = 3.0;
 
 /** Schema version for the persisted calibration document. */
-export const CALIBRATION_SCHEMA_VERSION = 1;
+// 2 (#7268): version 1 samples measured actuals over the diff alone, so their ratio means something else.
+export const CALIBRATION_SCHEMA_VERSION = 2;
+
+/** `actuals.basis` value: `tokens` covers the diff, the files each task read and the verification output. */
+export const ACTUALS_BASIS_TOUCHED = 'touched';
 
 export interface PhaseEstimate {
   /** Calibrated at emission time per ADR-2629 Decision 1 — never the raw projection. */
@@ -135,6 +140,8 @@ export interface PhaseActuals {
   tokens: number;
   tasks: number;
   commits: number;
+  /** Set when `tokens` covers what the estimate covers; absent on actuals recorded over the diff alone. */
+  basis?: typeof ACTUALS_BASIS_TOUCHED;
 }
 
 export interface BudgetClassification {
@@ -433,7 +440,10 @@ export function parseActuals(input: unknown): PhaseActuals | null {
   if (!isPositiveInt(tokens) || !isPositiveInt(tasks)) return null;
   if (typeof commits !== 'number' || !Number.isSafeInteger(commits) || commits < 0) return null;
 
-  return { tokens, tasks, commits };
+  // Any other basis is left out, not rejected: the actuals stay valid and only calibration skips them.
+  return record['basis'] === ACTUALS_BASIS_TOUCHED
+    ? { tokens, tasks, commits, basis: ACTUALS_BASIS_TOUCHED }
+    : { tokens, tasks, commits };
 }
 
 /**
@@ -473,6 +483,7 @@ export function renderActuals(actuals: PhaseActuals): string {
     `  tokens: ${actuals.tokens}`,
     `  tasks: ${actuals.tasks}`,
     `  commits: ${actuals.commits}`,
+    ...(actuals.basis === undefined ? [] : [`  basis: ${actuals.basis}`]),
   ].join('\n');
 }
 

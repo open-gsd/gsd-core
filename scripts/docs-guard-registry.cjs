@@ -159,6 +159,8 @@ function assertNoSuiteCollision(tests) {
 const DOCS_GUARD_TESTS = {
   // #4647: the closed seed status must be named beside the open values in the CLI, user and command docs.
   'tests/seed-close.test.cjs': ['docs/CLI-TOOLS.md', 'docs/USER-GUIDE.md', 'docs/COMMANDS.md'],
+  // #6088: every documented `gsd-tools` call of the declared families parses, in any doc and translation.
+  'tests/cli-surface-parity.test.cjs': ['*'],
   'tests/pi-unsupported-skill-docs.test.cjs': ['docs/how-to/start-a-gsd-workflow-from-pi.md'],
   'tests/pi-parity-matrix.test.cjs': ['docs/reference/pi-parity-matrix.md'],
   // #6337: copies the docs the shipped text contracts read into a temporary root to show a
@@ -272,7 +274,7 @@ const DOCS_GUARD_TESTS = {
   'tests/compact-content-4139.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/complete-milestone-release-map-routing.test.cjs': ['docs/README.md', 'docs/how-to/tag-a-multi-repo-milestone.md'],
   'tests/config-field-docs.test.cjs': ['docs/CONFIGURATION.md'],
-  'tests/config.test.cjs': ['docs/CONFIGURATION.md'],
+  'tests/config.test.cjs': ['docs/CLI-TOOLS.md', 'docs/CONFIGURATION.md'],
   // #4974: doc/workflow content-parity checks read docs/CONFIGURATION.md's
   // Gate Settings section directly (see tests/gates-confirmation-toggle-config.test.cjs).
   'tests/gates-confirmation-toggle-config.test.cjs': ['docs/CONFIGURATION.md'],
@@ -346,6 +348,7 @@ const DOCS_GUARD_TESTS = {
     'docs/zh-CN/context-monitor.md',
   ],
   'tests/gen-cli-surface-manifest.test.cjs': ['docs/CLI-SURFACE-MANIFEST.json'],
+  'tests/gen-install-manifest.test.cjs': ['docs/INSTALL-MANIFEST.json'],
   'tests/gen-state-md-docs.test.cjs': [
     'docs/reference/state-md.md',
     'docs/ja-JP/reference/state-md.md',
@@ -469,6 +472,8 @@ const DOCS_GUARD_TESTS = {
     'docs/zh-CN/FEATURES.md',
   ],
   'tests/runtime-converters.test.cjs': ['docs/CONFIGURATION.md'],
+  // #7417: the "Search API keys" table and the masked key list are the same set.
+  'tests/secrets.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/secure-phase.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/security-dead-exports.regression.test.cjs': ['docs/FEATURES.md'],
   'tests/security.test.cjs': ['docs/INVENTORY-MANIFEST.json'],
@@ -496,6 +501,8 @@ const DOCS_GUARD_TESTS = {
   // is absent from the generated inventory manifest.
   'tests/verify-lifecycle-writes-e2e.test.cjs': ['docs/INVENTORY-MANIFEST.json'],
   'tests/workflow-fragments.test.cjs': ['docs/reference/workflow-fragments.md'],
+  // #7449: converts every exported page and the README index, and resolves every link between them.
+  'tests/export-docs-site.test.cjs': ['*'],
 };
 
 /**

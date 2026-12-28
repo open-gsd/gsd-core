@@ -34,6 +34,8 @@ if arguments contain "--context"; then
 fi
 ```
 
+Set `REPAIR_FLAG` and `BACKFILL_FLAG` as above (each the literal flag or empty) in the block that reads them: shell variables do not survive between blocks.
+
 If `CONTEXT_MODE` is set, jump to the `context_check` step and skip the
 integrity validation steps. The two modes are orthogonal — context utilization
 has nothing to do with `.planning/` directory health.
@@ -47,6 +49,7 @@ approximate `tokensUsed` and the active model's `contextWindow`. Use the values
 visible in your runtime (Claude Code's `/context` slash command output, or the
 model's own session telemetry). If the runtime exposes neither, prompt the user
 once via AskUserQuestion for both numbers.
+Set `TOKENS_USED` and `CONTEXT_WINDOW` to them in the block below, only if each matches `^[0-9]+$`, else stop.
 
 **TEXT_MODE fallback:** when `text_mode` is true (config or `--text` flag) the
 runtime is non-Claude (Codex, Antigravity, etc.) and `AskUserQuestion` is not
@@ -121,14 +124,14 @@ esac
 USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)
 if [ "$INSPECTED_ISOLATION" = "none" ] && [ -n "$USE_WORKTREES" ] && [ "$USE_WORKTREES" != "false" ]; then
   if [ "$INSPECTED_RESOLVED" = "true" ]; then
-    echo "W025: the project config sets workflow.use_worktrees to a non-false value, but this runtime has no usable executor-isolation primitive — dispatch.isolation resolves to none, declared as none, or fail-closed because the capability could not be determined — so /gsd:execute-phase and /gsd:quick will fail closed. Fix: run /gsd:settings and answer No to Worktrees, or set workflow.use_worktrees: false in the project config (the active workstream's config.json when one is active). Set it explicitly rather than deleting the key — an absent key resolves to false only on an emit whose default was stamped to false, and to true otherwise."
+    echo "W025: the project config sets workflow.use_worktrees to a non-false value, but this runtime has no usable executor-isolation primitive — dispatch.isolation resolves to none, declared as none, or fail-closed because the capability could not be determined — so /gsd:execute-phase and /gsd:quick will fail closed. Fix: run /gsd:settings and answer No to Worktrees, or the user can edit the project config (or the active workstream's config.json when one is active) to set workflow.use_worktrees: false. Set it explicitly rather than deleting the key — an absent key resolves to false only on an emit whose default was stamped to false, and to true otherwise."
   else
     echo "W025: the project config sets workflow.use_worktrees to a non-false value, and GSD could not resolve this runtime's executor-isolation capability ('gsd_run query inspect-dispatch-isolation' failed or returned nothing) — so it cannot tell whether /gsd:execute-phase and /gsd:quick will fail closed on that value. This is a report of an unverifiable config, NOT a finding that the runtime declares no primitive. Fix: re-run once the gsd-tools shim resolves; if the warning persists, run /gsd:settings and answer No to Worktrees."
   fi
 fi
 ```
 
-If the check prints, append it to the Warnings section of the report as `[W025]` with the printed fix, include it in the displayed warning count, and report `Status: DEGRADED` if `validate.health` returned `healthy` (a config the execution workflows fail closed on is not a healthy planning state). It is not auto-repairable: an explicit `true` may be intentional for a worktree-capable install sharing the same `{planning_root}/config.json` (`{planning_root}`: the active scope's root, from `planning.inspect`), so the remedy is the user's call (#2486).
+If the check prints, append it to the Warnings section of the report as `[W025]` with the printed fix, include it in the displayed warning count, and report `Status: DEGRADED` if `validate.health` returned `healthy` (a config the execution workflows fail closed on is not a healthy planning state). It is not auto-repairable: an explicit `true` may be intentional for a worktree-capable install that shares these project settings, so the remedy is the user's call (#2486).
 </step>
 
 <step name="format_output">
@@ -175,7 +178,7 @@ Errors: N | Warnings: N | Info: N
 ```
 ## Info
 
-- [I001] 02-implementation/02-01-PLAN.md has no SUMMARY.md
+- [I001] Phase 02-implementation has 1 plan(s) without a completion record (no SUMMARY.md, or status: blocked)
   Note: May be in progress
 ```
 
@@ -219,7 +222,7 @@ Report final status.
 | E002 | error | PROJECT.md not found | No |
 | E003 | error | ROADMAP.md not found | No |
 | E004 | error | STATE.md not found | No |
-| E005 | error | config.json parse error | No |
+| E005 | error | config.json parse error, or not a JSON object | No |
 | E010 | error | CWD resolves to the user's home directory — health check would target the wrong .planning/ | No |
 | W001 | warning | PROJECT.md missing required section | No |
 | W002 | warning | STATE.md references invalid phase | No |
@@ -253,7 +256,8 @@ Report final status.
 | W031 | warning | STATE.md is more than 3x its 100-line target | No |
 | W032 | warning | The gsd-core Claude Code plugin is enabled but no statusline feeds the context monitor, so context warnings are inactive | No |
 | W033 | warning | A project skill has no frontmatter description or a SKILL.md over 500 lines, so project-skills discovery reads it in full | No |
-| I001 | info | Plan without SUMMARY (may be in progress) | No |
+| W034 | warning | An earlier `phase remove` did not finish | No |
+| I001 | info | Plan without a completion record: no SUMMARY, or `status: blocked` (may be in progress) | No |
 | I010 | info | Resolved CWD reported alongside the E010 home-directory guard | No |
 
 Note: this table is **generated** — do not hand-edit it. It is produced by `node scripts/gen-health-docs.cjs --write` from `src/health-diagnostic.cts`'s `RULES` table (31 rules as of #3309, each carrying a static `description`/`repairable` on its `Rule` entry — see `src/health-diagnostic-types.cts`) plus the 3 pre-checks that stay outside the rule table by design (`E001`, `E010`, `I010` — safety rails in `cmdValidateHealth`, `src/verify.cts`, never `.planning/` findings). `scripts/lint-health-diagnostic-rule-table.cjs` already enforces the 1:1 code invariant this table depends on (no duplicate codes; severity is always a `Rule` property, never set per emit call) — before assigning a new code, add a `Rule` entry under `src/health-diagnostic-rules/` (its `code` is simply the next free number the lint guard has not yet seen) and run `node scripts/gen-health-docs.cjs --write` to regenerate this table; `npm run lint:generated-sync` fails if it drifts. `W025` (the `workflow.use_worktrees`/`dispatch.isolation` check, #2486) is a workflow-layer diagnostic emitted directly by this file's own `run_health_check` step, not by `cmdValidateHealth` — it stays documented in that step, not in this generated table.
@@ -263,11 +267,11 @@ Note: this table is **generated** — do not hand-edit it. It is produced by `no
 <repair_actions>
 | Action | Effect | Risk |
 |--------|--------|------|
-| createConfig | Create config.json with defaults | None |
-| resetConfig | Delete + recreate config.json | Loses custom settings |
+| createConfig | GSD creates config.json with defaults | None |
+| resetConfig | GSD recreates config.json | Loses custom settings |
 | regenerateState | Create STATE.md from ROADMAP structure when it is missing | Loses session history |
-| addNyquistKey | Add workflow.nyquist_validation: true to config.json | None — matches existing default |
-| addAiIntegrationPhaseKey | Add workflow.ai_integration_phase: true to config.json | None — matches existing default |
+| addNyquistKey | GSD adds `workflow.nyquist_validation: true` to config.json | None — matches existing default |
+| addAiIntegrationPhaseKey | GSD adds `workflow.ai_integration_phase: true` to config.json | None — matches existing default |
 | backfillMilestones | Synthesize missing MILESTONES.md entries from `.planning/milestones/vX.Y-ROADMAP.md` snapshots | None — additive only; triggered by `--backfill` flag |
 | repairVerificationStatus | Rewrite a known legacy verification `status` (`pass_with_caveats`) to `passed`, keeping the original as `legacy_status` | None — only the `status` line changes; unknown statuses are never touched |
 
@@ -288,11 +292,13 @@ When `--repair` is active, detect and clean up:
 # Check for stale task directories (older than 24 hours)
 TASKS_DIR="$HOME/.claude/tasks"
 if [ -d "$TASKS_DIR" ]; then
-  STALE_COUNT=$( (find "$TASKS_DIR" -maxdepth 1 -type d -mtime +1 2>/dev/null || true) | wc -l )
+  STALE_DIRS=$(node -e 'const fs=require("fs");const d=process.argv[1];for(const e of fs.readdirSync(d,{withFileTypes:true})){if(!e.isDirectory())continue;try{if(Date.now()-fs.lstatSync(d+"/"+e.name).mtimeMs>86400000)console.log(d+"/"+e.name)}catch{}}' -- "$TASKS_DIR" 2>/dev/null || :)
+  STALE_COUNT=$(printf '%s' "$STALE_DIRS" | grep -c '' || :)
   if [ "$STALE_COUNT" -gt 0 ]; then
     echo "⚠️  Found $STALE_COUNT stale task directories in ~/.claude/tasks/"
-    echo "   These are leftover from crashed subagent sessions."
-    echo "   Run: rm -rf ~/.claude/tasks/*  (safe — only affects dead sessions)"
+    echo "   These are leftover from crashed subagent sessions:"
+    printf '%s\n' "$STALE_DIRS"
+    echo "   Remove only the directories listed above. The others may belong to live sessions."
   fi
 fi
 ```

@@ -20,6 +20,7 @@
 
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs, type GateArgs } from './gate-args.cjs';
 import { readTextEvidence, evidenceFound, evidenceFromError } from './gate-evidence.cjs';
 import type { Evidence } from './gate-evidence.cjs';
 import { runProhibitionEnforcement } from './prohibition-enforcement.cjs';
@@ -46,14 +47,13 @@ function parseDocumentEvidence(text: string): Evidence<Record<string, unknown> |
  * Returns null when the request is absent, unreadable or does not parse (the caller surfaces a usage
  * failure, never a throw).
  */
-function parseRequest(args: readonly string[]): ProhibitionRequest | null {
-  const jsonFlagIdx = args.indexOf('--json');
-  const inline = args[jsonFlagIdx + 1];
+function parseRequest({ flags, words }: GateArgs): ProhibitionRequest | null {
+  const inline = flags['json'];
   let payload: string;
-  if (jsonFlagIdx !== -1 && typeof inline === 'string') {
+  if (typeof inline === 'string') {
     payload = inline;
-  } else if (typeof args[0] === 'string' && args[0]) {
-    const read = readTextEvidence(args[0]);
+  } else if (words[0]) {
+    const read = readTextEvidence(words[0]);
     if (read.kind !== 'found') return null;
     payload = read.value;
   } else {
@@ -78,7 +78,9 @@ export function evaluateProhibitionEnforcementGate(input: {
   env?: NodeJS.ProcessEnv;
 }): GateResult {
   requireProjectContext(input.ctx, 'evaluateProhibitionEnforcementGate');
-  const req = parseRequest(input.args);
+  const args = readGateArgs('prohibition-enforcement', input.args);
+  if ('failure' in args) return args;
+  const req = parseRequest(args);
   if (!req) {
     return gateUsageFailure(
       GATE_FAILURE_CODE.SDK_MISSING_ARG,

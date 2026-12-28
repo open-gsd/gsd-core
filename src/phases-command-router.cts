@@ -15,6 +15,9 @@ import { PHASES_SUBCOMMANDS } from './command-aliases.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
+import { readVerbArgs, specFor } from './cli-surface.cjs';
+import { phaseFlagArg } from './command-arg-projection.cjs';
+import type { ScalarNamedArgs } from './command-arg-projection.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -29,7 +32,7 @@ interface PhaseModule {
 }
 
 interface MilestoneModule {
-  cmdPhasesClear(ctx: unknown, raw: boolean, args: string[]): void;
+  cmdPhasesClear(ctx: unknown, raw: boolean, flags: ScalarNamedArgs): void;
 }
 
 interface RoutePhasesCommandOptions {
@@ -37,7 +40,7 @@ interface RoutePhasesCommandOptions {
   milestone: MilestoneModule;
   args: string[];
   raw: boolean;
-  error: (message: string) => void;
+  error: (message: string, reason?: string) => void;
   /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
   ctx?: unknown;
 }
@@ -54,16 +57,21 @@ function routePhasesCommand({ phase, milestone, args, raw, error, ctx }: RoutePh
     unknownMessage: (_subcommand: string, available: string[]) => `Unknown phases subcommand. Available: ${available.join(', ')}`,
     handlers: {
       list: () => {
-        const typeIndex = args.indexOf('--type');
-        const phaseIndex = args.indexOf('--phase');
+        const { flags } = readVerbArgs(args, 'phases.list', error);
+        // Two different --phase values are refused, not read as the first.
+        const named = phaseFlagArg(args, specFor('phases.list'), 'phase');
+        if (!named.ok) {
+          error(named.reason, named.exitReason);
+          return;
+        }
         const options: PhaseListOptions = {
-          type: typeIndex !== -1 ? args[typeIndex + 1] : null,
-          phase: phaseIndex !== -1 ? args[phaseIndex + 1] : null,
-          includeArchived: args.includes('--include-archived'),
+          type: flags['type'] as string | null,
+          phase: named.phase,
+          includeArchived: flags['include-archived'] === true,
         };
         phase.cmdPhasesList(ctx, options, raw);
       },
-      clear: () => milestone.cmdPhasesClear(ctx, raw, args.slice(2)),
+      clear: () => milestone.cmdPhasesClear(ctx, raw, readVerbArgs(args, 'phases.clear', error).flags as ScalarNamedArgs),
     },
   });
 }

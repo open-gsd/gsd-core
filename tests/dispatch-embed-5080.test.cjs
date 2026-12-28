@@ -57,15 +57,16 @@ function executionContextBlock() {
   return executePhaseSrc.slice(start, end);
 }
 
-/** Run per-plan-executor-routing.md's shipped block in `project`, resolver line included, against this checkout's CLI. */
-function runRoutingStep(project) {
+/** Run per-plan-executor-routing.md's shipped block in `project`, resolver line included, against this checkout's CLI.
+ * `gsdWs` is the run's workstream assignment, empty when it names none. */
+function runRoutingStep(project, gsdWs = '') {
   const block = routingSrc.split('```bash\n').find((b) => b.includes('gsd_run query resolve-agent'));
   assert.ok(block, 'per-plan-executor-routing.md must ship its resolution block');
   // Sourced from a file: Windows argument quoting does not keep the resolver line's \" sequences in a `bash -c` string.
   const file = path.join(project, 'routing-step.sh');
   fs.writeFileSync(file, block.split('```')[0]);
   const res = bash(
-    `unset CLAUDE_ENV_FILE\nRUNTIME_DIR=${shellQuote(bashPath(ROOT))}\nPHASE_NUMBER=01\nplan_id=01-01\n. ${shellQuote(bashPath(file))}`,
+    `unset CLAUDE_ENV_FILE\nRUNTIME_DIR=${shellQuote(bashPath(ROOT))}\nGSD_WS=${shellQuote(gsdWs)}\nPHASE_NUMBER=01\nplan_id=01-01\n. ${shellQuote(bashPath(file))}`,
     project,
   );
   const lines = (key) => splitLines(res.stdout).filter((l) => l.startsWith(`${key}=`));

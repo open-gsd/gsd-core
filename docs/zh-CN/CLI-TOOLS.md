@@ -224,10 +224,10 @@ node gsd-tools.cjs validate consistency
 node gsd-tools.cjs validate health [--repair]
 
 # 探测上下文窗口利用率（用于状态行/钩子调用方）（v1.40.0）
-node gsd-tools.cjs validate context
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n>
 
 # 以类型化 JSON 接口输出上下文利用率（#455）
-node gsd-tools.cjs validate context --json
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n> --json
 ```
 
 `validate context` 输出包含 `utilization`、`status`（在 60% / 70% 阈值处分别为 `ok` / `warn` / `critical`）以及 `suggestion` 字符串的结构化信封。相同数据支撑 `/gsd-health --context`。
@@ -358,11 +358,14 @@ node gsd-tools.cjs agent-skills <agent-type> --json
 预计算并缓存技能发现结果，以加快命令加载速度。
 
 ```bash
-# 生成技能清单（写入 .claude/skill-manifest.json）
+# 打印技能清单
 node gsd-tools.cjs skill-manifest
 
-# 生成并指定自定义输出路径
-node gsd-tools.cjs skill-manifest --output <path>
+# 同时写入规划目录中的 skill-manifest.json
+node gsd-tools.cjs skill-manifest --write
+
+# 只列出一个目录
+node gsd-tools.cjs skill-manifest --skills-dir <path>
 ```
 
 返回所有可用 GSD 技能的 JSON 映射，包含其元数据（名称、描述、文件路径、参数提示）。由安装程序和会话启动钩子使用，以避免重复的文件系统扫描。
@@ -434,7 +437,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 node gsd-tools.cjs graphify build
 
 # 在图谱中搜索某个词
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # 显示图谱新鲜度和统计数据
 node gsd-tools.cjs graphify status
@@ -442,8 +445,8 @@ node gsd-tools.cjs graphify status
 # 显示自上次构建以来的变更
 node gsd-tools.cjs graphify diff
 
-# 写入当前图谱的命名快照
-node gsd-tools.cjs graphify snapshot [name]
+# 写入当前图谱的快照
+node gsd-tools.cjs graphify build snapshot
 ```
 
 用户入口：`/gsd-graphify`（参见[命令参考](COMMANDS.md#gsd-graphify)）。
@@ -493,7 +496,7 @@ Slug 将针对 `[a-zA-Z0-9_-]+` 进行验证；空或包含路径的 slug 将被
 
 ## 密钥处理
 
-通过 `/gsd-settings` 配置的 API 密钥（`brave_search`、`firecrawl`、`exa_search`）以明文形式写入 `.planning/config.json`，但在所有 `config-set` / `config-get` 输出、确认表格和交互式提示中均会被遮蔽（`****<last-4>`）。遮蔽实现请参见 `gsd-core/bin/lib/secrets.cjs`。`config.json` 文件本身是安全边界——请通过文件系统权限保护它，并将其排除在 git 之外（`.planning/` 默认已被 gitignore）。
+搜索 API 密钥（`brave_search`、`firecrawl`、`exa_search`、`tavily_search`、`ref_search`、`perplexity`、`jina`、`serply_search`、`keenable_search`）使用 `config-set` 设置；`/gsd-config --integrations` 会询问 `brave_search`、`firecrawl` 和 `exa_search`。它们以明文形式写入 `.planning/config.json`，但在所有 `config-set` / `config-get` 输出、确认表格和交互式提示中均会被遮蔽（`****<last-4>`）。遮蔽实现请参见 `gsd-core/bin/lib/secrets.cjs`。`config.json` 文件本身是安全边界——请通过文件系统权限保护它，并将其排除在 git 之外（`.planning/` 默认已被 gitignore）。
 
 ---
 
