@@ -4,7 +4,7 @@
  * #4030: repo-content parity of the phase dispatch contract (ADR-6315 item 19: a static check of
  * scripts/run-static-checks.cjs, never a test).
  *   1. table  — the phase-argument table of loop-hook-dispatch.md names each PHASE_DROP code once.
- *   2. token  — its in-context token check equals PHASE_TOKEN_RE.
+ *   2. token  — its in-context token check, and the pattern in the mempalace commands, equal PHASE_TOKEN_RE.
  *   3. hints  — every first-party ref.skill step's command takes a phase (the dispatch passes one).
  *   4. bounce — plan-phase.md step 12.5 names its step file.
  * Not generated: the table and token sentence are prose the agent reads, with templates and
@@ -17,6 +17,8 @@ const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
 const { extractFrontmatter } = require('../../gsd-core/bin/lib/frontmatter.cjs');
 
 const DISPATCH = 'gsd-core/references/loop-hook-dispatch.md';
+// Command files that repeat the token pattern for their own argument.
+const TOKEN_COPIES = ['commands/gsd/mempalace-capture.md', 'commands/gsd/mempalace-recall.md'];
 const PLAN_PHASE = 'gsd-core/workflows/plan-phase.md';
 const BOUNCE_POINTER = 'read and execute `gsd-core/workflows/plan-phase/steps/plan-bounce.md`';
 const TOKEN_CHECK_RE = /in-context against\s+`\^([^`]{1,100})\$`/;
@@ -52,6 +54,11 @@ function scanDispatch(root) {
   const codes = Object.keys(PHASE_DROP).sort().join(' ');
   if (named !== codes) found.push(finding(DISPATCH, 'table', `phase-argument table names "${named}", PHASE_DROP is "${codes}"`));
   if (tokenCheckSource(md) !== PHASE_TOKEN_RE.source) found.push(finding(DISPATCH, 'token', `in-context token check is not ${PHASE_TOKEN_RE.source}`));
+  for (const rel of TOKEN_COPIES) {
+    if (fs.existsSync(path.join(root, rel)) && !read(root, rel).includes(`\`${PHASE_TOKEN_RE.source}\``)) {
+      found.push(finding(rel, 'token', `phase token pattern is not ${PHASE_TOKEN_RE.source}`));
+    }
+  }
   return found;
 }
 

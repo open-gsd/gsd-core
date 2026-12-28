@@ -477,6 +477,7 @@ describe('phase dispatch contract static check', () => {
     assert.deepStrictEqual(codes(contract.run({ root })), [
       ['gsd-core/references/loop-hook-dispatch.md', 'table'],
       ['gsd-core/references/loop-hook-dispatch.md', 'token'],
+      ['commands/gsd/mempalace-capture.md', 'token'],
       ['commands/gsd/mempalace-capture.md', 'hint'],
       ['gsd-core/workflows/plan-phase.md', 'bounce'],
     ]);
