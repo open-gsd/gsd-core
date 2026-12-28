@@ -27415,6 +27415,92 @@ function assertPlaceholderCleared7458(t, site, wording) {
   assert.strictEqual(after.slice(prefix.length).trim(), entry, `${site}: ${JSON.stringify(wording)}`);
 }
 
+describe('#7585: resolve the blockers state-snapshot lists', () => {
+  const snapshot = (project) => {
+    const result = runGsdToolsCaptured(['state-snapshot'], project.dir, env7458);
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    return JSON.parse(result.stdout).blockers;
+  };
+  const resolve = (project, text, headings) => {
+    const { exitCode, stderr, json } = cli7458(project, ['resolve-blocker', '--text', text]);
+    assert.strictEqual(exitCode, 0, stderr);
+    assert.strictEqual(json.resolved, true, JSON.stringify(json));
+    assert.deepStrictEqual(json.updated, headings);
+    assert.strictEqual(json.skipped, undefined);
+  };
+  const local = ['## Blockers', '', '- Local thing', '', '### External', '', '- Vendor API down'];
+  const later = ['## Notes', '', 'Leave this alone.', '', '## Blockers', '', '- Later', '- Last'];
+
+  test('a direct entry and a child share one None, only after both are gone', (t) => {
+    const project = project7458(t, settled7458(...local));
+    assert.deepStrictEqual(snapshot(project), ['Local thing', 'Vendor API down']);
+    resolve(project, 'local', ['Blockers']);
+    assert.ok(!project.read().includes('None'), project.read());
+    resolve(project, 'Vendor API', ['Blockers']);
+    assert.deepStrictEqual(snapshot(project), []);
+    assert.deepStrictEqual(nonBlank7458(project.read()).slice(-3).sort(), ['## Blockers', '### External', 'None'].sort());
+  });
+
+  test('a later namesake is writable without touching the first or intervening section', (t) => {
+    const before = settled7458(...local, '', ...later);
+    const project = project7458(t, before);
+    resolve(project, 'Later', ['Blockers']);
+    assert.strictEqual(project.read(), before.replace('- Later\n', ''));
+    assert.deepStrictEqual(snapshot(project), ['Local thing', 'Vendor API down', 'Last']);
+  });
+
+  test('a pasted multi-line entry works across headings without matching a continuation alone', (t) => {
+    const project = project7458(t, settled7458(...local, '', '### Vendor', '', '* Service', '  is unavailable',
+      '', '## Concerns', '', '+ Service', '  - is unavailable', '- Keep', '  Service is unavailable').replace(/\n/g, '\r\n'));
+    const entries = snapshot(project);
+    assert.deepStrictEqual(entries.slice(2), ['Service is unavailable', 'Service is unavailable', 'Keep Service is unavailable']);
+    resolve(project, entries[2], ['Blockers', 'Concerns']);
+    assert.deepStrictEqual(snapshot(project), [...entries.slice(0, 2), entries[4]]);
+    assert.ok(!project.read().includes('None'), project.read());
+  });
+
+  test('state get Blockers shows the snapshot entries, including aliases and repeated sections', (t) => {
+    const project = project7458(t, settled7458(...local, '', ...later, '', '### Concerns', '', '- New', '  supply delay'));
+    const result = runGsdToolsCaptured(['state', 'get', 'Blockers', '--raw'], project.dir, env7458);
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    const listed = snapshot(project);
+    assert.deepStrictEqual(listed, ['Local thing', 'Vendor API down', 'Later', 'Last', 'New supply delay']);
+    for (const text of listed) assert.ok(result.stdout.includes(text), result.stdout);
+  });
+
+  test('only listed matches go, and add-blocker still appends above the subheading', (t) => {
+    const protectedLines = ['### Decisions', '', '- Vendor', '', '## Blockers/Concerns', '', '- Keep',
+      '', '### Archive', '', '- Vendor', '', '## Blockers', '', '```', '- Vendor', '```', '<!--', '- Vendor', '-->', '- End'];
+    const before = settled7458(...local, '', ...protectedLines);
+    const project = project7458(t, before);
+    assert.deepStrictEqual(snapshot(project), ['Local thing', 'Vendor API down', 'Keep', 'End']);
+    resolve(project, 'Vendor', ['Blockers']);
+    assert.ok(project.read().endsWith(lines7458(...protectedLines)), project.read());
+    assert.deepStrictEqual(snapshot(project), ['Local thing', 'Keep', 'End']);
+    assert.strictEqual(cli7458(project, addArgs7458.blocker('New')).exitCode, 0);
+    assert.ok(project.read().includes('- Local thing\n- New\n\n### External'), project.read());
+  });
+
+  test('property: only listed matches disappear across levels, repeated headings and bullet forms', () => {
+    fc.assert(fc.property(fc.array(fc.record({
+      title: fc.constantFrom('Blockers', 'Blockers/Concerns', 'Concerns'),
+      mark: fc.constantFrom('-', '*', '+'),
+      child: fc.boolean(),
+    }), { minLength: 1, maxLength: 6 }), (sections) => {
+      const parts = sections.flatMap(({ title, mark, child }, i) => [
+        `## ${title}`, '', `- keep ${i}`, '', ...(child ? ['### Vendor', ''] : []), `${mark} target ${i}`, '',
+      ]);
+      const before = lines7458('## Blockers', '', '- target', '', ...parts);
+      const { content } = stateDocument.removeStateEntries(before, {
+        op: 'remove-entries', target: { kind: 'blockers' }, containing: 'target',
+      });
+      assert.deepStrictEqual(stateDocument.readStateBlockers(content).entries, sections.map((_, i) => `keep ${i}`));
+      assert.strictEqual(content.split('\n').filter((line) => line.includes('target')).length,
+        sections.filter((section) => section.child && section.title !== 'Blockers').length);
+    }), { seed: 7585, numRuns: 50 });
+  });
+});
+
 describe('#7458 A: main promises through the commands', () => {
   const nonetheless = '- Nonetheless the finding holds: None of the retries succeeded';
 
