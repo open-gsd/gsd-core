@@ -44,6 +44,12 @@ const WIN = process.platform === 'win32';
 /** What separates a path list. On Windows, `;`, and the `:` of a Git Bash list, but not a drive's: one letter at the start of a path, ahead of `:/` or `:\`. */
 const PATH_LIST_RE = WIN ? /;|:(?![\\/])|(?<!(?:^|[^\w.\-\\/])[\\/]*[A-Za-z]):/ : /:/;
 
+/**
+ * The `:` that PATH_LIST_RE takes for a drive's, where a Git Bash drive (`/c/`) follows: `a:/c/x` is also a list of `a` and
+ * `/c/x`. Another path after it is left alone: in `D:/repo/x` it would be read on the current drive.
+ */
+const AFTER_ONE_LETTER_RE = /:(?=\/[A-Za-z]\/)/;
+
 /** The two checkouts a command is judged against, both resolved. */
 export interface CommandRoots {
   worktree: string;
@@ -904,7 +910,9 @@ class CommandScan {
   private names(word: string): void {
     const value = /^(?:[A-Za-z_]\w*\+?|--?[\w-]+)=([\s\S]*)$/.exec(word)?.[1] ?? /^-[A-Za-z]([\s\S]+)$/.exec(word)?.[1];
     const text = value ?? word;
-    for (const candidate of [text, ...text.split(PATH_LIST_RE)]) this.refuseMain(candidate);
+    const entries = text.split(PATH_LIST_RE);
+    if (WIN) entries.push(...entries.flatMap((entry) => entry.split(AFTER_ONE_LETTER_RE).slice(1)));
+    for (const candidate of [text, ...entries]) this.refuseMain(candidate);
   }
 
   private refuseMain(candidate: string): void {
