@@ -1669,6 +1669,21 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       });
     }
 
+    // bash's reading takes the `<(#` in the word on past the `}`, so it does not meet the `${ …; }` after it (#5518); the rules
+    // before #6115 end the word at that `}`. The scan by those rules reads the command with its own text of the `${ …; }`,
+    // not the one the scans before it kept, also where only the secret scan met the difference first (the launch).
+    for (const [cmd, code, twin] of [
+      ['echo ${x:-<(#}${ cat .env; }', 'secret-read', 'echo ${x:-<(#}${ cat a; }'],
+      ['cat <<E\n${ <(#}${ cat .env; }\nE', 'secret-read', 'cat <<E\n${ <(#}${ cat a; }\nE'],
+      ['echo ${ <(#}${ claude --agent gsd-debugger; }', 'debugger-cli-spawn', 'echo ${ <(#}${ claude --agent other; }'],
+    ]) {
+      test(`a \`\${ …; }\` after a word the two sets of rules end apart: ${JSON.stringify(cmd)} stays denied (control)`, () => {
+        const block = checkBashCommand(cmd);
+        assert.equal(block && block.code, code, cmd);
+        assert.equal(checkBashCommand(twin), null, twin);
+      });
+    }
+
     // The guard denied both commands before #6115 too (control).
     test('a read after a plain expansion, and a plain read, stay denied (control)', () => {
       for (const cmd of ['echo ${x:-a}; cat .env', 'cat .env']) assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);

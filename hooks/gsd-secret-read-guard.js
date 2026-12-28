@@ -3494,16 +3494,24 @@ function braceWordText(word, inTag) {
 // One in an unquoted `${x:-…}` is not read, as a `$( )` there is not.
 const FUNSUB_RE = /\$(?:\\\n)*\{(?:\\\n)*[ \t\n|]/;
 const FUNSUB_OPENER_RE = /\$(?:\\\n)*\{((?:\\\n)*)[ \t\n|]/g;
-let funsubs = null; // while that scan runs, the texts already rewritten, as commands and as heredoc bodies
+// While that scan runs, the texts already rewritten, as commands and as heredoc bodies. The walk reads a `${…}` word by
+// the rules #6115 changed, so each set of rules keeps its own texts, with whether the two sets differed on one (wordRule).
+let funsubs = null;
+const noFunsubsRead = () => ({ nowCommands: new Map(), nowBodies: new Map(), earlierCommands: new Map(), earlierBodies: new Map() });
 let funsubSeen = false;
 
 // `str` with each function substitution written as `$( )`. The walk reads a copy with every opener written `$(`, and only
 // those its readers step into, so none in a comment, a quote or a quoted heredoc's body, are written so in the result. In
 // a heredoc body quotes are text, and `\${ ` counts too: a shell that is fed the body runs it.
 function funsubsAsSubstitutions(str, isBody) {
-  const done = isBody ? funsubs.bodies : funsubs.commands;
-  let out = done.get(str);
-  if (out !== undefined) return out;
+  const done = funsubs[`${earlierWordRules ? 'earlier' : 'now'}${isBody ? 'Bodies' : 'Commands'}`];
+  const known = done.get(str);
+  if (known !== undefined) {
+    if (known.differs) wordRulesDiffer = true;
+    return known.out;
+  }
+  const differed = wordRulesDiffer;
+  wordRulesDiffer = false;
   const marked = str.split('');
   const ctx = { orphans: [], depth: 0, reading: 'bash', funsubs: new Map() };
   for (const m of str.matchAll(FUNSUB_OPENER_RE)) {
@@ -3525,7 +3533,7 @@ function funsubsAsSubstitutions(str, isBody) {
   }
   const text = marked.join('');
   for (let i = 0; i < text.length;) i = (isBody ? bodyStep : scanCommandParenClose)(text, i, ctx) + 1;
-  out = str.split('');
+  let out = str.split('');
   for (const [start, close] of ctx.funsubs) {
     if (close === -1) continue;
     const bar = afterContinuations(str, start);
@@ -3534,7 +3542,8 @@ function funsubsAsSubstitutions(str, isBody) {
     if (close < str.length) out[close] = ')'; // an unclosed one is read to the end, as an unclosed `$(` is
   }
   out = out.join('');
-  done.set(str, out);
+  done.set(str, { out, differs: wordRulesDiffer });
+  if (differed) wordRulesDiffer = true;
   return out;
 }
 
@@ -7355,7 +7364,7 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
   funsubSeen = false;
   const hit = readFurther(command);
   if (hit !== null || !funsubSeen) return hit;
-  funsubs = { commands: new Map(), bodies: new Map() };
+  funsubs = noFunsubsRead();
   try {
     return readFurther(command);
   } finally {
@@ -10528,7 +10537,7 @@ function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget
   funsubSeen = false;
   const plain = readBashReadings(command, spawnCheck);
   if (plain.block !== null || !funsubSeen) return plain;
-  funsubs = { commands: new Map(), bodies: new Map() };
+  funsubs = noFunsubsRead();
   try {
     const again = readBashReadings(command, spawnCheck);
     return { block: again.block, threw: plain.threw || again.threw };
