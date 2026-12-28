@@ -929,7 +929,8 @@ function defaultFindSummaryFiles(worktreePath: string): string[] {
  *     (`git cat-file -e HEAD:<relPath>` returns exit 0), skip the copy entirely:
  *     the merge will carry it naturally and copying it as an untracked file would
  *     cause a "untracked working tree files would be overwritten by merge" collision.
- *     On timeout or fatal exit (128) the rescue is also skipped (fail-closed).
+ *     Any other result, including a timeout or exit 128 for an absent path, means the
+ *     SUMMARY is NOT committed and is rescued (see #2556); only exit 0 counts as committed.
  *     (#706 — execute-phase committed-SUMMARY contract)
  *   - destination = <repoRoot>/<relPath>
  *   - copy when dest is absent or content differs
