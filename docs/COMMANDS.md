@@ -1793,7 +1793,7 @@ File a phase artifact (`CONTEXT.md`, `PLAN.md`, or `SUMMARY.md`) verbatim into M
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `phase` | No | Phase whose artifact to file (any argument that is not an artifact name or `--ws <name>`) |
+| `phase` | No | Phase whose artifact to file (any argument that is not an artifact name, `--ws <name>` or a token that starts with `-`) |
 | `CONTEXT.md\|PLAN.md\|SUMMARY.md` | No | Artifact to capture (defaults to `CONTEXT.md` when called at `discuss:post`) |
 
 **Produces:** A drawer in the appropriate MemPalace room (`decisions`, `planning`, or `milestones`) plus KG facts when `mempalace.mirror_kg: true`

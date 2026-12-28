@@ -62,7 +62,7 @@ This step is `onError: skip` at `discuss:post` / `plan:post` / `verify:post` -- 
    gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "<phase>" --pick directory
    ```
 
-   The artifact path is the file in that directory, relative to the project root, whose name is the artifact name or ends in `-<artifact name>` (for example `05-CONTEXT.md`). File each match. When the token fails the pattern, the command prints nothing, the directory is under `.planning/milestones/` (an archived phase) or no file matches, report the capture as skipped (Step 4). Never take another phase's artifact.
+   The artifact path is the file in that directory, relative to the project root, whose name is the artifact name or ends in `-<artifact name>` (for example `05-CONTEXT.md`). File each match. When the token fails the pattern, the command prints nothing, the directory has a `milestones/` segment (an archived phase) or no file matches, report the capture as skipped (Step 4). Never take another phase's artifact.
 3. **Room.** Map artifact → room:
    - `CONTEXT.md` → `decisions`
    - `PLAN.md` → `planning`

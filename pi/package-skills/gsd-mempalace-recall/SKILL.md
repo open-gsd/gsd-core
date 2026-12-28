@@ -38,16 +38,23 @@ Check whether the MemPalace capability is enabled from the project settings, pri
    gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }}
    ```
 
-2. **Phase directory.** A token in `<arguments>` is the phase, except `--ws <name>` and any token that starts with `-` (such as `--auto`). With no phase token, the phase is the value that `: "${GSD_WS?}"; gsd_run query state-snapshot ${GSD_WS:+--ws=${GSD_WS##* }} --pick current_phase` prints. The phase outranks artifact order and file times; a token also outranks `STATE.current_phase`. Run the command below only when the whole phase matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+2. If the `config-get` command of item 1 fails (no `config.json`, or one that cannot be read): find the phase directory (item 4), write the "unavailable" stub (Step 4) and **STOP**.
+3. Parse the JSON that item 1 printed as `config`. Proceed to Step 2 only if `config.mempalace && config.mempalace.enabled === true` **and** `config.mempalace.recall_on_plan !== false`. Otherwise display the disabled message and **STOP** (`recall_on_plan: false` turns plan-time recall off while leaving the rest of the capability enabled).
+4. **Phase directory.** A token in `<arguments>` is the phase, except `--ws <name>` and any token that starts with `-` (such as `--auto`). With no phase token, the phase is the value this prints:
+
+   ```bash
+   : "${GSD_WS?}"
+   gsd_run query state-snapshot ${GSD_WS:+--ws=${GSD_WS##* }} --pick current_phase
+   ```
+
+   The phase outranks artifact order and file times; a token also outranks `STATE.current_phase`. Run the command below only when the whole phase matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
 
    ```bash
    : "${GSD_WS?}"
    gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "<phase>" --pick directory
    ```
 
-   The printed directory, relative to the project root, is the phase directory for this run. When the phase fails the pattern, the command prints nothing or the directory is under `.planning/milestones/` (an archived phase), **STOP** and report the recall as skipped. Never use another phase.
-3. If it fails (no `config.json`, or one that cannot be read): write the "unavailable" stub (Step 4) and **STOP**.
-4. Parse the printed JSON as `config`. Proceed to Step 2 only if `config.mempalace && config.mempalace.enabled === true` **and** `config.mempalace.recall_on_plan !== false`. Otherwise display the disabled message and **STOP** (`recall_on_plan: false` turns plan-time recall off while leaving the rest of the capability enabled).
+   The printed directory, relative to the project root, is the phase directory for this run. When the phase fails the pattern, the command prints nothing or the directory has a `milestones/` segment (an archived phase), **STOP** and report the recall as skipped. Never use another phase.
 
 **Disabled message:**
 
