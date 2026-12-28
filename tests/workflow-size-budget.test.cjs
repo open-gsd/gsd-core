@@ -145,6 +145,7 @@ const LARGE_WORKFLOWS = new Set([
   'update',                // 20766
   'quick',                 // 45710
   'code-review',           // 28726
+  'execute-plan',          // plan executor; outgrew DEFAULT when its segmented spawn named the model (#5328)
   'review',                // multi-reviewer orchestration; outgrew DEFAULT (was at the 40960 ceiling) when the OpenCode reviewer gained JSON reconstruction + a diagnosable empty-output stub (#1936)
 ]);
 
