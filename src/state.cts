@@ -822,18 +822,6 @@ function cmdStateGet(ctx: ProjectContext, section: string | undefined, raw: bool
       return;
     }
 
-    // A blocker may live under a subheading, in a later section, or under an
-    // alias. Keep the ordinary field/section lookup for an empty list.
-    const wanted = section.trim().toLowerCase();
-    if (wanted === 'blockers') {
-      const { entries } = readStateBlockers(stripFrontmatter(content));
-      if (entries.length > 0) {
-        const list = entries.map((entry) => `- ${entry}`).join('\n');
-        output({ [section]: list }, raw, list);
-        return;
-      }
-    }
-
     // Try to find markdown section or field
     const fieldEscaped = escapeRegex(section);
 
@@ -851,6 +839,17 @@ function cmdStateGet(ctx: ProjectContext, section: string | undefined, raw: bool
     if (plainMatch) {
       output({ [section]: plainMatch[1].trim() }, raw, plainMatch[1].trim());
       return;
+    }
+
+    // Fields take precedence. For section lookup, include every listed blocker.
+    const wanted = section.trim().toLowerCase();
+    if (wanted === 'blockers') {
+      const { entries } = readStateBlockers(stripFrontmatter(content));
+      if (entries.length > 0) {
+        const list = entries.map((entry) => `- ${entry}`).join('\n');
+        output({ [section]: list }, raw, list);
+        return;
+      }
     }
 
     // Check for a heading of level 2 or deeper with that name (case-insensitive; fence-aware).
