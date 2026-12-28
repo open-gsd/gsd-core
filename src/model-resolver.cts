@@ -575,9 +575,10 @@ function resolveModelOverride(config: Record<string, unknown>, agentType: string
 }
 
 // `loadOptions` reaches loadConfig: a read-only caller (the #5328 hook) passes `{ persist: false }`.
-function resolveModelInternal(ctx: ProjectContext, agentType: string, loadOptions: Record<string, unknown> = {}): string {
+// A caller that already loaded the config with those options passes it as `loaded`: nothing is read again.
+function resolveModelInternal(ctx: ProjectContext, agentType: string, loadOptions: Record<string, unknown> = {}, loaded?: Record<string, unknown>): string {
   requireProjectContext(ctx, 'resolveModelInternal');
-  const config = loadConfig(ctx, loadOptions);
+  const config = loaded ?? loadConfig(ctx, loadOptions);
 
   // 1. Per-agent override (#2041: map Claude full IDs → Agent-tool aliases on
   // the claude runtime, mirroring the model_policy path #1144; non-Claude

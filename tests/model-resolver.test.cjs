@@ -89,6 +89,12 @@ describe('resolveModelInternal', () => {
     assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'my-custom-model');
   });
 
+  test('a loaded config passed by the caller is used and the file is not read again (#5328)', () => {
+    writeConfig(tmpDir, { model_overrides: { 'gsd-planner': 'on-disk' } });
+    const loaded = { model_overrides: { 'gsd-planner': 'passed-in' } };
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner', {}, loaded), 'passed-in');
+  });
+
   test('model_profile=quality -> opus-class model for gsd-planner', () => {
     writeConfig(tmpDir, { model_profile: 'quality' });
     const model = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');

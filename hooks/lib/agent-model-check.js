@@ -60,7 +60,7 @@ function baselineFor(store, ctx, type, session, args, seen) {
     const options = { persist: false, workstream: ws };
     const config = require('../../gsd-core/bin/lib/config-loader.cjs').loadConfig(ctx, options);
     if (!require('../../gsd-core/bin/lib/model-escalation.cjs').guardApplies(ctx.projectRoot, ws, config)) return undefined;
-    const expected = resolver.resolveModelInternal(ctx, type, options);
+    const expected = resolver.resolveModelInternal(ctx, type, options, config);
     if (!expected || expected === 'inherit') return null;
     if (type !== 'gsd-executor') return [expected];
     return [expected, ...TDD_GATES.map((gate) => resolver.resolveModelOverride(config, `${type}:${gate}`))
