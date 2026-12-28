@@ -61,9 +61,18 @@ function scanSkillHints(root) {
     .flatMap((e) => JSON.parse(read(root, `capabilities/${e.name}/capability.json`)).steps || [])
     .map((step) => step.ref.skill).filter(Boolean));
   if (skills.size === 0) return [finding('capabilities', 'hint', 'no ref.skill step found: the hint scan checked nothing')];
-  return [...skills].map((skill) => `commands/gsd/${skill}.md`)
-    .filter((rel) => !/\bphase\b/.test(String(extractFrontmatter(read(root, rel))['argument-hint'])))
-    .map((rel) => finding(rel, 'hint', 'a ref.skill step is dispatched with the phase, but argument-hint names no phase'));
+  return [...skills].flatMap((skill) => {
+    const rel = `commands/gsd/${skill}.md`;
+    let md;
+    try {
+      md = read(root, rel);
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      return [finding(rel, 'hint', 'a ref.skill step names a command file that does not exist')];
+    }
+    return /\bphase\b/.test(String(extractFrontmatter(md)['argument-hint'])) ? []
+      : [finding(rel, 'hint', 'a ref.skill step is dispatched with the phase, but argument-hint names no phase')];
+  });
 }
 
 function scanBouncePointer(root) {

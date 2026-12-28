@@ -501,4 +501,9 @@ describe('phase dispatch contract static check', () => {
     const root = fixture(t, { 'capabilities/x/capability.json': '{}' });
     assert.deepStrictEqual(codes(contract.scanSkillHints(root)), [['capabilities', 'hint']]);
   });
+
+  test('a ref.skill step with no command file is a finding, not a crash', (t) => {
+    const root = fixture(t, { 'capabilities/x/capability.json': JSON.stringify({ steps: [{ ref: { skill: 'gone' } }] }) });
+    assert.deepStrictEqual(codes(contract.scanSkillHints(root)), [['commands/gsd/gone.md', 'hint']]);
+  });
 });
