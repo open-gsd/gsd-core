@@ -10,7 +10,7 @@ const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-contex
  * it. The record is cleared after the test.
  */
 function carryDirOf(t, base, session, now) {
-  const key = `${store.INIT_WORKSTREAM_KEY_PREFIX}${session}`;
+  const key = store.initWorkstreamKey(session);
   t.after(() => store.createSessionScopedPointerAdapter(resolveProjectContext(base, { explicit: base }), key).clear());
   store.recordInitWorkstream(resolveProjectContext(base, { explicit: base }), session, 'alpha', now);
   return store.getSessionScopedWorkstreamFile(resolveProjectContext(base, { explicit: base }), key).dirPath;

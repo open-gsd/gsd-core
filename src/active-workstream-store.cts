@@ -126,10 +126,8 @@ interface SessionScopedWorkstreamFile {
   filePath: string;
 }
 
-function getSessionScopedWorkstreamFile(ctx: ProjectContext, fixedSessionKey?: string | null): SessionScopedWorkstreamFile | null {
-  const sessionKey = fixedSessionKey || getWorkstreamSessionKey();
-  if (!sessionKey) return null;
-
+/** The tmpdir directory of this project's session-scoped files (pointers and carries). */
+function sessionScopedDir(ctx: ProjectContext): string {
   let planningAbs: string;
   try {
     planningAbs = fs.realpathSync.native(planningRoot(ctx));
@@ -142,7 +140,13 @@ function getSessionScopedWorkstreamFile(ctx: ProjectContext, fixedSessionKey?: s
     .digest('hex')
     .slice(0, 16);
 
-  const dirPath = path.join(os.tmpdir(), 'gsd-workstream-sessions', projectId);
+  return path.join(os.tmpdir(), 'gsd-workstream-sessions', projectId);
+}
+
+function getSessionScopedWorkstreamFile(ctx: ProjectContext, fixedSessionKey?: string | null): SessionScopedWorkstreamFile | null {
+  const sessionKey = fixedSessionKey || getWorkstreamSessionKey();
+  if (!sessionKey) return null;
+  const dirPath = sessionScopedDir(ctx);
   return {
     sessionKey,
     dirPath,
@@ -576,8 +580,8 @@ interface InitWorkstreamEntry { name: string; at: number }
 
 function parseInitWorkstream(lines: string[]): InitWorkstreamEntry[] {
   return lines.flatMap((line) => {
-    const [name, at] = line.trim().split(' ');
-    return name && Number.isFinite(Number(at)) ? [{ name, at: Number(at) }] : [];
+    const [name, at, ...rest] = line.trim().split(' ');
+    return name && Number.isFinite(Number(at)) && rest.length === 0 ? [{ name, at: Number(at) }] : [];
   });
 }
 
@@ -623,7 +627,7 @@ function readCarry(file: string): InitWorkstreamEntry[] | null {
 function pruneInitWorkstreams(ctx: ProjectContext, now: number): void {
   requireProjectContext(ctx, 'pruneInitWorkstreams');
   try {
-    const { dirPath } = getSessionScopedWorkstreamFile(ctx, INIT_WORKSTREAM_KEY_PREFIX) as SessionScopedWorkstreamFile;
+    const dirPath = sessionScopedDir(ctx);
     // a writer's temp (openExclusiveTempSync) is no carry
     const names = fs.readdirSync(dirPath).filter((f) => f.startsWith(INIT_WORKSTREAM_KEY_PREFIX) && !f.includes('.tmp.')).sort();
     // `now` sets the start, so a capped sweep does not always read the same files
@@ -701,6 +705,7 @@ export = {
   peekInitWorkstream,
   pruneInitWorkstreams,
   INIT_WORKSTREAM_KEY_PREFIX,
+  initWorkstreamKey,
   INIT_WORKSTREAM_MAX_AGE_MS,
   INIT_WORKSTREAM_PRUNE_AGE_MS,
   INIT_WORKSTREAM_MAX_ENTRIES,

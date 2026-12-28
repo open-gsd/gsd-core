@@ -1805,6 +1805,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
       ['unparseable', text('garbage'), T, [], 1],
       ['over the read cap', text(`alpha ${T}`.padEnd(B + 1, ' ')), T, [], 1],
       ['one unparseable line', text(`alpha ${T}\ngarbage`), T, ['alpha'], 1],
+      ['one line with an extra token', text(`alpha ${T}\nbeta ${T} junk`), T, ['alpha'], 1],
       ['a directory at the carry path', () => { cleanup(file); fs.mkdirSync(file); }, T, [], 1],
     ]) {
       plant();
