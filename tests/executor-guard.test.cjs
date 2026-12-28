@@ -415,6 +415,20 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
     assert.equal(isLedgerIgnoreFile(wt, `sub/${IGNORE}`), false);
   });
 
+  test('isLedgerIgnoreFile knows the temporary files record itself writes, when a killed process leaves them', (t) => {
+    const { main, wt } = mkFixture(t);
+    const dir = path.join(wt, '.gsd', 'executor-ledger');
+    // What a process killed before its cleanup leaves: the temporary file is never removed.
+    t.mock.method(fs, 'unlinkSync', () => { throw new Error('killed'); });
+    captureFdSync(1, () => cmdExecutorLedgerRecord({ projectRoot: main }, wt, '02', '04', false));
+    t.mock.restoreAll();
+    const left = fs.readdirSync(dir).filter((name) => name !== '.gitignore' && name !== ledgerFileName('02', '04'));
+    assert.equal(left.length, 2, `one for the ignore file and one for the record: ${left}`);
+    assert.equal(isLedgerIgnoreFile(wt, '.gsd/executor-ledger/.gitignore'), true, `${left}`);
+    fs.renameSync(path.join(dir, left[0]), path.join(dir, `${left[0]}0`));
+    assert.equal(isLedgerIgnoreFile(wt, '.gsd/executor-ledger/.gitignore'), false, 'a name record does not write is not its own');
+  });
+
   test('ids of 63 and 64 characters are recorded and read back; 65 is refused before anything is written', (t) => {
     const { tmp, wt } = mkFixture(t);
     assert.equal(LEDGER_TOKEN_MAX, 64);

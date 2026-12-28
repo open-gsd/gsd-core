@@ -587,13 +587,17 @@ function ensureRealDir(dir: string, want: string, create: boolean): void {
   if (real !== want) fail(`${dir} resolves to ${real}, outside the worktree`, ERROR_REASON.LEDGER_PATH_UNSAFE);
 }
 
+/** The name `writeOnce` writes under first, and the pattern `isLedgerEntry` knows one by when a killed process left it. */
+const tempName = (): string => `.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+const TEMP_NAME_RE = /^\.tmp-\d+-[0-9a-f]{12}$/;
+
 /**
  * Create `file` in `dir` with `body`, whole or not at all: written to a temporary name, then
  * hard-linked into place, so a reader or a killed process never leaves it partly written. Returns
  * false, changing nothing, when `file` already exists.
  */
 function writeOnce(dir: string, file: string, body: string): boolean {
-  const tmp = path.join(dir, `.tmp-${process.pid}-${randomBytes(6).toString('hex')}`);
+  const tmp = path.join(dir, tempName());
   try {
     fs.writeFileSync(tmp, body, { flag: 'wx' });
     fs.linkSync(tmp, file);
@@ -615,7 +619,7 @@ function isLedgerEntry(ledger: string, name: string): boolean {
   if (fs.lstatSync(file).size > RECORD_MAX_BYTES) return false;
   const text = fs.readFileSync(file, 'utf8');
   const record = parseRecord(text);
-  if (/^\.tmp-\d+-[0-9a-f]{12}$/.test(name)) return record !== null || text === '' || text === LEDGER_IGNORE;
+  if (TEMP_NAME_RE.test(name)) return record !== null || text === '' || text === LEDGER_IGNORE;
   return record !== null && name === ledgerFileName(record.phase, record.plan);
 }
 
