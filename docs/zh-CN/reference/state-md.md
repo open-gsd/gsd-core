@@ -67,7 +67,7 @@ paused_at: null
 | `progress.completed_phases` | 整数 | 阶段数据可用时 | 磁盘上所有计划摘要均已存在的阶段数量（即每个计划均已完成）。 |
 | `progress.total_plans` | 整数 | 计划文件存在时 | 当前里程碑中所有阶段的计划文件总数。 |
 | `progress.completed_plans` | 整数 | 摘要文件存在时 | 已完成的计划摘要总数（每个已执行计划一个 SUMMARY.md）。 |
-| `progress.percent` | 整数 0–100 | 进度数据可用时 | 里程碑在**阶段维度**的进度（`min(completed_plans/total_plans, completed_phases/total_phases)`）。状态行进度条仅在该字段存在时渲染——缺失时进度条不显示。 |
+| `progress.percent` | 整数 0–100 | 进度数据可用时 | 根据磁盘和 ROADMAP 计算出的里程碑进度：已完成的阶段计为 1，未完成的阶段按其已摘要计划数除以计划总数计算，汇总后除以 `total_phases`，在所有阶段完成之前最多为 99。状态行进度条仅在该字段存在时渲染——缺失时进度条不显示。 |
 | `current_phase` | 字符串 | 阶段正在执行时 | 从正文 `Current Phase:` 字段提取的阶段编号。 |
 | `current_phase_name` | 字符串 | 阶段有名称时 | 从正文 `Current Phase Name:` 字段提取的阶段名称。 |
 | `current_plan` | 字符串 | 计划进行中时 | 从正文 `Current Plan:` 字段提取的计划编号。 |

@@ -67,7 +67,7 @@ paused_at: null
 | `progress.completed_phases` | inteiro | Quando dados de fase estão disponíveis | Número de fases que têm todos os resumos de planos em disco (ou seja, todos os planos concluídos). |
 | `progress.total_plans` | inteiro | Quando arquivos de plano existem | Soma de todos os arquivos de plano nas fases do milestone atual. |
 | `progress.completed_plans` | inteiro | Quando arquivos de resumo existem | Soma dos resumos de planos concluídos (um SUMMARY.md por plano executado). |
-| `progress.percent` | inteiro 0–100 | Quando dados de progresso estão disponíveis | Progresso do milestone na **dimensão de fases** (`min(completed_plans/total_plans, completed_phases/total_phases)`). A barra de progresso da linha de status é renderizada somente quando este campo está presente — sua ausência suprime a barra. |
+| `progress.percent` | inteiro 0–100 | Quando dados de progresso estão disponíveis | Progresso do milestone calculado a partir do disco e do ROADMAP: uma fase concluída conta 1, uma fase em aberto usa seus planos resumidos divididos por seus planos, e o total é dividido por `total_phases`, no máximo 99 até que todas as fases estejam concluídas. A barra de progresso da linha de status é renderizada somente quando este campo está presente — sua ausência suprime a barra. |
 | `current_phase` | string | Quando uma fase está em execução | Número da fase extraído do campo `Current Phase:` do corpo. |
 | `current_phase_name` | string | Quando uma fase tem nome | Nome da fase extraído do campo `Current Phase Name:` do corpo. |
 | `current_plan` | string | Quando um plano está em andamento | Número do plano extraído do campo `Current Plan:` do corpo. |
