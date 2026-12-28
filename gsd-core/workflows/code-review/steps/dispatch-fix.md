@@ -11,6 +11,13 @@ directly when the incremental scope is empty but `--fix` was passed and a REVIEW
 — `code-review-fix.md` resolves it from the phase and owns the missing-review error either way.
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 if [ "$FIX_FLAG" = "true" ]; then
   echo ""
   echo "─────────────────────────────────────────────────────────────────"
@@ -18,7 +25,7 @@ if [ "$FIX_FLAG" = "true" ]; then
   echo "─────────────────────────────────────────────────────────────────"
   echo ""
 
-  # Build the fix sub-arguments: pass phase arg plus any --all/--auto flags
+  # Build the fix sub-arguments: pass phase arg plus any --all/--auto flags and the workstream (#7467)
   FIX_ARGS="${PHASE_ARG}"
   if [ "$FIX_ALL" = "true" ]; then
     FIX_ARGS="${FIX_ARGS} --all"
@@ -26,6 +33,7 @@ if [ "$FIX_FLAG" = "true" ]; then
   if [ "$FIX_AUTO" = "true" ]; then
     FIX_ARGS="${FIX_ARGS} --auto"
   fi
+  FIX_ARGS="${FIX_ARGS}${GSD_WS:+ ${GSD_WS}}"
 
   echo "fix_args: ${FIX_ARGS}"
 fi

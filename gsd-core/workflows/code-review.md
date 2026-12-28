@@ -373,7 +373,7 @@ if [ ${#REVIEW_FILES[@]} -eq 0 ]; then
   else
     # Fail closed — the resolver found no reviewable files. Do not use arbitrary HEAD~N.
     echo "Warning: No evaluation scope found for '${PADDED_PHASE}' (${SCOPE_STATUS}${SCOPE_REASON:+: ${SCOPE_REASON}}). Cannot determine reliable scope."
-    echo "Use --files flag to specify files explicitly: /gsd:code-review ${PHASE_ARG} --files=file1,file2,..."
+    echo "Use --files flag to specify files explicitly: /gsd:code-review ${PHASE_ARG}${GSD_WS:+ ${GSD_WS}} --files=file1,file2,..."
   fi
 elif [ -z "$FILES_OVERRIDE" ] && [ -n "$SCOPE_FILES" ]; then
   # #4460: gated on FILES_OVERRIDE being unset — without this, REVIEW_FILES is
@@ -897,7 +897,7 @@ If the Agent() call fails (agent error, timeout, or exception):
 ```
 Error: Code review agent failed: ${error_message}
 
-No REVIEW.md created. You can retry with /gsd:code-review ${PHASE_ARG} or check agent logs.
+No REVIEW.md created. You can retry with /gsd:code-review ${PHASE_ARG}${GSD_WS:+ ${GSD_WS}} or check agent logs.
 ```
 
 Run:
@@ -946,7 +946,7 @@ if [ -f "${REVIEW_PATH}" ]; then
   fi
 else
   echo "Warning: Agent completed but REVIEW.md not found at ${REVIEW_PATH}. This may indicate an agent issue."
-  echo "No REVIEW.md to commit. Please retry with /gsd:code-review ${PHASE_ARG}"
+  echo "No REVIEW.md to commit. Please retry with /gsd:code-review ${PHASE_ARG}${GSD_WS:+ ${GSD_WS}}"
 fi
 
 KEEP_AUTO=""
@@ -1027,7 +1027,7 @@ If total findings > 0:
 Full report: ${REVIEW_PATH}
 
 Next steps:
-  /gsd:code-review ${PHASE_NUMBER} --fix  — Auto-fix issues
+  /gsd:code-review ${PHASE_NUMBER} --fix${GSD_WS:+ ${GSD_WS}}  — Auto-fix issues
   cat ${REVIEW_PATH}                     — View full report
 ```
 
@@ -1075,6 +1075,6 @@ never a fall back to phase scope.
 - [ ] Agent spawned with explicit file list, depth, review_path, diff_base
 - [ ] Agent failure handled without partial commits
 - [ ] REVIEW.md committed if created
-- [ ] When --fix: dispatch_fix step delegates to code-review-fix.md with --all/--auto forwarded
+- [ ] When --fix: dispatch_fix step delegates to code-review-fix.md with --all/--auto/--ws forwarded
 - [ ] Results presented inline with next step suggestion (review-only path)
 </success_criteria>

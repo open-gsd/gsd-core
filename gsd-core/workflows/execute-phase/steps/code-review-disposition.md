@@ -20,8 +20,11 @@ and REVIEW.md has a single writer, `gsd-code-reviewer`, which this step is not.
 
 **Advisory — it never blocks.** Every failure path reports and steps over.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 **Check results using deterministic path (not glob):**
 ```bash
+: "${GSD_WS?}"
 # PADDED must survive a DOTTED phase number, of ANY segment count. This step is dispatched from
 # exactly TWO places: `execute-phase.md` (`code_review_gate`) and `code-review-fix.md`
 # (`record_disposition`). Only the second validates anything -- `code-review-fix.md`'s PADDED_PHASE validator anchors
@@ -264,7 +267,7 @@ case "$REVIEW_STATUS" in
       # rather than half-filled. Half-true is worse than withheld.
       echo "Code review found issues."
     fi
-    echo "Consider running: /gsd:code-review ${PHASE_NUMBER:-} --fix"
+    echo "Consider running: /gsd:code-review ${PHASE_NUMBER:-} --fix${GSD_WS:+ ${GSD_WS}}"
     ;;
 esac
 ```
@@ -582,8 +585,6 @@ append under parallel executors), which #4681 closed with a cross-process lock i
 src/broken-windows.cts. NOT taken here: this is a shell-embedded script with no build
 dependency on the compiled tree, and adopting the lock module is its own change. Residual,
 stated in docs/features/code-review-pipeline.md; not reproduced as a lost update.
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash
 # Each fenced block runs in a FRESH shell, so block 1's PADDED/REVIEW_FILE/DISPOSITION_FILE are NOT

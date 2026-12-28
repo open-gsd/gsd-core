@@ -120,8 +120,9 @@ Default is active (`workflow.code_review` schema default is `true`) — only ski
 Verify that REVIEW.md exists:
 
 ```bash
+: "${GSD_WS?}"
 if [ ! -f "${REVIEW_PATH}" ]; then
-  echo "Error: No REVIEW.md found for Phase ${PHASE_ARG}. Run /gsd:code-review ${PHASE_ARG} first."
+  echo "Error: No REVIEW.md found for Phase ${PHASE_ARG}. Run /gsd:code-review ${PHASE_ARG}${GSD_WS:+ ${GSD_WS}} first."
   # #5019: spent lane evidence goes before the exit
   gsd_run lane-evidence-clear "$REVIEW_PATH" || true
   exit 1
@@ -294,7 +295,7 @@ Check if FIX_REPORT_PATH exists:
 Either way:
 ```
 Some fix commits may already exist in git history — check git log for fix(${PADDED_PHASE}) commits.
-You can retry with /gsd:code-review ${PHASE_ARG} --fix.
+You can retry with /gsd:code-review ${PHASE_ARG} --fix${GSD_WS:+ ${GSD_WS}}.
 ```
 
 With no report, run the first `present_results` fence: it restores an earlier run's report.
@@ -394,7 +395,7 @@ if [ "$AUTO_MODE" = "true" ]; then
       # Converged: REVIEW.md stays `status: clean`, which `cleanup_iteration_backups` reads.
       echo ""
       EARLIER=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format summary ${GSD_WS:+--ws=${GSD_WS##* }}) || EARLIER="the review history could not be read"
-      if [ -z "$EARLIER" ]; then echo "✓ All issues resolved after iteration ${ITERATION}."; else echo "⚠ ${EARLIER}. Re-run /gsd:code-review ${PHASE_ARG} --fix$([ "$FIX_SCOPE" = all ] && echo ' --all')."; fi
+      if [ -z "$EARLIER" ]; then echo "✓ All issues resolved after iteration ${ITERATION}."; else echo "⚠ ${EARLIER}. Re-run /gsd:code-review ${PHASE_ARG} --fix$([ "$FIX_SCOPE" = all ] && echo ' --all')${GSD_WS:+ ${GSD_WS}}."; fi
       break
     fi
     
@@ -669,6 +670,7 @@ Parse REVIEW-FIX.md frontmatter and present formatted summary to user.
 First check if fix report exists:
 
 ```bash
+: "${GSD_WS?}"
 if [ ! -f "${FIX_REPORT_PATH}" ]; then
   echo ""
   echo "═══════════════════════════════════════════════════════════════"
@@ -692,7 +694,7 @@ if [ ! -f "${FIX_REPORT_PATH}" ]; then
     done
     [ -z "$LAST" ] || printf 'Latest saved report (may be from an earlier run): %s\n\n' "$LAST"
   fi
-  echo "Retry: /gsd:code-review ${PHASE_ARG} --fix"
+  echo "Retry: /gsd:code-review ${PHASE_ARG} --fix${GSD_WS:+ ${GSD_WS}}"
   echo ""
   echo "═══════════════════════════════════════════════════════════════"
   exit 1
@@ -752,7 +754,7 @@ if [ "${FINDINGS_IN_SCOPE:-}" = "0" ]; then
   echo ""
   if [ "${FIX_SCOPE}" != "all" ]; then
     echo "Next step:"
-    echo "  /gsd:code-review ${PHASE_NUMBER} --fix --all  — Include them in the fix scope"
+    echo "  /gsd:code-review ${PHASE_NUMBER} --fix --all${GSD_WS:+ ${GSD_WS}}  — Include them in the fix scope"
     echo ""
   fi
 elif [ "$FIX_STATUS" = "all_fixed" ]; then
@@ -762,13 +764,14 @@ elif [ "$FIX_STATUS" = "all_fixed" ]; then
   echo "Full report: ${FIX_REPORT_PATH}"
   echo ""
   echo "Next step:"
-  if [ -z "$EARLIER" ]; then echo "  /gsd:verify-work  — Verify phase completion"; else echo "  /gsd:code-review ${PHASE_NUMBER} --fix$([ "$FIX_SCOPE" = all ] && echo ' --all')  — Fix them (see ${PADDED_PHASE}-REVIEW-DISPOSITION.md)"; fi
+  if [ -z "$EARLIER" ]; then echo "  /gsd:verify-work  — Verify phase completion"; else echo "  /gsd:code-review ${PHASE_NUMBER} --fix$([ "$FIX_SCOPE" = all ] && echo ' --all')${GSD_WS:+ ${GSD_WS}}  — Fix them (see ${PADDED_PHASE}-REVIEW-DISPOSITION.md)"; fi
   echo ""
 fi
 ```
 
 If status is "partial" or "none_fixed":
 ```bash
+: "${GSD_WS?}"
 if [ "$FIX_STATUS" = "partial" ] || [ "$FIX_STATUS" = "none_fixed" ]; then
   echo "⚠ Some issues could not be fixed automatically."
   echo ""
@@ -776,7 +779,7 @@ if [ "$FIX_STATUS" = "partial" ] || [ "$FIX_STATUS" = "none_fixed" ]; then
   echo ""
   echo "Next steps:"
   echo "  cat ${FIX_REPORT_PATH}                     — View fix report"
-  echo "  /gsd:code-review ${PHASE_NUMBER}           — Re-review code"
+  echo "  /gsd:code-review ${PHASE_NUMBER}${GSD_WS:+ ${GSD_WS}}           — Re-review code"
   echo "  /gsd:verify-work                           — Verify phase completion"
   echo ""
 fi

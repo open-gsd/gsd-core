@@ -5601,3 +5601,83 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// #7467 — `/gsd:code-review <phase> --ws <name> --fix` started the fix pass without
+// the workstream, so it resolved the root phase and could apply that phase's findings.
+// These run the shipped fences: dispatch-fix.md builds the arguments, and the fix
+// workflow's own `GSD_WS=` line reads them back.
+// ---------------------------------------------------------------------------
+
+describe('#7467 — the fix pass keeps the workstream of the review', { skip: !HAS_BASH }, () => {
+  const DISPATCH_FIX_PATH = path.join(ROOT, 'gsd-core', 'workflows', 'code-review', 'steps', 'dispatch-fix.md');
+  const FIX_PATH = path.join(ROOT, 'gsd-core', 'workflows', 'code-review-fix.md');
+
+  function runBash(script, env = {}) {
+    const res = runHook('-c', [script], { interpreter: 'bash', env: { ...process.env, ...env } });
+    assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the fence must run to completion');
+    return res;
+  }
+
+  // The agent writes the command's arguments in place of $ARGUMENTS, as the fence tells it to.
+  function dispatch(args, vars = {}) {
+    const fence = fenceContaining(readFileNormalized(DISPATCH_FIX_PATH), 'fix_args:')
+      .replace('\n$ARGUMENTS\n', () => `\n${args}\n`);
+    const res = runBash(fence, { PHASE_ARG: '1', FIX_FLAG: 'true', FIX_ALL: 'false', FIX_AUTO: 'false', ...vars });
+    const line = /^fix_args: (.*)$/m.exec(res.stdout);
+    return { exitCode: res.exitCode, stderr: res.stderr, fixArgs: line && line[1] };
+  }
+
+  // What code-review-fix.md makes of the arguments it is handed.
+  function fixPassWorkstream(fixArgs) {
+    const parse = readFileNormalized(FIX_PATH).split('\n').find((l) => l.startsWith('GSD_WS=$(echo'));
+    assert.ok(parse, 'code-review-fix.md must read --ws from its arguments');
+    return runBash(`${parse}\nprintf '%s' "$GSD_WS"`, { GSD_ARGS: fixArgs }).stdout;
+  }
+
+  for (const [args, vars, expected] of [
+    ['1 --ws api --fix', {}, '1 --ws api'],
+    ['1 --ws api --fix --auto', { FIX_AUTO: 'true' }, '1 --auto --ws api'],
+    ['1 --fix --all --ws api', { FIX_ALL: 'true' }, '1 --all --ws api'],
+    ['1 --ws "api" --fix --all --auto', { FIX_ALL: 'true', FIX_AUTO: 'true' }, '1 --all --auto --ws api'],
+    ["1 --ws 'api' --fix", {}, '1 --ws api'],
+  ]) {
+    test(`${args} hands the workstream to the fix pass (#7467)`, () => {
+      const { exitCode, stderr, fixArgs } = dispatch(args, vars);
+      assert.strictEqual(exitCode, 0, stderr);
+      assert.strictEqual(fixArgs, expected);
+      assert.strictEqual(fixPassWorkstream(fixArgs), '--ws api');
+    });
+  }
+
+  test('without --ws the arguments stay as they were (#7467)', () => {
+    // A GSD_WS left in the environment must not leak into the fix pass.
+    const { fixArgs } = dispatch('1 --fix --all --auto', { FIX_ALL: 'true', FIX_AUTO: 'true', GSD_WS: '--ws stale' });
+    assert.strictEqual(fixArgs, '1 --all --auto');
+    assert.strictEqual(fixPassWorkstream(fixArgs), '');
+  });
+
+  test('--ws without a name stops before the fix pass (#7467)', () => {
+    const { exitCode, fixArgs } = dispatch('1 --fix --ws');
+    assert.strictEqual(exitCode, 1);
+    assert.strictEqual(fixArgs, null);
+  });
+
+  test('every suggested /gsd:code-review command names the workstream (#7467)', () => {
+    for (const file of [WORKFLOW_PATH, FIX_PATH, DISPOSITION_STEP_PATH]) {
+      const suggestions = readFileNormalized(file).split('\n')
+        .filter((l) => /\/gsd:code-review \$\{PHASE_(ARG|NUMBER)/.test(l) && !l.startsWith('#'));
+      assert.ok(suggestions.length > 0, `${path.basename(file)} must still suggest a command`);
+      for (const line of suggestions) {
+        assert.match(line, /\/gsd:code-review \$\{PHASE_.*\$\{GSD_WS:\+ \$\{GSD_WS\}\}/, path.basename(file));
+      }
+    }
+  });
+
+  test('the review gate suggests the fix for its own workstream (#7467)', () => {
+    const reviewText = '---\nstatus: issues_found\n---\n';
+    const suggest = (GSD_WS) => /^Consider running: (.*)$/m.exec(runShippedGateCounts({ reviewText, extraEnv: { GSD_WS } }).stdout)[1];
+    assert.strictEqual(suggest('--ws api'), '/gsd:code-review 1 --fix --ws api');
+    assert.strictEqual(suggest(''), '/gsd:code-review 1 --fix');
+  });
+});
