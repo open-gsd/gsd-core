@@ -33,9 +33,9 @@
       "reductionPct": 12.97
     },
     "agents/gsd-codebase-mapper.md": {
-      "offTokens": 5526,
-      "onTokens": 5045,
-      "reductionPct": 8.7
+      "offTokens": 5513,
+      "onTokens": 5031,
+      "reductionPct": 8.74
     },
     "agents/gsd-debug-session-manager.md": {
       "offTokens": 5406,
@@ -169,8 +169,8 @@
     }
   },
   "aggregate": {
-    "offTokens": 131340,
-    "onTokens": 104004,
-    "reductionPct": 20.81
+    "offTokens": 131327,
+    "onTokens": 103990,
+    "reductionPct": 20.82
   }
 }
