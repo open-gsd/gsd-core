@@ -189,7 +189,7 @@ function checkW009(snapshot: PlanningSnapshot): Diagnostic[] {
         code: 'W009',
         severity: SEVERITY.WARNING,
         message: `Phase ${entry.dir}: has Validation Architecture in RESEARCH.md but no VALIDATION.md`,
-        remedy: adviseRemedy('Re-run /gsd-plan-phase with --research to regenerate'),
+        remedy: adviseRemedy('Re-run {cmd:plan-phase} with --research to regenerate'),
       });
     }
   }

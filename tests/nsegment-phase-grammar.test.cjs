@@ -135,7 +135,7 @@ describe('#4568 — execute-plan.md extracts the full N-segment phase from a pla
       input: `${derivation}\nprintf %s "$PLAN_ID"`,
       encoding: 'utf8',
       timeout: TIMEOUT,
-      env: { ...process.env, PLAN_PATH: planPath, PHASE_NUMBER: planPath.slice(planPath.lastIndexOf('/') + 1).split('-')[0] },
+      env: { ...process.env, GSD_WS: '', PLAN_PATH: planPath, PHASE_NUMBER: planPath.slice(planPath.lastIndexOf('/') + 1).split('-')[0] },
     });
   }
 
@@ -264,7 +264,7 @@ describe('#4660 — execute-plan.md extracts the full letter-suffixed phase from
       input: `${derivation}\nprintf %s "$PLAN_ID"`,
       encoding: 'utf8',
       timeout: TIMEOUT,
-      env: { ...process.env, PLAN_PATH: planPath, PHASE_NUMBER: planPath.slice(planPath.lastIndexOf('/') + 1).split('-')[0] },
+      env: { ...process.env, GSD_WS: '', PLAN_PATH: planPath, PHASE_NUMBER: planPath.slice(planPath.lastIndexOf('/') + 1).split('-')[0] },
     });
   }
 
@@ -319,7 +319,7 @@ describe('#4660 — execute-plan.md extracts the full letter-suffixed phase from
         input: `${stub}\n${derivation}\nprintf '%s|%s' "$PHASE" "$PLAN"`,
         encoding: 'utf8',
         timeout: TIMEOUT,
-        env: { ...process.env, PLAN_PATH: planPath, PHASE: phase, PHASE_NUMBER: phase, INIT: JSON.stringify({ phase_number: phase }) },
+        env: { ...process.env, GSD_WS: '', PLAN_PATH: planPath, PHASE: phase, PHASE_NUMBER: phase, INIT: JSON.stringify({ phase_number: phase }) },
       });
       assert.equal(out, expected, planPath);
     }

@@ -42,7 +42,9 @@ Each command declares its flags in one place, `src/cli-surface.cts` ([ADR-4909](
 - the command name and its aliases;
 - how many positional words it takes, and whether further words may appear among the flags (`freePositionals`), and whether a short flag such as `-n` is refused instead of read as a word (`rejectShortFlags`);
 - each flag and its kind;
-- the flags it requires, and the flags its handler refuses to run without in words of its own (`requiredByHandler`);
+- the flags it requires;
+- the inputs a call must pass (`needs`): groups of which a call passes at least one member, each a flag name or `<N>` for N positional words;
+- the flags a call in shipped text must pass although the command accepts the call without them (`callSiteFlags`), for the commands that declare any;
 - whether any `--name` is a field of the caller's own (`openFields`, for `state patch`);
 - the global value flags it refuses before they are consumed (`rejectedGlobalFlags`), for the commands that declare any;
 - the flags it accepts and ignores (`ignored`), for the commands that declare any;
@@ -63,6 +65,8 @@ Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:g
 A flag listed under `verbatim` takes the next token as its value whatever that token starts with, so a plan that begins with `---` is a value of `quick-batch cleanup-entry --plan-content`, not an unknown flag (also `quick-batch complete --description`, `merge-routing --detail` and `parse-args --text`). A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins, except for repeatable flags (see `lastWins` and `refusedIfRepeated` below) and the flags listed under `single` (`singleFlags` in `src/cli-surface.cts`): each of those may occur once, and a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also listed under `eq`) is a usage error, even when both give the same value. A command with `passthroughAfter: "--"` does not check anything after a literal `--`. For repeatable flags the manifest also lists `lastWins` (the last value is read) or `refusedIfRepeated` (a second occurrence is refused, as for `refactor --phase`; the phase of the `init` verbs, `phase complete` and `phase list-plans` accepts a second value only when it names the same phase). A repeatable flag with neither is a list whose every value is used (`prompt-budget --plan-file`, `verification fingerprint --files`, `check evaluation-scope --pathspec`). `bareEmpty` (a bare `--name` is present and empty) is listed for plain and repeatable flags alike. `refactor evaluate --since` needs a value when it is passed; `--since=` is accepted.
 
 **`--json` where the output is JSON anyway.** `--json` is not a global flag: a command takes it only if its manifest entry lists it, under `flags` where the command declares it as its own (it changes the output of `audit-open`, `validate context` and others; some, `audit-open acknowledge` and `assumption-delta scan` among them, print the same with or without it) or under `ignored`. A command of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate`, `verification`, `quick-batch`, `claude-orchestration`, `refactor`, `graphify` and `check` families that lists it under `ignored` accepts it after the subcommand and drops it before the command reads its arguments, except in the value slot of a flag that takes a value (there the call is refused), so `roadmap analyze --json` answers exactly as `roadmap analyze` does. These are the commands that ignored the flag before their flags were declared; the ones that refused it still do, as do `audit-uat run` and the `--descriptions` form of `phase add-batch`. `init quick` still reads it as part of the description, and `state patch` as a field name or value. Before the subcommand (`phases --json clear`) it is not accepted. A new command does not take `--json` unless it declares it.
+
+An argument that is exactly `{GSD_WS}`, the placeholder shipped texts write in prompts for `--ws <name>`, is a usage error that exits 1, unless it is the value of a flag that takes one. It is refused as an optional value (`--wave {GSD_WS}`), inside a list (`--files {GSD_WS}`), as the second word of a value of several words (`--title Next {GSD_WS}`: only the word right after the flag counts as its value), and where `state patch` reads a field name, would drop the word, or gets it after its JSON form. The exceptions: the `worktree` commands and `run-with-timeout` refuse it with exit 2, `planning inspect` and `capability trust` refuse it in words of their own, and a disabled capability answers `disabled`.
 
 A declared command rejects bad arguments before it does any work. Each rejection exits non-zero with reason `usage`, which `--json-errors` reports as `reason: "usage"`:
 
@@ -137,8 +141,12 @@ node gsd-tools.cjs state get [section]
 # Batch update multiple fields
 node gsd-tools.cjs state patch --field1 val1 --field2 val2
 
-# Increment plan counter
+# Set the plan position from the phase's plan files
 node gsd-tools.cjs state advance-plan
+# The current plan is the first plan, in file-name order, that has no completion record
+# (no SUMMARY, or one with `status: blocked`). `N of M` is its place among the plans that
+# are not superseded, and their number. A position or total in STATE.md that says otherwise
+# is corrected in the header and in Current Position. The phase is the one STATE.md names.
 # When no labeled plan position can be parsed (e.g. ## Current Position drifted
 # to pure narrative prose), declines with reason "plan_position_unreadable" plus
 # the disk-derived counts and the exact labeled lines to re-insert; STATE.md is
@@ -146,6 +154,7 @@ node gsd-tools.cjs state advance-plan
 # It does not move past the plan the position names when that plan's SUMMARY says
 # `status: blocked`: `advanced: false`, reason "plan_blocked", exit 0, STATE.md
 # unchanged. Run the plan again, or retire it with `status: superseded`.
+# See "`state advance-plan`: what it reports" below.
 
 # Record execution metrics
 node gsd-tools.cjs state record-metric --phase N --plan M --duration Xmin [--tasks N] [--files N]
@@ -191,7 +200,9 @@ node gsd-tools.cjs state sessions [--session ID] [--role TEXT] [--role-id SLUG]
 # already have summaries (a gap-closure re-entry), Current Plan and `Plan: N of M` start at the first
 # plan still to run instead of 1, and a **Current focus:** value that wraps onto further lines is
 # replaced whole. --plans, here and on planned-phase, takes one whole number (0 or more) once;
-# anything else is a usage error that writes nothing.
+# anything else is a usage error that writes nothing. Phase number and name move together in every
+# place that states them; when one cannot be written, nothing is, and the exit code is 1. Without
+# --name, another phase gets its name from ROADMAP.md.
 node gsd-tools.cjs state begin-phase --phase N --name SLUG --plans COUNT
 
 # Agent-discoverable blocker signalling (used by discuss-phase / UI flows)
@@ -204,7 +215,7 @@ node gsd-tools.cjs state milestone-switch --milestone <version> --name <name>
 # Append one bullet to STATE.md's Roadmap Evolution section (a repeat of the same entry is skipped)
 node gsd-tools.cjs state add-roadmap-evolution --note <text> [--note-file <path>] [--phase <N>] [--action <verb>] [--after <N>] [--urgent]
 
-# Record that a phase is planned and ready to execute
+# Record that a phase is planned and ready to execute (number and name move together, as above)
 node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 ```
 
@@ -215,6 +226,26 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 `progress.percent` counts every phase of the milestone equally: a finished phase counts 1, an open phase counts its summarized plans divided by its plans, and the value stays at 99 or below until every phase is finished. A phase is finished when it is complete, or when it got more work after completion and its own verification report still says `passed`. A finished phase never loses its credit, so the value can stay at 100 while such a phase is open again; `state sync` then shows 99, because it recounts `completed_phases`. The stored completed count gives no credit when a phase folder or a counted ROADMAP mark exists; only without both does it decide. `state sync`, every command that rebuilds the frontmatter, `state update-progress` and `phase complete` use this one rule. The stored count of completed phases never falls on ordinary writes, but `state sync` recounts it from the disk and the ROADMAP, so `state sync` can lower the value. The exception on other writes: on a write that names one of the progress fields above, a stored completed count above the total just measured is replaced by the measured count, where that total is above 0. Any other write keeps the stored count, which then gives the percent no credit. A phase folder that cannot be listed leaves the stored counts and percent as they are, and `phase complete` names it in `warnings`. When the milestone's phases are all in its archive and the ROADMAP declares none, every write except `state sync` keeps the stored totals, counts and percent. A phase counts as completed when the disk or the ROADMAP marks it complete, once per phase and never more than the declared total; it adds no plan fraction of its own. A ROADMAP mark counts only for a phase that this milestone declares or has a folder for, so a shipped milestone's rows do not count; the declaration is a phase heading or a phase table with a `Name` column; a checklist bullet declares a phase only where the milestone has neither phase headings nor a phase table. A phase with more than one row naming it counts only when all of them are Complete; a plan row such as `1-01` never decides about its phase, neither alone nor beside other rows. `state update-progress` reports the `percent`, `completed`, `total` and `bar` that STATE.md holds after the write. Naming `Progress`, `Total Plans in Phase` or `Total Phases` with `state update` or `state patch` takes the totals from the disk scan and never lowers a completed counter. A percent given with `Progress` is held to 0-100, counts only when the body has that field, and stands only when the scan sees no phase folder, until the next command that composes the percent again; naming another field never writes the percent of the body line. A scan that finds no plan files takes `progress.total_plans` to 0. Except with `state sync`, the stored total stays when the milestone's phases are in its archive, when there is no phases folder, or when the phase counts are withheld. `progress.total_plans` comes from the disk scan or the stored value, never from the body line `Total Plans in Phase` or from `state planned-phase --plans`. `state update` lists under `preserved` the fields that kept their earlier value although the write derived another one, and under `also_updated` (present only when not empty) the other fields the write changed.
 
 `state patch` lists the fields it wrote under `updated` and those it did not under `failed`; when `failed` is not empty, `reasons` maps each failed field to why (for example a body-derived frontmatter key such as `stopped_at` names the body field to patch instead, #6506).
+
+**`state advance-plan`: what it reports (#7460).** The output names `previous_plan` (what STATE.md said), `current_plan` and `total_plans` (what the plan files say), and `previous_total` when the total was different. `advanced` is `true` only when the position moved forward. Otherwise `reason` says why, with exit code 0:
+
+| `reason` | Meaning | STATE.md |
+|---|---|---|
+| `last_plan` | every plan has a completion record | the last position, `Status: Phase complete — ready for verification` |
+| `plans_outstanding` | STATE.md claimed the last plan, but `outstanding_plans` are open | position corrected |
+| `position_corrected` | the position was ahead of the files, or only the total was wrong | position corrected |
+| `position_unchanged` | the position is right already, no plan was finished since | not written, unless `Status` was outdated or a line was empty |
+| `plan_blocked` | the current plan ended blocked | not written |
+| `no_plans` | the phase has no folder or no plan files | not written |
+| `no_phase` | STATE.md names no phase | not written |
+| `ambiguous_phase_directory` | more than one folder matches the phase; `phase_candidates` lists them | not written |
+| `plan_scan_incomplete` | `phases/`, the folder or its `plans/` cannot be listed | not written |
+| `plan_position_unreadable` | no line holds a plan position; `suggested` has the lines to insert | not written |
+| `ambiguous_position_phase` | Current Position has more than one `Phase:` line | not written |
+
+The command reads the position above the first `##` heading and in Current Position, and elsewhere only when neither place has a line for the current plan. A total that stands only elsewhere makes the position readable, nothing more. The command writes one line per label in each of these two places. For `Current Plan` with its total, `Status` and `Last Activity` it also writes the line of STATE.md that is read first for that label, when that line stands above Current Position or neither place has the field. A `Plan:` line elsewhere is left alone. A file without a Current Position section is read as a whole. `Status` is replaced only when it is empty or holds one of the standard texts; your own text stays, and `Paused` stays until a finished plan moves the position forward (with `plans_outstanding` it stays too).
+
+After each call that found a position, the command compares the frontmatter with these lines and with the position. When `current_plan`, `status` or `last_activity` says something else, for example because a line in another section is read first, the output lists the key in `skipped`, as `{ "field": "status", "reason": "frontmatter_differs" }`, with a warning on stderr. An empty or unknown `Status`, or a `Last Activity` line without a date, is not compared. If the result cannot be read back from STATE.md, the command exits 1 and leaves the file unchanged.
 
 **Field commands: what they check and report (#7459).** `state update`, `state patch` and `state update-progress` read the file again before they save it, and report from what it holds.
 
@@ -1608,7 +1639,9 @@ One verb outside the gate set uses the same status: `roadmap update-plan-progres
 node gsd-tools.cjs verify codebase-drift
 ```
 
-Compares the changes since `last_mapped_commit` against the codebase map in `.planning/codebase/` and reports whether the map has drifted past `workflow.drift_threshold`. Warn-only by contract: an internal failure returns a `skipped` payload, never an error. A non-blocking verdict computed from fewer documents than the map has (a map document that could not be read) exits `69` with the payload plus `documents_unreadable`; a blocking verdict stands and exits `0` (payload mode, #5170).
+Compares the changes since `last_mapped_commit` against the codebase map in force and reports whether the map has drifted past `workflow.drift_threshold`. Warn-only by contract: an internal failure returns a `skipped` payload, never an error. A non-blocking verdict computed from fewer documents than the map has (a map document that could not be read) exits `69` with the payload plus `documents_unreadable`; a blocking verdict stands and exits `0` (payload mode, #5170).
+
+**Which map.** With a workstream active, the command reads that workstream's `codebase` folder when it holds `STRUCTURE.md`, else the project's `codebase` folder; every answer that looked for a folder names it in `codebase_dir` (relative to the project, `/` separators).
 
 **Territory.** The command reads all seven generated documents (`STACK.md`, `ARCHITECTURE.md`, `STRUCTURE.md`, `CONVENTIONS.md`, `TESTING.md`, `INTEGRATIONS.md`, `CONCERNS.md`). A directory is *mapped* when its path appears, at a path-component boundary, in any of them. `STRUCTURE.md` is still required; the other six are optional, so a partial map works.
 
@@ -2601,7 +2634,7 @@ gsd-tools stamp-codebase-map [--files <names>]
 - **`skills-root <runtime>`** prints `{ "skills_root": "<path>" }`, the global skills directory of the runtime. An unregistered runtime id is an error, and a missing argument is a usage error.
 - **`update-context`** probes the runtime config directories for an installed GSD and prints `{ installedVersion, scope, runtime, gsdDir }`; `scope` is `LOCAL` or `GLOBAL`, and with no install found it prints version `0.0.0`, scope `UNKNOWN` and empty `runtime` and `gsdDir`. `--config-dir` names a preferred install directory, probed first, and `--runtime` names the preferred runtime.
 - **`normalize-test-command <command>`** prints the command rewritten to a one-shot form so a watch-mode runner cannot hang a verification gate: `vitest` becomes `vitest run`, `jest --watch` becomes `jest --watchAll=false`, a package-manager `test` script whose `package.json` runs vitest or jest in watch mode gets a `CI=true` prefix, and any other command is printed unchanged. `--cwd` locates `package.json`.
-- **`stamp-codebase-map`** stamps the codebase map documents under `.planning/codebase/` with the current `HEAD` commit and date. It never fails the caller: with no `.planning/codebase/`, outside a git repository or with no map documents it prints `{ stamped: [], commit: null, stamped_at: null, skipped: true, reason }`. `--files <names>` restricts the stamp to the named map documents; an unknown name or an empty value is skipped with a reason.
+- **`stamp-codebase-map`** stamps the codebase map documents under `.planning/codebase/` with the current `HEAD` commit and date; with a workstream active it stamps the workstream's `codebase` folder when that holds `STRUCTURE.md` and `--files` names it, at least one of the named documents when `--files` leaves it out, or any of the seven without `--files`; else the project's, and names the folder it looked in as `codebase_dir` (relative to the project, `/` separators). It never fails the caller: with no `.planning/codebase/`, outside a git repository or with no map documents it prints `{ stamped: [], commit: null, stamped_at: null, skipped: true, reason }`. `--files <names>` restricts the stamp to the named map documents; an unknown name or an empty value is skipped with a reason.
 
 ## Utility Commands
 

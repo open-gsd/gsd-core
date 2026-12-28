@@ -1,6 +1,6 @@
 ---
 name: gsd-domain-researcher
-description: "Researches the business domain and real-world application context of the AI system being built. Surfaces domain expert evaluation criteria, industry-specific failure modes, regulatory context, and what \"good\" looks like for practitioners in this field — before the eval-planner turns it into measurable rubrics. Spawned by /gsd:ai-integration-phase orchestrator."
+description: "Researches the business domain and real-world application context of the AI system being built. Surfaces domain expert evaluation criteria, industry-specific failure modes, regulatory context, and what \"good\" looks like for practitioners in this field — before the eval-planner turns it into measurable rubrics. Spawned by /skill:gsd-ai-integration-phase orchestrator."
 tools: read, write, edit, bash, grep, find
 # tools with no Pi equivalent, dropped: WebSearch, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*
 ---

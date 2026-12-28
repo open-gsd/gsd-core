@@ -668,8 +668,8 @@ describe('`gsd:<name>` is hyphenated, `gsd: ` is left alone (#6906)', () => {
     'convertClaudeToWindsurfMarkdown',
     'convertClaudeToAugmentMarkdown',
   ];
-  const IN = 'a /gsd:help b gsd:x c { ...servers, gsd: updated } d gsd:\n e';
-  const OUT = 'a /gsd-help b gsd-x c { ...servers, gsd: updated } d gsd:\n e';
+  const IN = 'a /gsd:help b gsd:update c { ...servers, gsd: updated } d gsd:\n e';
+  const OUT = 'a /gsd-help b gsd-update c { ...servers, gsd: updated } d gsd:\n e';
 
   for (const name of CONVERTERS) {
     test(`${name}`, () => {

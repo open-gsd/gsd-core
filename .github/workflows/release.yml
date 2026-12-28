@@ -36,7 +36,6 @@ env:
 jobs:
   validate-version:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
     permissions:
       contents: read
     outputs:
@@ -59,6 +58,12 @@ jobs:
           IS_HOTFIX="false"
           IS_MAJOR="false"
           BASE_TAG=""
+          # #7650: grep matches line by line, so refuse other characters (a newline
+          # included) before it, and keep them out of GITHUB_OUTPUT and the log.
+          if [[ "$VERSION" == *[!0-9.]* ]]; then
+            echo "::error::Version '${VERSION//[!0-9.]/?}' is invalid. Use X.Y.0 (minor/major) or X.Y.Z with Z>0 (hotfix), no leading zeros."
+            exit 1
+          fi
           if echo "$VERSION" | grep -qE '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.0$'; then
             # Minor or major release (X.Y.0)
             BRANCH="release/${VERSION}"
@@ -118,7 +123,6 @@ jobs:
     needs: validate-version
     if: inputs.action == 'create'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -345,8 +349,58 @@ jobs:
             echo "- Apply additional manual fixes if needed, then run \`finalize\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  install-smoke-rc:
+  # #7650: release-gate needs a Tests run for the hotfix head, and a push made
+  # with GITHUB_TOKEN triggers no workflow. The branch is already pushed, so a
+  # failed dispatch warns instead of failing the job.
+  # Its own job, so that actions: write is never held while npm runs.
+  start-hotfix-tests:
+    needs: [validate-version, create]
+    if: inputs.action == 'create' && needs.validate-version.outputs.is_hotfix == 'true' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start a Tests run for the hotfix branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ needs.validate-version.outputs.branch }}
+        run: |
+          if ! gh workflow run test.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"; then
+            echo "::warning::Could not start a Tests run for $BRANCH. Run it by hand before finalize: gh workflow run test.yml --repo $GITHUB_REPOSITORY --ref $BRANCH"
+          fi
+
+  # #7650: the release does not re-run the unit suite. This job passes only when
+  # the release head is a commit with a green Tests run plus release bookkeeping
+  # (scripts/release-verdict.cjs), and it never waits for a run to finish.
+  release-gate:
     needs: validate-version
+    if: inputs.action != 'create'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.verdict.outputs.sha }}
+    steps:
+      # The dispatched ref, not the release branch: a branch cut before #7650
+      # does not contain the script.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Require a green Tests run for the release head
+        id: verdict
+        env:
+          BRANCH: ${{ needs.validate-version.outputs.branch }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-verdict.cjs --head "refs/remotes/origin/$BRANCH"
+
+  install-smoke-rc:
+    needs: [validate-version, release-gate]
     if: inputs.action == 'rc'
     permissions:
       contents: read
@@ -358,145 +412,12 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/install-smoke.yml
     with:
-      ref: ${{ needs.validate-version.outputs.branch }}
-
-  rc-test:
-    name: rc test (shard ${{ matrix.shard }})
-    needs: [validate-version, install-smoke-rc]
-    if: inputs.action == 'rc'
-    runs-on: ubuntu-latest
-    # #4335 (recurrence of #2280/#2281): npm ci + the unit-coverage script ran
-    # unsharded on one runner and outgrew even the 30m cap raised for this
-    # exact failure once already (run 33988966357 — all tests passed, 0
-    # failures, cancelled ~80s into the post-test coverage merge). Per #869's
-    # stated lesson ("a timeout bump only moves that cliff; sharding removes
-    # it"), this mirrors test.yml's `scope: full` lane fix (#2952): each shard
-    # runs its slice under c8 with NO report/gate (raw V8 dumps only);
-    # rc-coverage-gate merges all three before enforcing the threshold. 20m
-    # gives each shard generous headroom over its ~1/3 share of the unsharded
-    # run's measured cost. #5421: shard 1/3 later measured ~18.5m of tests
-    # plus the coverage upload, so a 20m cap cancelled it mid-upload twice
-    # (run 38609859394); 30m restores headroom.
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        shard: ['1/3', '2/3', '3/3']
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-        with:
-          ref: ${{ needs.validate-version.outputs.branch }}
-          fetch-depth: 0
-
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install dependencies and build
-        run: npm ci --silent && npm run build:lib
-
-      # Same pre-release version derivation as the `rc` job's "Determine
-      # pre-release version" step, applied to the WORKING TREE ONLY (no
-      # commit, no push) — this job never publishes anything, it only needs
-      # package.json to read the same version the real rc job will test
-      # under. Every shard (and the real rc job) computes this independently
-      # and deterministically from the same tags, the same way each of
-      # test.yml's shard jobs redoes its own setup rather than sharing git
-      # state across jobs.
-      - name: Bump to pre-release version (working tree only)
-        env:
-          VERSION: ${{ inputs.version }}
-          IS_MAJOR: ${{ needs.validate-version.outputs.is_major }}
-        run: |
-          set -euo pipefail
-          if [ "$IS_MAJOR" = "true" ]; then
-            PREFIX="beta"
-          else
-            PREFIX="rc"
-          fi
-          N=1
-          while git tag -l "v${VERSION}-${PREFIX}.${N}" | grep -q .; do
-            N=$((N + 1))
-          done
-          npm version "${VERSION}-${PREFIX}.${N}" --no-git-tag-version
-
-      # #2952-style split: raw V8 coverage only, no report/gate — a per-shard
-      # percentage is meaningless (shard 2 never runs shard 1's files). The
-      # rc-coverage-gate job below merges all three shards' dumps and
-      # enforces the same floor package.json already defines once.
-      - name: Run unit tests (shard ${{ matrix.shard }}, raw coverage only)
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-          # Pin the #3588/#4196 npm-audit gate's baseline to the commit this
-          # run was dispatched from. Unset, resolveBaselineRef() falls back to
-          # the LIVE origin/next tip, which can move mid-run (run 38549271057:
-          # an advisory fixed on next after the run began was reported as
-          # "newly introduced" by this branch). Same pinning test.yml does.
-          AUDIT_BASELINE_REF: ${{ github.sha }}
-        run: |
-          npm ci
-          node scripts/check-npm-integrity.cjs
-          npm run test:coverage:unit:raw -- --shard ${{ matrix.shard }}
-
-      # Filter + merge this shard's raw V8 dumps down to the files the gate can
-      # report on, so the gate merges a few MB instead of the raw per-process
-      # dumps. Same normalize + mergeProcessCovs steps c8 itself runs, so the
-      # gate's c8 report output is unchanged (test.yml does the same).
-      # See scripts/ci-compact-v8-coverage.cjs.
-      - name: Compact raw coverage for merge
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: node scripts/ci-compact-v8-coverage.cjs --temp-directory coverage/tmp --out coverage/compact/shard-${{ strategy.job-index }}.json
-
-      - name: Upload compacted coverage for merge
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: coverage-tmp-rc-shard-${{ strategy.job-index }}
-          path: coverage/compact
-          if-no-files-found: error
-          retention-days: 1
-
-  rc-coverage-gate:
-    name: rc coverage gate (merged shards)
-    needs: [validate-version, rc-test]
-    if: inputs.action == 'rc'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-        with:
-          ref: ${{ needs.validate-version.outputs.branch }}
-
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install dependencies
-        run: npm ci
-
-      # merge-multiple flattens every shard's dumps into ONE coverage/tmp,
-      # exactly the layout c8 expects from a single run (test.yml's
-      # coverage-gate job does the identical merge for the same reason).
-      - name: Download every shard's compacted coverage
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
-        with:
-          pattern: coverage-tmp-rc-shard-*
-          path: coverage/tmp
-          merge-multiple: true
-
-      - name: Report merged coverage + gate gsd-core/bin/lib (≥70% lines, ≥60% branches)
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
-        run: npm run test:coverage:report
+      ref: ${{ needs.release-gate.outputs.sha }}
 
   rc:
-    needs: [validate-version, install-smoke-rc, rc-coverage-gate]
+    needs: [validate-version, install-smoke-rc, release-gate]
     if: inputs.action == 'rc'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
       contents: write
       id-token: write
@@ -506,6 +427,16 @@ jobs:
         with:
           ref: ${{ needs.validate-version.outputs.branch }}
           fetch-depth: 0
+
+      # #7650: the gate passed one commit; the branch this job pushes must still be on it.
+      - name: Require the checkout to be the gated commit
+        env:
+          GATE_SHA: ${{ needs.release-gate.outputs.sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$GATE_SHA" ]; then
+            echo "::error::The release branch moved after release-gate passed $GATE_SHA. Dispatch the workflow again."
+            exit 1
+          fi
 
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
         with:
@@ -546,6 +477,10 @@ jobs:
           PRE_VERSION: ${{ steps.prerelease.outputs.pre_version }}
         run: |
           npm version "$PRE_VERSION" --no-git-tag-version
+
+      # #7650: an incomplete version stamp must not ship.
+      - name: Verify the version stamp is complete
+        run: node scripts/sync-manifest-versions.cjs --check
 
       - name: Dependency integrity gate
         run: |
@@ -604,7 +539,7 @@ jobs:
           else
             git tag "v${PRE_VERSION}"
           fi
-          git push origin "$BRANCH" --tags
+          git push --atomic origin "$BRANCH" --tags
 
       - name: Publish to npm (next)
         if: ${{ !inputs.dry_run }}
@@ -641,7 +576,6 @@ jobs:
 
       - name: Verify publish
         if: ${{ !inputs.dry_run }}
-        timeout-minutes: 15
         env:
           PRE_VERSION: ${{ steps.prerelease.outputs.pre_version }}
         run: node scripts/verify-npm-publish.cjs --package @opengsd/gsd-core --version "$PRE_VERSION" --dist-tag next
@@ -671,7 +605,7 @@ jobs:
           echo "To finalize: run \`finalize\` action" >> "$GITHUB_STEP_SUMMARY"
 
   install-smoke-finalize:
-    needs: validate-version
+    needs: [validate-version, release-gate]
     if: inputs.action == 'finalize'
     permissions:
       contents: read
@@ -680,116 +614,12 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/install-smoke.yml
     with:
-      ref: ${{ needs.validate-version.outputs.branch }}
-
-  finalize-test:
-    name: finalize test (shard ${{ matrix.shard }})
-    needs: [validate-version, install-smoke-finalize]
-    if: inputs.action == 'finalize'
-    runs-on: ubuntu-latest
-    # See rc-test's comment (#4335, recurrence of #2280/#2281) — identical
-    # fix, identical rationale, applied to finalize's own unsharded
-    # unit-coverage step, which is the one that actually hit the 30m cap
-    # (run 33988966357: all tests passed, 0 failures, cancelled ~80s into the
-    # post-test coverage merge).
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        shard: ['1/3', '2/3', '3/3']
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-        with:
-          ref: ${{ needs.validate-version.outputs.branch }}
-          fetch-depth: 0
-
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install dependencies and build
-        run: npm ci --silent && npm run build:lib
-
-      # Same version bump as the `finalize` job's "Set final version" step,
-      # applied to the WORKING TREE ONLY (no commit) — this job never
-      # publishes, it only needs package.json at the version finalize will
-      # test under.
-      - name: Set final version (working tree only)
-        env:
-          VERSION: ${{ inputs.version }}
-        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
-
-      - name: Run unit tests (shard ${{ matrix.shard }}, raw coverage only)
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-          # Pin the #3588/#4196 npm-audit gate's baseline to the commit this
-          # run was dispatched from. Unset, resolveBaselineRef() falls back to
-          # the LIVE origin/next tip, which can move mid-run (run 38549271057:
-          # an advisory fixed on next after the run began was reported as
-          # "newly introduced" by this branch). Same pinning test.yml does.
-          AUDIT_BASELINE_REF: ${{ github.sha }}
-        run: |
-          npm ci
-          node scripts/check-npm-integrity.cjs
-          npm run test:coverage:unit:raw -- --shard ${{ matrix.shard }}
-
-      # Same filter + merge as rc-test above; see scripts/ci-compact-v8-coverage.cjs.
-      - name: Compact raw coverage for merge
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: node scripts/ci-compact-v8-coverage.cjs --temp-directory coverage/tmp --out coverage/compact/shard-${{ strategy.job-index }}.json
-
-      - name: Upload compacted coverage for merge
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: coverage-tmp-finalize-shard-${{ strategy.job-index }}
-          path: coverage/compact
-          if-no-files-found: error
-          retention-days: 1
-
-  finalize-coverage-gate:
-    name: finalize coverage gate (merged shards)
-    needs: [validate-version, finalize-test]
-    if: inputs.action == 'finalize'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-        with:
-          ref: ${{ needs.validate-version.outputs.branch }}
-
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Download every shard's compacted coverage
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
-        with:
-          pattern: coverage-tmp-finalize-shard-*
-          path: coverage/tmp
-          merge-multiple: true
-
-      - name: Report merged coverage + gate gsd-core/bin/lib (≥70% lines, ≥60% branches)
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
-        run: npm run test:coverage:report
+      ref: ${{ needs.release-gate.outputs.sha }}
 
   finalize:
-    needs: [validate-version, install-smoke-finalize, finalize-coverage-gate]
+    needs: [validate-version, install-smoke-finalize, release-gate]
     if: inputs.action == 'finalize'
     runs-on: ubuntu-latest
-    # >= 30 required by the release-backmerge-invariants text contract (#2281) —
-    # kept even though this job no longer runs the unit suite itself (moved
-    # to finalize-test/finalize-coverage-gate, #4335): the changelog/tag/
-    # publish/verify/backmerge tail below still deserves real headroom
-    # against transient npm-registry/GitHub-API slowness.
-    timeout-minutes: 30
     permissions:
       contents: write
       pull-requests: write
@@ -800,6 +630,16 @@ jobs:
         with:
           ref: ${{ needs.validate-version.outputs.branch }}
           fetch-depth: 0
+
+      # #7650: the gate passed one commit; the branch this job pushes must still be on it.
+      - name: Require the checkout to be the gated commit
+        env:
+          GATE_SHA: ${{ needs.release-gate.outputs.sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$GATE_SHA" ]; then
+            echo "::error::The release branch moved after release-gate passed $GATE_SHA. Dispatch the workflow again."
+            exit 1
+          fi
 
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
         with:
@@ -821,6 +661,10 @@ jobs:
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           git add package.json package-lock.json
           git diff --cached --quiet || git commit -m "chore: finalize v${VERSION}"
+
+      # #7650: an incomplete version stamp must not ship.
+      - name: Verify the version stamp is complete
+        run: node scripts/sync-manifest-versions.cjs --check
 
       - name: Dependency integrity gate
         run: |
@@ -917,7 +761,7 @@ jobs:
           else
             git tag "v${VERSION}"
           fi
-          git push origin "$BRANCH" --tags
+          git push --atomic origin "$BRANCH" --tags
 
       - name: Publish to npm (latest)
         if: ${{ !inputs.dry_run }}
@@ -950,7 +794,6 @@ jobs:
 
       - name: Verify publish
         if: ${{ !inputs.dry_run }}
-        timeout-minutes: 15
         env:
           VERSION: ${{ inputs.version }}
         run: node scripts/verify-npm-publish.cjs --package @opengsd/gsd-core --version "$VERSION" --dist-tag latest

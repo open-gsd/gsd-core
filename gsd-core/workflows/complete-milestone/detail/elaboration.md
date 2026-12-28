@@ -5,10 +5,12 @@ Read in full when `workflow.compact_content` is `false` (the default) — see
 spine defers to. Each `§` below is the full text the spine condenses at the point it
 names.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ## § 1 — pre_close_artifact_audit: the [A] Acknowledge branch
 
 If user chooses [A] (Acknowledge):
-1. Re-run `gsd_run query audit-open --json` to get structured data.
+1. Re-run `: "${GSD_WS?}"; gsd_run query audit-open --json ${GSD_WS:+--ws=${GSD_WS##* }}` to get structured data.
 2. Acknowledge every open item through the `audit-open acknowledge` CLI writer — this is what actually suppresses each item starting at the NEXT `audit-open` scan; the STATE.md table in step 3 is a disclosure record only, it is no longer the suppression mechanism. Every acknowledge call's exit status is accumulated (`ACK_FAILURES`); the step HALTS before closing if any failed — a refusal (`unsupported_heading_shape`, `ambiguous`, `not_found`, missing file, etc.) must never be silently discarded and let the close proceed as if everything were suppressed. When the block halts, the rows it printed are still written to STATE.md first (step 3), because a later audit does not list those items again. `AUDIT_JSON` uses the same `@file:` large-payload sentinel handling `INIT_MANAGER` uses in `verify_readiness` below — `io.output` swaps any JSON payload over 50000 chars for a `@file:<path>` marker, and feeding that literal string to `jq` would silently make every loop body below iterate zero times:
    ```bash
 _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
@@ -16,7 +18,8 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      echo "ERROR: jq is missing — install it. HALTING before any acknowledge call." >&2
      exit 1
    fi
-   AUDIT_JSON=$(gsd_run query audit-open --json) || { echo "audit-open failed — see the error above." >&2; exit 1; }
+   : "${GSD_WS?}"
+   AUDIT_JSON=$(gsd_run query audit-open --json ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "audit-open failed — see the error above." >&2; exit 1; }
    if [[ "$AUDIT_JSON" == @file:* ]]; then AUDIT_JSON=$(cat "${AUDIT_JSON#@file:}"); fi
    if ! printf '%s' "$AUDIT_JSON" | jq -es 'length == 1 and (.[0].items as $items | all("debug_sessions", "quick_tasks", "threads", "seeds", "todos", "uat_gaps", "verification_gaps", "context_questions", "deferred_items"; $items[.] | type == "array"))' >/dev/null 2>&1; then
      echo "ERROR: the audit failed or is not the expected JSON — HALTING before any acknowledge call." >&2
@@ -55,7 +58,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
        [ -z "$item" ] && continue
        slug=$(printf '%s' "$item" | jq_r '.slug')
        if [ -z "$slug" ]; then record_ack_failure "$cat: no slug could be read from $item"; continue; fi
-       rc=0; gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --slug "$slug" || rc=$?
+       rc=0; gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --slug "$slug" ${GSD_WS:+--ws=${GSD_WS##* }} || rc=$?
        record_call "$rc" "$cat" "$item" "$cat slug=$slug"
      done < <(printf '%s' "$AUDIT_JSON" | jq -c --arg cat "$cat" '.items[$cat][] | select(.scan_error | not)')
    done
@@ -65,7 +68,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      [ -z "$item" ] && continue
      seed_id=$(printf '%s' "$item" | jq_r '.seed_id')
      if [ -z "$seed_id" ]; then record_ack_failure "seeds: no seed_id could be read from $item"; continue; fi
-     rc=0; gsd_run query audit-open acknowledge --category seeds --milestone "$MILESTONE_VERSION" --seed-id "$seed_id" || rc=$?
+     rc=0; gsd_run query audit-open acknowledge --category seeds --milestone "$MILESTONE_VERSION" --seed-id "$seed_id" ${GSD_WS:+--ws=${GSD_WS##* }} || rc=$?
      record_call "$rc" seeds "$item" "seeds seed_id=$seed_id"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.seeds[] | select(.scan_error | not)')
 
@@ -75,7 +78,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      [ -z "$item" ] && continue
      filename=$(printf '%s' "$item" | jq_r '.filename')
      if [ -z "$filename" ]; then record_ack_failure "todos: no filename could be read from $item"; continue; fi
-     rc=0; gsd_run query audit-open acknowledge --category todos --milestone "$MILESTONE_VERSION" --filename "$filename" || rc=$?
+     rc=0; gsd_run query audit-open acknowledge --category todos --milestone "$MILESTONE_VERSION" --filename "$filename" ${GSD_WS:+--ws=${GSD_WS##* }} || rc=$?
      record_call "$rc" todos "$item" "todos filename=$filename"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.todos[] | select((.scan_error or ._remainder_count) | not)')
 
@@ -86,7 +89,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      [ -z "$item" ] && continue
      dir=$(printf '%s' "$item" | jq_r 'if .date != "" then "\(.date)-\(.slug)" else .slug end')
      if [ -z "$dir" ]; then record_ack_failure "quick_tasks: no dir could be read from $item"; continue; fi
-     rc=0; gsd_run query audit-open acknowledge --category quick_tasks --milestone "$MILESTONE_VERSION" --dir "$dir" || rc=$?
+     rc=0; gsd_run query audit-open acknowledge --category quick_tasks --milestone "$MILESTONE_VERSION" --dir "$dir" ${GSD_WS:+--ws=${GSD_WS##* }} || rc=$?
      record_call "$rc" quick_tasks "$item" "quick_tasks dir=$dir"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.quick_tasks[] | select(.scan_error | not)')
 
@@ -100,9 +103,9 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
        archived=$(printf '%s' "$item" | jq_r '.archived_milestone // empty')
        rc=0
        if [ -n "$archived" ]; then
-         gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --archived-milestone "$archived" || rc=$?
+         gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --archived-milestone "$archived" ${GSD_WS:+--ws=${GSD_WS##* }} || rc=$?
        else
-         gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" || rc=$?
+         gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" ${GSD_WS:+--ws=${GSD_WS##* }} || rc=$?
        fi
        record_call "$rc" "$cat" "$item" "$cat phase=$phase file=$file${archived:+ archived-milestone=$archived}"
      done < <(printf '%s' "$AUDIT_JSON" | jq -c --arg cat "$cat" '.items[$cat][] | select(.scan_error | not)')
@@ -120,9 +123,9 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      archived=$(printf '%s' "$item" | jq_r '.archived_milestone // empty')
      rc=0
      if [ -n "$archived" ]; then
-       gsd_run query audit-open acknowledge --category deferred_items --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --text "$text" --archived-milestone "$archived" || rc=$?
+       gsd_run query audit-open acknowledge --category deferred_items --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --text "$text" --archived-milestone "$archived" ${GSD_WS:+--ws=${GSD_WS##* }} || rc=$?
      else
-       gsd_run query audit-open acknowledge --category deferred_items --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --text "$text" || rc=$?
+       gsd_run query audit-open acknowledge --category deferred_items --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --text "$text" ${GSD_WS:+--ws=${GSD_WS##* }} || rc=$?
      fi
      record_call "$rc" deferred_items "$item" "deferred_items phase=$phase file=$file${archived:+ archived-milestone=$archived}"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.deferred_items[] | select(.scan_error | not)')
@@ -155,7 +158,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      exit 1
    fi
    ```
-   `todos` is the only category the scanner caps (5 entries per scan, with a remainder count for the rest). Run the block again while `gsd_run query audit-open --json` still lists a `todos` item with a `filename`; keep the rows of every pass. In every pass the rows are written to STATE.md (step 3) before the next one.
+   `todos` is the only category the scanner caps (5 entries per scan, with a remainder count for the rest). Run the block again while `: "${GSD_WS?}"; gsd_run query audit-open --json ${GSD_WS:+--ws=${GSD_WS##* }}` still lists a `todos` item with a `filename`; keep the rows of every pass. In every pass the rows are written to STATE.md (step 3) before the next one.
 3. Write the rows the block printed (the lines beginning `| `) to STATE.md under `## Deferred Items`, also when the block halted, exactly as printed: do not retype, unescape or re-escape them. Append to the existing table (creating the section if absent) rather than overwriting it, preserving rows recorded at earlier milestone closes. The columns:
    ```markdown
    ## Deferred Items

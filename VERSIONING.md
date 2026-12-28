@@ -47,7 +47,7 @@ Major: 2.0.0-beta.1 →  2.0.0-beta.2 →  2.0.0
 ```
 main                              ← stable, always deployable
   │
-  ├── hotfix/1.27.1               ← patch: cherry-pick fix from main, publish to latest
+  ├── hotfix/1.27.1               ← patch: cherry-pick fix from next, publish to latest
   │
   ├── release/1.28.0              ← minor: accumulate fixes + enhancements, RC cycle
   │     ├── v1.28.0-rc.1          ← tag: published to next
@@ -78,13 +78,14 @@ Hotfixes are dispatched via the **Release workflow (`release.yml`)** with a patc
 1. Trigger `release.yml` with `action=create`, `version=1.27.1`, `auto_cherry_pick=true` (default).
    - Workflow detects `BASE_TAG` = highest `v1.27.*` < `v1.27.1` (so `1.27.1` branches from `v1.27.0`; `1.27.2` would branch from `v1.27.1`).
    - Branches `hotfix/1.27.1` from `BASE_TAG`.
-   - Auto-cherry-picks every `fix:`/`chore:` commit on `origin/main` not already in the base, oldest-first. Patch-equivalents are skipped via `git cherry`. `feat:`/`refactor:` are **never** auto-included.
+   - Auto-cherry-picks every `fix:`/`chore:` commit on `origin/next` not already in the base, oldest-first. Patch-equivalents are skipped via `git cherry`. `feat:`/`refactor:` are **never** auto-included.
    - On conflict the workflow halts with the offending SHA. Resolve manually on the branch, then re-run finalize with `auto_cherry_pick=false`.
    - Bumps `package.json`, pushes the branch, and lists every included SHA in the run summary.
-2. (Optional) push additional manual commits to `hotfix/1.27.1`.
-3. Trigger `release.yml` with `action=finalize`. The workflow:
+   - Starts a `Tests` run on the branch.
+2. (Optional) push additional manual commits to `hotfix/1.27.1`. Each push starts its own `Tests` run.
+3. When the `Tests` run on the branch is green, trigger `release.yml` with `action=finalize`. The workflow:
+   - Checks that the release commit has a green `Tests` run (see [The release gate](#the-release-gate)).
    - Runs `install-smoke` cross-platform gate.
-   - Runs full test suite + coverage.
    - Promotes CHANGELOG from merged fragments.
    - Tags `v1.27.1`, publishes to `@latest`, re-points `@next → v1.27.1`.
    - Opens merge-back PR against `main`.
@@ -94,12 +95,25 @@ Hotfixes are dispatched via the **Release workflow (`release.yml`)** with a patc
 For accumulated fixes and enhancements.
 
 1. Trigger `release.yml` with action `create` and version (e.g., `1.28.0`)
-2. Workflow creates `release/1.28.0` branch from main, bumps package.json
+2. Workflow creates the `release/1.28.0` branch from the branch it was started on (`next`), bumps package.json
 3. Trigger `release.yml` with action `rc` to publish `1.28.0-rc.1` to `next`
 4. Test the RC: `npx @opengsd/gsd-core@next`
 5. If issues found: fix on release branch, publish `rc.2`, `rc.3`, etc.
 6. Trigger `release.yml` with action `finalize` — publishes `1.28.0` to `latest`
 7. Merge release branch to main
+
+### The release gate
+
+`rc` and `finalize` do not run the test suite. They publish a commit that `Tests` has already passed ([ADR-7650](docs/adr/7650-release-promotes-tested-commit.md)). The `release-gate` job accepts the branch when it equals a commit with a green `Tests` run, apart from the version bump and the changelog. A branch just cut from a green `next` passes at once.
+
+The gate does not wait. When it stops the release, its message says why:
+
+| Message says | What to do |
+|---|---|
+| The `Tests` run failed | Fix the cause (an unstable test is one too) and push the fix to the release branch, which starts a `Tests` run. Trigger the action again when it is green. The fix also needs a PR to `next` |
+| The `Tests` run was cancelled | Find out why, because it can contain failed jobs. Then start a `Tests` run on the release branch with the command in the message, and trigger the action again when it is green |
+| The `Tests` run is still going | Trigger the action again when the run is green |
+| No `Tests` run covers this commit | Start one with the command in the message, then trigger the action again when it is green |
 
 ### Major Release
 

@@ -79,11 +79,17 @@ test('numeric scaffold phase-dir: an existing directory is reused, not refused',
     assert.deepEqual(phases(cwd), ['01-a', '02-b', '03-c']);
   } finally { cleanup(cwd); }
 });
-test('milestone-prefixed state complete-phase keeps reading the dotted phase id', () => {
+// #7461: under this convention `3-01` is the whole id, and a completion needs a line to land in (design row 18).
+test('milestone-prefixed state complete-phase reads the whole phase id', () => {
   const cwd = numericProject({phase_id_convention: 'milestone-prefixed'});
   try {
-    fs.writeFileSync(path.join(cwd, '.planning/STATE.md'), '# State\n\n**Current Phase:** 3-01 (X)\n');
-    assert.equal(run(cwd, ['state', 'complete-phase']).phase, '3');
+    const statePath = path.join(cwd, '.planning/STATE.md');
+    fs.writeFileSync(statePath, '# State\n\n**Current Phase:** 3-01 (X)\n**Status:** Ready to plan\n');
+    assert.equal(run(cwd, ['state', 'complete-phase']).phase, '3-01');
+    const written = fs.readFileSync(statePath, 'utf8');
+    // The line keeps the name it carried beside the id.
+    assert.match(written, /^\*\*Current Phase:\*\* 3-01 \(X\)$/m);
+    assert.match(written, /^current_phase: ["']?3-01["']?$/m);
   } finally { cleanup(cwd); }
 });
 

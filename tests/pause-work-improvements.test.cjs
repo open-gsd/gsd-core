@@ -236,7 +236,7 @@ function runSnippet(cwd, snippet) {
   return toLegacyResult(runHookSeam('-c', [`${GSD_RUN_STUB}${snippet}`], {
     interpreter: 'bash',
     cwd,
-    env: { ...process.env, has_interrupted_agent: 'false', interrupted_agent_id: '' },
+    env: { ...process.env, GSD_WS: '', has_interrupted_agent: 'false', interrupted_agent_id: '' },
   }));
 }
 
@@ -415,6 +415,7 @@ describe('bug #3689 — resume-project.md continue-here scan under zsh NOMATCH',
     const result = toLegacyResult(runHookSeam('-o', ['nomatch', '-c', DISCOVERY_SNIPPET], {
       interpreter: 'zsh',
       cwd: tmpDir,
+      env: { ...process.env, GSD_WS: '' },
     }));
     assert.equal(result.status, 0, `zsh exited ${result.status}; stderr=${result.stderr}`);
     assert.match(
@@ -428,6 +429,7 @@ describe('bug #3689 — resume-project.md continue-here scan under zsh NOMATCH',
     const result = toLegacyResult(runHookSeam('-c', [DISCOVERY_SNIPPET], {
       interpreter: 'bash',
       cwd: tmpDir,
+      env: { ...process.env, GSD_WS: '' },
     }));
     assert.equal(result.status, 0, `bash exited ${result.status}; stderr=${result.stderr}`);
     assert.match(
@@ -454,6 +456,7 @@ describe('bug #3689 — empty workspace exits cleanly', () => {
     const result = toLegacyResult(runHookSeam('-o', ['nomatch', '-c', DISCOVERY_SNIPPET], {
       interpreter: 'zsh',
       cwd: tmpDir,
+      env: { ...process.env, GSD_WS: '' },
     }));
     assert.equal(result.status, 0, `zsh exited ${result.status}; stderr=${result.stderr}`);
     assert.equal(result.stdout.trim(), '', `expected no stdout, got: ${JSON.stringify(result.stdout)}`);
@@ -518,7 +521,7 @@ describe('#4805 — discovery runs without any external search binary', { skip: 
       runHookSeam(args[0], [...args.slice(1), snippet], {
         interpreter: abs,
         cwd,
-        env: isolatedEnv({ home: tmpDir, path: emptyBin, base: {} }),
+        env: isolatedEnv({ home: tmpDir, path: emptyBin, base: {}, override: { GSD_WS: '' } }),
       }),
       `${shell} without binaries`,
     );
@@ -629,7 +632,7 @@ describe('#6431: next, pause-work and resume agree on the pause record', () => {
       GSD_RUN_STUB,
       consumeFence(),
     ].join('\n');
-    const res = runHook('-c', [script], { interpreter: 'bash', cwd: project, env: { ...process.env, CALLS: calls } });
+    const res = runHook('-c', [script], { interpreter: 'bash', cwd: project, env: { ...process.env, GSD_WS: '', CALLS: calls } });
     assert.equal(res.exitCode, 0, res.stderr);
 
     for (const gone of ['.planning/HANDOFF.json', '.planning/.continue-here.md', '.planning/phases/02-two/.continue-here.md', '.planning/spikes/SPIKE-001/.continue-here.md']) {
@@ -651,7 +654,7 @@ describe('#6431: next, pause-work and resume agree on the pause record', () => {
     fs.mkdirSync(path.join(project, '.planning'), { recursive: true });
     const calls = path.join(project, 'calls.log');
     const script = [GSD_RUN_STUB, consumeFence()].join('\n');
-    const res = runHook('-c', [script], { interpreter: 'bash', cwd: project, env: { ...process.env, CALLS: calls } });
+    const res = runHook('-c', [script], { interpreter: 'bash', cwd: project, env: { ...process.env, GSD_WS: '', CALLS: calls } });
     assert.equal(res.exitCode, 0, res.stderr);
     assert.ok(!fs.existsSync(calls), 'no commit call');
   });
@@ -724,7 +727,7 @@ describe('#7392: resume-project lists the open plans by the CLI rule', () => {
         cwd: dir,
         env: isolatedEnv({
           home: dir,
-          override: { NODE_BIN: process.execPath, GSD_TOOLS: TOOLS, has_interrupted_agent: 'false', ...env },
+          override: { NODE_BIN: process.execPath, GSD_TOOLS: TOOLS, GSD_WS: '', has_interrupted_agent: 'false', ...env },
         }),
       }),
       'check_incomplete_work',

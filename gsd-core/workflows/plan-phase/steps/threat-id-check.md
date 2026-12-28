@@ -10,6 +10,8 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 
 ## After planning
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 After plan writes and before committing phase plans, scan fresh. Run this block in the same shell as the CLI bootstrap above. Bind `PHASE` to the target phase and `GSD_WS` to the normalized `--ws name` option (a set but empty string for root scope). Callers supply these values from their init or dispatch context. Missing scope, missing phase, command failures, and invalid payloads block the commit. The scan reports IDs claimed by multiple readable live PLAN files, with the reserved SC row exempt. The `init.plan-phase` producer can omit unreadable files or files in unreadable or truncated directories. An empty result only clears the plans the producer scanned.
 
 ```bash

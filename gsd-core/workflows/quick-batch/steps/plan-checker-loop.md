@@ -30,6 +30,7 @@ description only.
 
 <verification_context>
 **Mode:** quick-batch-item
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 **Item quick id:** ${quick_id}
 **Task Description:**
 DATA_START
@@ -83,6 +84,7 @@ Agent(
   prompt="
 <revision_context>
 **Mode:** quick-batch-item (revision)
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 
 <required_reading>
 - ${item_dir}/${quick_id}-PLAN.md (Existing plan)

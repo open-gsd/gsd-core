@@ -583,6 +583,8 @@ src/broken-windows.cts. NOT taken here: this is a shell-embedded script with no 
 dependency on the compiled tree, and adopting the lock module is its own change. Residual,
 stated in docs/features/code-review-pipeline.md; not reproduced as a lost update.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
 # Each fenced block runs in a FRESH shell, so block 1's PADDED/REVIEW_FILE/DISPOSITION_FILE are NOT
 # live here — re-derive them from the two inputs this step consumes (`PHASE_DIR`, `PHASE_NUMBER`).
@@ -1191,10 +1193,11 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   })();
 " || echo "Code review disposition record skipped (non-blocking)."
 
-COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw 2>/dev/null || echo "true")
+: "${GSD_WS?}"
+COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 # `-f` FOLLOWS a symlink, so this could hand the commit helper a link the script above just
 # refused to write through -- the guard and its consumer disagreeing about the same path.
 if [ "$COMMIT_DOCS" = "true" ] && [ -f "${DISPOSITION_FILE}" ] && [ ! -L "${DISPOSITION_FILE}" ]; then
-  gsd_run query commit "docs(${PADDED}): record code review disposition" --files "${DISPOSITION_FILE}" || true
+  gsd_run query commit "docs(${PADDED}): record code review disposition" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${DISPOSITION_FILE}" || true
 fi
 ```

@@ -19,12 +19,12 @@ v1.40 では、最初のステージエントリーポイントとして6つの�
 
 | コマンド | ルーティング先 |
 |---------|-----------|
-| `/gsd-workflow` | フェーズパイプライン — discuss / plan / execute / verify / phase / progress |
-| `/gsd-project` | プロジェクトライフサイクル — マイルストーン、監査、サマリー |
-| `/gsd-quality` | 品質ゲート — コードレビュー、デバッグ、監査、セキュリティ、eval、UI |
-| `/gsd-context` | コードベースインテリジェンス — map、graphify、docs、learnings |
-| `/gsd-manage` | 管理 — config、workspace、workstreams、thread、update、ship、inbox |
-| `/gsd-ideate` | 探索とキャプチャ — explore、sketch、spike、spec、capture |
+| `/gsd-ns-workflow` | フェーズパイプライン — discuss / plan / execute / verify / phase / progress |
+| `/gsd-ns-project` | プロジェクトライフサイクル — マイルストーン、監査、サマリー |
+| `/gsd-ns-review` | 品質ゲート — コードレビュー、デバッグ、監査、セキュリティ、eval、UI |
+| `/gsd-ns-context` | コードベースインテリジェンス — map、graphify、docs、learnings |
+| `/gsd-ns-manage` | 管理 — config、workspace、workstreams、thread、update、ship、inbox |
+| `/gsd-ns-ideate` | 探索とキャプチャ — explore、sketch、spike、spec、capture |
 
 名前空間スキルは**追加的**です — 既存のすべての具体的なコマンド（例: `/gsd-plan-phase`、`/gsd-code-review --fix`）は引き続き直接呼び出せます。
 

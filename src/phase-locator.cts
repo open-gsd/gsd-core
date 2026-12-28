@@ -316,24 +316,23 @@ function lookupPhaseInDir(
 }
 
 /**
- * The first directory for a phase: the current-milestone window, then the whole
- * of `phasesDir`. Null when neither names it or the listing is incomplete.
+ * Every directory for a phase in the current-milestone window, else in the whole
+ * of `phasesDir`. Empty when neither names it or the listing is incomplete.
  */
-function lookupPhaseInMilestone(
+function lookupPhasesInMilestone(
   ctx: ProjectContext,
   phasesDir: string,
   lookup: PhaseDirectoryLookup,
   opts: { directoryContext?: PhaseDirectoryContext; phaseIdConvention?: string | null } = {},
-): string | null {
+): string[] {
   const { directoryContext, phaseIdConvention } = opts;
   const windowed = listMilestonePhaseDirs(phasesDir, { ctx, phaseIdConvention });
   const candidateDirs = windowed.scope === SCOPE.COMPLETE ? windowed.value : [];
   const { matches } = matchPhaseDirsForLookup(candidateDirs, lookup, undefined, directoryContext);
-  if (matches.length > 0) return matches[0];
+  if (matches.length > 0) return matches;
   const unscoped = listMilestonePhaseDirs(phasesDir);
-  if (unscoped.scope !== SCOPE.COMPLETE) return null;
-  const retry = matchPhaseDirsForLookup(unscoped.value, lookup, undefined, directoryContext);
-  return retry.matches.length > 0 ? retry.matches[0] : null;
+  if (unscoped.scope !== SCOPE.COMPLETE) return [];
+  return matchPhaseDirsForLookup(unscoped.value, lookup, undefined, directoryContext).matches;
 }
 
 /** The number a phase folder starts with; a folder without one goes by its own name. */
@@ -1684,7 +1683,7 @@ export = {
   resolvePhaseDirectoryLookup,
   matchPhaseDirsForLookup,
   lookupPhaseInDir,
-  lookupPhaseInMilestone,
+  lookupPhasesInMilestone,
   labelPhaseTargets,
   selectPhaseTarget,
   assertActiveScopeInside,

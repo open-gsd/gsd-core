@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #7422 — a finding cannot end the structural findings block.
  *
@@ -64,6 +67,7 @@ function runBlock(t, shell, raw, { normalizer = true, failingSed = false, halved
   const env = isolatedEnv({
     home: dir,
     override: {
+      GSD_WS: '',
       GSD_TOOLS: posix(tools),
       RUNTIME_DIR: posix(dir),
       PHASE_DIR: posix(dir),

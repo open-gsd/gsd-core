@@ -212,8 +212,9 @@ and measured-`updated[]` already catch them.
   overwritten with success).
 - **Acceptance targets (C3+ migration).** #4763 (both halves), #4901, #4824.
 - **Enforced by.** `tests/state.test.cjs`, the block `#7456 (ADR-4629 §8.6): write intents name their subject
-  and expected prior`. The six section commands (#7458) and the four field commands (#7459)
-  build an intent; the rule binds every other caller as it is migrated.
+  and expected prior`, and the block `#7461: phase number and name move together`. The six section commands (#7458),
+  the four field commands (#7459), `advance-plan` (#7460) and the three phase commands (#7461) build an intent; the
+  rule binds every other caller as it is migrated.
 
 ## Scan surface (declared — ADR-3180 Decision 4(d))
 
@@ -488,6 +489,66 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   "starts with milestone" was rejected, because it discards names such as `milestone-tracking`. A stored name
   is dropped only when it is the bare word `milestone`: `Milestone (Payments rewrite)` may be a name someone chose. So
   a placeholder that an earlier write stored stays until the ROADMAP heading has a real name.
+
+**Amendment 7 (2026-12-26) — `advance-plan` takes its position from the plan files (#7460, #3830).** The command
+added one to the number in STATE.md, so a wrong number stayed wrong. The owner decided on 2026-12-24: correct the text
+from disk, name the old and the new position, and refuse when no plan files are readable.
+
+- **One position rule.** `phasePlanPosition` gives the first live plan without a completion record, its place among the
+  live plans in file-name order, and their number. `advance-plan` and `begin-phase` use it, and it agrees with the
+  `open_plans` of `phase-plan-index`. A blocked plan is open (#7392), a superseded one is not counted.
+- **Read under the lock.** The declared change `advance-plan` clears the scan cache and reads the phase, its folder and
+  the plan files on the locked text. The pure core gets the result; without it, it throws. It never counts.
+- **Every line it writes is declared.** The change reports each line with its value. One field may stand twice, in a
+  header and in Current Position, so an assertion can account for one line alone (`place`, set by the executor).
+- **Two spellings with different numbers are both corrected.** The refusal of #3791 (`ambiguous_plan_position`) existed
+  because nothing could say which number was right. The files can. The same holds for two totals.
+- **Reversed.** Without a readable folder the phase was completed (#4067); now nothing is written. A plan without a
+  SUMMARY was passed over (kept by #7392); now the position stays on it, in whatever order the plans finish.
+- **Which lines.** With a Current Position section, the position is read above the first level-2 heading and in that
+  section, elsewhere only when neither has a line for the current plan. A total found only elsewhere makes the position
+  readable and claims nothing. Those two places are written. For `Current Plan`, its total, `Status` and
+  `Last Activity`, so is the line the field reader takes, when it stands above the section (#397) or neither place
+  answers for the field; `Plan` never elsewhere. Without that section it is the whole body, as before.
+  Where the field reader and the field writer take different lines of one place, both are corrected.
+- **`Status`** follows the files: complete when every plan is done, `In progress` once one is. A `Status` that means
+  executing or paused stays when no finished plan moved the position. Text of the user's own always stays.
+- **A frontmatter that says something else.** The field reader (#2177, ADR-3180 §7.7) can take a line of another
+  section, or miss a spelling, and the frontmatter follows it. The write stands. Each call that found a
+  position compares the frontmatter it ends with to its position and lines, and lists a key that differs in `skipped`
+  (§8.4) as `frontmatter_differs`, with a warning. It names no cause.
+
+**Amendment 8 (2026-12-26) — the three phase commands declare their phase (#7461, #4315).** Where the text had no line
+for the phase number, `planned-phase` moved the name, left the number and exited 0.
+
+- **All or nothing.** `begin-phase` and `planned-phase` declare `enter` with their phase as subject. After the write
+  every spelling of the number names that phase, at least one stands, and every name beside it is that phase's.
+  Otherwise nothing is written and the exit code is 1. A file that an older version left half-written is repaired by the
+  next call: a resume needs the pointer to name the phase, not only `Status`.
+- **Worked out under the lock.** The three changes read the locked text, so the section they replace claims no earlier
+  read (`prior: 'none'`); every other caller still needs one. What they settle there is judged by the executor like the
+  declaration: the name, the `Also planned` entry, and that no pointer moves because another phase executes.
+- **One id.** A command has one phase id: the one given, trimmed and written whole. After the write the lines and
+  `current_phase` hold the same text, never a shorter form (`11` beside `11-01`) or another padding. `complete-phase` keeps
+  the spelling the file records for that phase when it can read that id whole, else it writes the given one. One comparison, with the project's convention, says whether two ids are one
+  phase; `3-01` and `3-02` are two. The lines say which phase the file is on; the key does only where no line names one. In
+  stored text a plain word, or a letter prefix that is not the project's code, belongs to an id only when the project lists
+  it, the command asks for it, or these commands wrote it: their marker on the `Phase` line, or their text in `Status` or
+  `Last Activity`. The key proves nothing, because the sync copies the `Current Phase` line into it.
+- **The position line says what executes.** While the `Phase` line, or without one a `Current Phase` header with
+  `Executing Phase N`, names another executing phase, `planned-phase` writes only `Also planned`; with no section to hold
+  that entry it is refused.
+- **`complete-phase` moves nothing.** The pointer stays on its phase, and the command also runs on a file that names no
+  phase. The completion must land in the lines the file has, `Status` or the `Phase` line; with neither it is refused.
+  A custom word that neither the project lists nor the file names stays unresolved, as before, and nothing is written.
+- **No name given.** Owner, 2026-12-26: for another phase the name comes from the ROADMAP; without one the old name goes,
+  and a `Current Phase Name` line that would keep it refuses the write. This reverses #3834 and #5369 for a changed
+  number, where the old name stayed beside the new number. For the same number the name stays.
+- **One section.** The writers take the Current Position section that the readers take: the first heading of level 2 or 3.
+- **A block that does not parse** (#3881) keeps its bytes. No key is required there; the body lines are judged as always.
+- **The milestone claim** that `begin-phase` takes is put back as it was when the write is refused or fails.
+- **Recounted keys.** A write that names fields and recounts takes every `progress.*` key from its sync, also where it
+  wrote a line that the count reads. The value must still be the one the sync alone composes.
 
 ## Citation notes (symbol anchors, for the child issues)
 

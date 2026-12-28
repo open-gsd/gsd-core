@@ -45,12 +45,12 @@ v1.40은 계층적 라우팅의 1단계 진입점으로 여섯 개의 **네임�
 
 | 네임스페이스 | 라우터 | 라우팅 대상 |
 |-----------|--------|-----------|
-| 단계 파이프라인 | `/gsd-workflow` | discuss / plan / execute / verify / phase / progress |
-| 프로젝트 생명주기 | `/gsd-project` | milestones, audits, summary |
-| 품질 게이트 | `/gsd-quality` | code review, debug, audit, security, eval, ui |
-| 코드베이스 인텔리전스 | `/gsd-context` | map, graphify, docs, learnings |
-| 관리 | `/gsd-manage` | config, workspace, workstreams, thread, update, ship, inbox |
-| 탐색 및 캡처 | `/gsd-ideate` | explore, sketch, spike, spec, capture |
+| 단계 파이프라인 | `/gsd-ns-workflow` | discuss / plan / execute / verify / phase / progress |
+| 프로젝트 생명주기 | `/gsd-ns-project` | milestones, audits, summary |
+| 품질 게이트 | `/gsd-ns-review` | code review, debug, audit, security, eval, ui |
+| 코드베이스 인텔리전스 | `/gsd-ns-context` | map, graphify, docs, learnings |
+| 관리 | `/gsd-ns-manage` | config, workspace, workstreams, thread, update, ship, inbox |
+| 탐색 및 캡처 | `/gsd-ns-ideate` | explore, sketch, spike, spec, capture |
 
 네임스페이스 라우터를 직접 입력할 필요는 거의 없습니다. 이들의 가치는 모델이 올바른 서브스킬을 찾는 데 사용하는 라우팅 레이어에 있습니다 — 시스템 프롬프트가 86개 대신 6개 항목을 나열할 수 있도록 존재합니다. 구체적인 명령어를 이미 알고 있다면(예: `/gsd-plan-phase`) 직접 호출하세요.
 

@@ -9,6 +9,9 @@
  * source-text grepping of .cjs/.ts files.
  */
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -136,7 +139,7 @@ function launcherlessEnv() {
     env: isolatedEnv({
       home,
       path: isolated,
-      override: { RUNTIME_DIR: path.join(root, 'none'), GIT_TERMINAL_PROMPT: '0' },
+      override: { RUNTIME_DIR: path.join(root, 'none'), GIT_TERMINAL_PROMPT: '0', GSD_WS: '' },
     }),
   };
 }
@@ -332,7 +335,8 @@ describe('#6594 sequential-dispatch check: contract (matrix rows 9-11)', () => {
     const [warnBlock] = bashFences(lines(PROTECTED_BRANCH_MD));
     assert.deepEqual(blockBody(warnBlock), [
       'CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || true)',
-      'IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH") || IS_PROTECTED=""',
+      ': "${GSD_WS?}"',
+      'IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || IS_PROTECTED=""',
       'if [ "$IS_PROTECTED" = true ]; then',
       '  echo "⚠ Current branch \'$CURRENT_BRANCH\' is a protected branch; branching_strategy=none will continue here." >&2',
       'elif [ -z "$IS_PROTECTED" ]; then',

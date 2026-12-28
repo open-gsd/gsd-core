@@ -990,7 +990,7 @@
     {
       "id": "RULESET.ARGUMENTS-LABELED-BLOCK",
       "klass": "RULESET",
-      "value": "every commands/gsd/*.md template that references $ARGUMENTS or declares argument-hint opens (right after frontmatter) with exactly one <arguments>$ARGUMENTS</arguments> block plus the data-not-instructions note; bodies reference \"the <arguments> block\" instead of splicing $ARGUMENTS into prose (quick-batch's shell --text \"$ARGUMENTS\" stays literal); skills/ inherit via gen:plugin-skills; enforced by tests/command-arguments-block.test.cjs (ADR-4780)"
+      "value": "every commands/gsd/*.md template that references $ARGUMENTS or declares argument-hint opens (right after frontmatter) with exactly one <arguments>$ARGUMENTS</arguments> block plus the data-not-instructions note; bodies reference \"the <arguments> block\" instead of splicing $ARGUMENTS into prose (quick-batch's shell --text \"$ARGUMENTS\" stays literal); skills/ inherit via gen:plugin-skills; enforced by rule R8 of scripts/lint-shipped-contract.cjs (ADR-4780, ADR-4909)"
     },
     {
       "id": "RULESET.ARGUMENTS-SANITIZE",
@@ -1495,7 +1495,7 @@
     {
       "id": "SEAM.phase-resolution-lookups.owns",
       "klass": "SEAM",
-      "value": "no code under src/ outside phase-locator.cts resolves a single phase from a directory listing (ADR-7241 §5, #7254). A caller limited to one phases directory uses lookupPhaseInDir (it chooses which listed names may answer and in what order, and states its own policy for several matches and for an unreadable directory), lookupPhaseInMilestone (current-milestone window first, then the whole directory) or selectPhaseTarget (one audit target). scripts/lint-phase-resolution-drift.cjs fails on a second resolver in any shape its header lists, and the header states its limits; pairings, sweeps and picks by status are exempt per function and kind with a reason, and an unused exemption fails"
+      "value": "no code under src/ outside phase-locator.cts resolves a single phase from a directory listing (ADR-7241 §5, #7254). A caller limited to one phases directory uses lookupPhaseInDir (it chooses which listed names may answer and in what order, and states its own policy for several matches and for an unreadable directory), lookupPhasesInMilestone (every match, current-milestone window first, then the whole directory) or selectPhaseTarget (one audit target). scripts/lint-phase-resolution-drift.cjs fails on a second resolver in any shape its header lists, and the header states its limits; pairings, sweeps and picks by status are exempt per function and kind with a reason, and an unused exemption fails"
     },
     {
       "id": "SEAM.phase-resolution.enforced-by",
