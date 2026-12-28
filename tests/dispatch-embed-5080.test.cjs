@@ -14,11 +14,6 @@
  * an executor running the pin and a commit in one call would.
  */
 
-// Source text is the product here (#5080): execute-phase.md, the
-// sequential-root-pin step and worktree-path-safety.md are the deployed prompts,
-// and the bash snippets extracted from them are what the orchestrator and the
-// executor run.
-
 'use strict';
 
 const { test, describe } = require('node:test');
@@ -32,6 +27,9 @@ const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.join(__dirname, '..');
+// allow-test-rule: source-text-is-the-product (#5080)
+// execute-phase.md, its routing and root-pin steps and worktree-path-safety.md are the deployed prompts, and the bash
+// snippets extracted from them are what the orchestrator and the executor run.
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
 const executePhaseSrc = read('gsd-core', 'workflows', 'execute-phase.md');
 const routingSrc = read('gsd-core', 'workflows', 'execute-phase', 'steps', 'per-plan-executor-routing.md');
@@ -178,6 +176,7 @@ describe('#5080 workflow.dispatch_embed config key', () => {
 describe('#5080 <execution_context> note', () => {
   test('the list the note covers names these files, in this order and with these conditions', () => {
     const lines = splitLines(executionContextBlock());
+    // allow-test-rule: source-text-is-the-product (#5080) — the list is what the dispatched prompt carries or names
     assert.deepEqual(lines.slice(2, 8).map((l) => l.trim()), [
       '- `~/.claude/gsd-core/workflows/execute-plan.md`',
       '- `~/.claude/gsd-core/templates/summary.md`',
@@ -195,8 +194,19 @@ describe('#5080 <execution_context> note', () => {
     assert.equal(runGsdTools(['config-set', 'workflow.dispatch_embed', 'path'], project).exitCode, 0);
     const { embed } = runRoutingStep(project);
     assert.equal(embed.length, 1);
-    assert.ok(executionContextBlock().includes(`\`${embed[0]}\``), 'the <execution_context> note must name the printed line');
-    assert.ok(pinStepSrc.includes(`\`${embed[0]}\``), 'sequential-root-pin.md must name the printed line');
+    // The rest of the clause that names the printed line: what the orchestrator is told to do on it.
+    const told = (src, end) => {
+      const [, after = ''] = src.split(`printed \`${embed[0]}\``);
+      return after.includes(end) ? after.split(end)[0].replace(/\s+/g, ' ') : '';
+    };
+    // allow-test-rule: source-text-is-the-product (#5080) — these clauses are the only instruction to send paths
+    const note = told(executionContextBlock(), ';');
+    for (const part of ['replace this note', 'Read each file below IN FULL', 'absolute paths']) {
+      assert.ok(note.includes(part), `the <execution_context> note must say "${part}" on the printed line, got: ${note}`);
+    }
+    // allow-test-rule: source-text-is-the-product (#5080) — the same, for the root-pin guard
+    const pin = told(pinStepSrc, '.');
+    assert.ok(pin.includes('guard by file'), `sequential-root-pin.md must send the guard by file on the printed line, got: ${pin}`);
   });
 });
 
@@ -574,6 +584,7 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
 
 describe('#5080 by-path block line: the executor reference and the orchestrator step', () => {
   test('worktree-path-safety.md shows the executor the line sequential-root-pin.md tells the orchestrator to write', () => {
+    // allow-test-rule: source-text-is-the-product (#5080) — two shipped prompts must carry one and the same line
     assert.equal(byPathLine(safetySrc, 'worktree-path-safety.md'), byPathLine(pinStepSrc, 'sequential-root-pin.md'));
   });
 
