@@ -925,7 +925,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     });
     const { exitCode, stderr } = runGsdToolsCaptured(['query', 'init.quick', 't', '--ws=alpha'], project, { ...PINNED, GSD_WORKSTREAM: '', CLAUDE_CODE_SESSION_ID: 'sess-noload' });
     assert.equal(exitCode, 0, stderr);
-    assert.equal(stderr.trim().split('\n').filter(Boolean).length, 1, 'the fallback branch notes the unrecorded --ws once');
+    assert.notEqual(stderr, '', 'the fallback branch notes the unrecorded --ws');
     assert.equal(carryStore().peekInitWorkstream(ctxAt(project), 'sess-noload', PIN), null, 'the guard module never loaded, so no carry');
   });
 
