@@ -91,6 +91,46 @@ describe('#5042: debug sessions use the shared root directory', () => {
   });
 });
 
+describe('#7531: audit-open acknowledges the debug session it listed', () => {
+  for (const { name, active, ws = [], duplicate } of [
+    { name: 'flat project' },
+    { name: 'active workstream', active: true },
+    { name: 'explicit workstream', ws: ['--ws=alpha'] },
+    { name: 'leaves a workstream file with the same slug alone', ws: ['--ws=alpha'], duplicate: true },
+  ]) {
+    test(name, (t) => {
+      const cwd = createTempProject('gsd-7531-');
+      t.after(() => cleanup(cwd));
+      const env = isolatedEnv({ home: cwd });
+      const planning = path.join(cwd, '.planning');
+      const stream = path.join(planning, 'workstreams', 'alpha');
+      const shared = path.join(planning, 'debug', 'crash.md');
+      const local = path.join(stream, 'debug', 'crash.md');
+      const session = '---\nstatus: investigating\n---\n# Crash\n';
+      fs.mkdirSync(path.dirname(shared));
+      fs.writeFileSync(shared, session);
+      if (active || ws.length) fs.mkdirSync(stream, { recursive: true });
+      if (active) fs.writeFileSync(path.join(planning, 'active-workstream'), 'alpha\n');
+      if (duplicate) {
+        fs.mkdirSync(path.dirname(local));
+        fs.writeFileSync(local, session);
+      }
+
+      function audit(...args) {
+        const result = runGsdTools(['query', 'audit-open', ...args, ...ws, '--json'], cwd, env);
+        assert.ok(result.success, result.error);
+        return JSON.parse(result.output);
+      }
+
+      assert.deepEqual(audit().items.debug_sessions.map((item) => item.slug), ['crash']);
+      audit('acknowledge', '--category', 'debug_sessions', '--slug', 'crash', '--milestone', 'v1.0');
+      assert.match(fs.readFileSync(shared, 'utf8'), /audit_acknowledged:/);
+      if (duplicate) assert.equal(fs.readFileSync(local, 'utf8'), session);
+      assert.deepEqual(audit().items.debug_sessions, []);
+    });
+  }
+});
+
 describe('#3804: audit-uat sees all three phase layouts', () => {
   test('#3804: archived workstream milestones surface in audit-uat', (t) => {
     const tmpDir = createTempProject('gsd-3804-wsarch-');
