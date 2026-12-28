@@ -1392,7 +1392,7 @@ const RATIONALE_DASH_RE = /\s—\s/;
 function readStateSectionEntries<T>(
   body: string,
   kind: StateEntryKind,
-  fromItem: (text: string) => T,
+  fromItem: (text: string, start: number, section: HeadingToken, unit: number) => T,
   fromRow: (cells: string[]) => T | null,
 ): StateSectionEntries<T> {
   // Headings come from the raw text, as in the writers. Fences are masked first, so a comment
@@ -1407,6 +1407,10 @@ function readStateSectionEntries<T>(
   let section: HeadingToken | null = null;
   let other: HeadingToken | null = null;
   let outer: HeadingToken | null = null;
+  // The leaf heading can differ from the section that owns the entry. Unit
+  // zero is the preamble, as in the write check's collectStateBodyUnits.
+  let unit = 0;
+  let start = 0;
   let item: { indent: number; parts: string[]; gap: boolean; placeholder: boolean } | null = null;
   let table: string[] = [];
   let inTable = false;
@@ -1419,7 +1423,8 @@ function readStateSectionEntries<T>(
   const flush = (): void => {
     if (item !== null) {
       const text = item.parts.map((part) => part.trim()).filter(Boolean).join(' ');
-      if (text && !isEntryPlaceholder(text)) entries.push(fromItem(text));
+      const owner = section ?? outer;
+      if (owner && text && !isEntryPlaceholder(text)) entries.push(fromItem(text, start, owner, unit));
       item = null;
     }
     if (table.length > 0) {
@@ -1443,6 +1448,7 @@ function readStateSectionEntries<T>(
     const heading = headings.get(index + 1);
     if (heading) {
       flush();
+      unit++;
       inTable = false;
       if (outer && heading.level <= outer.level) outer = null;
       if (section && (endsStateEntrySection(section.level, heading.level) || isReadEntryHeading(otherKind, heading))) section = null;
@@ -1497,6 +1503,7 @@ function readStateSectionEntries<T>(
       item.placeholder = false;
     } else if (bullet) {
       flush();
+      start = index;
       const first = bullet[2] ?? '';
       item = { indent: bullet[1].length, parts: [first], gap: false, placeholder: isEntryPlaceholder(first.trim()) };
     } else {
@@ -2053,6 +2060,8 @@ export interface StateSectionOperationResult {
   entry?: { lines: string[]; by: string };
   /** The addition stands inside a code fence that is never closed, so no reader sees it. */
   unreadable?: boolean;
+  /** Leaf units with matching listed entries, by ordinal, and their owning headings. */
+  removedBlockers?: ReadonlyMap<number, string>;
 }
 
 /** The body of a document, and where it starts in the document. */
@@ -2212,11 +2221,29 @@ function stateEntryEnd(
   return end;
 }
 
-/**
- * Remove each list entry whose first line holds the text after its bullet, as far
- * as the readers take the entry to run. A bullet in front of the text is dropped.
- * A section left without entries gets one `None`.
- */
+/** Only the reader can say which bullets are blockers and which section owns
+ * each one. Match a substring of the first line, or the whole folded entry
+ * (the text a caller can copy from state-snapshot). */
+function listedBlockerRemovals(body: string, lines: string[], needle: string) {
+  const { entries } = readStateSectionEntries(body, 'blockers',
+    (text, start, section, unit) => ({ text, start, section, unit }), () => null);
+  const matches = new Map<number, HeadingToken>();
+  const units = new Map<number, string>();
+  const occupied = new Set<HeadingToken>();
+  for (const { text, start, section, unit } of entries) {
+    const first = lines[start].replace(STATE_BULLET_RE, '');
+    if (needle && (first.toLowerCase().includes(needle) || text.toLowerCase() === needle)) {
+      matches.set(start, section);
+      units.set(unit, section.text);
+    } else {
+      occupied.add(section);
+    }
+  }
+  return { matches, units, occupied };
+}
+
+/** Remove matching entries and their continuations. A section left without
+ * entries gets one `None`. Appending still uses just the first section. */
 export function removeStateEntries(
   content: string,
   change: Extract<StateSectionOperation, { op: 'remove-entries' }>,
@@ -2225,7 +2252,8 @@ export function removeStateEntries(
   const { body, base } = stateBodyOf(content);
   const span = resolveStateSection(body, change.target);
   if (!span) return stateNothingDone(content, name, 'no_section', { sectionFound: false, matched: false });
-  const { from, to } = stateSectionBounds(content, body, base, span);
+  const blockers = 'kind' in change.target && change.target.kind === 'blockers';
+  const { from, to } = blockers ? { from: base, to: content.length } : stateSectionBounds(content, body, base, span);
   const section = content.slice(from, to);
   const visibleOf = (text: string): string[] =>
     blankBlockComments(maskFencedLines(text).split('\n'), new Map(tokenizeHeadings(text).map((h) => [h.line, h])));
@@ -2233,11 +2261,13 @@ export function removeStateEntries(
   const visible = visibleOf(section);
   const pasted = STATE_BULLET_RE.exec(change.containing);
   const needle = (pasted ? change.containing.slice(pasted[0].length).trim() : change.containing).toLowerCase();
+  const listed = blockers ? listedBlockerRemovals(body, lines, needle) : null;
   const headings = new Map(tokenizeHeadings(section).map((h) => [h.line, h]));
   // An entry that stays runs as the readers have it, fences and all, so no line
   // under it is taken for an entry of its own; the removed one stops short of
   // what is not its own.
-  const fences = new Map(markdownFencedBlocks(lines)
+  const blocks = markdownFencedBlocks(lines);
+  const fences = new Map(blocks
     .filter((b) => b.closeLineIdx !== -1)
     .map((b) => [b.openLineIdx, b.closeLineIdx]));
   // The fences and comments as the readers have them: fences first, then the
@@ -2247,18 +2277,37 @@ export function removeStateEntries(
   const lastRawClose = lines.map((line) => line.includes('-->')).lastIndexOf(true);
   // Found once, not per entry: a list may run to many thousands of lines.
   const lastClose = visible.map((line) => line.includes('-->')).lastIndexOf(true);
+  // Leave an existing placeholder alone. As before, do not add one to a
+  // section that ends inside an unclosed fence.
+  if (listed) {
+    const open = blocks.find((b) => b.closeLineIdx === -1)?.openLineIdx;
+    for (const owner of new Set(listed.matches.values())) {
+      for (let i = owner.line; i < lines.length && !headings.has(i + 1); i++) {
+        if (i === open || isNothingWording(visible[i].trim())) listed.occupied.add(owner);
+      }
+    }
+  }
   const kept: string[] = [];
   let matched = false;
   for (let i = 0; i < lines.length;) {
+    const owner = listed?.matches.get(i);
+    if (listed && !owner) {
+      kept.push(lines[i++]);
+      continue;
+    }
     const bullet = STATE_THEMATIC_BREAK_RE.test(visible[i]) ? null : STATE_BULLET_RE.exec(visible[i]);
     if (!bullet) {
       kept.push(lines[i++]);
       continue;
     }
-    const match = needle !== '' && lines[i].slice(bullet[0].length).toLowerCase().includes(needle);
+    const match = owner !== undefined || (needle !== '' && lines[i].slice(bullet[0].length).toLowerCase().includes(needle));
     const end = stateEntryEnd(lines, visible, headings, match ? units : fences, lastClose, i, match, lastRawClose);
     if (match) {
       matched = true;
+      if (listed && owner && !listed.occupied.has(owner)) {
+        kept.push(lines[i].endsWith('\r') ? 'None\r' : 'None');
+        listed.occupied.add(owner);
+      }
       // What stays directly below must not attach to the entry above: a fence or
       // comment that goes may be all that parts them, and a quote or an unclosed
       // mark is read as its next line. A blank line keeps the two apart.
@@ -2272,8 +2321,8 @@ export function removeStateEntries(
   if (!matched) return stateNothingDone(content, name, 'no_match', { sectionFound: true, matched: false });
 
   let next = kept.join('\n');
-  const left = visibleOf(next);
-  if (!holdsStateEntry(left)) {
+  const left = listed ? [] : visibleOf(next);
+  if (!listed && !holdsStateEntry(left)) {
     const child = left.findIndex((line) => /^ {0,3}#{1,6}\s/.test(line));
     const own = child < 0 ? kept : kept.slice(0, child);
     const rest = child < 0 ? [] : kept.slice(child);
@@ -2286,7 +2335,8 @@ export function removeStateEntries(
   }
   return {
     content: content.slice(0, from) + next + content.slice(to),
-    updated: [span.heading],
+    updated: listed ? [...new Set(listed.units.values())] : [span.heading],
+    ...(listed ? { removedBlockers: listed.units } : {}),
     skipped: [],
     data: { sectionFound: true, matched: true },
   };

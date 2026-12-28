@@ -822,6 +822,18 @@ function cmdStateGet(ctx: ProjectContext, section: string | undefined, raw: bool
       return;
     }
 
+    // A blocker may live under a subheading, in a later section, or under an
+    // alias. Keep the ordinary field/section lookup for an empty list.
+    const wanted = section.trim().toLowerCase();
+    if (wanted === 'blockers') {
+      const { entries } = readStateBlockers(stripFrontmatter(content));
+      if (entries.length > 0) {
+        const list = entries.map((entry) => `- ${entry}`).join('\n');
+        output({ [section]: list }, raw, list);
+        return;
+      }
+    }
+
     // Try to find markdown section or field
     const fieldEscaped = escapeRegex(section);
 
@@ -843,10 +855,9 @@ function cmdStateGet(ctx: ProjectContext, section: string | undefined, raw: bool
 
     // Check for a heading of level 2 or deeper with that name (case-insensitive; fence-aware).
     // #6388: the section ends at the next heading of its own level or higher, and also at a
-    // level-3 heading, where the state writers (add-decision, add-blocker, resolve-blocker:
+    // level-3 heading, where the append operations (add-decision, add-blocker:
     // `resolveStateSection`) end it — add-decision's `## Decisions` and add-blocker's `### Blockers`
     // are siblings. A level-4 or deeper subheading stays in the section.
-    const wanted = section.trim().toLowerCase();
     const target = tokenizeHeadings(content).find((h) => h.level >= 2 && h.text.toLowerCase() === wanted);
     if (target) {
       const found = collectSection(content, (h) => h.line === target.line, { stopAtLevel: Math.max(target.level, 3) });
@@ -6900,6 +6911,7 @@ interface StateAppliedChanges {
   /** The sections whose addition no reader sees. */
   unreadable: string[];
   settled?: StateSettled;
+  removedBlockers?: ReadonlyMap<number, string>;
 }
 
 /** One section operation on `content`. */
@@ -7073,6 +7085,7 @@ function applyStateDeclaredChanges(
   const declared: StateAppliedChanges['declared'] = [];
   const unreadable: string[] = [];
   let settled: StateSettled | undefined;
+  let removedBlockers: ReadonlyMap<number, string> | undefined;
   const deps: StateTransitionDeps = { clock: realClock, sourcePath: statePath };
   for (const change of changes) {
     if (isStatePhaseChange(change)) {
@@ -7086,6 +7099,7 @@ function applyStateDeclaredChanges(
     } else if (change.op === 'append-entry' || change.op === 'remove-entries'
       || change.op === 'insert-table-row' || change.op === 'set-session-fields') {
       const result = runStateSectionOp(next, change);
+      if (changes.length === 1) removedBlockers = result.removedBlockers;
       next = result.content;
       skipped.push(...result.skipped);
       data = { ...data, ...result.data };
@@ -7117,6 +7131,7 @@ function applyStateDeclaredChanges(
   }
   return {
     content: next, updated, skipped, declared, unreadable,
+    ...(removedBlockers ? { removedBlockers } : {}),
     ...(data !== undefined ? { data } : {}), ...(settled !== undefined ? { settled } : {}),
   };
 }
@@ -7418,9 +7433,19 @@ function stateDeclaredSpanUnits(
   body: string,
   targets: ReadonlyArray<StateSectionTarget>,
   absentBefore: string | null,
+  removedBlockers?: ReadonlyMap<number, string>,
 ): string[] {
   const covered: string[] = [];
   for (const target of targets) {
+    // Resolving a blocker cannot create or rename a heading. Cover only
+    // pre-write units in which the reader actually found a matching entry.
+    if (removedBlockers && 'kind' in target && target.kind === 'blockers') {
+      if (absentBefore === null) {
+        let index = 0;
+        for (const key of units.keys()) if (removedBlockers.has(index++)) covered.push(key);
+      }
+      continue;
+    }
     const span = resolveStateSection(body, target);
     for (const [key, unit] of units) {
       if (span !== null && unit.level > 0 && unit.offset >= span.start && unit.offset < span.end) covered.push(key);
@@ -7744,6 +7769,7 @@ function verifyStateWriteIntent(
     readonly declared?: ReadonlyArray<{ readonly lines: ReadonlyArray<string>; readonly by: string }>;
     /** The caller declared sections alone; requirements a change settled do not alter that. */
     readonly sectionsOnly?: boolean;
+    readonly removedBlockers?: ReadonlyMap<number, string>;
   } = {},
 ): StateWriteIntentVerification {
   // #5165: the write lands scoped to what it changed (platformWriteSync reads the file it replaces).
@@ -7876,8 +7902,8 @@ function verifyStateWriteIntent(
     const sectionScope = new Set([
       ...stateSectionScopeUnits(preUnits, sectionTargets),
       ...stateSectionScopeUnits(postUnits, sectionTargets),
-      ...stateDeclaredSpanUnits(preUnits, preBody, declaredSpans, null),
-      ...stateDeclaredSpanUnits(postUnits, postBody, declaredSpans, preBody),
+      ...stateDeclaredSpanUnits(preUnits, preBody, declaredSpans, null, seen.removedBlockers),
+      ...stateDeclaredSpanUnits(postUnits, postBody, declaredSpans, preBody, seen.removedBlockers),
     ]);
     // True when the declared fields' written values, replayed on `from`, give `to`.
     // A field whose line is the same on both sides is left as it is: a replay would
@@ -8317,12 +8343,22 @@ function applyStateWriteIntent(
       fm: extractFrontmatter(content, statePath),
       body: stripFrontmatter(content),
     });
+    // Repeated sections and child headings do not necessarily change the
+    // first section. Report their owners from the units that changed on disk.
+    const removedHeadings = (postBody: string): string[] => {
+      if (!applied.removedBlockers) return [];
+      const before = [...collectStateBodyUnits(body).values()];
+      const after = [...collectStateBodyUnits(postBody).values()];
+      return [...applied.removedBlockers].flatMap(([index, owner]) =>
+        before[index]?.text !== after[index]?.text ? [owner] : []);
+    };
     // The changes' own rows, then each best-effort assertion that did not change and has no row.
     const leftAlone = (post: { fm: Record<string, unknown>; body: string }): StateSkippedRow[] => {
       const rows = [...applied.skipped];
       const named = new Set(rows.map((row) => row.field.toLowerCase()));
       for (const a of judged.assertions) {
         if (a.requirement !== 'best-effort' || named.has(a.field.toLowerCase())) continue;
+        if (a.section && 'kind' in a.section && a.section.kind === 'blockers' && removedHeadings(post.body).length) continue;
         if (!assertedTargetChanged({ fm, body }, post, a, sessionScope)) rows.push({ field: a.field, reason: 'unchanged' });
       }
       return rows;
@@ -8393,6 +8429,7 @@ function applyStateWriteIntent(
         unchanged: () => syncAndPreserveStateMd(pre, pre, statePath, ctx, sync),
         changed,
         declared: applied.declared,
+        ...(applied.removedBlockers ? { removedBlockers: applied.removedBlockers } : {}),
         sectionsOnly: intent.assertions.every((a) => a.section !== undefined),
       }));
       normalized = normalizeContent(statePath, candidate, { prior: pre }).content;
@@ -8451,6 +8488,10 @@ function applyStateWriteIntent(
     for (const a of judged.assertions) {
       if (a.section === undefined) {
         named.push(a);
+        continue;
+      }
+      if (applied.removedBlockers && 'kind' in a.section && a.section.kind === 'blockers') {
+        headings.push(...removedHeadings(written.body));
         continue;
       }
       const span = resolveStateSection(written.body, a.section);
