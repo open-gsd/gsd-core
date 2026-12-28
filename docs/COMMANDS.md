@@ -1776,13 +1776,13 @@ Recall prior decisions, patterns, and surprises from MemPalace into `MEMORY-RECA
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `phase-slug` | No | Phase slug used to scope the search query (defaults to the active phase from CONTEXT.md) |
+| `phase` | No | Phase number. The recall reads and writes only that phase's directory (default: the current phase) |
 
-**Produces:** `MEMORY-RECALL.md` in the active phase directory (or an "unavailable" stub when MemPalace is unreachable)
+**Produces:** `MEMORY-RECALL.md` in that phase's directory (or an "unavailable" stub when MemPalace is unreachable)
 
 ```bash
 /gsd-mempalace-recall          # Recall for the current phase
-/gsd-mempalace-recall 03-auth  # Recall scoped to a specific phase slug
+/gsd-mempalace-recall 3        # Recall for phase 3
 ```
 
 ---
