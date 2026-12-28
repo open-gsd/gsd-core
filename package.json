@@ -38,6 +38,7 @@
     "!scripts/lint-gate-evidence-drift.cjs",
     "!scripts/lint-gate-positive-control.cjs",
     "!scripts/static-checks/render-hooks-phase-sites.cjs",
+    "!scripts/static-checks/phase-dispatch-contract.cjs",
     "!scripts/export-docs-site.cjs",
     "!scripts/export-docs-site.config.json",
     "!scripts/export-docs-site-page.cjs",
