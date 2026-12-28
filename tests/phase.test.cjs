@@ -5646,6 +5646,29 @@ describe('phase complete command', () => {
     );
   });
 
+  for (const value of ['', 'TBD']) {
+    test(`#7593: completing a phase with ${value || 'empty'} requirements leaves later IDs pending`, () => {
+      const planning = path.join(tmpDir, '.planning');
+      const phase = path.join(planning, 'phases', '01-auth');
+      fs.mkdirSync(phase, { recursive: true });
+      fs.writeFileSync(path.join(phase, '01-01-PLAN.md'), '# Plan');
+      fs.writeFileSync(path.join(phase, '01-01-SUMMARY.md'), '# Summary');
+      fs.writeFileSync(path.join(planning, 'ROADMAP.md'), [
+        '# Roadmap', '', '- [ ] Phase 1: Auth', '', '### Phase 1: Auth',
+        '**Requirements**: ' + value, 'REQ-09 moves to Phase 2.', '',
+      ].join('\n'));
+      const file = path.join(planning, 'REQUIREMENTS.md');
+      const requirements = [
+        '# Requirements', '', '- [ ] **REQ-09**: Export', '', '## Traceability', '',
+        '| Requirement | Phase | Status |', '|---|---|---|', '| REQ-09 | Phase 2 | Pending |', '',
+      ].join('\n');
+      fs.writeFileSync(file, requirements);
+      const result = runVerifiedPhaseComplete('phase complete 1', tmpDir);
+      assert.ok(result.success, result.error);
+      assert.equal(fs.readFileSync(file, 'utf8'), requirements);
+    });
+  }
+
   test('updates REQUIREMENTS.md traceability when phase completes', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'ROADMAP.md'),

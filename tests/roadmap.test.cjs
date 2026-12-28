@@ -18,6 +18,64 @@ const { extractPhaseFieldMultiline } = require('../gsd-core/bin/lib/roadmap-pars
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
+describe('#7593: a phase field starts on its own line', () => {
+  for (const eol of ['\n', '\r\n']) {
+    for (const next of ['Phase 2 will add exports.', '**Plans**: 2 plans', '~~~\nexample\n~~~']) {
+      test(`empty fields before ${next.split('\n')[0]} (${eol === '\n' ? 'LF' : 'CRLF'})`, (t) => {
+        const cwd = createTempProject();
+        t.after(() => cleanup(cwd));
+        const section = ['### Phase 1: Auth', '**Goal**:', next, '**Mode:**', next,
+          '**Depends on**:', next, '**Requirements**:', next, ''].join('\n').replace(/\n/g, eol);
+        fs.writeFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), section);
+        const result = runGsdTools('roadmap analyze', cwd);
+        assert.ok(result.success, result.error);
+        const [phase] = JSON.parse(result.output).phases;
+        assert.deepEqual([phase.goal, phase.mode, phase.depends_on,
+          extractPhaseFieldMultiline(section, 'Requirements')], [null, null, null, null]);
+      });
+    }
+  }
+
+  test('a wrapped goal ends at the next empty label', () => {
+    const section = '**Goal**: Sign in\nwith a passkey\n**Requirements**:\nREQ-09 is deferred.';
+    assert.equal(extractPhaseFieldMultiline(section, 'Goal'), 'Sign in with a passkey');
+  });
+
+  for (const colon of [':', ' :', null]) {
+    test(`readers agree on ${colon === null ? 'empty fields' : 'fields with ' + JSON.stringify(colon)}`, (t) => {
+      const cwd = createTempProject();
+      t.after(() => cleanup(cwd));
+      const planning = path.join(cwd, '.planning');
+      fs.mkdirSync(path.join(planning, 'phases', '01-auth'), { recursive: true });
+      fs.writeFileSync(path.join(planning, 'STATE.md'), '---\nmilestone: v1.0\n---\n# State\n');
+      const field = (key, value) => '**' + key + '**' + (colon ? colon + ' ' + value : ':');
+      fs.writeFileSync(path.join(planning, 'ROADMAP.md'), [
+        '# Roadmap', '', '## v1.0 Now', '', '- [ ] **Phase 1: Auth**', '', '### Phase 1: Auth',
+        field('Goal', 'Sign in'), field('Mode', 'MVP'), field('Depends on', 'Phase 2'),
+        field('Requirements', 'AUTH-01'), '', 'Phase 2 will add exports.', '', '## v0.9 Prior', '',
+      ].join('\n'));
+      function read(command) {
+        const result = runGsdTools(command, cwd);
+        assert.ok(result.success, result.error);
+        return JSON.parse(result.output);
+      }
+      const [phase] = read('roadmap analyze').phases;
+      const detail = read('roadmap get-phase 1');
+      const [managed] = read('init manager').phases;
+      assert.deepEqual([phase.goal, phase.mode, phase.depends_on], colon
+        ? ['Sign in', 'mvp', 'Phase 2'] : [null, null, null]);
+      assert.equal(detail.goal, phase.goal);
+      assert.equal(managed.goal, phase.goal);
+      assert.equal(detail.mode, phase.mode);
+      assert.equal(read('phase mvp-mode 1').roadmap_mode, phase.mode);
+      assert.equal(managed.depends_on, phase.depends_on);
+      assert.deepEqual(read('planning inspect').phases[0].dependencies.value, colon ? ['2'] : []);
+      assert.equal(read('init execute-phase 1').phase_req_ids, colon ? 'AUTH-01' : null);
+      assert.equal(read('init plan-phase 1').phase_req_ids, colon ? 'AUTH-01' : null);
+    });
+  }
+});
+
 describe('roadmap get-phase command', () => {
   let tmpDir;
 
@@ -8539,11 +8597,9 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
     const plainFence = (...lines) => ['```', ...lines, '```'];
     const emptyLabel = (label, next) => [label, ...plainFence('ship it'), next];
     const LABEL_THEN_FENCE = [
-      // The `\s*` of a label must not cross a blanked block to the next field's line. An empty Mode or Depends on
-      // label takes the fence line, as it does with no view at all.
       { name: 'an empty Goal label', body: emptyLabel('**Goal**:', '**Depends on**: Phase 2'), fields: [null, null, 'Phase 2'] },
-      { name: 'an empty Mode label', body: emptyLabel('**Mode:**', '**Depends on**: Phase 2'), fields: [null, '```', 'Phase 2'] },
-      { name: 'an empty Depends on label', body: emptyLabel('**Depends on**:', '**Goal**: g'), fields: ['g', null, '```'] },
+      { name: 'an empty Mode label', body: emptyLabel('**Mode:**', '**Depends on**: Phase 2'), fields: [null, null, 'Phase 2'] },
+      { name: 'an empty Depends on label', body: emptyLabel('**Depends on**:', '**Goal**: g'), fields: ['g', null, null] },
       {
         name: 'an empty Goal label after a fenced example heading',
         body: [...plainFence('### Phase 9: Example'), ...emptyLabel('**Goal**:', '**Depends on**: Phase 2')],
@@ -8568,7 +8624,7 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
     test('property: with no fenced phase heading, the fields are those of the section read alone', () => {
       const fc = require('./helpers/fast-check-setup.cjs');
       const line = fc.constantFrom('**Goal**:', '**Goal**: g', '**Mode:**', '**Mode:** mvp', '**Depends on**:', '**Depends on**: Phase 2', '```', '```sh', '~~~', '  ```', '- ```', 'ship it', '');
-      const firstLine = (section, label) => section.match(new RegExp(`\\*\\*${label}(?::\\*\\*|\\*\\*:)\\s*([^\\n]+)`, 'i'))?.[1].trim() ?? null;
+      const firstLine = (section, label) => section.match(new RegExp(`^\\*\\*${label}(?::\\*\\*|\\*\\*:)([^\\n]*)`, 'im'))?.[1].trim() || null;
       fc.assert(fc.property(fc.array(line, { maxLength: 10 }), (body) => {
         const section = ['### Phase 3: A', ...body, ''].join('\n');
         const [phase] = analyze({ roadmap: phase3(body) }).phases;
