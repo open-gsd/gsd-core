@@ -48,20 +48,21 @@ const TDD_GATES = ['tdd-red', 'tdd-green-refactor'];
 // (WORKSTREAM_SESSION_ENV_KEYS): the payload's session_id stands in for CLAUDE_CODE_SESSION_ID, which
 // the host exports to `init`, and a higher-ranked session variable still wins. The caller's variable is
 // restored in `finally`, so every candidate starts from it; the workstream travels as an argument, never through GSD_WORKSTREAM.
-function baselineFor(store, root, type, session, args) {
+function baselineFor(store, ctx, type, session, args, seen) {
   const saved = process.env.CLAUDE_CODE_SESSION_ID;
   try {
     if (session !== undefined) process.env.CLAUDE_CODE_SESSION_ID = session;
-    const ctx = require('../../gsd-core/bin/lib/project-context.cjs').resolveProjectContext(root, { explicit: root });
     const { ws } = store.resolveActiveWorkstream(ctx, args, process.env, { getStored: store.peekActiveWorkstream });
+    if (seen.has(ws)) return undefined; // an earlier candidate already contributed this workstream
+    seen.add(ws);
     const resolver = require('../../gsd-core/bin/lib/model-resolver.cjs');
     // Only where the guard applies under this candidate's workstream (model-escalation guardApplies, shared with `init --ws`).
-    if (!require('../../gsd-core/bin/lib/model-escalation.cjs').guardApplies(root, ws)) return undefined;
     const options = { persist: false, workstream: ws };
+    const config = require('../../gsd-core/bin/lib/config-loader.cjs').loadConfig(ctx, options);
+    if (!require('../../gsd-core/bin/lib/model-escalation.cjs').guardApplies(ctx.projectRoot, ws, config)) return undefined;
     const expected = resolver.resolveModelInternal(ctx, type, options);
     if (!expected || expected === 'inherit') return null;
     if (type !== 'gsd-executor') return [expected];
-    const config = require('../../gsd-core/bin/lib/config-loader.cjs').loadConfig(ctx, options);
     return [expected, ...TDD_GATES.map((gate) => resolver.resolveModelOverride(config, `${type}:${gate}`))
       // As the workflow's resolve step: a blank or non-string entry is no entry.
       .filter((m) => typeof m === 'string' && m.trim() !== '')];
@@ -104,14 +105,16 @@ function checkAgentModel(data, { clock } = {}) {
     }
     // realClock honours the GSD_TEST_MODE + GSD_NOW_MS pin in a hook subprocess (RULESET.TESTS.clock-seam).
     const now = (clock || require('../../gsd-core/bin/lib/clock.cjs').realClock).now();
-    const carried = store.peekInitWorkstream(require('../../gsd-core/bin/lib/project-context.cjs').resolveProjectContext(root, { explicit: root }), session, now);
+    const ctx = require('../../gsd-core/bin/lib/project-context.cjs').resolveProjectContext(root, { explicit: root });
+    const carried = store.peekInitWorkstream(ctx, session, now);
     // A carry that cannot be trusted (unreadable, with an expired or future-dated entry, or with
     // no parseable entry): the run it stands for may still dispatch, so the workstream `init`
     // used cannot be established, as with no session id.
     if (carried && carried.length === 0) return ALLOW;
     const expected = [];
+    const seen = new Set();
     for (const args of [...(carried || []).map((ws) => ['--ws', ws]), []]) {
-      const models = baselineFor(store, root, type, session, args);
+      const models = baselineFor(store, ctx, type, session, args, seen);
       if (models === undefined) continue;
       if (models === null) return ALLOW;
       expected.push(...models);

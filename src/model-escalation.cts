@@ -94,12 +94,16 @@ export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
 /**
  * Does the Agent model guard apply at `root` under `workstream` (default: the current GSD_WORKSTREAM): it is on (readGuardMode), and the runtime of the
  * config the expected model resolves through (GSD_RUNTIME > config.runtime > marker) resolves native tier aliases. The hook
- * (per candidate workstream), `resolve-execution` and `init` ask it here.
+ * (per candidate workstream), `resolve-execution` and `init` ask it here. A caller that has already read the mode as on
+ * and loaded that workstream's config passes it as `config`: nothing is read again.
  */
-export function guardApplies(root: string, workstream?: string | null): boolean {
-  const { mode, skip } = readGuardMode(root);
-  return !skip && mode !== false &&
-    modelResolverMod.hasNativeModelAliases(resolveActiveRuntime(configLoaderMod.loadConfig(resolveProjectContext(root, { explicit: root }), workstream === undefined ? { persist: false } : { persist: false, workstream })));
+export function guardApplies(root: string, workstream?: string | null, config?: Parameters<typeof resolveActiveRuntime>[0]): boolean {
+  if (config === undefined) {
+    const { mode, skip } = readGuardMode(root);
+    if (skip || mode === false) return false;
+  }
+  return modelResolverMod.hasNativeModelAliases(resolveActiveRuntime(config ??
+    configLoaderMod.loadConfig(resolveProjectContext(root, { explicit: root }), workstream === undefined ? { persist: false } : { persist: false, workstream })));
 }
 
 function canonical(p: string): string {
@@ -156,6 +160,7 @@ function isRecord(value: unknown): value is EscalationRecord {
  * shape. An unusable one also reports through warnUnusableInput.
  */
 export function readEscalation(root: string, agentType: string): EscalationRecord | null {
+  if (!GUARDED_AGENT_TYPES.has(agentType)) return null; // the writer's rule: agentType is a file name
   const file = escalationFile(root, agentType);
   // win32 has no O_NOFOLLOW: there the lstat alone refuses a link, and a swap after it needs repo write access, which forges a record anyway.
   try {
