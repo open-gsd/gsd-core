@@ -41,6 +41,12 @@ describe('#7593: a phase field starts on its own line', () => {
     assert.equal(extractPhaseFieldMultiline(section, 'Goal'), 'Sign in with a passkey');
   });
 
+  test('labels without a space after the colon still end a wrapped goal', () => {
+    for (const label of ['**Mode**:mvp', '**Requirements:**REQ-01']) {
+      assert.equal(extractPhaseFieldMultiline('**Goal**: Export\nas CSV\n' + label, 'Goal'), 'Export as CSV');
+    }
+  });
+
   for (const colon of [':', ' :', null]) {
     test(`readers agree on ${colon === null ? 'empty fields' : 'fields with ' + JSON.stringify(colon)}`, (t) => {
       const cwd = createTempProject();
@@ -69,7 +75,9 @@ describe('#7593: a phase field starts on its own line', () => {
       assert.equal(detail.mode, phase.mode);
       assert.equal(read('phase mvp-mode 1').roadmap_mode, phase.mode);
       assert.equal(managed.depends_on, phase.depends_on);
-      assert.deepEqual(read('planning inspect').phases[0].dependencies.value, colon ? ['2'] : []);
+      const [inspected] = read('planning inspect').phases;
+      assert.equal(inspected.goal.value, null);
+      assert.deepEqual(inspected.dependencies.value, colon ? ['2'] : []);
       assert.equal(read('init execute-phase 1').phase_req_ids, colon ? 'AUTH-01' : null);
       assert.equal(read('init plan-phase 1').phase_req_ids, colon ? 'AUTH-01' : null);
     });
