@@ -4148,3 +4148,416 @@ describe('#7456: blankBlockComments', () => {
     });
   }
 });
+
+describe('#7510 direct state-document section operations', () => {
+  const {
+    appendStateEntry,
+    removeStateEntries,
+    insertStateTableRow,
+    stripPlaceholderLines,
+    resolveStateSection,
+    isStateTemplateDefault,
+  } = require('../gsd-core/bin/lib/state-document.cjs');
+
+  describe('resolveStateSection direct rows', () => {
+    test('kind targets resolve decisions, blockers and session spans', () => {
+      const text = ['## Decisions', '', '- d', '', '### Blockers', '', '- b', '', '## Session', '', '- s', ''].join('\n');
+      const decisions = resolveStateSection(text, { kind: 'decisions' });
+      const blockers = resolveStateSection(text, { kind: 'blockers' });
+      const session = resolveStateSection(text, { kind: 'session' });
+      assert.ok(decisions);
+      assert.ok(blockers);
+      assert.ok(session);
+      assert.equal(decisions.heading, 'Decisions');
+      assert.equal(decisions.level, 2);
+      assert.equal(text.slice(decisions.bodyStart, decisions.end).trim(), '- d');
+      assert.equal(blockers.heading, 'Blockers');
+      assert.equal(blockers.level, 3);
+      assert.equal(text.slice(blockers.bodyStart, blockers.end).trim(), '- b');
+      assert.equal(session.heading, 'Session');
+      assert.equal(session.level, 2);
+      assert.equal(text.slice(session.bodyStart, session.end).trim(), '- s');
+    });
+
+    test('a named heading resolves case-insensitively to its exact span', () => {
+      const text = ['## Risk Register', '', '- one', '', '## Notes', '', 'keep', ''].join('\n');
+      const span = resolveStateSection(text, { heading: 'risk register' });
+      assert.ok(span);
+      assert.equal(span.heading, 'Risk Register');
+      assert.equal(span.level, 2);
+      assert.equal(span.start, text.indexOf('## Risk Register'));
+      assert.equal(span.bodyStart, span.start + '## Risk Register\n'.length);
+      assert.equal(span.end, text.indexOf('## Notes'));
+      assert.equal(text.slice(span.bodyStart, span.end).trim(), '- one');
+    });
+
+    test('within selects the requested occurrence inside its parent', () => {
+      const text = [
+        '## Project', '', '### Risk Register', '', '- one', '',
+        '## Other', '', '### Risk Register', '', '- two', '',
+      ].join('\n');
+      const first = resolveStateSection(text, { heading: 'risk   register', level: 3, within: 'Project' });
+      const second = resolveStateSection(text, { heading: 'Risk Register', level: 3, within: 'Other' });
+      assert.ok(first);
+      assert.ok(second);
+      assert.equal(first.start, text.indexOf('### Risk Register'));
+      assert.equal(first.end, text.indexOf('## Other'));
+      assert.equal(text.slice(first.bodyStart, first.end).trim(), '- one');
+      assert.equal(second.start, text.lastIndexOf('### Risk Register'));
+      assert.equal(second.end, text.length);
+      assert.equal(text.slice(second.bodyStart, second.end).trim(), '- two');
+    });
+
+    test('invalid targets, missing parents and empty documents return null', () => {
+      const text = '## Other\n\n### Risk Register\n';
+      assert.equal(resolveStateSection(text, { heading: '' }), null);
+      assert.equal(resolveStateSection(text, { heading: 'Risk Register', level: 0 }), null);
+      assert.equal(resolveStateSection(text, { heading: 'Risk Register', level: 3, within: 'Project' }), null);
+      assert.equal(resolveStateSection('', { kind: 'decisions' }), null);
+    });
+  });
+
+  describe('stripPlaceholderLines direct rows', () => {
+    test('standalone nothing wordings are removed, including an empty body', () => {
+      assert.equal(stripPlaceholderLines('None'), '');
+      assert.equal(stripPlaceholderLines('None yet'), '');
+      assert.equal(stripPlaceholderLines('No blockers'), '');
+      assert.equal(stripPlaceholderLines('\nNone\n'), '\n');
+      assert.equal(stripPlaceholderLines(''), '');
+    });
+
+    test('list and table rows keep the whole body', () => {
+      const list = '- item\n\nNone';
+      const table = '| A |\n| --- |\n\nNone';
+      assert.equal(stripPlaceholderLines(list), list);
+      assert.equal(stripPlaceholderLines(table), table);
+    });
+
+    test('a child heading keeps its placeholder', () => {
+      const body = '### Child\n\nNone';
+      assert.equal(stripPlaceholderLines(body), body);
+    });
+
+    test('a fenced placeholder stays', () => {
+      const body = '```\nNone\n```';
+      assert.equal(stripPlaceholderLines(body), body);
+    });
+
+    test('a commented placeholder stays', () => {
+      const body = '<!--\nNone\n-->';
+      assert.equal(stripPlaceholderLines(body), body);
+    });
+
+    test('an answer stays but a yet wording is removed', () => {
+      const colon = 'Question:\n\nNone';
+      const question = 'Question?\n\nNone yet';
+      assert.equal(stripPlaceholderLines(colon), colon);
+      assert.equal(stripPlaceholderLines(question), 'Question?\n');
+    });
+  });
+
+  describe('appendStateEntry direct rows', () => {
+    test('appends to an existing kind section', () => {
+      const content = '## Decisions\n\n- old\n';
+      const result = appendStateEntry(content, {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- new',
+      });
+      assert.equal(result.content, '## Decisions\n\n- old\n- new\n');
+      assert.deepStrictEqual(result.updated, ['Decisions']);
+      assert.deepStrictEqual(result.skipped, []);
+      assert.deepStrictEqual(result.entry, { lines: ['- new'], by: '- new' });
+    });
+
+    test('skips a duplicate without changing CRLF bytes', () => {
+      const content = '## Decisions\r\n\r\n- same\r\n';
+      const result = appendStateEntry(content, {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- same', ifPresent: 'skip',
+      });
+      assert.equal(result.content, content);
+      assert.deepStrictEqual(result.updated, []);
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'duplicate' }]);
+      assert.deepStrictEqual(result.data, {});
+    });
+
+    test('reports a missing section without create', () => {
+      const content = '# State\n';
+      const result = appendStateEntry(content, {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- new',
+      });
+      assert.equal(result.content, content);
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'no_section' }]);
+    });
+
+    test('handles an empty document without create', () => {
+      const result = appendStateEntry('', {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- new',
+      });
+      assert.equal(result.content, '');
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'no_section' }]);
+    });
+
+    test('creates each kind section when create is set', () => {
+      const decisions = appendStateEntry('# State\n', {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- d', create: true,
+      });
+      const blockers = appendStateEntry('# State\n', {
+        op: 'append-entry', target: { kind: 'blockers' }, entry: '- b', create: true,
+      });
+      const session = appendStateEntry('# State\n', {
+        op: 'append-entry', target: { kind: 'session' }, entry: '- s', create: true,
+      });
+      assert.equal(decisions.content, '# State\n\n## Decisions\n\n- d\n');
+      assert.equal(blockers.content, '# State\n\n### Blockers\n\n- b\n');
+      assert.equal(session.content, '# State\n\n## Session\n\n- s\n');
+      assert.deepStrictEqual(decisions.data, { created: true });
+      assert.deepStrictEqual(blockers.data, { created: true });
+      assert.deepStrictEqual(session.data, { created: true });
+    });
+
+    test('creates a named section when create is set', () => {
+      const result = appendStateEntry('# State\n', {
+        op: 'append-entry', target: { heading: 'Risks', level: 2 }, entry: '- risk', create: true,
+      });
+      assert.equal(result.content, '# State\n\n## Risks\n\n- risk\n');
+      assert.deepStrictEqual(result.data, { created: true });
+    });
+
+    test('creates a missing parent and within subsection', () => {
+      const result = appendStateEntry('# State\n', {
+        op: 'append-entry', target: { heading: 'Risks', level: 3, within: 'Project' }, entry: '- risk', create: true,
+      });
+      assert.equal(result.content, '# State\n\n## Project\n\n### Risks\n\n- risk\n');
+      assert.deepStrictEqual(result.data, { created: true, subsectionCreated: true });
+    });
+
+    test('creates a within subsection under an existing parent', () => {
+      const result = appendStateEntry('## Project\n\nText', {
+        op: 'append-entry', target: { heading: 'Risks', level: 3, within: 'Project' }, entry: '- risk', create: true,
+      });
+      assert.equal(result.content, '## Project\n\nText\n\n### Risks\n\n- risk\n');
+      assert.deepStrictEqual(result.data, { subsectionCreated: true });
+      assert.deepStrictEqual(result.updated, ['Risks']);
+    });
+
+    test('replaces a standalone placeholder', () => {
+      const result = appendStateEntry('## Decisions\n\nNone\n', {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- new',
+      });
+      assert.equal(result.content, '## Decisions\n\n- new\n');
+    });
+
+    test('creates a section in an empty document', () => {
+      const result = appendStateEntry('', {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- new', create: true,
+      });
+      assert.equal(result.content, '\n\n## Decisions\n\n- new\n');
+      assert.deepStrictEqual(result.data, { created: true });
+    });
+  });
+
+  describe('removeStateEntries direct rows', () => {
+    test('removes a matching entry and keeps its neighbour', () => {
+      const result = removeStateEntries('## Decisions\n\n- keep this\n- remove this\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'remove this',
+      });
+      assert.equal(result.content, '## Decisions\n\n- keep this\n');
+      assert.deepStrictEqual(result.updated, ['Decisions']);
+      assert.deepStrictEqual(result.data, { sectionFound: true, matched: true });
+    });
+
+    test('reports no match without changing the document', () => {
+      const content = '## Decisions\n\n- keep this\n';
+      const result = removeStateEntries(content, {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'absent',
+      });
+      assert.equal(result.content, content);
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'no_match' }]);
+      assert.deepStrictEqual(result.data, { sectionFound: true, matched: false });
+    });
+
+    test('reports a missing section, including an empty document', () => {
+      const content = '# State\n';
+      const result = removeStateEntries(content, {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'entry',
+      });
+      const empty = removeStateEntries('', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'entry',
+      });
+      assert.equal(result.content, content);
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'no_section' }]);
+      assert.deepStrictEqual(result.data, { sectionFound: false, matched: false });
+      assert.equal(empty.content, '');
+      assert.deepStrictEqual(empty.data, { sectionFound: false, matched: false });
+    });
+
+    test('inserts None when the removed entry was the only entry', () => {
+      const result = removeStateEntries('## Decisions\n\n- only\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'only',
+      });
+      assert.equal(result.content, '## Decisions\n\nNone\n');
+      assert.deepStrictEqual(result.data, { sectionFound: true, matched: true });
+    });
+
+    test('keeps a comment below the removed entry', () => {
+      const result = removeStateEntries('## Decisions\n\n- remove me\n<!-- keep comment -->\n- keep me\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'remove me',
+      });
+      assert.equal(result.content, '## Decisions\n\n<!-- keep comment -->\n- keep me\n');
+    });
+
+    test('keeps a fence below the removed entry', () => {
+      const result = removeStateEntries('## Decisions\n\n- remove me\n```\n- keep fenced\n```\n- keep me\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'remove me',
+      });
+      assert.equal(result.content, '## Decisions\n\n```\n- keep fenced\n```\n- keep me\n');
+    });
+
+    test('keeps an indented entry belonging to a neighbour', () => {
+      const result = removeStateEntries('## Decisions\n\n- keep parent\n  - keep nested\n- remove me\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'remove me',
+      });
+      assert.equal(result.content, '## Decisions\n\n- keep parent\n  - keep nested\n');
+    });
+
+    test('preserves CRLF while removing an entry', () => {
+      const result = removeStateEntries('## Decisions\r\n\r\n- keep\r\n- remove\r\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'remove',
+      });
+      assert.equal(result.content, '## Decisions\r\n\r\n- keep\r\n');
+    });
+
+    test('C (property): a removal keeps every line that is no part of a matching entry, comments whole', () => {
+      const attached = fc.constantFrom(
+        ['  more'], ['  > quoted'], ['  <!-- x -->'], ['  <!--', '  - hidden foo', '  -->'],
+        ['  <!--', '  ```', '  ```', '  -->'], ['  ```', '  <!-- no comment', '  ```'],
+      );
+      const fencedComment = ['<!--', '  ```', '  ```', '- hidden', '-->'];
+      const between = fc.constantFrom(
+        [], ['> q'], ['<!-- x -->'], ['<!--', '- hidden foo', '-->'], fencedComment, ['```', '<!-- no comment', '```'],
+      );
+      const block = fc.record({ match: fc.boolean(), attached: fc.array(attached, { maxLength: 3 }), between });
+      const visible = (lines) => lines.filter((line) => line.trim() !== '' && line !== 'None');
+      fc.assert(fc.property(fc.array(block, { minLength: 1, maxLength: 6 }), fc.boolean(), (blocks, unclosed) => {
+        const entry = (b, i) => [`- ${b.match ? 'foo' : 'keep'} ${i}`, ...b.attached.flat()];
+        const tail = unclosed ? ['<!--'] : [];
+        const section = ['## Blockers', '', ...blocks.flatMap((b, i) => [...entry(b, i), ...b.between]), ...tail];
+        const expected = ['## Blockers', ...blocks.flatMap((b, i) => [...(b.match ? [] : entry(b, i)), ...b.between]), ...tail];
+        const content = ['# P', '', ...section, ''].join('\n');
+        const result = removeStateEntries(content, {
+          op: 'remove-entries', target: { kind: 'blockers' }, containing: 'foo',
+        });
+        assert.deepStrictEqual(visible(result.content.split('\n')), ['# P', ...expected]);
+      }), { numRuns: 500 });
+    });
+  });
+
+  describe('insertStateTableRow direct rows', () => {
+    test('reports a missing section without create, including an empty document', () => {
+      const change = {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['1', 'Chosen'],
+      };
+      const result = insertStateTableRow('# State\n', change);
+      const empty = insertStateTableRow('', change);
+      assert.equal(result.content, '# State\n');
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'no_section' }]);
+      assert.equal(empty.content, '');
+    });
+
+    test('creates a missing section and table when create is set', () => {
+      const result = insertStateTableRow('# State\n', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['1', 'Chosen'], create: true,
+      });
+      assert.equal(result.content, [
+        '# State', '', '## Decisions', '', '| Phase | Decision |', '|-------|----------|', '| 1 | Chosen |', '',
+      ].join('\n'));
+      assert.deepStrictEqual(result.data, { created: true });
+    });
+
+    test('adds a new table without a title to an existing section', () => {
+      const result = insertStateTableRow('## Decisions\n\nIntro', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['1', 'Chosen'],
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', 'Intro', '| Phase | Decision |', '|-------|----------|', '| 1 | Chosen |', '',
+      ].join('\n'));
+    });
+
+    test('adds a new table with a title to an existing section', () => {
+      const result = insertStateTableRow('## Decisions\n\nIntro', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['1', 'Chosen'], title: 'Decisions table',
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', 'Intro', 'Decisions table', '', '| Phase | Decision |', '|-------|----------|', '| 1 | Chosen |', '',
+      ].join('\n'));
+    });
+
+    test('appends to an existing table', () => {
+      const result = insertStateTableRow('## Decisions\n\n| Phase | Decision |\n|-------|----------|\n| 1 | Old |', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['2', 'New'],
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', '| Phase | Decision |', '|-------|----------|', '| 1 | Old |', '| 2 | New |',
+      ].join('\n'));
+    });
+
+    test('replaces the placeholder in an empty table', () => {
+      const result = insertStateTableRow('## Decisions\n\n| Phase | Decision |\n|-------|----------|\n\nNone', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['2', 'New'],
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', '| Phase | Decision |', '|-------|----------|', '| 2 | New |', '',
+      ].join('\n'));
+    });
+
+    test('preserves CRLF in an existing table', () => {
+      const result = insertStateTableRow('## Decisions\r\n\r\n| Phase | Decision |\r\n|-------|----------|\r\n| 1 | Old |', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['2', 'New'],
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', '| Phase | Decision |', '|-------|----------|', '| 1 | Old |', '| 2 | New |',
+      ].join('\r\n'));
+    });
+
+    test('escapes pipes and backslashes in cells', () => {
+      const result = insertStateTableRow('## Decisions\n\n| Phase | Decision |\n|-------|----------|\n| 1 | Old |', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['2', 'a|b\\c'],
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', '| Phase | Decision |', '|-------|----------|', '| 1 | Old |', '| 2 | a\\|b\\\\c |',
+      ].join('\n'));
+    });
+  });
+
+  describe('isStateTemplateDefault direct rows', () => {
+    test('null, undefined and blank values are defaults', () => {
+      assert.equal(isStateTemplateDefault('Status', null), true);
+      assert.equal(isStateTemplateDefault('Status', undefined), true);
+      assert.equal(isStateTemplateDefault('Status', ''), true);
+      assert.equal(isStateTemplateDefault('Status', '   '), true);
+    });
+
+    test('exact defaults match field and value case-insensitively', () => {
+      assert.equal(isStateTemplateDefault('Resume File', 'None'), true);
+      assert.equal(isStateTemplateDefault('resume file', 'none'), true);
+      assert.equal(isStateTemplateDefault('Status', 'Ready to execute'), true);
+      assert.equal(isStateTemplateDefault('Status', 'Executing'), true);
+    });
+
+    test('status patterns and ISO dates are defaults', () => {
+      assert.equal(isStateTemplateDefault('Status', 'Executing Phase 5'), true);
+      assert.equal(isStateTemplateDefault('Status', 'Planning Phase 3'), true);
+      assert.equal(isStateTemplateDefault('Status', 'Phase 2 complete'), true);
+      assert.equal(isStateTemplateDefault('Status', 'Complete ✓'), true);
+      assert.equal(isStateTemplateDefault('Last Activity', '2026-12-29'), true);
+      assert.equal(isStateTemplateDefault('last activity', '2026-12-29'), true);
+    });
+
+    test('unknown fields, values and date shapes are not defaults', () => {
+      assert.equal(isStateTemplateDefault('Unknown', 'None'), false);
+      assert.equal(isStateTemplateDefault('Status', 'Custom status'), false);
+      assert.equal(isStateTemplateDefault('Status', 'Complete but needs manual QA'), false);
+      assert.equal(isStateTemplateDefault('Resume File', 'notes.md'), false);
+      assert.equal(isStateTemplateDefault('Last Activity', '12/29/2026'), false);
+    });
+  });
+});
