@@ -5195,7 +5195,7 @@ describe('roadmap-parser: extractPhaseFieldLine reads the label line only (#7593
   });
 });
 
-describe('roadmap-parser: an empty label has no value in extractPhaseFieldMultiline (#7593)', () => {
+describe('roadmap-parser: an empty label or a placeholder takes no text from below in extractPhaseFieldMultiline (#7593)', () => {
   const { extractPhaseFieldMultiline } = roadmapParser;
   const CASES = [
     ['prose on the next line', '**Requirements**:\nREQ-09 moves to Phase 2.\n', null],
@@ -5204,6 +5204,9 @@ describe('roadmap-parser: an empty label has no value in extractPhaseFieldMultil
     ['a code block', '**Requirements**:\n```\nREQ-09\n```\n', null],
     ['a label with a space before the colon', '**Requirements** :\nREQ-09\n', null],
     ['a label without a colon', '**Requirements**\nREQ-09\n', null],
+    ['TBD above prose', '**Requirements**: TBD\nREQ-09 moves to Phase 2.\n', 'TBD'],
+    ['None above prose', '**Requirements:** none\nREQ-09 moves to Phase 2.\n', 'none'],
+    ['control: a value that starts with TBD and wraps', '**Requirements**: TBD, see\nthe notes\n', 'TBD, see the notes'],
     ['control: a value that wraps', '**Requirements**: REQ-01,\nREQ-02\n\nREQ-09\n', 'REQ-01, REQ-02'],
     ['control: a space before the colon', '**Requirements** : REQ-01\n', 'REQ-01'],
   ];

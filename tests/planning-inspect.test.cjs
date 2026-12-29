@@ -1856,6 +1856,41 @@ describe('planning inspect — per-phase goal and dependency evidence', () => {
     assert.strictEqual(phase.dependencies.scope, 'complete');
   });
 
+  test('leavesFieldLabelsOutOfTheGoalWithASpaceBeforeTheColon (#7593)', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0']);
+    writeRoadmap(tmpDir, [
+      '## v1.0 Current 🚧',
+      '',
+      '## Phases',
+      '',
+      '- [ ] **Phase 1: Auth** - stub',
+      '- [ ] **Phase 2: Billing** - stub',
+      '',
+      '### Phase 1: Auth',
+      '',
+      '**Goal** : Sign in',
+      '**Depends on** : Phase 2',
+      '',
+      'Phase 2 will add billing.',
+      '',
+      '### Phase 2: Billing',
+      '',
+      'Build billing.',
+      '',
+      '**Mode**\t: mvp',
+      '',
+    ]);
+    fs.mkdirSync(phaseDirOf(tmpDir, slugPhaseDirName('1', 'Auth')), { recursive: true });
+    fs.mkdirSync(phaseDirOf(tmpDir, slugPhaseDirName('2', 'Billing')), { recursive: true });
+
+    const [auth, billing] = parseInspect(tmpDir).phases;
+    assert.strictEqual(auth.goal.value, null);
+    assert.deepStrictEqual(auth.dependencies.value, ['2']);
+    assert.strictEqual(billing.goal.value, 'Build billing.');
+  });
+
   test('keeps merge-base dependency token bytes under every non-bracket convention', (t) => {
     const cases = [
       ['Phase 1a', ['1']],

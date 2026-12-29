@@ -13503,6 +13503,8 @@ for (const [name, lines, completed] of [
   ['an empty label above a sentence', ['**Requirements**:', 'REQ-09 moves to Phase 2.'], []],
   ['an empty label, a blank line and a sentence', ['**Requirements**:', '', 'REQ-09 moves to Phase 2.'], []],
   ['TBD, a blank line and a sentence', ['**Requirements**: TBD', '', 'REQ-09 moves to Phase 2.'], []],
+  ['TBD right above a sentence', ['**Requirements**: TBD', 'REQ-09 moves to Phase 2.'], []],
+  ['None right above a sentence', ['**Requirements**: None', 'REQ-09 moves to Phase 2.'], []],
   ['control: a cited requirement', ['**Requirements**: REQ-01', '', 'REQ-09 moves to Phase 2.'], ['REQ-01']],
 ]) {
   test(`#7593: phase complete 1 with ${name}`, (t) => {
