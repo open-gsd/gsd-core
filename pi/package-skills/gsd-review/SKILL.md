@@ -1,6 +1,6 @@
 ---
 name: gsd-review
-description: "Request cross-AI peer review of phase plans from external AI CLIs"
+description: "Request cross-AI peer review of phase plans from external AI CLIs."
 ---
 Invoke this Pi skill with `/skill:gsd-review`.
 
@@ -16,10 +16,10 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 
 <objective>
 Invoke external AI CLIs (Claude, Codex, OpenCode, Qwen Code, Cursor, Antigravity) to independently review phase plans.
-Produces a structured REVIEWS.md with per-reviewer feedback that can be fed back into
-planning via /skill:gsd-plan-phase --reviews.
+This command produces a structured `REVIEWS.md` file with per-reviewer feedback that can be fed back into
+planning via `/skill:gsd-plan-phase --reviews`.
 
-**Flow:** Detect CLIs → Build review prompt → Invoke each CLI → Collect responses → Write REVIEWS.md
+**Flow:** Detect available CLIs, build the review prompt, invoke each CLI, collect responses, and write `REVIEWS.md`.
 </objective>
 
 <execution_context>
@@ -27,22 +27,22 @@ planning via /skill:gsd-plan-phase --reviews.
 </execution_context>
 
 <context>
-Phase number: extracted from the `<arguments>` block (required)
+Phase number: extracted from the `<arguments>` block (required).
 
 **Flags:**
-- `--claude` — Include Claude CLI review (uses separate session)
-- `--codex` — Include Codex CLI review
-- `--opencode` — Include OpenCode review (uses model from user's OpenCode config)
-- `--qwen` — Include Qwen Code review (Alibaba Qwen models)
-- `--cursor` — Include Cursor agent review
-- `--agy` / `--antigravity` — Include Antigravity CLI review
-- `--all` — Include all available CLIs
-- `--cycle-summary` — Not a reviewer. End the run with the machine-readable counters `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` followed by the `## Current HIGH Concerns` and `## Current Actionable Non-HIGH Concerns` sections (#4617). Callers that drive review and replanning themselves read the same counts the convergence loop uses. Absent when no review ran.
+- `--claude` — Include a Claude CLI review (uses a separate session).
+- `--codex` — Include a Codex CLI review.
+- `--opencode` — Include an OpenCode review (uses the model from the user's OpenCode configuration).
+- `--qwen` — Include a Qwen Code review (Alibaba Qwen models).
+- `--cursor` — Include a Cursor agent review.
+- `--agy` / `--antigravity` — Include an Antigravity CLI review.
+- `--all` — Include all available CLIs.
+- `--cycle-summary` — Not a reviewer. End the run with the machine-readable counters `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` followed by the `## Current HIGH Concerns` and `## Current Actionable Non-HIGH Concerns` sections. Callers that drive review and replanning themselves read the same counts that the convergence loop uses. This output is absent when no review ran.
 
-**No flags** — if `review.default_reviewers` is set, review with only those configured
-reviewers that are detected; otherwise review with all available CLIs. Configured
+**No flags:** If `review.default_reviewers` is set, review with only those configured
+reviewers that are detected; otherwise, review with all available CLIs. Configured
 `review.reviewer_instances` names may appear in `review.default_reviewers`; each runs as an
-independent reviewer identity backed by its configured adapter+model (see
+independent reviewer identity backed by its configured adapter and model (see
 `docs/CONFIGURATION.md`). Instance names are not valid as flags.
 </context>
 
