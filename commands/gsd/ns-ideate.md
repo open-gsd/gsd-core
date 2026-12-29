@@ -1,6 +1,6 @@
 ---
 name: gsd-ideate
-description: "Route to exploration and capture skills: explore, sketch, spike, spec, and capture"
+description: "exploration capture | explore sketch spike spec capture"
 argument-hint: ""
 allowed-tools:
   - Read

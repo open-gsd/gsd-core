@@ -1,6 +1,6 @@
 ---
 name: gsd-ns-context
-description: "Route to codebase intelligence skills: map, graphify, docs, learnings, and mempalace"
+description: "codebase intel | map graphify docs learnings mempalace"
 ---
 Invoke this Pi skill with `/skill:gsd-ns-context`.
 

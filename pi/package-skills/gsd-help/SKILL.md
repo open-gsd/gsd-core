@@ -1,6 +1,6 @@
 ---
 name: gsd-help
-description: "Display available GSD commands and usage reference."
+description: "Show available GSD commands and usage guide"
 ---
 Invoke this Pi skill with `/skill:gsd-help`.
 
@@ -33,5 +33,5 @@ Arguments: see the `<arguments>` block above.
 </context>
 
 <process>
-Follow `__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/help.md`, passing the contents of the `<arguments>` block as its arguments.
+Follow __GSD_PI_ENGINE_ROOT__/gsd-core/workflows/help.md, passing the contents of the `<arguments>` block as its arguments.
 </process>

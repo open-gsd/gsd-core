@@ -1,6 +1,6 @@
 ---
 name: gsd-manage
-description: "Route to management skills: config, workspace, workstreams, thread, update, ship, and inbox"
+description: "config workspace | workstreams thread update ship inbox"
 argument-hint: ""
 allowed-tools:
   - Read

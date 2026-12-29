@@ -1,6 +1,6 @@
 ---
 name: gsd-project
-description: "Route to project lifecycle skills: projects, onboarding, milestones, audits, and summaries"
+description: "project lifecycle | milestones audits summary"
 argument-hint: ""
 allowed-tools:
   - Read

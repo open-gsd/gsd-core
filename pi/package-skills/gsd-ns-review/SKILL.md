@@ -1,6 +1,6 @@
 ---
 name: gsd-ns-review
-description: "Route to quality gate skills: code review, debug, audit, security, eval, and UI review"
+description: "quality gates | code review debug audit security eval ui"
 ---
 Invoke this Pi skill with `/skill:gsd-ns-review`.
 

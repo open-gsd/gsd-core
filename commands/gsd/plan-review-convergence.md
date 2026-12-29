@@ -44,7 +44,7 @@ This command replaces `gsd-plan-phase`'s internal `gsd-plan-checker` with extern
 Phase number: extracted from the `<arguments>` block (required).
 
 **Flags:**
-- `--codex` — Use the Codex CLI as reviewer (default if no reviewer flag is given and `review.default_reviewers` is unset; otherwise `review.default_reviewers` takes precedence per ADR-0011).
+- `--codex` — Use the Codex CLI as reviewer (default if no reviewer flag given and `review.default_reviewers` is unset; otherwise `review.default_reviewers` takes precedence per ADR-0011).
 - `--agy` / `--antigravity` — Use the Antigravity CLI as reviewer.
 - `--claude` — Use the Claude CLI as reviewer (separate session).
 - `--coderabbit` — Use CodeRabbit as reviewer (reviews the working-tree diff rather than the source tree).

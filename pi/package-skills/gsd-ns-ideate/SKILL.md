@@ -1,6 +1,6 @@
 ---
 name: gsd-ns-ideate
-description: "Route to exploration and capture skills: explore, sketch, spike, spec, and capture"
+description: "exploration capture | explore sketch spike spec capture"
 ---
 Invoke this Pi skill with `/skill:gsd-ns-ideate`.
 

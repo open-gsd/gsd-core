@@ -1,6 +1,6 @@
 ---
 name: gsd-help
-description: "Display available GSD commands and usage reference."
+description: "Show available GSD commands and usage guide"
 argument-hint: "[--brief | --full | <topic> | --brief <topic>]"
 allowed-tools:
   - Read
@@ -30,5 +30,5 @@ Arguments: see the `<arguments>` block above.
 </context>
 
 <process>
-Follow `~/.claude/gsd-core/workflows/help.md`, passing the contents of the `<arguments>` block as its arguments.
+Follow ~/.claude/gsd-core/workflows/help.md, passing the contents of the `<arguments>` block as its arguments.
 </process>

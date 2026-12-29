@@ -1,6 +1,6 @@
 ---
 name: gsd-workflow
-description: "Route to phase workflow skills: discuss, plan, execute, verify, phase, and progress"
+description: "workflow | discuss plan execute verify phase progress"
 argument-hint: ""
 allowed-tools:
   - Read

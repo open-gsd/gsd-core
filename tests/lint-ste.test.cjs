@@ -18,9 +18,10 @@ const { WORKSTREAM_SENTENCE } = require('../scripts/lib/shipped-bindings.cjs');
 
 const LINT_SCRIPT = path.join(__dirname, '..', 'scripts', 'lint-ste.cjs');
 
-function runLintCli(args) {
+function runLintCli(args, envOverrides = {}) {
   return runNode([LINT_SCRIPT, ...args], {
     cwd: path.join(__dirname, '..'),
+    env: { ...process.env, GITHUB_BASE_REF: '', ...envOverrides },
   });
 }
 

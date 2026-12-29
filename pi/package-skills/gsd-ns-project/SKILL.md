@@ -1,6 +1,6 @@
 ---
 name: gsd-ns-project
-description: "Route to project lifecycle skills: projects, onboarding, milestones, audits, and summaries"
+description: "project lifecycle | milestones audits summary"
 ---
 Invoke this Pi skill with `/skill:gsd-ns-project`.
 

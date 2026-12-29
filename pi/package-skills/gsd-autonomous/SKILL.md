@@ -1,6 +1,6 @@
 ---
 name: gsd-autonomous
-description: "Run all remaining phases autonomously through discussion, planning, and execution"
+description: "Run all remaining phases autonomously — discuss→plan→execute per phase"
 ---
 Invoke this Pi skill with `/skill:gsd-autonomous`.
 

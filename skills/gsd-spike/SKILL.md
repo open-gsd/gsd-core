@@ -52,8 +52,8 @@ Idea: the `<arguments>` block.
 
 <process>
 Parse the first token of the `<arguments>` block:
-- If it is `--wrap-up`, strip the flag and execute the `spike-wrap-up` workflow.
-- Otherwise, pass the entire `<arguments>` block as the idea to the `spike` workflow and execute it end-to-end.
+- If it is `--wrap-up`: strip the flag and run the `spike-wrap-up` workflow.
+- Otherwise: pass the entire `<arguments>` block as the idea to the spike workflow and run it end-to-end.
 
 Preserve all workflow gates (prior spike check, decomposition, research, risk ordering, observability assessment, verification, MANIFEST updates, and commit patterns).
 </process>

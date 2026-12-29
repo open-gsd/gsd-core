@@ -194,7 +194,7 @@ The Setup snippet above resolves the same value as `process.env.CLAUDE_CONFIG_DI
 
 Surface state is stored at `${RUNTIME_CONFIG_DIR}/.gsd-surface.json` (that is, `__GSD_PI_ENGINE_ROOT__/.gsd-surface.json`).
 
-All paths can be overridden by reading the `CLAUDE_CONFIG_DIR` environment variable if set.
+All paths can be overridden by reading the `CLAUDE_CONFIG_DIR` env var if set.
 
 ---
 
