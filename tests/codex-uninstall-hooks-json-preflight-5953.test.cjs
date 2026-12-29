@@ -19,7 +19,9 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { getGlobalConfigDir } = require('../gsd-core/bin/lib/runtime-homes.cjs');
 const {
   codexHooksJsonRemovalRefusal,
+  codexHooksJsonShapeRefusal,
   readCodexHooksJson,
+  reconcileCodexHooksJsonEvent,
   removeCodexHooksJsonEvent,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
@@ -357,12 +359,18 @@ describe('codexHooksJsonRemovalRefusal (#5953)', () => {
     assert.strictEqual(refusalFor(dir), `hooks.json at "${path.join(dir, 'hooks.json')}" is not valid JSON.`);
   });
 
+  // #7671 supersedes the old expectation for these two contents: a top-level
+  // value that is not a JSON object is a shape GSD cannot read in full, so
+  // the uninstall preflight refuses by name instead of reporting null.
   for (const content of ['null', '[1]']) {
-    test(`JSON ${content}: null, and the strip leaves it as found`, () => {
+    test(`JSON ${content}: refused by name, and the strip leaves it as found`, () => {
       const file = path.join(dir, 'hooks.json');
       fs.writeFileSync(file, content);
-      assert.strictEqual(refusalFor(dir), null);
-      assert.strictEqual(removeCodexHooksJsonEvent(dir, 'Stop').wrote, false);
+      const refusal = refusalFor(dir);
+      assert.strictEqual(typeof refusal, 'string');
+      assert.ok(refusal.includes(file), refusal);
+      assert.match(refusal, /does not hold a JSON object/);
+      assert.throws(() => removeCodexHooksJsonEvent(dir, 'Stop'), /does not hold a JSON object/);
       assert.strictEqual(fs.readFileSync(file, 'utf8'), content);
     });
   }
@@ -403,4 +411,93 @@ describe('codexHooksJsonRemovalRefusal (#5953)', () => {
       }
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// #7671: a Codex hooks.json GSD cannot read in full (top-level non-object,
+// "hooks" non-object, or a GSD event that is not a list) stays byte for byte
+// unchanged through install and uninstall, with a message naming the file
+// and the reason. Valid shapes — another user key, the legacy top-level
+// event lists — keep working as before.
+// ---------------------------------------------------------------------------
+describe('#7671 — unrecognized Codex hooks.json shapes are refused unchanged', () => {
+  let dir;
+  let saved;
+
+  beforeEach(() => {
+    dir = createTempDir('gsd-7671-codex-');
+    saved = process.env[OPT_IN];
+    delete process.env[OPT_IN];
+  });
+
+  afterEach(() => {
+    if (saved === undefined) delete process.env[OPT_IN];
+    else process.env[OPT_IN] = saved;
+    cleanup(dir);
+  });
+
+  const refusedShapes = [
+    ['[1]\n', /does not hold a JSON object/],
+    ['{"a":1,"hooks":"x"}\n', /"hooks" value that is not a JSON object/],
+    ['{"hooks":{"SessionStart":{"command":"echo mine"}}}\n', /"SessionStart" event/],
+    ['{"SessionStart":{"command":"echo mine"}}\n', /"SessionStart" event/],
+  ];
+
+  for (const [content, reason] of refusedShapes) {
+    test(`install and uninstall leave ${content.trim()} byte for byte unchanged`, () => {
+      const file = path.join(dir, 'hooks.json');
+      fs.writeFileSync(file, content);
+
+      assert.strictEqual(typeof codexHooksJsonShapeRefusal, 'function', 'shape refusal is exported');
+      const shapeRefusal = codexHooksJsonShapeRefusal(dir, EVENTS);
+      assert.strictEqual(typeof shapeRefusal, 'string', 'install preflight must refuse');
+      assert.ok(shapeRefusal.includes(file), shapeRefusal);
+      assert.match(shapeRefusal, reason);
+
+      assert.throws(
+        () => reconcileCodexHooksJsonEvent(dir, 'SessionStart', { managedCommand: 'node gsd-check-update.js' }),
+        reason,
+      );
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), content, 'install must not rewrite the file');
+
+      const refusal = refusalFor(dir);
+      assert.strictEqual(typeof refusal, 'string', 'uninstall preflight must refuse');
+      assert.ok(refusal.includes(file), refusal);
+      assert.match(refusal, reason);
+
+      assert.throws(() => removeCodexHooksJsonEvent(dir, 'SessionStart'), reason);
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), content, 'uninstall must not rewrite the file');
+    });
+  }
+
+  test('install preserves another user key next to the managed hooks', () => {
+    const file = path.join(dir, 'hooks.json');
+    fs.writeFileSync(file, '{"a":1}\n');
+
+    reconcileCodexHooksJsonEvent(dir, 'SessionStart', { managedCommand: 'node gsd-check-update.js' });
+
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.strictEqual(parsed.a, 1);
+    assert.strictEqual(parsed.hooks.SessionStart.length, 1);
+    assert.strictEqual(parsed.hooks.SessionStart[0].hooks[0].command, 'node gsd-check-update.js');
+  });
+
+  test('valid shapes draw no shape refusal', () => {
+    const file = path.join(dir, 'hooks.json');
+    for (const content of ['{"a":1}\n', '{"hooks":{"SessionStart":[]}}\n', '{"SessionStart":[]}\n', '{}']) {
+      fs.writeFileSync(file, content);
+      assert.strictEqual(codexHooksJsonShapeRefusal(dir, EVENTS), null, content);
+      assert.strictEqual(refusalFor(dir), null, content);
+    }
+  });
+
+  test('uninstall strip on a plain {"a":1} file writes nothing and keeps the key', () => {
+    const file = path.join(dir, 'hooks.json');
+    fs.writeFileSync(file, '{"a":1}\n');
+
+    const result = removeCodexHooksJsonEvent(dir, 'SessionStart');
+
+    assert.strictEqual(result.wrote, false);
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), '{"a":1}\n');
+  });
 });

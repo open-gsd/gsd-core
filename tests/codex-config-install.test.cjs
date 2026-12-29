@@ -3643,10 +3643,22 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
     }
   });
 
-  test('uninstall does not throw on an unmodeled hooks.json event-value shape', () => {
+  // #7671: a GSD event that is not a list is a shape GSD cannot read in full, so the
+  // uninstall preflight refuses whole (no throw, exit code 1, hooks.json unchanged)
+  // instead of the strip coercing it away. This in-process uninstall sets
+  // process.exitCode, which the test must hand back so the file's process exits clean.
+  test('uninstall on an unmodeled hooks.json event-value shape refuses whole, without throwing (#7671)', () => {
     runCodexInstall(codexHome);
-    fs.writeFileSync(hooksJsonPath(codexHome), JSON.stringify({ hooks: { Stop: 'not-an-array' } }, null, 2) + '\n', 'utf8');
-    assert.doesNotThrow(() => runCodexUninstall(codexHome));
+    const content = JSON.stringify({ hooks: { Stop: 'not-an-array' } }, null, 2) + '\n';
+    fs.writeFileSync(hooksJsonPath(codexHome), content, 'utf8');
+    const savedExitCode = process.exitCode;
+    try {
+      assert.doesNotThrow(() => runCodexUninstall(codexHome));
+      assert.strictEqual(process.exitCode, 1, 'the refusal sets exit code 1');
+      assert.strictEqual(fs.readFileSync(hooksJsonPath(codexHome), 'utf8'), content, 'hooks.json unchanged byte for byte');
+    } finally {
+      process.exitCode = savedExitCode;
+    }
   });
 
   test('property: reconcileCodexHooksJsonEvent never removes a non-managed-shape command', () => {

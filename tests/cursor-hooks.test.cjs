@@ -54,6 +54,8 @@ const {
   isManagedCursorHookEntry,
   buildCursorHookEntry,
   removeCursorHooksJson,
+  cursorHooksJsonRemovalRefusal,
+  cursorHooksJsonInstallPreflight,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
 const {
@@ -358,6 +360,121 @@ describe('removeCursorHooksJson', () => {
     const hookTable = parsed.hooks && typeof parsed.hooks === 'object' ? parsed.hooks : parsed;
     assert.equal(hookTable.sessionStart.length, 1);
     assert.equal(hookTable.sessionStart[0].command, '/user/session.sh');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #7671: a hooks.json GSD cannot read in full is left byte for byte unchanged
+// (install and uninstall say so naming the file), and uninstall keeps a file
+// that still holds a user key. Cursor's own "version": 1 alone is not user
+// content, so a GSD-only file is still removed.
+// ---------------------------------------------------------------------------
+describe('#7671 — unrecognized Cursor hooks.json shapes are refused unchanged', () => {
+  const SRC_ROOT = path.join(__dirname, '..');
+  const managed = { sessionStart: managedEntry('/node /path/gsd-cursor-session-start.js') };
+
+  const refusedShapes = [
+    ['[1]\n', /does not hold a JSON object/],
+    ['{"a":1,"hooks":"x"}\n', /"hooks" value that is not a JSON object/],
+    ['{"a":1,"hooks":{"sessionStart":{"command":"echo mine"}}}\n', /"sessionStart" event/],
+    ['{"sessionStart":{"command":"echo mine"}}\n', /"sessionStart" event/],
+  ];
+
+  for (const [content, reason] of refusedShapes) {
+    test(`install and uninstall leave ${content.trim()} byte for byte unchanged`, (t) => {
+      const dir = createTempDir();
+      t.after(() => cleanup(dir));
+      const hooksJsonPath = path.join(dir, 'hooks.json');
+      fs.writeFileSync(hooksJsonPath, content);
+
+      assert.throws(() => reconcileCursorHooksJson(hooksJsonPath, managed), reason);
+      assert.equal(fs.readFileSync(hooksJsonPath, 'utf8'), content, 'install reconcile must not rewrite the file');
+
+      assert.throws(() => cursorHooksJsonInstallPreflight(dir, SRC_ROOT), reason);
+      assert.equal(fs.readFileSync(hooksJsonPath, 'utf8'), content, 'install preflight must not rewrite the file');
+
+      const refusal = cursorHooksJsonRemovalRefusal(dir);
+      assert.equal(typeof refusal, 'string', 'uninstall preflight must refuse');
+      assert.ok(refusal.includes(hooksJsonPath), refusal);
+      assert.match(refusal, reason);
+
+      assert.throws(() => removeCursorHooksJson(dir), reason);
+      assert.equal(fs.readFileSync(hooksJsonPath, 'utf8'), content, 'uninstall must not rewrite or delete the file');
+    });
+  }
+
+  test('install preserves another user key next to the managed hooks', (t) => {
+    const dir = createTempDir();
+    t.after(() => cleanup(dir));
+    const hooksJsonPath = path.join(dir, 'hooks.json');
+    fs.writeFileSync(hooksJsonPath, '{"a":1}\n');
+
+    reconcileCursorHooksJson(hooksJsonPath, managed);
+
+    const parsed = readHooksJson(dir);
+    assert.equal(parsed.a, 1);
+    assert.equal(parsed.version, 1);
+    assert.equal(parsed.hooks.sessionStart.length, 1);
+    assert.ok(isManagedCursorHookEntry(parsed.hooks.sessionStart[0]));
+  });
+
+  test('uninstall keeps a file holding another user key', (t) => {
+    const dir = createTempDir();
+    t.after(() => cleanup(dir));
+    const hooksJsonPath = path.join(dir, 'hooks.json');
+    fs.writeFileSync(hooksJsonPath, makeHooksJson({
+      a: 1,
+      version: 1,
+      hooks: { sessionStart: [managedEntry('/node /gsd-cursor-session-start.js')] },
+    }));
+
+    removeCursorHooksJson(dir);
+
+    assert.ok(fs.existsSync(hooksJsonPath), 'hooks.json must remain (user key present)');
+    const parsed = readHooksJson(dir);
+    assert.equal(parsed.a, 1);
+    assert.equal(parsed.hooks.sessionStart, undefined, 'managed entry is removed');
+  });
+
+  test('uninstall of a plain {"a":1} file keeps the file and its key', (t) => {
+    const dir = createTempDir();
+    t.after(() => cleanup(dir));
+    const hooksJsonPath = path.join(dir, 'hooks.json');
+    fs.writeFileSync(hooksJsonPath, '{"a":1}\n');
+
+    removeCursorHooksJson(dir);
+
+    assert.ok(fs.existsSync(hooksJsonPath), 'hooks.json must remain (user key present)');
+    assert.equal(readHooksJson(dir).a, 1);
+  });
+
+  test('uninstall still removes a file holding only Cursor version and GSD hooks', (t) => {
+    const dir = createTempDir();
+    t.after(() => cleanup(dir));
+    const hooksJsonPath = path.join(dir, 'hooks.json');
+    fs.writeFileSync(hooksJsonPath, '{"version":1}\n');
+
+    removeCursorHooksJson(dir);
+
+    assert.equal(fs.existsSync(hooksJsonPath), false, 'version alone is not user content');
+  });
+
+  test('legacy top-level event lists are still lifted under hooks', (t) => {
+    const dir = createTempDir();
+    t.after(() => cleanup(dir));
+    const hooksJsonPath = path.join(dir, 'hooks.json');
+    fs.writeFileSync(hooksJsonPath, makeHooksJson({
+      sessionStart: [userEntry('/user/session.sh')],
+    }));
+
+    reconcileCursorHooksJson(hooksJsonPath, managed);
+
+    const parsed = readHooksJson(dir);
+    assert.equal(parsed.sessionStart, undefined, 'legacy key is lifted, not left at the top level');
+    assert.equal(parsed.version, 1);
+    assert.equal(parsed.hooks.sessionStart.length, 2, 'user entry kept, managed appended');
+    assert.equal(parsed.hooks.sessionStart[0].command, '/user/session.sh');
+    assert.ok(isManagedCursorHookEntry(parsed.hooks.sessionStart[1]));
   });
 });
 

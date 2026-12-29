@@ -62,6 +62,8 @@ const {
   reconcileWindsurfHooksJson,
   writeWindsurfHooksJson,
   removeWindsurfHooksJson,
+  windsurfHooksJsonRemovalRefusal,
+  windsurfHooksJsonInstallPreflight,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
 const HOOKS_DIR = path.join(__dirname, '..', 'hooks');
@@ -408,6 +410,89 @@ describe('reconcileWindsurfHooksJson / removeWindsurfHooksJson', () => {
     const written = JSON.parse(fs.readFileSync(hooksJsonPath, 'utf8'));
     assert.equal(written.hooks.pre_write_code.length, 1);
     assert.equal(written.hooks.pre_write_code[0].command, 'echo user-write-hook');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #7671: a hooks.json GSD cannot read in full is left byte for byte unchanged
+// (install and uninstall say so naming the file), and uninstall keeps a file
+// that still holds a user key.
+// ---------------------------------------------------------------------------
+describe('#7671 — unrecognized Windsurf hooks.json shapes are refused unchanged', () => {
+  const SRC_ROOT = path.join(__dirname, '..');
+  const managed = { pre_write_code: { command: 'node /gsd/pre-write.js', [GSD_WINDSURF_HOOK_MARKER]: true } };
+
+  const refusedShapes = [
+    ['[1]\n', /does not hold a JSON object/],
+    ['{"a":1,"hooks":"x"}\n', /"hooks" value that is not a JSON object/],
+    ['{"hooks":{"pre_write_code":{"command":"echo mine"}}}\n', /"pre_write_code" event/],
+    ['{"pre_write_code":{"command":"echo mine"}}\n', /"pre_write_code" event/],
+  ];
+
+  for (const [content, reason] of refusedShapes) {
+    test(`install and uninstall leave ${content.trim()} byte for byte unchanged`, (t) => {
+      const dir = createTempDir('gsd-windsurf-7671-');
+      t.after(() => cleanup(dir));
+      const hooksJsonPath = path.join(dir, 'hooks.json');
+      fs.writeFileSync(hooksJsonPath, content);
+
+      assert.throws(() => reconcileWindsurfHooksJson(hooksJsonPath, managed), reason);
+      assert.equal(fs.readFileSync(hooksJsonPath, 'utf8'), content, 'install reconcile must not rewrite the file');
+
+      assert.throws(() => windsurfHooksJsonInstallPreflight(dir, SRC_ROOT), reason);
+      assert.equal(fs.readFileSync(hooksJsonPath, 'utf8'), content, 'install preflight must not rewrite the file');
+
+      const refusal = windsurfHooksJsonRemovalRefusal(dir);
+      assert.equal(typeof refusal, 'string', 'uninstall preflight must refuse');
+      assert.ok(refusal.includes(hooksJsonPath), refusal);
+      assert.match(refusal, reason);
+
+      assert.throws(() => removeWindsurfHooksJson(dir), reason);
+      assert.equal(fs.readFileSync(hooksJsonPath, 'utf8'), content, 'uninstall must not rewrite or delete the file');
+    });
+  }
+
+  test('install preserves another user key next to the managed hooks', (t) => {
+    const dir = createTempDir('gsd-windsurf-7671-');
+    t.after(() => cleanup(dir));
+    const hooksJsonPath = path.join(dir, 'hooks.json');
+    fs.writeFileSync(hooksJsonPath, '{"a":1}\n');
+
+    reconcileWindsurfHooksJson(hooksJsonPath, managed);
+
+    const written = JSON.parse(fs.readFileSync(hooksJsonPath, 'utf8'));
+    assert.equal(written.a, 1);
+    assert.equal(written.hooks.pre_write_code.length, 1);
+    assert.ok(isManagedWindsurfHookEntry(written.hooks.pre_write_code[0]));
+  });
+
+  test('uninstall keeps a file holding another user key', (t) => {
+    const dir = createTempDir('gsd-windsurf-7671-');
+    t.after(() => cleanup(dir));
+    const hooksJsonPath = path.join(dir, 'hooks.json');
+    fs.writeFileSync(hooksJsonPath, JSON.stringify({
+      a: 1,
+      hooks: { pre_write_code: [{ command: 'node /gsd/pre-write.js', [GSD_WINDSURF_HOOK_MARKER]: true }] },
+    }, null, 2) + '\n');
+
+    removeWindsurfHooksJson(dir);
+
+    assert.ok(fs.existsSync(hooksJsonPath), 'hooks.json must remain (user key present)');
+    const written = JSON.parse(fs.readFileSync(hooksJsonPath, 'utf8'));
+    assert.equal(written.a, 1);
+    assert.equal(written.hooks, undefined, 'managed entries are removed');
+  });
+
+  test('uninstall of a plain {"a":1} file keeps the file and its key', (t) => {
+    const dir = createTempDir('gsd-windsurf-7671-');
+    t.after(() => cleanup(dir));
+    const hooksJsonPath = path.join(dir, 'hooks.json');
+    fs.writeFileSync(hooksJsonPath, '{"a":1}\n');
+
+    removeWindsurfHooksJson(dir);
+
+    assert.ok(fs.existsSync(hooksJsonPath), 'hooks.json must remain (user key present)');
+    assert.equal(JSON.parse(fs.readFileSync(hooksJsonPath, 'utf8')).a, 1);
   });
 });
 
