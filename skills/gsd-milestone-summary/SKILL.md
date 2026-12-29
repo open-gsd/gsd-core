@@ -16,10 +16,10 @@ allowed-tools:
 The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
 
 <objective>
-Generate a structured milestone summary for team onboarding and project review. Reads completed milestone artifacts (ROADMAP, REQUIREMENTS, CONTEXT, SUMMARY, VERIFICATION files) and produces a human-friendly overview of what was built, how, and why.
+Generate a structured milestone summary for team onboarding and project review. Read completed milestone artifacts (`ROADMAP.md`, `REQUIREMENTS.md`, `CONTEXT.md`, `SUMMARY.md`, and `VERIFICATION.md` files). Produce a clear overview of what was built, how it was built, and why.
 
-Purpose: Enable new team members to understand a completed project by reading one document and asking follow-up questions.
-Output: MILESTONE_SUMMARY written to `.planning/reports/`, presented inline, optional interactive Q&A.
+Purpose: Enable new team members to understand a completed project by reading a single document and asking follow-up questions.
+Output: Write `MILESTONE_SUMMARY-v{version}.md` to `.planning/reports/`, present it inline, and offer optional interactive Q&A.
 </objective>
 
 <execution_context>
@@ -37,19 +37,19 @@ Output: MILESTONE_SUMMARY written to `.planning/reports/`, presented inline, opt
 - `{planning_root}/phases/*-*/` (SUMMARY.md, VERIFICATION.md, CONTEXT.md, RESEARCH.md)
 
 **User input:**
-- Version: the `<arguments>` block (optional — defaults to current/latest milestone)
+- Version: the `<arguments>` block (optional; defaults to the current or latest milestone).
 </context>
 
 <process>
-Execute end-to-end.
+Execute the milestone-summary workflow end-to-end.
 </process>
 
 <success_criteria>
-- Milestone version resolved (from args, STATE.md, or archive scan)
-- All available artifacts read (ROADMAP, REQUIREMENTS, CONTEXT, SUMMARY, VERIFICATION, RESEARCH, RETROSPECTIVE)
-- Summary document written to `.planning/reports/MILESTONE_SUMMARY-v{version}.md`
-- All 7 sections generated (Overview, Architecture, Phases, Decisions, Requirements, Tech Debt, Getting Started)
-- Summary presented inline to user
-- Interactive Q&A offered
-- STATE.md updated
+- Milestone version is resolved (from arguments, `STATE.md`, or archive scan).
+- All available artifacts are read (`ROADMAP.md`, `REQUIREMENTS.md`, `CONTEXT.md`, `SUMMARY.md`, `VERIFICATION.md`, `RESEARCH.md`, and `RETROSPECTIVE.md`).
+- Summary document is written to `.planning/reports/MILESTONE_SUMMARY-v{version}.md`.
+- All seven sections are generated (Overview, Architecture, Phases, Decisions, Requirements, Tech Debt, and Getting Started).
+- Summary is presented inline to the user.
+- Interactive Q&A is offered.
+- `STATE.md` is updated.
 </success_criteria>

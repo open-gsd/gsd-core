@@ -19,7 +19,7 @@ GSD reads the phase's `SUMMARY.md` files, extracts user-observable deliverables,
 
 You never need to categorise severity — GSD infers it from your words ("crashes" → blocker, "doesn't work" → major, "looks off" → cosmetic).
 
-Progress is written to `.planning/phases/01-<name>/01-UAT.md` and survives a `/clear`. Each answer is written to the file as you give it, so an interrupted session loses nothing: re-run `/gsd-verify-work 1` and GSD offers to resume at the next pending test.
+Progress is written to `.planning/phases/01-<name>/01-UAT.md` and survives a `/clear`. Each answer is written to the file as you give it, so an interrupted session loses nothing. Re-run `/gsd-verify-work 1` and GSD offers to resume at the next pending test.
 
 ---
 

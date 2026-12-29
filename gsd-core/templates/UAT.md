@@ -169,7 +169,7 @@ blocked: [N]
 **During testing:**
 - Present test from Current Test section
 - User responds with pass confirmation or issue description
-- Infer the outcome (and an issue's severity), then run `uat.record-result`: it writes the test's result, its Gaps or Deferred Follow-Ups entry, the Summary counts and Current Test (the next pending test)
+- Infer the outcome (and an issue's severity), then run `uat.record-result`. It writes the test's result, its Gaps or Deferred Follow-Ups entry, the Summary counts and Current Test (the next pending test)
 
 **On completion:**
 - status → "complete"
