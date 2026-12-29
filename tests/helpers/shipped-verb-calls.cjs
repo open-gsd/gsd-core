@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * Every call of a `gsd-tools` verb of the #6088 families that the shipped markdown
- * and the documentation make, as the argv the router would see. Words are split by
- * the shell tokenizer of shipped-command-scan.cjs; variables and placeholders get a
- * neutral value.
+ * Every call of a `gsd-tools` verb that the documentation and the capabilities
+ * make, as the argv the router would see. The other shipped texts are read by
+ * lint-shipped-contract. Words are split by the shell tokenizer of
+ * shipped-command-scan.cjs; variables and placeholders get a neutral value.
  */
 
 const fs = require('node:fs');
@@ -12,23 +12,23 @@ const path = require('node:path');
 const { tokenize, bareCommandName } = require('../../scripts/lib/shipped-command-scan.cjs');
 const { CLI_SURFACE, GLOBAL_FLAGS } = require('../../gsd-core/bin/lib/cli-surface.cjs');
 
-const ROOTS = ['gsd-core', 'agents', 'commands', 'skills', 'capabilities', 'docs'];
+const ROOTS = ['docs', 'capabilities'];
 // Records of what was decided or found, not instructions to run.
 const NOT_INSTRUCTIONS_RE = /^docs\/(?:adr|research)\/|(?:^|\/)CHANGELOG\.md$/;
-const FAMILIES = new Set([
-  'init', 'state', 'phase', 'phases', 'roadmap', 'verify', 'validate', 'verification', 'milestone', 'audit-open', 'audit-uat',
-  // The five orchestration and gate families (#6089).
-  'quick-batch', 'claude-orchestration', 'refactor', 'graphify', 'check',
-  // The families declared last (#6090).
-  'agent', 'capability', 'eval', 'git', 'intel', 'planning', 'requirements', 'task', 'windows', 'worktree',
-]);
-// Verbs without a subcommand (#6090): the word after the name is an argument, or there is none.
-const SINGLE_WORD_VERBS = new Set([
-  'docs-init', 'estimate-calibrate', 'estimate-calibration', 'estimate-check', 'extract-messages', 'from-gsd2',
-  'gap-analysis', 'generate-claude-md', 'generate-claude-profile', 'generate-dev-preferences', 'generate-slug',
-  'profile-questionnaire', 'profile-sample', 'run-with-timeout', 'scan-sessions', 'skill-manifest', 'smart-entry',
-  'write-profile',
-]);
+const VERBS = Object.keys(CLI_SURFACE);
+// The first words of the verbs that take a subcommand, and the verbs that take none.
+const FAMILIES = new Set(VERBS.filter((verb) => verb.includes('.')).map((verb) => verb.split('.')[0]));
+const SINGLE_WORD_VERBS = new Set(VERBS.filter((verb) => !verb.includes('.')));
+
+/**
+ * The registry key of a call: `capability trust list` has three words, most verbs
+ * two or one. `progress` takes its format as the second word, and its router reads
+ * every one with the spec of `progress bar`.
+ */
+function registryKey(argv) {
+  const key = [3, 2, 1].map((n) => argv.slice(0, n).join('.')).find((name) => Object.hasOwn(CLI_SURFACE, name));
+  return key ?? (argv[0] === 'progress' ? 'progress.bar' : undefined);
+}
 const BINARY_RE = /^(?:gsd_run|gsd-sdk|(?:.*[/\\])?gsd-tools(?:\.cjs)?|\$\{?GSD_(?:TOOLS|SDK)\}?)$/;
 // A bare unquoted variable named like a bundle of flags expands to flags or to nothing.
 const FLAG_BUNDLE_RE = /^\$\{?[A-Za-z_]*(?:FLAGS?|OPTS?|PARAM|FLAG_ARG)\}?$/;
@@ -163,7 +163,7 @@ function argvAfter(line, tokens, at) {
     if (token.redir) continue;
     const { quoted, value } = word(line, token);
     // In a diagram, what follows an arrow says what the call gives back.
-    if (value === '→' || value === '◄──') break;
+    if (value === '→' || value === '←' || value === '◄──') break;
     if (bundleName(line, token) !== null) continue;
     if (value !== '' || quoted) argv.push(neutral(value));
   }
@@ -245,7 +245,7 @@ function callsInLine(line) {
     }
     if (!FAMILIES.has(argv[0])) return;
     // In prose, `init`, `init *`, `init <workflow>` and `state update/patch` name a family, not a call.
-    if (!argv[0].startsWith('audit-') && !/^(?:--)?[a-z][a-z-]*$/.test(argv[1] ?? '')) return;
+    if (!/^(?:--)?[a-z][a-z-]*$/.test(argv[1] ?? '')) return;
     found.push({ argv, source: line.trim() });
   });
   return found;
@@ -260,11 +260,14 @@ const callsIn = (source) => commandLines(source).flatMap(callsInLine);
  */
 function mentionsIn(line) {
   const argv = routerArgv(argvAfter(line, tokenize(line), -1));
-  const oneWord = SINGLE_WORD_VERBS.has(argv[0]) || argv[0]?.startsWith('audit-');
-  const declared = oneWord ? Object.hasOwn(CLI_SURFACE, argv[0]) : FAMILIES.has(argv[0]) && Object.hasOwn(CLI_SURFACE, `${argv[0]}.${argv[1]}`);
+  // Without the binary, `progress --next` names the slash command, so only a registry name counts.
+  const declared = [3, 2, 1].some((n) => Object.hasOwn(CLI_SURFACE, argv.slice(0, n).join('.')));
   if (!declared || !argv.some((token) => token.startsWith('--'))) return [];
   return [{ argv, source: line.trim() }];
 }
+
+/** A verb with no argument after it names the verb, as a diagram or a sentence does; it is no call. */
+const namesVerb = (argv) => argv.join('.') === registryKey(argv);
 
 /**
  * The line once per literal value of each bundle variable in it, and the names of the
@@ -301,7 +304,8 @@ function shippedVerbCalls(root) {
     const file = path.relative(root, path_).replace(/\\/g, '/');
     const document = fs.readFileSync(path_, 'utf8');
     for (const segment of segments(document)) {
-      const add = (found, variant) => calls.push(...found.map((c) => ({ file, line: segment.line, ...c, variant })));
+      const add = (found, variant) => calls.push(...found.map((c) => (
+        { file, line: segment.line, ...c, variant, mention: namesVerb(c.argv) })));
       const lines = commandLines(segment.text);
       if (!lines.some((line) => callsInLine(line).length > 0)) {
         if (file.startsWith('docs/')) calls.push(...lines.flatMap(mentionsIn).map((c) => ({ file, line: segment.line, ...c, variant: false, mention: true })));
@@ -321,4 +325,4 @@ function shippedVerbCalls(root) {
   return { calls, unresolved: [...unresolved].sort() };
 }
 
-module.exports = { shippedVerbCalls, segments, routerArgv, SINGLE_WORD_VERBS };
+module.exports = { shippedVerbCalls, registryKey };

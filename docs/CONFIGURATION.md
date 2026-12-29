@@ -1805,7 +1805,7 @@ ladder (#3531) answers for tiered agents before `effort.default` is consulted â€
 agents follow the session, set `effort.routing_tier_defaults` (per tier, or all three) or the
 agent's `agent_overrides` entry to `"inherit"`. `query resolve-execution` shows both views.
 
-`query resolve-execution --json` reports two effort views ([#3534](https://github.com/open-gsd/gsd-core/issues/3534)):
+`query resolve-execution <agent>` reports two effort views ([#3534](https://github.com/open-gsd/gsd-core/issues/3534)):
 `effort` is the **resolved** config-cascade value; `effort_effective` is what the installed
 agent will actually run at â€” read from the installed agent's `effort:` frontmatter for the
 claude runtime (`effort_effective_source: "frontmatter"`), reported as `"inherit"` when the

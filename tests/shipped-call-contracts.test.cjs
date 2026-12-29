@@ -883,7 +883,7 @@ describe('#6055 the call rules read call-site values and inline code (matrix 10-
   });
 
   test('row 11: an empty call-site value is not passed, another verb may take one', (t) => {
-    for (const empty of ['--phase-dir ""', "--phase-dir ''", '--phase-dir=""']) {
+    for (const empty of ['--phase-dir ""', "--phase-dir ''"]) {
       assert.deepEqual(lint(t, gate(`${passed('phase-dir')} ${empty}`)), ['R3 missing_required_input 2'], empty);
     }
     assert.deepEqual(lint(t, 'gsd_run query config-get x --default ""'), []);
@@ -935,10 +935,12 @@ describe('#6055 a call-site value, an ellipsis and a call outside code (matrix 1
       assert.deepEqual(lint(t, `${call} ${bad}`), R3, bad);
     }
     assert.deepEqual(lint(t, `gsd_run query check predicate --predicate p --phase-dir ${IDS}`), R3);
-    for (const ok of ['--phase-dir "${PHASE_DIR}"', '--phase-dir="$PHASE_DIR"', '--phase-dir "{phase_dir}"',
+    for (const ok of ['--phase-dir "${PHASE_DIR}"', '--phase-dir "{phase_dir}"',
       '--phase-dir {phase_dir}', '--phase-dir "<phase_dir>"', '--phase-dir "$(ls -d x)"']) {
       assert.deepEqual(lint(t, `${call} ${ok}`), [], ok);
     }
+    // The CLI takes no `=` form of this flag.
+    assert.deepEqual(lint(t, `${call} --phase-dir="$PHASE_DIR"`), ['R2 unknown_flag 2']);
   });
 
   test('row 16: only a whole word that is an ellipsis counts, and after a flag it is that flag\'s value', (t) => {
@@ -948,7 +950,7 @@ describe('#6055 a call-site value, an ellipsis and a call outside code (matrix 1
     assert.deepEqual(short(findings(t, create(elided))), ['R3 missing_required_input 1']);
     assert.deepEqual(findings(t, create(`--root ... ${elided}`)), []);
     assert.deepEqual(findings(t, create('--agent-id a ...')), []);
-    assert.deepEqual(short(findings(t, span('gsd_run query find-phase \'{"a":"..."}\' --nope x'))), ['R2 unknown_flag 1']);
+    assert.deepEqual(short(findings(t, span('gsd_run query verify plan-structure \'{"a":"..."}\' --nope x'))), ['R2 unknown_flag 1']);
   });
 
   test('row 10: a verb with call-site flags is judged wherever a line writes the call', (t) => {
@@ -993,7 +995,7 @@ describe('#6055 a sentence is no call, and a quoted value is what the shell pass
       '"$(echo \')\')$(x)"']) {
       assert.deepEqual(found(t, gate(bad)), R3, bad);
     }
-    assert.deepEqual(found(t, fence(`${call} --phase-dir='$PHASE_DIR'`)), R3);
+    assert.deepEqual(found(t, fence(`${call} --phase-dir='$PHASE_DIR'`)), [...R3, 'R2 unknown_flag']);
     for (const ok of ['"${PHASE_DIR}"', '"$PHASE_DIR"', '"$(pwd)"', '"$(echo \')\')"', '"$(echo ")")"']) {
       assert.deepEqual(found(t, gate(ok)), [], ok);
     }
@@ -1046,5 +1048,72 @@ describe('#6055 the deleted scans are gone from lint:ci', () => {
       return nested ? reached(nested) : [part.trim()];
     });
     assert.equal(reached('lint:ci').filter((part) => part === 'node scripts/lint-shipped-contract.cjs').length, 1);
+  });
+});
+
+describe('#7854 the CLI\'s parser judges a shipped call (matrix 1-12)', () => {
+  const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+  const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
+
+  const rows = [
+    ['row 1: a flag that a substitution echoes', 'r2-flag-from-substitution.md', 'R2 unknown_flag 4'],
+    ['row 2: a flag that a variable holds', 'r2-flag-from-variable.md', 'R2 unknown_flag 5'],
+    ['row 3: a surplus word', 'r2-surplus-word.md', 'R2 surplus_word 4'],
+    ['row 4: a flag without its value', 'r3-flag-without-value.md', 'R3 missing_required_input 4'],
+  ];
+  for (const [label, name, finding] of rows) {
+    test(label, (t) => assert.deepEqual(short(findings(t, fixture(name))), [finding]));
+  }
+
+  test('rows 5 and 6 (#7824): the lint and the parser refuse the same words', (t) => {
+    // The words as a shell text and as the argv the shell makes of them.
+    const cases = [
+      ['', []],
+      ['--phase 1', ['--phase', '1']],
+      ['--phase=1', ['--phase=1']],
+      ['--phase "a b"', ['--phase', 'a b']],
+      ['--phase "--x"', ['--phase', '--x']],
+      ["--rationale '--force is gone'", ['--rationale', '--force is gone']],
+      ['--nope', ['--nope']],
+      ['--nope=v', ['--nope=v']],
+      ['"--nope is gone"', ['--nope is gone']],
+      ['word', ['word']],
+    ];
+    const base = ['state', 'add-decision', '--summary', 's'];
+    const found = findings(t, fence(...cases.map(([text]) => `gsd_run query state.add-decision --summary s ${text}`)));
+    cases.forEach(([text, words], i) => {
+      const refused = !parseNamedArgs([...base, ...words], CLI_SURFACE['state.add-decision']).ok;
+      assert.equal(found.some((f) => f.line === i + 2), refused, `state.add-decision ${text}`);
+    });
+  });
+
+  test('row 7: words the CLI takes are no finding', (t) => {
+    assert.deepEqual(lint(t,
+      'gsd_run query config-set k "--auto"',
+      'gsd_run query state patch --a 1 b 2',
+      'gsd_run run-with-timeout 5 x --y',
+      'gsd_run run-with-timeout 5 -- x --y'), []);
+  });
+
+  test('row 8: an unquoted variable passes each literal the file gives it', (t) => {
+    const clear = (value) => lint(t, `K=""; K="${value}"`, 'gsd_run lane-evidence-clear "$R" $K');
+    assert.deepEqual(clear('--keep-auto'), []);
+    assert.deepEqual(clear('--nope'), ['R2 unknown_flag 3']);
+  });
+
+  test('rows 9 and 10: an unknown value is one word, a bundle or an ellipsis leaves the count unjudged', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query find-phase $X'), []);
+    assert.deepEqual(lint(t,
+      'gsd_run lane-evidence-clear "$@"',
+      'gsd_run query phase-plan-index $ARGS',
+      'gsd_run query roadmap.analyze ...'), []);
+  });
+
+  test('row 11: one unknown flag is one finding', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query roadmap.analyze --nope v'), ['R2 unknown_flag 2']);
+  });
+
+  test('row 12: a refused line with a scan-ignore marker is no finding', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query roadmap.analyze --nope # gsd-scan-ignore: #7854'), []);
   });
 });
