@@ -1515,13 +1515,16 @@ printed as `file:line: rule reason: detail`.
 
 **R1 to R3b, `gsd-tools` calls in shell fences.** Each call is compared with
 [`docs/CLI-SURFACE-MANIFEST.json`](docs/CLI-SURFACE-MANIFEST.json), which is generated from
-`src/cli-surface.cts`.
+`src/cli-surface.cts`, and its words are given to the parser that `gsd-tools` itself uses. An unquoted
+variable counts as each literal value the file assigns to it.
 
 | Reason | Fix |
 |---|---|
 | `unknown_verb` | Use a verb the manifest lists. |
-| `unknown_flag` | Use a flag of that verb, or declare it ([how to](docs/how-to/declare-a-gsd-tools-flag.md)). Before the verb only the global flags exist. |
-| `missing_required_input` | Pass the flag or the positional words the message names. |
+| `unknown_flag` | Use a flag of that verb, or declare it ([how to](docs/how-to/declare-a-gsd-tools-flag.md)). Before the verb only the global flags exist. Write `--flag value` where the verb does not take `--flag=value`. |
+| `surplus_word` | Remove the word: the verb takes no further one. An optional argument goes into the sentence beside the fence, not in `[…]` into the command. |
+| `refused_call` | Pass a flag once that the verb takes once. |
+| `missing_required_input` | Pass the flag, its value or the positional words the message names. |
 | `missing_workstream_forward` | The file holds a workstream and the verb depends on it: pass it as shown below. |
 | `unbound_workstream_forward` | The fence expands `GSD_WS`, or another name it does not take from it, without the variable being set: add the guard below before the first use, or set it from a value at the top level of this block (for a condition: `GSD_WS="${N:+--ws $N}"`). `GSD_WS=""`, `GSD_WS="${GSD_WS:-}"` and `${GSD_WS:=}` set nothing, and the last assignment before the call decides. |
 | `unstripped_workstream_forward` | `GSD_WS` holds `--ws <name>`, and the form passes all of it as the name, so the call always fails: strip it as shown below. |

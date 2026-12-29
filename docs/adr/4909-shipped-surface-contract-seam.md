@@ -228,4 +228,11 @@ The D6 table states what was deleted and what stays.
 - `tests/command-contract.test.cjs`, that every workflow path a command names exists: R6 does not report a parent-relative path such as `execute-phase/steps/x.md`.
 - `tests/phase-arg-derivation.test.cjs`, that the named workflows assign `PHASE_ARG`: R4 judges the form of an assignment and the reads of a value, not that a given file keeps its line.
 
-CALLS-HALF
+**R2 and R3: the CLI's own parser is the judge.** `scripts/shipped-calls.cjs` turns the words of a shipped call into the argument lists the shell can make of them and gives each to `parseNamedArgs` with the verb's entry of `CLI_SURFACE`. It no longer restates what a flag is or which words a verb takes. What follows from that:
+
+- `--flag=value` passes only where the CLI takes that form; D4 calls the two forms the same flag.
+- An unquoted variable passes each literal value the file assigns to it, and a flag echoed by a command substitution is read. A bundle (`"$@"`, `$ARGS`) or a variable without a literal value still hides what it holds.
+- `surplus_word` (R2) is a word the verb does not take, `refused_call` (R2) a flag given twice that the verb takes once. A flag without its value is `missing_required_input` (R3).
+- In prose without backticks, surplus words are not judged: the sentence goes on after the call.
+
+**D6: the scan that was left.** `tests/helpers/shipped-verb-calls.cjs` judged `gsd-tools` calls in the texts that R1 to R3 read. It now reads only `docs/` and `capabilities/`, and takes its verbs from `CLI_SURFACE` instead of a list of its own.

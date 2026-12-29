@@ -267,7 +267,7 @@ describe('#3561 — /gsd-map-codebase --fast routes to a loadable workflow', () 
   });
 });
 
-// Rule R5 does not report a parent-relative path such as `execute-phase/steps/x.md`, so this stays.
+// Rule R6 does not report a parent-relative path such as `execute-phase/steps/x.md`, so this stays.
 describe('#3561 — every workflow path referenced by a command exists on disk', () => {
   for (const { name, full } of commandFiles) {
     test(`${name}: all workflowPathRefs paths exist on disk`, () => {
