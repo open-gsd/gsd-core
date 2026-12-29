@@ -3746,8 +3746,9 @@ function extractPhaseFieldLine(section: string, label: string): string | null {
  * at ~85 chars, so a single-line capture silently truncated every wrapped
  * Goal/Requirements. Stops at: another `**Field**` label line, a blank line,
  * or any heading. Wrapped lines are trimmed and joined with single spaces; a
- * single-line field is returned unchanged (trimmed). Returns null when the
- * label is absent, or has no value on its own line (#7593).
+ * single-line field is returned unchanged (trimmed). A lone `TBD` or `None`
+ * never wraps. Returns null when the label is absent, or has no value on its
+ * own line (#7593).
  */
 function extractPhaseFieldMultiline(section: string, label: string): string | null {
   // #2769 label shapes: `**X:**`, `**X**:`, and the spaced `**X** :`.
@@ -3765,6 +3766,8 @@ function extractPhaseFieldMultiline(section: string, label: string): string | nu
   const after = section.slice(startIdx + match[0].length);
   const firstLine = match[1].trim();
   if (!firstLine) return null;
+  // #7593: a placeholder alone on the label's line is the whole value, so the line below is not a continuation of it.
+  if (/^(?:TBD|None)$/i.test(firstLine)) return firstLine;
   // #4837 (isolated-review finding): the continuation loop's fence-stop check
   // only ever sees lines AFTER the label's own line — a fence opener on the
   // SAME line as the label (`**Requirements:** ```js`) was invisible to it,

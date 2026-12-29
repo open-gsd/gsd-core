@@ -1285,10 +1285,10 @@ interface ScopedTextList {
 
 /**
  * A bold-annotation line — `**Label:** …` (colon inside the bold run) or
- * `**Label**: …` (colon immediately after it). Matches `**Depends on:**`,
+ * `**Label**: …` (colon after it, also with a space between). Matches `**Depends on:**`,
  * `**Plans**:`, `**Goal:**`, and `**Cross-cutting constraints:**` alike.
  */
-const BOLD_ANNOTATION_LINE_RE = /^\*\*(?:[^*\n]*:[^*\n]*\*\*|[^*\n]*\*\*:)/;
+const BOLD_ANNOTATION_LINE_RE = /^\*\*(?:[^*\n]*:[^*\n]*\*\*|[^*\n]*\*\*[ \t]*:)/;
 
 /** The bare `Plans:` checklist header `cmdRoadmapAnnotateDependencies` emits. */
 const PLANS_CHECKLIST_HEADER_RE = /^plans:$/i;
