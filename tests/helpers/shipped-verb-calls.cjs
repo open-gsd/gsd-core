@@ -9,7 +9,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { tokenize, bareCommandName } = require('../../scripts/lib/shipped-command-scan.cjs');
+const { tokenize, bareCommandName, verbOfArgv } =require('../../scripts/lib/shipped-command-scan.cjs');
 const { CLI_SURFACE, GLOBAL_FLAGS } = require('../../gsd-core/bin/lib/cli-surface.cjs');
 
 const ROOTS = ['docs', 'capabilities'];
@@ -20,15 +20,8 @@ const VERBS = Object.keys(CLI_SURFACE);
 const FAMILIES = new Set(VERBS.filter((verb) => verb.includes('.')).map((verb) => verb.split('.')[0]));
 const SINGLE_WORD_VERBS = new Set(VERBS.filter((verb) => !verb.includes('.')));
 
-/**
- * The registry key of a call: `capability trust list` has three words, most verbs
- * two or one. `progress` takes its format as the second word, and its router reads
- * every one with the spec of `progress bar`.
- */
-function registryKey(argv) {
-  const key = [3, 2, 1].map((n) => argv.slice(0, n).join('.')).find((name) => Object.hasOwn(CLI_SURFACE, name));
-  return key ?? (argv[0] === 'progress' ? 'progress.bar' : undefined);
-}
+/** The registry key of a call, by the rule the lint uses. */
+const registryKey = (argv) => verbOfArgv(argv, (key) => Object.hasOwn(CLI_SURFACE, key))?.key;
 const BINARY_RE = /^(?:gsd_run|gsd-sdk|(?:.*[/\\])?gsd-tools(?:\.cjs)?|\$\{?GSD_(?:TOOLS|SDK)\}?)$/;
 // A bare unquoted variable named like a bundle of flags expands to flags or to nothing.
 const FLAG_BUNDLE_RE = /^\$\{?[A-Za-z_]*(?:FLAGS?|OPTS?|PARAM|FLAG_ARG)\}?$/;

@@ -1132,4 +1132,21 @@ describe('#7854 the CLI\'s parser judges a shipped call (matrix 1-12)', () => {
   test('row 12: a refused line with a scan-ignore marker is no finding', (t) => {
     assert.deepEqual(lint(t, 'gsd_run query roadmap.analyze --nope # gsd-scan-ignore: #7854'), []);
   });
+
+  test('each echo of a substitution is one of the words it may pass', (t) => {
+    for (const [a, b] of [['--nope', '--raw'], ['--raw', '--nope']]) {
+      assert.deepEqual(lint(t, `gsd_run query roadmap.analyze $([ 1 ] && echo ${a} || echo ${b})`), ['R2 unknown_flag 2'], a);
+    }
+  });
+
+  test('progress takes its format as the second word', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run progress json', 'gsd_run progress --json', 'gsd_run --raw progress --raw json',
+      'gsd_run progress bar', 'gsd_run progress'), []);
+    assert.deepEqual(lint(t, 'gsd_run progress json --nope'), ['R2 unknown_flag 2']);
+  });
+
+  test('a surplus word is shown as the text writes it', (t) => {
+    const [finding] = findings(t, fence('gsd_run query roadmap.analyze "$X"'));
+    assert.match(finding.detail, /takes no further word: "\$X"$/);
+  });
 });

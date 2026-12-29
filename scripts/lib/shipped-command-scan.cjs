@@ -633,7 +633,22 @@ const shellDashCPayloads = (str) => {
   return payloads;
 };
 
+/**
+ * The verb that `words` start with, as `{ key, used }`: the longest run of words
+ * that `has` knows. Null when there is none. The router of `progress` reads any
+ * second word as a format, so there the verb is `progress.bar` and `head` is the
+ * one word of it that the argv writes.
+ */
+function verbOfArgv(words, has) {
+  for (let used = Math.min(3, words.length); used > 0; used -= 1) {
+    const key = words.slice(0, used).join('.');
+    if (has(key)) return { key, used };
+  }
+  return words[0] === 'progress' ? { key: 'progress.bar', used: 1, head: ['progress'] } : null;
+}
+
 module.exports = {
+  verbOfArgv,
   bareCommandName,
   tokenize,
   shellDashCPayloads,
