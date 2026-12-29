@@ -18,11 +18,11 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 
 <context>
 **Flags:**
-- `--auto` — Automatic mode. After config questions, runs research → requirements → roadmap without further interaction. Expects idea document via @ reference.
+- `--auto` — Automatic mode. After configuration questions, runs research, requirements, and roadmap generation without further interaction. Expects an idea document via an `@` reference.
 </context>
 
 <objective>
-Initialize a new project through unified flow: questioning → research (optional) → requirements → roadmap.
+Initialize a new project through a unified flow: questioning, optional research, requirements, and roadmap.
 
 **Creates:**
 - `.planning/PROJECT.md` — project context
@@ -45,5 +45,5 @@ Initialize a new project through unified flow: questioning → research (optiona
 
 <process>
 Execute end-to-end.
-Preserve all workflow gates (validation, approvals, commits, routing).
+Preserve all workflow gates (validation, approvals, commits, and routing).
 </process>
