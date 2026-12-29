@@ -9,7 +9,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { tokenize, bareCommandName, verbOfArgv } =require('../../scripts/lib/shipped-command-scan.cjs');
+const { tokenize, bareCommandName, verbOfArgv } = require('../../scripts/lib/shipped-command-scan.cjs');
 const { CLI_SURFACE, GLOBAL_FLAGS } = require('../../gsd-core/bin/lib/cli-surface.cjs');
 
 const ROOTS = ['docs', 'capabilities'];
