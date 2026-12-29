@@ -101,13 +101,13 @@ describe('#6053 R3: every demanded input is passed (rows 6-11)', () => {
   const predicate = (flags) => `gsd_run query check.predicate --predicate '{}' ${flags}`;
 
   test('row 6 (#4483): check.predicate needs its three call-site flags', (t) => {
-    const noDir = findings(t, fence(predicate('--phase-number 1 --phase-req-ids A')));
+    const noDir = findings(t, fence(predicate('--phase-number {n} --phase-req-ids {ids}')));
     assert.deepEqual(short(noDir), ['R3 missing_required_input 2']);
     assert.match(noDir[0].detail, /--phase-dir/);
-    const noIds = findings(t, fence(predicate('--phase-dir d --phase-number 1')));
+    const noIds = findings(t, fence(predicate('--phase-dir {d} --phase-number {n}')));
     assert.deepEqual(short(noIds), ['R3 missing_required_input 2']);
     assert.match(noIds[0].detail, /--phase-req-ids/);
-    assert.deepEqual(lint(t, predicate('--phase-dir d --phase-number 1 --phase-req-ids A')), []);
+    assert.deepEqual(lint(t, predicate('--phase-dir {d} --phase-number {n} --phase-req-ids {ids}')), []);
   });
 
   test('row 7: one required positional is missing only at none', (t) => {
@@ -686,6 +686,119 @@ describe('#6053 R5 and R6: an installed text names only installed files', () => 
     }), ['dangling_ref 1 $HOME/.claude/gsd-core/references/a.md']);
   });
 
+  const TDD = { 'home/.claude/gsd-core/references/tdd.md': '' };
+
+  test('#6055: a pointer that continues past a file name, or has none, is read whole', (t) => {
+    const pointer = (tail) => `~/.claude/gsd-core/references/${tail}`;
+    assert.deepEqual(dangling(t, fixture('r5-pointer-shapes.md'), { files: TDD }),
+      ['tdd.md/xx/yy', 'foo', 'foo.md_bak', '+x.md', 'é.md'].map((tail, at) => `dangling_ref ${at + 3} ${pointer(tail)}`));
+  });
+
+  test('#6055: a directory is no file, for a pointer and for a named file', (t) => {
+    const files = { 'home/.claude/gsd-core/references/d.md/inner.md': '' };
+    assert.deepEqual(dangling(t, '@~/.claude/gsd-core/references/d.md\nRead $HOME/.claude/gsd-core/references/d.md.', { files }), [
+      'dangling_ref 1 ~/.claude/gsd-core/references/d.md',
+      'dangling_file 2 $HOME/.claude/gsd-core/references/d.md',
+    ]);
+  });
+
+  test('#6055: every @ line of an execution context is judged, and only its first word', (t) => {
+    assert.deepEqual(dangling(t, fixture('r5-execution-context.md')), [
+      'dangling_ref 4 nope.md',
+      'dangling_ref 5 ~/.claude/other/x.md',
+      'dangling_ref 6 ~/.claude/gsd-core/workflows/nope',
+      'dangling_ref 9 also-nope.md',
+    ]);
+  });
+
+  test('#6055: punctuation, packages, addresses, placeholders and project files are no finding', (t) => {
+    const ref = '@~/.claude/gsd-core/references/tdd.md';
+    assert.deepEqual(dangling(t, [
+      `${ref}.`, `\`${ref}\``, `(${ref})`, `**${ref}**`, `${ref}, then ${ref}; or ${ref}:`,
+      `<execution_context>${ref}</execution_context>`,
+      'npm i @scope/package @gsd-build/sdk @opengsd/gsd-core', 'mail bot@gsd-core.dev/x',
+      '@{path} @<file> @~/.claude/gsd-core/references/*', '@.planning/PROJECT.md @.planning/phases',
+    ].join('\n'), { files: TDD }), []);
+  });
+
+  test('#6055: a -prompt.md name that no install holds is a finding (#4783)', (t) => {
+    assert.deepEqual(dangling(t, fixture('r6-prompt-name.md')), ['dangling_file 3 continuation-prompt.md']);
+  });
+
+  test('#6055: a prompt the text writes to a run directory is no finding', (t) => {
+    assert.deepEqual(dangling(t, [
+      'Write to a temp file: `{run_dir}/gsd-review-prompt.md`',
+      'cat plans.md >> "${RUN_DIR}/gsd-review-prompt.md"',
+      'Every lane receives `gsd-review-prompt.md` whole.',
+    ].join('\n')), []);
+  });
+
+  const context = (...pointers) => ['<execution_context>', ...pointers, '</execution_context>'].join('\n');
+  const rawsOf = (found) => found.map((f) => f.split(' ')[2]);
+
+  test('#6055: a pointer of an execution context ends at a blank and names a file inside the install', (t) => {
+    const up = '../'.repeat(20);
+    const outside = ['@/etc/hosts', `@~/.claude/gsd-core/${up}etc/hosts`];
+    const built = ['@~/.claude/gsd-core/references/{name}.md', '@~/.claude/gsd-core/references/*.md',
+      '@$X/references/tdd.md', '@.planning/PROJECT.md'];
+    const glued = ['@~/.claude/gsd-core/references/tdd.md,nope', '@~/.claude/gsd-core/references/tdd.md)x'];
+    const pointers = [...outside, ...built, ...glued];
+    assert.deepEqual(rawsOf(dangling(t, context(...pointers), { files: TDD })), pointers.map((p) => p.slice(1)));
+  });
+
+  test('#6055: a pointer that goes on after a stop character is not whole', (t) => {
+    const ref = '~/.claude/gsd-core/references/tdd.md';
+    const tails = [',nope', '\\xx', '|x', ')x', '(x)', ';x'];
+    assert.deepEqual(dangling(t, tails.map((tail) => `@${ref}${tail}`).join('\n'), { files: TDD }),
+      tails.map((tail, at) => `dangling_ref ${at + 1} ${ref}${tail}`));
+    assert.deepEqual(dangling(t, [`@${ref}, then`, `(@${ref})`, `(see @${ref}).`, `\`@${ref}\``,
+      `@${ref},@${ref}`, `[@${ref}](x)`, `| @${ref}|`].join('\n'), { files: TDD }), []);
+  });
+
+  test('#6055: only a tag alone on its line opens an execution context', (t) => {
+    assert.deepEqual(dangling(t, 'Read the files of the <execution_context> block.\n@nope.md'), []);
+    assert.deepEqual(dangling(t, '<execution_context> lists them:\n@nope.md'), []);
+    assert.deepEqual(rawsOf(dangling(t, context('@nope.md'))), ['nope.md']);
+  });
+
+  test('#6055: a file that the text says it writes to or saves as is no finding', (t) => {
+    assert.deepEqual(dangling(t, [
+      'Then write it to continuation-prompt.md and use continuation-prompt.md as the prompt.',
+      'Save the prompt as foo-prompt.md, then start a run with foo-prompt.md.',
+    ].join('\n')), []);
+    assert.deepEqual(rawsOf(dangling(t, 'Create it according to references/gone.md.\nWrite the plan.\nSend it as gone-prompt.md')),
+      ['references/gone.md', 'gone-prompt.md']);
+  });
+
+  test('#6055: a context closes at its closing tag and may open on the line of its first pointer', (t) => {
+    for (const lines of [
+      ['<execution_context>@nope.md</execution_context>'],
+      ['<execution_context> <!-- inlined -->', '@nope.md', '</execution_context>'],
+      ['<execution_context><!-- inlined -->@nope.md</execution_context>'],
+    ]) assert.deepEqual(rawsOf(dangling(t, lines.join('\n'))), ['nope.md'], lines[0]);
+    assert.deepEqual(dangling(t, '<execution_context>\n</execution_context> ends it\n@nope.md'), []);
+    assert.deepEqual(dangling(t, '<execution_context>\n</execution_context><!-- end -->\n@nope.md'), []);
+  });
+
+  test('#6055: a pointer of an execution context is a finding even when the text writes the file', (t) => {
+    const ref = '~/.claude/gsd-core/references/gone.md';
+    assert.deepEqual(dangling(t, `${context(`@${ref}`)}\nWrite ${ref} first.`), [`dangling_ref 2 ${ref}`]);
+  });
+
+  test('#6055: a line that forbids the write does not write the file', (t) => {
+    for (const verb of ['Never write', 'Do not write', 'do not save', 'Do **not** create', "Don't write"]) {
+      assert.deepEqual(rawsOf(dangling(t, `${verb} gone-prompt.md.`)), ['gone-prompt.md'], verb);
+    }
+    assert.deepEqual(dangling(t, 'Save the prompt in foo-prompt.md, then start a run with foo-prompt.md.'), []);
+  });
+
+  test('#6055: each way of saying no, in any case and with either apostrophe', (t) => {
+    for (const verb of ['Do NOT write', 'You must not save', 'You cannot create', 'CANNOT write', 'Never ever write',
+      'Don’t write', "DON'T save", 'You should Not create']) {
+      assert.deepEqual(rawsOf(dangling(t, `${verb} references/gone.md.`)), ['references/gone.md'], verb);
+    }
+  });
+
   test('a leaner profile that holds the text and not the file is named', (t) => {
     const check = require('../scripts/lint-install-rewrite.cjs');
     const { MANIFEST_PATH } = require('../scripts/gen-install-manifest.cjs');
@@ -750,5 +863,188 @@ describe('#6053 a re-staged Kimi agent keeps the path of a file', () => {
     assert.equal(neutralizeKimiAgentPrompt('Read ~/.claude/gsd-core when needed.\n@~/.claude/gsd-core/references/a.md\n'
       + '$HOME/.claude/gsd-core/bin\n$HOME/.claude/gsd-core.'),
     'Read GSD core when needed.\n@~/.claude/gsd-core/references/a.md\n$HOME/.claude/gsd-core/bin\nGSD core.');
+  });
+});
+
+describe('#6055 the call rules read call-site values and inline code (matrix 10-12, 15, 16, 18)', () => {
+  const gate = (flags) => `gsd_run query check.predicate --predicate '{}' ${flags}`;
+  const ALL = { 'phase-dir': '"${PHASE_DIR}"', 'phase-number': '"${PHASE_NUMBER}"', 'phase-req-ids': '"${PHASE_REQ_IDS}"' };
+  const passed = (skip) => Object.entries(ALL).filter(([flag]) => flag !== skip).map(([f, v]) => `--${f} ${v}`).join(' ');
+  const span = (command) => `Run \`${command}\` now.\n`;
+
+  test('row 10 (#4483): a predicate gate in inline code passes all three flags', (t) => {
+    for (const flag of Object.keys(ALL)) {
+      const found = findings(t, span(gate(passed(flag))));
+      assert.deepEqual(short(found), ['R3 missing_required_input 1'], flag);
+      assert.match(found[0].detail, new RegExp(`--${flag}`));
+    }
+    assert.deepEqual(findings(t, span(gate(passed()))), []);
+    assert.deepEqual(short(findings(t, fixture('r3-inline-predicate-4483.md'))), ['R3 missing_required_input 3']);
+  });
+
+  test('row 11: an empty call-site value is not passed, another verb may take one', (t) => {
+    for (const empty of ['--phase-dir ""', "--phase-dir ''", '--phase-dir=""']) {
+      assert.deepEqual(lint(t, gate(`${passed('phase-dir')} ${empty}`)), ['R3 missing_required_input 2'], empty);
+    }
+    assert.deepEqual(lint(t, 'gsd_run query config-get x --default ""'), []);
+  });
+
+  test('row 12: a whole variable is the one named like its flag', (t) => {
+    const number = (value) => lint(t, 'PHASE_DIR=d PHASE_NUMBER=1', gate(`${passed('phase-number')} --phase-number ${value}`));
+    assert.deepEqual(number('"${PHASE_DIR}"'), ['R3 missing_required_input 3']);
+    for (const ok of ['"${PHASE_NUMBER}"', '"$PHASE_NUMBER"', '{phase_number}', '"$(echo 1)"']) {
+      assert.deepEqual(number(ok), [], ok);
+    }
+    assert.deepEqual(short(findings(t, fixture('r3-call-site-value.md'))),
+      ['R3 missing_required_input 4', 'R3 missing_required_input 4']);
+  });
+
+  test('row 15: inline code with an argument is judged by R1, R2 and R3', (t) => {
+    assert.deepEqual(short(findings(t, fixture('inline-calls.md'))),
+      ['R1 unknown_verb 3', 'R2 unknown_flag 4', 'R3 missing_required_input 5']);
+  });
+
+  test('row 16: a mention in inline code is not judged', (t) => {
+    for (const command of [
+      'gsd_run query state.jsonn', 'gsd_run query find-phase', 'gsd_run state', 'gsd_run query check ...',
+      'gsd_run query graphify …', 'gsd_run query state.json --nope x ...', 'gsd_run query init.<workflow> 2',
+      'gsd_run query\nfind-phase', 'gsd_run query find-phase <phase>',
+    ]) assert.deepEqual(findings(t, span(command)), [], command);
+  });
+
+  test('row 18: a quoted value that starts with -- and holds a blank is a value', (t) => {
+    const call = 'gsd_run query config-set k "--auto --analyze"';
+    assert.deepEqual(lint(t, call), []);
+    assert.deepEqual(findings(t, span(call)), []);
+    // The CLI stores the word after the key, so it is the value; a word after that is a flag.
+    assert.deepEqual(lint(t, 'gsd_run query config-set k "--auto"'), []);
+    assert.deepEqual(lint(t, 'gsd_run query config-set k v --auto'), ['R2 unknown_flag 2']);
+  });
+});
+
+describe('#6055 a call-site value, an ellipsis and a call outside code (matrix 10-16)', () => {
+  const IDS = '--phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}"';
+  const call = `gsd_run query check predicate --predicate p ${IDS}`;
+  const full = `${call} --phase-dir "\${PHASE_DIR}"`;
+
+  test('row 12: a call-site flag takes its own variable, a placeholder or a substitution, and nothing else', (t) => {
+    const R3 = ['R3 missing_required_input 2'];
+    for (const bad of ['--phase-dir', '--phase-dir ""', '--phase-dir "  "', '--phase-dir "${A}x"', '--phase-dir "${PHASE_DIR:-}"',
+      '--phase-dir "$OTHER"', '--phase-dir d', '--phase-dir $PHASE_DIR', '--phase-dir "$(a)$(b)"',
+      '${PHASE_DIR:+--phase-dir "$PHASE_DIR"}']) {
+      assert.deepEqual(lint(t, `${call} ${bad}`), R3, bad);
+    }
+    assert.deepEqual(lint(t, `gsd_run query check predicate --predicate p --phase-dir ${IDS}`), R3);
+    for (const ok of ['--phase-dir "${PHASE_DIR}"', '--phase-dir="$PHASE_DIR"', '--phase-dir "{phase_dir}"',
+      '--phase-dir {phase_dir}', '--phase-dir "<phase_dir>"', '--phase-dir "$(ls -d x)"']) {
+      assert.deepEqual(lint(t, `${call} ${ok}`), [], ok);
+    }
+  });
+
+  test('row 16: only a whole word that is an ellipsis counts, and after a flag it is that flag\'s value', (t) => {
+    const span = (command) => `Run \`${command}\` now.\n`;
+    const create = (tail) => span(`gsd_run query worktree.create --manifest x ${tail}`);
+    const elided = '--agent-id ... --path ... --branch ... --base ...';
+    assert.deepEqual(short(findings(t, create(elided))), ['R3 missing_required_input 1']);
+    assert.deepEqual(findings(t, create(`--root ... ${elided}`)), []);
+    assert.deepEqual(findings(t, create('--agent-id a ...')), []);
+    assert.deepEqual(short(findings(t, span('gsd_run query find-phase \'{"a":"..."}\' --nope x'))), ['R2 unknown_flag 1']);
+  });
+
+  test('row 10: a verb with call-site flags is judged wherever a line writes the call', (t) => {
+    const places = {
+      'a text fence': [`\`\`\`text\n${call}\n\`\`\`\n`, 2],
+      'an untagged fence': [`\`\`\`\n${call}\n\`\`\`\n`, 2],
+      prose: [`Run ${call} now\n`, 1],
+      'a code tag': [`<code>${call}</code>\n`, 1],
+      'a continued line': [`\`\`\`text\ngsd_run query check predicate \\\n  --predicate p ${IDS}\n\`\`\`\n`, 2],
+      'a code span, once': [`\`${call}\`\n`, 1],
+    };
+    for (const [place, [text, line]] of Object.entries(places)) {
+      assert.deepEqual(short(findings(t, text)), [`R3 missing_required_input ${line}`], place);
+    }
+    for (const text of [`<code>${full}</code> and more\n`, `\`${full}\`\n`, 'Then gsd_run check predicate\n',
+      'Run gsd_run query no.such-verb now\n']) {
+      assert.deepEqual(findings(t, text), [], text);
+    }
+  });
+});
+
+describe('#6055 a sentence is no call, and a quoted value is what the shell passes (matrix 10, 12)', () => {
+  const IDS = '--phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}"';
+  const call = `gsd_run query check predicate --predicate p ${IDS}`;
+  const full = `${call} --phase-dir "\${PHASE_DIR}"`;
+  const R3 = ['R3 missing_required_input'];
+  const found = (t, text) => findings(t, text).map((f) => `${f.rule} ${f.reason}`);
+
+  test('row 10: words, sentence marks and wrapped lines of prose', (t) => {
+    for (const text of ['Use the gsd_run check predicate verb.\n', `\`\`\`text\ngsd_run check predicate decides\n\`\`\`\n`,
+      `Run ${full}.\n`, `Run ${full}. Then stop.\n`, `Run ${full}, then stop.\n`,
+      `Run ${call}\n--phase-dir "\${PHASE_DIR}" now\n`]) {
+      assert.deepEqual(found(t, text), [], text);
+    }
+    assert.deepEqual(found(t, `Run ${call}\n\n--phase-dir "\${PHASE_DIR}"\n`), R3);
+    assert.deepEqual(found(t, 'Run gsd_run check predicate\n--predicate p now\n'), [...R3, ...R3, ...R3]);
+  });
+
+  test('row 12: only a double-quoted, unescaped variable is the variable, and a shell fence has no ellipsis', (t) => {
+    const gate = (value) => fence(`${call} --phase-dir ${value}`);
+    for (const bad of ["'${PHASE_DIR}'", "'$PHASE_DIR'", '"\\${PHASE_DIR}"', '\\$PHASE_DIR', "'$(pwd)'", '...',
+      '"$(echo \')\')$(x)"']) {
+      assert.deepEqual(found(t, gate(bad)), R3, bad);
+    }
+    assert.deepEqual(found(t, fence(`${call} --phase-dir='$PHASE_DIR'`)), R3);
+    for (const ok of ['"${PHASE_DIR}"', '"$PHASE_DIR"', '"$(pwd)"', '"$(echo \')\')"', '"$(echo ")")"']) {
+      assert.deepEqual(found(t, gate(ok)), [], ok);
+    }
+    assert.deepEqual(found(t, fence(`R=$(${full})`)), []);
+    assert.deepEqual(found(t, `\`${call} --phase-dir ...\`\n`), []);
+  });
+});
+
+describe('#6055 each absorbed issue the call rules express has a regression (matrix 32)', () => {
+  const rows = [['#4483', 'regression-4483.md'], ['#4483', 'r3-inline-predicate-4483.md'], ['#4772', 'regression-4772.md']];
+  for (const [issue, name] of rows) {
+    test(`${issue}: ${name}`, (t) => assert.notDeepEqual(findings(t, fixture(name)), []));
+  }
+});
+
+describe('#6055 one row for each absorbed install and registration issue', () => {
+  const { buildManifest, findDuplicateComponents } = require('../scripts/gen-install-manifest.cjs');
+  const kinds = (problems) => problems.map((p) => p.kind);
+
+  test('#4859: a runtime message that spells another runtime\'s form is a finding', async () => {
+    const check = require('../scripts/lint-install-rewrite.cjs');
+    const surfaces = [{ label: 'health rule', render: () => ['Run /gsd-quick to repair'] }];
+    assert.deepEqual(await check.compiledFindings(surfaces, ['codex'], new Set(['quick'])),
+      [{ runtime: 'codex', path: 'health rule', line: 1, found: '/gsd-quick', expected: '$gsd-quick' }]);
+  });
+
+  test('#4860: a command and a skill over one workflow are a duplicate registration', () => {
+    const plugin = path.join(__dirname, 'fixtures', 'install-manifest', 'plugin-double', '.claude-plugin', 'plugin.json');
+    assert.deepEqual(kinds(buildManifest({ pluginManifestPath: plugin }).problems), ['duplicate_registration']);
+  });
+
+  test('#4855: two agent files with one name in one directory are a duplicate registration', () => {
+    const agent = (name) => ({ cell: 'claude/global/full', dest: `<CONFIG_DIR>/agents/${name}.md`, mode: 'copy',
+      transform: 'none', source: '---\nname: gsd-x\n---\n' });
+    assert.deepEqual(kinds(findDuplicateComponents([agent('a'), agent('b')], { readSource: (text) => text })),
+      ['duplicate_registration']);
+  });
+});
+
+describe('#6055 the deleted scans are gone from lint:ci', () => {
+  const { scripts } = require('../package.json');
+  const all = Object.values(scripts).join(' && ');
+
+  test('no script runs a deleted lint, and the contract check runs once in lint:ci', () => {
+    for (const gone of ['lint-phase-arg-assignment', 'lint-portable-grep', 'lint-portable-timeout']) {
+      assert.ok(!all.includes(gone), gone);
+    }
+    const reached = (name) => scripts[name].split('&&').flatMap((part) => {
+      const [, nested] = /^\s*npm run ([\w:-]+)\s*$/.exec(part) ?? [];
+      return nested ? reached(nested) : [part.trim()];
+    });
+    assert.equal(reached('lint:ci').filter((part) => part === 'node scripts/lint-shipped-contract.cjs').length, 1);
   });
 });

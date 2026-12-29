@@ -37,7 +37,7 @@ Measured against `origin/next` before this change: 64 templates under `commands/
 
 3. **Scope is the command and skill body.** The labeled block belongs where the typed text is delivered: the body of each command or skill template. Workflow, reference and agent files are reached through `@`-includes or spawn prompts; their prose mentions of `$ARGUMENTS` refer to the command's text and are unchanged here. Skills under `skills/` are generated from the commands (`npm run gen:plugin-skills`) and inherit the block.
 
-4. **A parity test enforces the convention.** `tests/command-arguments-block.test.cjs` fails when any argument-taking template lacks the block, carries it twice, places it after other content, drops the data note, or splices the placeholder elsewhere. It carries mutation controls proving the validator can fail, and a property test that arbitrary typed text is isolated exactly inside the block.
+4. **A check enforces the convention.** Rule R8 of `scripts/lint-shipped-contract.cjs` ([ADR-4909](4909-shipped-surface-contract-seam.md)) fails when any argument-taking template lacks the block, carries it twice, places it after other content, drops the data note, or splices the placeholder elsewhere. `tests/command-arguments-block.test.cjs` carries the property test that arbitrary typed text is isolated exactly inside the block.
 
 5. **The block must survive every install converter.** Converters that rewrite the token (`$ARGUMENTS` to `{{GSD_ARGS}}` for Trae, Codex, Cursor and CodeBuddy) rewrite the block's content uniformly; the delimiters are untouched. The same test converts a real template with every `convertClaudeCommandTo*` converter and asserts the block remains.
 

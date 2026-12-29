@@ -178,7 +178,7 @@ gsd-tools state prune --keep-recent-quick 20 --dry-run   # what would move
 gsd-tools state prune --keep-recent-quick 20
 ```
 
-The rows move verbatim, under a copy of the table header, and nothing about the task directories changes: `/gsd-quick resume <slug>` still finds a moved row and reports the task as complete. It is opt-in and never runs on its own, and it refuses while a `/gsd-quick-batch` run still has a pending item. See [`state prune`](../CLI-TOOLS.md#state-prune) for the options, the archive format and retries.
+The rows move verbatim, under a copy of the table header. Nothing about the task directories changes: `/gsd-quick resume <slug>` still finds a moved row and reports the task as complete. It is opt-in and never runs on its own, and it refuses while a `/gsd-quick-batch` run still has a pending item. See [`state prune`](../CLI-TOOLS.md#state-prune) for the options, the archive format and retries.
 
 ### Telling "nothing to archive" from "refused to touch it"
 

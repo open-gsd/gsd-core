@@ -89,6 +89,19 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
    (`git worktree add` races on `.git/config.lock` — never simultaneous,
    `execute-phase.md`'s own discipline):
 
+   Before the first round only (skip when `isolation == "none"`), create the
+   batch's worktree manifest, a JSON file that starts as `{"worktrees":[]}`:
+
+   ```bash
+   # BSD/macOS mktemp only randomizes a final XXXXXX, so append the extension after (#1520).
+   QUICK_BATCH_WORKTREE_MANIFEST=$(mktemp "${TMPDIR:-/tmp}/gsd-quick-batch-worktree-XXXXXX") && mv "$QUICK_BATCH_WORKTREE_MANIFEST" "${QUICK_BATCH_WORKTREE_MANIFEST}.json" && QUICK_BATCH_WORKTREE_MANIFEST="${QUICK_BATCH_WORKTREE_MANIFEST}.json" || exit 1
+   printf '{"worktrees":[]}\n' > "$QUICK_BATCH_WORKTREE_MANIFEST" || exit 1
+   export QUICK_BATCH_WORKTREE_MANIFEST
+   echo "$QUICK_BATCH_WORKTREE_MANIFEST"
+   ```
+
+   Keep the printed path: a later shell does not hold the variable.
+
    For each item in `spawn`, in order:
 
    Set `quick_id` to the item's id. The description is user text: the block
@@ -138,12 +151,11 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
    )
    ```
    Record `{agent_id, worktree_path, branch, expected_base, allowed_bases}`
-   from the executor's return into `$QUICK_BATCH_WORKTREE_MANIFEST` (a JSON
-   file, initialized `{"worktrees":[]}` before the first round — same shape
-   `/gsd:quick`'s own `QUICK_WORKTREE_MANIFEST` uses).
+   from the executor's return into `$QUICK_BATCH_WORKTREE_MANIFEST` (the file
+   created above — same shape `/gsd:quick`'s own `QUICK_WORKTREE_MANIFEST` uses).
 
    **`isolation == "orchestrator-worktree"`:** GSD creates the worktree
-   (`gsd_run query worktree.create --manifest "$QUICK_BATCH_WORKTREE_MANIFEST" --agent-id ... --path ... --branch ... --base ... --files "$PLAN_FILES" --deletions "$PLAN_DELETIONS"`) then
+   (`gsd_run query worktree.create --manifest '{batch_worktree_manifest}' --agent-id ... --path ... --branch ... --base ... --root ... --files '{plan_files}' --deletions '{plan_deletions}'`: the printed manifest path, and the item PLAN.md's `files_modified` and `files_deleted`, space-separated, each single-quoted, `'` as `'\''`) then
    process-spawns the executor via `inspect-dispatch-isolation --json
    --cwd-target --prompt-file` (a read that records nothing, after the forced `none`
    above), following `gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md`'s
