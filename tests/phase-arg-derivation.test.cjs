@@ -76,19 +76,17 @@ describe('#4777 review Minor — canonical forms against a quoted value', { skip
 });
 
 describe('#4777 the workflows that lost their derivation line', () => {
-  // Named individually so a future edit that drops one assignment fails on that file.
+  // Named individually so a future edit that drops one assignment fails on that file. Its form is rule R4's.
   const regressed = [
     'secure-phase.md', 'validate-phase.md', 'ui-review.md',
     'eval-review.md', 'ship.md', 'extract-learnings.md', 'review.md',
   ];
-  const canonical = new Set(Object.values(CANONICAL_FORMS).map(normalizeForParity));
 
   for (const rel of regressed) {
-    test(`${rel} assigns PHASE_ARG in a canonical form`, () => {
+    test(`${rel} assigns PHASE_ARG`, () => {
       const assigned = fs.readFileSync(path.join(WORKFLOWS, rel), 'utf8').split(/\r?\n/)
         .map(normalizeForParity).filter((line) => line.startsWith('PHASE_ARG='));
       assert.ok(assigned.length > 0, `${rel}: no PHASE_ARG assignment`);
-      assert.deepEqual(assigned.filter((line) => !canonical.has(line)), [], rel);
     });
   }
 });

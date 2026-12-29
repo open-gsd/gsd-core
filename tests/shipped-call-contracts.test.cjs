@@ -670,6 +670,22 @@ describe('#6053 R5 and R6: an installed text names only installed files', () => 
     assert.deepEqual(dangling(t, `<step name="x"> ${named(3)}`), [`dangling_file 1 ${named(3)}`]);
   });
 
+  test('#7826: after "as" or "in" a name that does not end its clause is a model the text reads', (t) => {
+    const gone = 'templates/gone.md';
+    for (const text of [`Write the summary as \`${gone}\` shows.`, `Save it in the shape of \`${gone}\`.`,
+      `Save it in \`${gone}\` format.`]) {
+      assert.deepEqual(dangling(t, text), [`dangling_file 1 ${gone}`], text);
+    }
+  });
+
+  test('#7826: a name that ends its clause, or follows "to" or the verb, is written', (t) => {
+    for (const text of ['Save it as `templates/gone.md`.', 'Save it as templates/gone.md',
+      'Write the summary in `templates/gone.md`, then commit.', 'Write the plan to `templates/gone.md` and commit it.',
+      'Save the prompt in foo-prompt.md']) {
+      assert.deepEqual(dangling(t, text), [], text);
+    }
+  });
+
   test('inline code in three backticks at the start of a line opens no fence', (t) => {
     const text = ['## Rules', '```x``` is code.', '## Examples', '`gsd-core/references/made-up.md` holds it.'].join('\n');
     assert.deepEqual(dangling(t, text), []);

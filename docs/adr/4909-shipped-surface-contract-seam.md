@@ -213,3 +213,19 @@ Status moves to `Accepted` with Phase 5. The phases of [#4909](https://github.co
 | 5, subsumed scans removed | [#6055](https://github.com/open-gsd/gsd-core/issues/6055) | [#7774](https://github.com/open-gsd/gsd-core/pull/7774) |
 
 The D6 table states what was deleted and what stays.
+
+## Amendment (2026-12-29): corrected limits and records, and what #7854 changed
+
+**Known limits.** `eval` and `trap` scripts, one-line function bodies and backslash line continuations are read; the first item under Known limits names them as unmodeled and is wrong there. The extractor is still a token scanner, not a shell interpreter, and the other limits stand.
+
+**Where R5 and R6 run.** They are rules of the D4 table, judged on the installed trees by `npm run lint:installs`, not by `scripts/lint-shipped-contract.cjs`. R5 reports a pointer only when its target is missing: one with a `.` or `..` segment that leads to an installed file is not reported.
+
+**Ratification.** Phase 1 also includes [#6087](https://github.com/open-gsd/gsd-core/issues/6087) (Phase 1a), pull request [#6100](https://github.com/open-gsd/gsd-core/pull/6100).
+
+**Tests that stay beside the rules** (D6), because no rule reports their case:
+
+- `tests/shipped-reference-cites.test.cjs`, that every reference pointer in `agents/` is one whole name: R5 passes a pointer with a `.` or `..` segment that leads to an installed file.
+- `tests/command-contract.test.cjs`, that every workflow path a command names exists: R6 does not report a parent-relative path such as `execute-phase/steps/x.md`.
+- `tests/phase-arg-derivation.test.cjs`, that the named workflows assign `PHASE_ARG`: R4 judges the form of an assignment and the reads of a value, not that a given file keeps its line.
+
+CALLS-HALF

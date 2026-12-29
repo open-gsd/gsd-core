@@ -268,14 +268,14 @@ function allexportSwitch({ name, args }) {
 }
 
 /**
- * Whether a child shell that starts at a position gets `name` from a file's
- * fences: it has a value before it, and the last thing done to its export
- * before it exports it (`export`, or an assignment while `set -a` is on). What
+ * Whether the last thing a file's fences do to the export of `name` before a
+ * position exports it (`export`, or an assignment while `set -a` is on). A child
+ * shell gets the name only then, and only if it also has a value there. What
  * another child script does to its own exports does not count. Limits:
  * exports are read in text order, so `set -a` in a subshell, function or `if`
  * counts; `unset` ends no export, as it often stands in one of those.
  */
-function exportsOf(readings, bound) {
+function exportsOf(readings) {
   const calls = readings.flatMap((reading) => reading.calls)
     .filter((call) => !call.inChild)
     .map((call) => ({ call, at: position(call.line, call.pos) }))
@@ -293,7 +293,7 @@ function exportsOf(readings, bound) {
     if (switches.findLast((s) => s.at < where)?.on) note(name, where, true);
   }
   for (const list of events.values()) list.sort((a, b) => a.at - b.at);
-  return (name, at) => bound.get(name) < at && Boolean(events.get(name)?.findLast((e) => e.at < at)?.on);
+  return (name, at) => Boolean(events.get(name)?.findLast((e) => e.at < at)?.on);
 }
 
 /** The reads of the inline gsd-tools calls, without the names the command sets itself. */
@@ -303,8 +303,8 @@ const spanReads = (text) => statedSpans(text).flatMap(({ line, reading }) => rea
   .map((read) => ({ name: read.name, line, at: position(line, 1) })));
 
 // What one file binds (`bound`: name → first position), takes from its caller
-// (`taken`: name → position of the line), reads without a guard (`reads`) and
-// hands unset to a child script (`childReads`).
+// (`taken`: name → position of the line), reads without a guard (`reads`), leaves
+// for a child script to get (`childReads`) and exports (`exported`).
 function variablesOf(text) {
   const { fences, readings } = readingsOf(text);
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -348,11 +348,13 @@ function variablesOf(text) {
     }
   });
   reads.push(...spanReads(text));
-  const exported = exportsOf(readings, bound);
   const childReads = readings.flatMap((reading) => reading.childReads)
-    .filter((read) => !excused(read) && !Object.hasOwn(OPTIONAL, read.name)
-      && !exported(read.name, position(read.line, read.at)));
-  return { lines, bound, taken, reads, childReads, overlong, noncanonical: noncanonicalLines(fences, readings) };
+    .filter((read) => !excused(read) && !Object.hasOwn(OPTIONAL, read.name))
+    .map((read) => ({ name: read.name, line: read.line, at: position(read.line, read.at) }));
+  return {
+    lines, bound, taken, reads, childReads, exported: exportsOf(readings), overlong,
+    noncanonical: noncanonicalLines(fences, readings),
+  };
 }
 
 // What may stand between a load's verb and its path: "Read+execute", "read and
@@ -429,14 +431,15 @@ function checkVariables({ files, gsdFiles }) {
     });
   };
   for (const { file } of files) {
-    const { reads, childReads, taken, overlong, noncanonical } = of(file);
+    const { reads, childReads, exported, taken, overlong, noncanonical } = of(file);
     for (const line of noncanonical) {
       found.set(`${file}\0${line}\0form`, {
         file, line, reason: 'noncanonical_binding', detail: `${PINNED} is assigned in a spelling that is none of CANONICAL_FORMS`,
       });
     }
-    for (const { name, line } of childReads) {
-      if (!ambient(name)) report(file, line, name, ' in the script a child shell runs: export it or pass it as a prefix');
+    for (const { name, line, at } of childReads) {
+      if (ambient(name) || (exported(name, at) && has(file, name, at))) continue;
+      report(file, line, name, ' in the script a child shell runs: export it or pass it as a prefix');
     }
     for (const line of overlong) {
       found.set(`${file}\0${line}`, {
