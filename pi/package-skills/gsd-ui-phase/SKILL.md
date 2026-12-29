@@ -1,6 +1,6 @@
 ---
 name: gsd-ui-phase
-description: "Generate UI design contract (UI-SPEC.md) for frontend phases"
+description: "Generate a UI design contract (UI-SPEC.md) for frontend phases."
 ---
 Invoke this Pi skill with `/skill:gsd-ui-phase`.
 
@@ -15,9 +15,7 @@ Invoke this Pi skill with `/skill:gsd-ui-phase`.
 The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
 
 <objective>
-Create a UI design contract (UI-SPEC.md) for a frontend phase.
-Orchestrates gsd-ui-researcher and gsd-ui-checker.
-Flow: Validate → Research UI → Verify UI-SPEC → Done
+Create a UI design contract (`UI-SPEC.md`) for a frontend phase. This command orchestrates `gsd-ui-researcher` and `gsd-ui-checker` in sequence: validate, research UI, verify `UI-SPEC.md`, and complete.
 </objective>
 
 <execution_context>
@@ -26,10 +24,10 @@ Flow: Validate → Research UI → Verify UI-SPEC → Done
 </execution_context>
 
 <context>
-Phase number: the `<arguments>` block — optional, auto-detects next unplanned phase if omitted.
+Phase number: the `<arguments>` block (optional; automatically detects the next unplanned phase if omitted).
 </context>
 
 <process>
-Execute end-to-end.
+Execute the workflow end-to-end.
 Preserve all workflow gates.
 </process>
