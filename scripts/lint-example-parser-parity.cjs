@@ -32,16 +32,14 @@
  *      example's own copy, which nothing previously guarded at all.
  *
  * Why `line` is excluded from surface 2 (ADR-1671 open question 4): the
- * example's CONTEXT-INDEX.json bakes source line numbers into every
- * predicate entry. Any unrelated CONTEXT.md line-shift (e.g. inserting a
- * sentence above the predicates) re-drifts that artifact even though every
- * predicate id/value/class is byte-identical. Wiring the example's own
- * `gen-context-index.cjs --check` into lint:ci — which DOES compare line
- * numbers — would make CI routinely red for reasons unrelated to predicate
- * integrity. This lint instead derives the LINE-INDEPENDENT facts from the
- * committed index (count, class map, duplicate-id set, (id,value) pairs) and
- * compares those to a fresh parse: genuine content drift (the #2944
- * merge-race defect class) is still caught; a pure line-shift is not.
+ * example's CONTEXT-INDEX.json, like docs/CONTEXT-INDEX.json, carries no
+ * source line numbers (#7356). While it did, any unrelated CONTEXT.md
+ * line-shift (e.g. inserting a sentence above the predicates) re-drifted that
+ * artifact even though every predicate id/value/class was byte-identical.
+ * This lint compares the facts the index does carry (count, class map,
+ * duplicate-id set, (id,value) pairs) to a fresh parse: genuine content drift
+ * (the #2944 merge-race defect class) is caught; a pure line-shift is not
+ * drift. `line` exists only on the live parse result.
  *
  * `--context-path` / `--example-index-path` override the two hardcoded paths
  * (mirrors scripts/gen-context-index.cjs) so this script's non-vacuousness
@@ -141,7 +139,7 @@ function diffPredicatesById(leftPredicates, rightPredicates, leftLabel, rightLab
   return diffs;
 }
 
-/** Sorted, deduplicated id list from a `duplicates` array (either `{id,count}` or `{id,lines}` shape). */
+/** Sorted, deduplicated id list from a `duplicates` array (`{id,count}` shape). */
 function duplicateIds(duplicates) {
   return duplicates.map((d) => d.id).sort();
 }
