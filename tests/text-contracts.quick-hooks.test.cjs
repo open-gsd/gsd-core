@@ -146,7 +146,7 @@ const ANNOTATED_PLAN_PRE_LINE = /^QUICK_PLAN_PRE_JSON=""; [^\n]*$/m;
 const TASK_JSON_LINE = /^QUICK_TASK_JSON=""; [^\n]*$/m;
 const QUICK_RESUMED_LINE = /^QUICK_RESUMED=[^\n]*$/m;
 const PLANNER_PROMPT_LINE = /^\{If `QUICK_PLAN_PRE_JSON` has an active entry[^\n]*$/m;
-const ARGUMENTS = 'giving a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`';
+const ARGUMENTS = 'Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`';
 const withLine = (re, edit) => (text) => replaceOnce(lineOf(text, re), edit(lineOf(text, re)))(text);
 
 contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call sites keep their guards, places and arguments', [
@@ -172,7 +172,7 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
     [VERIFICATION]: (text) => `${text}\n\`\`\`bash\nQUICK_TASK_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_TASK_JSON=$(printf '%s' "$DESCRIPTION" | gsd_run quick-tasks-task-json --quick-id "\${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo x >&2; exit 1; }\n\`\`\`\n`,
   }, /quick-tasks-task-json exactly once \(2 calls\)/],
   ['planPreStepsAfterThePlanner', {
-    [QUICK]: replaceOnce('In registry order, before the planner spawns:', 'In registry order, after the planner returns:'),
+    [QUICK]: replaceOnce('In registry order, before the planner spawns,', 'In registry order, after the planner returns,'),
   }, /steps and gates before the planner, contributions into it \(steps and gates are not dispatched before the planner\)/],
   ['thePlannerPromptLosesThem', {
     [QUICK]: withLine(PLANNER_PROMPT_LINE, () => ''),
@@ -194,7 +194,7 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
       const at = text.indexOf('QUICK_EXECUTE_POST_JSON=""');
       const from = text.indexOf(ARGUMENTS, at);
       assert.ok(from !== -1);
-      return text.slice(0, from) + 'giving a command step or query gate `--phase "${quick_id}"`' + text.slice(from + ARGUMENTS.length);
+      return text.slice(0, from) + 'Give a command step or query gate `--phase "${quick_id}"`' + text.slice(from + ARGUMENTS.length);
     },
   }, /quick arguments in place of --phase.* \(execute:post: no quick arguments\)/],
   ['executePostGivesEveryGateTheQuickContext', {

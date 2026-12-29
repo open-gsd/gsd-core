@@ -295,7 +295,7 @@ QUICK_DIR_REL="${QUICK_DIR_REL%/}"
 if [ -z "$QUICK_DIR_REL" ] || [ "$_QTOP" != "$_QTOP_DIR" ]; then QUICK_DIR_REL="$QUICK_DIR"; fi
 ```
 
-**Task file (ADR-6178 D3):** core writes `${quick_id}-TASK.json` only when an annotated hook (one whose `executionContexts` lists `"quick"`) is scheduled; the description goes on stdin, never on a command line.
+**Task file (ADR-6178 D3):** core writes `${quick_id}-TASK.json` only when an annotated hook is scheduled (one whose `executionContexts` lists `"quick"`). The description goes on stdin, never on a command line.
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
@@ -347,7 +347,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 QUICK_PLAN_PRE_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_PLAN_PRE_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --context quick --quick "${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo "ERROR: annotated plan:pre hooks cannot be given task ${quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
 ```
 
-Read `QUICK_PLAN_PRE_JSON` (empty when skipped) per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks". In registry order, before the planner spawns: dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook, giving a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`, and a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6. Inject active entries with `kind == "contribution"` and `into == "planner"` into each Quick planner prompt below, behind one `<quick_context>` block holding `quickContext` as JSON.
+Read `QUICK_PLAN_PRE_JSON` (empty when skipped) per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks". In registry order, before the planner spawns, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook. Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`. Give a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6. Inject active entries with `kind == "contribution"` and `into == "planner"` into each Quick planner prompt below, behind one `<quick_context>` block holding `quickContext` as JSON.
 
 **Capability gate:**
 ```bash
@@ -644,7 +644,7 @@ If summary not found, error: "Executor failed to create ${quick_id}-SUMMARY.md"
 
 Note: For quick tasks producing multiple plans (rare), spawn executors in parallel waves per execute-phase patterns.
 
-**Annotated `execute:post` (ADR-6178 D2):** runs after every successful executor run, whatever the flags: the executor returned success, the summary exists and, when the run was isolated, item 1's merge-back succeeded. When the executor or the merge-back failed, dispatch nothing. Skipped on a resumed run.
+**Annotated `execute:post` (ADR-6178 D2):** runs after every successful executor run, whatever the flags. Success means that the executor returned success, the summary exists and, when the run was isolated, item 1's merge-back succeeded. When the executor or the merge-back failed, dispatch nothing. Skipped on a resumed run.
 <!-- gsd:quick-cell host=quick point=execute:post kinds=step,gate mode=always -->
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -656,9 +656,9 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 QUICK_EXECUTE_POST_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_EXECUTE_POST_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --context quick --quick "${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo "ERROR: annotated execute:post hooks cannot be given task ${quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
 ```
 
-In registry order, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook from `QUICK_EXECUTE_POST_JSON` per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks", giving a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`, and a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** below.
+In registry order, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook from `QUICK_EXECUTE_POST_JSON` per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks". Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`. Give a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** below.
 
-**Gate stop (ADR-6178 D2):** A failing `blocking: true` gate, a gate erroring under `onError: halt`, or a failed annotated render (no single task directory, D3), at `plan:pre` or here, stops the task where it is; nothing is reverted. Print a stop report that names the gate and its message (or the render error), `${QUICK_DIR}` and the commits left behind (`check evaluation-scope --quick "${quick_id}"`), and says the task was not recorded in STATE.md. The report does not offer `/gsd:quick resume <slug>`: a resumed run would skip the gate. Skip every later step: after a stop at `plan:pre`, the rest of Step 5 and Step 6 too.
+**Gate stop (ADR-6178 D2):** A failing `blocking: true` gate stops the task where it is, at `plan:pre` or here; nothing is reverted. So does a gate erroring under `onError: halt` or a failed annotated render (no single task directory, D3). Print a stop report that names the gate and its message (or the render error), `${QUICK_DIR}` and the commits left behind (`check evaluation-scope --quick "${quick_id}"`). The report also says the task was not recorded in STATE.md. It does not offer `/gsd:quick resume <slug>`: a resumed run would skip the gate. Skip every later step: after a stop at `plan:pre`, the rest of Step 5 and Step 6 too.
 
 ---
 

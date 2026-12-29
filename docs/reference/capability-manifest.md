@@ -132,7 +132,7 @@ Optional on any `steps`, `contributions` or `gates` entry ([ADR-6178](../adr/617
 | `["quick"]` | At the logical `quick` host's cells only (an *annotated* hook), with `--quick <quick_id> --quick-modes <set>` in place of `--phase`. A `plan:pre` contribution into `planner` also reaches the `/gsd-quick-batch` planners, without the quick context. |
 | `["phase", "quick"]` | In both. |
 
-An empty array, a repeated value, any other value or a non-array fails validation, and so does the field on a lifecycle `hooks` entry. An annotated hook must use a point, kind and target the quick host publishes (the generated quick matrix in [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks)); any other shape is an error. Its `engines.gsd` range must also exclude every version older than the first one any quick host supports that cell: a range admitting an older one is an error, and a range admitting a version before one particular host's cell is a warning, reported by the registry build and when an installed capability is loaded. Annotated hooks may run more than once for the same task (a re-run after `gaps_found`), so they must be idempotent. To add one, see [Run a hook in `/gsd-quick`](../how-to/develop-a-capability.md#run-a-hook-in-gsd-quick).
+An empty array, a repeated value, any other value or a non-array fails validation, and so does the field on a lifecycle `hooks` entry. An annotated hook must use a point, kind and target the quick host publishes. The generated quick matrix in [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks) lists them; any other shape is an error. The manifest's `engines.gsd` range must also exclude every version older than the first one in which any quick host supports that cell. A range that admits an older one is an error. A range that admits a version before one particular host's cell is a warning. The registry build reports it, and so does the load of an installed capability. Annotated hooks may run more than once for the same task (a re-run after `gaps_found`), so they must be idempotent. To add one, see [Run a hook in `/gsd-quick`](../how-to/develop-a-capability.md#run-a-hook-in-gsd-quick).
 
 What an annotated gate receives in a quick task depends on the form of its `check`:
 
@@ -151,7 +151,7 @@ A step's `consumes` is checked once per host that runs the step. In a quick task
 | `PLAN.md` | Always, after `plan:pre` |
 | `SUMMARY.md` | Always, by `execute:post` |
 
-An artifact that an annotated step of another capability `produces` counts too. A step that needs `CONTEXT.md` in the phase loop but can do without it in a quick task is declared twice: once with `["phase"]` and the `consumes` entry, once with `["quick"]` and without it.
+An artifact that an annotated step of another capability `produces` counts too. A step can need `CONTEXT.md` in the phase loop but do without it in a quick task. Declare such a step twice: once with `["phase"]` and the `consumes` entry, once with `["quick"]` and without it.
 
 ### `taskContentResolver`
 

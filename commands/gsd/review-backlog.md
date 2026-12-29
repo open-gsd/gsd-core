@@ -1,6 +1,6 @@
 ---
 name: gsd:review-backlog
-description: Review and promote backlog items to active milestone
+description: Review and promote backlog items to the active milestone.
 allowed-tools:
   - Read
   - Write
@@ -11,7 +11,7 @@ requires: [phase, review]
 ---
 
 <objective>
-Review all 999.x backlog items and optionally promote them into the active
+Review all `999.x` backlog items and optionally promote them into the active
 milestone sequence or remove stale entries.
 </objective>
 
@@ -28,34 +28,34 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
    if [ -e "${_BACKLOG[0]}" ]; then ls -d "${_BACKLOG[@]}"; else echo "No backlog items found"; fi
    ```
 
-2. **Read ROADMAP.md** and extract all 999.x phase entries:
+2. **Read `ROADMAP.md`** and extract all `999.x` phase entries:
    ```bash
    : "${GSD_WS?}"
    PLANNING_ROOT=$(gsd-tools query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
    : "${PLANNING_ROOT:?}"
    cat "${PLANNING_ROOT}/ROADMAP.md"
    ```
-   Show each backlog item with its description, any accumulated context (CONTEXT.md, RESEARCH.md), and creation date.
+   Display each backlog item with its description, any accumulated context (`CONTEXT.md`, `RESEARCH.md`), and creation date.
 
-3. **Present the list to the user** via AskUserQuestion:
-   - For each backlog item, show: phase number, description, accumulated artifacts
-   - Options per item: **Promote** (move to active), **Keep** (leave in backlog), **Remove** (delete)
+3. **Present the list to the user** via `AskUserQuestion`:
+   - For each backlog item, display the phase number, description, and accumulated artifacts.
+   - Provide these options per item: **Promote** (move to active), **Keep** (leave in backlog), or **Remove** (delete).
 
 4. **For items to PROMOTE:**
-   - Find the next sequential phase number in the active milestone
+   - Find the next sequential phase number in the active milestone.
    - Rename the directory from `999.x-slug` to `{new_num}-slug`. Set `DESCRIPTION` to the item description, single-quoted, each `'` written `'\''`:
      ```bash
      : "${GSD_WS?}"
      NEW_NUM=$(gsd-tools query phase.add "${DESCRIPTION}" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
      ```
-   - Move accumulated artifacts to the new phase directory
-   - Update ROADMAP.md: move the entry from `## Backlog` section to the active phase list
-   - Remove `(BACKLOG)` marker
-   - Add appropriate `**Depends on:**` field
+   - Move accumulated artifacts to the new phase directory.
+   - Update `ROADMAP.md` by moving the entry from the `## Backlog` section to the active phase list.
+   - Remove the `(BACKLOG)` marker.
+   - Add an appropriate `**Depends on:**` field.
 
 5. **For items to REMOVE:**
-   - Delete the phase directory
-   - Remove the entry from ROADMAP.md `## Backlog` section
+   - Delete the phase directory.
+   - Remove the entry from the `## Backlog` section in `ROADMAP.md`.
 
 6. **Commit changes:**
    ```bash
