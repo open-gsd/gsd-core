@@ -17,21 +17,21 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 <objective>
 Review source files changed during a phase for bugs, security vulnerabilities, and code quality problems.
 
-Spawns the gsd-code-reviewer agent to analyze code at the specified depth level. Produces REVIEW.md artifact in the phase directory with severity-classified findings.
+This command spawns the `gsd-code-reviewer` agent to analyze code at the specified depth level. It produces a `REVIEW.md` artifact in the phase directory with severity-classified findings.
 
 Arguments:
-- Phase number (required) — which phase's changes to review (e.g., "2" or "02")
-- `--depth=quick|standard|deep` (optional) — review depth level, overrides workflow.code_review_depth config
-  - quick: Pattern-matching only (~2 min)
-  - standard: Per-file analysis with language-specific checks (~5-15 min, default)
-  - deep: Cross-file analysis including import graphs and call chains (~15-30 min)
-- `--files file1,file2,...` (optional) — explicit comma-separated file list, skips SUMMARY/git scoping (highest precedence for scoping)
-- `--fix` (optional) — after review completes (or if REVIEW.md already exists), auto-apply fixes found. Spawns gsd-code-fixer agent. Accepts sub-flags:
-  - `--all` — include Info findings in fix scope (default: Critical + Warning only)
-  - `--auto` — enable fix + re-review iteration loop, capped at 3 iterations
-- Optional reviewer-lane flags (#4209) — any flag returned by `gsd_run review-lane flags` (the canonical reviewer-lane roster; e.g. `--codex`, `--agy`) requests that lane independently review the same already-resolved scope alongside the internal `gsd-code-reviewer` agent. Its findings are corroborating evidence only — `gsd-code-reviewer` alone verifies each claim against the actual source and writes REVIEW.md; there is exactly one REVIEW.md schema. No reviewer-lane flag (the default) reviews with only the internal agent, byte-for-byte unchanged from before #4209.
+- Phase number (required): Specify which phase's changes to review (for example, `2` or `02`).
+- `--depth=quick|standard|deep` (optional): Set the review depth level, overriding `workflow.code_review_depth`.
+  - `quick`: Perform pattern-matching only (~2 minutes).
+  - `standard`: Perform per-file analysis with language-specific checks (~5–15 minutes, default).
+  - `deep`: Perform cross-file analysis including import graphs and call chains (~15–30 minutes).
+- `--files file1,file2,...` (optional): Provide an explicit comma-separated file list, skipping `SUMMARY` and git scoping (highest precedence for scoping).
+- `--fix` (optional): Automatically apply fixes after the review completes (or if `REVIEW.md` already exists) by spawning the `gsd-code-fixer` agent. Accepts sub-flags:
+  - `--all`: Include `Info` findings in the fix scope (default: `Critical` and `Warning` only).
+  - `--auto`: Enable a fix and re-review iteration loop, capped at 3 iterations.
+- Optional reviewer-lane flags: Any flag returned by `gsd_run review-lane flags` requests an independent review of the resolved scope alongside `gsd-code-reviewer`. Its findings serve as corroborating evidence only; `gsd-code-reviewer` alone verifies each claim against the source and writes `REVIEW.md`. When no reviewer-lane flag is passed (the default), the review runs with only the internal agent.
 
-Output: {padded_phase}-REVIEW.md in phase directory + inline summary of findings
+Output: `{padded_phase}-REVIEW.md` in the phase directory, plus an inline summary of findings.
 </objective>
 
 <execution_context>
@@ -39,33 +39,33 @@ Output: {padded_phase}-REVIEW.md in phase directory + inline summary of findings
 </execution_context>
 
 <context>
-Phase: the `<arguments>` block (first positional argument is phase number)
+Phase: specified in the `<arguments>` block (the first positional argument is the phase number).
 
 Optional flags parsed from the `<arguments>` block:
-- `--depth=VALUE` — Depth override (quick|standard|deep). If provided, overrides workflow.code_review_depth config.
-- `--files=file1,file2,...` — Explicit file list override. Has highest precedence for file scoping per D-08. When provided, workflow skips SUMMARY.md extraction and git diff fallback entirely.
+- `--depth=VALUE`: Depth override (`quick`, `standard`, or `deep`). When provided, this overrides `workflow.code_review_depth`.
+- `--files=file1,file2,...`: Explicit file list override, which has the highest precedence for file scoping. When provided, the workflow skips `SUMMARY.md` extraction and the git diff fallback entirely.
 
-Context files (CLAUDE.md, SUMMARY.md, phase state) are resolved inside the workflow via `gsd-tools query init.phase-op` and delegated to agent via `<required_reading>` blocks.
+Context files (`CLAUDE.md`, `SUMMARY.md`, and phase state) are resolved inside the workflow via `gsd-tools query init.phase-op` and delegated to the agent via `<required_reading>` blocks.
 
 ## Outside a phase
 
-Reviewer lanes run without a phase (`gsd_run` is defined by the runtime-launcher preamble inside workflow fences; in a plain shell call `node <install>/gsd-core/bin/gsd-tools.cjs` instead): pipe canonical repo-relative file paths (one per line) to stdin of
+Reviewer lanes can run without a phase. (`gsd_run` is defined by the runtime-launcher preamble inside workflow fences. In a plain shell, call `node <install>/gsd-core/bin/gsd-tools.cjs` instead.) Pipe canonical repo-relative file paths (one per line) to standard input of:
 `gsd_run review-lane dispatch-step --repo-root <root> --depth <quick|standard|deep> --base-sha <sha> --run-dir "$(mktemp -d)" --cap-id code-review --point execute:post --explicit <slugs> --raw`.
-`review-lane` flags are space-separated (`--depth quick`), never `--flag=value`. `--explicit` (omitted, nothing dispatches yet the call exits ok), `--depth`, `--base-sha` (lane reviews changes relative to it; commit them first) and stdin paths are required; `--run-dir` should be a fresh temp dir (default `.` writes the prompt file into the current directory); read each lane's output path (`results[].reviewPath`) from the JSON before removing it. `--cap-id`/`--point` select the `code-review` capability, which must be enabled (`workflow.code_review`) and active at `--point` — `execute:post`, or `execute:wave:post` when `workflow.code_review_point` selects it; otherwise nothing dispatches.
-`--explicit` takes comma-separated canonical slugs, no spaces (`codex,antigravity`), not flag aliases (`antigravity`, not `agy`); slugs: first column of `gsd_run review-lane sections` (`review-lane flags` lists flags/aliases).
-Each lane declares its own model key, which is not always its slug (antigravity's is `review.models.agy`); see the `review.models.*` table in `docs/CONFIGURATION.md`. Unset = lane default model.
+`review-lane` flags are space-separated (`--depth quick`), never `--flag=value`. Required inputs are `--explicit`, `--depth`, `--base-sha`, and standard-input paths. When `--explicit` is omitted, nothing dispatches and the call exits cleanly. Commit changes before passing `--base-sha`, because the lane reviews changes relative to that commit. Point `--run-dir` to a fresh temporary directory; the default `.` writes the prompt file into the current directory. Read each lane's output path (`results[].reviewPath`) from the JSON output before removing the directory. `--cap-id` and `--point` select the `code-review` capability, which must be enabled (`workflow.code_review`). It must also be active at `--point` (`execute:post`, or `execute:wave:post` when `workflow.code_review_point` selects it); otherwise nothing dispatches.
+`--explicit` takes comma-separated canonical slugs without spaces (`codex,antigravity`), not flag aliases (`antigravity`, not `agy`). Canonical slugs appear in the first column of `gsd_run review-lane sections`, while `review-lane flags` lists flags and aliases.
+Each lane declares its own model key, which is not always its slug (for example, Antigravity's key is `review.models.agy`); see the `review.models.*` table in `docs/CONFIGURATION.md`. An unset key uses the lane's default model.
 </context>
 
 <process>
-This command is a thin dispatch layer. It parses arguments and delegates to the workflow.
+This command is a thin dispatch layer that parses arguments and delegates to the workflow.
 
-Execute end-to-end.
+Execute the workflow end-to-end.
 
-The workflow (not this command) enforces these gates:
-- Phase validation (before config gate)
-- Config gate check (workflow.code_review)
-- File scoping (--files override > SUMMARY.md > git diff fallback)
-- Empty scope check (skip if no files)
-- Agent spawning (gsd-code-reviewer)
-- Result presentation (inline summary + next steps)
+The workflow (not this command) enforces the following gates:
+- Phase validation (before the config gate)
+- Config gate check (`workflow.code_review`)
+- File scoping (`--files` override, then `SUMMARY.md`, then git diff fallback)
+- Empty scope check (skip when no files match)
+- Agent spawning (`gsd-code-reviewer`)
+- Result presentation (inline summary and next steps)
 </process>

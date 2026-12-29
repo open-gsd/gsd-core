@@ -56,11 +56,11 @@ fi
 if [[ "$QB_PARSE_JSON" == @file:* ]]; then QB_PARSE_JSON=$(cat "${QB_PARSE_JSON#@file:}"); fi
 ```
 
-Parse `$QB_PARSE_JSON` for `jobs` (`"auto"` or an integer), `validate` (bool), `research` (bool), `resume` (batch id or null). Set `JOBS`, `VALIDATE_MODE`, `RESEARCH_MODE` and `RESUME_BATCH_ID` (empty for null) to those values in each block that reads them; write a resume id only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. The two modes are the invocation's flags only: the init block below stops without the last three values and prints the modes the run uses, which take their place from there on (#6532).
+Parse `$QB_PARSE_JSON` for `jobs` (`"auto"` or an integer), `validate` (bool), `research` (bool), `resume` (batch id or null). Set `JOBS`, `VALIDATE_MODE`, `RESEARCH_MODE` and `RESUME_BATCH_ID` (empty for null) to those values in each block that reads them. Write a resume id only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. The two modes are the invocation's flags only. The init block below stops without the last three values. It prints the modes the run uses, which take their place from there on (#6532).
 
 Extract the raw task-list text / `--file <path>` from the `<arguments>` block (everything that is not `--jobs <v>`, `--validate`, `--research`, `--resume <id>`, `--ws <name>`, or `--file <path>`'s own flag pair).
 
-Init loads the batch first on a resume (#6532): its section manifest and `modes` come from the modes `quick-batch create` stored in `BATCH.json`, and a resume whose mode flags differ from them is refused. A batch created before #6532 has no stored modes and keeps the flags. The block sets `$VALIDATE_MODE` and `$RESEARCH_MODE` from init's `modes`, never from the flags. Init and every `quick-batch create`/`resume`/`update`/`complete` call in the steps get the same `--ws`, so a workstream's batch is read where it was created. `--ws` counts only as a flag: before the task list, or on a line after it that starts with `--`, unindented. The `awk` drops the list, so an item that mentions `--ws` picks no workstream:
+Init loads the batch first on a resume (#6532). Its section manifest and `modes` come from the modes `quick-batch create` stored in `BATCH.json`. A resume whose mode flags differ from them is refused. A batch created before #6532 has no stored modes and keeps the flags. The block sets `$VALIDATE_MODE` and `$RESEARCH_MODE` from init's `modes`, never from the flags. Init and every `quick-batch create`/`resume`/`update`/`complete` call in the steps get the same `--ws`, so a workstream's batch is read where it was created. `--ws` counts only as a flag: before the task list, or on a line after it that starts with `--`, unindented. The `awk` drops the list, so an item that mentions `--ws` picks no workstream:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -96,7 +96,7 @@ AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-phase-researcher ${GSD_
 
 The three printed values are the run's modes and its workstream flag (empty for the root); every later step uses them, not the flags. A new shell call has none of them: assign all three, as printed, before any later block that reads them.
 
-**If the block exits non-zero:** when it says to assign a variable, do that and run it again. Otherwise print the CLI's error verbatim and STOP — the resume named an unknown or corrupt batch, one of another workstream, or mode flags that differ from the modes the batch was created with, or `--ws` named no existing workstream (the error says which). Do not dispatch anything. Init output with no `modes` array (not JSON, or an older `gsd-tools`) stops the block too.
+**If the block exits non-zero:** when it says to assign a variable, do that and run it again. Otherwise print the CLI's error verbatim and STOP. The resume named an unknown or corrupt batch, a batch of another workstream, or mode flags that differ from the batch's stored modes. Or `--ws` named no existing workstream; the error says which. Do not dispatch anything. Init output with no `modes` array (not JSON, or an older `gsd-tools`) stops the block too.
 
 Parse `$INIT` for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `commit_docs`, `quick_dir`, `quick_batches_dir`, `roadmap_exists`, `planning_exists`.
 

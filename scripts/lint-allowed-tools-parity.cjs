@@ -18,7 +18,7 @@
  * their siblings already declared, and it surfaced through a manual audit
  * rather than any gate. A command that can shell out but cannot Grep does
  * not fail loudly — it quietly reaches for `Bash` + `grep` instead, which is
- * slower, less structured, and (per `lint-portable-grep.cjs`) a portability
+ * slower, less structured, and (per rule R7 of `lint-shipped-contract.cjs`) a portability
  * hazard of its own on hosts without GNU grep.
  *
  * ## The rule

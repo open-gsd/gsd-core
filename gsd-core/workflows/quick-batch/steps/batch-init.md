@@ -5,7 +5,7 @@ that path instead).
 
 From the caller: `quick_dir`, `RESEARCH_MODE`, `VALIDATE_MODE`, `GSD_WS`. Write their values into each block that reads them, the last three as Step 1 printed them (`GSD_WS` is empty for a root batch).
 
-**The batch stores its modes and scope (#6532).** Every `--resume` of it uses them, so the create block below passes the modes this run uses to `create` (canonical order: `research`, then `validate`), which puts the batch in the workstream of `GSD_WS`, or in the root when that is empty. The block stops before it creates anything when one of the three is missing.
+**The batch stores its modes and scope (#6532).** Every `--resume` of it uses them. The create block below passes the modes this run uses to `create` (canonical order: `research`, then `validate`). `create` puts the batch in the workstream of `GSD_WS`, or in the root when that is empty. The block stops before it creates anything when one of the three is missing.
 
 **Get the task list.** It has to lie in `.planning/`. `quick-batch create` reads
 a relative path from there, so each block makes a path seen from the project root

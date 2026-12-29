@@ -127,7 +127,7 @@ function readRegexLiteralAt(line, start) {
 //
 // Every sibling drift guard in `scripts/` that does NOT import this module
 // (`lint-phase-id-drift.cjs`, `lint-package-identity-drift.cjs`,
-// `lint-portable-timeout.cjs`, `lint-test-file-count.cjs`,
+// `lint-test-file-count.cjs`,
 // `lint-allow-test-rule-refs.cjs`) uses the `Dirent` classification straight
 // off `readdirSync` and does NOT follow symlinks at all. This scanner follows
 // them so a symlinked source file cannot evade ADR-3180 Decision 4a's
