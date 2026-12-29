@@ -3361,10 +3361,10 @@ describe('#6390 verify-work records each result through the verb', () => {
     const template = read('gsd-core/templates/UAT.md');
     const cli = read('docs/CLI-TOOLS.md');
     const after = (line, from) => line.slice(line.indexOf(from) + from.length);
-    assert.deepEqual(ticked(after(lineOf(block, '- **Blocked**'), 'Tag: ')).filter((v) => v !== 'blocked'), tags);
+    assert.deepEqual([...lineOf(block, '- **Blocked**').matchAll(/\b[Tt]ag `([a-z-]+)`/g)].map((m) => m[1]).sort(), tags);
     assert.deepEqual(listed(after(lineOf(template, 'blocked_by: server'), 'blocked_by: ')), tags);
     assert.deepEqual(ticked(after(lineOf(cli, '| `blocked` | `result: blocked`'), '`--blocked-by`: ')), tags);
-    assert.deepEqual([...after(lineOf(block, '- **Anything else**'), 'Severity: ').matchAll(/→ `([a-z]+)`/g)].map((m) => m[1]).filter((v, i, all) => all.indexOf(v) === i).sort(), severities);
+    assert.deepEqual([...lineOf(block, '- **Anything else**').matchAll(/\bSeverity `([a-z]+)`/g)].map((m) => m[1]).sort(), severities);
     assert.deepEqual(listed(after(lineOf(template, '  severity: blocker |'), 'severity: ')), severities);
     assert.deepEqual(ticked(after(lineOf(cli, '| `issue` | `result: issue`'), '`--severity`: ')), severities);
   });
