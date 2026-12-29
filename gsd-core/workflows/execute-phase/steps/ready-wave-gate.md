@@ -51,7 +51,7 @@ ready for `cross_ai_delegation` either, whatever `--cross-ai` or its frontmatter
 **A plan skipped this way is not done either.** End the run, before step 1's all-filtered decision, when no plan is
 left in the selection and one that the run's filters keep has an external job or was chosen to `mark-and-skip`, even
 if another skip also applies to it. `verification all-summarized`
-reads the index, not the manifests or the user's choice, so with every other plan complete it can answer `resume-at-gates` and send an unfinished phase to verification. Print a report headed
+reads the index, not the manifests or the user's choice. With every other plan complete, it can therefore answer `resume-at-gates` and send an unfinished phase to verification. Print a report headed
 `## Phase {X}: {Name} Execution Stopped`, those last two words in English whatever `response_language` is
 because the workflows that launch this one look for them, name each incomplete plan the run's filters keep with
 its reason, present the footer of `wave-refresh.md` § When the run stops, and exit. A run that has `--wave` and

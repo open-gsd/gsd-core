@@ -1474,9 +1474,9 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the systemic all-failed stop agrees with failure_handling, and a retry that succeeded is not stopped');
     assert.ok(!/whatever was chosen/.test(text), 'the stop must not override a choice the user was offered');
     const host = flat(workflow());
-    assert.match(host, /ask "Retry plan\?", "Continue with remaining waves\?" \(not if the whole wave failed\) or "Stop"/,
+    assert.match(host, /Ask "Retry plan\?", "Continue with remaining waves\?" \(not if the whole wave failed\) or "Stop"/,
       'step 6 must not offer a Continue the refresh cannot honour, and a user who wants no retry needs a choice');
-    assert.match(host, /\*\*All agents in wave fail, retries too:\*\* Systemic issue → stop/,
+    assert.match(host, /\*\*All agents in wave fail, retries too:\*\* Systemic issue: stop/,
       'failure_handling must not stop a wave whose retry succeeded');
     assert.match(host, /ask Continue\/Stop \(no Continue if the whole wave failed\)/, 'nor step 7.3');
     assert.match(text, /Stop on no progress:\*\* the refreshed selection is empty while an incomplete plan in `RUN_SCOPE` remains/,
@@ -1591,8 +1591,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(text, /When `cross_ai_delegation` sent you here instead, no executor ran\./,
       'the reconcile step must not assume the post-wave steps ran for a delegated selection');
     assert.match(text, /Steps 5, 5\.5, 5\.7, 5\.75 and 6 to 8 stay skipped/, 'row 29 pins the two steps that do run');
-    assert.match(text, /A failed delegation never reaches this step \(retry and skip resolve it first, and an abort goes straight to § When the run stops\), so step 2 has no checkpoint or failed plan to read and the refresh goes on at step 3/);
-    assert.match(flat(stepBlock(workflow(), 'cross_ai_delegation')), /offer \*\*retry\*\* \/ \*\*skip\*\* \(falls back to the normal executor\) \/ \*\*abort\*\*/,
+    assert.match(text, /A failed delegation never reaches this step \(retry and skip resolve it first, and an abort goes directly to § When the run stops\), so step 2 has no checkpoint or failed plan to read and the refresh goes on at step 3/);
+    assert.match(flat(stepBlock(workflow(), 'cross_ai_delegation')), /Offer \*\*retry\*\* \/ \*\*skip\*\* \(falls back to the normal executor\) \/ \*\*abort\*\*/,
       'the host still resolves a failed delegation before the refresh');
   });
 
@@ -1641,7 +1641,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.ok(fh.length > 0, 'failure_handling should exist');
     assert.ok(!/user chooses attempt or skip/.test(fh), '"attempt" meant dispatching a dependent whose predecessor failed');
     assert.match(flat(fh), /its dependents are never dispatched in this run \(#4628\)/);
-    assert.match(flat(fh), /unless a retry completes it, a plain run's refresh stops on them/,
+    assert.match(flat(fh), /Unless a retry completes it, a plain run's refresh stops on them/,
       'a successful retry must not stop the run on dependents that became ready');
     assert.ok(!/continuing may cascade into dependent plan failures/.test(content),
       'step 7.3 must not imply continuing dispatches dependents of a failed plan');
@@ -1665,7 +1665,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
 
   test('#5966 row 18: every read of the index has a rule for an output that was cut', () => {
     assert.match(flat(refresh()), /If any of the output was cut or shortened, read that file to its end before filtering \(with no path printed, or that file gone, run the block again with its output sent to a file\)/);
-    const rule = /cut or shortened, run (?:the|that) block again with its output sent to a file and read the file to its end before filtering/;
+    const rule = /cut or shortened, run (?:the|that) block again with its output sent to a file(?: and r|\. R)ead the file to its end before filtering/;
     assert.match(flat(gate()), rule, 'step 1 reads its rules from ready-wave-gate.md');
     assert.match(flat(partial()), rule, 'the --wave re-read decides whether the phase goes on to verification');
   });
@@ -1709,7 +1709,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       && content.indexOf('<step name="aggregate_results">') < content.indexOf('<!-- gsd:section id="partial-wave"'),
       'aggregate_results prints "Execution Complete" before partial-wave.md is read, so partial-wave.md is too late for the stop');
     const rule = flat(refresh());
-    assert.match(rule, /Such a run reads this fragment only when a failure in its wave is unresolved \(step 2 below says when\), and only to stop: go straight to § When the run stops, with the incomplete plans of wave \{WAVE_FILTER\} in step 1's read that the `--gaps-only` filter \(when set\) keeps as its `RUN_SCOPE`/,
+    assert.match(rule, /Such a run reads this fragment only when a failure in its wave is unresolved \(step 2 below says when\), and only to stop: go directly to § When the run stops, with the incomplete plans of wave \{WAVE_FILTER\} in step 1's read that the `--gaps-only` filter \(when set\) keeps as its `RUN_SCOPE`/,
       'a --wave run records no RUN_SCOPE, so the section needs one');
     assert.match(refresh(), /\n## When the run stops\n/, 'the section the rule sends the run to');
     assert.match(rule, /and so does a `--wave` run with a failure unresolved\./);
@@ -1746,7 +1746,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const gateStep = flat(stepBlock(workflow(), 'safe_resume_gate'));
     assert.match(gateStep, /a match is a legal `external_job_waiting` deferral .* never re-dispatch/, 'control: the host holds the plan back');
     assert.match(gateStep, /- `mark-and-skip` — record the anomaly and move on/, 'control: the choice the rule names');
-    assert.match(flat(read(path.join(__dirname, '..', 'docs', 'reference', 'planning-artifacts.md'))), /is excluded from EVERY dispatch path — .*`execute-phase`'s wave-boundary refresh/);
+    assert.match(flat(read(path.join(__dirname, '..', 'docs', 'reference', 'planning-artifacts.md'))), /is excluded from EVERY dispatch path\. .*`execute-phase`'s wave-boundary refresh/);
   });
 
   test('#5966 row 26: the first wave skips a plan that has an external job, by the rule a refresh follows', () => {
@@ -1774,8 +1774,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const artifacts = flat(read(path.join(__dirname, '..', 'docs', 'reference', 'planning-artifacts.md')));
     assert.match(artifacts, /still waiting\. Report the job and leave the plan waiting; `execute-phase` goes on with its other plans\. Resume later\. Never re-dispatch\./,
       '`safe_resume_gate` sends the agent to this sentence before it reads the gate');
-    assert.match(artifacts, /`execute-phase`'s step 1 and its wave-boundary refresh, which only hold plans back, also accept the phase and plan number/);
-    assert.match(artifacts, /is excluded from EVERY dispatch path — .*`execute-phase` `discover_and_group_plans` \(normal and cross-AI\)/);
+    assert.match(artifacts, /`execute-phase`'s step 1 and its wave-boundary refresh only hold plans back\. They also accept the phase and plan number/);
+    assert.match(artifacts, /is excluded from EVERY dispatch path\. .*`execute-phase` `discover_and_group_plans` \(normal and cross-AI\)/);
   });
 
   test('#5966 row 27: a run left with only skipped plans ends before the all-filtered decision, and its callers can tell', () => {
@@ -1818,7 +1818,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
   test('#5966 row 24: an aborted delegation ends the run at the stop report, in the first wave and in a later one', () => {
     const text = flat(refresh());
     const dispatch = text.substring(text.indexOf('5. **Dispatch** the earliest wave'), text.indexOf('**When the refreshed selection is empty'));
-    assert.match(dispatch, /If the user aborts a delegation, in this wave or the first, the run ends: go straight to § When the run stops, and report the aborted plan as failed\./,
+    assert.match(dispatch, /If the user aborts a delegation, in this wave or the first, the run ends: go directly to § When the run stops, and report the aborted plan as failed\./,
       'without the report the callers see neither a verified phase nor `Execution Stopped`');
     assert.match(text, /from `cross_ai_delegation` when delegation leaves `execute_waves` no plan to run or the user aborts it\./);
     const branches = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
@@ -1850,7 +1850,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const detail = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
     assert.match(detail, /git status --porcelain -uall --ignore-submodules=none -- ':!\.planning' ``` If it lists anything before the plan's first attempt, ask as the \*\*Cross-AI delegation\*\* rule of `gsd-core\/workflows\/execute-phase\/steps\/ready-wave-gate\.md` says/);
     assert.match(detail, /- See that the command's work is on the run's branch and commit it, by the same rule\..*?- Write it as the plan's SUMMARY\.md file - Update STATE\.md plan status to complete - Update ROADMAP\.md progress - Commit SUMMARY\.md, STATE\.md and ROADMAP\.md with `gsd_run query commit`, and check the result as the rule says/);
-    assert.match(stepBlock(workflow(), 'cross_ai_delegation'), /ask on a dirty tree outside `\.planning\/`, then run/, 'the host names the question, whatever workflow.compact_content is');
+    assert.match(stepBlock(workflow(), 'cross_ai_delegation'), /ask on a dirty tree outside `\.planning\/`\. Then run/, 'the host names the question, whatever workflow.compact_content is');
   });
 
   test('#5966 row 22: both discuss chains show the report of a stopped execution', () => {

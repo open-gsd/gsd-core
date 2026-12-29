@@ -12,7 +12,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 POST_PLAN_INDEX=$(gsd_run query phase-plan-index "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) && if [[ "$POST_PLAN_INDEX" == @file:* ]]; then cat "${POST_PLAN_INDEX#@file:}"; else printf '%s\n' "$POST_PLAN_INDEX"; fi
 ```
 
-If any of that output was cut or shortened, run the block again with its output sent to a file and read the file to its end before filtering: a plan the cut hides would read as one that does not exist.
+If any of that output was cut or shortened, run the block again with its output sent to a file. Read the file to its end before filtering: a plan the cut hides would read as one that does not exist.
 
 Apply the same "incomplete" filtering rules as earlier:
 - ignore plans with `has_summary: true`

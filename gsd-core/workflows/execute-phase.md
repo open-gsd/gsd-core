@@ -450,7 +450,7 @@ This records the active phase and plan counts in STATE.md.
 <step name="cross_ai_delegation">
 **Optional step 2.5 — Delegate plans to an external AI runtime.** Activates when `--cross-ai` forces all incomplete plans, `--no-cross-ai` disables it entirely, or (default) a plan's `cross_ai: true` frontmatter agrees with the `workflow.cross_ai_execution` config. **Only `ready` plans are eligible (#4628) — a not-ready plan is never delegated over incomplete predecessors.** If no plan is marked, skip to execute_waves; if marked but `workflow.cross_ai_command` is unset, error and tell the user to set it.
 
-For each marked plan: build a self-contained prompt from the plan's `<objective>`/`<tasks>` plus PROJECT.md context, ask on a dirty tree outside `.planning/`, then run the configured command **wrapped in `gsd_run run-with-timeout <cross_ai_timeout> -- <cmd>` (config `workflow.cross_ai_timeout`, default 300s) — never run it unbounded** — with the prompt piped to **stdin, never shell-interpolated, to prevent injection**. On success (exit 0): validate the captured SUMMARY output is non-empty and structurally valid before writing it as the plan's SUMMARY.md, update STATE/ROADMAP, mark handled. On failure (non-zero exit or invalid summary): show the error, warn about partial edits, and offer **retry** / **skip** (falls back to the normal executor) / **abort** (inline run: then read `execute-phase/steps/inline-run-end.md`). Delegate in wave order: a wave handled whole runs steps 5.6 and 5.8 before anything later starts (#5966). Handled plans leave execute_waves' list; skipped-to-fallback plans stay. If that empties the list, a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` goes on to the wave-boundary refresh (`wave-refresh.md`) instead of `execute_waves`.
+For each marked plan: build a self-contained prompt from the plan's `<objective>`/`<tasks>` plus PROJECT.md context and ask on a dirty tree outside `.planning/`. Then run the configured command **wrapped in `gsd_run run-with-timeout <cross_ai_timeout> -- <cmd>` (config `workflow.cross_ai_timeout`, default 300s) — never run it unbounded**. Pipe the prompt to **stdin, never shell-interpolated, to prevent injection**. On success (exit 0): validate the captured SUMMARY output is non-empty and structurally valid before writing it as the plan's SUMMARY.md, update STATE/ROADMAP, mark handled. On failure (non-zero exit or invalid summary): show the error and warn about partial edits. Offer **retry** / **skip** (falls back to the normal executor) / **abort** (inline run: then read `execute-phase/steps/inline-run-end.md`). Delegate in wave order: a wave handled whole runs steps 5.6 and 5.8 before anything later starts (#5966). Handled plans leave execute_waves' list; skipped-to-fallback plans stay. If that empties the list, a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` goes on to the wave-boundary refresh (`wave-refresh.md`) instead of `execute_waves`.
 
 Exact bash and per-branch wording: `gsd-core/workflows/execute-phase/detail/elaboration.md` § 2.
 </step>
@@ -650,7 +650,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
    Pass paths only — executors read files themselves.
 
-   **Substitute `{plan_id}` in the prompt below with this plan's `id` field** from the `phase-plan-index` JSON the run last read (the same field referred to elsewhere in this workflow as `plan.id`) — unmodified and un-truncated, never a paraphrase. The guard hooks compare this value verbatim against the sentinel the per-plan gate wrote (`per-plan-worktree-gate.md`'s `plan_id`).
+   **Substitute `{plan_id}` in the prompt below with this plan's `id` field**, unmodified and un-truncated, never a paraphrase. Take it from the `phase-plan-index` JSON the run last read (the same field referred to elsewhere in this workflow as `plan.id`). The guard hooks compare this value verbatim against the sentinel the per-plan gate wrote (`per-plan-worktree-gate.md`'s `plan_id`).
 
    **Record this plan's isolation immediately before its dispatch (#5516).** Restore the dispatched plan's **stored decision** from step 2.5 (every value **Part 2** of `gsd-core/workflows/execute-phase/steps/per-plan-worktree-gate.md` lists, `_RENEW_HELD` included) and run that Part 2, so the single-slot sentinel names the plan being dispatched. Do not run it for any other plan, and do not batch it ahead of the dispatches.
 
@@ -1098,7 +1098,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    - Check `: "${GSD_WS?}"; gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw ${GSD_WS:+--ws=${GSD_WS##* }}` returns `commits` with ≥1 entry (commits on THIS branch only — #5164; a commit that lives only on another branch does not satisfy the check; exit `69` means the scope could not be resolved, which fails the spot-check, never "no commits yet")
    - Check for `## Self-Check: FAILED` marker
 
-   If ANY spot-check fails: report which plan failed, route to failure handler — ask "Retry plan?", "Continue with remaining waves?" (not if the whole wave failed) or "Stop"
+   If ANY spot-check fails: report which plan failed, route to failure handler. Ask "Retry plan?", "Continue with remaining waves?" (not if the whole wave failed) or "Stop"
 
    If pass:
    ```
@@ -1368,8 +1368,8 @@ With 1M+ models consider: code and dependency outputs for executors; small phase
 - **Quota / rate-limit (any runtime — #3095):** Agent return body contains a sentinel like `usage limit`, `rate limit`, `429`, `too many requests`, `RESOURCE_EXHAUSTED`, `usage_limit_reached`. Route via `gsd_run query agent.classify-failure` → `class: "quota-exceeded"`. Do not offer retry-now; the right action is wait-for-reset and resume.
 - **classifyHandoffIfNeeded false failure:** Agent reports "failed" but error is `classifyHandoffIfNeeded is not defined` → Claude Code bug, not GSD. Spot-check (SUMMARY not `blocked`, commits present) → if pass, treat as success
 - **Agent fails mid-plan:** Missing SUMMARY.md → report, ask user how to proceed
-- **Dependency chain breaks:** Wave 1 fails → its dependents are never dispatched in this run (#4628); unless a retry completes it, a plain run's refresh stops on them
-- **All agents in wave fail, retries too:** Systemic issue → stop, report for investigation
+- **Dependency chain breaks:** Wave 1 fails, so its dependents are never dispatched in this run (#4628). Unless a retry completes it, a plain run's refresh stops on them
+- **All agents in wave fail, retries too:** Systemic issue: stop, report for investigation
 - **Checkpoint unresolvable:** "Skip this plan?" or "Abort phase execution?" → record partial progress in STATE.md
 </failure_handling>
 

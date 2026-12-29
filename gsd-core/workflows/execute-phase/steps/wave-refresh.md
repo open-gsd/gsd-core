@@ -6,7 +6,7 @@ plain run does after each wave, so the host stays inside its byte budget.
 
 A plain run here is one without `--wave` or `--interactive`. `--wave N` keeps its meaning: one wave,
 then `partial-wave.md` decides what follows. Such a run reads this fragment only when a failure in its wave
-is unresolved (step 2 below says when), and only to stop: go straight to § When the run stops, with the
+is unresolved (step 2 below says when), and only to stop: go directly to § When the run stops, with the
 incomplete plans of wave {WAVE_FILTER} in step 1's read that the `--gaps-only` filter (when set) keeps as its
 `RUN_SCOPE`. `--interactive`, and a Copilot run that takes
 `check_interactive_mode`'s inline path (`COPILOT_SEQUENTIAL`), run plans inline instead of
@@ -52,7 +52,7 @@ change at a refresh.
    decides whether the gate runs its commands, and a failure gets step 5.8's choices, as in any other wave. Steps 5,
    5.5, 5.7, 5.75 and 6 to 8 stay skipped for such a wave; delegation validated the SUMMARY and updated STATE and
    ROADMAP itself. A failed delegation never reaches this step (retry and skip
-   resolve it first, and an abort goes straight to § When the run stops), so step 2 has no checkpoint or failed plan
+   resolve it first, and an abort goes directly to § When the run stops), so step 2 has no checkpoint or failed plan
    to read and the refresh goes on at step 3.
 2. **Stop instead of refreshing** when any of these holds:
    - a checkpoint is still awaiting the user's response;
@@ -136,7 +136,7 @@ dispatch read the index once more themselves.
    there (it goes to the normal executor), then `execute_waves` from its entry, the cwd-drift
    guard first, for the plans delegation did not handle. When delegation handles all of them, run this
    fragment again from step 1, which puts that wave through the build and test gate before the next re-read. If the user aborts a delegation, in this wave or the first, the run ends:
-   go straight to § When the run stops, and report the aborted plan as failed.
+   go directly to § When the run stops, and report the aborted plan as failed.
 
 **When the refreshed selection is empty and no incomplete plan in `RUN_SCOPE` remains**, the wave loop is
 done. Stop as below, naming the plan, when either holds:
@@ -161,7 +161,8 @@ for them. Then:
   `{blocked_by}`; waiting on incomplete predecessors `{unresolved_dependencies}` (2b's form, from
   `ready-wave-gate.md`), leaving out those this run has completed since that read; waiting on failed
   `{plan ids}`; its SUMMARY says `status: blocked`; failed; awaiting a checkpoint; waiting on its
-  external job (`external_job_waiting`), or, once that job has ended, its manifest's `status`; skipped by the user at `safe_resume_gate`; not started because the run stopped first; or, when none of these
+  external job (`external_job_waiting`), or, once that job has ended, its manifest's `status`; skipped by the user at `safe_resume_gate`;
+  not started because the run stopped first; or, when none of these
   holds, what kept it from finishing. Name every incomplete plan whose id was not in step 1's read as added
   after this run started.
 - For each failed plan that wrote a `SUMMARY.md` (look for the file: a stop at step 2 comes before the re-read,
