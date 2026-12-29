@@ -666,8 +666,10 @@ const COVERED = {
   // state-document: #7010 (PR #7034, CI run 47688007074, job 146261770457) measured 55.02%;
   // floor(55.02) - 1 = 54 (up from #4998's 50.47% / floor 50 in a 94-minute job).
   // 140 is about 1.5x the measured job time.
-  // #7457 (PR #7466): direct reader tests. 66 rests on a prediction of 68.71% (the CI report's
-  // 750 detected plus 418 reader mutants the new tests detect, of 1700); re-derive from CI.
+  // #7457 (PR #7466) set 66 from a prediction. #7510: CI run 52140844146, job 161229441276
+  // measured 54.18% (1580 detected of 2916, 746 without coverage), because the tests of the
+  // section operations were in state.test.cjs, which this shard does not run. Their direct tests
+  // are in state-document.test.cjs; the floor stays.
   'state-document': {
     cjs: 'gsd-core/bin/lib/state-document.cjs',
     minScore: 66,
