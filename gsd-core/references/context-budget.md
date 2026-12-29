@@ -8,11 +8,13 @@ See also: `gsd-core/references/universal-anti-patterns.md` for the complete set 
 
 ## Universal Rules
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 Every workflow that spawns agents or reads significant content must follow these rules:
 
 1. **Never** read agent definition files (`agents/*.md`) -- `subagent_type` auto-loads them
 2. **Never** inline large files into subagent prompts -- tell agents to read files from disk instead
-3. **Read depth scales with context window** -- check `context_window` (`gsd_run query config-get context_window --raw ${GSD_WS:+--ws=${GSD_WS##* }}`):
+3. **Read depth scales with context window** -- check `context_window` (`: "${GSD_WS?}"; gsd_run query config-get context_window --raw ${GSD_WS:+--ws=${GSD_WS##* }}`):
    - At < 500000 tokens (default 200k): read only frontmatter, status fields, or summaries. Never read full SUMMARY.md, VERIFICATION.md, or RESEARCH.md bodies.
    - At >= 500000 tokens (1M model): MAY read full subagent output bodies when the content is needed for inline presentation or decision-making. Still avoid unnecessary reads.
 4. **Delegate** heavy work to subagents -- the orchestrator routes, it doesn't execute
@@ -25,7 +27,7 @@ Every workflow that spawns agents or reads significant content must follow these
 | < 500k (200k model) | Frontmatter only | Frontmatter only | Frontmatter only | Current phase only |
 | >= 500k (1M model) | Full body permitted | Full body permitted | Full body permitted | Current phase only |
 
-**How to check:** `gsd_run query config-get context_window --raw ${GSD_WS:+--ws=${GSD_WS##* }}`, which prints 200000 when the key is unset.
+**How to check:** `: "${GSD_WS?}"; gsd_run query config-get context_window --raw ${GSD_WS:+--ws=${GSD_WS##* }}`, which prints 200000 when the key is unset.
 
 ## Context Degradation Tiers
 

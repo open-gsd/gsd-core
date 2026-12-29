@@ -260,6 +260,8 @@ const DOCS_GUARD_EXEMPT_DOCS_PATHS = {
   'state-write-path-drift-guard.test.cjs': [
     'docs/adr/3408-state-write-path-preservation.md', 'docs/adr/3473-enforcement-by-construction.md',
   ],
+  // #7461, #7407: docs/CONFIGURATION.md is cited in a comment of a sub_repos
+  // case; the files read belong to temporary projects.
   'state.process.test.cjs': ['docs/CONFIGURATION.md'],
   // #4186: the record-session usage-contract test cites the documented
   // signature in docs/CLI-TOOLS.md in its explanatory comment.

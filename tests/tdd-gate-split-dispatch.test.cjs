@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #4696 — execute-phase splits a `type: tdd` plan into a RED dispatch and a GREEN/REFACTOR dispatch when the
  * two gates resolve to different models. Part 1 of the step file is a shell block: these tests run it, with the
@@ -89,6 +92,7 @@ function decide(t, root, vars = {}, stub) {
   fs.writeFileSync(script, part1Script(stub));
   const env = {
     ...isolatedEnv({ home, path: process.env.PATH }),
+    GSD_WS: '',
     TDD_MODE: 'true',
     plan_id: '01-01',
     PHASE_NUMBER: '1',

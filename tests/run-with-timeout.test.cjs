@@ -2,8 +2,8 @@
 
 /**
  * #2351 — `gsd_run run-with-timeout`: a portable, coreutils-independent
- * wall-clock cap for a spawned command, plus the parity guard that keeps
- * hardcoded GNU `timeout` from reappearing in workflow/agent/reference markdown.
+ * wall-clock cap for a spawned command. Rule R7 of lint-shipped-contract keeps
+ * a hardcoded GNU `timeout` out of the shipped texts.
  *
  * Root cause it fixes: workflow gates hardcoded `timeout <n> <cmd>`. `timeout`
  * is GNU coreutils; stock macOS ships neither it nor `gtimeout`, so the call
@@ -12,8 +12,7 @@
  * GNU `timeout`'s exit-code contract (124 on timeout) on every platform.
  *
  * These are behavioral tests driven through the real CLI entrypoint
- * (spawnSync of gsd-tools.cjs), never source-text assertions. The parity block
- * consumes the lint module's typed findings, not grepped text.
+ * (spawnSync of gsd-tools.cjs), never source-text assertions.
  */
 
 const { describe, test } = require('node:test');
@@ -372,79 +371,6 @@ describe('#2351 run-with-timeout — coreutils independence (the regression)', (
   test('a genuine timeout is still detected (exit 124) with an empty PATH', () => {
     const r = runVerb(['1', '--', ...HANG], { env: scrubbedEnv });
     assert.equal(r.status, 124);
-  });
-});
-
-describe('#2351 parity guard — no hardcoded timeout in workflow/agent/reference/command md', () => {
-  const { findRawTimeoutInvocations, scan, DEFAULT_ROOTS } = require('../scripts/lint-portable-timeout.cjs');
-
-  // Decoy fixtures sourced from the issue report (an author independent of the
-  // detector), per the fixture-provenance rule (#2371): the exact bug forms the
-  // guard must catch.
-  const BUG_FORMS = [
-    'timeout 300 bash -c "$BUILD_CMD" 2>&1',
-    'timeout "$TEST_GATE_TIMEOUT" bash -c "$TEST_CMD" 2>&1',
-    'timeout "$TEST_GATE_TIMEOUT" bash -c "$AUDIT_TEST_CMD" 2>&1 | tail -20',
-    'echo "$TASK_PROMPT" | timeout "${CROSS_AI_TIMEOUT}s" ${CROSS_AI_CMD} > out 2>err',
-    'timeout 120 "$FALLOW_BIN" audit --format json --quiet',
-    'REVIEW_OUTPUT=$(echo "$X" | timeout 120 ${REVIEW_CMD} 2>/tmp/e.log)',
-    'timeout 30s bash "$probe"',
-    'gtimeout 60 bash -c "x"',
-    // GNU long options / no-space short opt / arithmetic budget (review #2351 C3)
-    'timeout --kill-after=5 30 bash -c x',
-    'timeout --foreground 30 bash -c x',
-    'timeout --signal=KILL 30 bash -c x',
-    'timeout -k5 30 bash -c x',
-    'timeout $((60*5)) bash -c x',
-    'cmd && timeout 30 bash x',
-  ];
-
-  // Forms that must NEVER be flagged: the approved verb, portable capability
-  // probes, config keys, the agy flag, prose, and variable names.
-  const CLEAN_FORMS = [
-    'gsd_run run-with-timeout 300 -- bash -c "$BUILD_CMD"',
-    'echo "$X" | gsd_run run-with-timeout "${CROSS_AI_TIMEOUT}" -- ${CROSS_AI_CMD}',
-    '_AGY_KILLER="$(command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true)"',
-    '"$_AGY_KILLER" 600 agy --print-timeout 540s "$@" -p "$PROMPT"',
-    'TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout || echo "600")',
-    'echo "⚠ test gate timed out after ${TEST_GATE_TIMEOUT}s"',
-    '# bound the build with a 5-minute timeout',
-    'const TIMEOUT = 300;',
-    // prose mentions of "timeout <n>" mid-sentence must not be flagged (review #2351 C4)
-    'increase the timeout 30 seconds if the runner is slow',
-    '# we replaced timeout 300 with the run-with-timeout verb',
-    'sometimeout 30 is not the timeout command',
-  ];
-
-  for (const form of BUG_FORMS) {
-    test(`flags a bare timeout invocation: ${form.slice(0, 42)}…`, () => {
-      const findings = findRawTimeoutInvocations(form);
-      assert.equal(findings.length, 1, `should flag: ${form}`);
-      assert.equal(findings[0].line, 1);
-    });
-  }
-
-  for (const form of CLEAN_FORMS) {
-    test(`does not flag a portable/unrelated form: ${form.slice(0, 42)}…`, () => {
-      assert.deepEqual(findRawTimeoutInvocations(form), [], `should NOT flag: ${form}`);
-    });
-  }
-
-  test('multi-line input reports the correct line numbers', () => {
-    const text = ['clean line', 'gsd_run run-with-timeout 5 -- true', 'timeout 30 bash x'].join('\n');
-    const findings = findRawTimeoutInvocations(text);
-    assert.equal(findings.length, 1);
-    assert.equal(findings[0].line, 3);
-  });
-
-  test('every shipped workflow/agent/reference/command surface is clean (regression)', () => {
-    // Would have returned 10 offenders before the #2351 conversions landed.
-    const offenders = scan(DEFAULT_ROOTS);
-    assert.deepEqual(
-      offenders,
-      [],
-      `hardcoded timeout still present:\n${offenders.map((o) => `${o.file}:${o.line} ${o.snippet}`).join('\n')}`,
-    );
   });
 });
 

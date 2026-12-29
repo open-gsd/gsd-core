@@ -24,6 +24,7 @@ const { spawn, spawnSync } = require('node:child_process');
 
 const { ExitError, runMain } = require('./lib/cli-exit.cjs');
 const { expandCell, MANIFEST_PATH } = require('./gen-install-manifest.cjs');
+const { judgeInstalled } = require('./installed-refs.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const LIB = path.join(ROOT, 'gsd-core', 'bin', 'lib');
@@ -60,6 +61,43 @@ const reservedNames = (names) => names.filter((name) => MARK_NAMES.includes(name
 const JOURNAL = 'gsd-install-state.json';
 
 const posix = (p) => p.split(path.sep).join('/');
+
+/**
+ * A read of a setting the installer sets per runtime, however its words are written: options,
+ * each with or without a value, and quotes may stand before the key. A forwarded workstream is
+ * never an option's value: with two ways to read one text, a long line would take forever.
+ */
+const STAMPED_READ_RE = /\bconfig-get(?:\s+(?:\$\{GSD_WS[^\n}]*\}\}?|--[\w-]+(?:=\S+|\s+(?!\$\{GSD_WS|["']?(?:runtime|workflow\.use_worktrees)\b)[^-\s]\S*)?))*\s+["']?(workflow\.use_worktrees|runtime)(?![\w.`-])/g;
+/** A runtime without worktree isolation, for which the installer sets both. */
+const STAMP_PROBE = 'windsurf';
+
+/**
+ * #6053: the installer rewrites these reads per runtime by their exact form, so a
+ * form it does not recognize leaves every runtime with Claude's answer. A claude
+ * tree holds the forms as shipped. A read without a fallback shows the stored
+ * value and is left as it is.
+ */
+function settingReadFindings(files, base) {
+  const { _stampNonClaudeRuntimeDefaults: stamp } = lib('runtime-artifact-conversion.cjs');
+  // A line with its continuations, at the number of its first line.
+  const logicalLines = (text) => text.split(/\r\n?|\n/).reduce((out, line, index) => {
+    const last = out.at(-1);
+    if (last?.text.endsWith('\\')) last.text = `${last.text.slice(0, -1)}${line}`;
+    else out.push({ text: line, line: index + 1 });
+    return out;
+  }, []);
+  return files.filter((file) => file.endsWith('.md')).flatMap((file) => logicalLines(fs.readFileSync(file, 'utf8'))
+    .flatMap(({ text, line }) => [...text.matchAll(STAMPED_READ_RE)].flatMap((match) => {
+      if (!text.slice(0, match.index).includes('$(')) return [];
+      // This read alone: up to the end of its substitution.
+      const read = /^[^)]*\)?/.exec(text.slice(match.index))[0];
+      const key = match[1];
+      if (stamp(read, STAMP_PROBE) !== read) return [];
+      if (key === 'workflow.use_worktrees' && !read.includes('||') && !read.includes('--default')) return [];
+      return [`${posix(path.relative(base, file))}:${line}: unrecognized_setting_read: the installer does not `
+        + `recognize this read of ${key}, so every runtime gets Claude's value`];
+    })));
+}
 
 function runtimeIds() {
   const { runtimes } = lib('capability-registry.cjs');
@@ -136,6 +174,9 @@ function manglePattern(names) {
   );
 }
 
+/** In every spelling the three patterns find. They look behind at each position, so other lines are skipped. */
+const SPELLING = /[/$:]gsd-|gsd:/;
+
 /** @returns {{line: number, found: string, expected: string}[]} */
 function scanText(content, runtime, names) {
   const { formatGsdSlash, BEHIND_PATH_STAR } = lib('runtime-slash.cjs');
@@ -149,6 +190,7 @@ function scanText(content, runtime, names) {
   const mangled = manglePattern(names);
   const registered = new Set(names);
   content.split(/\r?\n/).forEach((text, index) => {
+    if (!SPELLING.test(text)) return;
     for (const match of text.matchAll(ANY_COMMAND)) {
       if (!registered.has(match[1]) && !NOT_COMMANDS.has(match[1])) {
         findings.push({ line: index + 1, found: match[0], expected: 'a registered command' });
@@ -171,7 +213,7 @@ function scanText(content, runtime, names) {
       if (!colon && /\*["']?$/.test(text.slice(Math.max(0, match.index - 2), match.index))) {
         if (!afterPathStar(text, match.index)) {
           // The rewrite leaves this one, since the star may be a glob. The colon form converts.
-          expected = `/gsd:${match[1]} in the source`;
+          expected = `\`/gsd:${match[1]}\` in the source, or a path that does not start with a star`;
         } else if (/^\/gsd-(?!core:)/.test(match[0])) {
           continue; // the hyphen form is the source's own path
         } else {
@@ -534,6 +576,48 @@ lib('surface.cjs').applySurface(
 );
 `;
 
+/**
+ * R5 and R6 (#6053) on one installed tree: what it names and does not hold. From a full tree also
+ * what a leaner profile of the manifest holds a text of and not the file the text names.
+ */
+function referenceFindings(files, { base, home, project, configDir }, { manifest, runtime, scope, profile }) {
+  const corpus = configDir === null ? [] : corpusDirs(configDir);
+  const rel = (file) => (configDir === null ? null : posix(path.relative(configDir, file)));
+  const { dangling, resolved } = judgeInstalled({
+    files,
+    roots: { base, home, project, configDir },
+    isCorpus: (file) => corpus.some((dir) => isBelow(file, dir)),
+    isUnread: (file) => rel(file) !== null && UNREAD_KINDS.some((kind) => kind.matches(rel(file))),
+  });
+  const cell = profile === 'full' ? `${runtime}/${scope}` : `${runtime}/${scope}/${profile}`;
+  const found = (finding, at) => ({
+    cell: at, path: posix(path.relative(base, finding.file)), line: finding.line, reason: finding.reason, raw: finding.raw,
+  });
+  const out = dangling.map((finding) => found(finding, cell));
+  if (profile !== 'full') return out;
+  const prefixMode = Object.keys(manifest.cells[`${runtime}/${scope}`].includePrefix)[0];
+  const paths = (of) => expandCell(manifest, { runtime, scope, profile: of, prefixMode }).paths;
+  const named = (file) => manifestNames([file], { home, project, configDir })[0];
+  const full = paths('full');
+  for (const lean of ['standard', 'core']) {
+    const held = paths(lean);
+    out.push(...resolved
+      .filter(({ file, target }) => held.has(named(file)) && full.has(named(target)) && !held.has(named(target)))
+      .map((finding) => found(finding, `${cell}/${lean}`)));
+  }
+  return out;
+}
+
+/** One line for each place and path, naming every cell in which it dangles. */
+function describeReferences(findings) {
+  const places = new Map();
+  for (const { cell, path: file, line, reason, raw } of findings) {
+    const key = `${file}:${line}: ${reason} ${raw}`;
+    places.set(key, (places.get(key) ?? new Set()).add(cell));
+  }
+  return [...places].map(([key, cells]) => `${key} is not installed in ${[...cells].sort().join(', ')}`).sort();
+}
+
 const describeFinding = (cell) => (f) => `${cell} ${f.path}:${f.line}: found ${f.found}, expected ${f.expected}`;
 
 /**
@@ -598,6 +682,11 @@ async function checkCell({ runtime, scope, profile, installer, manifest, names }
     const scan = { base, configDir, runtime, names, binaries };
     const asInstalled = scanInstalled(files, scan).map(describeFinding(label));
     problems.push(...asInstalled);
+    if (full && runtime === 'claude') {
+      problems.push(...settingReadFindings(files, base).map((finding) => `${label} ${finding}`));
+    }
+    const cellOf = { manifest, runtime, scope, profile };
+    const references = referenceFindings(files, { base, home, project, configDir }, cellOf);
 
     // `/gsd:surface` re-stages from the commands corpus; a tree without one cannot run it.
     if (full && scope === 'global' && configDir !== null && fs.existsSync(path.join(configDir, 'gsd-core', 'commands'))) {
@@ -610,6 +699,10 @@ async function checkCell({ runtime, scope, profile, installer, manifest, names }
         .filter((line) => !before.has(line))
         .map((line) => `${line} (after re-staging from the corpus)`));
       for (const link of again) linked.add(link);
+      const installed = new Set(references.map((finding) => JSON.stringify(finding)));
+      references.push(...referenceFindings(written([]), { base, home, project, configDir }, cellOf)
+        .filter((finding) => !installed.has(JSON.stringify(finding)))
+        .map((finding) => ({ ...finding, cell: `${finding.cell} (re-staged)` })));
     }
     problems.push(...manifestNames([...linked], { home, project, configDir })
       .map((link) => `${label}: symbolic link in the installed tree: ${link}`));
@@ -627,7 +720,7 @@ async function checkCell({ runtime, scope, profile, installer, manifest, names }
         return { broken: `${label}: ${err.message}`, problems };
       }
     }
-    return { problems, binaries: binaries.size, links: linked.size };
+    return { problems, references, binaries: binaries.size, links: linked.size };
   } finally {
     removeTemp(base);
     progress('end');
@@ -699,6 +792,7 @@ async function main() {
   const unprinted = compiledSurfaces().filter((surface) => !surface.tools);
   const problems = [
     ...results.flatMap((result) => result.problems),
+    ...describeReferences(results.flatMap((result) => result.references)),
     ...(await compiledFindings(unprinted, runtimes, names))
       .map((f) => `${f.runtime} ${f.path}:${f.line}: found ${f.found}, expected ${f.expected}`),
   ];
@@ -712,4 +806,4 @@ async function main() {
 
 if (require.main === module) runMain(main);
 
-module.exports = { scanText, planInstalls, compiledFindings, compiledSurfaces, compareWithManifest, runtimeIds, reservedNames };
+module.exports = { describeReferences, referenceFindings, scanText, planInstalls, compiledFindings, compiledSurfaces, compareWithManifest, runtimeIds, reservedNames };
