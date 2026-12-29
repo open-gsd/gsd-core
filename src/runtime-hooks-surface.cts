@@ -1426,6 +1426,77 @@ const CODEX_HOOKS_JSON_SYMLINK_REFUSAL = Object.freeze({
   DANGLING: 'codex_hooks_json_symlink_dangling',
 } as const);
 
+// #7671: typed code for a hooks.json whose valid JSON holds a shape GSD cannot read in full
+// (a top-level value that is not an object, a "hooks" value that is not an object, or a GSD
+// event that is not a list). The plans below used to coerce each of those to an empty
+// object/table/list and write the coercion over the user's file, losing content silently.
+const HOOKS_JSON_SHAPE_REFUSAL = Object.freeze({
+  UNRECOGNIZED: 'hooks_json_unrecognized_shape',
+} as const);
+
+function isJsonObjectValue(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * #7671: why a parsed hooks.json cannot be rewritten without losing content GSD did not
+ * write, or null when it can. `prefix` names the file the way the surrounding refusals do
+ * (`Cursor hooks.json at "<path>"`, `hooks.json at "<path>"`). A managed event is checked
+ * in the nested "hooks" table and, where the legacy top-level form is read, at the top
+ * level too; events GSD does not manage are never a reason to refuse.
+ */
+function hooksJsonShapeError(
+  prefix: string,
+  parsed: unknown,
+  managedEvents: readonly string[],
+  checkTopLevelEvents: boolean,
+): string | null {
+  if (!isJsonObjectValue(parsed)) {
+    return `${prefix} does not hold a JSON object — refusing to change it, so no content is lost. Fix the file (or remove it), then re-run.`;
+  }
+  if ('hooks' in parsed && !isJsonObjectValue(parsed['hooks'])) {
+    return `${prefix} holds a "hooks" value that is not a JSON object — refusing to change it, so no content is lost. Fix the file (or remove it), then re-run.`;
+  }
+  const tables: Record<string, unknown>[] = [];
+  if (isJsonObjectValue(parsed['hooks'])) tables.push(parsed['hooks']);
+  if (checkTopLevelEvents) tables.push(parsed);
+  for (const table of tables) {
+    for (const event of managedEvents) {
+      if (event in table && !Array.isArray(table[event])) {
+        return `${prefix} holds its "${event}" event in a form that is not a list — refusing to change it, so no content is lost. Fix the file (or remove it), then re-run.`;
+      }
+    }
+  }
+  return null;
+}
+
+function assertHooksJsonShape(
+  prefix: string,
+  parsed: unknown,
+  managedEvents: readonly string[],
+  checkTopLevelEvents: boolean,
+): void {
+  const shapeError = hooksJsonShapeError(prefix, parsed, managedEvents, checkTopLevelEvents);
+  if (shapeError !== null) {
+    throw Object.assign(new Error(shapeError), { code: HOOKS_JSON_SHAPE_REFUSAL.UNRECOGNIZED });
+  }
+}
+
+/**
+ * #7671: whether a hooks.json left behind by a removal still holds content that is not
+ * GSD's. The removals delete the file only when this is false: every top-level key is one
+ * GSD/Cursor itself writes (`allowedTopLevelKeys`) and no event key remains (the plans
+ * delete the managed events they empty, so any event key left is the user's). Anything
+ * unclassifiable counts as content, so the file is kept. Cursor's own "version" is passed
+ * as allowed: GSD writes it, so it alone is not the user's content.
+ */
+function hooksJsonHasUserContent(parsed: unknown, allowedTopLevelKeys: readonly string[]): boolean {
+  if (!isJsonObjectValue(parsed)) return true;
+  if (Object.keys(parsed).some((key) => !allowedTopLevelKeys.includes(key))) return true;
+  const hookTable = parsed['hooks'];
+  return isJsonObjectValue(hookTable) && Object.keys(hookTable).length > 0;
+}
+
 // Shared by install preflight and the hooks writer; resolving never writes.
 function resolveCodexHooksJsonDestination(targetDir: string): string {
   const hooksJsonPath = path.join(targetDir, 'hooks.json');
@@ -1548,6 +1619,15 @@ function planCodexHooksJsonEvent(targetDir: string, eventName: string, opts: Rec
     currentContent = read.raw;
     parsed = read.parsed;
   }
+  // #7671: refuse a shape GSD cannot read in full instead of coercing it to {} / an empty
+  // table / an empty list and writing the coercion over the user's content. The defensive
+  // coercion after the assert only ever sees the {} of an absent or blank file.
+  assertHooksJsonShape(
+    `hooks.json at "${path.join(targetDir, 'hooks.json')}"`,
+    parsed,
+    [eventName],
+    true,
+  );
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
 
   const usesNestedHooksObject =
@@ -2445,6 +2525,13 @@ function planCursorHooksJson(
       }
     }
   }
+  // #7671: refuse a shape GSD cannot read in full instead of coercing it (see the Codex plan).
+  assertHooksJsonShape(
+    `Cursor hooks.json at "${hooksJsonPath}"`,
+    parsed,
+    CURSOR_MANAGED_EVENTS,
+    true,
+  );
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
 
   const hasNestedHooksObject =
@@ -2832,13 +2919,10 @@ function removeCursorHooksJson(targetDir: string): { changed: boolean } {
     try {
       const contentRaw = fs.readFileSync(hooksJsonPath, 'utf8');
       const parsed = JSON.parse(contentRaw) as Record<string, unknown>;
-      const hookTable = (parsed['hooks'] && typeof parsed['hooks'] === 'object' && !Array.isArray(parsed['hooks']))
-        ? (parsed['hooks'] as Record<string, unknown>)
-        : {};
-      const hasAnyEvents = Object.keys(hookTable).some(
-        (k) => Array.isArray(hookTable[k]) && (hookTable[k] as unknown[]).length > 0,
-      );
-      if (!hasAnyEvents) {
+      // #7671: the file goes only when nothing of the user's remains — no other top-level
+      // key and no event left. "version" is Cursor's own key (the plan writes it), so it
+      // alone never keeps the file.
+      if (!hooksJsonHasUserContent(parsed, ['version', 'hooks'])) {
         // #5950: behind a symlink the reconcile above already rewrote the file the link points
         // at; unlinking the link path would delete the user's link, so it is kept.
         if (!fs.lstatSync(hooksJsonPath).isSymbolicLink()) fs.unlinkSync(hooksJsonPath);
@@ -2944,6 +3028,13 @@ function planWindsurfHooksJson(
       }
     }
   }
+  // #7671: refuse a shape GSD cannot read in full instead of coercing it (see the Codex plan).
+  assertHooksJsonShape(
+    `Windsurf hooks.json at "${hooksJsonPath}"`,
+    parsed,
+    WINDSURF_HOOK_EVENTS,
+    true,
+  );
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
 
   const hasNestedHooksObject =
@@ -2995,6 +3086,28 @@ function windsurfHooksJsonRemovalRefusal(targetDir: string): string | null {
 }
 
 /**
+ * #7671: the refusal message when a Codex hooks.json holds a shape GSD cannot read in full for
+ * any of `eventNames` (see hooksJsonShapeError), else null. Install preflight runs this beside
+ * `resolveCodexHooksJsonDestination`, before the first write, so a refused install changes
+ * nothing. Read and parse failures are not this function's to report (null): their existing
+ * paths name them.
+ */
+function codexHooksJsonShapeRefusal(targetDir: string, eventNames: readonly string[]): string | null {
+  const hooksJsonPath = path.join(targetDir, 'hooks.json');
+  try {
+    const destination = resolveCodexHooksJsonDestination(targetDir);
+    if (!fs.existsSync(destination)) return null;
+    const read = readCodexHooksJson(destination);
+    if (!read.ok) return null;
+    return hooksJsonShapeError(`hooks.json at "${hooksJsonPath}"`, read.parsed, eventNames, true);
+  } catch (err) {
+    const { code, message } = err as { code?: string; message?: string };
+    const isLinkRefusal = Object.values(CODEX_HOOKS_JSON_SYMLINK_REFUSAL).some((known) => known === code);
+    return isLinkRefusal ? String(message) : null;
+  }
+}
+
+/**
  * #5953: the refusal message when stripping `eventNames` from the Codex hooks.json would throw, else
  * null. The strip runs after skills, agent .toml files and config.toml are already removed, so the
  * uninstall runs this before its first removal. Mirrors the strip's own steps: resolve the
@@ -3036,7 +3149,10 @@ function codexHooksJsonRemovalRefusal(targetDir: string, eventNames: readonly st
   } catch (err) {
     const { code, message } = err as NodeJS.ErrnoException;
     const isLinkRefusal = Object.values(CODEX_HOOKS_JSON_SYMLINK_REFUSAL).some((known) => known === code);
-    return isLinkRefusal ? message : unreadable(code);
+    // #7671: a shape refusal already names the file and the reason; do not flatten it into
+    // "cannot be read (undefined)".
+    const isShapeRefusal = code === HOOKS_JSON_SHAPE_REFUSAL.UNRECOGNIZED;
+    return isLinkRefusal || isShapeRefusal ? message : unreadable(code);
   }
 }
 
@@ -3187,13 +3303,9 @@ function removeWindsurfHooksJson(targetDir: string): { changed: boolean } {
     try {
       const contentRaw = fs.readFileSync(hooksJsonPath, 'utf8');
       const parsed = JSON.parse(contentRaw) as Record<string, unknown>;
-      const hookTable = (parsed['hooks'] && typeof parsed['hooks'] === 'object' && !Array.isArray(parsed['hooks']))
-        ? (parsed['hooks'] as Record<string, unknown>)
-        : {};
-      const hasAnyEvents = Object.keys(hookTable).some(
-        (k) => Array.isArray(hookTable[k]) && (hookTable[k] as unknown[]).length > 0,
-      );
-      if (!hasAnyEvents) {
+      // #7671: the file goes only when nothing of the user's remains — no other top-level
+      // key and no event left (see hooksJsonHasUserContent).
+      if (!hooksJsonHasUserContent(parsed, ['hooks'])) {
         // #5978: behind a symlink the reconcile above already emptied the file the link points
         // at; unlinking the link path would delete the user's link, so it is kept.
         if (!fs.lstatSync(hooksJsonPath).isSymbolicLink()) fs.unlinkSync(hooksJsonPath);
@@ -5196,6 +5308,7 @@ export = {
   removeWindsurfHooksJson,
   windsurfHooksJsonRemovalRefusal,
   codexHooksJsonRemovalRefusal,
+  codexHooksJsonShapeRefusal,
   windsurfHooksJsonInstallPreflight,
   WINDSURF_HOOK_EVENTS,
   WINDSURF_EVENT_SCRIPT_MAP,

@@ -945,6 +945,13 @@ function preflightInstallSymlinkDestinations(runtime, configDir, scope, installM
     // no script/runner. Inline/scalar features may leave reconciliation off.
     if (hasEnabledCodexHooksFeature(prepared.content)) {
       hooksSurface.resolveCodexHooksJsonDestination(configDir);
+      // #7671: a hooks.json GSD cannot read in full is refused here, before the first
+      // write, over the same events install and uninstall reconcile.
+      const hooksShapeRefusal = hooksSurface.codexHooksJsonShapeRefusal(
+        configDir,
+        ['SessionStart', ...CODEX_EXTENDED_HOOK_EVENTS],
+      );
+      if (hooksShapeRefusal) throw new Error(hooksShapeRefusal);
     }
   }
 }
