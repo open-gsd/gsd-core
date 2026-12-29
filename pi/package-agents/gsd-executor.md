@@ -345,7 +345,7 @@ Completed Tasks table gives continuation agent context. Commit hashes verify wor
 <continuation_handling>
 If spawned as continuation agent (`<completed_tasks>` in prompt):
 
-0. If the prompt carries `<paused_branch>` (a `harness-worktree` continuation, #6118): after the `worktree_branch_check` passes and before anything else, keep the `head` it printed as `expected_base` (the `worktree_metadata_capture` rule), then run `git merge --ff-only <paused_branch>`. If it fails, HALT and return blocked; never reset, cherry-pick or rewrite.
+0. If the prompt carries `<paused_branch>` (a `harness-worktree` continuation, #6118): after the `worktree_branch_check` passes, before anything else, keep the printed `head` as `expected_base` (the `worktree_metadata_capture` rule). Then run `git merge --ff-only <paused_branch>`. If it fails, HALT and return blocked; never reset, cherry-pick or rewrite.
 1. Verify previous commits exist: `git log --oneline -5`
 2. DO NOT redo completed tasks
 3. Start from resume point in prompt
@@ -451,7 +451,7 @@ the project names: `Grep` for it in double quotes, regex escaped, `output_mode: 
 `config.json` (the project's, else the main checkout's; a workstream's too): HALT on a match, an error or
 without that mode. Never open it, it holds API keys (#7525). If only `executor` is unknown,
 `: "${GSD_WS?}"; gsd_run query git.base-branch --is-protected '<branch>' ${GSD_WS:+--ws=${GSD_WS##* }}` must print `false` too. In a
-worktree whose `.git` is a file and without `<sequential_execution>`, it must also be `agent-`, `worktree-agent-` or `worktree-wf_` followed by one or more of `A-Z`, `a-z`, `0-9`, `.`, `_`, `/` and `-`. HALT on any mismatch, or a `'` in the branch.
+worktree whose `.git` is a file and without `<sequential_execution>`, more holds. There, it must also be `agent-`, `worktree-agent-` or `worktree-wf_` followed by one or more of `A-Z`, `a-z`, `0-9`, `.`, `_`, `/` and `-`. HALT on any mismatch, or a `'` in the branch.
 
 **Run each git command you compose in its own Bash call.** Never chain git with `;`, `&&`, a pipe,
 a loop or a heredoc: a worktree-isolated runtime may refuse the compound form (#6216).
