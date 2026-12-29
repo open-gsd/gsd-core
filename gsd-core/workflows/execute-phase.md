@@ -104,7 +104,8 @@ if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 AGENT_SKILLS=$(gsd_run query agent-skills gsd-executor ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
-Parse JSON for: `executor_model`, `verifier_model`, `verifier_enabled`, `commit_docs`, `parallelization`, `branching_strategy`, `branch_name` as `BRANCH_NAME`, `phase_found`, `phase_dir` as `PHASE_DIR`, `phase_number` as `PHASE_NUMBER`, `padded_phase`, `phase_name`, `phase_slug`, `plans`, `incomplete_plans`, `plan_count`, `incomplete_count`, `state_exists`, `roadmap_exists`, `phase_req_ids` as `PHASE_REQ_IDS`, `response_language`, `requirements_path`, `section_manifest`, `threat_id_duplicate_count`, `advisor_notice` (print verbatim if set). Shell variables do not survive between blocks: write these values into each block that reads them.
+Parse JSON for: `executor_model`, `verifier_model`, `verifier_enabled`, `commit_docs`, `parallelization`, `branching_strategy`, `branch_name` as `BRANCH_NAME`, `phase_found`, `phase_dir` as `PHASE_DIR`, `phase_number` as `PHASE_NUMBER`, `padded_phase`, `phase_name`, `phase_slug`.
+Parse `plans`, `incomplete_plans`, `plan_count`, `incomplete_count`, `state_exists`, `roadmap_exists`, `phase_req_ids` as `PHASE_REQ_IDS`, `response_language`, `requirements_path`, `section_manifest`, `threat_id_duplicate_count`, `advisor_notice` (print verbatim if set). Shell variables do not survive between blocks: write these values into each block that reads them.
 
 **Threat-ID gate (#4683):** if `threat_id_duplicate_count` is non-zero, read and execute `execute-phase/steps/threat-id-gate.md` BEFORE any dispatch — it is a hard stop (the full duplicate list is in `threat_id_duplicates`).
 

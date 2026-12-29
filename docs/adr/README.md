@@ -286,6 +286,7 @@ These govern the system as it stands. Cite these.
 | [ADR-5812](5812-worktree-residue-removal-guards.md) | Residue-removal guard standard for `worktree.reap-orphans` | Accepted | — |
 | [ADR-7025](7025-autopause-host-hooks-and-clear-handoff.md) | Autopause — a capability owns its behavior, `hooks.json` owns hook registration, and a per-process pending record carries the pause-to-resume handshake | Accepted | — |
 | [ADR-7241](7241-phase-resolution-owner.md) | Phase resolution — one owner turns a phase reference into one phase, for every caller | Accepted | — |
+| [ADR-7849](7849-asd-ste100-simplified-technical-english.md) | ASD-STE100 Simplified Technical English for GSD commands, skills, and English Markdown | Accepted | — |
 
 ### Proposed
 

@@ -348,7 +348,7 @@ The unparsed row comes from `results` entries with `parse_gap: true` (`summary.p
 
 **Step 1.7: Check verification status for the current phase**
 
-A phase whose verification is anything but `passed` (or `skipped`, below) is NOT complete, even when every PLAN.md has a completion record. The count-based status (`roadmap.analyze`) only sees plans and records, so without this check such a phase is reported complete and routing skips straight to the next phase. When `PHASE_STATE` is `complete`, consult the verification report (the same `verification.status` gate `ship` and `execute-phase` use, from #651), on the phase directory the locator resolved (a workstream project does not keep its phases under `.planning/phases/`):
+A phase whose verification is anything but `passed` (or `skipped`, below) is NOT complete, even when every PLAN.md has a completion record. The count-based status (`roadmap.analyze`) only sees plans and records. Without this check such a phase is reported complete and routing skips directly to the next phase. When `PHASE_STATE` is `complete`, consult the verification report. This is the same `verification.status` gate `ship` and `execute-phase` use, from #651. Run it on the phase directory the locator resolved (a workstream project does not keep its phases under `.planning/phases/`):
 
 ```bash
 : "${GSD_WS?}"
@@ -359,7 +359,7 @@ VERIFICATION_NEXT_ACTION=$(printf '%s' "$VERIFICATION" | jq -r '.next_action')
 VERIFICATION_NEXT_COMMAND=$(printf '%s' "$VERIFICATION" | jq -r '.next_command')
 ```
 
-Track: `verification_status` — the `.status` field of the closed set (#5118); the query projects stale verification (`stale`, covered source changed after the verifier ran) and a missing report (`missing`) itself. A non-zero exit is a hard error (a report `status` outside `passed | gaps_found | human_needed`): surface it, never read it as "no status". Only `passed` and `skipped` route as phase complete (Step 3); `skipped` means `workflow.verifier` is `false` and the phase has no report (#6943, ADR-3180 Amendment 12), so say `verification skipped (workflow.verifier: false)` where the phase is reported complete. Every other status routes back to close verification debt (Step 2) with the owner's `next_action` / `next_command`.
+Track: `verification_status` — the `.status` field of the closed set (#5118). The query itself projects stale verification (`stale`, covered source changed after the verifier ran) and a missing report (`missing`). A non-zero exit is a hard error (a report `status` outside `passed | gaps_found | human_needed`): surface it, never read it as "no status". Only `passed` and `skipped` route as phase complete (Step 3). `skipped` means `workflow.verifier` is `false` and the phase has no report (#6943, ADR-3180 Amendment 12). Then say `verification skipped (workflow.verifier: false)` where the phase is reported complete. Every other status routes back to close verification debt (Step 2) with the owner's `next_action` / `next_command`.
 
 **Step 2: Route based on counts**
 

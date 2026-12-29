@@ -57,7 +57,7 @@ For each VERIFICATION.md found, look for test file references:
 - The "Test Suite" or "Automated Checks" section
 - File patterns from `key-files.created` in corresponding SUMMARY.md files that match `*.test.*` or `*.spec.*`
 
-For each GATES.json found with no VERIFICATION.md beside it (#6943: that phase has no report), read the SUMMARY.md files in its directory instead: every path in `key-files.created` or `key-files.modified` that contains `test`, `spec` or `__tests__`.
+For each GATES.json found with no VERIFICATION.md beside it (#6943: that phase has no report), read the SUMMARY.md files in its directory instead. Take every path in `key-files.created` or `key-files.modified` that contains `test`, `spec` or `__tests__`.
 
 Write all unique test file paths to the handoff file, one path per line (#4915). Each fenced
 `bash` block is dispatched as its own shell, so a shell variable assigned here would never reach

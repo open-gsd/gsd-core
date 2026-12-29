@@ -1,8 +1,8 @@
 # Closed-Phase Gate (#3569)
 
-The init JSON includes `phase_status` — one of `Pending | Planned | In Progress | Executed | Complete | Needs Review`. `Complete` means the phase has all summaries AND a `VERIFICATION.md` with `status: passed`, or reads `skipped` (`workflow.verifier: false`, #6943). Replanning a closed phase silently rewrites plan docs that no longer match the shipped code, so the workflow must hard-stop here unless the operator explicitly overrides.
+The init JSON includes `phase_status` — one of `Pending | Planned | In Progress | Executed | Complete | Needs Review`. `Complete` means the phase has all summaries AND a `VERIFICATION.md` with `status: passed`, or reads `skipped` (`workflow.verifier: false`, #6943). Replanning a closed phase silently rewrites plan docs that no longer match the shipped code. The workflow must hard-stop here unless the operator explicitly overrides.
 
-Write the init JSON's `phase_status`, `phase_number`, `phase_name` and `verification_path` over the `{…}` placeholders (if the JSON has no `verification_path`, as for a `skipped` phase, write `phase_dir` there), then:
+Write the init JSON's `phase_status`, `phase_number`, `phase_name` and `verification_path` over the `{…}` placeholders. If the JSON has no `verification_path`, as for a `skipped` phase, write `phase_dir` there. Then:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -62,4 +62,4 @@ EOF
 fi
 ```
 
-The gate fires only when `init plan-phase`'s `phase_status` is `Complete` — the Phase Status Module's COMPLETE rung, i.e. `isPhaseComplete` reports complete (a fresh `passed` VERIFICATION.md, or `skipped`; a stale one reads `Executed` and does not trip the gate). `Executed` and `Needs Review` are not gated — those states mean planning was finished but verification did not pass (or has gone stale), and replanning is a legitimate next step.
+The gate fires only when `init plan-phase`'s `phase_status` is `Complete` — the Phase Status Module's COMPLETE rung. `isPhaseComplete` then reports complete (a fresh `passed` VERIFICATION.md, or `skipped`; a stale one reads `Executed` and does not trip the gate). `Executed` and `Needs Review` are not gated. In those states planning was finished but verification did not pass (or has gone stale), and replanning is a legitimate next step.

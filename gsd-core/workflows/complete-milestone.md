@@ -111,7 +111,7 @@ SKIPPED_PHASES=$(printf '%s' "$INIT_MANAGER" | jq -r '[
 ] | join(", ")')
 ```
 
-If `SKIPPED_PHASES` is non-empty, the closeout still counts as verified, but no verifier checked those phases: show them, and after `milestone.complete` writes the entry add a `Verification skipped (workflow.verifier: false): phases {SKIPPED_PHASES}` line to it in MILESTONES.md.
+If `SKIPPED_PHASES` is non-empty, the closeout still counts as verified, but no verifier checked those phases. Show them. After `milestone.complete` writes the entry, add a `Verification skipped (workflow.verifier: false): phases {SKIPPED_PHASES}` line to it in MILESTONES.md.
 
 If not all_phases_verified, verified_closeout must not proceed. Set `closeout_type=override_closeout`, show each phase whose `phase_complete !== true` with its `verification_status`, and require an explicit user choice:
 1. **Proceed anyway** — record verification overrides in MILESTONES.md/STATE.md

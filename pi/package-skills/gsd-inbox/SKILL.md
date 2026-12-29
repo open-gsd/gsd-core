@@ -1,6 +1,6 @@
 ---
 name: gsd-inbox
-description: "Triage and review open GitHub issues and PRs against project templates and contribution guidelines."
+description: "Triage and review open GitHub issues and PRs against project templates and guidelines."
 ---
 Invoke this Pi skill with `/skill:gsd-inbox`.
 
@@ -15,12 +15,15 @@ Invoke this Pi skill with `/skill:gsd-inbox`.
 The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
 
 <objective>
-One-command triage of the project's GitHub inbox. Fetches all open issues and PRs,
-reviews each against the corresponding template requirements (feature, enhancement,
-bug, chore, fix PR, enhancement PR, feature PR), reports completeness and compliance,
-and optionally applies labels or closes non-compliant submissions.
+Perform one-command triage of the project's GitHub inbox. Fetch all open issues and pull requests, then review each item against its template requirements (feature, enhancement, bug, chore, or PR). Report completeness and compliance, and optionally apply labels or close non-compliant submissions.
 
-**Flow:** Detect repo → Fetch open issues + PRs → Classify each by type → Review against template → Report findings → Optionally act (label, comment, close)
+**Workflow steps:**
+1. Detect the repository.
+2. Fetch open issues and pull requests.
+3. Classify each item by type.
+4. Review each item against its template.
+5. Report the findings.
+6. Optionally apply labels, post comments, or close non-compliant items.
 </objective>
 
 <execution_context>
@@ -29,14 +32,14 @@ and optionally applies labels or closes non-compliant submissions.
 
 <context>
 **Flags:**
-- `--issues` — Review only issues (skip PRs)
-- `--prs` — Review only PRs (skip issues)
-- `--label` — Auto-apply recommended labels after review
-- `--close-incomplete` — Close issues/PRs that fail template compliance (with comment explaining why)
-- `--repo owner/repo` — Override auto-detected repository (defaults to current git remote)
+- `--issues`: Review only issues and skip pull requests.
+- `--prs`: Review only pull requests and skip issues.
+- `--label`: Automatically apply recommended labels after review.
+- `--close-incomplete`: Close issues and pull requests that fail template compliance, posting a comment that explains why.
+- `--repo owner/repo`: Override the auto-detected repository (defaults to the current git remote).
 </context>
 
 <process>
-Execute end-to-end.
-Parse flags from arguments and pass to workflow.
+Execute the workflow end-to-end.
+Parse flags from the `<arguments>` block and pass them to the workflow.
 </process>

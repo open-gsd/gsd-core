@@ -167,7 +167,7 @@ On `REGRESSION GATE ABORTED`, HALT — do not dispatch the verifier.
 **Verifier turned off (#6943).** If `verifier_enabled` is `false` (the phase's scope sets
 `workflow.verifier: false`), do NOT call the Agent below and skip the regeneration: no verifier
 runs and no report is written. The gates above have run (one that halted stopped this step), so
-record them, then go straight to **Read the regenerated verdict**:
+record them, then go directly to **Read the regenerated verdict**:
 
 ```bash
 : "${GSD_WS?}"

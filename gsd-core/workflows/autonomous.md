@@ -490,7 +490,7 @@ If `VERIFY_ERROR` is set, handle_blocker with the error printed above — the re
 
 Display `Phase ${PHASE_NUM} ✅ ${PHASE_NAME} — Verification ${VERIFY_STATUS}`, run `@~/.claude/gsd-core/workflows/transition.md`, then Proceed to iterate step.
 
-**Any status other than `passed`/`skipped`/`human_needed`/`gaps_found`:** execute-phase ran: a real blocker — read `: "${GSD_WS?}"; gsd_run query verification.status "${PHASE_DIR}" --pick next_action ${GSD_WS:+--ws=${GSD_WS##* }}` and handle_blocker with it (#5118: branch on the owner's answer, never on a status word).
+**Any status other than `passed`/`skipped`/`human_needed`/`gaps_found`:** execute-phase ran: a real blocker. Read `: "${GSD_WS?}"; gsd_run query verification.status "${PHASE_DIR}" --pick next_action ${GSD_WS:+--ws=${GSD_WS##* }}` and handle_blocker with it (#5118: branch on the owner's answer, never on a status word).
 
 **If `human_needed`:**
 
@@ -612,7 +612,7 @@ STATE_CONTENT=$(cat "$STATE_PATH" 2>/dev/null || true)
 cat "$STATE_PATH"
 ```
 
-Re-filter incomplete phases using discover_phases logic: keep phases where `phase_complete !== true`, drop deferred phases from the autonomous queue, re-apply `--from` / `--to`, then sort by number ascending.
+Re-filter incomplete phases using discover_phases logic: keep phases where `phase_complete !== true`, drop deferred phases from the autonomous queue, and re-apply `--from` / `--to`. Then sort by number ascending.
 
 Check for blockers in the Blockers/Concerns section. If blockers are found, go to handle_blocker with the blocker description.
 

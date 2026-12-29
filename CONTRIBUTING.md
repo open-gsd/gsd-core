@@ -290,7 +290,29 @@ If your PR adds, changes, deprecates, or removes user-visible behavior, you **mu
 
 ### Language policy
 
-All content in `docs/` and the root `README.md` **must be written in English**. English is the canonical source. The translated READMEs (`README.pt-BR.md`, `README.zh-CN.md`, `README.ja-JP.md`, `README.ko-KR.md`) are community-maintained translations and do not need to be updated by every PR.
+All English Markdown files in this repository must adhere to Simplified Technical English (STE). This includes documentation under `docs/`, root Markdown guides, workflows, agents, and skill or command definitions.
+
+**Normative standard:**
+
+- **Author:** Aerospace, Security and Defence Industries Association of Europe (ASD) / Simplified Technical English Maintenance Group (STEMG)
+- **Title:** *ASD-STE100 Simplified Technical English: Standard for Technical Documentation*
+- **Edition:** Issue 9, 15 January 2025, Brussels, Belgium
+- **Registration:** European Union Trade Mark No. 017966390 (https://www.asd-ste100.org/)
+
+Apply these ASD-STE100 rules to all English Markdown prose:
+
+- Use formal spellings and avoid contractions.
+- Avoid Latin abbreviations such as `e.g.`, `i.e.`, `etc.`, and `vs.` in prose.
+- Replace prose arrow shorthand with explicit words.
+- Use approved STE vocabulary without slang, idioms, or colloquial phrases.
+- Limit descriptive sentences to 25 words (ASD-STE100 Rule 6.1) and target 20 words for procedural steps (Rule 5.1).
+- Use `<!-- ste-ignore: <reason> -->` only when a pinned contract requires an exact literal string.
+
+CI validates STE compliance on every run through `scripts/lint-ste.cjs` (`npm run lint:ste`, included in `npm run lint:ci:checks`).
+
+**AI agent skill requirement:** All AI agents must submit skill file updates in ASD-STE100 Simplified Technical English. Edit the canonical sources under `commands/gsd/*.md` and regenerate derived skills (`npm run gen:plugin-skills` and `npm run gen:pi-package-skills`). Verify all changes with `npm run lint:ste` before opening a pull request.
+
+The translated READMEs (`README.pt-BR.md`, `README.zh-CN.md`, `README.ja-JP.md`, `README.ko-KR.md`) are community-maintained translations and do not need to be updated by every PR.
 
 ### CI enforcement
 
