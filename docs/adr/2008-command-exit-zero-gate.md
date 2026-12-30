@@ -224,7 +224,7 @@ The check reads no quote and no escape. It cuts each `"$GSD_GATE_PHASE_DIR"` out
 
 A variable name alone counts as a use, because `$((NAME))` reads the value by name and bash runs code from it. `<` and `>` must start their word. `>&` and `<&` take only digits or `-`, because `eval>f` and `>& f` split where the byte list does not.
 
-A text with a variable is refused when it holds `[[`, `let`, `declare`, `typeset`, `local` or `printf -v`. The same applies to a subscript (`a[d]`) and to the name of a bash integer variable. Those names are `BASHPID`, `EPOCHSECONDS`, `HISTCMD`, `LINENO`, `MAILCHECK`, `OPTIND`, `RANDOM`, `SECONDS` and `SRANDOM`. Bash reads a name there as arithmetic, and `_` and `PWD` hold the value without an assignment. So is a text that assigns a phase variable and also assigns an uppercase or underscore name (`PS4=x`).
+A text with a variable is refused when it holds `[[`, `let`, `declare`, `typeset`, `local` or `printf -v`. It is also refused when it holds `alias` or `hash`, which make a command name run another program. The same applies to a subscript (`a[d]`) and to the name of a bash integer variable. Those names are `BASHPID`, `EPOCHSECONDS`, `HISTCMD`, `LINENO`, `MAILCHECK`, `OPTIND`, `RANDOM`, `SECONDS` and `SRANDOM`. Bash reads a name there as arithmetic, and `_` and `PWD` hold the value without an assignment. So is a text that assigns a phase variable and also assigns an uppercase or underscore name (`PS4=x`).
 
 The check accepts a double-quoted variable only in an allowed position. This is an allow rule and not a list of refused commands, because a refuse list missed `node -r mod -e` and `ruby -C dir -e`. [gate-predicates](../reference/gate-predicates.md) ("Allowed positions") names the allowed set once. This follows the maintainer reviews of 2026-11-08 and 2026-11-18. The first says "Throw unless every non-inert placeholder is provably in the double-quote state". The second says to refuse "a gate that passes a placeholder inside the argument of a re-parsing consumer". The check also refuses some commands that are correct. The fix is to move the refused part into a script and pass the variable as its argument (`sh check.sh "$GSD_GATE_PHASE_DIR"`):
 
@@ -234,7 +234,7 @@ The check accepts a double-quoted variable only in an allowed position. This is 
 
 ## Amendment (2026-11-18): the milestone engine backstop (#5482)
 
-A fifth dispatch site joins the three generic workflow sites listed under Evaluation path and the generic `ship:pre` site (#3559): the engine backstop in `milestone complete` (`milestone.cts:findBlockingShipGates`). It re-runs blocking `ship:pre` predicate gates per milestone phase when the phases are readable. When they cannot be read, only an `onError: halt` gate refuses (one block, phase `*`) and the others warn. A gate run that the 300 s budget cuts short is unevaluable, so its `onError` decides.
+A fifth dispatch site joins the three generic workflow sites listed under Evaluation path and the generic `ship:pre` site (#3559): the engine backstop in `milestone complete` (`milestone.cts:findBlockingShipGates`). It re-runs blocking `ship:pre` predicate gates per milestone phase when the phases are readable. When they cannot be read or no phase directory exists, only an `onError: halt` gate refuses (one block, phase `*`) and the others warn. A gate run that the 300 s budget cuts short is unevaluable, so its `onError` decides.
 
 ### A capability that fails to load does not refuse the close
 

@@ -478,8 +478,8 @@ const ERROR_REASON = Object.freeze({
   VERIFICATION_STATUS_INVALID: 'verification_status_invalid',
   // milestone complete (#5482): a blocking ship:pre predicate gate refused the
   // one-way door; `blocked` lists each gate. A gate is re-checked once per
-  // milestone phase when the phases are readable; when they are not, only an
-  // `onError: halt` gate refuses, once, with phase `*`.
+  // milestone phase when the phases are readable; when they are not, or no phase
+  // directory exists, only an `onError: halt` gate refuses, once, with phase `*`.
   MILESTONE_GATE_BLOCKED: 'milestone_gate_blocked',
   // state begin-phase --plans (#6399): STATE.md carries no `Total Plans in Phase` field and no `Plan:` line to hold the
   // count, so the command refuses before any write instead of exiting 0 without recording it.

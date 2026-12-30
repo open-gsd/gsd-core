@@ -232,6 +232,9 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     };
     assert.deepEqual(seen, ['01', '02'].map(initIds));
     assert.deepEqual(seen, ['REQ-1, REQ-2', '']);
+    // A gate that blocks on a given id (stubbed: exit 3 for REQ-2) refuses the close for that phase only.
+    const onId = stubDeps((opts) => ({ exitCode: opts.env.GSD_GATE_PHASE_REQ_IDS.includes('REQ-2') ? 3 : 0, stdout: '', stderr: '', signal: null, timedOut: false }));
+    assert.deepEqual(verdictOf(BOTH_DIRS, onId).blocked.map((b) => [b.phase, b.reason]), [['01', SHIP_GATE_REASON.PREDICATE_BLOCKED]]);
   });
 
   test('G21e requirement ids that read as a flag make the gate unevaluable', (t) => {

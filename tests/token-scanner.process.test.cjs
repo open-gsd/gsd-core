@@ -18,12 +18,6 @@ describe('firstUnprovenMarker against the real shell', () => {
   const NAMES = ['GSD_MARK'];
   const first = (template) => firstUnprovenMarker(template.replaceAll('@', '${GSD_MARK}'), NAMES);
 
-  // Its own row here: a PowerShell word in tests/token-scanner.test.cjs would add that file to the Windows conformance tier.
-  test('PowerShell is no allowed command: its code word and its script path are both refused', () => {
-    assert.equal(first('pwsh -c "@"'), 'GSD_MARK');
-    assert.equal(first('pwsh check.ps1 "@"'), 'GSD_MARK');
-  });
-
   describe('property: no marker that the real shell leaves literal is accepted', () => {
     // `@` is the marker; a literal one shows its name in the real shell's stdout. The fragments use bash syntax
     // (`$'..'`, `<<<`), so each must run clean in `bash` on its own: a syntax error would skip the assertion.
@@ -116,14 +110,14 @@ describe('firstUnprovenMarker against the real shell', () => {
         assert.notEqual(firstUnprovenMarker(spell(text), NAMES), undefined, text);
       }
     });
-    test('the oracle runs the value from each consumer row and only expands it from each safe row', () => {
+    test('the oracle runs the value from each consumer row, which is refused, and only expands it from each safe row, which is accepted', () => {
       const ran = (text) => oracleLines(spell(text), { interpreter: 'bash', env }).includes('aRAN');
       for (const text of CONSUMERS) assert.equal(ran(text), true, text);
       for (const text of SAFE) assert.equal(ran(text), false, text);
-    });
-    test('each consumer row is refused and each safe row is accepted', () => {
       for (const text of CONSUMERS) assert.notEqual(firstUnprovenMarker(spell(text), NAMES), undefined, text);
       for (const text of SAFE) assert.equal(firstUnprovenMarker(spell(text), NAMES), undefined, text);
+      // PowerShell lives here: its word in tests/token-scanner.test.cjs would add that file to the Windows conformance tier.
+      for (const text of ['pwsh -c "@"', 'pwsh check.ps1 "@"']) assert.equal(first(text), 'GSD_MARK', text);
     });
     test('every combination whose run executes the value is refused', () => {
       fc.assert(
