@@ -88,13 +88,14 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 SECURITY_AUDIT_PHASE=$(gsd_run query config-get workflow.security_audit_phase --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 ```
 
 If `SECURITY_AUDIT_PHASE` is not `"true"`: skip this step silently — zero output.
 
-If `"true"`: look for evidence that a security audit of the code this milestone ships was performed during the milestone (e.g. a security-audit report or record in the milestone's phase artifacts, verification summaries, or notes in the milestone's own planning root — the workstream's planning directory when `--ws` is used; resolve it with the same scoped lookup the close uses below: `: "${GSD_WS?}"; gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root`). Per-phase `secure-phase` verification and code review are NOT a whole-codebase security audit and do not count as evidence.
+If `"true"`: look for evidence that a security audit of the code this milestone ships was performed during the milestone. Look in the milestone's phase artifacts, verification summaries, or notes in the milestone's own planning root. That root is the workstream's planning directory when `--ws` is used. Resolve it with the same scoped lookup the close uses below: `: "${GSD_WS?}"; gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root`. For example, a security-audit report or record can be evidence. Per-phase `secure-phase` verification and code review are NOT a whole-codebase security audit. They do not count as evidence.
 
 **If evidence exists:** note it in one line and continue.
 
@@ -698,7 +699,7 @@ Milestone completion is successful when:
 - [ ] Pre-close artifact audit run and output shown to user
 - [ ] Deferred items recorded in STATE.md if user acknowledged
 - [ ] Known deferred items count noted in MILESTONES.md entry
-- [ ] Security-audit reminder surfaced when `workflow.security_audit_phase` is true and no audit evidence was found (non-blocking; silent when the key is false)
+- [ ] Security-audit reminder surfaced when `workflow.security_audit_phase` is true and no audit evidence was found (non-blocking, silent when the key is false)
 
 - [ ] MILESTONES.md entry created with stats and accomplishments
 - [ ] PROJECT.md full evolution review completed (flat mode only; skipped under `--ws`)

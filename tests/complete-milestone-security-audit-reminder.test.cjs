@@ -152,18 +152,31 @@ describe('security_audit_phase: complete-milestone.md reminder step', () => {
       break;
     }
     assert.ok(fence, 'the step must contain a bash fence');
-    const fed = fence
-      .split('\n')
-      .map((line) => (line === '$ARGUMENTS' ? '--ws alpha' : line))
-      .join('\n');
-    const script = `gsd_run() { printf 'gsd_run_call:%s\\n' "$*"; }\n${fed}\nprintf 'OUT=%s\\n' "$SECURITY_AUDIT_PHASE"`;
-    const r = runHook('-c', [script], { interpreter: 'bash', cwd: os.tmpdir() });
-    throwIfFailed(r, 'bash <security_audit_reminder fence>');
-    assert.match(
-      r.stdout,
-      /OUT=gsd_run_call:query config-get workflow\.security_audit_phase --raw --default\s+--ws=alpha/,
-      `expected the config-get read to forward --ws=alpha, got: ${r.stdout}`
-    );
+    const runFence = (typed) => {
+      const fed = fence
+        .split('\n')
+        .map((line) => (line === '$ARGUMENTS' ? typed : line))
+        .join('\n');
+      const script = `gsd_run() { printf 'gsd_run_call:%s\\n' "$*"; }\n${fed}\nprintf 'OUT=%s\\n' "$SECURITY_AUDIT_PHASE"`;
+      return runHook('-c', [script], { interpreter: 'bash', cwd: os.tmpdir() });
+    };
+    for (const typed of ['--ws alpha', '--ws=alpha', 'v1.0\n--ws alpha']) {
+      const r = runFence(typed);
+      throwIfFailed(r, `bash <security_audit_reminder fence> (${JSON.stringify(typed)})`);
+      assert.match(
+        r.stdout,
+        /OUT=gsd_run_call:query config-get workflow\.security_audit_phase --raw --default\s+--ws=alpha/,
+        `expected the config-get read to forward --ws=alpha for ${JSON.stringify(typed)}, got: ${r.stdout}`
+      );
+    }
+    for (const typed of ['--ws', '--ws a/b']) {
+      const r = runFence(typed);
+      assert.notEqual(r.exitCode, 0, `expected ${JSON.stringify(typed)} to stop the fence, got: ${r.stdout}`);
+      assert.ok(
+        String(r.stderr).includes('ERROR: --ws needs a workstream name'),
+        `expected the --ws error message for ${JSON.stringify(typed)}, got: ${r.stderr}`
+      );
+    }
   });
 
   test('the key is off by default — the step fails open to silence', () => {
