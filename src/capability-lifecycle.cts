@@ -69,6 +69,8 @@ const consentMod = require('./capability-consent.cjs') as {
   revokeProjectConsent: (args: { gsdHome?: string; projectRoot: string; id: string }) => void;
   /** #1459 CB-1/CB-2: recompute the full-bundle content hash (the consent security binding). */
   bundleContentHash: (capDir: string) => string;
+  /** #7971: true when the record of this project covers exactly this bundle content. */
+  hasProjectConsent: (args: { gsdHome?: string; projectRoot: string; id: string; contentHash: string }) => boolean;
   /** #7971: the reviewer host that the record of this project holds. */
   readConsentedReviewerHost: (args: { gsdHome?: string; projectRoot: string; id: string }) => string | undefined;
   /** #1459 IC-05/WIN-2: resolve the consent store path for an unwritable-store warning message. */
@@ -1075,16 +1077,32 @@ function resolveReviewerEgressHost(
 }
 
 /**
- * #7971: true when the consent record of this project has a reviewer host and the manifest now
- * resolves another one. A record with no host stays permitted (ADR-2782 D4).
+ * #7971: true when the consent record of this project does not cover an update, whatever the two
+ * manifests say. The bundle has something executable and no record covers the installed content; or
+ * the update has an `openai-http` lane whose host is not the one in the record, or the record has no
+ * host. A hash or a store that cannot be read counts as no record. A review run with a record that
+ * has no host stays permitted (ADR-2782 D4): only the update asks.
  */
-function reviewerHostChanged(opts: LifecycleOptions, id: string, manifest: Record<string, unknown>): boolean {
+function updateNeedsRecordConsent(
+  opts: LifecycleOptions,
+  id: string,
+  manifest: Record<string, unknown>,
+  hasExecutable: boolean,
+): boolean {
   if (!shouldBindConsent(opts)) return false;
-  const projectRoot = projectRootMod.consentProjectRoot(opts.runtimeDir);
-  const stored = consentMod.readConsentedReviewerHost({ gsdHome: opts.consentStoreDir, projectRoot, id });
-  if (!stored) return false;
+  const record = { gsdHome: opts.consentStoreDir, projectRoot: projectRootMod.consentProjectRoot(opts.runtimeDir), id };
+  if (hasExecutable) {
+    try {
+      const contentHash = consentMod.bundleContentHash(capDir(opts.runtimeDir, id));
+      if (!consentMod.hasProjectConsent({ ...record, contentHash })) return true;
+    } catch {
+      return true;
+    }
+  }
   const now = resolveReviewerEgressHost(opts, manifest);
-  return now !== undefined && normalizeReviewerHost(stored) !== now;
+  if (now === undefined) return false;
+  const stored = consentMod.readConsentedReviewerHost(record);
+  return !stored || normalizeReviewerHost(stored) !== now;
 }
 
 /**
@@ -1101,7 +1119,6 @@ function reviewerHostChanged(opts: LifecycleOptions, id: string, manifest: Recor
  * Best-effort: a consent-store write failure must not turn a successful install/upgrade into a
  * failure (the bundle is already committed) — it is surfaced as a warning, not a throw.
  */
-
 function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: string, manifest: Record<string, unknown>): void {
   // #1459 IC-07: a project-scope op WITHOUT a consent store cannot bind — warn (then nothing to do).
   if (!shouldBindConsent(opts)) {
@@ -1363,7 +1380,8 @@ interface UpgradeResult {
  * A crash anywhere leaves either the old or the new bundle fully intact — see reconcileCapabilities.
  *
  * Re-prompts for consent (returns 'aborted' when consent not granted) when the executable surface
- * set changed between the installed version and the new one.
+ * set changed between the installed version and the new one. A project update also asks when the
+ * consent record of this machine does not cover it — see `updateNeedsRecordConsent` (#7971).
  */
 async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<UpgradeResult> {
   const { runtimeDir, hostVersion, strictKnownRegistries, consentGranted, integrity, sharedFiles, execOverrides } = opts;
@@ -1454,12 +1472,12 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       return { status: 'blocked', disclosure: verdict.disclosure, blockReasons: verdict.blockReasons };
     }
 
-    // Re-consent only when the executable surface set, or the reviewer host of the record, changed.
+    // Re-consent when the executable surface set changed, or the record of this project falls short.
     const finalDir = capDir(runtimeDir, resolved.id);
     const oldManifest = readManifest(finalDir) ?? {};
     const oldDisclosure = trustMod.discloseExecutableSurfaces(oldManifest);
     const askAgain = trustMod.executableSetChanged(oldDisclosure, verdict.disclosure)
-      || reviewerHostChanged(opts, resolved.id, newManifest);
+      || updateNeedsRecordConsent(opts, resolved.id, newManifest, verdict.requiresConsent === true);
     if (askAgain && !consentGranted) {
       return { status: 'aborted', disclosure: verdict.disclosure, requiresConsent: true };
     }
