@@ -488,11 +488,20 @@ export function assertWriteAllowed(kind: WriteKind, target: string, base: string
   if (guard !== null) refuseTarget(kind, target, base, 'This file was not written.');
 }
 
-/** True for a runtime settings file, which `gsd_run` does not restore. */
-export function isGuardedSettingsFile(file: string): boolean {
-  if (guard === null) return false;
+/**
+ * Why `gsd_run` does not change `file`, when it is in a protected place, or null. Without a guard it
+ * is null.
+ */
+export function guardedPlaceReason(file: string): string | null {
+  if (guard === null) return null;
   const resolved = resolveReal(file);
-  return resolved === null || protectedReason(resolved, guardEnv()) === 'settings_file';
+  const reason = resolved === null ? 'link' : protectedReason(resolved, guardEnv());
+  return reason === null ? null : WHY[reason];
+}
+
+/** True for a path that is a `.git` entry or is below one, in any letter case. */
+export function namesGitEntry(file: string): boolean {
+  return partsOf(file, path).some((part) => part === '.git' || part === 'git~1');
 }
 
 /**

@@ -22,7 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { platformEnsureDir } from './shell-command-projection.cjs';
-import { assertWriteAllowed, isGuardedSettingsFile } from './write-target.cjs';
+import { assertWriteAllowed, guardedPlaceReason, namesGitEntry } from './write-target.cjs';
 import crypto from 'node:crypto';
 import { tryWithinRootLexical } from './security.cjs';
 
@@ -301,6 +301,51 @@ function ledgerSharedFiles(entry: LedgerEntry): string[] {
   const recorded: unknown[] = Array.isArray(entry.sharedEdits) ? entry.sharedEdits.map((e) => e?.file) : [];
   const pending: unknown[] = Array.isArray(entry._pending?.sharedFiles) ? entry._pending.sharedFiles : [];
   return [...new Set([...recorded, ...pending].filter((f): f is string => typeof f === 'string' && f !== ''))];
+}
+
+/** True when the shared file, as named or as it resolves, is a `.git` entry or is below one. */
+function isGitSharedFile(runtimeDir: string, relFile: string, file: string): boolean {
+  let real = file;
+  try {
+    real = path.relative(fs.realpathSync(runtimeDir), path.join(fs.realpathSync(path.dirname(file)), path.basename(file)));
+  } catch { real = relFile; } // the folder is not there yet, so no link leads through it
+  return namesGitEntry(relFile) || namesGitEntry(real);
+}
+
+/**
+ * Why the shared file `file` is not written, or null. The list of files in a ledger is not part of
+ * the consent, so this counts for each file that an operation writes: no operation writes a `.git`
+ * entry, `gsd_run` writes no protected place, and content that is no JSON object is not replaced.
+ */
+function sharedWriteRefusal(runtimeDir: string, relFile: string, file: string): string | null {
+  if (isGitSharedFile(runtimeDir, relFile, file)) return `GSD writes no .git entry and no file below one: ${file}.`;
+  const place = guardedPlaceReason(file);
+  if (place !== null) return `gsd_run does not change ${file}: ${place}.`;
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : `${file} cannot be read: ${(err as Error).message}`;
+  }
+  return text.trim() !== '' && readJsonFile(file) === null ? `${file} holds no JSON object, so it is not replaced.` : null;
+}
+
+/**
+ * The refusal for the first shared file that an operation on `capId` would write and must not, or
+ * null. It writes the files of `applied`, and each file of `named` that holds an entry of `capId`.
+ */
+function writtenFilesRefusal(runtimeDir: string, capId: string, named: string[], applied: string[]): string | null {
+  for (const relFile of new Set([...named, ...applied])) {
+    const file = confinedSharedFile(runtimeDir, relFile);
+    if (file === null) continue;
+    if (!applied.includes(relFile)) {
+      const settings = readJsonFile(file);
+      if (settings === null || removeMarkedEntries(settings, capId) === 0) continue;
+    }
+    const refusal = sharedWriteRefusal(runtimeDir, relFile, file);
+    if (refusal !== null) return refusal;
+  }
+  return null;
 }
 
 /** The message for a link in a project store: what it is, the way out, and `outcome`. */
@@ -883,9 +928,8 @@ function applyCapabilitySharedEdits(args: {
 
     if (touched) {
       if (!dryRun) {
-        if (isGuardedSettingsFile(file)) {
-          throw new Error(`gsd_run changes no settings file: ${file}. Use gsd_exec for this change.`);
-        }
+        const refusal = sharedWriteRefusal(runtimeDir, relFile, file);
+        if (refusal !== null) throw new Error(`${refusal} Nothing was written to it.`);
         writeJsonFileAtomic(file, settings);
       }
       records.push({ file: relFile, marker: capId });
@@ -953,11 +997,11 @@ function stripCapabilitySharedEdits(args: {
     const removed = removeMarkedEntries(settings, capId);
     if (removed === 0) continue;
     stripped += removed;
-    if (isGuardedSettingsFile(file)) {
-      if (probe) assertWriteAllowed('never', file, runtimeDir);
-      throw new Error(`gsd_run changes no settings file: ${file}. Use gsd_exec for this removal.`);
-    }
-    if (!probe) writeJsonFileAtomic(file, settings);
+    if (guardedPlaceReason(file) !== null && probe) assertWriteAllowed('never', file, runtimeDir);
+    if (probe) continue;
+    const refusal = sharedWriteRefusal(runtimeDir, relFile, file);
+    if (refusal !== null) throw new Error(`${refusal} Nothing was removed from it.`);
+    writeJsonFileAtomic(file, settings);
   }
   return stripped;
 }
@@ -1280,6 +1324,8 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
     const wouldWriteFiles = applyCapabilitySharedEdits({ runtimeDir, capId: resolved.id, manifest, sharedFiles: files, dryRun: true }).map((r) => r.file);
     const symlinkRefusal = sharedFileSymlinkRefusal(runtimeDir, Array.from(new Set([...priorSharedFiles, ...wouldWriteFiles])));
     if (symlinkRefusal) return symlinkBlocked(resolved.id, symlinkRefusal);
+    const unwritable = writtenFilesRefusal(runtimeDir, resolved.id, priorSharedFiles, wouldWriteFiles);
+    if (unwritable !== null) return { status: 'blocked', id: resolved.id, blockReasons: [unwritable] };
     // CONC-3: nonce'd backup name prevents same-ms cross-process collision.
     const backupName = hadDir ? newBackupName(resolved.id) : null;
 
@@ -1493,6 +1539,8 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     const wouldWriteFiles = applyCapabilitySharedEdits({ runtimeDir, capId: resolved.id, manifest: newManifest, sharedFiles: files, dryRun: true }).map((r) => r.file);
     const symlinkRefusal = sharedFileSymlinkRefusal(runtimeDir, Array.from(new Set([...priorFiles, ...wouldWriteFiles])));
     if (symlinkRefusal) return symlinkBlocked(resolved.id, symlinkRefusal);
+    const unwritable = writtenFilesRefusal(runtimeDir, resolved.id, priorFiles, wouldWriteFiles);
+    if (unwritable !== null) return { status: 'blocked', id: resolved.id, blockReasons: [unwritable] };
     // INTENT: record the in-flight upgrade BEFORE touching the filesystem. Its presence — not a
     // version comparison — is the commit signal reconcile uses (Codex R1 H3).
     // Wrap in try/catch so a disk failure (EPERM, ENOSPC, …) at the intent-write stage
@@ -1629,6 +1677,8 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
     // Under `gsd_run`, a removal that would change a runtime settings file ends here. With `probe`,
     // the function changes nothing.
     stripCapabilitySharedEdits({ runtimeDir, capId: id, sharedEdits: ledgerSharedFiles(held).map((file) => ({ file, marker: id })), probe: true });
+    const unwritable = writtenFilesRefusal(runtimeDir, id, ledgerSharedFiles(held), []);
+    if (unwritable !== null) return { status: 'blocked', id, blockReasons: [unwritable] };
   }
   const lock = acquireLock(runtimeDir);
   try {
@@ -1817,15 +1867,9 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
       return `this machine has no consent record for the bundle at ${bundleDir}. ` +
         `Run gsd_exec capability install again, or remove the capability.`;
     }
-    const guarded = files
-      .map((relFile) => ({ relFile, file: confinedSharedFile(runtimeDir, relFile) }))
-      .find(({ relFile, file }) => {
-        if (file === null || !isGuardedSettingsFile(file)) return false;
-        const settings = readJsonFile(file);
-        return (settings !== null && removeMarkedEntries(settings, id) > 0)
-          || applyCapabilitySharedEdits({ runtimeDir, capId: id, manifest, sharedFiles: [relFile], dryRun: true, bundleDir }).length > 0;
-      });
-    return guarded === undefined ? null : `gsd_run changes no settings file: ${guarded.file}. ` +
+    const applied = applyCapabilitySharedEdits({ runtimeDir, capId: id, manifest, sharedFiles: files, dryRun: true, bundleDir }).map((r) => r.file);
+    const unwritable = writtenFilesRefusal(runtimeDir, id, files, applied);
+    return unwritable === null ? null : `${unwritable} ` +
       `Run gsd_exec capability install again, or remove the capability with gsd_exec.`;
   };
 
