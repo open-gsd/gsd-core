@@ -12,7 +12,7 @@ import { realClock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error, ERROR_REASON } = ioMod;
-import { tryWithinRoot, validatePlanNumber } from './security.cjs';
+import { validatePlanNumber } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsMod = require('./core-utils.cjs');
 const { toPosixPath, generateSlugInternal } = coreUtilsMod;
@@ -126,7 +126,8 @@ function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | unde
   const phaseName = options.name || phaseInfo.phase_name || 'Unnamed';
   const phaseSlug = phaseInfo.phase_slug || generateSlugInternal(phaseName);
   const phaseId = `${padded}-${phaseSlug}`;
-  const planNum = (options.plan || '01').padStart(2, '0');
+  // Only the first group of digits is padded: `3-hardening` is `03-hardening`, `1.1` is `01.1`.
+  const planNum = (options.plan || '01').replace(/^\d+/, (digits) => digits.padStart(2, '0'));
   const fields = options.fields || {};
 
   let frontmatterObj: Record<string, unknown>;
@@ -278,12 +279,6 @@ function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | unde
 
   if (fs.existsSync(outPath)) {
     output({ error: 'File already exists', path: toPosixPath(path.relative(cwd, outPath)) }, raw, undefined);
-    return;
-  }
-
-  // A link that leads nowhere is not an existing file, and the command writes only a file of the phase folder.
-  if (tryWithinRoot(fileName, path.join(cwd, phaseInfo.directory)) === null) {
-    error(`The template file does not resolve to a file in the phase folder: ${JSON.stringify(fileName)}`, ERROR_REASON.USAGE);
     return;
   }
 
