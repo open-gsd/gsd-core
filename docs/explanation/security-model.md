@@ -419,12 +419,15 @@ The temporary folders are the folders that the system defines. They are `/tmp` a
 on Windows `AppData\Local\Temp` in the user profile. A folder that only
 `TMPDIR`, `TEMP` or `TMP` names counts too, but not when it holds a home folder.
 A home folder can be below a temporary folder. Then the temporary folder does
-not cover the files of that home folder.
+not cover the files of that home folder. A home folder can also be a temporary
+folder, such as `HOME=/tmp`. Then only its runtime configuration folders are not
+covered.
 
 The `.md` rule applies only to a project that has a `.planning` folder. A home
 folder, or a folder that holds one, is not such a project. A global runtime
 configuration folder is not one also. Inside a runtime configuration folder, such
-as `.claude`, only the exact name of the instruction file is permitted. A
+as `.claude`, only the exact name of the instruction file is permitted. A folder
+above the project does not count as such a folder. A
 worktree below `.claude/worktrees` is a project when the call starts in it. The
 exact name of the instruction file is permitted in each root, because
 `generate-claude-profile --global` writes that file.
@@ -433,7 +436,9 @@ exact name of the instruction file is permitted in each root, because
 accepts the store only when it holds `PROJECT.md`, `STATE.md` or `ROADMAP.md`.
 It refuses a store that also holds a project manifest, such as `package.json`,
 and a store that holds a home folder or the project. It also refuses a link that
-git tracks in the project, because then the repository selects the store. To keep
+git tracks in the project, because then the repository selects the store. The
+letter case of the tracked name does not matter. `gsd_run` also refuses the link
+when git gives no answer and a `.git` entry is at or above the project. To keep
 a store of your own, end the tracking with `git rm --cached .planning`. A new
 store that is empty has none of these files, so `gsd_run` refuses it. Make the
 first file in the store with `gsd_exec`, or write it yourself. A folder that is
@@ -442,12 +447,19 @@ this check.
 
 `capability set`, `enable` and `disable` write the skills, agents and commands of
 a configuration folder. `gsd_run` refuses a link below that folder that leads out
-of it, before it writes. Use `gsd_exec` for a configuration folder that you link
-yourself.
+of it or to a protected place. It also refuses a file that is a link to a
+different file. It checks each of these destinations before it writes the first
+one. With `--gate`, `capability set` writes `.planning/config.json` before that
+check. Use `gsd_exec` for a configuration folder that you link yourself.
 
 `capability remove` deletes only files below the folder of the capability. It
 refuses a ledger that names another place. When a removal changes a settings file
 of the runtime, `gsd_run` refuses it and `gsd_exec` does it.
+
+Each launcher refuses a removal when `.gsd`, `capabilities` or the folder of the
+capability is a link. With `--purge-data`, a link on the way to the data folder
+also counts. The recovery step of the `capability` commands does nothing when
+`.gsd`, `capabilities` or `.staging` is a link, and it gives a warning.
 
 `from-gsd2 --path <folder>` writes fixed names below `<folder>/.planning`.
 `gsd_run` accepts each folder whose `.planning` is in that folder or is a
@@ -463,7 +475,8 @@ checked and the `gsd_exec` command. `gsd_exec` accepts the same command with
 each path.
 
 The check of the named places runs before the command does its work. A command
-also checks each file that it writes, makes or renames. Thus a link in the
+also checks each file that it writes, makes or renames. A rename or a removal
+through a linked folder also checks the entry itself. Thus a link in the
 project does not take a write outside the permitted places. That check can stop
 a command after it wrote other files.
 

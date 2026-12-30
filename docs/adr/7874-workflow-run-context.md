@@ -237,3 +237,16 @@ A third review found places that the rule of 2026-12-29 left open. These limits 
 - A temporary folder does not cover the files of a home folder below it.
 - A `.planning` link that git tracks is refused.
 - `capability remove` deletes only below the folder of the capability. A removal that changes a settings file needs `gsd_exec`.
+
+## Amendment (2026-12-30): the fourth review (D7 point 6)
+
+The fourth review added these limits.
+
+- A link below a configuration folder must not lead to a protected place or stand for a different file.
+- A `.planning` link is also refused when git gives no answer and a `.git` entry is at or above the project. The name counts in each letter case.
+- A home folder that is a temporary folder keeps only its runtime configuration folders out.
+
+These two limits apply to both launchers.
+
+- `capability remove` refuses a removal through a linked `.gsd`, `capabilities`, capability or data folder.
+- The recovery step of `capability` commands does nothing when `.gsd`, `capabilities` or `.staging` is a link.
