@@ -358,7 +358,7 @@ function sharedWriteRefusal(runtimeDir: string, relFile: string, file: string): 
   const shown = printableArg(file);
   if (isGitSharedFile(runtimeDir, relFile, file)) return `GSD writes no .git entry and no file below one: ${shown}.`;
   const place = guardedPlaceReason(file);
-  if (place !== null) return `gsd_run does not change ${shown}: ${place}.`;
+  if (place !== null) return `gsd_run does not change ${shown}: ${place}. gsd_exec changes it.`;
   let text: string;
   try {
     text = fs.readFileSync(file, 'utf8');
