@@ -17,6 +17,7 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const lib = (file) => `gsd-core/bin/lib/${file}`;
@@ -161,5 +162,41 @@ describe('#7875 a shipped block loads a GSD file only from beside gsd_run', () =
     const result = run(box, `gsd_run() { :; }\n${lookup(text, file)}${printed(word)}`, '');
     assert.notEqual(result.exitCode, 0);
     assert.equal(result.stdout, '');
+  });
+});
+
+/** The whole shipped block of `text` that holds `words`. */
+function blockOf(text, words) {
+  const block = shellFences(fs.readFileSync(path.join(ROOT, text), 'utf8')).find((fence) => fence.body.includes(words));
+  assert.ok(block, `${text} has no block with ${words}`);
+  return block.body;
+}
+
+/** A module that records that it ran. It answers for both libraries that the blocks below load. */
+const planted = (marker) => `require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran');\n`
+  + 'exports.normalizeFallowReportFile = () => ({});\n';
+
+describe('#7875 a whole block runs no file of the project when the lookup finds nothing', () => {
+  const API_COVERAGE = 'capabilities/ai-integration/fragments/api-coverage-plan-pre.md';
+  for (const [name, define] of [['a gsd_run shell function', 'gsd_run() { :; }\n'], ['no gsd_run', '']]) {
+    test(`${API_COVERAGE}: with ${name} the lib folder of the project is not run`, (t) => {
+      const box = sandbox(t);
+      const marker = path.join(box.project, 'marker');
+      put(path.join(box.project, 'lib', 'api-coverage.cjs'), planted(marker));
+      const result = run(box, `${define}PHASE=1\nPHASE_DIR=.\n${blockOf(API_COVERAGE, 'API_COVERAGE_BIN=""')}`, '');
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(fs.existsSync(marker), false);
+    });
+  }
+
+  test('gsd-core/workflows/code-review.md: without the lookup, node_modules of the project is not loaded', (t) => {
+    const box = sandbox(t);
+    const marker = path.join(box.project, 'marker');
+    put(path.join(box.project, 'node_modules', 'fallow-runner.cjs'), planted(marker));
+    put(path.join(box.project, 'FALLOW.json'), '{}');
+    const block = blockOf('gsd-core/workflows/code-review.md', 'FALLOW_NORMALIZED_PATH=');
+    const result = run(box, `FALLOW_JSON_PATH=FALLOW.json\nPHASE_DIR=.\n${block}`, '');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(fs.existsSync(marker), false);
   });
 });

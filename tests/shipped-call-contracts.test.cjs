@@ -99,6 +99,34 @@ describe('#6053 flags before the verb (rows 4, 5)', () => {
   });
 });
 
+describe('#7875 which launcher a shipped call names (R1)', () => {
+  test('a verb that gsd_run always refuses needs gsd_exec', (t) => {
+    assert.deepEqual(lint(t, 'gsd_exec commit-docs-guard enable'), []);
+    assert.deepEqual(lint(t, 'gsd_exec worktree set-baseref'), []);
+    assert.deepEqual(lint(t, 'gsd_run commit-docs-guard enable'), ['R1 wrong_launcher 2']);
+    assert.deepEqual(lint(t, 'gsd_run worktree set-baseref'), ['R1 wrong_launcher 2']);
+  });
+
+  test('gsd_exec takes a verb that names a write target, and no other gsd_run verb', (t) => {
+    assert.deepEqual(lint(t, 'gsd_exec query effort.sync'), []);
+    assert.deepEqual(lint(t, 'gsd_run query effort.sync'), []);
+    assert.deepEqual(lint(t, 'gsd_exec query state.json'), ['R1 wrong_launcher 2']);
+  });
+
+  test('an unknown name after gsd_exec query in inline code is unknown_verb', (t) => {
+    assert.deepEqual(short(findings(t, 'Run `gsd_exec query state.jsonn` first.\n')), ['R1 unknown_verb 1']);
+    assert.deepEqual(short(findings(t, 'Run `gsd_exec query run-with-timeout` first.\n')), []);
+  });
+
+  test('a node call of gsd-exec.cjs is a launcher call', (t) => {
+    const exec = 'node "$HOME/.claude/gsd-core/bin/gsd-exec.cjs"';
+    assert.deepEqual(lint(t, `${exec} frobnicate`), ['R1 unknown_verb 2']);
+    assert.deepEqual(lint(t, `${exec} run-with-timeout 5 -- true`), []);
+    assert.deepEqual(lint(t, `${exec} query state.json`), ['R1 wrong_launcher 2']);
+    assert.deepEqual(short(findings(t, 'Run `gsd-exec.cjs query state.jsonn` first.\n')), ['R1 unknown_verb 1']);
+  });
+});
+
 describe('#6053 R3: every demanded input is passed (rows 6-11)', () => {
   const predicate = (flags) => `gsd_exec query check.predicate --predicate '{}' ${flags}`;
 
