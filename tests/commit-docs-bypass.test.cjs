@@ -1683,6 +1683,17 @@ describe('#7875 commit-docs-guard enable on a hook whose launcher moved', () => 
     assert.equal(enable().action, 'already_enabled');
   });
 
+  test('a hook with CRLF line ends gets the new launcher line and keeps its line ends', (t) => {
+    const { enable, hook } = enabled(t);
+    const crlf = (text) => text.replace(/\n/g, '\r\n');
+    const written = fs.readFileSync(hook, 'utf8');
+    fs.writeFileSync(hook, crlf(written.replace(LINE, () => "GSD_RUN='/gone/gsd_run'")));
+
+    assert.equal(enable().action, 'updated');
+    assert.equal(fs.readFileSync(hook, 'utf8'), crlf(written));
+    assert.equal(enable().action, 'already_enabled');
+  });
+
   test('a hook of ours without a launcher line is left as it is', (t) => {
     const { enable, hook } = enabled(t);
     const older = '#!/bin/sh\n# gsd-core:commit-docs-guard\nexit 0\n';
