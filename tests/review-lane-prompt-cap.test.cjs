@@ -827,7 +827,22 @@ describe('#7912 what a lane gives its reviewer CLI as stdin', () => {
     assert.equal(res.ok, true);
   });
 
-  test('a lane without a prompt gets an empty stdin that is no socket', { skip: POSIX_ONLY }, async (t) => {
+  test('a folder in place of the prompt file is an error, and the reviewer CLI is not started', { skip: POSIX_ONLY }, async (t) => {
+    const p = makeProject(t);
+    fs.mkdirSync(p.promptPath);
+
+    const r = await runGsdToolsAsync(
+      ['review-lane', 'invoke', '--slug', 'claude', '--run-dir', p.runDir, '--repo-root', p.dir],
+      p.dir,
+      isolatedEnv({ home: p.dir, path: `${p.binDir}${path.delimiter}${process.env.PATH}` }),
+    );
+
+    assert.equal(r.success, false);
+    assert.match(String(r.error), /EISDIR/);
+    assert.equal(fs.existsSync(p.seen), false, 'the review call must not reach the CLI');
+  });
+
+  test('a lane without a prompt gets an empty stdin that is no socket',{ skip: POSIX_ONLY }, async (t) => {
     const p = makeProject(t);
     const record = path.join(p.dir, 'stdin-record.txt');
     fs.writeFileSync(

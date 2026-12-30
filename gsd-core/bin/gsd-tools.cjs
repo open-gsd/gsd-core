@@ -1935,6 +1935,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         const stdinFd = opts.stdinPath ? fs.openSync(opts.stdinPath, 'r') : undefined;
         let r;
         try {
+          // POSIX opens a folder without an error, and the child would then report a failed read of its own.
+          if (stdinFd !== undefined && fs.fstatSync(stdinFd).isDirectory()) {
+            throw Object.assign(new Error(`EISDIR: the prompt is a folder, not a file: ${opts.stdinPath}`), { code: 'EISDIR' });
+          }
           r = cp.spawnSync(spawnBinary, spawnArgv, {
             stdio: [stdinFd ?? 'ignore', 'pipe', 'pipe'],
             encoding: 'utf8',
