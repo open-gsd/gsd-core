@@ -311,7 +311,8 @@ describe('#5560 review hardening', () => {
   test('a real hook with output beyond the buffer is blocked end to end', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-pi-big-'));
     try {
-      const huge = `${'x/../'.repeat(400000)}.env`; // the secret guard echoes the offending path
+      // The secret guard prints the offending path two times, so a path of half the buffer is too much output.
+      const huge = `${'x/../'.repeat(Math.ceil(ext._internals.HOOK_MAX_BUFFER / 10))}.env`;
       const raw = runPiHook('gsd-secret-read-guard.js', { hook_event_name: 'PreToolUse', cwd: dir, tool_name: 'Read', tool_input: { file_path: huge } }, { cwd: dir });
       const out = interpretHookResult(raw);
       assert.equal(out && out.block, true, 'a payload sized to overflow the hook output must not read as an allow');
