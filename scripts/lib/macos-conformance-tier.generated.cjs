@@ -266,6 +266,7 @@ module.exports = {
   "tests/phase.process.test.cjs",
   "tests/phase.test.cjs",
   "tests/pi-dispatch.test.cjs",
+  "tests/pi-hook-bridge.test.cjs",
   "tests/pi-package.test.cjs",
   "tests/plan-authoring-verification-gaps.test.cjs",
   "tests/plan-count-single-owner.test.cjs",
