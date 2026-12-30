@@ -147,6 +147,7 @@ tests/graphify-query.test.cjs	baseline (#6551)
 tests/graphify-visualization.test.cjs	baseline (#6551)
 tests/gsd-agent-isolation-guard.test.cjs	baseline (#6551)
 tests/gsd-hook-call.test.cjs	#7539: hook paths are compared with the install folder through symlinks, and the macOS temp folder is itself behind one (/var -> /private/var)
+tests/gsd-mcp-server-bin.test.cjs	#7949: joins the tier: starts the server with a planning folder that is a link (a junction on Windows)
 tests/gsd-mcp-server.test.cjs	#6146: joins the tier: its confinement cases create file, directory, dangling and symlinked-root links, real macOS signal for the realpath containment (/var vs /private/var temp roots)
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the `ps` host-process lookup and creates a real directory symlink, behavior only a real macOS lane proves
