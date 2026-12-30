@@ -727,7 +727,7 @@ describe('lint-ste #7903: containers', () => {
     assert.throws(() => parseDiffAddedLines(diff), { code: 2, message: /not valid UTF-8: a\uFFFD\.md/ });
   });
 
-  test('a path from the diff keeps its backslashes', { skip: process.platform === 'win32' }, (t) => {
+  test('a path from the diff keeps its backslashes', (t) => {
     const files = { 'a\\b.md': 'We utilize it.\n', '..\\..\\x.md': 'We utilize it.\n' };
     const root = makeRepo(t, { 'a.md': 'One.\n' }, ({ write }) => write(files));
     const res = runInRepo(root, ['--base', 'main']);
@@ -765,21 +765,23 @@ describe('lint-ste #7903: diff text and default mode', () => {
     assert.deepEqual(cliFindings(res), ['a.md:1:ste/unapproved-word']);
   });
 
-  test('a symbolic link that becomes a file is checked', { skip: process.platform === 'win32' }, (t) => {
+  test('a symbolic link that becomes a file is checked', (t) => {
     const root = createTempDir('lint-ste-link-');
     t.after(() => cleanup(root));
     const git = (...args) => gitOrThrow(args, { cwd: root });
     fs.mkdirSync(path.join(root, 'commands', 'gsd'), { recursive: true });
     fs.writeFileSync(path.join(root, 'commands', 'gsd', 'ok.md'), 'Run the command.\n');
-    fs.symlinkSync('commands/gsd/ok.md', path.join(root, 't.md'));
     git('init', '-q', '-b', 'main');
     git('config', 'user.name', 'Test');
     git('config', 'user.email', 'test@test.com');
     git('config', 'commit.gpgsign', 'false');
     git('add', '-A');
+    // The link exists only in the index, as mode 120000, so no file system has to make one.
+    fs.writeFileSync(path.join(root, 't.md'), 'commands/gsd/ok.md');
+    const blob = git('hash-object', '-w', 't.md').trim();
+    git('update-index', '--add', '--cacheinfo', `120000,${blob},t.md`);
     git('commit', '-q', '-m', 'base');
     git('checkout', '-q', '-b', 'work');
-    fs.unlinkSync(path.join(root, 't.md'));
     fs.writeFileSync(path.join(root, 't.md'), 'We utilize it.\n');
     git('add', '-A');
     git('commit', '-q', '-m', 'change');

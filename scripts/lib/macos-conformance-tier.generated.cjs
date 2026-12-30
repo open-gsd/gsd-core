@@ -220,7 +220,6 @@ module.exports = {
   "tests/lint-install-rewrite.test.cjs",
   "tests/lint-retired-runtime-name.test.cjs",
   "tests/lint-shipped-contract.test.cjs",
-  "tests/lint-ste.test.cjs",
   "tests/lint-workflow-shellcheck-fetch.test.cjs",
   "tests/list-seeds.test.cjs",
   "tests/lockfile-cve-audit.test.cjs",
