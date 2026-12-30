@@ -10,7 +10,8 @@
  *
  * Default / CI mode checks all commands/gsd/*.md files in full, plus added/modified
  * lines of eligible English Markdown files in the PR diff when --base or GITHUB_BASE_REF
- * is set. Exit 0 = clean, 1 = violations, 2 = usage error.
+ * is set. Exit 0 = no error (warnings allowed), 1 = errors, 2 = usage error or a base
+ * that cannot be read.
  */
 
 const cp = require('node:child_process');
@@ -24,7 +25,9 @@ const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fenc
 const STANDARD_CITATION =
   'ASD-STE100 Simplified Technical English: Standard for Technical Documentation, Issue 9 (2025-01-15)';
 const MAX_SENTENCE_WORDS = 25;
+const MAX_PROCEDURAL_WORDS = 20;
 const MAX_WALK_DEPTH = 12;
+const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 
 const EXCLUDED_EXACT = new Set([
   'CHANGELOG.md',
@@ -51,6 +54,7 @@ const EXCLUDED_PREFIXES = [
   'docs/zh-CN/',
   'skills/',
   'pi/package-skills/',
+  'pi/package-agents/',
   'tests/',
   'node_modules/',
   '.claude/',
@@ -77,34 +81,62 @@ const UNAPPROVED_PHRASES = [
   { re: /\b(?:endeavor|endeavors)\b/gi, suggestion: 'try' },
   { re: /\baforementioned\b/gi, suggestion: 'this or that' },
   { re: /\bwhilst\b/gi, suggestion: 'while' },
-  { re: /\bamongst\b/gi, suggestion: 'among' },
+  { re: /\bamongst\b/gi, suggestion: 'in or between' },
   { re: /\bin order to\b/gi, suggestion: 'to' },
   { re: /\bprior to\b/gi, suggestion: 'before' },
   { re: /\bsubsequent to\b/gi, suggestion: 'after' },
   { re: /\bin the event that\b/gi, suggestion: 'if' },
   { re: /\bdue to the fact that\b/gi, suggestion: 'because' },
-  { re: /\bat this point in time\b/gi, suggestion: 'now' },
+  { re: /\bat this point in time\b/gi, suggestion: 'at this time' },
   { re: /\b(?:has the ability to|is able to)\b/gi, suggestion: 'can' },
   { re: /\bstraight to\b/gi, suggestion: 'directly to' },
-  { re: /\b(?:deep-dive|deep dive)\b/gi, suggestion: 'detailed analysis' },
+  { re: /\b(?:deep-dive|deep dive)\b/gi, suggestion: 'full check' },
   { re: /\b(?:out of the box|out-of-the-box)\b/gi, suggestion: 'by default' },
-  { re: /\bsanity check\b/gi, suggestion: 'verification check' },
-  { re: /\bgotcha\b/gi, suggestion: 'pitfall or constraint' },
-  { re: /\bheads-up\b/gi, suggestion: 'notice' },
+  { re: /\bsanity check\b/gi, suggestion: 'check' },
+  { re: /\bgotcha\b/gi, suggestion: 'problem' },
+  { re: /\bheads-up\b/gi, suggestion: 'important information' },
   { re: /\bautomagically\b/gi, suggestion: 'automatically' },
-  { re: /\bfootgun\b/gi, suggestion: 'hazard' },
+  { re: /\bfootgun\b/gi, suggestion: 'risk' },
   { re: /\bunder the hood\b/gi, suggestion: 'internally' },
-  { re: /\b(?:tl;dr|tldr)\b/gi, suggestion: 'summary' },
-  { re: /\bfyi\b/gi, suggestion: 'note' },
+  { re: /\b(?:tl;dr|tldr)\b/gi, suggestion: 'short text' },
+  { re: /\bfyi\b/gi, suggestion: 'for your information' },
   { re: /\basap\b/gi, suggestion: 'immediately' },
-  { re: /\bstays lean\b/gi, suggestion: 'remains concise' },
-  { re: /\bbang for the buck\b/gi, suggestion: 'value' },
-  { re: /\bbulletproof\b/gi, suggestion: 'reliable' },
-  { re: /\bsilver bullet\b/gi, suggestion: 'universal solution' },
-  { re: /\blow-hanging fruit\b/gi, suggestion: 'simple improvement' },
-  { re: /\byak shave\b/gi, suggestion: 'unrelated prerequisite' },
-  { re: /\bbikeshed\b/gi, suggestion: 'debate minor details' },
+  { re: /\bstays lean\b/gi, suggestion: 'stays short' },
+  { re: /\bbang for the buck\b/gi, suggestion: 'good result' },
+  { re: /\bbulletproof\b/gi, suggestion: 'strong' },
+  { re: /\bsilver bullet\b/gi, suggestion: 'solution for all problems' },
+  { re: /\blow-hanging fruit\b/gi, suggestion: 'easy task' },
+  { re: /\byak shave\b/gi, suggestion: 'work that is not related' },
+  { re: /\bbikeshed\b/gi, suggestion: 'use too much time on small items' },
 ];
+
+// A semicolon that ends a clause (rule 8.1). `tl;dr` is not one.
+const SEMICOLON_RE = /;(?=$|[\s"”')\]*_\uE001\uE002])/g;
+
+// Command verbs that start a procedural list item (rule 5.1).
+const COMMAND_VERBS = [
+  'Add', 'Apply', 'Ask', 'Call', 'Check', 'Close', 'Commit', 'Confirm', 'Continue', 'Copy', 'Create',
+  'Delete', 'Display', 'Do', 'Edit', 'Enter', 'Execute', 'Extract', 'Find', 'Follow', 'Get', 'Give',
+  'Install', 'Keep', 'Load', 'Make', 'Move', 'Never', 'Open', 'Parse', 'Pass', 'Present', 'Print',
+  'Push', 'Put', 'Read', 'Remove', 'Rename', 'Report', 'Resolve', 'Return', 'Run', 'Save', 'Select',
+  'Send', 'Set', 'Show', 'Spawn', 'Start', 'Stop', 'Store', 'Update', 'Use', 'Validate', 'Verify',
+  'Wait', 'Write',
+];
+const PROCEDURAL_RE = new RegExp(
+  `^(?:(?:Then|Next),?\\s+|(?:If|When)\\b[^,]*,\\s*(?:then\\s+)?)?(?:${COMMAND_VERBS.join('|')})\\b`,
+  'i',
+);
+
+const SEVERITY = {
+  'ste/untracked-ignore': 'error',
+  'ste/no-contraction': 'error',
+  'ste/no-semicolon': 'error',
+  'ste/no-latin-abbrev': 'error',
+  'ste/no-prose-arrow': 'error',
+  'ste/unapproved-word': 'error',
+  'ste/sentence-length': 'error',
+  'ste/sentence-length-procedural': 'warning',
+};
 
 const STE_IGNORE_RE = /<!--\s*ste-ignore(?:\s*:(.*?))?\s*-->/i;
 
@@ -119,34 +151,302 @@ function isEligibleMarkdownPath(relPath) {
   return !EXCLUDED_PREFIXES.some((prefix) => posix.startsWith(prefix));
 }
 
-function stripProseNoise(line) {
-  return line
-    .replace(/`[^`]*`/g, 'CODE')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/https?:\/\/\S+/g, 'URL')
-    .replace(/<[^>]+>/g, ' ');
-}
+// Every mask keeps the length of the text, so that an offset in a block maps to a source line.
+const CODE = '\uE000'; // a code span or a URL: one word
+const HIDDEN = '\uE001'; // a link target or an HTML entity: no word
+const GROUP = '\uE002'; // text in parentheses or in quotation marks: one word
+const COUNTED_RE = /[\p{L}\p{N}\uE000\uE002]/u;
+const INLINE_CODE_RE = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
+const QUOTED_RE = /(?<![\p{L}\p{N}_])"[^"]*"(?![\p{L}\p{N}_])|“[^“”]*”/gu;
+const NUMBER_UNIT_RE =
+  /(?<![\p{L}\p{N}])\d[\d.,]*\s+(?:(?:B|KB|MB|GB|TB|KiB|MiB|GiB|bytes?|ms|s|sec|min|h|seconds?|minutes?|hours?|days?|weeks?|months?|years?|percent|degrees\s+Celsius)(?![\p{L}\p{N}])|%|°C)/gu;
 
-function cleanSentenceCheckText(prose) {
+const fill = (ch) => (match) => ch.repeat(match.length);
+
+function maskInline(text) {
+  const prose = WORKSTREAM_SENTENCE
+    ? text.split(WORKSTREAM_SENTENCE).join(' '.repeat(WORKSTREAM_SENTENCE.length))
+    : text;
   return prose
-    .replace(/^\s*(?:>\s*)?(?:[-*+]|\d+[.)])\s+/, '')
-    .replace(/\*\*/g, '')
-    .replace(/__/g, '')
-    .trim();
+    .replace(INLINE_CODE_RE, fill(CODE))
+    .replace(/https?:\/\/[^\s<>\uE000]*[^\s<>.,;:!?"'”’)\]*_\uE000]/g, fill(CODE))
+    .replace(/\]\((?:[^()]|\([^()]*\))*\)/g, (match) => `]${HIDDEN.repeat(match.length - 1)}`)
+    .replace(/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi, fill(HIDDEN))
+    .replace(/<!--[\s\S]*?-->/g, fill(' '))
+    .replace(/<\/?[A-Za-z][^<>]*>/g, fill(' '));
 }
 
-function splitSentences(text) {
-  const parts = [];
+/** The number of words in a sentence, as section 8 of ASD-STE100 Issue 9 counts them. */
+function countSteWords(sentence) {
+  let text = maskInline(sentence);
+  let before;
+  do {
+    before = text;
+    // `test(s)` adds no word. Another group in parentheses is one word.
+    text = text.replace(/(?<=[\p{L}\p{N}])\([^()]*\)/gu, '').replace(/\([^()]*\)/g, ` ${GROUP} `);
+  } while (text !== before);
+  return text
+    .replace(QUOTED_RE, GROUP)
+    .replace(NUMBER_UNIT_RE, (match) => match.replace(/\s+/g, ''))
+    .replace(/\bNo\.\s+(?=\d)/g, 'No.')
+    .split(/\s+/)
+    .filter((piece) => COUNTED_RE.test(piece)).length;
+}
+
+/** Splits a block into the text outside parentheses and the content of each group, innermost first. */
+function splitUnits(masked) {
+  const inner = [];
+  const groupEnds = new Set();
+  let outer = masked;
+  let before;
+  do {
+    before = outer;
+    outer = outer.replace(/\(([^()]*)\)/g, (match, content, offset) => {
+      inner.push({ start: offset + 1, text: content });
+      if (/[.!?]["”*_]*\s*$/.test(content)) groupEnds.add(offset + match.length - 1);
+      return GROUP.repeat(match.length);
+    });
+  } while (outer !== before);
+  return { units: [{ start: 0, text: outer, outer: true }, ...inner], groupEnds };
+}
+
+/** The sentences of one unit, as `[start, end)` offsets in the block. */
+function splitSentences(unit, quotes, groupEnds) {
+  const { text } = unit;
+  const ranges = [];
   let start = 0;
+  const push = (end) => {
+    const part = text.slice(start, end);
+    const lead = part.length - part.trimStart().length;
+    const body = part.trim();
+    if (body) ranges.push([unit.start + start + lead, unit.start + start + lead + body.length]);
+    start = end;
+  };
   for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if ((ch === '.' || ch === '!' || ch === '?') && i + 1 < text.length && /\s/.test(text[i + 1])) {
-      parts.push(text.slice(start, i + 1));
-      start = i + 1;
+    const closesGroup = text[i] === GROUP && groupEnds.has(unit.start + i);
+    if (!closesGroup && !'.!?'.includes(text[i])) continue;
+    let end = i + 1;
+    while (end < text.length && '"”)*_'.includes(text[end])) end += 1;
+    if (end >= text.length || !/\s/.test(text[end])) continue;
+    const at = unit.start + i;
+    if (quotes.some(([from, to]) => from < at && at < to - 1 && to > unit.start + end)) continue;
+    const word = text.slice(Math.max(0, i - 4), i + 1);
+    if (/(?:^|[^\p{L}])(?:e\.g|i\.e|vs)\.$/iu.test(word)) continue;
+    const rest = text.slice(end).trimStart();
+    if (/(?:^|[^\p{L}])No\.$/u.test(word) && /^\d/.test(rest)) continue;
+    if (
+      (closesGroup || /["”)]/.test(text.slice(i + 1, end)))
+      && !/^[“"(*_[]*[\p{Lu}\p{N}\uE000\uE002]/u.test(rest)
+    ) continue;
+    push(end);
+  }
+  push(text.length);
+  return ranges;
+}
+
+/**
+ * Reads the prose blocks of a document. A block is a paragraph, a list item or a heading,
+ * and a sentence does not continue after the end of its block.
+ */
+function readBlocks(lines, startIndex) {
+  const blocks = [];
+  const ignoredLines = new Set();
+  const bareIgnores = [];
+  const lastCommentEnd = lines.reduce((last, line, i) => (line.includes('-->') ? i : last), -1);
+  let current = null;
+  let fenceChar = null;
+  let inComment = false;
+  let ignoreNext = false;
+
+  const flush = () => {
+    current = null;
+  };
+  const open = (kind, quoted) => {
+    current = { kind, quoted, parts: [], ignored: ignoreNext };
+    ignoreNext = false;
+    blocks.push(current);
+  };
+
+  for (let i = startIndex; i < lines.length; i += 1) {
+    const lineNo = i + 1;
+    let line = lines[i];
+    if (inComment) {
+      const end = line.indexOf('-->');
+      if (end < 0) {
+        flush();
+        continue;
+      }
+      line = `${' '.repeat(end + 3)}${line.slice(end + 3)}`;
+      inComment = false;
+    } else {
+      const fence = /^(`{3,}|~{3,})/.exec(line.trim());
+      if (fence) {
+        if (!fenceChar) fenceChar = fence[1][0];
+        else if (fenceChar === fence[1][0]) fenceChar = null;
+        flush();
+        ignoreNext = false;
+        continue;
+      }
+      if (fenceChar) continue;
+    }
+
+    const codeMasked = line.replace(INLINE_CODE_RE, fill(CODE));
+    const commentStart = codeMasked.replace(/<!--[\s\S]*?-->/g, fill(' ')).indexOf('<!--');
+    // A comment that is never closed is plain text.
+    if (commentStart >= 0 && i < lastCommentEnd) {
+      line = line.slice(0, commentStart);
+      inComment = true;
+    }
+
+    const quoteMarker = /^\s*(?:>\s?)+/.exec(line);
+    const body = quoteMarker ? line.slice(quoteMarker[0].length) : line;
+    const trimmed = body.trim();
+    if (!trimmed || /^@\S/.test(trimmed) || /^<\/?[\w-]+(?:\s+[^>]*)?\/?>$/.test(trimmed)) {
+      flush();
+      continue;
+    }
+    if (trimmed.startsWith('|')) {
+      flush();
+      ignoreNext = false;
+      continue;
+    }
+    if (/^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}|=+)$/.test(trimmed)) {
+      flush();
+      continue;
+    }
+
+    const visible = line.replace(INLINE_CODE_RE, fill(CODE));
+    const ignore = STE_IGNORE_RE.exec(visible);
+    const alone = !visible
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/^\s*(?:>\s?)*(?:(?:[-*+]|\d+[.)])(?:\s+|$))?/, '')
+      .trim();
+    if (ignore) {
+      const tracked = Boolean((ignore[1] || '').trim());
+      if (!tracked) bareIgnores.push({ line: lineNo, text: lines[i].trim() });
+      if (alone) {
+        flush();
+        if (tracked) ignoreNext = true;
+        continue;
+      }
+      ignoredLines.add(lineNo);
+    } else if (alone && visible.includes('<!--')) {
+      flush();
+      continue;
+    }
+
+    if (/^#{1,6}(?:\s|$)/.test(trimmed)) {
+      flush();
+      open('heading', Boolean(quoteMarker));
+      current.parts.push({ line: lineNo, text: trimmed.replace(/^#+\s*/, '') });
+      flush();
+      continue;
+    }
+    const marker = /^(?:[-*+]|\d+[.)])(?:\s+|$)/.exec(trimmed);
+    if (marker) {
+      flush();
+      open('item', Boolean(quoteMarker));
+    } else if (!current || (quoteMarker && !current.quoted)) {
+      open('prose', Boolean(quoteMarker));
+    }
+    const text = trimmed.slice(marker ? marker[0].length : 0).replace(/\\$/, '').trim();
+    current.parts.push({ line: lineNo, text });
+    if (/(?: {2}|\\)$/.test(lines[i])) flush();
+  }
+
+  return { blocks, ignoredLines, bareIgnores };
+}
+
+/** A list item sentence that starts with a command verb is a procedural instruction (rule 5.1). */
+function isProcedural(sentence) {
+  return PROCEDURAL_RE.test(sentence.replace(/^(?:\[[ xX]?\]|[\s*_"“])+/, ''));
+}
+
+/** The findings of one block. A finding counts only when its sentence is checked. */
+function lintBlock(block, { onlyLines, ignoredLines, maxWords, report }) {
+  let raw = '';
+  const starts = [];
+  for (const part of block.parts) {
+    if (raw) raw += ' ';
+    starts.push({ offset: raw.length, line: part.line });
+    raw += part.text;
+  }
+  const masked = maskInline(raw);
+  const quotes = [...masked.matchAll(QUOTED_RE)].map((m) => [m.index, m.index + m[0].length]);
+  const isQuoted = (at) => quotes.some(([from, to]) => from <= at && at < to);
+  const lineAt = (offset) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (starts[mid].offset <= offset) low = mid;
+      else high = mid - 1;
+    }
+    return starts[low].line;
+  };
+
+  const { units, groupEnds } = splitUnits(masked);
+  const sentences = [];
+  const ignoredRanges = [];
+  for (const unit of units) {
+    for (const [from, to] of splitSentences(unit, quotes, groupEnds)) {
+      const sourceLines = [];
+      for (let line = lineAt(from); line <= lineAt(to - 1); line += 1) sourceLines.push(line);
+      if (
+        block.ignored
+        || sourceLines.some((line) => ignoredLines.has(line))
+        || ignoredRanges.some(([a, b]) => a <= from && to <= b)
+      ) {
+        ignoredRanges.push([from, to]);
+        continue;
+      }
+      if (onlyLines && !sourceLines.some((line) => onlyLines.has(line))) continue;
+      sentences.push({ from, to, outer: unit.outer, text: unit.text.slice(from - unit.start, to - unit.start) });
     }
   }
-  if (start < text.length) parts.push(text.slice(start));
-  return parts;
+
+  const scan = (re, rule, suggestion, { skipQuoted = false, normalize = (text) => text } = {}) => {
+    for (const sentence of sentences) {
+      for (const match of normalize(sentence.text).matchAll(re)) {
+        const at = sentence.from + match.index;
+        if (skipQuoted && isQuoted(at)) continue;
+        report(lineAt(at), rule, raw.slice(at, at + match[0].length), suggestion);
+      }
+    }
+  };
+  scan(CONTRACTION_RE, 'ste/no-contraction', 'Use the full uncontracted form', {
+    skipQuoted: true,
+    normalize: (text) => text.replace(/[‘’]/g, "'"),
+  });
+  scan(SEMICOLON_RE, 'ste/no-semicolon', 'Write two sentences, or join them with a conjunction', {
+    skipQuoted: true,
+  });
+  for (const entry of LATIN_ABBREV_RULES) scan(entry.re, 'ste/no-latin-abbrev', entry.suggestion);
+  scan(PROSE_ARROW_RE, 'ste/no-prose-arrow', 'Replace arrow shorthand with explicit words');
+  for (const entry of UNAPPROVED_PHRASES) scan(entry.re, 'ste/unapproved-word', entry.suggestion);
+
+  if (block.kind === 'heading') return;
+  const procedural = block.kind === 'item' && !/^[\s*_[\]]*Note\b/.test(masked);
+  for (const sentence of sentences) {
+    const source = raw.slice(sentence.from, sentence.to);
+    const words = countSteWords(source);
+    const line = lineAt(sentence.from);
+    if (words > maxWords) {
+      report(
+        line,
+        'ste/sentence-length',
+        `${words} words (max ${maxWords}): ${source.slice(0, 80)}`,
+        `Split into sentences of at most ${maxWords} words`,
+      );
+    } else if (words > MAX_PROCEDURAL_WORDS && procedural && sentence.outer && isProcedural(sentence.text)) {
+      report(
+        line,
+        'ste/sentence-length-procedural',
+        `${words} words (max ${MAX_PROCEDURAL_WORDS}): ${source.slice(0, 80)}`,
+        `An instruction has at most ${MAX_PROCEDURAL_WORDS} words`,
+      );
+    }
+  }
 }
 
 function lintMarkdownContent(relPath, content, options = {}) {
@@ -163,109 +463,18 @@ function lintMarkdownContent(relPath, content, options = {}) {
   }
 
   const violations = [];
-  let fenceChar = null;
+  const report = (line, rule, text, suggestion) => {
+    violations.push({ file, line, rule, severity: SEVERITY[rule], text, suggestion });
+  };
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    const lineNo = i + 1;
-    const trimmed = line.trim();
-
-    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
-    if (fenceMatch) {
-      const ch = fenceMatch[1][0];
-      if (!fenceChar) fenceChar = ch;
-      else if (fenceChar === ch) fenceChar = null;
-      continue;
-    }
-    if (fenceChar || i < startIndex) continue;
-    if (onlyLines && !onlyLines.has(lineNo)) continue;
-    if (!trimmed || /^\s*\|/.test(line) || /^[-*_]{3,}$/.test(trimmed)) continue;
-    if (/^<\/?[a-zA-Z0-9_-]+(?:\s+[^>]*)?>$/.test(trimmed)) continue;
-
-    const ignoreMatch = STE_IGNORE_RE.exec(line);
-    if (ignoreMatch) {
-      const reason = (ignoreMatch[1] || '').trim();
-      if (reason.length > 0) continue;
-      violations.push({
-        file,
-        line: lineNo,
-        rule: 'ste/untracked-ignore',
-        text: trimmed,
-        suggestion: 'Add a non-empty reason: <!-- ste-ignore: reason -->',
-      });
-      continue;
-    }
-
-    if (WORKSTREAM_SENTENCE && line.includes(WORKSTREAM_SENTENCE)) continue;
-
-    const prose = stripProseNoise(line);
-
-    CONTRACTION_RE.lastIndex = 0;
-    let match;
-    while ((match = CONTRACTION_RE.exec(prose)) !== null) {
-      violations.push({
-        file,
-        line: lineNo,
-        rule: 'ste/no-contraction',
-        text: match[0],
-        suggestion: 'Use the full uncontracted form',
-      });
-    }
-
-    for (const entry of LATIN_ABBREV_RULES) {
-      entry.re.lastIndex = 0;
-      while ((match = entry.re.exec(prose)) !== null) {
-        violations.push({
-          file,
-          line: lineNo,
-          rule: 'ste/no-latin-abbrev',
-          text: match[0],
-          suggestion: entry.suggestion,
-        });
-      }
-    }
-
-    PROSE_ARROW_RE.lastIndex = 0;
-    while ((match = PROSE_ARROW_RE.exec(prose)) !== null) {
-      violations.push({
-        file,
-        line: lineNo,
-        rule: 'ste/no-prose-arrow',
-        text: match[0],
-        suggestion: 'Replace arrow shorthand with explicit words',
-      });
-    }
-
-    for (const entry of UNAPPROVED_PHRASES) {
-      entry.re.lastIndex = 0;
-      while ((match = entry.re.exec(prose)) !== null) {
-        violations.push({
-          file,
-          line: lineNo,
-          rule: 'ste/unapproved-word',
-          text: match[0],
-          suggestion: entry.suggestion,
-        });
-      }
-    }
-
-    const clean = cleanSentenceCheckText(prose);
-    if (!clean || clean.startsWith('#')) continue;
-    for (const sentence of splitSentences(clean)) {
-      const words = sentence.trim().split(/\s+/).filter(Boolean);
-      if (words.length > maxWords) {
-        violations.push({
-          file,
-          line: lineNo,
-          rule: 'ste/sentence-length',
-          text: `${words.length} words (max ${maxWords}): ${sentence.trim().slice(0, 80)}`,
-          suggestion: `Split into sentences of at most ${maxWords} words`,
-        });
-      }
-    }
+  const { blocks, ignoredLines, bareIgnores } = readBlocks(lines, startIndex);
+  for (const ignore of bareIgnores) {
+    if (onlyLines && !onlyLines.has(ignore.line)) continue;
+    report(ignore.line, 'ste/untracked-ignore', ignore.text, 'Add a non-empty reason: <!-- ste-ignore: reason -->');
   }
+  for (const block of blocks) lintBlock(block, { onlyLines, ignoredLines, maxWords, report });
 
-  return violations;
+  return violations.sort((a, b) => a.line - b.line);
 }
 
 function lintFile(root, relPath, options = {}) {
@@ -281,7 +490,8 @@ function parseDiffAddedLines(diffText) {
 
   for (const line of lines) {
     if (line.startsWith('+++ b/')) {
-      currentFile = toPosix(line.slice(6));
+      // Git adds a tab after a path that has a space.
+      currentFile = toPosix(line.slice(6).replace(/\t$/, ''));
       if (!result.has(currentFile)) result.set(currentFile, new Set());
       continue;
     }
@@ -309,18 +519,46 @@ function resolveGitDiff(root, baseRef) {
   if (!baseRef.startsWith('origin/')) candidates.push(`origin/${baseRef}`);
   const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
 
-  for (const candidate of candidates) {
+  const git = (args) =>
+    cp.execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: gitEnv,
+      maxBuffer: GIT_MAX_BUFFER,
+    });
+
+  const found = candidates.find((candidate) => {
     try {
-      return cp.execFileSync(
-        'git',
-        ['-c', 'core.quotepath=false', 'diff', '--unified=0', '--diff-filter=AM', `${candidate}...HEAD`, '--', '*.md'],
-        { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv },
-      );
+      git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${candidate}^{commit}`]);
+      return true;
     } catch {
-      // Try next candidate ref.
+      return false;
     }
+  });
+  if (!found) throw new ExitError(2, `lint-ste: cannot read the base ref "${baseRef}"`);
+
+  // The options keep the diff text in one form, whatever the Git config of the user holds.
+  try {
+    return git([
+      '-c',
+      'core.quotepath=false',
+      'diff',
+      '--no-ext-diff',
+      '--no-color',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      '--find-renames',
+      '--unified=0',
+      '--diff-filter=AMR',
+      `${found}...HEAD`,
+      '--',
+      '*.md',
+    ]);
+  } catch (error) {
+    const detail = String(error.stderr || error.message).trim().split('\n')[0];
+    throw new ExitError(2, `lint-ste: git diff against "${found}" failed: ${detail}`);
   }
-  return '';
 }
 
 function walkMarkdown(root, dir, acc, depth = 0) {
@@ -422,17 +660,27 @@ function main() {
     }
   }
 
-  const ok = violations.length === 0;
-  if (opts.json) {
-    process.stdout.write(`${JSON.stringify({ ok, standard: STANDARD_CITATION, filesChecked, violations }, null, 2)}\n`);
-  } else if (ok) {
-    process.stdout.write(`ok lint-ste: ${filesChecked} file(s) checked, 0 violations (${STANDARD_CITATION})\n`);
-  } else {
-    process.stderr.write(`\nERROR lint-ste: ${violations.length} violation(s) (${STANDARD_CITATION})\n\n`);
+  const errors = violations.filter((v) => v.severity === 'error').length;
+  const ok = errors === 0;
+  const printFindings = () => {
     for (const v of violations) {
-      process.stderr.write(`  ${v.file}:${v.line}: [${v.rule}] ${v.text} -> ${v.suggestion}\n`);
+      const mark = v.severity === 'warning' ? 'WARN ' : '';
+      process.stderr.write(`  ${mark}${v.file}:${v.line}: [${v.rule}] ${v.text} -> ${v.suggestion}\n`);
     }
     process.stderr.write('\n');
+  };
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify({ ok, standard: STANDARD_CITATION, filesChecked, violations }, null, 2)}\n`);
+  } else if (violations.length === 0) {
+    process.stdout.write(`ok lint-ste: ${filesChecked} file(s) checked, 0 violations (${STANDARD_CITATION})\n`);
+  } else if (ok) {
+    printFindings();
+    process.stdout.write(
+      `ok lint-ste: ${filesChecked} file(s) checked, 0 errors, ${violations.length} warning(s) (${STANDARD_CITATION})\n`,
+    );
+  } else {
+    process.stderr.write(`\nERROR lint-ste: ${errors} violation(s) (${STANDARD_CITATION})\n\n`);
+    printFindings();
   }
 
   if (!ok) throw new ExitError(1);
@@ -443,7 +691,9 @@ if (require.main === module) runMain(main);
 
 module.exports = {
   MAX_SENTENCE_WORDS,
+  MAX_PROCEDURAL_WORDS,
   STANDARD_CITATION,
+  countSteWords,
   lintMarkdownContent,
   lintFile,
   parseDiffAddedLines,
