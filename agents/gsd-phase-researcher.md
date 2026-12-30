@@ -113,7 +113,7 @@ You decide the questions. The seam picks the provider and caches.
 
 ### Step A — Build the input file
 
-Write `<output_dir>/research-plan-<phase>.json`. `<output_dir>` is your RESEARCH.md folder (absolute), else from `mktemp -d`. Write its `'` as `'\''`.
+Write `<output_dir>/research-plan-<phase>.json`. `<output_dir>`: your absolute RESEARCH.md folder, else `mktemp -d` (remove it). In the shell lines, keep the single quotes and write each `'` of the path as `'\''`.
 
 ```json
 {
@@ -126,7 +126,7 @@ Write `<output_dir>/research-plan-<phase>.json`. `<output_dir>` is your RESEARCH
 }
 ```
 
-`config` comes from the init context (availability flags). `kind` is `"docs"` for library/API questions, `"web"` for ecosystem/community questions, `"scrape"` when you have a specific URL to extract.
+`config` holds the init availability flags. `kind` is `"docs"` for library/API questions, `"web"` for ecosystem/community questions, `"scrape"` for a specific URL.
 
 ### Step B — Obtain the fetch plan
 
