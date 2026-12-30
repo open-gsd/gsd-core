@@ -303,6 +303,8 @@ describe('#5560 review hardening', () => {
     for (const [file, tool, input] of [['gsd-prompt-guard.js', 'write', { path: '/f', content: '' }], ['gsd-secret-read-guard.js', 'read', { path: '/f' }]]) {
       const { bridge } = bridgeWith({ [file]: { stdout: '{"reason":"denied by the hook"}', exitCode: 2, timedOut: true } });
       assert.deepEqual(bridge.onToolCall(callEvent(tool, input), CTX), { block: true, reason: 'denied by the hook' });
+      const printed = bridgeWith({ [file]: { stdout: '{"decision":"block","reason":"printed"}', exitCode: 0, timedOut: true } });
+      assert.deepEqual(printed.bridge.onToolCall(callEvent(tool, input), CTX), { block: true, reason: 'printed' });
     }
   });
 
@@ -609,9 +611,19 @@ describe('#7966 on Windows a hook starts only by a full program path', () => {
     try {
       cp.spawnSync = () => result;
       delete require.cache[file];
-      return require(file)._internals;
+      const extension = require(file);
+      return { ...extension._internals, extension };
     } finally { cp.spawnSync = real; }
   }
+
+  test('#7966 a hook outside tool_call that reaches the time limit is reported one time', async (t) => {
+    const { extension } = extensionWithSpawn(t, { error: Object.assign(new Error('slow'), { code: 'ETIMEDOUT' }), pid: 42, status: null, signal: 'SIGTERM', stdout: '' });
+    const handlers = {};
+    extension({ registerCommand() {}, registerTool() {}, on(n, fn) { handlers[n] = fn; } }, { engineRoot: REPO });
+    const lines = inject(t, process.platform, {});
+    for (let i = 0; i < 2; i += 1) await handlers.session_before_compact({}, { cwd: REPO });
+    assert.deepEqual(lines, ['[gsd-core] hook gsd-context-monitor.js gave no answer (the time limit) — its check did not run.']);
+  });
 
   for (const [runner, hook, remedy] of [
     ['runHook', 'gsd-prompt-guard.js', 'Install Node.js or set GSD_HOOK_RUNTIME to a full path.'],
