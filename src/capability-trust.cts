@@ -1942,7 +1942,11 @@ function renderSurfaceRow(r: SurfaceRow): string {
 
 /** #7971: the lines of one gate command or task content resolver, from its rows. */
 function renderSurfaceItem(rows: SurfaceRow[]): string[] {
-  const of = (field: SurfaceRow['field']): string => String(rows.find((r) => r.field === field)?.value ?? '');
+  // The header fields are text: the collectors give '' for an absent one.
+  const of = (field: SurfaceRow['field']): string => {
+    const value = rows.find((r) => r.field === field)?.value;
+    return typeof value === 'string' ? value : '';
+  };
   let head: string;
   if (rows[0]?.surface === 'gate') {
     const point = of('point') ? renderGateLabel(of('point'), PLAIN_GATE_POINT_RE) : '(point?)';
