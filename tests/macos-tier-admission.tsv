@@ -102,6 +102,7 @@ tests/default-flip-documentation-lint.test.cjs	baseline (#6551)
 tests/deferred-items-table-rows.process.test.cjs	#7420: joins the tier: runs the shipped milestone-close block in bash and zsh with the system jq
 tests/dispatch-isolation-derived-executor.test.cjs	baseline (#6551)
 tests/docs-update.test.cjs	baseline (#6551)
+tests/drift-detection.test.cjs	#7875: joins the tier: it copies the launcher, sets its mode bit and runs the shipped drift-check block with it on PATH, mode-bit behavior only a real macOS lane proves
 tests/drift-whole-change-set.test.cjs	baseline (#6551)
 tests/effort-local-install.test.cjs	#5798: canonical-tmpdir routes it to the real macOS tier
 tests/effort-surface-axis.test.cjs	baseline (#6551)
@@ -323,7 +324,6 @@ tests/run-tests-harness.test.cjs	baseline (#6551)
 tests/run-tests-temp-root.test.cjs	baseline (#6551)
 tests/runtime-artifact-layout-surface.test.cjs	#6331: creates symlinks, and asserts the manifest's chmod mode bits
 tests/runtime-artifact-layout.test.cjs	baseline (#6551)
-tests/runtime-identity.test.cjs	baseline (#6551)
 tests/secret-read-exemptions.test.cjs	baseline (#6551)
 tests/security.test.cjs	baseline (#6551)
 tests/self-test-report-policy.test.cjs	baseline (#6551)

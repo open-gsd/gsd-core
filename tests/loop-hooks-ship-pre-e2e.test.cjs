@@ -30,6 +30,8 @@ const { cleanup, installSpawnEnv } = require('./helpers.cjs');
 const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+// #7875: `check predicate` runs a command of the caller, so only gsd_exec runs it.
+const GSD_EXEC = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-exec.cjs');
 
 const {
   resolveLoopHooks,
@@ -54,7 +56,7 @@ const realRegistry = require('../gsd-core/bin/lib/capability-registry.cjs');
  * still opt in to a specific third-party capability root.
  */
 function runTools(args, opts = {}) {
-  const result = spawnSync(process.execPath, [GSD_TOOLS, ...args], {
+  const result = spawnSync(process.execPath, [opts.entry || GSD_TOOLS, ...args], {
     encoding: 'utf8',
     timeout: LOOP_HOOK_POINT_CLI_TIMEOUT_MS,
     cwd: opts.cwd || process.cwd(),
@@ -569,7 +571,7 @@ const BEADS_PREDICATE = JSON.stringify({
 function runCheckPredicate(fixture, predicateJson) {
   return runTools(
     ['check', 'predicate', '--predicate', predicateJson || BEADS_PREDICATE, '--phase-dir', fixture.phaseDir, '--raw'],
-    { cwd: fixture.project, env: { GSD_HOME: fixture.home } },
+    { entry: GSD_EXEC, cwd: fixture.project, env: { GSD_HOME: fixture.home } },
   );
 }
 

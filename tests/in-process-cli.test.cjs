@@ -1420,9 +1420,11 @@ test('runGsdTools runs the command in this process (#6333)', async (t) => {
   await t.test('a failing command gives success false, its stderr as the error and its exit code', (t2) => {
     const seam = watchSeam(t2);
 
+    // #7875: the refusal names the installed version; in a checkout it is package.json's.
+    const { version } = require('../package.json');
     assert.deepEqual(
       runGsdTools('no-such-command-zz'),
-      { success: false, output: '', error: 'Error: Unknown command: no-such-command-zz', exitCode: 1 },
+      { success: false, output: '', error: `Error: Unknown command: no-such-command-zz (gsd-core ${version})`, exitCode: 1 },
     );
     assert.equal(seam.mock.callCount(), 0);
   });

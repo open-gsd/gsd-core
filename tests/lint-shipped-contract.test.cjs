@@ -799,7 +799,7 @@ describe('#7474 a fixed block passes its value on (matrix T19)', () => {
     const out = run(
       lines,
       // The stub ignores its arguments: it copies the piped prompt to stdout and warns on stderr.
-      ['gsd_run() { cat; echo warned >&2; }', 'TASK_PROMPT_FILE=$(mktemp)', 'printf prompt > "$TASK_PROMPT_FILE"'],
+      ['gsd_exec() { cat; echo warned >&2; }', 'TASK_PROMPT_FILE=$(mktemp)', 'printf prompt > "$TASK_PROMPT_FILE"'],
       'cat "$CANDIDATE_SUMMARY" "$ERROR_LOG"; rm -f "$CANDIDATE_SUMMARY" "$ERROR_LOG" "$TASK_PROMPT_FILE"',
     );
     assert.match(out, /prompt\nwarned$/);

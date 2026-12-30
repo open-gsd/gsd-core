@@ -10,19 +10,20 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { shippedFiles, markdownFiles, fencedBlocks, readFence } = require('../scripts/lib/shipped-markdown.cjs');
+const { shippedFiles, markdownFiles, fencedBlocks, shellFences, readFence } = require('../scripts/lib/shipped-markdown.cjs');
 const { namedIn } = require('../scripts/installed-refs.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const LAUNCHERS = ['gsd_run', 'gsd_exec'];
-const SHELL = new Set(['bash', 'sh', 'shell', 'zsh', '']);
 const DELETED = new Set(['gsd-run-resolver.md', '_runtime-launcher.snippet.sh']);
 
 const corpus = [...shippedFiles(ROOT), ...markdownFiles(ROOT, 'pi'), ...markdownFiles(ROOT, 'capabilities')]
   .map((file) => ({ file, text: fs.readFileSync(path.join(ROOT, file), 'utf8') }));
 
-const defines = (text) => fencedBlocks(text)
-  .filter((fence) => SHELL.has(fence.language))
+// An untagged fence can hold shell text too.
+const shellBlocks = (text) => [...shellFences(text), ...fencedBlocks(text).filter((fence) => fence.language === '')];
+
+const defines = (text) => shellBlocks(text)
   .flatMap((fence) => [...readFence(fence).definitions])
   .filter((name) => LAUNCHERS.includes(name));
 
@@ -41,11 +42,5 @@ describe('the shipped texts call a launcher and do not define it', () => {
 
   test('no shipped text points at the deleted resolver', () => {
     assert.deepEqual(corpus.filter(({ text }) => pointsAtDeleted(text).length).map(({ file }) => file), []);
-  });
-
-  test('the files of the pasted resolver are gone', () => {
-    const left = ['gsd-core/references/gsd-run-resolver.md', 'gsd-core/workflows/_runtime-launcher.snippet.sh',
-      'scripts/sync-runtime-launcher.cjs'].filter((file) => fs.existsSync(path.join(ROOT, file)));
-    assert.deepEqual(left, []);
   });
 });

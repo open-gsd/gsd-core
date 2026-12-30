@@ -223,6 +223,8 @@ tests/kimi-config-toml-symlink.test.cjs	baseline (#6551)
 tests/kimi-uninstall-blank-linked-config-6523.test.cjs	#6523: joins the tier: its link rows create real symlinked config.toml files (symlink creation needs privilege there and each case skips itself when it fails), real Windows signal for the link-kept, same-target behaviour
 tests/kimi-upgrades.test.cjs	baseline (#6551)
 tests/lane-evidence.test.cjs	#5019: joins the tier: its symlinked-state and symlinked-lane-dir cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
+tests/launcher-refusal.process.test.cjs	#7875: joins the tier: it runs both launchers in real child processes and pastes the refused call back into a real shell, quoting and PATH behavior only a real Windows lane proves
+tests/launcher-registry.test.cjs	#7875: joins the tier: its module census builds paths from a recursive directory read and its compile probe matches a virtual file by resolved path, both separator-dependent
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real Windows signal (symlink creation needs privilege there and the case skips itself when it fails)
 tests/lint-install-rewrite.test.cjs	#6054: joins the tier: the check builds the installer's PATH per OS (a linked or copied node.exe plus System32 on Windows), and only a real Windows lane proves that form
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
@@ -366,7 +368,6 @@ tests/runtime-converters.test.cjs	baseline (#6551)
 tests/runtime-descriptor-owner.test.cjs	baseline (#6551)
 tests/runtime-home-hermeticity.test.cjs	baseline (#6551)
 tests/runtime-homes-descriptor-drive.test.cjs	baseline (#6551)
-tests/runtime-identity.test.cjs	baseline (#6551)
 tests/secret-read-exemptions.test.cjs	baseline (#6551)
 tests/section-manifest-init-facts.test.cjs	baseline (#6551)
 tests/security.test.cjs	baseline (#6551)
