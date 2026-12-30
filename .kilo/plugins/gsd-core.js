@@ -295,10 +295,26 @@ function reportHookNotRun(hookFile, cause) {
   console.error(`[gsd-core] cannot run hook ${hookFile} (${cause}) — that guard is NOT enforced. ${remedy}`);
 }
 
-// A hook that ended before it read its input leaves EPIPE beside its status: it ran, so the status is
-// the result.
-function hookDidNotRun(result) {
-  return !!result.error && !(result.error.code === "EPIPE" && result.status != null);
+// Largest hook stdout kept, as in pi/gsd.cjs. A guard echoes the offending path, which a model controls.
+const HOOK_MAX_BUFFER = 8 * 1024 * 1024;
+
+// The hook result of a spawn result, for each runner. The rules, in this order: too much output
+// refuses the call, because the verdict cannot be read. A status is the answer of the hook, whatever
+// `error` says. The time limit with no status is a timeout. Any other error with no status means that
+// the hook did not run: allow, and `reportNotRun` gets the cause.
+function toHookResult(result, hookFile, reportNotRun) {
+  const err = result.error;
+  const code = err && err.code;
+  if (code === "ENOBUFS") {
+    const reason = `${hookFile} produced more output than GSD will read, so the call is refused.`;
+    return { stdout: JSON.stringify({ decision: "block", reason }), exitCode: 2, timedOut: false };
+  }
+  const stdout = (result.stdout || "").trim();
+  const timedOut = code === "ETIMEDOUT" || result.signal === "SIGTERM";
+  if (typeof result.status === "number") return { stdout, exitCode: result.status, timedOut };
+  if (!err || code === "ETIMEDOUT") return { stdout, exitCode: 0, timedOut };
+  reportNotRun(code || err.message);
+  return { stdout: "", exitCode: 0, timedOut: false };
 }
 
 function runHook(hookFile, payload, opts = {}) {
@@ -332,6 +348,7 @@ function runHook(hookFile, payload, opts = {}) {
       input: JSON.stringify(payload),
       encoding: "utf8",
       timeout,
+      maxBuffer: HOOK_MAX_BUFFER,
       cwd: opts.cwd || currentCwd,
       windowsHide: true,
     });
@@ -340,18 +357,16 @@ function runHook(hookFile, payload, opts = {}) {
     return { stdout: "", exitCode: 0, timedOut: false };
   }
 
-  if (hookDidNotRun(result) && !warnedMissingRuntime) {
+  return toHookResult(result, hookFile, (cause) => {
     // The runtime could not be started: the guard did not run. Fail open (adapter contract) but
     // never silently (#4849).
+    if (warnedMissingRuntime) return;
     warnedMissingRuntime = true;
     console.error(
-      `[gsd-core] cannot start hook runtime '${runtime}' (${result.error.code || result.error.message}) — ` +
+      `[gsd-core] cannot start hook runtime '${runtime}' (${cause}) — ` +
         "GSD hooks are NOT enforced. Install Node.js or set GSD_HOOK_RUNTIME to a node/bun executable.",
     );
-  }
-  const stdout = (result.stdout || "").trim();
-  const exitCode = result.status == null ? 0 : result.status;
-  return { stdout, exitCode, timedOut: result.signal === "SIGTERM" };
+  });
 }
 
 /**
@@ -968,6 +983,7 @@ GsdCorePlugin._internals = {
   isGsdManagedFile,
   handleHookResult,
   resolveHookProgram,
+  runHook,
   GsdCorePlugin,
 };
 

@@ -284,23 +284,26 @@ const HOOK_MAX_BUFFER = 8 * 1024 * 1024;
 const warnedHookFailures = new Set();
 
 /**
- * A hook that overflowed its output buffer produced a verdict we cannot read: refuse the call
- * (exit 2) rather than let a payload sized to overflow the buffer read as an allow. Any other
- * spawn failure (no runtime, EPERM) fails open, but loudly once, because the guard did not run.
- * @returns {{ stdout: string, exitCode: number, timedOut: boolean } | null}
+ * The hook result of a spawn result, for each runner. The rules, in this order: too much output
+ * refuses the call, because the verdict cannot be read. A status is the answer of the hook, whatever
+ * `error` says. The time limit with no status is a timeout. Any other error with no status means that
+ * the hook did not run: allow, reported one time.
+ * @returns {{ stdout: string, exitCode: number, timedOut: boolean }}
  */
-function hookSpawnFailure(result, hookFile) {
-  const err = result && result.error;
-  if (!err || err.code === 'ETIMEDOUT') return null;
-  // EPIPE beside a status: the hook ran and ended before it read its input. Its status is the result.
-  if (err.code === 'EPIPE' && result.status != null) return null;
-  if (err.code === 'ENOBUFS') {
+function toHookResult(result, hookFile) {
+  const err = result.error;
+  const code = err && err.code;
+  if (code === 'ENOBUFS') {
     return { stdout: JSON.stringify({ decision: 'block', reason: `${hookFile} produced more output than GSD will read, so the call is refused.` }), exitCode: 2, timedOut: false };
   }
+  const stdout = typeof result.stdout === 'string' ? result.stdout.trim() : '';
+  const timedOut = code === 'ETIMEDOUT' || result.signal === 'SIGTERM';
+  if (typeof result.status === 'number') return { stdout, exitCode: result.status, timedOut };
+  if (!err || code === 'ETIMEDOUT') return { stdout, exitCode: 0, timedOut };
   if (!warnedHookFailures.has(hookFile)) {
     warnedHookFailures.add(hookFile);
     const remedy = hookFile.endsWith('.sh') ? 'Install bash or set GSD_HOOK_SHELL to a full path.' : 'Install Node.js or set GSD_HOOK_RUNTIME to a full path.';
-    console.error(`[gsd-core] cannot run hook ${hookFile} (${err.code || err.message}) — that guard is NOT enforced. ${remedy}`);
+    console.error(`[gsd-core] cannot run hook ${hookFile} (${code || err.message}) — that guard is NOT enforced. ${remedy}`);
   }
   return { stdout: '', exitCode: 0, timedOut: false };
 }
@@ -309,8 +312,8 @@ function hookSpawnFailure(result, hookFile) {
  * Bounded subprocess bridge to GSD's Claude Code hook scripts. Mirrors
  * .opencode/plugins/gsd-core.js's `runHook` (SUBPROCESS-REUSE): spawns
  * `node <hooks/hookFile>` with the payload piped to stdin, on a bounded
- * timeout. NEVER throws — a missing hook file, a spawn error, or a timeout
- * all degrade to a silent-allow result so a hook problem can never block pi.
+ * timeout. NEVER throws. A missing hook file gives an allow result; toHookResult
+ * gives the result of a spawn.
  * @param {string} hookFile  filename under the resolved shared-hook bundle, e.g. "gsd-context-monitor.js"
  * @param {object} payload
  * @param {{ timeout?: number, cwd?: string }} [opts]
@@ -335,11 +338,7 @@ function runHook(hookFile, payload, opts = {}) {
   } catch {
     return { stdout: '', exitCode: 0, timedOut: false };
   }
-  const failure = hookSpawnFailure(result, hookFile);
-  if (failure) return failure;
-  const stdout = (result && typeof result.stdout === 'string') ? result.stdout.trim() : '';
-  const exitCode = (result && result.status != null) ? result.status : 0;
-  return { stdout, exitCode, timedOut: !!(result && result.signal === 'SIGTERM') };
+  return toHookResult(result, hookFile);
 }
 
 // ── hook bridge: PreToolUse / PostToolUse (#5560) ─────────────────────────────
@@ -499,15 +498,7 @@ function runShellHook(hookFile, payload, opts = {}) {
   } catch {
     return none;
   }
-  if (!result) return none;
-  const failure = hookSpawnFailure(result, hookFile);
-  if (failure) return failure;
-  if (result.error && result.error.code === 'ETIMEDOUT') return { stdout: '', exitCode: 0, timedOut: true };
-  return {
-    stdout: typeof result.stdout === 'string' ? result.stdout.trim() : '',
-    exitCode: result.status == null ? 0 : result.status,
-    timedOut: result.signal === 'SIGTERM',
-  };
+  return toHookResult(result, hookFile);
 }
 
 /**
@@ -651,7 +642,8 @@ function createHookBridge(deps = {}) {
       if (PI_GIT_PROBING_GUARDS.has(file)) opts.timeout = gitProbingGuardTimeoutMs();
       const raw = kind === 'sh' ? runSh(file, payload, opts) : run(file, payload, opts);
       let outcome = interpretHookResult(raw);
-      if (raw && raw.timedOut) {
+      // A block that the hook answered before the time limit stays, with its reason.
+      if (raw && raw.timedOut && !(outcome && outcome.block)) {
         // A killed hook reports exit 0, which would read as an allow. Say so, and fail closed where the guard is cheap.
         outcome = PI_FAIL_CLOSED_ON_TIMEOUT.has(file)
           ? { block: true, reason: `${file} timed out, so the call is refused.` }
@@ -1545,7 +1537,6 @@ module.exports._internals = {
   resolvePiPath,
   resolveWinExe,
   resolveHookProgram,
-  hookSpawnFailure,
   HOOK_MAX_BUFFER,
   PI_HOOK_DISPOSITIONS,
   createHookBridge,
