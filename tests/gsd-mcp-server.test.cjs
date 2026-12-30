@@ -873,6 +873,21 @@ test('--project-dir is read for a verb in args and for a family with no subcomma
   for (const call of calls) assert.strictEqual(JSON.parse(assertDone(invoke(call, linked))), false, call.family);
 });
 
+test('--project-dir of a command that run-with-timeout starts stays at its place (#7949)', (t) => {
+  const { own, linked } = makeTwoProjects(t);
+  // `first` comes before the flag: node reads the words after its first operand as words of the script.
+  const wrapped = ['60', process.execPath, '-e', 'console.log(JSON.stringify(process.argv.slice(1)))',
+    'first', '--project-dir', path.relative(linked, own), 'last'];
+  const calls = [
+    { family: 'run-with-timeout', args: wrapped },
+    { family: 'query', args: ['run-with-timeout', ...wrapped] },
+  ];
+  for (const call of calls) {
+    const words = JSON.parse(assertDone(invoke(call, linked)));
+    assert.deepStrictEqual(words.slice(0, 4), ['first', '--project-dir', path.resolve(own), 'last'], call.family);
+  }
+});
+
 test('--project-dir: the folder that is checked is the folder that is used, a space at its end included (#7949)', {
   skip: process.platform === 'win32' ? 'Windows drops a space at the end of a folder name' : false,
 }, (t) => {
