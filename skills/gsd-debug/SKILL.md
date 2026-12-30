@@ -22,7 +22,7 @@ Debug issues using the scientific method with subagent isolation.
 **Orchestrator role:** Gather symptoms, spawn the `gsd-debugger` agent, handle checkpoints, and spawn continuations.
 
 **Flags:**
-- `--diagnose`: Diagnose only; return a Root Cause Report without applying a fix.
+- `--diagnose`: Diagnose only. Return a Root Cause Report without applying a fix.
 
 **Subcommands:** `list`, `status <slug>`, `continue <slug>`
 </objective>

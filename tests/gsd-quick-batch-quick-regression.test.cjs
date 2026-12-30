@@ -378,8 +378,8 @@ function extractQuickStructuralParts(content) {
 }
 
 // #7849: self-closing carve-out for the ASD-STE100 command migration on
-// commands/gsd/quick.md only. Applies only when base has >0 STE violations
-// and HEAD has 0 STE violations while non-description frontmatter,
+// commands/gsd/quick.md only. Applies only when base has >0 STE errors
+// and HEAD has 0 STE errors while non-description frontmatter,
 // <execution_context>, and fenced blocks stay byte-identical.
 function isSteCommandMigration(base, file, cwd) {
   if (file !== 'commands/gsd/quick.md') return false;
@@ -391,8 +391,9 @@ function isSteCommandMigration(base, file, cwd) {
   } catch {
     return false;
   }
-  if (lintMarkdownContent(file, baseContent).length === 0) return false;
-  if (lintMarkdownContent(file, headContent).length > 0) return false;
+  const errorsIn = (content) => lintMarkdownContent(file, content).filter((v) => v.severity === 'error').length;
+  if (errorsIn(baseContent) === 0) return false;
+  if (errorsIn(headContent) > 0) return false;
   const baseParts = extractQuickStructuralParts(baseContent);
   const headParts = extractQuickStructuralParts(headContent);
   return baseParts.frontmatter === headParts.frontmatter

@@ -109,9 +109,9 @@ jobs:
     # (one job per changed module), not from larger/3rd-party runners.
     runs-on: ubuntu-latest
     # Per-shard; lower than the old 30-min serial budget. Matrix-driven so only shards that
-    # document a measured need (mutation-matrix.cjs COVERED[<module>].timeoutMinutes, e.g.
-    # frontmatter's 60) get more; every other shard keeps the 15-minute default emitted by
-    # buildResult() in scripts/mutation-matrix.cjs.
+    # document a measured need (mutation-matrix.cjs COVERED[<module>].timeoutMinutes) get
+    # more; every other shard keeps the 15-minute default emitted by buildResult() in
+    # scripts/mutation-matrix.cjs.
     timeout-minutes: ${{ matrix.timeoutMinutes }}
     strategy:
       fail-fast: false

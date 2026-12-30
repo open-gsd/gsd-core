@@ -119,7 +119,7 @@ Parse the JSON output and display the status:
   - `commit_stale === false` (rebuilt at HEAD): `Source commit: <built_at_commit> (current)`
   - `commit_stale === true` (graph behind HEAD): `Source commit: <built_at_commit> (<commits_behind> commits behind HEAD)`
   - `commit_stale === null` (unreachable commit or no git): `Source commit: <built_at_commit> (freshness unknown)`
-- If `built_at_commit` is null (a pre-graphify-v0.7 graph), omit the source-commit line entirely; do not render `Source commit: unknown`.
+- If `built_at_commit` is null (a pre-graphify-v0.7 graph), omit the source-commit line entirely. Do not render `Source commit: unknown`.
 
 The mtime-based `STALE`/`FRESH` flag and the commit-based `commit_stale` field measure different properties and can disagree. For example, a CI-built graph rebuilt minutes ago against an old checkout reads as `FRESH` on mtime but `commit_stale: true`. Surface both so the agent can choose.
 
@@ -154,7 +154,7 @@ gsd_run graphify build
 Parse the JSON output:
 - If `disabled: true`, display the disabled message from Step 1 and **STOP**.
 - If `error` is present, display the error message and **STOP**.
-- If `action: "spawn_agent"`, pre-flight passed; proceed with the inline build below.
+- If `action: "spawn_agent"`, pre-flight passed. Proceed with the inline build below.
 
 (The `spawn_agent` action name is historical. This skill now performs the build inline because `graphify` v0.7+ split the build into a fast AST-extraction phase and a separate clustering and report-write phase. Sub-agent isolation kept the cached extraction phase alive, but sent `SIGTERM` to the post-extraction phase when the agent exited. That left the cache populated without writing `graph.json` artifacts. The CLI still emits the `spawn_agent` signal so external callers and tests continue to work.)
 
@@ -179,7 +179,7 @@ Do not pass `run_in_background: true`. Typical builds complete in 15 to 60 secon
 
 If the chain fails (non-zero exit):
 - Display `## GRAPHIFY BUILD FAILED` followed by the captured stderr.
-- Do not delete `.planning/graphs/`; the prior valid graph remains available.
+- Do not delete `.planning/graphs/`. The prior valid graph remains available.
 - **STOP**.
 
 If the chain succeeds:
@@ -195,7 +195,7 @@ If the chain succeeds:
 1. **Distinct fill color.** Use `#22c55e` (green) for MVP-mode phase nodes. Standard phases keep the default fill color. Two-channel signaling (color and label) handles color-blind and grayscale renders.
 2. **`MVP` label suffix.** Append ` (MVP)` to the node's label text. For example, a phase originally labeled `Phase 1: User Auth` renders as `Phase 1: User Auth (MVP)`.
 
-Both signals fire together; never render only one. Per the PRD Q5 decision, the goal is unambiguous visual distinction in any render context.
+Both signals fire together. Never render only one. Per the PRD Q5 decision, the goal is unambiguous visual distinction in any render context.
 
 When the phase mode is null or absent, render with the standard color and label with no behavioral change for non-MVP phases.
 
@@ -203,8 +203,8 @@ When the phase mode is null or absent, render with the standard color and label 
 
 ## Anti-Patterns
 
-1. Do not spawn an agent for any operation; build, query, status, and diff all run inline. Sub-agent isolation terminates background bash processes when the agent exits, which previously truncated `graphify` builds mid-write and left only the cache populated.
-2. Do not pass `run_in_background: true` for the build chain; the operation is fast and must complete in the foreground.
-3. Do not modify graph files directly; always use `graphify update .` and the snapshot CLI.
+1. Do not spawn an agent for any operation. Build, query, status, and diff all run inline. Sub-agent isolation terminates background bash processes when the agent exits, which previously truncated `graphify` builds mid-write and left only the cache populated.
+2. Do not pass `run_in_background: true` for the build chain. The operation is fast and must complete in the foreground.
+3. Do not modify graph files directly. Always use `graphify update .` and the snapshot CLI.
 4. Do not skip the config gate check.
-5. Do not read or print `config.json` for the config gate; use `config-get --all`, which masks API keys.
+5. Do not read or print `config.json` for the config gate. Use `config-get --all`, which masks API keys.

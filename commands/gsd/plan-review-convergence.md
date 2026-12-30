@@ -20,7 +20,7 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 
 <objective>
 Run a cross-AI plan convergence loop as an outer revision gate around `gsd-review` and `gsd-planner`.
-Repeatedly review plans with external AI CLIs; if HIGH or actionable non-HIGH concerns remain, replan with `--reviews` feedback and re-review. The loop stops when no unresolved HIGH concerns or actionable MEDIUM/LOW findings remain outside `PLAN.md`, or when the maximum cycle count is reached.
+Repeatedly review plans with external AI CLIs. If HIGH or actionable non-HIGH concerns remain, replan with `--reviews` feedback and re-review. The loop stops when no unresolved HIGH concerns or actionable MEDIUM/LOW findings remain outside `PLAN.md`, or when the maximum cycle count is reached.
 
 **Flow:** Run `Skill("gsd-plan-phase")`, then run `Skill("gsd-review")` inside an `Agent`, then check unresolved HIGH and actionable non-HIGH findings. If findings remain, run `Skill("gsd-plan-phase --reviews")`, run `Skill("gsd-review")` inside an `Agent`, and repeat until the loop converges or escalates.
 
@@ -37,23 +37,23 @@ This command replaces `gsd-plan-phase`'s internal `gsd-plan-checker` with extern
 </execution_context>
 
 <runtime_note>
-**Copilot (VS Code):** Use `vscode_askquestions` wherever this workflow calls `AskUserQuestion`. They are equivalent — `vscode_askquestions` is the VS Code Copilot implementation of the same interactive question API. Do not skip questioning steps because `AskUserQuestion` appears unavailable; use `vscode_askquestions` instead.
+**Copilot (VS Code):** Use `vscode_askquestions` wherever this workflow calls `AskUserQuestion`. They are equivalent — `vscode_askquestions` is the VS Code Copilot implementation of the same interactive question API. Do not skip questioning steps because `AskUserQuestion` appears unavailable. Use `vscode_askquestions` instead.
 </runtime_note>
 
 <context>
 Phase number: extracted from the `<arguments>` block (required).
 
 **Flags:**
-- `--codex` — Use the Codex CLI as reviewer (default if no reviewer flag given and `review.default_reviewers` is unset; otherwise `review.default_reviewers` takes precedence per ADR-0011).
+- `--codex` — Use the Codex CLI as reviewer (default if no reviewer flag given and `review.default_reviewers` is unset. Otherwise `review.default_reviewers` takes precedence per ADR-0011).
 - `--agy` / `--antigravity` — Use the Antigravity CLI as reviewer.
 - `--claude` — Use the Claude CLI as reviewer (separate session).
 - `--coderabbit` — Use CodeRabbit as reviewer (reviews the working-tree diff rather than the source tree).
 - `--opencode` — Use OpenCode as reviewer.
 - `--qwen` — Use the Qwen Code CLI as reviewer (Alibaba Qwen models).
 - `--cursor` — Use the Cursor agent as reviewer.
-- `--ollama` — Use a local Ollama server as reviewer (OpenAI-compatible, default host `http://localhost:11434`; configure the model via `review.models.ollama`).
-- `--lm-studio` — Use a local LM Studio server as reviewer (OpenAI-compatible, default host `http://localhost:1234`; configure the model via `review.models.lm_studio`).
-- `--llama-cpp` — Use a local llama.cpp server as reviewer (OpenAI-compatible, default host `http://localhost:8080`; configure the model via `review.models.llama_cpp`).
+- `--ollama` — Use a local Ollama server as reviewer (OpenAI-compatible, default host `http://localhost:11434`, configure the model via `review.models.ollama`).
+- `--lm-studio` — Use a local LM Studio server as reviewer (OpenAI-compatible, default host `http://localhost:1234`, configure the model via `review.models.lm_studio`).
+- `--llama-cpp` — Use a local llama.cpp server as reviewer (OpenAI-compatible, default host `http://localhost:8080`, configure the model via `review.models.llama_cpp`).
 - `--kimi-code` — Use the Kimi Code CLI as reviewer (Moonshot AI).
 - `--all` — Use all available CLIs and running local model servers.
 - `--max-cycles N` — Maximum replan-and-review cycles (default: 3).
