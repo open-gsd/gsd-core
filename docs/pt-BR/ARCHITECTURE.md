@@ -647,10 +647,10 @@ Motor de Runtime (Claude Code / Antigravity CLI)
     │
     ├── evento statusLine ──► gsd-statusline.js
     │   Lê: stdin (JSON de sessão)
-    │   Escreve: stdout (status formatado), /tmp/claude-ctx-{session}.json (bridge)
+    │   Escreve: stdout (status formatado), <context folder>/claude-ctx-{session}.json (bridge)
     │
     ├── evento PostToolUse ──► gsd-context-monitor.js
-    │   Lê: stdin (JSON de evento de ferramenta), /tmp/claude-ctx-{session}.json (bridge)
+    │   Lê: stdin (JSON de evento de ferramenta), <context folder>/claude-ctx-{session}.json (bridge)
     │   Escreve: stdout (hookSpecificOutput com aviso additionalContext)
     │
     └── evento SessionStart ──► gsd-check-update.js

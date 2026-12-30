@@ -8,7 +8,7 @@
 
 ## 工作原理
 
-1. 状态栏钩子将上下文指标写入 `/tmp/claude-ctx-{session_id}.json`
+1. 状态栏钩子将上下文指标写入 `<context folder>/claude-ctx-{session_id}.json`
 2. 每次工具调用结束后，上下文监视器读取这些指标
 3. 当剩余上下文低于阈值时，以 `additionalContext` 的形式注入警告
 4. Agent 在对话中接收到警告后即可采取相应措施
@@ -34,7 +34,7 @@
 Statusline Hook (gsd-statusline.js)
     | writes
     v
-/tmp/claude-ctx-{session_id}.json
+<context folder>/claude-ctx-{session_id}.json
     ^ reads
     |
 Context Monitor (gsd-context-monitor.js, PostToolUse)
