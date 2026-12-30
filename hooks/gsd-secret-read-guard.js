@@ -243,19 +243,24 @@
 //   the verdict of its plain form everywhere, in a message too: a message
 //   that is a path to a protected file is refused, printed or typed. All the
 //   fills of a command spend one budget of their own, of the size of the
-//   scan's; past it the command is `command-too-complex`. There are two fills.
-//   The first follows the quotes, comments and heredocs of the command. The
-//   second reads no text before a span: it fills each span that a scan from its
-//   own `$(` or backtick closes, also in a quote, a comment or a heredoc, writes
-//   the text as an unquoted word (as one word where it is the value of an
-//   assignment), and is judged after the first where the two differ. A fill changes no verdict of the command as written; one that cannot
-//   finish makes a command that nothing else blocks `command-too-complex`. The
-//   words xargs gives fill the options of
-//   file, dd, gh and httpie. Not followed: words xargs reads from a file or a
-//   program such as `ls`, as options or fields; a span another program writes
-//   or changes (`$(cat list)`, `$(basename …)`), also through a heredoc of
-//   another program; `${ cmd; }`; a name only variables or escapes spell in an
-//   unrendered span; the decompressors `rg -z` starts under an exemption.
+//   scan's; past it the command is `command-too-complex`. There are two fills,
+//   each made under one fixed reading. The first follows the quotes, comments
+//   and heredocs of the command. The second reads no text before a span: it
+//   fills each span that a scan from its own `$(` or backtick closes, also in a
+//   quote, a comment or a heredoc, writes the text as an unquoted word (as one
+//   word where it is the value of an assignment), and is judged after the first
+//   where the two differ. An escaped `\$(` opens no span there. A fill changes
+//   no verdict of the command as written; one that cannot finish makes a
+//   command that nothing else blocks `command-too-complex`. The words xargs
+//   gives fill the options of file, dd, gh and httpie. Not followed: words
+//   xargs reads from a file or a program such as `ls`, as options or fields; a
+//   span another program writes or changes (`$(cat list)`, `$(basename …)`),
+//   also through a heredoc of another program; `${ cmd; }`; a name only
+//   variables or escapes spell in an unrendered span; the decompressors `rg -z`
+//   starts under an exemption. Also not followed, forms only zsh runs: a zsh
+//   group that is only a part of a span body, and, after a quoted expansion
+//   that bash and dash reject, a span body or an assignment that only the first
+//   fill could read.
 //   Git (#5045, #5492): scanGitInvocation scans what a git command line runs
 //   — the command-valued `-c` keys, the alias it invokes (with the words
 //   after it, through other aliases, bounded by alias hops rather than
@@ -9058,7 +9063,10 @@ function scanCommand(written, depth, reading, ctx, rescan) {
       // and the reading goes on.
       try {
         if (filled(written, 0).some((text) => text !== written)) printedSeen = true;
-      } catch {
+      } catch (e) {
+        const limit = scanLimit;
+        if (!unfinishedBy(e)) throw e;
+        scanLimit = limit;
         fills.spent = true;
       }
     } else {
@@ -12202,12 +12210,12 @@ function fillAlone(text, variant, spans, level) {
   const edits = [];
   for (let i = text.length - 2; i >= 0; i--) {
     const backtick = text[i] === '`';
-    if (backtick) {
-      let escapes = 0;
-      while (text[i - 1 - escapes] === '\\') escapes++;
-      chargeReader(escapes);
-      if (escapes % 2 === 1) continue;
-    } else if (text[i] !== '$' || text[i + 1] !== '(') continue;
+    if (!backtick && (text[i] !== '$' || text[i + 1] !== '(')) continue;
+    // After an odd number of backslashes it is text.
+    let escapes = 0;
+    while (text[i - 1 - escapes] === '\\') escapes++;
+    chargeReader(escapes);
+    if (escapes % 2 === 1) continue;
     const open = i + (backtick ? 1 : 2);
     const close = backtick ? tick[open] : list[open];
     if (close < 0) continue;
@@ -12222,7 +12230,7 @@ function fillAlone(text, variant, spans, level) {
       ? applyEdits(text, edits.slice(inside).reverse(), open, close)
       : fillAlone(body, variant, spans, level + 1) ?? body;
     // The text between the backtick that ends one span and the one that starts the next starts no command.
-    if (backtick && /^[ \t]*[;&|)\n]/.test(inner)) continue;
+    if (backtick && /^[ \t]*[;&|)]/.test(inner)) continue;
     // zsh reads `$({…})` as a group.
     const trimmed = inner.trim();
     const grouped = trimmed.startsWith('{') && trimmed.endsWith('}') ? trimmed.slice(1, -1) : inner;
@@ -12237,7 +12245,8 @@ function fillAlone(text, variant, spans, level) {
 
 // Whether the span at `i` stands directly after `NAME=`, `NAME+=` or `NAME[…]=` where the shell reads an assignment:
 // the words before it, back to the last `;`, `&`, `|`, `(` or newline, are assignments, or start with a declaration
-// builtin. It looks back at most WORD_HEAD characters; with no separator in reach, it is not known to be one.
+// builtin. It looks back at most WORD_HEAD characters. With no separator in reach, an escaped one, or a quote, a
+// backslash or a `$` after it, it is not known to be one.
 function assignsAt(text, i) {
   if (text[i - 1] !== '=') return false;
   const limit = Math.max(0, i - WORD_HEAD);
@@ -12245,6 +12254,8 @@ function assignsAt(text, i) {
   while (from > limit && !';&|(\n'.includes(text[from - 1])) from--;
   chargeReader(i - from);
   if (from > 0 && !';&|(\n'.includes(text[from - 1])) return false;
+  // A separator may then be quoted or escaped, and the word an argument. The bare form reads that one.
+  if (text[from - 2] === '\\' || /["'\\$]/.test(text.slice(from, i))) return false;
   const words = text.slice(from, i).split(/[ \t]+/).filter((word) => word !== '');
   const last = words.pop();
   return last !== undefined && WHOLE_ASSIGNMENT_RE.test(last)
@@ -12436,7 +12447,8 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
       // Arithmetic only as the subscript of an assignment, `name[…]=` or `name[…]+=`.
       const close = partner(walk, i, '[', ']');
       if (close > 0 && (text[close + 1] === '=' || text.startsWith('+=', close + 1))) arithmeticTo = close;
-    } else if (ch === '`' || (ch === '$' && text[i + 1] === '(')) {
+    } else if (ch === '`' || (ch === '$' && text[afterContinued(text, i + 1)] === '(')) {
+      const paren = ch === '`' ? i : afterContinued(text, i + 1);
       const inDouble = quoted || quotedBraces > 0;
       const context = spanContext(walk, cmd, word, i, inHeredoc, inDouble);
       const mark = walk.edits.length;
@@ -12450,10 +12462,10 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
         chargeReader(body.length);
         inner = fillText(newWalk(body, walk.variant, walk.spans), level + 1, false);
       } else {
-        close = walkCommands(walk, i + 2, level + 1, true, false);
+        close = walkCommands(walk, paren + 1, level + 1, true, false);
         if (close >= text.length) break;
-        body = text.slice(i + 2, close);
-        inner = applyEdits(text, walk.edits.splice(mark), i + 2, close);
+        body = text.slice(paren + 1, close);
+        inner = applyEdits(text, walk.edits.splice(mark), paren + 1, close);
       }
       const written = spanWritten(inner, walk.variant, context, walk.spans) ?? (inner === body ? null : `$(${inner})`);
       if (written !== null) walk.edits.push({ from: i, to: close + 1, text: written });
@@ -12462,6 +12474,13 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
   }
   endWord(Math.min(i, text.length));
   return text.length;
+}
+
+// The index of the first character at or after `i` that starts no continued line.
+function afterContinued(text, i) {
+  let at = i;
+  while (text[at] === '\\' && text[at + 1] === '\n') at += 2;
+  return at;
 }
 
 // The index of the `close` that pairs with the `open` at `i`, or 0 when none does. All pairs are found in one pass.
@@ -13320,40 +13339,51 @@ function keepingBudgets(run) {
 // and then nothing is filled.
 let fills = null;
 
-// The module's reading flags that code under fillPrintedSpans reads: a text is filled anew under each set of them.
-function fillReading() {
-  return [arithmeticReading, asBefore, bracesSpliced, closeByCount, crIsWhitespace, dollarDollarIsAWord, dollarRunsBlind,
-    envDashAfterEnd, envSReading.name, furtherReading, funsubs !== null, grammarHandover, heredocBodiesSkippedInSpans,
+// The module state that code under fillPrintedSpans reads or notes, as one list, and the way to set it. A fill runs
+// under the state the module starts with (the plain bash reading, `env -S` split) and gives back the state it found, so
+// its text depends on the text and the escape reading alone, and it leaves no trace on the readings.
+const readingState = () => [arithmeticReading, asBefore, bracesSpliced, closeByCount, crIsWhitespace, dollarDollarIsAWord,
+  dollarRunsBlind, envDashAfterEnd, envSReading, furtherReading, funsubs, grammarHandover, heredocBodiesSkippedInSpans,
+  heredocBraceTags, heredocJoinsLines, heredocLinesJoined, heredocPrefixEnds, heredocTagsAsWords, namedFdBeforeAmp,
+  orphanBodies, subscriptJoins, tokenizingSpanBody, zshGrouping, shellSpans, probeBudget, orphanHeredocs, orphanQueued,
+  splitSeen, splitTooDeep, envDashAfterEndSeen, funsubSeen, braceTagRead, braceWordSeen, braceZshSeen, namedFdAmpSeen,
+  joinCandidate, dollarRunChoiceSeen, spanSeen, spanReaderSteps, grammarHanded, scanLimit, assignedLiterals, assignedRefs,
+  exemption.bashReadOnly];
+function setReadingState(state) {
+  [arithmeticReading, asBefore, bracesSpliced, closeByCount, crIsWhitespace, dollarDollarIsAWord,
+    dollarRunsBlind, envDashAfterEnd, envSReading, furtherReading, funsubs, grammarHandover, heredocBodiesSkippedInSpans,
     heredocBraceTags, heredocJoinsLines, heredocLinesJoined, heredocPrefixEnds, heredocTagsAsWords, namedFdBeforeAmp,
-    orphanBodies, subscriptJoins, tokenizingSpanBody, zshGrouping].join();
+    orphanBodies, subscriptJoins, tokenizingSpanBody, zshGrouping, shellSpans, probeBudget, orphanHeredocs, orphanQueued,
+    splitSeen, splitTooDeep, envDashAfterEndSeen, funsubSeen, braceTagRead, braceWordSeen, braceZshSeen, namedFdAmpSeen,
+    joinCandidate, dollarRunChoiceSeen, spanSeen, spanReaderSteps, grammarHanded, scanLimit, assignedLiterals, assignedRefs,
+    exemption.bashReadOnly] = state;
 }
+const FIRST_STATE = Object.freeze(readingState());
 
 function filled(text, variant) {
-  const key = `${variant}|${fillReading()}|${text}`;
+  const key = `${variant}${text}`;
   let out = fills.texts.get(key);
   if (out !== undefined) return out;
   if (!fills.spent) {
     keepingBudgets(() => {
       setCommandBudget();
       [scanBudget, readerSteps, separatorSteps] = fills.left;
-      // A fill leaves no trace on the readings: what tokenizing and command resolution note is given back.
-      const noted = [splitSeen, splitTooDeep, envDashAfterEndSeen, funsubSeen, braceTagRead, braceWordSeen, braceZshSeen,
-        namedFdAmpSeen, joinCandidate, dollarRunChoiceSeen, orphanQueued, orphanHeredocs, spanSeen, spanReaderSteps,
-        grammarHanded, scanLimit];
-      // A fill reads no assignment of the script around it, so that its text depends on the key alone.
-      const assigned = [assignedLiterals, assignedRefs];
+      const found = readingState();
+      const braceTexts = [...firstBraceTexts];
+      setReadingState(FIRST_STATE);
+      // What a fill may add to is made new, so that the first state stays as it was.
+      orphanHeredocs = [];
       assignedLiterals = new Map();
-      assignedRefs = 'split';
+      firstBraceTexts.clear();
       try {
         out = fillPrintedSpans(text, variant);
       } catch (e) {
         fills.spent = unfinishedBy(e);
         throw e;
       } finally {
-        [assignedLiterals, assignedRefs] = assigned;
-        [splitSeen, splitTooDeep, envDashAfterEndSeen, funsubSeen, braceTagRead, braceWordSeen, braceZshSeen,
-          namedFdAmpSeen, joinCandidate, dollarRunChoiceSeen, orphanQueued, orphanHeredocs, spanSeen, spanReaderSteps,
-          grammarHanded, scanLimit] = noted;
+        setReadingState(found);
+        firstBraceTexts.clear();
+        for (const braceText of braceTexts) firstBraceTexts.add(braceText);
         fills.left = [scanBudget, readerSteps, separatorSteps];
       }
     });
@@ -13361,6 +13391,18 @@ function filled(text, variant) {
     return out;
   }
   throw SCAN_BUDGET_SPENT;
+}
+
+const newFills = () => ({ texts: new Map(), left: [MAX_SCAN_CHARACTERS, MAX_SCAN_CHARACTERS, MAX_SCAN_SEPARATORS], spent: false });
+
+// For the tests: what `text` becomes when it is filled with nothing judged before.
+function fillAfresh(text, variant) {
+  fills = newFills();
+  try {
+    return filled(text, variant);
+  } finally {
+    fills = null;
+  }
 }
 
 // #7978: the whole judgment of a Bash command, for the hook and the tests alike: the block or null, whether a scan
@@ -13373,12 +13415,12 @@ function judgeBashCommand(command) {
   exemption.bashLine = command;
   printedSeen = false;
   printedTwoWays = false;
-  fills = { texts: new Map(), left: [MAX_SCAN_CHARACTERS, MAX_SCAN_CHARACTERS, MAX_SCAN_SEPARATORS], spent: false };
+  fills = newFills();
   try {
     const { block, threw } = judgeAsWrittenAndFilled(command);
     // A fill that found the budget spent leaves spans unjudged.
     const spent = block === null && fills.spent ? { code: 'command-too-complex', text: '' } : block;
-    return { block: spent, threw, fillSteps: MAX_SCAN_CHARACTERS - fills.left[1] };
+    return { block: spent, threw, fillSteps: MAX_SCAN_CHARACTERS - fills.left[1], filledTexts: fills.texts };
   } finally {
     fills = null;
     exemption.bashLine = line;
@@ -13538,7 +13580,7 @@ function main() {
 // MAX_SCAN_WORK units one reading of a command spends, so the budget's
 // boundary rows sit exactly at it.
 module.exports = {
-  DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, judgeBashCommand, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, scanFurtherReading, tokenize, workSpent,
+  DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, judgeBashCommand, fillAfresh, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, scanFurtherReading, tokenize, workSpent,
   MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, PRINTED_WORD_COST, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH,
   spanReaderSteps: () => spanReaderSteps, stackRanOut,
   GIT_COMMAND_CONFIG_KEYS, GIT_BANG_COMMAND_CONFIG_KEYS, GIT_CREDENTIAL_HELPER_KEYS, GIT_ENV_CONFIG_KEYS, MAX_SCAN_WORK,
