@@ -327,15 +327,21 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       // The process gets each element as text, so the check reads that text and the process gets the same.
       const named = readCallFolder(family, subcommand, Array.isArray(a.args) ? a.args.map(String) : [], cwd);
       if ('refusal' in named) return { isError: true, content: [{ type: 'text', text: named.refusal }] };
-      // Without a named folder the command line finds its own, above `cwd` or in the main checkout.
-      const context = resolveProjectContext(cwd, { explicit: named.folder });
-      // With no answer from git, `projectRoot` is only the start folder: in a linked worktree the command can find
-      // another one. An unclear `.git` entry counts as one.
-      if (context.provenance.degraded && context.provenance.source === 'none' && gitCanMoveProjectFolder(cwd)) {
-        return { isError: true, content: [{ type: 'text', text: PROJECT_FOLDER_UNKNOWN }] };
+      // `run-with-timeout` does not use the named folder itself: its program starts in the server folder, so that
+      // one is checked too. The word can stand anywhere, because `gsd-tools` removes words before it reads the verb.
+      const folders = [named.folder];
+      if (named.folder !== null && [family, subcommand, ...named.words].includes('run-with-timeout')) folders.push(null);
+      for (const explicit of folders) {
+        // Without a named folder the command line finds its own, above `cwd` or in the main checkout.
+        const context = resolveProjectContext(cwd, { explicit });
+        // With no answer from git, `projectRoot` is only the start folder: in a linked worktree the command can find
+        // another one. An unclear `.git` entry counts as one.
+        if (context.provenance.degraded && context.provenance.source === 'none' && gitCanMoveProjectFolder(cwd)) {
+          return { isError: true, content: [{ type: 'text', text: PROJECT_FOLDER_UNKNOWN }] };
+        }
+        const refused = storeRefusal(() => context.projectRoot);
+        if (refused) return refused;
       }
-      const refused = storeRefusal(() => context.projectRoot);
-      if (refused) return refused;
       const res = dispatchGsdCommand({ family, subcommand: subcommand ?? undefined, args: named.words, cwd });
       if (!res.ok) {
         return { isError: true, content: [{ type: 'text', text: res.stderr || res.stdout || `dispatch failed (exit ${res.code})` }] };
