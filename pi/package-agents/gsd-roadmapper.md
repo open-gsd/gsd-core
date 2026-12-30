@@ -705,7 +705,7 @@ When files are written and returning to orchestrator:
 
 ### Files Ready for Review
 
-User can review actual files in the editor or via SDK queries (e.g. `gsd-tools query roadmap.analyze` and `gsd-tools query state.load`) instead of ad-hoc shell `cat`.
+User can review actual files in the editor or via SDK queries (e.g. `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.analyze` and `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query state.load`) instead of ad-hoc shell `cat`.
 
 {If gaps found during creation:}
 

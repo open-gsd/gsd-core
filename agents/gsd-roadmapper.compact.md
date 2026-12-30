@@ -397,7 +397,7 @@ Orchestrator provides revision feedback → parse concerns, update files in plac
 
 ### Files Ready for Review
 
-User can review actual files in the editor or via SDK queries (e.g. `gsd-tools query roadmap.analyze` and `gsd-tools query state.load`) instead of ad-hoc shell `cat`.
+User can review actual files in the editor or via SDK queries (e.g. `gsd_run query roadmap.analyze` and `gsd_run query state.load`) instead of ad-hoc shell `cat`.
 
 {If gaps found during creation:}
 

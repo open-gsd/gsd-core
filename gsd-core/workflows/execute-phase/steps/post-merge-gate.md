@@ -22,6 +22,8 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+# #7875: without the launchers each query below gives its fallback, and a configured command is dropped unseen.
+if ! command -v gsd_run >/dev/null 2>&1 || ! command -v gsd_exec >/dev/null 2>&1; then echo "ERROR: gsd_run and gsd_exec are not defined here: the build gate did not run" >&2; exit 1; fi
 # #5822: workflow.post_merge_gate=on_merge skips the whole gate, #6511's dependency install included, when
 # workflow.use_worktrees reads false (read the way execute-phase reads it) and HEAD^2 does not resolve.
 # post_merge_gate is read as JSON (no --raw), so a hand-edited array or a value with a trailing newline is not "on_merge".
@@ -149,6 +151,7 @@ fi # #5822 post_merge_gate
 
 ```bash
 : "${GSD_WS?}"
+if ! command -v gsd_run >/dev/null 2>&1 || ! command -v gsd_exec >/dev/null 2>&1; then echo "ERROR: gsd_run and gsd_exec are not defined here: the test gate did not run" >&2; exit 1; fi
 # #5822: Step A's check, made again here on a fresh read of both keys rather than read from a variable Step A set.
 POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo '"always"')
 GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")

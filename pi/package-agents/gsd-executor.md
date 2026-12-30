@@ -803,7 +803,7 @@ PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.ins
 
 Separate from per-task commits — captures execution results only.
 
-**Handling the SDK return envelope (#3678):** `gsd-tools query commit` returns
+**Handling the SDK return envelope (#3678):** `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit` returns
 one of these shapes:
 
 - `{committed: true, hash, reason: 'committed'}` — commit succeeded; record

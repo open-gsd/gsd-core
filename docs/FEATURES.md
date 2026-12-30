@@ -4232,7 +4232,7 @@ See [State a failing direction](how-to/state-a-failing-direction.md) and [`gsd-t
 - **The diagnostic.** `gsd-tools runtime-identity` reports which package a binary belongs to.
 
 **Known limits:**
-- A shell block that cannot find `gsd_run` stops with a "command not found" error.
+- A shell block that cannot find `gsd_run` gets a "command not found" error. Not each block stops on this error: a query with a fallback value continues with that value. The post-merge gate stops.
 - An installation that predates `bin/gsd_run` ([#381](https://github.com/open-gsd/gsd-core/issues/381)) must be upgraded.
 
 **Reference:** [`runtime-identity`](COMMANDS.md#runtime-identity) · [Diagnose which gsd-tools is running](how-to/diagnose-a-foreign-gsd-tools.md)
