@@ -27,8 +27,7 @@ The guard does not follow these forms:
 - Words that `xargs` reads from a file, or from a program such as `ls`. The guard cannot check them as options or fields.
 - A span whose text comes from another program, such as `$(cat list)`.
 - A name that only variables or escapes spell in a span that does not render.
-- Quoted or assigned printed text that has a blank or a newline. The guard reads it as message text, not as a path.
-- A file pattern that a span prints, such as `$(echo '.en*')`. The guard reads it as plain text.
+- Messages of `git` and `gh`: quoted or assigned printed text with a blank or a newline in one of these commands. The guard does not fill it in.
 - The decompressors that `rg -z` starts under an exemption.
 
 Git configuration and the commands Git and other launchers run get the same bounded shell analysis (#5045, #5492), also behind a shell keyword, a wrapper such as `noglob` or a subscripted assignment (#5779):
