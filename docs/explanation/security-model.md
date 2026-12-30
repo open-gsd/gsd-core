@@ -525,8 +525,8 @@ folders in a configuration folder of a runtime. These are settings files:
 resolve and a path with `..`. It also refuses
 `commit-docs-guard enable` and `disable` and `worktree set-baseref`, because they
 write a git hook or a settings file. The refusal names the full path that was
-checked and the `gsd_exec` command. `gsd_exec` accepts the same command with
-each path.
+checked and the `gsd_exec` command. If it cannot show that command exactly, it
+names `gsd_exec` only. `gsd_exec` accepts the same command with each path.
 
 The check of the named places runs before the command does its work. A command
 also checks each file that it writes, makes or renames. A rename or a removal

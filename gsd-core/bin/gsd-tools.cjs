@@ -6165,8 +6165,9 @@ function refuseWrongLauncher(launcher, args) {
   const spec = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb] : undefined;
   const owner = spec === undefined ? 'gsd_run' : spec.launcher;
   if (owner === launcher || launcher === 'gsd_exec') return;
+  const { callAdvice } = loadLib('./lib/write-target.cjs');
   error(
-    `\`${launcher}\` does not run \`${verb.split('.').join(' ')}\`. Keep the global flags of the call and use:\n  ${callThrough(owner, verb, args)}`,
+    `\`${launcher}\` does not run \`${verb.split('.').join(' ')}\`. ${callAdvice('Keep', owner, callThrough(owner, verb, args))}`,
     ERROR_REASON.WRONG_LAUNCHER,
     undefined,
     2,

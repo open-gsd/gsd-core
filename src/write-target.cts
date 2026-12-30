@@ -525,10 +525,21 @@ const WHY: Record<RefusalReason, string> = {
   git_silent: '`.planning` is a link out of the project and git gave no answer about it, in a folder with a `.git` entry',
 };
 
+/**
+ * The end of a refusal that names the call to use; `keep` is its first word. A call that holds a
+ * character which a terminal message cannot show as it is would be printed as a different call, so
+ * then no call is printed (#7875).
+ */
+export function callAdvice(keep: 'Keep' | 'keep', launcher: string, call: string): string {
+  return `${keep} the global flags of the call and ${printableArg(call) === call
+    ? `use:\n  ${call}`
+    : `run the same call with \`${launcher}\`.`}`;
+}
+
 /** `outcome` says what is true where the refusal is made: a handler can have written another file. */
 function message(what: string, reason: RefusalReason, outcome: string): string {
   return `\`gsd_run\` does not ${what}: ${WHY[reason]}. ${outcome} `
-    + `To do this on purpose, keep the global flags of the call and use:\n  ${printableArg((guard as WriteGuard).execCall)}`;
+    + `To do this on purpose, ${callAdvice('keep', 'gsd_exec', (guard as WriteGuard).execCall)}`;
 }
 
 function refuseTarget(kind: WriteKind, target: string, base: string, outcome: string): void {

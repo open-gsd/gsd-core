@@ -274,7 +274,7 @@ text (unstable).
 | `sdk_unknown_command` | Unknown subcommand within a domain (e.g. `gsd-tools intel bogus-sub`) |
 | `sdk_missing_arg` | Required argument omitted by an SDK-level guard |
 | `sdk_fail_fast` | SDK fail-fast policy triggered |
-| `wrong_launcher` | `gsd_run` or `gsd-tools` got a verb that only `gsd_exec` runs. Nothing runs. Also when a `gsd_run` call names a place that `gsd_run` does not write. Also when a `gsd_run capability remove` call would change a settings file of the runtime. A handler can refuse a later write, and then an earlier write of the same call stays. The exit code is 2 for a verb or a named place. The message shows the call to use. |
+| `wrong_launcher` | `gsd_run` or `gsd-tools` got a verb that only `gsd_exec` runs. Nothing runs. Also when a `gsd_run` call names a place that `gsd_run` does not write. Also when a `gsd_run capability remove` call would change a settings file of the runtime. A handler can refuse a later write, and then an earlier write of the same call stays. The exit code is 2 for a verb or a named place. The message shows the call to use. When it cannot show that call exactly, for example with a line break in an argument, it names the launcher only. |
 
 ### Usage / flag errors
 
