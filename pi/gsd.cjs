@@ -320,7 +320,8 @@ function runHook(hookFile, payload, opts = {}) {
   const timeout = opts.timeout || 8000;
   let result;
   try {
-    result = spawnSync(hookRuntime(), [hookPath], {
+    const runtime = hookRuntime();
+    result = !runtime ? NO_HOOK_PROGRAM : spawnSync(runtime, [hookPath], {
       input: JSON.stringify(payload || {}),
       encoding: 'utf8',
       timeout,
@@ -346,17 +347,34 @@ function runHook(hookFile, payload, opts = {}) {
 // model-facing content. Pi blocks a tool whose `tool_call` handler THROWS, so every handler
 // below catches everything and fails open. The guards stay the hook scripts (no reimplementation).
 
-/** Hook scripts are Node; inside a Bun-hosted Pi `process.execPath` would boot Pi (#4849). */
+/**
+ * Hook scripts are Node; inside a Bun-hosted Pi `process.execPath` would boot Pi (#4849).
+ * @returns {string | null} null when there is no program to start (see resolveHookProgram)
+ */
 function hookRuntime() {
   const fromEnv = process.env.GSD_HOOK_RUNTIME;
-  if (typeof fromEnv === 'string' && fromEnv.length > 0) return fromEnv;
-  return typeof Bun !== 'undefined' ? (resolveWinExe('node') || 'node') : process.execPath;
+  if (typeof fromEnv === 'string' && fromEnv.length > 0) return resolveHookProgram(fromEnv);
+  return typeof Bun !== 'undefined' ? resolveHookProgram('node') : process.execPath;
 }
 
 /**
- * On Windows a bare executable name is searched in the spawn cwd (the project) first, so a hostile
- * repo could plant `bash.exe`. Resolve it to an absolute path from drive-letter PATH entries instead.
- * Returns null off Windows or when nothing is found (the caller falls back to the bare name).
+ * What is started for a program name. Off Windows: the value as given. On Windows a hook starts
+ * only by a full program path: a drive-letter or UNC path as given, a name with no separator from a
+ * drive-letter PATH entry, and null for all else.
+ */
+function resolveHookProgram(value, env = process.env, platform = process.platform, exists = undefined) {
+  if (platform !== 'win32') return value;
+  if (/^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(value)) return value;
+  if (/[\\/:]/.test(value)) return null;
+  return resolveWinExe(value.replace(/\.exe$/i, ''), env, platform, exists);
+}
+
+/** The result of a hook for which there is no program to start. */
+const NO_HOOK_PROGRAM = Object.freeze({ error: Object.freeze({ message: 'no full program path was found' }), status: null });
+
+/**
+ * The full path of `<name>.exe` in the drive-letter PATH entries, so that Windows does not search
+ * the spawn cwd (the project) for it. Returns null off Windows or when nothing is found.
  */
 function resolveWinExe(name, env = process.env, platform = process.platform, exists = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) {
   if (platform !== 'win32') return null;
@@ -392,8 +410,8 @@ const PI_TOOL_NAME_MAP = Object.freeze({
 function mapPiToolInput(piTool, input, cwd) {
   const out = {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
-  // Forwarded text is capped: a model can pad a field to push a guard past its timeout.
-  const str = (v) => (typeof v === 'string' ? v.slice(0, PI_FIELD_MAX_CHARS) : undefined);
+  // Forwarded text is complete; findOversizedPiField refuses a call with a field above the limit.
+  const str = (v) => (typeof v === 'string' ? v : undefined);
   if (str(input.path) !== undefined) out.file_path = resolvePiPath(input.path, cwd);
   if (piTool === 'write' && str(input.content) !== undefined) out.content = str(input.content);
   if (piTool === 'edit' && Array.isArray(input.edits)) {
@@ -405,8 +423,8 @@ function mapPiToolInput(piTool, input, cwd) {
         if (str(e.newText) !== undefined) news.push(str(e.newText));
       }
     }
-    if (olds.length > 0) out.old_string = olds.join('\n').slice(0, PI_FIELD_MAX_CHARS);
-    if (news.length > 0) out.new_string = news.join('\n').slice(0, PI_FIELD_MAX_CHARS);
+    if (olds.length > 0) out.old_string = olds.join('\n');
+    if (news.length > 0) out.new_string = news.join('\n');
   }
   if ((piTool === 'bash' || piTool === 'powershell') && str(input.command) !== undefined) out.command = str(input.command);
   if (piTool === 'grep' || piTool === 'find') {
@@ -414,6 +432,45 @@ function mapPiToolInput(piTool, input, cwd) {
     if (piTool === 'grep' && str(input.glob) !== undefined) out.glob = str(input.glob);
   }
   return out;
+}
+
+/**
+ * The first field that mapPiToolInput forwards and that is longer than PI_FIELD_MAX_CHARS, or null.
+ * A model can pad a field to push a guard past its timeout, and a guard cannot judge a part of a
+ * text. The joined edit texts are measured before any join.
+ * @param {string} piTool
+ * @param {unknown} input
+ * @returns {string | null}
+ */
+function findOversizedPiField(piTool, input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const tooLong = (v) => typeof v === 'string' && v.length > PI_FIELD_MAX_CHARS;
+  if (tooLong(input.path)) return 'path';
+  if (piTool === 'write' && tooLong(input.content)) return 'content';
+  if (piTool === 'edit' && Array.isArray(input.edits)) {
+    for (const key of ['oldText', 'newText']) {
+      let length = -1; // one line break fewer than there are parts
+      for (const e of input.edits) {
+        if (e && typeof e === 'object' && typeof e[key] === 'string') length += e[key].length + 1;
+      }
+      if (length > PI_FIELD_MAX_CHARS) return `edits[].${key}`;
+    }
+  }
+  if ((piTool === 'bash' || piTool === 'powershell') && tooLong(input.command)) return 'command';
+  if ((piTool === 'grep' || piTool === 'find') && tooLong(input.pattern)) return 'pattern';
+  if (piTool === 'grep' && tooLong(input.glob)) return 'glob';
+  return null;
+}
+
+/** The reason to refuse a tool call before any hook runs, or null. A check that fails refuses also. */
+function piInputRefusal(piTool, input) {
+  try {
+    const field = findOversizedPiField(piTool, input);
+    return field === null ? null
+      : `Pi ${piTool} input field ${field} is longer than ${PI_FIELD_MAX_CHARS} characters, the most that the GSD guards check, so the call is refused. Split the input into smaller calls.`;
+  } catch {
+    return `GSD could not check the length of the Pi ${piTool} input, so the call is refused.`;
+  }
 }
 
 /** Run a GSD `.sh` hook under bash with the payload on stdin. Fails open like runHook. */
@@ -424,7 +481,8 @@ function runShellHook(hookFile, payload, opts = {}) {
   if (!fs.existsSync(hookPath)) return none;
   let result;
   try {
-    result = spawnSync(process.env.GSD_HOOK_SHELL || resolveWinExe('bash') || 'bash', [hookPath], {
+    const shell = resolveHookProgram(process.env.GSD_HOOK_SHELL || 'bash');
+    result = !shell ? NO_HOOK_PROGRAM : spawnSync(shell, [hookPath], {
       input: JSON.stringify(payload || {}),
       encoding: 'utf8',
       timeout: opts.timeout || 15000,
@@ -551,7 +609,8 @@ const PI_HOOK_DISPOSITIONS = Object.freeze({
 
 /**
  * The PreToolUse / PostToolUse bridge. Seams: `runHook`, `runShellHook`, `readConfig(cwd)`, `env`.
- * Handlers never throw and never block unless a hook explicitly said so.
+ * Handlers never throw. `onToolCall` blocks when a hook says so, and when a forwarded field is longer
+ * than PI_FIELD_MAX_CHARS.
  */
 function createHookBridge(deps = {}) {
   const run = deps.runHook || runHook;
@@ -610,6 +669,11 @@ function createHookBridge(deps = {}) {
       try {
         const claudeTool = event && hasOwn(PI_TOOL_NAME_MAP, event.toolName) ? PI_TOOL_NAME_MAP[event.toolName] : undefined;
         if (!claudeTool) return undefined;
+        const refusal = piInputRefusal(event.toolName, event.input);
+        if (refusal) {
+          pending.delete(event.toolCallId); // Pi emits no tool_result for a blocked call
+          return { block: true, reason: refusal };
+        }
         const cwd = (ctx && ctx.cwd) || process.cwd();
         // No session_id: gsd-read-guard treats a non-empty one as a Claude Code session and skips its advisory.
         const payload = { hook_event_name: 'PreToolUse', cwd, tool_name: claudeTool, tool_input: mapPiToolInput(event.toolName, event.input, cwd) };
@@ -1474,6 +1538,7 @@ module.exports._internals = {
   sanitizeAdvisory,
   resolvePiPath,
   resolveWinExe,
+  resolveHookProgram,
   hookSpawnFailure,
   HOOK_MAX_BUFFER,
   PI_HOOK_DISPOSITIONS,

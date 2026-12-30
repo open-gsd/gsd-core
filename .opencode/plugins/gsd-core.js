@@ -256,12 +256,45 @@ function gitProbingGuardTimeoutMs() {
 // itself; inside OpenCode's single-file binary (1.x and 2.x) spawning it with a .js path boots
 // OpenCode instead and exits 0, silently disabling every guard (#4849). So: an explicit
 // GSD_HOOK_RUNTIME wins, then a Node/Bun host's own executable, else `node` from PATH.
+// Returns null when there is no program to start (see resolveHookProgram).
 let warnedMissingRuntime = false;
 function hookRuntime() {
   const fromEnv = process.env.GSD_HOOK_RUNTIME;
-  if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
+  if (typeof fromEnv === "string" && fromEnv.length > 0) return resolveHookProgram(fromEnv);
   const base = path.basename(process.execPath).toLowerCase().replace(/\.exe$/, "");
-  return base === "node" || base === "bun" ? process.execPath : "node";
+  return base === "node" || base === "bun" ? process.execPath : resolveHookProgram("node");
+}
+
+// What is started for a program name. Off Windows: the value as given. On Windows a hook starts only
+// by a full program path, because a bare name is searched in the spawn cwd (the project) first: a
+// drive-letter or UNC path as given, a name with no separator from a drive-letter PATH entry, and
+// null for all else. Kept equal in the OpenCode and Kilo plugins, which are copied alone.
+function resolveHookProgram(value, env = process.env, platform = process.platform, exists = isProgramFile) {
+  if (platform !== "win32") return value;
+  if (/^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(value)) return value;
+  if (/[\\/:]/.test(value)) return null;
+  const file = `${value.replace(/\.exe$/i, "")}.exe`;
+  for (const dir of String(env.Path || env.PATH || "").split(";")) {
+    if (!/^[A-Za-z]:[\\/]/.test(dir)) continue;
+    const candidate = path.win32.join(dir, file);
+    if (exists(candidate)) return candidate;
+  }
+  return null;
+}
+
+function isProgramFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const warnedHooksNotRun = new Set();
+function reportHookNotRun(hookFile, cause) {
+  if (warnedHooksNotRun.has(hookFile)) return;
+  warnedHooksNotRun.add(hookFile);
+  console.error(`[gsd-core] cannot run hook ${hookFile} (${cause}) — that guard is NOT enforced.`);
 }
 
 function runHook(hookFile, payload, opts = {}) {
@@ -284,9 +317,14 @@ function runHook(hookFile, payload, opts = {}) {
   const timeout =
     opts.timeout ??
     (GIT_PROBING_GUARDS.has(hookFile) ? gitProbingGuardTimeoutMs() : 8000);
+  const runtime = hookRuntime();
+  if (!runtime) {
+    reportHookNotRun(hookFile, "no full program path was found");
+    return { stdout: "", exitCode: 0, timedOut: false };
+  }
   let result;
   try {
-    result = spawnSync(hookRuntime(), [hookPath], {
+    result = spawnSync(runtime, [hookPath], {
       input: JSON.stringify(payload),
       encoding: "utf8",
       timeout,
@@ -303,7 +341,7 @@ function runHook(hookFile, payload, opts = {}) {
     // never silently (#4849).
     warnedMissingRuntime = true;
     console.error(
-      `[gsd-core] cannot start hook runtime '${hookRuntime()}' (${result.error.code || result.error.message}) — ` +
+      `[gsd-core] cannot start hook runtime '${runtime}'(${result.error.code || result.error.message}) — ` +
         "GSD hooks are NOT enforced. Install Node.js or set GSD_HOOK_RUNTIME to a node/bun executable.",
     );
   }
@@ -450,15 +488,21 @@ function graphifyAutoUpdateEnabled(cwd) {
 }
 
 /**
- * Run a GSD `.sh` hook under bash with the hook payload on stdin. Fails open: a missing script or no
- * bash on PATH (a Windows host without Git Bash) is the same as the hook not being installed.
+ * Run a GSD `.sh` hook under bash with the hook payload on stdin. Fails open: a missing script is the
+ * same as the hook not being installed. A shell that is not found (a Windows host without Git Bash)
+ * also allows the call, and is reported once for each hook file.
  */
 function runShellHook(hookFile, payload, opts = {}) {
   const hookPath = path.join(HOOKS_DIR, hookFile);
   if (!fs.existsSync(hookPath)) return { stdout: "", exitCode: 0, timedOut: false };
+  const shell = resolveHookProgram(process.env.GSD_HOOK_SHELL || "bash");
+  if (!shell) {
+    reportHookNotRun(hookFile, "no full program path was found");
+    return { stdout: "", exitCode: 0, timedOut: false };
+  }
   let result;
   try {
-    result = spawnSync(process.env.GSD_HOOK_SHELL || "bash", [hookPath], {
+    result = spawnSync(shell, [hookPath], {
       input: JSON.stringify(payload),
       encoding: "utf8",
       timeout: opts.timeout ?? 15000,
@@ -468,7 +512,10 @@ function runShellHook(hookFile, payload, opts = {}) {
   } catch {
     return { stdout: "", exitCode: 0, timedOut: false };
   }
-  if (result.error) return { stdout: "", exitCode: 0, timedOut: false };
+  if (result.error) {
+    if (result.error.code !== "ETIMEDOUT") reportHookNotRun(hookFile, result.error.code || result.error.message);
+    return { stdout: "", exitCode: 0, timedOut: false };
+  }
   return {
     stdout: (result.stdout || "").trim(),
     exitCode: result.status == null ? 0 : result.status,
@@ -1050,6 +1097,7 @@ GsdCorePlugin._internals = {
   rewriteContent,
   isGsdManagedFile,
   handleHookResult,
+  resolveHookProgram,
   GsdCorePlugin,
 };
 
