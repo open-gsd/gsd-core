@@ -53,7 +53,7 @@ export interface WriteTargetSpec {
 
 export type RefusalReason =
   | 'outside' | 'git_folder' | 'settings_file' | 'runtime_folder' | 'link' | 'dot_dot'
-  | 'stream_name' | 'not_a_name' | 'not_a_path' | 'never' | 'linked_store';
+  | 'stream_name' | 'not_a_name' | 'not_a_path' | 'never' | 'linked_store' | 'linked_file';
 
 /** `resolved` is the full path that was checked, when the decision got that far. */
 export type WriteDecision = { ok: true } | { ok: false; reason: RefusalReason; resolved?: string };
@@ -416,6 +416,7 @@ const WHY: Record<RefusalReason, string> = {
   settings_file: 'it is a settings file of the runtime',
   runtime_folder: 'it is in a hooks, agents, commands or skills folder',
   link: 'its path holds a link that does not resolve',
+  linked_file: 'it is a link to another file',
   dot_dot: 'its path holds ".."',
   stream_name: 'its name holds ":"',
   not_a_name: 'it is not a plain name',
@@ -462,7 +463,8 @@ function checkWrittenPath(file: string, place: WritePlace = {}): void {
   const env = guardEnv();
   // A rename or a removal changes the folder that holds the entry, and writes through no link.
   const lexical = place.entry ? path.dirname(path.resolve(file)) : path.resolve(file);
-  const reason = place.below === undefined ? linkOutOfRoots(lexical, env) : linkOutOfFolder(lexical, place.below, env);
+  const reason = (place.below === undefined ? linkOutOfRoots(lexical, env) : linkOutOfFolder(lexical, place.below, env))
+    ?? (place.entry ? protectedEntry(path.resolve(file), place.below, env) : null);
   if (reason !== null) throw new Error(message(`write through ${file}`, reason, 'This file was not written.'));
 }
 
@@ -479,7 +481,28 @@ function linkOutOfRoots(lexical: string, env: WriteTargetEnv): RefusalReason | n
     : inRefusedStore(resolved, env) ? 'linked_store' : 'outside');
 }
 
-/** No link below `folder` leads out of it, and a folder of a project stays in the project. */
+/** True for a path whose last part is a link that leads to a file. */
+function isFileLink(file: string): boolean {
+  try {
+    return fs.lstatSync(file).isSymbolicLink() && fs.statSync(file).isFile();
+  } catch {
+    return false; // absent
+  }
+}
+
+/** True when a link below `folder` moves `lexical`. A link of `folder` itself, or above it, does not. */
+function movedBelow(resolved: string, lexical: string, folder: string, env: WriteTargetEnv): boolean {
+  const { same } = comparisons(env);
+  const at = path.resolve(folder);
+  const resolvedFolder = resolveReal(at);
+  return !same(resolved, lexical)
+    && (resolvedFolder === null || !same(resolved, path.join(resolvedFolder, path.relative(at, lexical))));
+}
+
+/**
+ * No link below `folder` leads out of it, to a protected place or stands for another file, and a
+ * folder of a project stays in the project.
+ */
 function linkOutOfFolder(lexical: string, folder: string, env: WriteTargetEnv): RefusalReason | null {
   const { within, same, real } = comparisons(env);
   const at = path.resolve(folder);
@@ -488,7 +511,23 @@ function linkOutOfFolder(lexical: string, folder: string, env: WriteTargetEnv): 
   if (resolvedFolder === null || resolved === null) return 'link';
   if (!within(resolved, resolvedFolder)) return 'outside';
   const leaves = env.roots.some((root) => within(at, root) && !real([root]).some((dir) => within(resolvedFolder, dir)));
-  return leaves && !real(env.globalConfigDirs).some((dir) => same(dir, resolvedFolder)) ? 'outside' : null;
+  if (leaves && !real(env.globalConfigDirs).some((dir) => same(dir, resolvedFolder))) return 'outside';
+  const barred = movedBelow(resolved, lexical, at, env) ? protectedReason(resolved, env) : null;
+  return barred ?? (isFileLink(lexical) ? 'linked_file' : null);
+}
+
+/**
+ * A rename or a removal changes the entry itself. Through a linked folder it can reach a protected
+ * entry in a folder that passes the check of the folder.
+ */
+function protectedEntry(file: string, below: string | undefined, env: WriteTargetEnv): RefusalReason | null {
+  const { within, same, real } = comparisons(env);
+  const parent = path.dirname(file);
+  if (below === undefined && ![...env.roots, ...real(env.roots)].some((root) => within(parent, root))) return null;
+  const resolved = resolveReal(parent);
+  if (resolved === null) return 'link';
+  if (below === undefined ? same(resolved, parent) : !movedBelow(resolved, parent, below, env)) return null;
+  return protectedReason(path.join(resolved, path.basename(file)), env);
 }
 
 /**

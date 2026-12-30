@@ -695,13 +695,14 @@ describe('#7875 the write seam under gsd_run', () => {
     const notes = write(path.join(box.cwd, 'notes.md'), 'kept\n');
     const source = path.join(box.cwd, 'in.md');
     const skills = path.join(config, 'skills');
-    for (const [name, to] of [['gsd-a', settings], ['gsd-b', notes]]) {
+    const inFolder = write(path.join(config, 'notes.md'), 'kept\n');
+    for (const [name, to] of [['gsd-a', settings], ['gsd-b', notes], ['gsd-e', inFolder]]) {
       fs.mkdirSync(path.join(skills, name), { recursive: true });
       fs.symlinkSync(to, path.join(skills, name, 'SKILL.md'));
     }
     fs.symlinkSync(config, path.join(skills, 'gsd-c'));
     guarded(box, () => {
-      for (const file of [['gsd-a', 'SKILL.md'], ['gsd-b', 'SKILL.md'], ['gsd-c', 'settings.local.json']]) {
+      for (const file of [['gsd-a', 'SKILL.md'], ['gsd-b', 'SKILL.md'], ['gsd-c', 'settings.local.json'], ['gsd-e', 'SKILL.md']]) {
         assert.throws(() => seam.platformCopyFileSync(source, path.join(skills, ...file), undefined, config), /gsd_exec/, file.join('/'));
       }
       // Control: a plain file below the same folder is written.
