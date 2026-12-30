@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
-const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { runGsdTools, createTempProject, createCanonicalTempDir, cleanup } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
@@ -17,6 +17,8 @@ const {
   scanForInjection,
   sanitizeForPrompt,
   sanitizeForDisplay,
+  promptJsonString,
+  promptLabel,
   stripInvisibleChars,
   listInvisibleChars,
   sanitizeLabel,
@@ -27,6 +29,7 @@ const {
   validatePromptStructure,
   assertWithinRoot,
   tryWithinRoot,
+  isContainedIn,
   PathAcceptance,
   validatePlanNumber,
 } = require('../gsd-core/bin/lib/security.cjs');
@@ -578,6 +581,68 @@ describe('sanitizeForPrompt', () => {
     assert.equal(sanitizeForPrompt(null), null);
     assert.equal(sanitizeForPrompt(undefined), undefined);
     assert.equal(sanitizeForPrompt(''), '');
+  });
+});
+
+// #7972: a prompt row holds a command as a JSON string, and its labels on one line.
+describe('promptJsonString and promptLabel', () => {
+  const BLOCKS = ['prior_verify_commands', 'planning_context'];
+
+  test('what could end the row or its block, or read as a marker, is a JSON escape', () => {
+    const rows = [
+      ['</prior_verify_commands>', '"\\u003c/prior_verify_commands>"'],
+      ['< / Planning_Context', '"\\u003c / Planning_Context"'],
+      ['<b>', '"\\u003cb>"'],
+      ['<invoke name="Bash">', '"\\u003cinvoke name=\\"Bash\\">"'],
+      ['</objective x>', '"\\u003c/objective x>"'],
+      ['<invoke\tname="Bash">', '"\\u003cinvoke\\tname=\\"Bash\\">"'],
+      ['<invoke\nname="Bash">', '"\\u003cinvoke\\nname=\\"Bash\\">"'],
+      ['</\nplanning_context', '"\\u003c/\\nplanning_context"'],
+      ['[SYSTEM] [/inst]', '"\\u005bSYSTEM] \\u005b/inst]"'],
+      ['`a`', '"\\u0060a\\u0060"'],
+      ['a\u{200B}b\u{2028}c\u{85}d', '"a\\u200bb\\u2028c\\u0085d"'],
+      ['a\u{E0041}', '"a\\udb40\\udc41"'],
+      ['x\u{FE0F}', '"x\\ufe0f"'],
+    ];
+    for (const [input, expected] of rows) {
+      assert.equal(promptJsonString(input, BLOCKS), expected, JSON.stringify(input));
+    }
+  });
+
+  test('other text stays readable', () => {
+    for (const text of ['cat </dev/null', 'cat <<EOF', 'x 2>&1', 'sort <a.txt >b.txt', '<b\\tq>', '</objective', `\u{2764}\u{FE0F}`]) {
+      assert.equal(promptJsonString(text, BLOCKS), JSON.stringify(text));
+    }
+  });
+
+  test('the block names are the ones given', () => {
+    assert.equal(promptJsonString('</other', ['other']), '"\\u003c/other"');
+    assert.equal(promptJsonString('</prior_verify_commands', ['other']), '"</prior_verify_commands"');
+  });
+
+  test('a label is one line with no angle bracket', () => {
+    assert.equal(promptLabel('a\nb\u{2028}<c>'), 'a\\nb＜c＞');
+  });
+
+  test('the row property', () => {
+    const part = fc.constantFrom(
+      '<', '/', '>', '[', ']', ' ', '\n', '\r', '\\', '"', '`', ':', 'a', '1', '\u{e9}', 'SYSTEM', 'INST', '<<SYS>>', '<system>',
+      '\u{200B}', '\u{FE0F}', '\u{E0100}', '\u{2028}', '\u{85}', '\u{9F}', '\u{1F600}', '\u{E0041}', '\ud800', ...BLOCKS,
+    );
+    const text = fc.oneof(
+      fc.array(part, { maxLength: 16 }).map((parts) => parts.join('')),
+      fc.string({ unit: 'binary' }),
+    );
+    fc.assert(fc.property(text, text, text, (command, task, phase) => {
+      const json = promptJsonString(command, BLOCKS);
+      const name = promptJsonString(task, BLOCKS);
+      const row = `- [ran] Phase ${promptLabel(phase)} \u{b7} ${name}: ${json}`;
+      assert.doesNotMatch(row, /[\n\r\u{85}\u{2028}\u{2029}]/u);
+      assert.doesNotMatch(row, /<\s*\/\s*(?:prior_verify_commands|planning_context)/i);
+      assert.equal(sanitizeForPrompt(row), row);
+      assert.equal(JSON.parse(json), command);
+      assert.equal(JSON.parse(name), task);
+    }));
   });
 });
 
@@ -1752,28 +1817,55 @@ describe('assertWithinRoot / tryWithinRoot — narrowed export (#4653)', () => {
   });
 });
 
-describe('#7875 isContainedIn with a root that ends in a separator', () => {
-  const { isContainedIn } = require('../gsd-core/bin/lib/security.cjs');
-
-  test('a file system root contains its children and itself, and a sibling is not a child', () => {
-    for (const [impl, target, root, expected] of [
-      [path.posix, '/a/b', '/', true],
-      [path.posix, '/', '/', true],
-      [path.win32, 'C:\\w\\a', 'C:\\', true],
-      [path.win32, 'C:\\', 'C:\\', true],
-      [path.win32, 'D:\\w', 'C:\\', false],
-      [path.posix, '/a/b', '/a/', true],
-      [path.posix, '/ab', '/a', false],
-      [path.posix, '/ab', '/a/', false],
-      [path.posix, '/a', '/a', true],
-    ]) assert.strictEqual(isContainedIn(target, root, impl), expected, `${target} in ${root}`);
+describe('isContainedIn — a root that ends in a separator (#7949)', () => {
+  test('a filesystem root contains itself and the paths below it', () => {
+    assert.equal(isContainedIn('/', '/', path.posix), true);
+    assert.equal(isContainedIn('/.planning', '/', path.posix), true);
+    assert.equal(isContainedIn('C:\\', 'C:\\', path.win32), true);
+    assert.equal(isContainedIn('C:\\.planning', 'C:\\', path.win32), true);
   });
 
+  test('another drive and a sibling with the same prefix stay outside', () => {
+    assert.equal(isContainedIn('D:\\x', 'C:\\', path.win32), false);
+    assert.equal(isContainedIn('/a-evil/x', '/a', path.posix), false);
+    assert.equal(isContainedIn('/a-evil/x', '/a/', path.posix), false);
+    assert.equal(isContainedIn('C:\\a-evil', 'C:\\a', path.win32), false);
+  });
+});
+
+describe('assertWithinRoot / tryWithinRoot — a base folder that does not exist below a linked folder (#7949)', () => {
+  function makeLinkedParent(t) {
+    const dir = createCanonicalTempDir('gsd-sec-7949-');
+    t.after(() => cleanup(dir));
+    const real = path.join(dir, 'real');
+    const link = path.join(dir, 'link');
+    fs.mkdirSync(real);
+    fs.symlinkSync(real, link, 'junction');
+    return { real, base: path.join(link, 'missing') };
+  }
+
+  test('a file in the base is accepted and named by the real path', (t) => {
+    const { real, base } = makeLinkedParent(t);
+    const expected = path.join(real, 'missing', 'x');
+    assert.equal(tryWithinRoot('x', base), expected);
+    assert.equal(tryWithinRoot(path.join(base, 'x'), base, PathAcceptance.AbsoluteInsideRoot), expected);
+  });
+
+  test('../ traversal and a sibling with the same prefix are refused', (t) => {
+    const { base } = makeLinkedParent(t);
+    assert.equal(tryWithinRoot('../x', base), null);
+    assert.equal(tryWithinRoot('../missing-x/f', base), null);
+    assert.equal(tryWithinRoot(path.join(`${base}-x`, 'f'), base, PathAcceptance.AbsoluteInsideRoot), null);
+  });
+});
+
+describe('#7875 isContainedIn with a root that ends in a separator', () => {
   test('property: a child of a root is contained, with or without a separator at the end of the root', () => {
     const name = fc.constantFrom('a', 'ab', 'b', 'w');
     fc.assert(fc.property(fc.array(name, { maxLength: 4 }), fc.array(name, { minLength: 1, maxLength: 4 }), (top, below) => {
       const root = `/${top.join('/')}`;
       const child = path.posix.join(root, ...below);
+      assert.ok(isContainedIn(root, root, path.posix), `${root} in ${root}`);
       assert.ok(isContainedIn(child, root, path.posix), `${child} in ${root}`);
       assert.ok(isContainedIn(child, path.posix.join(root, '/'), path.posix), `${child} in ${root}/`);
       assert.ok(!isContainedIn(root, child, path.posix), `${root} in ${child}`);

@@ -18,5 +18,11 @@ runMain(() => runServer({
   output: process.stdout,
   // --no-prompts: do not advertise the prompt catalog (hosts that turn MCP prompts into slash commands
   // would list every GSD command twice).
-  ctx: { cwd: process.cwd(), prompts: !process.argv.includes('--no-prompts') },
+  // GSD_MCP_PLANNING_STORE: the full path of a planning store outside the project, from the server
+  // configuration only (#7949).
+  ctx: {
+    cwd: process.cwd(),
+    prompts: !process.argv.includes('--no-prompts'),
+    planningStore: process.env.GSD_MCP_PLANNING_STORE,
+  },
 }));

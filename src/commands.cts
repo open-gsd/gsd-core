@@ -17,7 +17,7 @@ import { commitTimeoutMs } from './git-commit-timeout.cjs';
 import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
-import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, PathAcceptance } from './security.cjs';
+import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -2096,23 +2096,6 @@ function commitRefusal(
       return p;
     }
   };
-  // Nearest existing ancestor directory of an absolute path, realpath'd, with
-  // the not-yet-existing remainder re-appended (macOS /var <-> /private/var,
-  // Windows 8.3 short names like RUNNER~1).
-  const canonicalAbsolute = (abs: string): string => {
-    const rest: string[] = [path.basename(abs)];
-    let ancestor = path.dirname(abs);
-    for (;;) {
-      try {
-        return path.join(fs.realpathSync.native(ancestor), ...rest);
-      } catch {
-        const parent = path.dirname(ancestor);
-        if (parent === ancestor) return abs;
-        rest.unshift(path.basename(ancestor));
-        ancestor = parent;
-      }
-    }
-  };
   const norm = (p: string): string => {
     const slashed = p.replace(/\\/g, '/');
     return process.platform === 'win32' ? slashed.toLowerCase() : slashed;
@@ -2124,7 +2107,7 @@ function commitRefusal(
   const targets = declared.length > 0 ? declared : ['.planning/'];
   // Lexical against the canonical cwd: a `.planning` symlink component is not followed.
   const resolveTarget = (t: string): string =>
-    path.isAbsolute(t) ? canonicalAbsolute(path.resolve(t)) : path.resolve(realCwd, t);
+    path.isAbsolute(t) ? resolveThroughAncestor(path.resolve(t), fs.realpathSync.native) : path.resolve(realCwd, t);
   const escaping = !inside(realCwd, worktreeRoot)
     ? realCwd
     : targets.map(resolveTarget).find((abs) => !inside(abs, worktreeRoot));

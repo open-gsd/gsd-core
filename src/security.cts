@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { escapeRegex } from './pattern.cjs';
 
 // ─── Path Traversal Prevention ──────────────────────────────────────────────
 
@@ -50,7 +51,7 @@ export function isContainedIn(
   pathImpl: { sep: string } = path,
 ): boolean {
   if (resolvedTarget === resolvedRoot) return true;
-  // A file system root ends in a separator already (`/`, `C:\`).
+  // A filesystem root (`/`, `C:\`) already ends in the separator.
   const prefix = resolvedRoot.endsWith(pathImpl.sep) ? resolvedRoot : resolvedRoot + pathImpl.sep;
   return (resolvedTarget + pathImpl.sep).startsWith(prefix); // allow-handrolled-containment: this IS the canonical comparison every other site routes through
 }
@@ -61,6 +62,31 @@ export function isContainedIn(
  */
 export function realPathOf(file: string, platform: NodeJS.Platform = process.platform, fsImpl: Pick<typeof fs, 'realpathSync'> = fs): string {
   return platform === 'win32' ? fsImpl.realpathSync.native(file) : fsImpl.realpathSync(file);
+}
+
+/**
+ * A resolved path named through the real path of its nearest ancestor that exists, with the segments below that
+ * ancestor re-appended. The last segment is never followed. Two paths named this way cannot differ because of a
+ * link above a missing folder (macOS `/var` -> `/private/var`), however many leading folders are missing.
+ * `realpath` selects the form: `fs.realpathSync.native` also gives the letter case and long names the disk holds.
+ */
+export function resolveThroughAncestor(
+  missingPath: string,
+  realpath: (p: string) => string = fs.realpathSync,
+): string {
+  let ancestor = path.dirname(missingPath);
+  const remainder: string[] = [path.basename(missingPath)];
+  for (;;) {
+    try {
+      return path.join(realpath(ancestor), ...remainder);
+    } catch {
+      const parent = path.dirname(ancestor);
+      // No ancestor exists, not even the filesystem root: keep the path as it is.
+      if (parent === ancestor) return missingPath;
+      remainder.unshift(path.basename(ancestor));
+      ancestor = parent;
+    }
+  }
 }
 
 /**
@@ -82,7 +108,7 @@ export function validatePath(filePath: unknown, baseDir: unknown, opts: { allowA
   try {
     resolvedBase = realpath(path.resolve(baseDir));
   } catch {
-    resolvedBase = path.resolve(baseDir);
+    resolvedBase = resolveThroughAncestor(path.resolve(baseDir), realpath);
   }
   let resolvedPath: string;
   if (path.isAbsolute(filePath)) {
@@ -115,32 +141,7 @@ export function validatePath(filePath: unknown, baseDir: unknown, opts: { allowA
       // lstat also threw — resolvedPath (and its would-be link) genuinely
       // doesn't exist. Fall through to ancestor resolution below.
     }
-    // Walk up to the nearest ancestor that exists and realpath THAT, then
-    // re-append the remaining (not-yet-created) segments. This canonicalizes
-    // resolvedPath the same way resolvedBase was canonicalized above,
-    // regardless of how many leading directories are missing — a single
-    // parent-only check would leave resolvedPath un-canonicalized whenever
-    // the parent is also missing, which breaks the startsWith comparison
-    // below on any non-canonical cwd (e.g. macOS /var/... vs
-    // /private/var/...).
-    let ancestor = path.dirname(resolvedPath);
-    const remainder: string[] = [path.basename(resolvedPath)];
-    for (;;) {
-      try {
-        const realAncestor = realpath(ancestor);
-        resolvedPath = path.join(realAncestor, ...remainder);
-        break;
-      } catch {
-        const parent = path.dirname(ancestor);
-        if (parent === ancestor) {
-          // Reached filesystem root without finding an existing ancestor —
-          // keep resolvedPath as-is.
-          break;
-        }
-        remainder.unshift(path.basename(ancestor));
-        ancestor = parent;
-      }
-    }
+    resolvedPath = resolveThroughAncestor(resolvedPath, realpath);
   }
   if (!isContainedIn(resolvedPath, resolvedBase)) {
     return {
@@ -604,6 +605,43 @@ export function sanitizeForPrompt(text: unknown): string {
   sanitized = sanitized.replace(/<<\/?\s*SYS\s*>>/gi, '«SYS-TEXT»');
 
   return sanitized;
+}
+
+/** JSON `\uXXXX` escapes, one for each UTF-16 code unit of `match`. */
+function jsonEscapes(match: string): string {
+  return match.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+}
+
+/**
+ * `text` as a JSON string for one line inside the tagged blocks `closingBlockNames`;
+ * `JSON.parse` gives `text` back, and `sanitizeForPrompt` leaves it as it is. On top of
+ * `JSON.stringify`, a `\uXXXX` escape replaces each backtick, U+0085, U+2028, U+2029, each
+ * character that `stripInvisibleChars` removes, the `[` of a `[SYSTEM]` or `[INST]` marker
+ * or its closing form, and the `<` of:
+ * - a tag: `<`, blanks, optional `/`, blanks, a name, then blanks and `>`, or a blank, text
+ *   without `<` and `>`, and `>` (so also a redirect of this form);
+ * - `<`, blanks, `/`, blanks, a block name, in any letter case, with or without `>`.
+ * Blanks are optional. A blank is white space or an escape `\t`, `\n`, `\f` or `\r` of
+ * the result; a backslash of `text` is `\\` there, so it starts no blank.
+ */
+export function promptJsonString(text: string, closingBlockNames: readonly string[]): string {
+  const blockNames = closingBlockNames.map((name) => escapeRegex(name)).join('|');
+  // The two forms of a blank start differently, so each pattern stays linear.
+  const blank = '(?:\\s|\\\\[tnfr])';
+  return JSON.stringify(text)
+    // Invisible characters first: the variation selector rules look at what is then before a selector.
+    .replace(new RegExp(`${INVISIBLE_CHAR_PATTERN}|\\u0085`, 'gu'), (match: string, flag: string | undefined) => flag ?? jsonEscapes(match))
+    .replace(new RegExp(`${STRAY_VARIATION_SELECTOR_PATTERN}|(?<=\\\\u[0-9a-f]{4})[\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]+`, 'gu'), jsonEscapes)
+    .replace(/`/g, jsonEscapes)
+    .replace(new RegExp(`<(?=${blank}*(?:/${blank}*)?[A-Za-z][A-Za-z0-9_:-]*(?:${blank}*>|${blank}[^<>]*>))`, 'g'), jsonEscapes)
+    .replace(new RegExp(`<(?=${blank}*/${blank}*(?:${blockNames}))`, 'gi'), jsonEscapes)
+    .replace(/\[(?=\/?(?:SYSTEM|INST)\])/gi, jsonEscapes);
+}
+
+/** `text` as a one-line label of a prompt row, with full-width angle brackets, so it holds no tag. */
+export function promptLabel(text: string): string {
+  // The space stands for the one before the label in the row: a variation selector needs what is before it.
+  return sanitizeForPrompt(` ${sanitizeLabel(text)}`).slice(1).replace(/</g, '＜').replace(/>/g, '＞');
 }
 
 /**

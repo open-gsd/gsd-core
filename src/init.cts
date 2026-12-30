@@ -56,7 +56,7 @@ import { readRecordedPlanTotal } from './state-transition.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveReportedRuntime } from './host-runtime-detection.cjs';
 import { advisorNoticeFor } from './session-advisor.cjs';
-import { tryWithinRoot, loadTrustedGlobalRoots, sanitizeForPrompt, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, loadTrustedGlobalRoots, sanitizeForPrompt, promptJsonString, promptLabel, PathAcceptance } from './security.cjs';
 import { getGlobalSkillDir, getGlobalSkillDisplayPath, getGlobalSkillsBase, getGlobalConfigDir } from './runtime-homes.cjs';
 import { resolveRuntimeNameFromCandidates, UnknownRuntimeError } from './runtime-name-policy.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
@@ -1458,7 +1458,16 @@ function cmdInitPlanPhase(
         beforePhase: phaseNumberPlan,
         tracker: taskContentResolution.createTrackerResolver(ctx),
       });
-      priorVerifyCommands = harvest.commands;
+      // The planner prompt prints each `prompt_row` inside its tagged blocks. `command` stays as read, because the
+      // plan check compares with it, and so does `plan`, a path that no row holds.
+      priorVerifyCommands = harvest.commands.map((entry) => {
+        const phase = promptLabel(entry.phase);
+        const task = promptLabel(entry.task);
+        // In the row the task name is a JSON string too, so that no name reads as the command, which is last.
+        const blocks = ['prior_verify_commands', 'planning_context'];
+        const prompt_row = `- [${entry.ran ? 'ran' : 'not run'}] Phase ${phase} · ${promptJsonString(entry.task, blocks)}: ${promptJsonString(entry.command, blocks)}`;
+        return { ...entry, phase, task, prompt_row };
+      });
       priorVerifyReadError = harvest.readError;
     }
   } catch (err) {

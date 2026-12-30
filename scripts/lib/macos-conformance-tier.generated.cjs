@@ -153,6 +153,7 @@ module.exports = {
   "tests/graphify-visualization.test.cjs",
   "tests/gsd-agent-isolation-guard.test.cjs",
   "tests/gsd-hook-call.test.cjs",
+  "tests/gsd-mcp-server-bin.test.cjs",
   "tests/gsd-mcp-server.test.cjs",
   "tests/gsd-path-export-hook.process.test.cjs",
   "tests/gsd-path-export-hook.test.cjs",
