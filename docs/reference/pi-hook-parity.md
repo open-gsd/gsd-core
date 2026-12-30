@@ -26,7 +26,7 @@ Pi inputs the bridge maps to the Claude shape the hook scripts read:
 
 ## Fail-open, and where it fails closed
 
-Pi blocks a tool whose `tool_call` handler throws, so the bridge never throws. A missing hook script, unreadable JSON or an unexpected input allow the call. A hook blocks only by exiting 2 or printing `{"decision":"block","reason":"..."}`. A hook gives an answer when it exits 2, exits 0 with no time limit, or prints a block. All other results are no answer, and the call continues, except for the cases below. Examples are no exit status, an exit status other than 0 and 2, and a call that throws. The bridge reports each such hook one time on stderr, with the cause. A missing Node or bash is also reported one time, because that guard did not run.
+Pi blocks a tool whose `tool_call` handler throws, so the bridge never throws. A missing hook script, unreadable JSON or an unexpected input allow the call. A hook blocks only by exiting 2 or printing `{"decision":"block","reason":"..."}`. A hook gives an answer when it exits 2, exits 0 with no time limit, or prints a block. All other results are no answer, and the call continues, except for the cases below. Examples are no exit status, an exit status other than 0 and 2, and a call that throws. The bridge reports each such hook one time on stderr, with the cause. In a tool call, the bridge shows a time limit in the result or in the refusal, and not on stderr. A missing Node or bash is also reported one time, because that guard did not run.
 
 Three cases refuse instead of allowing, because an allow would be a bypass:
 

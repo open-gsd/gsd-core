@@ -19,7 +19,7 @@ On Windows, the OpenCode and Kilo plugins start a hook only with a full program 
 
 The OpenCode and Kilo plugins read at most 8 MiB of output from a hook. If a hook prints more, the plugins refuse the call. A hook gives an answer when it exits 2, exits 0 with no time limit, or prints a block. A block always holds. For a hook that runs after the tool, a refusal shows as an error from the plugin, because the tool already ran.
 
-All other results are no answer. Examples are no exit status, an exit status other than 0 and 2, and a call that throws. If `gsd-secret-read-guard.js` reaches its time limit and gives no block, the plugins refuse the call. In all other cases of no answer, the call continues, and the plugin reports the hook one time with the cause.
+All other results are no answer. Examples are no exit status, an exit status other than 0 and 2, and a call that throws. If `gsd-secret-read-guard.js` reaches its time limit and gives no block, the plugins refuse the call. In all other cases of no answer, the call continues, and the plugin reports the hook one time with the cause. If the JavaScript runtime does not start, one message is for all hooks.
 
 Installed agents carry a `permission:` block that denies the tools their Claude `tools:` allowlist leaves out (and any
 `disallowedTools:`); allowed tools keep your own configured default, and MCP tool entries are not restricted. An agent
