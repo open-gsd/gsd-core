@@ -36,8 +36,12 @@ Use absolute paths:
 ```
 
 A global install for OpenCode, Antigravity or Augment Code writes this form of
-the entry, with the absolute path of `node`. Each install replaces an entry that
-GSD wrote. It does not change an entry that you wrote or edited.
+the entry, with the absolute path of `node`.
+
+Each install refreshes a `gsd` entry that has a form that GSD writes. It does so
+also if you wrote that entry. Thus give an entry of your own another name than
+`gsd`, for example `gsd-mine`. Do this for the package form and for a source
+checkout. An install does not change a `gsd` entry of a different form.
 
 If the host has no GSD install, use the package with `npx`:
 
@@ -190,8 +194,9 @@ rather than a real marker.
 
 ### The catalog of the installed server
 
-A runtime keeps the GSD commands as its own files. Its configuration folder has
-no `commands/gsd` folder. Thus the installed server lists no
+The server reads the commands from `commands/gsd` next to `gsd-core/`. An
+install has no commands there, because its copies are in
+`gsd-core/commands/gsd`. Thus the installed server lists no
 `gsd://commands/*` resources and no prompts. Workflow resources, reference
 resources and the three tools are available. To get the commands over MCP too,
 use the package form.

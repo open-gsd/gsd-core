@@ -132,7 +132,7 @@ else
 fi
 ```
 
-No dev server: code-only audit (Tailwind classes, generic labels, state handling); say screenshots were not captured. The block's last line is its outcome: `captured`, `PARTIAL` or `NOT captured`. Record `captured` only for the first; otherwise name the failed captures and score the visual pillars without them.
+No dev server: code-only audit (Tailwind classes, generic labels, state handling). Say screenshots were not captured. The block's last line is its outcome: `captured`, `PARTIAL` or `NOT captured`. Record `captured` only for the first. Otherwise name the failed captures and score the visual pillars without them.
 
 <!-- gsd:ui-interaction-capture -->
 
@@ -279,7 +279,7 @@ CDT_BASH
 fi
 ```
 
-`wait_for` is MCP-only: to let a state settle, poll `cdt "$CDT_T_STEP" evaluate_script "() => document.readyState" --pageId "$PAGE_ID"` for `complete`. The driver is Chromium-only; Firefox and WebKit stay on `npx playwright screenshot -b firefox|webkit`.
+`wait_for` is MCP-only: to let a state settle, poll `cdt "$CDT_T_STEP" evaluate_script "() => document.readyState" --pageId "$PAGE_ID"` for `complete`. The driver is Chromium-only. Firefox and WebKit stay on `npx playwright screenshot -b firefox|webkit`.
 
 Put the text after `Interaction capture:` in the report's `**Interaction captures:**` field. **Never report an interaction state you did not capture** — key off or section skipped, interaction findings are code-derived and say so.
 
@@ -511,7 +511,7 @@ Run the gitignore gate from `<gitignore_gate>`. This MUST happen before step 3.
 
 ## Step 3: Detect Dev Server and Capture Screenshots
 
-Run `<screenshot_approach>`; record its outcome line. Then run its interaction-capture section with `INTERACTION_CAPTURE` set from `<config>`'s `interaction_capture`, and record its status verbatim.
+Run `<screenshot_approach>`. Record its outcome line. Then run its interaction-capture section with `INTERACTION_CAPTURE` set from `<config>`'s `interaction_capture`, and record its status verbatim.
 
 ## Step 4: Scan Implemented Files
 
@@ -533,7 +533,7 @@ For each of the 6 pillars:
 
 ## Step 6: Registry Safety Audit
 
-Run `<registry_audit>`; it says when it applies.
+Run `<registry_audit>`. It says when it applies.
 
 ## Step 7: Write UI-REVIEW.md
 
