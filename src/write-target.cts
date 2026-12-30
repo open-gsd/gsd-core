@@ -98,10 +98,12 @@ export interface WriteTargetEnv {
 const STANDARD_STREAMS = new Set(['/dev/stdout', '/dev/stderr', '/dev/null']);
 const WINDOWS_NUL = /^(\\\\\.\\)?nul$/i;
 const SETTINGS_NAMES = new Set(['settings.json', 'settings.local.json', 'managed-settings.json']);
-const RUNTIME_FOLDERS = new Set(['hooks', 'agents', 'commands', 'skills', 'plugins', 'extensions']);
+// A runtime loads code from these too. The registry declares the folders that the installer fills.
+const CODE_FOLDERS = ['hooks', 'plugins', 'extensions'];
 // The registry declares no MCP server file, and a runtime starts the programs that one in its folder names.
-// Hermes names them in `config.yaml`.
-const MCP_NAMES = ['mcp.json', '.mcp.json', 'mcp_config.json', 'mcp-config.json', 'config.yaml', 'config.yml'];
+const MCP_NAMES = ['mcp.json', '.mcp.json', 'mcp_config.json', 'mcp-config.json'];
+// Hermes names its MCP servers in this file, directly in its folder.
+const DIRECT_SETTINGS_NAME = 'config.yaml';
 const PROFILE_FILE = ['gsd-core', 'USER-PROFILE.md'];
 const SNAPSHOT_FILE = '.last-build-snapshot.json';
 const PROJECT_MANIFESTS = [
@@ -136,24 +138,33 @@ interface SettingsNames {
   readonly inFolder: ReadonlySet<string>;
   /** The names that are one directly in a project root too. */
   readonly inRoot: ReadonlySet<string>;
+  /** The folders of a configuration folder that hold programs or instructions of the runtime. */
+  readonly folders: ReadonlySet<string>;
 }
 
 let settingsNames: SettingsNames | null = null;
 
-/** The settings files of each runtime, derived from the surfaces that the registry declares. */
+/** The settings files and program folders of each runtime, derived from what the registry declares. */
 function runtimeSettingsNames(): SettingsNames {
   if (settingsNames !== null) return settingsNames;
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7875: loaded on the first guarded write only; stays while it is lazy
   const { runtimes } = require('./capability-registry.cjs') as {
-    runtimes: Record<string, { runtime?: { hooksSurface?: string; installSurface?: string; permissionWriter?: string | null } }>;
+    runtimes: Record<string, { runtime?: {
+      hooksSurface?: string; installSurface?: string; permissionWriter?: string | null;
+      artifactLayout?: Record<string, ReadonlyArray<{ destSubpath: string }> | undefined>;
+    } }>;
   };
   const inFolder = new Set([...SETTINGS_NAMES, ...MCP_NAMES]);
   // `.mcp.json` is the MCP server file of a project.
   const inRoot = new Set(['.mcp.json']);
+  const folders = new Set(CODE_FOLDERS);
   for (const { runtime = {} } of Object.values(runtimes)) {
     const surfaces = [runtime.hooksSurface ?? '', runtime.installSurface ?? ''];
     if (surfaces.some((s) => s.endsWith('-hooks-json'))) inFolder.add('hooks.json');
     if (surfaces.some((s) => s.endsWith('-toml'))) inFolder.add('config.toml');
+    for (const { destSubpath } of Object.values(runtime.artifactLayout ?? {}).flatMap((entries) => entries ?? [])) {
+      folders.add(destSubpath.split('/')[0].toLowerCase());
+    }
     if (runtime.permissionWriter) {
       for (const name of [`${runtime.permissionWriter}.json`, `${runtime.permissionWriter}.jsonc`]) {
         inFolder.add(name);
@@ -161,7 +172,7 @@ function runtimeSettingsNames(): SettingsNames {
       }
     }
   }
-  settingsNames = { inFolder, inRoot };
+  settingsNames = { inFolder, inRoot, folders };
   return settingsNames;
 }
 
@@ -186,7 +197,8 @@ function protectedReason(resolved: string, env: WriteTargetEnv): RefusalReason |
     if (dir.length < parts.length && dir.every((part, i) => part === parts[i])) inside.push(dir.length);
   }
   if (inside.length > 0 && settings.inFolder.has(base)) return 'settings_file';
-  if (inside.some((i) => RUNTIME_FOLDERS.has(parts[i] ?? ''))) return 'runtime_folder';
+  if (base === DIRECT_SETTINGS_NAME && inside.includes(parts.length - 1)) return 'settings_file';
+  if (inside.some((i) => settings.folders.has(parts[i] ?? ''))) return 'runtime_folder';
   return null;
 }
 

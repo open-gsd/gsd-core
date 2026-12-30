@@ -278,6 +278,6 @@ The sixth review changed these limits.
 The seventh review changed these limits.
 
 - `gsd_exec` runs each `gsd_run` verb, with any path.
-- The settings files and MCP server files that `docs/explanation/security-model.md` lists are protected places. The `plugins` and `extensions` folders of a runtime are too.
+- The settings files and MCP server files that `docs/explanation/security-model.md` lists are protected places. The `plugins` and `extensions` folders and each folder that the installer fills for a runtime are too.
 - `uat complete-session` takes only a UAT file.
 - Under `gsd_run`, `review-lane invoke` and `review-lane dispatch-step` need `--run-dir`.

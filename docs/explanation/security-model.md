@@ -509,14 +509,18 @@ The link checks do not apply to the global scope, so your own links there work.
 planning store, as it does for `--cwd`.
 
 For a place that the caller names, `gsd_run` refuses a `.git` folder and a
-settings file. It also refuses the `hooks`, `agents`, `commands`, `skills`,
-`plugins` and `extensions` folders in a configuration folder of a runtime. These are settings files:
+settings file. In a configuration folder of a runtime, it also refuses the
+`hooks`, `plugins` and `extensions` folders. There it refuses too each folder that
+the installer fills for a runtime: `agents`, `command`, `commands`, `skills` and
+`workflows`. A project below such a folder is not an exception. For example, use
+`gsd_exec` for a project in `~/.claude/plugins`. These are settings files:
 
 - `.claude.json`, in each folder.
 - In a configuration folder of a runtime: `settings.json`, `settings.local.json`
   and `managed-settings.json`.
 - In such a folder also the MCP server files `mcp.json`, `.mcp.json`,
-  `mcp_config.json`, `mcp-config.json`, `config.yaml` and `config.yml`.
+  `mcp_config.json` and `mcp-config.json`.
+- `config.yaml` directly in such a folder.
 - In such a folder also `hooks.json`, `config.toml` and the permission files of
   the runtimes that use them.
 - `mcp.json` directly in a `.vscode` folder.
