@@ -778,6 +778,8 @@ describe('#7875 a linked planning folder that git tracks', () => {
     assert.ok(fs.existsSync(path.join(store, 'profile.md')));
   });
 
+  // For a file system that ignores case, which the macOS lane runs. On Linux the row skips itself, and
+  // the unit row `git compares the name of the planning folder without its case` holds the comparison.
   test('is refused when the tracked name differs by case', { skip: POSIX_ONLY }, (t) => {
     const { box, store } = linked();
     fs.renameSync(path.join(box.cwd, '.planning'), path.join(box.cwd, '.Planning'));
