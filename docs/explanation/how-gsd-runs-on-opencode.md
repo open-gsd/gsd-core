@@ -17,6 +17,8 @@ OpenCode 1.x is deprecated for GSD: bug fixes only until **2026-12-31**. The ins
 
 On Windows, the OpenCode and Kilo plugins start a hook only with a full program path. A drive-letter path or a UNC path is used as it is. A program name with no folder is found in the `PATH` entries that start with a drive letter. For all other values, the hook does not run, and the plugin reports it. The 2.x status line uses the same rule. If it finds no program, the line is empty.
 
+The OpenCode and Kilo plugins read at most 8 MiB of output from a hook. If a hook prints more, the plugins refuse the call. When a hook gives an exit status, its status and output are the result, also beside a spawn error.
+
 Installed agents carry a `permission:` block that denies the tools their Claude `tools:` allowlist leaves out (and any
 `disallowedTools:`); allowed tools keep your own configured default, and MCP tool entries are not restricted. An agent
 with neither key inherits everything. `effort sync` keeps the effort in `variant:` on 1.x and in the `#variant` suffix of

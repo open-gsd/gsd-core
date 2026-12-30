@@ -26,13 +26,13 @@ Pi inputs the bridge maps to the Claude shape the hook scripts read:
 
 ## Fail-open, and where it fails closed
 
-Pi blocks a tool whose `tool_call` handler throws, so the bridge never throws. A missing hook script, a spawn error, unreadable JSON or an unexpected input allow the call; a missing Node or bash is reported once on stderr because that guard did not run. A hook blocks only by exiting 2 or printing `{"decision":"block","reason":"..."}`.
+Pi blocks a tool whose `tool_call` handler throws, so the bridge never throws. A missing hook script, unreadable JSON or an unexpected input allow the call. A spawn error with no exit status also allows the call. A missing Node or bash is reported once on stderr because that guard did not run. A hook blocks only by exiting 2 or printing `{"decision":"block","reason":"..."}`. When a hook gives an exit status, its status and output are the result, also beside a spawn error.
 
 Three cases refuse instead of allowing, because an allow would be a bypass:
 
 - A mapped tool call with a field that is longer than 1,048,576 characters does not start, and no hook runs. The reason names the Pi tool, the field and the limit. Split the input into smaller calls. A check that cannot read the input also refuses the call.
 - A hook whose output exceeds 8 MiB (a guard echoes the offending path, which a model controls) blocks the call.
-- `gsd-secret-read-guard.js` timing out blocks the call. Any other hook timing out allows it and adds an advisory to the result saying the check did not run.
+- `gsd-secret-read-guard.js` timing out blocks the call. Any other hook timing out allows it and adds an advisory to the result saying the check did not run. A hook that already answered with a block keeps its block and its reason.
 
 Hook text that reaches the model (advisories and block reasons) has control characters replaced and is cut at 4000 characters.
 
