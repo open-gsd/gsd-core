@@ -550,13 +550,81 @@ const updateSame = (dir, extra) => lifecycle.upgradeCapability('./e', {
   _resolve: fakeResolve(execCap('e', '2.0.0')), ...extra,
 });
 
-/** A consent record for the bundle of `e` that is on disk now. */
-function recordConsentFor(dir, home) {
+/** A consent record for the bundle of `e` that is on disk now, from `source`. */
+function recordConsentFor(dir, home, source = './e') {
   require('../gsd-core/bin/lib/capability-consent.cjs').recordProjectConsent({
     gsdHome: home, projectRoot: fs.realpathSync(dir), id: 'e', integrity: '', disclosureSignature: 's',
-    contentHash: installedContentHash(dir, 'e'),
+    contentHash: installedContentHash(dir, 'e'), source,
   });
 }
+
+// ── #7875: in a project, an update asks for a source that this machine did not accept ──
+
+const recordOf = (home, dir) => require('../gsd-core/bin/lib/capability-consent.cjs')
+  .readConsentStore(home).records[`${fs.realpathSync(dir)}\0e`];
+
+/** `e` 1.0.0 as the user of this machine installed it from `./e`. */
+async function accepted() {
+  const dir = runtime();
+  const home = runtime();
+  const made = await lifecycle.installCapability('./e', {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true,
+    sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '1.0.0')),
+  });
+  assert.strictEqual(made.status, 'installed');
+  return { dir, home };
+}
+
+/** Updates `e` from `spec`, as the command does with the source that the ledger names. */
+const updateFrom = (spec, extra) => lifecycle.upgradeCapability(spec, {
+  hostVersion: '1.6.0', sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '2.0.0')), ...extra,
+});
+
+test('install, project scope: the consent record holds the source', async () => {
+  const { dir, home } = await accepted();
+
+  assert.strictEqual(recordOf(home, dir).source, './e');
+});
+
+test('upgrade, project scope: a source other than the accepted one asks, and nothing changes', async () => {
+  const { dir, home } = await accepted();
+  const before = [treeOf(dir), treeOf(home)];
+
+  const res = await updateFrom('./other', { runtimeDir: dir, scope: 'project', consentStoreDir: home });
+
+  assert.strictEqual(res.status, 'aborted');
+  assert.strictEqual(res.source, './other');
+  assert.strictEqual(res.sourceAccepted, false);
+  assert.deepStrictEqual([treeOf(dir), treeOf(home)], before);
+});
+
+// Control.
+test('upgrade, project scope: the accepted source is updated without a question', async () => {
+  const { dir, home } = await accepted();
+
+  const res = await updateFrom('./e', { runtimeDir: dir, scope: 'project', consentStoreDir: home });
+
+  assert.strictEqual(res.status, 'upgraded');
+  assert.strictEqual(recordOf(home, dir).source, './e');
+});
+
+test('upgrade, project scope: a record without a source asks once, and the next record holds it', async () => {
+  const dir = await carried();
+  const home = runtime();
+  recordConsentFor(dir, home, ''); // an empty source is not written
+  const opts = { runtimeDir: dir, scope: 'project', consentStoreDir: home };
+
+  assert.strictEqual((await updateFrom('./e', opts)).status, 'aborted');
+  assert.strictEqual((await updateFrom('./e', { ...opts, consentGranted: true })).status, 'upgraded');
+  assert.strictEqual(recordOf(home, dir).source, './e');
+});
+
+// Control.
+test('upgrade, global scope: another source is updated as before', async () => {
+  const dir = await carried();
+
+  assert.strictEqual((await updateFrom('./other', { runtimeDir: dir, scope: 'global' })).status, 'upgraded');
+});
 
 for (const [name, extraOf] of [
   ['no consent store', () => ({ scope: 'project' })],
