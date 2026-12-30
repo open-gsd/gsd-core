@@ -137,7 +137,9 @@ describe('frontmatter set', () => {
   });
 
   test('returns error for missing file', () => {
-    const result = runGsdTools('frontmatter set /nonexistent/file.md --field phase --value "01"');
+    // #7875: a missing file in a place that `gsd_run` writes; a path such as /nonexistent needs `gsd_exec`.
+    const missing = `${writeTempFile('x')}.missing.md`;
+    const result = runGsdTools(['frontmatter', 'set', missing, '--field', 'phase', '--value', '01']);
     assert.ok(result.success, 'Command should exit 0 with error JSON');
     const parsed = JSON.parse(result.output);
     assert.ok(parsed.error, 'Should have error field');
@@ -195,7 +197,9 @@ describe('frontmatter merge', () => {
   });
 
   test('returns error for missing file', () => {
-    const result = runGsdTools(`frontmatter merge /nonexistent/file.md --data '{"phase":"01"}'`);
+    // #7875: a missing file in a place that `gsd_run` writes; a path such as /nonexistent needs `gsd_exec`.
+    const missing = `${writeTempFile('x')}.missing.md`;
+    const result = runGsdTools(['frontmatter', 'merge', missing, '--data', '{"phase":"01"}']);
     assert.ok(result.success, 'Command should exit 0 with error JSON');
     const parsed = JSON.parse(result.output);
     assert.ok(parsed.error, 'Should have error field');

@@ -16,7 +16,7 @@ had in fact negotiated.
 From the caller: `RUNTIME`.
 
 Run this in the dispatch site's config-gate step, right after `RUNTIME` / `USE_WORKTREES` are
-read. It requires `gsd_run` to be defined (the standard shim preamble).
+read.
 
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 

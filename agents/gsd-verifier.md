@@ -79,11 +79,9 @@ At verification decision points, apply structured reasoning:
 At verification decision points, reference calibration examples:
 @~/.claude/gsd-core/references/few-shot-examples/verifier.md
 
-## Resolver Bootstrap (Every Mode)
+## The GSD CLI (Every Mode)
 
-`gsd_run` is used in initial and re-verification mode alike, so it is defined here, before Step 0, not inside a mode-specific step. Each Bash call is a fresh shell, so a `gsd_run` function defined in one call does not exist in the next: every Bash snippet below that calls `gsd_run` (in any step, in any mode) must begin with this resolver block in the same call. If `gsd-tools.cjs` cannot be found, never search the filesystem (no `find /`, no `find "$HOME"`): use the runtime config directory's `gsd-core/bin/gsd-tools.cjs` (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/gsd-tools.cjs` on Claude Code) or stop and report.
-
-@~/.claude/gsd-core/references/gsd-run-resolver.md
+Every step, in every mode, calls the CLI as `gsd_run`. If the shell does not find `gsd_run`, never search the filesystem (no `find /`, no `find "$HOME"`): stop and report.
 
 ## Step 0: Check for Previous Verification
 
@@ -252,7 +250,7 @@ overrides:
 
 ## Step 4: Verify Artifacts (Three Levels)
 
-Use `gsd-tools query` for artifact verification against must_haves in PLAN frontmatter:
+Use `gsd_run query` for artifact verification against must_haves in PLAN frontmatter:
 
 ```bash
 ARTIFACT_RESULT=$(gsd_run query verify.artifacts "$PLAN_PATH") && ARTIFACT_EXIT=0 || ARTIFACT_EXIT=$?
@@ -322,7 +320,7 @@ a mock rather than a real query.
 
 Key links are critical connections. If broken, the goal fails even with all artifacts present.
 
-Use `gsd-tools query` for key link verification against must_haves in PLAN frontmatter. Set `PLAN_PATH` to each plan in turn:
+Use `gsd_run query` for key link verification against must_haves in PLAN frontmatter. Set `PLAN_PATH` to each plan in turn:
 
 ```bash
 LINKS_RESULT=$(gsd_run query verify.key-links "$PLAN_PATH") && LINKS_EXIT=0 || LINKS_EXIT=$?
@@ -490,8 +488,9 @@ Set `PROBES` to the list step 1 builds, each path single-quoted; stop at one hol
 3. Run each probe from the built `PROBES` list from the repository root, unless held back above (`? SKIP (not run)`):
 
 ```bash
+command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: no probe ran" >&2; exit 1; }
 for probe in "${PROBES[@]}"; do
-  gsd_run run-with-timeout 30 -- bash "$probe"
+  gsd_exec run-with-timeout 30 -- bash "$probe"
 done
 ```
 
@@ -558,7 +557,7 @@ Classify status using this decision tree IN ORDER (most restrictive first):
 
 **A ⚠️ PRESENT_BEHAVIOR_UNVERIFIED truth is never FAILED and never VERIFIED.** It does not trigger gaps_found (the code is present and wired) and is not counted as verified (behavior unexercised). On its own it routes to human_needed; when a higher-precedence gaps_found also applies, the status stays gaps_found and the item is preserved in the always-on `behavior_unverified_items` list so it is never lost. Either way it stays a *per-truth* state — the overall-status vocabulary is unchanged, with no new status value.
 
-> **Shared status seam**: the status vocabulary (`passed`, `gaps_found`, `human_needed` — the writer subset of the closed `VERIFICATION_STATUS` enum) and the per-status routing are owned by `src/verification.cts` via `gsd_run query verification.status`. Any other value is a hard error there (#5118); the `<output>` self-check catches it. This agent is the single emitter of the frontmatter status field; consumers (ship.md, execute-phase.md) read routing from that query instead of re-deriving it.
+> **Shared status seam**: the status vocabulary is `passed`, `gaps_found` and `human_needed`, the writer subset of `VERIFICATION_STATUS`. It and the per-status routing are owned by `src/verification.cts` via `gsd_run query verification.status`. Any other value is a hard error there (#5118). The `<output>` self-check catches it. This agent is the single emitter of the frontmatter status field. The consumers (ship.md, execute-phase.md) read routing from that query instead of re-deriving it.
 
 **Score (presence- vs behavior-verified split):**
 
@@ -669,7 +668,7 @@ With a null/absent mode this section is dormant.
 
 **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc.
 
-**#7233:** Run only when the final status (Step 9, after 9b) is `gaps_found`, before the fingerprint, with the resolver and `PHASE_DIR` in the same call: a later write to a covered VALIDATION.md makes the report `stale`. On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it; else set `nyquist_compliant: false` by hand first.
+**#7233:** Run only when the final status (Step 9, after 9b) is `gaps_found`. Run it before the fingerprint, with `PHASE_DIR` in the same call: a later write to a covered VALIDATION.md makes the report `stale`. On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it. Else set `nyquist_compliant: false` by hand first.
 
 ```bash
 [ -d "$PHASE_DIR" ] || { echo "ERROR: PHASE_DIR is not a directory" >&2; exit 1; }

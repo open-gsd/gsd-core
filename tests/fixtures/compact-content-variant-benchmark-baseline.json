@@ -23,24 +23,24 @@
       "reductionPct": 19.75
     },
     "agents/gsd-code-fixer.md": {
-      "offTokens": 12072,
-      "onTokens": 7775,
-      "reductionPct": 35.59
+      "offTokens": 10969,
+      "onTokens": 6725,
+      "reductionPct": 38.69
     },
     "agents/gsd-code-reviewer.md": {
-      "offTokens": 6324,
-      "onTokens": 5504,
-      "reductionPct": 12.97
+      "offTokens": 5294,
+      "onTokens": 4474,
+      "reductionPct": 15.49
     },
     "agents/gsd-codebase-mapper.md": {
-      "offTokens": 5513,
-      "onTokens": 5031,
-      "reductionPct": 8.74
+      "offTokens": 5526,
+      "onTokens": 5045,
+      "reductionPct": 8.7
     },
     "agents/gsd-debug-session-manager.md": {
-      "offTokens": 5406,
-      "onTokens": 5117,
-      "reductionPct": 5.35
+      "offTokens": 4372,
+      "onTokens": 4092,
+      "reductionPct": 6.4
     },
     "agents/gsd-doc-classifier.md": {
       "offTokens": 3099,
@@ -48,9 +48,9 @@
       "reductionPct": 18.88
     },
     "agents/gsd-doc-synthesizer.md": {
-      "offTokens": 4593,
-      "onTokens": 4122,
-      "reductionPct": 10.25
+      "offTokens": 3563,
+      "onTokens": 3092,
+      "reductionPct": 13.22
     },
     "agents/gsd-doc-verifier.md": {
       "offTokens": 2992,
@@ -73,9 +73,9 @@
       "reductionPct": 17.83
     },
     "agents/gsd-eval-auditor.md": {
-      "offTokens": 3041,
-      "onTokens": 2946,
-      "reductionPct": 3.12
+      "offTokens": 2011,
+      "onTokens": 1916,
+      "reductionPct": 4.72
     },
     "agents/gsd-eval-planner.md": {
       "offTokens": 1674,
@@ -88,19 +88,19 @@
       "reductionPct": 26.61
     },
     "agents/gsd-integration-checker.md": {
-      "offTokens": 4341,
+      "offTokens": 4322,
       "onTokens": 2346,
-      "reductionPct": 45.96
+      "reductionPct": 45.72
     },
     "agents/gsd-intel-updater.md": {
-      "offTokens": 4404,
-      "onTokens": 4207,
-      "reductionPct": 4.47
+      "offTokens": 3372,
+      "onTokens": 3135,
+      "reductionPct": 7.03
     },
     "agents/gsd-mempalace-curator.md": {
-      "offTokens": 1566,
-      "onTokens": 1393,
-      "reductionPct": 11.05
+      "offTokens": 1547,
+      "onTokens": 1374,
+      "reductionPct": 11.18
     },
     "agents/gsd-nyquist-auditor.md": {
       "offTokens": 1700,
@@ -113,19 +113,19 @@
       "reductionPct": 14.48
     },
     "agents/gsd-project-researcher.md": {
-      "offTokens": 5671,
-      "onTokens": 5342,
-      "reductionPct": 5.8
+      "offTokens": 4641,
+      "onTokens": 4312,
+      "reductionPct": 7.09
     },
     "agents/gsd-research-synthesizer.md": {
-      "offTokens": 3568,
-      "onTokens": 3335,
-      "reductionPct": 6.53
+      "offTokens": 2532,
+      "onTokens": 2299,
+      "reductionPct": 9.2
     },
     "agents/gsd-roadmapper.md": {
-      "offTokens": 7190,
-      "onTokens": 5797,
-      "reductionPct": 19.37
+      "offTokens": 7171,
+      "onTokens": 5778,
+      "reductionPct": 19.43
     },
     "agents/gsd-security-auditor.md": {
       "offTokens": 2131,
@@ -133,9 +133,9 @@
       "reductionPct": 8.96
     },
     "agents/gsd-ui-auditor.md": {
-      "offTokens": 6791,
+      "offTokens": 6857,
       "onTokens": 4200,
-      "reductionPct": 38.15
+      "reductionPct": 38.75
     },
     "agents/gsd-ui-checker.md": {
       "offTokens": 4444,
@@ -143,9 +143,9 @@
       "reductionPct": 32.07
     },
     "agents/gsd-ui-researcher.md": {
-      "offTokens": 6061,
-      "onTokens": 5452,
-      "reductionPct": 10.05
+      "offTokens": 5031,
+      "onTokens": 4422,
+      "reductionPct": 12.1
     },
     "agents/gsd-user-profiler.md": {
       "offTokens": 1857,

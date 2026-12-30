@@ -7,6 +7,7 @@
     "gsd-core": "bin/install.js",
     "gsd-tools": "gsd-core/bin/gsd-tools.cjs",
     "gsd_run": "gsd-core/bin/gsd_run",
+    "gsd_exec": "gsd-core/bin/gsd_exec",
     "gsd-mcp-server": "bin/gsd-mcp-server.js"
   },
   "files": [
@@ -141,7 +142,6 @@
     "fallow": "^3.34.0"
   },
   "scripts": {
-    "sync:launcher": "node scripts/sync-runtime-launcher.cjs",
     "check:contract-drift": "node scripts/check-contract-drift.cjs",
     "check:env": "node scripts/check-env.cjs",
     "export:docs-site": "node scripts/export-docs-site.cjs",

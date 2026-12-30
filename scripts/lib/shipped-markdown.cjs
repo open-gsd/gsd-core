@@ -147,7 +147,7 @@ const WRAPPERS = Object.freeze({
 // Index in `words` of the command that `words[0]`, known as `name`, runs, or -1.
 function wrappedIndex(words, name) {
   const args = words.slice(1);
-  if ((name === 'gsd_run' || name === 'gsd-tools') && args[0]?.value === 'run-with-timeout') {
+  if ((name === 'gsd_run' || name === 'gsd_exec' || name === 'gsd-tools') && args[0]?.value === 'run-with-timeout') {
     const dashes = words.findIndex((w) => w.value === '--');
     const at = dashes === -1 ? 3 : dashes + 1;
     return at < words.length ? at : -1;

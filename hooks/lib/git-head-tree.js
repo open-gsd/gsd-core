@@ -119,7 +119,7 @@ function linkedWorktree(dir, dotGit, gitDir) {
   return { top: dir, gitDir, commonDir };
 }
 
-function locateGit(startDir, limits) {
+function locateGit(startDir, limits = LIMITS) {
   let dir = path.resolve(startDir);
   for (let i = 0; i <= limits.maxParentDirs; i++) {
     const dotGit = path.join(dir, '.git');
@@ -471,4 +471,4 @@ function headTreeEntry(startDir, relPath, limits) {
 // Exposed so tests can drive the parsers with hand-built buffers; not a public API.
 const _internal = { applyDelta, idxLookup, packEntry, lookupRef, locateGit, resolveLimits };
 
-module.exports = { headTreeEntry, LIMITS, _internal };
+module.exports = { headTreeEntry, locateGit, LIMITS, _internal };

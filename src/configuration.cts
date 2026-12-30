@@ -9,7 +9,7 @@
  * from the prior hand-written .cjs; only types are added.
  */
 
-import { writeFileSync, existsSync, readdirSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
+import { existsSync, readdirSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
 import { join } from 'node:path';
 // Type-only: erased at compile time, so the compiled module still requires no sibling (see the rule below).
 import type { ProjectContext } from './project-context.cjs';
@@ -425,7 +425,9 @@ function migrateOnDisk(ctx: ProjectContext, configPath: string): MigrateOnDiskRe
     return { migrated: false, normalizations: [], wrote: null, skipped };
   }
   try {
-    writeFileSync(configPath, JSON.stringify(result, null, 2));
+    // Loaded here and not at the top: see the sibling-import note above. Only a full install migrates.
+    const seam = _require('./shell-command-projection.cjs') as { platformWriteInPlaceSync: (f: string, c: string) => void };
+    seam.platformWriteInPlaceSync(configPath, JSON.stringify(result, null, 2));
   }
   catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

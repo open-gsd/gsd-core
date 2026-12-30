@@ -381,7 +381,7 @@ test('the commands runCliSync cannot serve (#6333)', async (t) => {
   });
 
   await t.test('are refused by name, before they run, and leave the next call working', () => {
-    for (const command of [...asyncHostCommandNames(), 'run-with-timeout']) {
+    for (const command of asyncHostCommandNames()) {
       assert.throws(
         () => runCliSync({ argv: [command] }),
         { code: 'in_process_async_command', command },

@@ -529,11 +529,10 @@ describe('plan-review-convergence: #2315 respects review.default_reviewers (no-f
 describe('plan-review-convergence workflow: initialization (#2306)', () => {
   const workflow = fs.readFileSync(WORKFLOW_PATH, 'utf8');
 
-  test('workflow calls gsd-tools.cjs init plan-phase for initialization', () => {
-    assert.ok(
-      workflow.includes('gsd-tools.cjs') && workflow.includes('init') && workflow.includes('plan-phase'),
-      'workflow must initialize via gsd-tools.cjs init plan-phase'
-    );
+  test('workflow initializes with gsd_run init plan-phase', () => {
+    const initializes = (text) => /^INIT=\$\(gsd_run init plan-phase /m.test(text);
+    assert.ok(initializes(workflow), 'workflow must initialize via gsd_run init plan-phase');
+    assert.ok(!initializes(workflow.replace('gsd_run init plan-phase', 'gsd_run init execute-phase')), 'the check reads the verb');
   });
 
   test('workflow parses --max-cycles with default of 3', () => {
@@ -2863,8 +2862,7 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
     const open = lines.indexOf('```bash');
     const close = lines.findIndex((line, i) => i > open && line === '```');
     assert.ok(open > 0 && close > open, 'step 13b carries its bash fence');
-    // Without the CLI bootstrap line, which would replace the gsd_run stub below.
-    const fence = lines.slice(open + 1, close).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    const fence = lines.slice(open + 1, close).join('\n');
     const project = phaseProject(t, [['08-01-PLAN.md', null], ['08-02-PLAN.md', 'superseded'], ['08-03-PLAN.md', null]]);
     // #6257: the fence assigns its own phase number from the runtime placeholder and reads the curated name from the
     // ROADMAP and the live count from find-phase, so nothing is preset here: an unassigned variable would be an error.

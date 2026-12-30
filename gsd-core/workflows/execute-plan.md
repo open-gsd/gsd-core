@@ -41,8 +41,6 @@ Valid GSD subagent types (use exact names — do not fall back to 'general-purpo
 <step name="init_context" priority="first">
 Load execution context (paths only to minimize orchestrator context):
 
-@~/.claude/gsd-core/references/gsd-run-resolver.md
-
 Set `PHASE` to the phase number you were given (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Shell variables do not survive between blocks: write their values into each block that reads them.
 
 ```bash
@@ -104,8 +102,8 @@ PLAN_START_EPOCH=$(date +%s)
 
 <step name="parse_segments">
 ```bash
-# Count <task tags at any indentation
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 TASK_COUNT=$(grep -cE '^\s*<task[[:space:]>]' "{phase_dir}/{phase}-{plan}-PLAN.md" 2>/dev/null || echo "0")
 INLINE_THRESHOLD=$(gsd_run query config-get workflow.inline_plan_threshold --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "2")
 USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
@@ -116,9 +114,7 @@ grep -n "type=\"checkpoint" "{phase_dir}/{phase}-{plan}-PLAN.md"
 
 **Primary routing: task count threshold (#1979)**
 
-If `INLINE_THRESHOLD > 0` AND `TASK_COUNT <= INLINE_THRESHOLD`: Use Pattern C (inline) regardless of checkpoint type. Inline is faster: no ~14K token spawn. Configure threshold via `workflow.inline_plan_threshold` (default: 2, set to `0` to always spawn subagents).
-
-Otherwise: Apply checkpoint-based routing below.
+If `INLINE_THRESHOLD > 0` AND `TASK_COUNT <= INLINE_THRESHOLD`: Use Pattern C (inline) regardless of checkpoint type. Configure threshold via `workflow.inline_plan_threshold` (default: 2, set to `0` to always spawn subagents).
 
 **Checkpoint-based routing (plans with > threshold tasks):**
 
@@ -132,8 +128,8 @@ Otherwise: Apply checkpoint-based routing below.
 (#2584/#2652).**
 
 - **Pattern C: skip this entirely.** It executes inline in the main context and spawns no
-  agent, so there is nothing to isolate. Running the gate here would abort an
-  `isolation`-`none` host with a FATAL for a run that was never going to dispatch anything.
+  agent, so there is nothing to isolate. The gate would stop an
+  `isolation`-`none` host with a FATAL.
 - **Pattern A:** read @~/.claude/gsd-core/references/dispatch-isolation-gate.md and run its
   `Resolve ISOLATION`, `Single-agent dispatch sites`, and `Resolve the harness flag` blocks in
   order; they set `ISOLATION`/`HARNESS_FLAG` via `query dispatch-isolation`. `ISOLATION` — not
@@ -387,6 +383,7 @@ If verification fails:
 **Check if node repair is enabled** (default: on):
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 NODE_REPAIR=$(gsd_run query config-get workflow.node_repair --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
@@ -457,7 +454,7 @@ Next: more plans → "Ready for {next-plan}" | last → "Phase complete, ready f
 handles STATE.md/ROADMAP.md updates centrally after merging worktrees to avoid
 merge conflicts).
 
-Update STATE.md using gsd_run query (or legacy gsd-tools) state mutations:
+Update STATE.md using gsd_run query state mutations:
 
 Set `FILE_COUNT` to the number of files this plan changed.
 

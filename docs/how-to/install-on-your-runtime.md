@@ -24,6 +24,21 @@ npx @opengsd/gsd-core@latest
 
 That is the only command you need for a fresh install or to re-run the installer after switching runtimes.
 
+### How your runtime finds the GSD command line
+
+The installed workflows and agents call two launchers, `gsd_run` and `gsd_exec`.
+
+| Install | What the installed text names |
+|---|---|
+| Claude Code and its plugin | `gsd_run`. A hook puts the launchers on `PATH`. |
+| Global install of another runtime, below your home folder | `"$HOME/<folder>/gsd-core/bin/gsd_run"` |
+| Global install in another place, or local install | The absolute path |
+| Local install of Copilot or Antigravity | A path below the repository root, which git finds. A committed install works in each clone. |
+| Pi package and MCP server | The absolute path in the package |
+| Local install with `--relative-includes` or `GSD_RELATIVE_INCLUDES=1`, not Claude Code | A path below the repository root, which git finds |
+
+If you move an install that uses absolute paths, run the installer again.
+
 ---
 
 ## Per-runtime instructions
@@ -664,12 +679,9 @@ Notes:
   which is most people; the flag exists for those who need it.
 - **Global installs are unaffected.** They keep their `$HOME`-relative form, which
   is already checkout-independent.
-- **The runtime launcher keeps its absolute fallbacks.** The shell snippet that
-  locates `gsd-tools.cjs` probes `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` and one such
-  default per runtime; those are shell word expansions, not includes, and a relative
-  value there would resolve against the current shell's directory rather than the
-  project. The launcher already probes `$(git rev-parse --show-toplevel)/.claude`
-  first, so it finds the current worktree before it ever reaches those defaults.
+- **Launcher calls are not includes.** On Claude Code, the `SessionStart` hook puts
+  `gsd_run` and `gsd_exec` on `PATH`. On other runtimes, the installer writes the
+  path of each launcher into the shipped calls.
 - **`--relative-includes` with `--global` does nothing.** The flag is only consulted
   for local installs.
 

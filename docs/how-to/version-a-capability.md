@@ -80,7 +80,7 @@ npm version 1.2.0
 npm publish
 ```
 
-**New tarball.** Upload the new archive at a URL and communicate the URL to consumers. GSD cannot auto-detect updates for tarball sources, and `gsd capability update` only ever re-resolves the URL **already recorded** in the ledger — it takes no new-URL argument. To move a tarball install to a new URL, the consumer **re-installs from the new URL** (`gsd capability install <new-url> …`), which overwrites the recorded source. If you anticipate frequent updates, consider switching to a git or npm source so `gsd capability update <id>` can pick up new versions automatically.
+**New tarball.** Upload the new archive at a URL and communicate the URL to consumers. GSD cannot auto-detect updates for tarball sources, and `gsd_exec capability update` only ever re-resolves the URL **already recorded** in the ledger — it takes no new-URL argument. To move a tarball install to a new URL, the consumer **re-installs from the new URL** (`gsd_exec capability install <new-url> …`), which overwrites the recorded source. If you anticipate frequent updates, consider switching to a git or npm source so `gsd_exec capability update <id>` can pick up new versions automatically.
 
 ---
 
@@ -103,33 +103,33 @@ GSD contacts the source of each installed capability and reports which ones have
 | Tarball URL | **No** — a tarball exposes one version; updates must be applied manually by re-installing from a new URL. |
 | Registry (`<name>@<registry>`) | **Not yet** — the registry source kind is reserved but unimplemented today; `outdated` reports `status: unknown` for it and `update` cannot re-resolve it. |
 
-If a capability is installed from a tarball and the author publishes a new version at a different URL, `gsd capability update <id>` will not help — it only re-resolves the URL already recorded at install time, and takes no new-URL argument. Once the author communicates the new address, **re-install from it** with `gsd capability install <new-url> …`; that overwrites the recorded source with the new version.
+If a capability is installed from a tarball and the author publishes a new version at a different URL, `gsd_exec capability update <id>` will not help. It only re-resolves the URL recorded at install time, and takes no new-URL argument. Once the author communicates the new address, **re-install from it** with `gsd_exec capability install <new-url> …`. That install overwrites the recorded source with the new version.
 
 ### Apply an update
 
 To update a specific capability:
 
 ```bash
-gsd capability update <id>
+gsd_exec capability update <id>
 ```
 
 To update all installed capabilities at once:
 
 ```bash
-gsd capability update --all
+gsd_exec capability update --all
 ```
 
-Updates are **atomic**: GSD fully fetches and validates the new version before swapping it in. The ledger write is the commit point. If GSD stops mid-update (for example, due to a network failure), the next command run will detect the orphaned state via a reconciliation sweep and restore a consistent install — you will never be left with a half-updated capability.
+Updates are **atomic**: GSD fully fetches and validates the new version before swapping it in. The ledger write is the commit point. If GSD stops mid-update (for example, after a network failure), the next command run detects the orphaned state. A reconciliation sweep then restores a consistent install. You will never be left with a half-updated capability. In a project, recovery applies hooks and MCP servers only with your consent on this machine. `gsd_run` writes no settings file, so it can leave such a capability as it is and print a warning. See [the troubleshooting steps](remove-a-capability.md#troubleshooting).
 
 ### Consent when the executable surface changes
 
-The CLI is **non-interactive** — it never stops to ask a question. If the new version adds or removes hooks, MCP server entries, or command modules compared to the version you have installed, `gsd capability update <id>` **aborts** rather than swapping: it prints the disclosed surface change and instructs you to re-run with `--yes`, leaving the current version fully in place. Re-running with `--yes` grants consent for the new surface and completes the swap:
+The CLI is **non-interactive** — it never stops to ask a question. The new version can add or remove hooks, MCP server entries, or command modules. In that case `gsd_exec capability update <id>` **aborts** and does not swap. It prints the disclosed surface change and tells you to re-run with `--yes`. The current version stays fully in place. Re-running with `--yes` grants consent for the new surface and completes the swap:
 
 ```bash
-gsd capability update <id> --yes
+gsd_exec capability update <id> --yes
 ```
 
-This re-consent is required every time the surface changes, scoped to the declared executable surface of a specific version, so a changed surface is always a fresh `--yes`. (A version whose executable surface is unchanged updates without `--yes`.)
+This re-consent is required every time the surface changes. It is scoped to the declared executable surface of a specific version. Therefore a changed surface is always a fresh `--yes`. In a global install, a version whose executable surface is unchanged updates without `--yes`. In a project, a version with executable parts also needs `--yes` if this machine has no consent record of the installed bundle. It also needs `--yes` if you did not accept the source of the update on this machine.
 
 ### When `engines.gsd` no longer matches
 

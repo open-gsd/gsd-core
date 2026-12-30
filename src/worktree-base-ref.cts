@@ -16,7 +16,7 @@ import path from 'node:path';
 
 import { ensureToolOwnedGsdDir } from './gsd-tool-dir.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
-import { execGit as execGitSeam, isSpawnTimeout, retryRenameSync } from './shell-command-projection.cjs';
+import { execGit as execGitSeam, isSpawnTimeout, retryRenameSync, platformEnsureDir, platformWriteInPlaceSync } from './shell-command-projection.cjs';
 import { getGlobalConfigDir } from './runtime-homes.cjs';
 import { parseJsonc } from './settings-jsonc.cjs';
 import { BASE_CHECK_ISOLATION_MODES, isBaseCheckIsolationMode } from './dispatch-isolation.cjs';
@@ -440,12 +440,12 @@ export function cmdWorktreeSetBaseRef(
     const dir = path.dirname(file);
     const existsSync: (p: string) => boolean = deps?.existsSync ?? fs.existsSync;
     const mkdirFn: (p: string, opts: { recursive: boolean }) => void = deps?.mkdir ??
-      ((p: string, opts: { recursive: boolean }) => { fs.mkdirSync(p, opts); });
+      ((p: string) => { platformEnsureDir(p); });
     if (!existsSync(dir)) {
       mkdirFn(dir, { recursive: true });
     }
     const writeFile: (p: string, content: string) => void = deps?.writeFile ??
-      ((p: string, content: string) => { fs.writeFileSync(p, content, 'utf8'); });
+      ((p: string, content: string) => { platformWriteInPlaceSync(p, content, 'utf8'); });
     writeFile(file, JSON.stringify(settings, null, 2) + '\n');
   }
 

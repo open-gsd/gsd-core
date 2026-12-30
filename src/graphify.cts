@@ -9,7 +9,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execTool, execGit, platformWriteSync } from './shell-command-projection.cjs';
+import { execTool, execGit, platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
+import { assertWriteAllowed } from './write-target.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
@@ -138,6 +139,16 @@ function checkGraphifyInstalled(): InstalledResult {
   return { installed: true };
 }
 
+/**
+ * The graphifyy version, read by python3. `-c` puts the current folder first on `sys.path`, and that
+ * folder is the project, so the probe removes it before it imports (#7875). `-I` would do the same on
+ * 3.4+ but also ignores the user site, where `pip install --user graphifyy` puts the package.
+ */
+const GRAPHIFYY_VERSION_PROBE = [
+  '-c',
+  'import sys; sys.path[:] = [p for p in sys.path if p]; from importlib.metadata import version; print(version("graphifyy"))',
+];
+
 interface VersionResult {
   version: string | null;
   compatible: boolean | null;
@@ -170,10 +181,7 @@ function checkGraphifyVersion(): VersionResult {
   // Strategy 2: fall back to python3 importlib.metadata
   let pyPackageConfirmed = false;
   if (!versionStr) {
-    const pyResult = execTool('python3', [
-      '-c',
-      'from importlib.metadata import version; print(version("graphifyy"))',
-    ], { timeout: 5000 });
+    const pyResult = execTool('python3', GRAPHIFYY_VERSION_PROBE, { timeout: 5000 });
 
     if (!pyResult.error && pyResult.exitCode === 0 && pyResult.stdout) {
       versionStr = pyResult.stdout.trim();
@@ -184,10 +192,7 @@ function checkGraphifyVersion(): VersionResult {
     // package — a foreign binary that happens to print a version-like string
     // must not silently report compatible. If importlib.metadata cannot confirm
     // the package, emit an identity warning even if the version looks right.
-    const pyVerify = execTool('python3', [
-      '-c',
-      'from importlib.metadata import version; print(version("graphifyy"))',
-    ], { timeout: 5000 });
+    const pyVerify = execTool('python3', GRAPHIFYY_VERSION_PROBE, { timeout: 5000 });
     pyPackageConfirmed = !pyVerify.error && pyVerify.exitCode === 0 && !!pyVerify.stdout;
   }
 
@@ -768,7 +773,7 @@ function graphifyBuild(ctx: ProjectContext): unknown {
   // A shared umbrella graph is built in the umbrella project; sub-projects only
   // READ it via graphify.graph_path (#1825).
   const graphsDir = path.join(planningDir, 'graphs');
-  fs.mkdirSync(graphsDir, { recursive: true });
+  platformEnsureDir(graphsDir);
 
   // Read build timeout from config -- default 300s per D-02
   const config = safeReadConfigJson(planningDir) || {};
@@ -814,6 +819,7 @@ function writeSnapshot(ctx: ProjectContext): SnapshotResult | { error: string } 
   };
 
   const snapshotPath = path.join(path.dirname(graphPath), SNAPSHOT_FILENAME);
+  assertWriteAllowed('graph-snapshot', snapshotPath, cwd); // #7875: graphify.graph_path may lie outside the project
   platformWriteSync(snapshotPath, JSON.stringify(snapshot, null, 2));
   return {
     saved: true,

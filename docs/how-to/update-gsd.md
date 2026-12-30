@@ -2,7 +2,7 @@
 
 Update an existing GSD Core install to the latest release, preview the changelog before committing, and recover any local customisations that the update would overwrite.
 
-**What you need:** The same runtime GSD is installed for. The update command re-runs the installer under the hood, so it needs Node.js and npx available (same requirement as the original install).
+**What you need:** The same runtime GSD is installed for. The update command gets the new package with npm and runs its installer. Thus it needs Node.js and npm (the original install needs them too).
 
 ---
 
@@ -21,7 +21,7 @@ GSD will:
 3. Fetch the changelog and show you what changed between your installed version and the latest.
 4. Ask for confirmation before touching anything.
 5. Back up any user-added files found inside GSD-managed directories to `gsd-user-files-backup/`.
-6. Run the installer (`npx @opengsd/gsd-core@latest --<runtime> --<scope>`).
+6. Get the package with `npm install` in a new temporary folder, not in your project. Then run its installer in your project (`install.js --<runtime> --<scope>`).
 7. Clear the update-check cache so the statusline indicator resets.
 8. Offer to restore the user-added files it backed up in step 5.
 9. Report whether locally modified GSD files were backed up to `gsd-local-patches/`.
@@ -67,7 +67,7 @@ GSD publishes release candidates on the `@next` npm dist-tag (established by ADR
 /gsd-update --rc
 ```
 
-The full update flow applies — scope/runtime detection, changelog preview, custom-file backup, and cache clearing all run normally. The only difference is that `check-latest-version.cjs` resolves the `@next` tag and npx installs from `@opengsd/gsd-core@next`.
+The full update flow applies — scope/runtime detection, changelog preview, custom-file backup, and cache clearing all run normally. The only difference is that `check-latest-version.cjs` resolves the `@next` tag, and the update installs `@opengsd/gsd-core@next`.
 
 Only `latest` and `next` are supported channels; no arbitrary dist-tag can be passed (the script enforces an allowlist and exits with code 2 on an invalid tag).
 
@@ -154,7 +154,7 @@ It is safe to run `--reapply` on its own without triggering a new download — i
 
 ## When npm is unavailable
 
-If `npx @opengsd/gsd-core@latest` fails due to an npm outage, network restrictions, or because you are working from the source repository, use the manual update procedure in [docs/manual-update.md](../manual-update.md). That document covers pulling the latest commit, building the hooks dist, and running `node bin/install.js` directly.
+An npm outage or a network restriction can stop the update and `npx @opengsd/gsd-core@latest`. In that case, or when you work from the source repository, use the manual update procedure in [docs/manual-update.md](../manual-update.md). That document covers pulling the latest commit, building the hooks dist, and running `node bin/install.js` directly.
 
 ---
 
