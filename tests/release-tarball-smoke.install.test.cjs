@@ -23,6 +23,85 @@ const { SMOKE, runSmoke, entrypointFixtureHome, CHILD_TIMEOUT_MS, configuredEntr
 const smokeMsg = (label, result) =>
   `${label}: code=${result.code} details=${JSON.stringify(result.details)}`;
 
+/**
+ * An environment in which `npm` records that it ran, writes `logLines` (if any)
+ * to a debug log in its cache, and fails.
+ */
+function fakeNpm(t, { logLines = [] } = {}) {
+  const root = createTempDir('gsd-fake-npm-');
+  t.after(() => cleanup(root));
+  const binDir = path.join(root, 'bin');
+  const cache = path.join(root, 'cache');
+  const logsDir = path.join(cache, '_logs');
+  const marker = path.join(root, 'npm-ran');
+  fs.mkdirSync(binDir);
+  fs.mkdirSync(logsDir, { recursive: true });
+
+  const script = path.join(binDir, 'fake-npm.js');
+  const newLog = path.join(logsDir, '2026-01-02T00_00_00_000Z-debug-0.log');
+  fs.writeFileSync(script, [
+    "const fs = require('node:fs');",
+    `fs.writeFileSync(${JSON.stringify(marker)}, '');`,
+    logLines.length > 0
+      ? `fs.writeFileSync(${JSON.stringify(newLog)}, ${JSON.stringify(logLines.join('\n') + '\n')});`
+      : '',
+    'process.exit(1);',
+  ].join('\n'));
+  fs.writeFileSync(path.join(binDir, 'npm'), `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(binDir, 'npm.cmd'), `@"${process.execPath}" "${script}"\r\n`);
+
+  return {
+    root,
+    logsDir,
+    ran: () => fs.existsSync(marker),
+    env: {
+      ...isolatedNpmEnv(),
+      PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
+      npm_config_cache: cache,
+    },
+  };
+}
+
+describe('runSmoke: a failed install and a prefix it did not install (#7975)', () => {
+  const numbered = (count) => Array.from({ length: count }, (_, i) => `${i + 1} verbose line ${i + 1}`);
+  const smokeInto = (npm, extra = {}) => runSmoke({
+    tarballPath: path.join(npm.root, 'absent.tgz'),
+    installPrefix: path.join(npm.root, 'prefix'),
+    expectedVersion: pkg.version,
+    npmEnv: npm.env,
+    ...extra,
+  });
+
+  test('with reuseInstalledPrefix, a prefix without the package fails and npm is not started', (t) => {
+    const npm = fakeNpm(t);
+    const result = smokeInto(npm, { reuseInstalledPrefix: true });
+
+    assert.equal(result.code, SMOKE.INSTALL_FAILED, smokeMsg('no package', result));
+    assert.match(result.details.reason, /no installed package/, smokeMsg('no package', result));
+    assert.equal(npm.ran(), false);
+  });
+
+  for (const [written, kept] of [[39, 39], [40, 40], [41, 40]]) {
+    test(`a failed install reports the last ${kept} of ${written} lines of the npm debug log`, (t) => {
+      const lines = numbered(written);
+      const npm = fakeNpm(t, { logLines: lines });
+      const result = smokeInto(npm);
+
+      assert.equal(result.code, SMOKE.INSTALL_FAILED, smokeMsg('log', result));
+      assert.deepEqual(result.details.npmLog, lines.slice(-kept), smokeMsg('log', result));
+    });
+  }
+
+  test('a failed install that wrote no debug log reports null, not an older log', (t) => {
+    const npm = fakeNpm(t);
+    fs.writeFileSync(path.join(npm.logsDir, '2026-01-01T00_00_00_000Z-debug-0.log'), 'an earlier install\n');
+    const result = smokeInto(npm);
+
+    assert.equal(npm.ran(), true);
+    assert.equal(result.details.npmLog, null, smokeMsg('log', result));
+  });
+});
+
 const PKG_PATH = path.join(__dirname, '..', 'package.json');
 const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf-8'));
 
@@ -243,6 +322,22 @@ describe('release-tarball-smoke', () => {
 
     assert.equal(result.code, SMOKE.OK, smokeMsg('A', result));
     assert.equal(result.details.version, pkg.version, smokeMsg('A', result));
+  });
+
+  test('reuseInstalledPrefix checks the installed package without starting npm (#7975)', (t) => {
+    const npm = fakeNpm(t);
+    const result = runSmoke({
+      tarballPath,
+      installPrefix,
+      expectedVersion: pkg.version,
+      lifecycleCommands: [],
+      entrypointRuntimes: [],
+      reuseInstalledPrefix: true,
+      npmEnv: npm.env,
+    });
+
+    assert.equal(result.code, SMOKE.OK, smokeMsg('reuse', result));
+    assert.equal(npm.ran(), false);
   });
 
   // ── Test B — version mismatch detected ────────────────────────────────────
