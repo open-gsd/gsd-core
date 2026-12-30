@@ -540,10 +540,10 @@ For each finding in sorted order:
 
 **If verification passed:**
 
-Use `gsd_run query commit` with conventional format (message first, then every staged file path):
+Use `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit` with conventional format (message first, then every staged file path):
 ```bash
 : "${GSD_WS?}"
-gsd_run query commit \
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit \
   "fix({padded_phase}): {finding_id} {short_description}" \
   ${GSD_WS:+--ws=${GSD_WS##* }} \
   --files \
@@ -557,7 +557,7 @@ Examples:
 **Multiple files:** List ALL modified files after the message (space-separated):
 ```bash
 : "${GSD_WS?}"
-gsd_run query commit "fix(02): CR-01 ..." ${GSD_WS:+--ws=${GSD_WS##* }} --files \
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "fix(02): CR-01 ..." ${GSD_WS:+--ws=${GSD_WS##* }} --files \
   src/api/auth.ts src/types/user.ts tests/auth.test.ts
 ```
 
@@ -682,7 +682,7 @@ _Iteration: {N}_
 `workflow.use_worktrees` config flag (the documented opt-out — same key the four sibling writer
 workflows honor). `setup_worktree` takes that one value with `node`, which prints nothing else
 (later steps may
-use `: "${GSD_WS?}"; gsd_run query config-get workflow.use_worktrees ${GSD_WS:+--ws=${GSD_WS##* }}`). When it is `false`, do NOT create a worktree
+use `: "${GSD_WS?}"; "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow.use_worktrees ${GSD_WS:+--ws=${GSD_WS##* }}`). When it is `false`, do NOT create a worktree
 — edit and commit in the main checkout directly (`wt="."`, no temp branch, no sentinel, no cleanup
 tail). A user who opted out of worktrees must
 never have one created. See the `setup_worktree` step for the gated bash.

@@ -109,7 +109,7 @@ If any classification is `UNKNOWN` with `low` confidence, note it — these will
 The dependency graph is the classifiers' `depends_on` edges, not `cross_refs`. Do not compute cycles yourself: run the deterministic check and use its verdict.
 
 ```bash
-gsd_run query ingest-docs.cycle-check --dir "{CLASSIFICATIONS_DIR}"
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query ingest-docs.cycle-check --dir "{CLASSIFICATIONS_DIR}"
 ```
 
 Substitute the `CLASSIFICATIONS_DIR` input path for `{CLASSIFICATIONS_DIR}` before running.

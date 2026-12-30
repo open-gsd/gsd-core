@@ -28,6 +28,7 @@ import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // #2322: reuse the existing pure path-containment seam (ADR-1239 Phase C-2)
 // instead of hand-rolling a new traversal check for capability skill stems.
 import { isPathConfined } from './external-descriptor-trust.cjs';
+import { nameInstalledLaunchers } from './launcher-text.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module
 import capabilityLedger = require('./capability-ledger.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1181,6 +1182,8 @@ function stageAgentsForRuntimeWithConverter(
         // Step 5: frontmatter extensions (effort/disallowedTools; no-op unless
         // the runtime declares hostBehaviors.agentFrontmatterExtensions)
         content = _applyAgentFrontmatterExtensions(content, { runtime: agentCtx.runtime, agentName, targetDir: agentCtx.targetDir });
+        // Step 6 (#7875): after every path rule, name the launchers of this install.
+        content = nameInstalledLaunchers(content, agentCtx.runtime, agentCtx.pathPrefix, isGlobal);
       } else {
         content = _appendAgentTools(content, grants);
         content = converter(content, isGlobal);

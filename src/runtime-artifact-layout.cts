@@ -803,7 +803,7 @@ function kimiAgentsKind(destSubpath: string, prefix: string, configDir: string, 
         sourceRootFor(sourceContext, 'agents'),
         resolved,
         (content: string) => content,
-        false,
+        true, // Kimi CLI has only a global install, so its launchers are named by that path (#7875)
         agentCtx,
       );
       const subagents: Array<{ path: string; content: string }> = [];

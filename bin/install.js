@@ -65,6 +65,7 @@ const { composeWorkflow } = require('../gsd-core/bin/lib/workflow-fragments.cjs'
 const { shouldCompose } = require('../gsd-core/bin/lib/mcp-catalog.cjs');
 // #5637: per-install terminator for the typed-text capture heredoc.
 const { armArgsNonce, disarmArgsNonce, stampInstalledContent } =require('../gsd-core/bin/lib/args-terminator.cjs');
+const { nameInstalledLaunchers } = require('../gsd-core/bin/lib/launcher-text.cjs');
 const runtimeArtifactConversion = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
 const { escapeRegex: escapeRegExp } = require('../gsd-core/bin/lib/pattern.cjs');
 // #2873: cross-scope shadow detection — reports (never fails) when a
@@ -191,6 +192,9 @@ const GSD_CLAUDE_ALLOW_PERMISSIONS = Object.freeze([
   'Edit(.planning/*)',
   'Read(STATE.md)',
   'Edit(STATE.md)',
+  // #7875: the launcher that only reads and writes GSD's own files. gsd_exec gets no rule.
+  'Bash(gsd_run *)',
+  'Bash(gsd-tools *)',
 ]);
 // #4221 \u2014 Retired deny rules. #768 wrote these three `Read()` deny rules
 // into settings.json; Claude Code 2.1.259 hardened the Bash-side enforcement
@@ -965,7 +969,15 @@ function prepareCodexAgentConfigContent(source, sourcePath, targetDir, localPref
   // #5715: the converter runs after the path above was emitted; shield it from the converter.
   const converted = runtimeArtifactConversion._shieldEmittedPrefix(content, codexGsdPath, convertClaudeToCodexMarkdown);
   // #6053: what the converter itself names below ~/.codex is this install's in a local one.
-  return runtimeArtifactConversion.retargetCodexLocalPayload(converted, localPrefix);
+  // #7875: the role names the launchers of this install, after every path rule.
+  const launcherPrefix = localPrefix || computePathPrefix({
+    isGlobal: true,
+    isOpencode: false,
+    isWindowsHost: process.platform === 'win32',
+    resolvedTarget: path.resolve(targetDir),
+    homeDir: os.homedir(),
+  });
+  return nameInstalledLaunchers(runtimeArtifactConversion.retargetCodexLocalPayload(converted, localPrefix), 'codex', launcherPrefix, !localPrefix);
 }
 
 /**
@@ -8965,7 +8977,8 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
       // #6979: a runtime whose file tools never expand `$HOME` reads `~/` in prose.
       content = runtimeArtifactConversion._tildeProsePathsForRuntime(content, runtime, pathPrefix);
 
-      return content;
+      // #7875: the launchers are named last, so that no path rule above sees the inserted path.
+      return nameInstalledLaunchers(content, runtime, pathPrefix, isGlobal);
     }
     return dispatch.js ? dispatch.js(source, ctx) : null;
   };

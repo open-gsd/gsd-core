@@ -955,7 +955,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query state.load ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # commit_docs is in the JSON output
 ```
@@ -974,7 +974,7 @@ Root cause: {root_cause}"
 Then commit planning docs via CLI (respects `commit_docs` config automatically):
 ```bash
 : "${GSD_WS?}"
-gsd_run query commit "docs: resolve debug {slug}" ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/debug/resolved/{slug}.md
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs: resolve debug {slug}" ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/debug/resolved/{slug}.md
 ```
 
 **Append to knowledge base (with the Prevention block):**
@@ -1012,7 +1012,7 @@ Then append the entry:
 Commit the knowledge base update alongside the resolved session:
 ```bash
 : "${GSD_WS?}"
-gsd_run query commit "docs: update debug knowledge base with {slug}" ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/debug/knowledge-base.md
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs: update debug knowledge base with {slug}" ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/debug/knowledge-base.md
 ```
 
 **Index into MemPalace (when available)** per the semantic-recall reference — the Resolution summary (not raw symptoms), redacted — so a future Phase-0 query surfaces it by meaning. Skip with a logged note when MemPalace is absent or the KB write failed; `knowledge-base.md` is the durable fallback.

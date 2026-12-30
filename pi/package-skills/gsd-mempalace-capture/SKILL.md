@@ -34,7 +34,7 @@ Check whether the MemPalace capability is enabled in the project settings (print
 
    ```bash
    : "${GSD_WS?}"
-   gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }}
+   "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }}
    ```
 
 2. If the command fails (because `config.json` is missing or unreadable), `config.mempalace` is absent, `config.mempalace.enabled !== true`, or `config.mempalace.capture_artifacts === false`, display the disabled message and **STOP**.

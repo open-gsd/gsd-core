@@ -136,7 +136,7 @@ Do NOT invent a heuristic (e.g., HEAD~5) or a `base..HEAD` range — silent mis-
 
 Run:
 ```bash
-gsd_run check evaluation-scope --phase "<phase number>" --raw
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" check evaluation-scope --phase "<phase number>" --raw
 ```
 Use its `files` (the union of the phase's own commits' file sets, planning artifacts and lockfiles excluded). A `degraded` status is usable, but say so in REVIEW.md. A `status` of `unresolvable` (exit `69`, JSON still printed) means the scope could not be resolved: an empty `files` then is not a clean review — fail loudly as above.
 

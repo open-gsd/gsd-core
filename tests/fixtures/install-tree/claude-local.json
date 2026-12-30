@@ -123,6 +123,7 @@
   "gsd-core/bin/shared/exit-codes.sh",
   "gsd-core/bin/shared/model-catalog.json",
   "gsd-core/bin/shared/runtime-aliases.manifest.json",
+  "gsd-core/bin/slurm-adapter.cjs",
   "gsd-core/bin/verify-reapply-patches.cjs",
   "gsd-core/contexts/dev.md",
   "gsd-core/contexts/research.md",

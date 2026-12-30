@@ -13,7 +13,7 @@ const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { RUNTIME_META, installRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
 const { runHook, runNode, runGit, requireExited } = require('./helpers/process-seam.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS, INSTALL_TIMEOUT_MS, GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS, INSTALL_TIMEOUT_MS } =require('./helpers/timeouts.cjs');
 const { launcherReference, nameLaunchers } = require('../gsd-core/bin/lib/launcher-text.cjs');
 const { hostBehaviorsFor } = require('../gsd-core/bin/lib/runtime-name-policy.cjs');
 
@@ -110,6 +110,7 @@ describe('the whole corpus (matrix row 10)', { skip: onWindows }, () => {
             const calls = (source.match(BARE) || []).length;
             assert.strictEqual([...written.matchAll(NAMED)].length - [...source.matchAll(NAMED)].length, calls, file);
             assert.strictEqual((written.match(BARE) || []).length, 0, file);
+            // allow-adhoc-markdown: reads the body of each fenced shell block, to run `bash -n` on it
             const blocks = (text) => [...text.matchAll(/^[ \t]*```bash\r?\n([\s\S]*?)^[ \t]*```/gm)].map((m) => m[1]);
             before.push(...blocks(source));
             afterwards.push(...blocks(written));
@@ -137,7 +138,7 @@ describe('installed text runs', { skip: onWindows }, () => {
         const first = path.join(base, 'first');
         const second = path.join(base, 'second');
         fs.mkdirSync(first);
-        const git = (cwd) => requireExited(runGit(['init', '-q'], { cwd, env: isolatedEnv({ home: base }), timeoutMs: GIT_TIMEOUT_MS }), 'git init');
+        const git = (cwd) => requireExited(runGit(['init', '-q'], { cwd, env: isolatedEnv({ home: base }) }), 'git init');
         git(first);
         runMinimalInstall({ runtime: 'copilot', scope: 'local', root: first });
         fs.cpSync(first, second, { recursive: true });
@@ -152,7 +153,7 @@ describe('installed text runs', { skip: onWindows }, () => {
     test('a block that looks for the lib folder finds the one of the install', () => {
         const { configDir, root } = installRuntimeFixture({ runtime: 'codex', scope: 'global' });
         const text = fs.readFileSync(path.join(configDir, 'gsd-core', 'workflows', 'code-review.md'), 'utf8');
-        const section = /# gsd-resolve-lib begin code-review-flags\.cjs[\s\S]*?# gsd-resolve-lib end/.exec(text)[0];
+        const section = /# gsd-resolve-lib begin code-review-flags\.cjs[\s\S]{0,3000}?# gsd-resolve-lib end/.exec(text)[0];
         const found = shell(`${section}\nprintf '%s' "$GSD_LIB_DIR"`, root, root);
         assert.strictEqual(fs.realpathSync(found), fs.realpathSync(path.join(configDir, 'gsd-core', 'bin', 'lib')));
     });

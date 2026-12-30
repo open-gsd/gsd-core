@@ -126,7 +126,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Resolve the debugger model before spawning:
 ```bash
 : "${GSD_WS?}"
-debugger_model=$(gsd_run query resolve-model gsd-debugger ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null | jq -r '.model' 2>/dev/null || true)
+debugger_model=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query resolve-model gsd-debugger ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null | jq -r '.model' 2>/dev/null || true)
 ```
 
 ## Step 3: Handle Agent Return
@@ -371,9 +371,9 @@ back to Step 3.
    # resolved session — path spelled literally; this agent receives `slug` and
    # `debug_file_path`, NOT a `debug_dir` variable (see <session_parameters>).
    : "${GSD_WS?}"
-   gsd_run query commit "docs(debug): resolve {slug} session" ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/debug/resolved/{slug}.md
+   "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs(debug): resolve {slug} session" ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/debug/resolved/{slug}.md
    # abandoned session (checkpoint retained for `/skill:gsd-debug continue {slug}`)
-   gsd_run query commit "docs(debug): checkpoint {slug} session" ${GSD_WS:+--ws=${GSD_WS##* }} --files {debug_file_path}
+   "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs(debug): checkpoint {slug} session" ${GSD_WS:+--ws=${GSD_WS##* }} --files {debug_file_path}
    ```
 
 Return compact summary (terminal — investigation resolved):

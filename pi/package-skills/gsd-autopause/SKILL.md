@@ -21,14 +21,14 @@ Operate the opt-in autopause capability (Claude Code only; `autopause.enabled`, 
 <process>
 1. Select exactly one subcommand from the first word of the `<arguments>` block: `status` (the default when the block is empty), `request`, `keep`, or `logs`. For any other word, print `Usage: /skill:gsd-autopause [status | request | keep | logs]` and stop. Never insert argument text into a command line.
 
-2. The staged hook is in the `hooks` folder of the install that holds `gsd_run`. A hook of the project folder is not used. Run the matching command from the project root exactly as written (the four variants differ only in the final words):
+2. The staged hook is in the `hooks` folder of the install that holds `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run"`. A hook of the project folder is not used. Run the matching command from the project root exactly as written (the four variants differ only in the final words):
 
 ```bash
 # fence=autopause-run
 AP_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-# gsd-resolve-lib begin gsd-pause-hook.js (#7875): the hook of the install beside gsd_run, never one of the current directory (ADR-7874 D7)
-_gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
-case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
+# gsd-resolve-lib begin gsd-pause-hook.js (#7875): the hook of the install beside "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run", never one of the current directory (ADR-7874 D7)
+_gsd_gr="$(command -v "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" 2>/dev/null || true)"
+case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" shell function prints its bare name: not a path
 AP_HOOK=""
 if [ -n "$_gsd_gr" ]; then
   _gsd_bin="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")"

@@ -116,7 +116,7 @@ All JSON files include a `_meta` object with `updated_at` (ISO timestamp) and `v
 }
 ```
 
-**exports constraint:** Array of ACTUAL exported symbol names extracted from `module.exports` or `export` statements. MUST be real identifiers (e.g., `"configLoad"`, `"stateUpdate"`), NOT descriptions (e.g., `"config operations"`). If an export string contains a space, it is wrong -- extract the actual symbol name instead. Use `gsd_run intel extract-exports <file>` to get accurate exports.
+**exports constraint:** Array of ACTUAL exported symbol names extracted from `module.exports` or `export` statements. MUST be real identifiers (e.g., `"configLoad"`, `"stateUpdate"`), NOT descriptions (e.g., `"config operations"`). If an export string contains a space, it is wrong -- extract the actual symbol name instead. Use `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" intel extract-exports <file>` to get accurate exports.
 
 Types: `entry-point`, `module`, `config`, `test`, `script`, `type-def`, `style`, `template`, `data`.
 
@@ -205,7 +205,7 @@ Glob for project structure indicators:
 
 Read package.json, configs, and build files. Write `stack.json`. Then patch its timestamp:
 ```bash
-gsd_run intel patch-meta .planning/intel/stack.json 
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" intel patch-meta .planning/intel/stack.json 
 ```
 
 ### Step 3: File Graph
@@ -214,7 +214,7 @@ Glob source files (`**/*.ts`, `**/*.js`, `**/*.py`, etc., excluding node_modules
 Read key files (entry points, configs, core modules) for imports/exports.
 Write `file-roles.json`. Then patch its timestamp:
 ```bash
-gsd_run intel patch-meta .planning/intel/file-roles.json 
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" intel patch-meta .planning/intel/file-roles.json 
 ```
 
 Focus on files that matter -- entry points, core modules, configs. Skip test files and generated code unless they reveal architecture.
@@ -225,7 +225,7 @@ Grep for route definitions, endpoint declarations, CLI command registrations.
 Patterns to search: `app.get(`, `router.post(`, `@GetMapping`, `def route`, express route patterns.
 Write `api-map.json`. If no API endpoints found, write an empty entries object. Then patch its timestamp:
 ```bash
-gsd_run intel patch-meta .planning/intel/api-map.json 
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" intel patch-meta .planning/intel/api-map.json 
 ```
 
 ### Step 5: Dependencies
@@ -234,7 +234,7 @@ Read package.json (dependencies, devDependencies), requirements.txt, go.mod, Car
 Cross-reference with actual imports to populate `used_by`.
 Write `dependency-graph.json`. Then patch its timestamp:
 ```bash
-gsd_run intel patch-meta .planning/intel/dependency-graph.json 
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" intel patch-meta .planning/intel/dependency-graph.json 
 ```
 
 ### Step 6: Architecture
@@ -242,12 +242,12 @@ gsd_run intel patch-meta .planning/intel/dependency-graph.json
 Synthesize patterns from steps 2-5 into structured JSON.
 Write `arch-decisions.json` with the JSON schema defined in the Intel File Schemas section above. Then patch its timestamp:
 ```bash
-gsd_run intel patch-meta .planning/intel/arch-decisions.json
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" intel patch-meta .planning/intel/arch-decisions.json
 ```
 
 ### Step 6.5: Self-Check
 
-Run: `gsd_run intel validate`
+Run: `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" intel validate`
 
 Review the output:
 
@@ -259,7 +259,7 @@ This step is MANDATORY -- do not skip it.
 
 ### Step 7: Snapshot
 
-Run: `gsd_run intel snapshot`
+Run: `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" intel snapshot`
 
 This writes `.last-refresh.json` with accurate timestamps and hashes. Do NOT write `.last-refresh.json` manually.
 </execution_flow>

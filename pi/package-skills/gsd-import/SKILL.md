@@ -18,7 +18,7 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 Import external plan files into the GSD planning system with conflict detection against `PROJECT.md` decisions.
 
 - **`--from`**: Import an external plan file, detect conflicts, write it as a GSD `PLAN.md` file, and validate it via `gsd-plan-checker`.
-- **`--from-gsd2`**: Reverse-migrate a GSD-2 project (`.gsd/` directory) back to GSD v1 (`.planning/`) format by running `gsd_run from-gsd2`. Pass `--path <dir>` to migrate a project at a different path.
+- **`--from-gsd2`**: Reverse-migrate a GSD-2 project (`.gsd/` directory) back to GSD v1 (`.planning/`) format by running `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" from-gsd2`. Pass `--path <dir>` to migrate a project at a different path.
 </objective>
 
 <execution_context>
@@ -35,7 +35,7 @@ Arguments: see the `<arguments>` block above.
 <process>
 If `--from-gsd2` is present in the `<arguments>` block, run the reverse-migration (appending `--path <dir>` if provided):
 ```bash
-gsd_run from-gsd2
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" from-gsd2
 ```
 Present the migration result to the user and stop without running the standard import workflow.
 

@@ -44,7 +44,7 @@ Context files are resolved inside the workflow using `init phase-op` and roadmap
 <process>
 **Mode routing:**
 ```bash
-DISCUSS_MODE=$(gsd_run query config-get workflow.discuss_mode --raw 2>/dev/null || echo "discuss")
+DISCUSS_MODE=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow.discuss_mode --raw 2>/dev/null || echo "discuss")
 ```
 
 If `--assumptions` is in the `<arguments>` block:

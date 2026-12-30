@@ -547,7 +547,7 @@ function checkReachability({ files, gsdFiles }) {
 const callRule = (id, ...reasons) => ({ id, reasons, check: (corpus) => callFindings(id, corpus) });
 
 const RULES = Object.freeze([
-  callRule('R1', 'unknown_verb'),
+  callRule('R1', 'unknown_verb', 'wrong_launcher'),
   callRule('R2', 'unknown_flag', 'surplus_word', 'refused_call'),
   callRule('R3', 'missing_required_input'),
   callRule('R3b', 'missing_workstream_forward', 'unbound_workstream_forward', 'unsplit_workstream_forward',

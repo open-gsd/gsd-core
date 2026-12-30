@@ -154,7 +154,7 @@ The 4 parallel researcher agents write files but do NOT commit. You commit every
 
 ```bash
 RESEARCH_DIR="{research_dir}"
-gsd_run query commit "docs: complete project research" --files "$RESEARCH_DIR/"
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs: complete project research" --files "$RESEARCH_DIR/"
 ```
 
 ## Step 8: Return Summary

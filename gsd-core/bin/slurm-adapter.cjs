@@ -2,13 +2,9 @@
 'use strict';
 
 /**
- * slurm-adapter.cjs — SLURM scheduler-adapter helper for the external-job
- * capability (#1164 / #1105).
- *
- * Thin CLI: runs bounded sbatch / squeue / sacct subprocesses and delegates
- * all parsing, manifest build/validate, and fail-closed writing to the pure
- * module (gsd-core/bin/lib/external-job.cjs). The pure module is fully unit-
- * tested; this script is the operator surface that needs a real cluster.
+ * slurm-adapter.cjs — SLURM adapter of the external-job capability (#1164 / #1105).
+ * A thin CLI around bounded sbatch / squeue / sacct calls; the pure module
+ * gsd-core/bin/lib/external-job.cjs does the parsing and the fail-closed writes.
  *
  * Subcommands:
  *   submit  --plan <plan_id> --phase <phase> --expected <path>[,<path>] \

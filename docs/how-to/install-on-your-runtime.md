@@ -24,6 +24,20 @@ npx @opengsd/gsd-core@latest
 
 That is the only command you need for a fresh install or to re-run the installer after switching runtimes.
 
+### How your runtime finds the GSD command line
+
+The installed workflows and agents call two launchers, `gsd_run` and `gsd_exec`.
+
+| Install | What the installed text names |
+|---|---|
+| Claude Code and its plugin | `gsd_run`. A hook puts the launchers on `PATH`. |
+| Global install of another runtime, below your home folder | `"$HOME/<folder>/gsd-core/bin/gsd_run"` |
+| Global install in another place, or local install | The absolute path |
+| Local install of Copilot or Antigravity | A path below the repository root, which git finds. A committed install works in each clone. |
+| Pi package and MCP server | The absolute path in the package |
+
+If you move an install that uses absolute paths, run the installer again.
+
 ---
 
 ## Per-runtime instructions

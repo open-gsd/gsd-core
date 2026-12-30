@@ -143,6 +143,8 @@ export default tseslint.config(
       // script-generated bin/lib files are (#551).
       '!gsd-core/bin/lib/command-names.generated.cjs',
       // ADR-457: tsc-generated runtime artifact — lint the src/*.cts source, not the emitted .cjs.
+      // #7875: tsc-generated — lint src/launcher-text.cts, not this.
+      'gsd-core/bin/lib/launcher-text.cjs',
       'gsd-core/bin/lib/config-value-resolver.cjs',
       'gsd-core/bin/lib/config-schema-defaults.cjs',
       'gsd-core/bin/lib/settings-jsonc.cjs',

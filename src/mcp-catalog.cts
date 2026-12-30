@@ -94,6 +94,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { tryWithinRoot } from './security.cjs';
+import { launcherReference, nameLaunchers } from './launcher-text.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- workflow-fragments.cjs is a CommonJS module compiled from a sibling .cts source; `import x = require()` reads its module.exports namespace directly.
 import workflowFragments = require('./workflow-fragments.cjs');
 const { composeWorkflow } = workflowFragments;
@@ -524,7 +525,15 @@ function readIndexedResource(catalog: Catalog, entry: CatalogResourceEntry): Rea
       fail(REASON.READ_FAILED, `failed to compose resource: ${entry.relPath}`, err);
     }
   }
-  return { uri: entry.uri, mimeType: entry.mimeType, text };
+  return { uri: entry.uri, mimeType: entry.mimeType, text: namePackageLaunchers(text, catalog.root) };
+}
+
+/**
+ * #7875: a client of this server has no launcher on its PATH, so served text names each launcher by
+ * its absolute path in the package that holds the text.
+ */
+function namePackageLaunchers(text: string, root: string): string {
+  return nameLaunchers(text, launcherReference({ runtime: 'mcp', pathPrefix: path.resolve(root).replace(/\\/g, '/') }));
 }
 
 /**
@@ -630,6 +639,6 @@ export function getPrompt(catalog: Catalog, name: unknown, args?: unknown): GetP
   }
   return {
     description: entry.description,
-    messages: [{ role: 'user', content: { type: 'text', text: raw } }],
+    messages: [{ role: 'user', content: { type: 'text', text: namePackageLaunchers(raw, catalog.root) } }],
   };
 }

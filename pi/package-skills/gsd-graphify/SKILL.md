@@ -16,7 +16,7 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 
 **STOP — DO NOT READ THIS FILE.** You are already reading it because this prompt was injected into your context by the command system. Using the `Read` tool on this file wastes tokens. Begin executing Step 0 immediately.
 
-**CJS-only (`graphify`):** `graphify` subcommands are not registered on `gsd-tools query`. Use the `gsd_run` launcher or invoke the binary directly: `node <runtime-home>/gsd-core/bin/gsd-tools.cjs graphify …`. Here `<runtime-home>` is your runtime's configuration directory (for example, `__GSD_PI_ENGINE_ROOT__`, `~/.hermes`, or `~/.cursor`). See `docs/CLI-TOOLS.md` for details. Other tooling may still use `gsd-tools query` where a handler exists.
+**CJS-only (`graphify`):** `graphify` subcommands are not registered on `gsd-tools query`. Use the `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run"` launcher or invoke the binary directly: `node <runtime-home>/gsd-core/bin/gsd-tools.cjs graphify …`. Here `<runtime-home>` is your runtime's configuration directory (for example, `__GSD_PI_ENGINE_ROOT__`, `~/.hermes`, or `~/.cursor`). See `docs/CLI-TOOLS.md` for details. Other tooling may still use `gsd-tools query` where a handler exists.
 
 ## Step 0: Banner
 
@@ -35,7 +35,7 @@ Check whether `graphify` is enabled in the project settings, which are printed w
 1. Run:
 
    ```bash
-   gsd_run query config-get --all
+   "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get --all
    ```
 
 2. If `config-get` fails (for example, project settings are missing or cannot be read), display the disabled message below and **STOP**.
@@ -94,7 +94,7 @@ IFS= read -rd '' GSD_TERM <<'GSD_TERM_END' || true
 <term>
 GSD_TERM_END
 GSD_TERM=${GSD_TERM%$'\n'}
-gsd_run graphify query "${GSD_TERM}"
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify query "${GSD_TERM}"
 ```
 
 Parse the JSON output and display the results:
@@ -110,7 +110,7 @@ Parse the JSON output and display the results:
 Run:
 
 ```bash
-gsd_run graphify status
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify status
 ```
 
 Parse the JSON output and display the status:
@@ -131,7 +131,7 @@ The mtime-based `STALE`/`FRESH` flag and the commit-based `commit_stale` field m
 Run:
 
 ```bash
-gsd_run graphify diff
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify diff
 ```
 
 Parse the JSON output and display the diff:
@@ -149,7 +149,7 @@ If no snapshot exists, suggest running `build` twice (first to create the graph,
 Run the pre-flight check first:
 
 ```bash
-gsd_run graphify build
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify build
 ```
 
 Parse the JSON output:
@@ -172,8 +172,8 @@ graphify update . \
   && cp graphify-out/graph.json .planning/graphs/graph.json \
   && { [ -f graphify-out/graph.html ] && cp graphify-out/graph.html .planning/graphs/graph.html || true; } \
   && cp graphify-out/GRAPH_REPORT.md .planning/graphs/GRAPH_REPORT.md \
-  && gsd_run graphify build snapshot \
-  && gsd_run graphify status
+  && "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify build snapshot \
+  && "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify status
 ```
 
 Do not pass `run_in_background: true`. Typical builds complete in 15 to 60 seconds, and the entire chain must run in the foreground.

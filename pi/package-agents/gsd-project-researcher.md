@@ -75,7 +75,7 @@ Construct a JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
 ### Step B — Obtain the fetch plan
 
 ```bash
-gsd_run query research-plan --input /tmp/research-plan-input.json
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query research-plan --input /tmp/research-plan-input.json
 ```
 
 Returns `{ "items": [ { "question": "...", "key": "<sha256>", "cache": { "hit": true/false, "stale": false }, "fetch": { "provider": "context7", "query": "..." } } ] }`.
@@ -96,7 +96,7 @@ For each item where `fetch` is present, invoke the MCP tool matching `fetch.prov
 | `exa` | `mcp__exa__web_search_exa` with `fetch.query` |
 | `tavily` | `mcp__tavily__search` with `fetch.query` |
 | `perplexity` | `mcp__perplexity__*` (use the appropriate perplexity MCP tool for the query) |
-| `brave` | `gsd_run query websearch "<fetch.query>"` (Brave-backed) or built-in `WebSearch` |
+| `brave` | `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query websearch "<fetch.query>"` (Brave-backed) or built-in `WebSearch` |
 | `serply` | `mcp__serply__google_search` with `fetch.query` |
 | `keenable` | `mcp__keenable__search_web_pages` with `fetch.query` |
 | `webrouter` | `mcp__webrouter__search` with `fetch.query` |
@@ -113,7 +113,7 @@ For any other provider id `X` not listed above: use `mcp__X__*` if available, el
 After digesting a source, persist it so future runs can reuse it:
 
 ```bash
-gsd_run query research-store put <key> \
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query research-store put <key> \
   --content "<one-paragraph digest>" \
   --source <curated|web> \
   --provider <provider-id> \
@@ -130,9 +130,9 @@ gsd_run query research-store put <key> \
 Obtain the confidence tier from code — do not hard-code tiers in your reasoning:
 
 ```bash
-gsd_run query classify-confidence --provider <provider-id>
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id>
 # for cross-checked findings, add --verified:
-gsd_run query classify-confidence --provider <provider-id> --verified
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id> --verified
 ```
 
 Returns `HIGH`, `MEDIUM`, or `LOW`. Use that value when tagging claims and when calling `research-store put --confidence <value>`.
@@ -487,7 +487,7 @@ Orchestrator provides: project name/description, research mode, project context,
 
 ## Step 3: Execute Research
 
-For each domain, use the `<tool_strategy>` seam (Steps A–D): build questions JSON, call `gsd_run query research-plan`, run the indicated provider per item, then cache each digest. Document findings with confidence levels as you go (use `gsd_run query classify-confidence --provider <id>` to obtain the tier).
+For each domain, use the `<tool_strategy>` seam (Steps A–D): build questions JSON, call `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query research-plan`, run the indicated provider per item, then cache each digest. Document findings with confidence levels as you go (use `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <id>` to obtain the tier).
 
 ## Step 4: Quality Check
 

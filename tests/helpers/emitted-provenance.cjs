@@ -96,6 +96,9 @@ const COMMONJS_MARKER_SRC = 'src/commonjs-marker.cts';
  *  beside it (_installNativePluginIfDeclared). */
 const INSTALL_ENGINE_SRC = 'src/install-engine.cts';
 
+/** #7875: writes the launchers by their path into the texts of a non-Claude runtime. */
+const LAUNCHER_TEXT_SRC = 'src/launcher-text.cts';
+
 /** Source file holding the Kimi root-agent literal (runtime-artifact-layout.cts:303). */
 const KIMI_ROOT_AGENT_SRC = 'src/runtime-artifact-layout.cts';
 
@@ -296,11 +299,11 @@ const PROVENANCE_RULES = [
     // exclusive with the two synthesized gsd-core top-level files below.
     pattern: /^(workflows|references|templates|contexts|bin)\/.+$/,
     sources: (m) => [`gsd-core/${m[0]}`],
-    transforms: (m, ctx) => (
-      m[0].endsWith('.md') && RUNTIME_NOTE_FILTERED_FAMILIES.has(ctx.runtime)
-        ? RUNTIME_NOTE_FILTER_TRANSFORM_SRCS
-        : []
-    ),
+    // #7875: every non-Claude install, Copilot included, writes the launchers by their path.
+    transforms: (m, ctx) => (m[0].endsWith('.md') ? [
+      ...(RUNTIME_NOTE_FILTERED_FAMILIES.has(ctx.runtime) ? RUNTIME_NOTE_FILTER_TRANSFORM_SRCS : []),
+      ...(isClaudeInstall(ctx) ? [] : [LAUNCHER_TEXT_SRC]),
+    ] : []),
   },
   {
     id: 'gsd-core-commands-corpus',
@@ -361,6 +364,7 @@ const PROVENANCE_RULES = [
     roots: ['agents'],
     pattern: /^([^/]+)\.agent\.md$/,
     sources: (m) => [`agents/${m[1]}.md`],
+    transforms: [...AGENT_TRANSFORM_SRCS, LAUNCHER_TEXT_SRC],
   },
 
   // ── Derived from another repo file ─────────────────────────────────────────

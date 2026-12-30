@@ -723,7 +723,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Set `PHASE_ARG` to the phase number (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Put set values in each block.
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
+INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -736,16 +736,16 @@ Orchestrator provides CONTEXT.md content in the verification prompt. If provided
 # #2962: nullglob in both shells (zsh aborts on an unmatched glob).
 shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
-gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number"
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number"
 printf '%s\n' "$PHASE_DIR"/*RESEARCH.md
-gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number"
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number"
 printf '%s\n' "$PHASE_DIR"/*SUMMARY.md
 
 # Smart-zone estimate check (#2631) — advisory, never fails the check.
 for plan in "$PHASE_DIR"/*-PLAN.md; do
   [ -f "$plan" ] || continue
   EST=$(sed -n '/^estimate:/,/^[a-z_]*:/p' "$plan" | grep -o 'tokens: *[0-9]*' | head -1 | grep -o '[0-9]*')
-  [ -n "$EST" ] && gsd_run query estimate-check ${GSD_WS:+--ws=${GSD_WS##* }} --tokens "$EST" --calibrated 2>/dev/null || true
+  [ -n "$EST" ] && "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query estimate-check ${GSD_WS:+--ws=${GSD_WS##* }} --tokens "$EST" --calibrated 2>/dev/null || true
 done
 ```
 
@@ -760,7 +760,7 @@ shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 for plan in "$PHASE_DIR"/*-PLAN.md; do
   echo "=== $plan ==="
-  PLAN_STRUCTURE=$(gsd_run query verify.plan-structure "$plan") && STRUCTURE_EXIT=0 || STRUCTURE_EXIT=$?
+  PLAN_STRUCTURE=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query verify.plan-structure "$plan") && STRUCTURE_EXIT=0 || STRUCTURE_EXIT=$?
   echo "$PLAN_STRUCTURE"
   echo "structure_exit=$STRUCTURE_EXIT"
 done
@@ -781,7 +781,7 @@ Map errors/warnings to verification dimensions:
 Extract must_haves from each plan using `gsd-tools query`. Set `PLAN_PATH` to each plan's path in turn:
 
 ```bash
-MUST_HAVES=$(gsd_run query frontmatter.get "$PLAN_PATH" must_haves)
+MUST_HAVES=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "$PLAN_PATH" must_haves)
 ```
 
 Returns JSON: `{ truths: [...], artifacts: [...], key_links: [...] }`
@@ -816,7 +816,7 @@ Apply Dimension 1.
 Use `verify.plan-structure` (already run in Step 2):
 
 ```bash
-PLAN_STRUCTURE=$(gsd_run query verify.plan-structure "$PLAN_PATH") && STRUCTURE_EXIT=0 || STRUCTURE_EXIT=$?
+PLAN_STRUCTURE=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query verify.plan-structure "$PLAN_PATH") && STRUCTURE_EXIT=0 || STRUCTURE_EXIT=$?
 ```
 
 Exit `0` / `1` are the verdict (`valid` true / false, read the JSON); any other status means the structure was not evaluated (Step 2).
@@ -831,7 +831,7 @@ The `tasks` array in the result shows each task's completeness:
 
 **For manual validation of specificity** (`verify.plan-structure` checks structure, not content quality), use structured extraction instead of grepping raw XML:
 ```bash
-gsd_run query verify.plan-structure "$PLAN_PATH"
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query verify.plan-structure "$PLAN_PATH"
 ```
 Inspect `tasks` in the JSON; open the PLAN in the editor for prose-level review.
 
@@ -854,8 +854,8 @@ Apply Dimension 4 to each `must_haves.key_links` entry.
 ## Step 8: Assess Scope
 
 ```bash
-gsd_run query verify.plan-structure "$PLAN_PATH"
-gsd_run query frontmatter.get "$PLAN_PATH" files_modified
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query verify.plan-structure "$PLAN_PATH"
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "$PLAN_PATH" files_modified
 ```
 
 Apply Dimension 5's thresholds.

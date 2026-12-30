@@ -41,6 +41,7 @@ import frontmatterModule = require('./frontmatter.cjs');
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { escapeRegex as escapeRegExp } from './pattern.cjs';
 import { stampInstalledContent } from './args-terminator.cjs';
+import { nameInstalledLaunchers } from './launcher-text.cjs';
 import { scanFencedBlocks } from './markdown-sectionizer.cjs';
 import { formatCommandsInText, formatGsdSlash, rewriteCommandForms } from './runtime-slash.cjs';
 // #2870: install-scope.cts is a leaf-tier sibling (imports only
@@ -4302,13 +4303,13 @@ function _applyRuntimeRewrites(content, runtime, pathPrefix, isGlobal = false, a
   // #4377: with a project-relative prefix, run the whole substitution body
   // with `${VAR:-default}` shell defaults masked out, so the launcher shim
   // keeps its absolute fallbacks. A no-op for the absolute (default) prefix.
-  if (isRelativePathPrefix(pathPrefix)) {
-    return withShellDefaultsPreserved(
+  const rewritten = isRelativePathPrefix(pathPrefix)
+    ? withShellDefaultsPreserved(
       content,
       (masked) => _applyRuntimeRewritesInner(masked, runtime, pathPrefix, isGlobal, attribution),
-    );
-  }
-  return _applyRuntimeRewritesInner(content, runtime, pathPrefix, isGlobal, attribution);
+    )
+    : _applyRuntimeRewritesInner(content, runtime, pathPrefix, isGlobal, attribution);
+  return nameInstalledLaunchers(rewritten, runtime, pathPrefix, isGlobal); // #7875
 }
 
 /**
@@ -4696,7 +4697,7 @@ function convertOpencodeFamilyCommand(source: string, runtime: string, pathPrefi
   const convert = hostBehaviorsFor(runtime).frontmatterDialect === 'kilo'
     ? convertClaudeToKiloFrontmatter
     : convertClaudeToOpencodeFrontmatter;
-  return shieldEmittedPrefix(content, pathPrefix, (shielded) => convert(shielded));
+  return nameInstalledLaunchers(shieldEmittedPrefix(content, pathPrefix, (shielded) => convert(shielded)), runtime, pathPrefix);
 }
 
 /**

@@ -349,7 +349,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query commit "docs($PHASE): UI design contract" --files "$PHASE_DIR/$PADDED_PHASE-UI-SPEC.md" ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs($PHASE): UI design contract" --files "$PHASE_DIR/$PADDED_PHASE-UI-SPEC.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 ## Step 7: Return Structured Result

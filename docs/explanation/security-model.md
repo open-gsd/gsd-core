@@ -383,6 +383,20 @@ safer outcome.
 
 ---
 
+## Layer 5 — Permission rules for the launchers
+
+GSD has two launchers. `gsd_run` reads and writes GSD's own files. `gsd_exec`
+runs the verbs that start a program or change what GSD installed, such as
+`run-with-timeout` and `capability install`. `gsd_run` refuses those verbs.
+
+For Claude Code, the installer adds `Bash(gsd_run *)` and `Bash(gsd-tools *)` to
+`permissions.allow`. It adds no rule for `gsd_exec`, so Claude Code asks you
+before each `gsd_exec` command. The installer does not change your `deny` and
+`ask` rules. Uninstall removes the two allow rules. See
+[Installer permissions](installer-permissions.md).
+
+---
+
 ## Trade-offs and limits
 
 The security model described here meaningfully reduces the attack surface for

@@ -1113,3 +1113,22 @@ describe('#6055 the escape and the audit (matrix 29, 31)', () => {
     assert.deepEqual(fs.readdirSync(FIXTURES).filter((name) => !suites.includes(`'${name}'`)), []);
   });
 });
+
+describe('#7875 the launcher of each call', () => {
+  const judged = (t, code) => {
+    const { report } = runJson(t, { ...CLEAN(), 'agents/x.md': `\`\`\`bash\n${code}\n\`\`\`\n` });
+    return report.findings.map((f) => `${f.rule} ${f.reason}`);
+  };
+
+  test('a flag that the verb does not have is reported on gsd_exec as on gsd_run', (t) => {
+    assert.deepEqual(judged(t, 'gsd_run capability state --nope'), ['R2 unknown_flag']);
+    assert.deepEqual(judged(t, 'gsd_exec capability update --all --nope'), ['R2 unknown_flag']);
+  });
+
+  test('a verb through the launcher that the registry does not name is reported', (t) => {
+    assert.deepEqual(judged(t, 'gsd_run capability update --all'), ['R1 wrong_launcher']);
+    assert.deepEqual(judged(t, 'gsd_exec capability state'), ['R1 wrong_launcher']);
+    assert.deepEqual(judged(t, 'gsd_exec capability update --all'), []);
+    assert.deepEqual(judged(t, 'gsd_run capability state'), []);
+  });
+});

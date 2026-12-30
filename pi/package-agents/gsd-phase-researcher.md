@@ -126,7 +126,7 @@ Construct a JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
 ### Step B — Obtain the fetch plan
 
 ```bash
-gsd_run query research-plan --input /tmp/research-plan-input.json
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query research-plan --input /tmp/research-plan-input.json
 ```
 
 Returns `{ "items": [ { "question": "...", "key": "<sha256>", "cache": { "hit": true/false, "stale": false }, "fetch": { "provider": "context7", "query": "..." } } ] }`.
@@ -147,7 +147,7 @@ For each item where `fetch` is present, invoke the MCP tool matching `fetch.prov
 | `exa` | `mcp__exa__web_search_exa` with `fetch.query` |
 | `tavily` | `mcp__tavily__search` with `fetch.query` |
 | `perplexity` | `mcp__perplexity__*` (use the appropriate perplexity MCP tool for the query) |
-| `brave` | `gsd_run query websearch "<fetch.query>"` (Brave-backed) or built-in `WebSearch` |
+| `brave` | `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query websearch "<fetch.query>"` (Brave-backed) or built-in `WebSearch` |
 | `serply` | `mcp__serply__google_search` with `fetch.query` |
 | `keenable` | `mcp__keenable__search_web_pages` with `fetch.query` |
 | `webrouter` | `mcp__webrouter__search` with `fetch.query` |
@@ -164,7 +164,7 @@ For any other provider id `X` not listed above: use `mcp__X__*` if available, el
 After digesting a source, persist it so future runs can reuse it:
 
 ```bash
-gsd_run query research-store put <key> \
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query research-store put <key> \
   --content "<one-paragraph digest>" \
   --source <curated|web> \
   --provider <provider-id> \
@@ -181,9 +181,9 @@ gsd_run query research-store put <key> \
 Obtain the confidence tier from code — do not hard-code tiers in your reasoning:
 
 ```bash
-gsd_run query classify-confidence --provider <provider-id>
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id>
 # for cross-checked findings, add --verified:
-gsd_run query classify-confidence --provider <provider-id> --verified
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id> --verified
 ```
 
 Returns `HIGH`, `MEDIUM`, or `LOW`. Use that value when tagging claims and when calling `research-store put --confidence <value>`.
@@ -224,7 +224,7 @@ emitting the `## Package Legitimacy Audit` section in RESEARCH.md.
 ### Step 1 — Run legitimacy check via seam
 
 ```bash
-gsd_run query package-legitimacy check --ecosystem <npm|pypi|crates> <pkg1> <pkg2> ...
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query package-legitimacy check --ecosystem <npm|pypi|crates> <pkg1> <pkg2> ...
 ```
 
 Returns a JSON array of per-package verdicts:
@@ -569,10 +569,10 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # prints workflow.nyquist_validation
-gsd_run query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Extract from init JSON: `phase_dir` as `PHASE_DIR`, `padded_phase` as `PADDED_PHASE`, `phase_number`, `commit_docs`.
@@ -606,7 +606,7 @@ misses a graph shared across sibling repos):
 
 ```bash
 : "${GSD_WS?}"
-gsd_run graphify status ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify status ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 If `exists` is `false`, continue to Step 1.5 without graph context.
@@ -622,7 +622,7 @@ Query the graph for each major capability in the phase scope (2-3 queries per D-
 if command -v graphify >/dev/null 2>&1; then
   graphify query "<capability-keyword>" --graph "<graph>" --budget 1500
 else
-  gsd_run graphify query "<capability-keyword>" --budget 1500 ${GSD_WS:+--ws=${GSD_WS##* }}
+  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify query "<capability-keyword>" --budget 1500 ${GSD_WS:+--ws=${GSD_WS##* }}
 fi
 ```
 
@@ -765,7 +765,7 @@ docker info 2>/dev/null | head -3
 
 ## Step 3: Execute Research Protocol
 
-For each domain, use the `<tool_strategy>` seam (Steps A–D): build questions JSON, call `gsd_run query research-plan`, run the indicated provider per item, then cache each digest. Document findings with confidence levels as you go (use `gsd_run query classify-confidence --provider <id>` to obtain the tier).
+For each domain, use the `<tool_strategy>` seam (Steps A–D): build questions JSON, call `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query research-plan`, run the indicated provider per item, then cache each digest. Document findings with confidence levels as you go (use `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <id>` to obtain the tier).
 
 ## Step 4: Validation Architecture Research (if nyquist_validation enabled)
 
@@ -844,7 +844,7 @@ Write to: `$PHASE_DIR/$PADDED_PHASE-RESEARCH.md`
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query commit "docs($PHASE): research phase domain" --files "$PHASE_DIR/$PADDED_PHASE-RESEARCH.md" ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs($PHASE): research phase domain" --files "$PHASE_DIR/$PADDED_PHASE-RESEARCH.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 ## Step 8: Return Structured Result

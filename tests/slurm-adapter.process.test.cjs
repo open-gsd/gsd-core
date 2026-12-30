@@ -246,6 +246,7 @@ describe('the submit block of an installed text submits the job (#7875)', () => 
             requireExited(rendered, 'render-hooks');
             assert.strictEqual(rendered.exitCode, 0, rendered.stderr);
             const hook = JSON.parse(rendered.stdout).activeHooks.find((h) => h.capId === 'external-job');
+            // allow-adhoc-markdown: takes the body of the fenced shell block that the executor runs
             const block = [...hook.fragment.inline.matchAll(/```bash\r?\n([\s\S]*?)```/g)]
                 .map((match) => match[1])
                 .find((body) => body.includes('slurm-adapter.cjs'))

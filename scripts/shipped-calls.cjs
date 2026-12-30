@@ -630,9 +630,10 @@ function cliRefusal(entry, words, assigned, elidable, head = entry.verb.split('.
 /**
  * The R1, R2 and R3 findings of one launcher call, and the verb it names; `skip`
  * as in readInputs, `assigned` and `elidable` as in cliRefusal. `verbOnly` tells
- * that no argument follows the verb, `tail` holds those that do.
+ * that no argument follows the verb, `tail` holds those that do. `by` is the
+ * word that runs the call: the registry names the launcher of each verb (#7875).
  */
-function judgeCall(args, skip, raws, assigned, elidable = false) {
+function judgeCall(args, skip, raws, assigned, elidable = false, by = 'gsd_run') {
   const { global } = loadSurface();
   const { words, flags } = beforeVerb(args, global);
   const stray = flags.filter((name) => !Object.hasOwn(global, name))
@@ -652,6 +653,12 @@ function judgeCall(args, skip, raws, assigned, elidable = false) {
   // Global flags before the verb count as passed.
   for (const name of flags) if (Object.hasOwn(global, name)) passed.add(name);
   const found = [...stray];
+  const wanted = CLI_SURFACE[entry.verb.replace(/ /g, '.')]?.launcher;
+  // `gsd-tools`, with or without `node`, refuses what `gsd_run` refuses.
+  const given = by === 'gsd_exec' ? 'gsd_exec' : 'gsd_run';
+  if (wanted && wanted !== given) {
+    found.push({ rule: 'R1', reason: 'wrong_launcher', detail: `${entry.verb} runs through ${wanted}, not ${given}` });
+  }
   /** The flags a finding already names. */
   const named = new Set();
   const groups = [...entry.needs, ...(entry.callSiteFlags ?? []).map((flag) => [flag])];
@@ -933,7 +940,7 @@ const assignedIn = (readings) => (name) => readings.flatMap((reading) => reading
 function judgeStated(call, args, reading, file) {
   const ws = workstreamOf({ args, pos: call.pos }, reading.assignments, reading.assignments);
   const { found, entry, name, second, verbOnly, tail } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args),
-    assignedIn([...file, reading]), true);
+    assignedIn([...file, reading]), true, call.name);
   return { found: verbOnly ? [] : found, entry, name, second, verbOnly, tail };
 }
 
@@ -1198,7 +1205,7 @@ function judgeText(text) {
       const args = launcherArgs(call);
       if (!args) return [];
       const ws = workstreamOf({ args, pos: call.pos }, reaching, written);
-      const { found, entry, name, second } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args), assignedIn(readings));
+      const { found, entry, name, second } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args), assignedIn(readings), false, call.name);
       read.push({ by: 'fence', line: call.line, last: lastLine(lines, call.line), name, second });
       // A variable of another name is set when the fence takes it from a `GSD_WS` that is set.
       const taken = ws.conditions.map((name) => [name, derivation(reaching, name, call.pos)]);
