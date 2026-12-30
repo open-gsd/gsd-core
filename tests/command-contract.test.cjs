@@ -15,8 +15,9 @@
  *   1. name:          present, non-empty, starts with gsd: or gsd-
  *   2. description:   present, non-empty
  *   3. allowed-tools: present, non-empty, all entries from CANONICAL_TOOLS
- *   4. execution_context @-refs: every reference resolves to an existing file
- *   5. execution_context @-refs: each on its own line (no trailing prose)
+ *   4. execution_context @-refs: each on its own line (no trailing prose)
+ *
+ * That every reference resolves in an install is rule R5 of lint-shipped-contract (`npm run lint:installs`).
  */
 
 const { describe, test } = require('node:test');
@@ -93,21 +94,6 @@ describe('command contract: allowed-tools (ADR-0002)', () => {
           CANONICAL_TOOLS.has(tool) ||
           (tool.startsWith('mcp__context7__') && CANONICAL_TOOLS.has('mcp__context7__*'));
         assert.ok(valid, `${name}: unknown tool "${tool}" in allowed-tools`);
-      }
-    });
-  }
-});
-
-describe('command contract: execution_context @-refs resolve (ADR-0002)', () => {
-  for (const { name, full } of commandFiles) {
-    test(`${name}: all execution_context @-refs exist on disk`, () => {
-      const refs = executionContextRefs(fs.readFileSync(full, 'utf-8'));
-      for (const { normalized } of refs) {
-        assert.ok(
-          fs.existsSync(path.join(GSD_ROOT, normalized)),
-          `${name}: execution_context @-ref "${normalized}" does not exist — ` +
-          'create the file or remove the reference',
-        );
       }
     });
   }
@@ -281,6 +267,7 @@ describe('#3561 — /gsd-map-codebase --fast routes to a loadable workflow', () 
   });
 });
 
+// Rule R6 does not report a parent-relative path such as `execute-phase/steps/x.md`, so this stays.
 describe('#3561 — every workflow path referenced by a command exists on disk', () => {
   for (const { name, full } of commandFiles) {
     test(`${name}: all workflowPathRefs paths exist on disk`, () => {

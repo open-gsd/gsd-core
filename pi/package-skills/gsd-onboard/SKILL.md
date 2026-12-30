@@ -37,7 +37,7 @@ Guide brownfield onboarding for an existing codebase by routing through existing
 Arguments: see the `<arguments>` block above.
 
 Flags:
-- `--fast` — prefer `/skill:gsd-map-codebase --fast` for the mapping handoff; the complete map is still required before `/skill:gsd-new-project`.
+- `--fast` — prefer `/skill:gsd-map-codebase --fast` for the mapping handoff. The complete map is still required before `/skill:gsd-new-project`.
 - `--text` — use plain-text numbered lists instead of TUI menus.
 </context>
 

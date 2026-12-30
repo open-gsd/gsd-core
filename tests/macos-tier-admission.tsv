@@ -235,6 +235,7 @@ tests/no-private-binary-resolution.rule.test.cjs	baseline (#6551)
 tests/no-unguarded-nonportable-exec.rule.test.cjs	baseline (#6551)
 tests/node-compile-cache.test.cjs	baseline (#6551)
 tests/observability/event.test.cjs	baseline (#6551)
+tests/observability/logger.platform.test.cjs	#7891: the audit trail must not follow a file or folder link, block on a FIFO or write info/exclude through a planted link; these are real file system behaviors
 tests/onboard-command.test.cjs	baseline (#6551)
 tests/opencode-advisory-stderr.test.cjs	baseline (#6551)
 tests/opencode-generations.smoke.test.cjs	baseline (#6551)

@@ -40,7 +40,7 @@ Create executable phase prompts (`PLAN.md` files) for a roadmap phase with integ
 </execution_context>
 
 <runtime_note>
-**Copilot (VS Code):** Use `vscode_askquestions` wherever this workflow calls `AskUserQuestion`. They are equivalent — `vscode_askquestions` is the VS Code Copilot implementation of the same interactive question API. Do not skip questioning steps because `AskUserQuestion` appears unavailable; use `vscode_askquestions` instead.
+**Copilot (VS Code):** Use `vscode_askquestions` wherever this workflow calls `AskUserQuestion`. They are equivalent — `vscode_askquestions` is the VS Code Copilot implementation of the same interactive question API. Do not skip questioning steps because `AskUserQuestion` appears unavailable. Use `vscode_askquestions` instead.
 </runtime_note>
 
 <context>
@@ -56,9 +56,9 @@ Phase number: read from the `<arguments>` block. When omitted, the orchestrating
 - `--ingest-format <auto|nygard|madr|narrative>` — Override the ADR parser format (`auto` by default).
 - `--reviews` — Replan while incorporating cross-AI review feedback from `REVIEWS.md` (produced by `/gsd-review`).
 - `--text` — Use plain-text numbered lists instead of TUI menus (required for `/rc` remote sessions).
-- `--mvp` — Add MVP enrichment on top of the default tracer-first ordering. Frame the phase goal as a user story and, on Phase 1 of a new project, also emit `SKELETON.md` (Walking Skeleton). Vertical slicing is now the default (see `--no-tracer`); `--mvp` no longer enables it. This mode can be persisted on a phase via `**Mode:** mvp` in `ROADMAP.md`.
+- `--mvp` — Add MVP enrichment on top of the default tracer-first ordering. Frame the phase goal as a user story and, on Phase 1 of a new project, also emit `SKELETON.md` (Walking Skeleton). Vertical slicing is now the default (see `--no-tracer`). `--mvp` no longer enables it. This mode can be persisted on a phase via `**Mode:** mvp` in `ROADMAP.md`.
 - `--no-tracer` — Opt out of the default **tracer-first** decomposition and plan horizontal layers (the legacy default). By default, every plan leads with one production-quality end-to-end `tracer` slice that is verified before any expansion task.
-- `--no-reversibility-gates` — Suppress the human checkpoint that a **one-way-door** decision normally requires, for runs intended to be unattended. By default, a decision rated `one-way` (undoing requires a migration, breaks a published contract, or is impossible) receives a `checkpoint:decision` before the task implementing it. Ratings are still recorded on tasks and `costly` items are still flagged; this flag changes what pauses the run, not what the plan records.
+- `--no-reversibility-gates` — Suppress the human checkpoint that a **one-way-door** decision normally requires, for runs intended to be unattended. By default, a decision rated `one-way` (undoing requires a migration, breaks a published contract, or is impossible) receives a `checkpoint:decision` before the task implementing it. Ratings are still recorded on tasks and `costly` items are still flagged. This flag changes what pauses the run, not what the plan records.
 
 Normalize phase input in step 2 before any directory lookups.
 </context>

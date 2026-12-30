@@ -28,7 +28,7 @@ Two modes:
 - **Idea mode** (default): describe an idea to spike.
 - **Frontier mode** (no argument or `frontier`): analyze the existing spike landscape and propose integration and frontier spikes.
 
-Prior new-project setup is not required; `.planning/spikes/` is created automatically if needed.
+Prior new-project setup is not required. `.planning/spikes/` is created automatically if needed.
 </objective>
 
 <execution_context>

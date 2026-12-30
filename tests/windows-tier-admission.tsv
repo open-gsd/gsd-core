@@ -258,6 +258,7 @@ tests/npm-audit-baseline-safe-directory-5659.test.cjs	baseline (#6551)
 tests/npm-audit-baseline.test.cjs	baseline (#6551)
 tests/npm-integrity-gate.test.cjs	baseline (#6551)
 tests/nsegment-phase-grammar.test.cjs	baseline (#6551)
+tests/observability/logger.platform.test.cjs	#7891: the audit trail must not follow a file or folder link, block on a FIFO or write info/exclude through a planted link; these are real file system behaviors
 tests/opencode-advisory-stderr.test.cjs	baseline (#6551)
 tests/opencode-command-dir-plural.test.cjs	baseline (#6551)
 tests/opencode-generations.smoke.test.cjs	baseline (#6551)

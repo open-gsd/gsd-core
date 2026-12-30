@@ -32,7 +32,7 @@ Output: an updated `SECURITY.md`.
 </execution_context>
 
 <context>
-Phase: read from the `<arguments>` block (optional; defaults to the last completed phase).
+Phase: read from the `<arguments>` block (optional, defaults to the last completed phase).
 </context>
 
 <process>

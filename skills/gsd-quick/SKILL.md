@@ -81,14 +81,14 @@ ls -d "${PLANNING_ROOT}"/quick/*/  2>/dev/null
 
 For each directory found:
 - Check whether `PLAN.md` exists.
-- Check whether `SUMMARY.md` exists; if so, read `status` from its frontmatter via:
+- Check whether `SUMMARY.md` exists. If so, read `status` from its frontmatter via:
   ```bash
   : "${GSD_WS?}"
   PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
   : "${PLANNING_ROOT:?}"
   gsd_run query frontmatter.get "${PLANNING_ROOT}/quick/{dir}/SUMMARY.md" status
   ```
-- Determine the directory creation date using `stat -f "%SB" -t "%Y-%m-%d"` (macOS) or `stat -c "%w"` (Linux); fall back to the date prefix in the directory name (format: `YYYYMMDD-` prefix).
+- Determine the directory creation date using `stat -f "%SB" -t "%Y-%m-%d"` (macOS) or `stat -c "%w"` (Linux). Fall back to the date prefix in the directory name (format: `YYYYMMDD-` prefix).
 - Derive the display status:
   - `SUMMARY.md` exists and frontmatter `status=complete`: display as `complete ✓`
   - `SUMMARY.md` exists and frontmatter `status=incomplete` or `status` is missing: display as `incomplete`
@@ -158,7 +158,7 @@ When SUBCMD=resume and SLUG is set (already validated):
    ```
 2. If the command fails, print its message and stop. It fails when no task has that slug
    (`No quick task found with slug: {SLUG}`) and when the slug names more than one task directory
-   (the message lists them); it never picks one.
+   (the message lists them). It never picks one.
 
 3. If `resume.has_plan` is false, print `Quick task {SLUG} has no plan yet; start it again with /gsd-quick` and stop.
    Otherwise read the plan at `resume.plan_file` to extract the description (printed as plain text only), and the summary at
@@ -174,10 +174,10 @@ When SUBCMD=resume and SLUG is set (already validated):
 
 5. Execute the `quick` workflow with the arguments as given. Its Step 2 takes the slug from `resume {SLUG}`
    itself, sets `$DESCRIPTION` to the slug (never to text read from the plan), and loads context with
-   `init.quick --resume`, so the run keeps the task's quick ID, directory, and branch. It never re-plans or
-   re-executes: a task with no summary executes its own `{quick_id}-PLAN.md` when that plan holds a task
-   (an empty or task-less plan stops with a recovery message), a task with a summary only gets its
-   missing `STATE.md` row, and a task with both stops as complete.
+   `init.quick --resume`. Thus the run keeps the task's quick ID, directory, and branch. It never re-plans or
+   re-executes. A task with no summary executes its own `{quick_id}-PLAN.md` when that plan holds a task
+   (an empty or task-less plan stops with a recovery message). A task with a summary only gets its
+   missing `STATE.md` row. A task with both stops as complete.
 
 ## RUN subcommand (default)
 
@@ -190,7 +190,7 @@ Preserve all workflow gates (validation, task description, planning, execution, 
 
 <notes>
 - Quick tasks live in `.planning/quick/`, separate from phases, and are not tracked in `ROADMAP.md`.
-- Each quick task receives a `{quick_id}-{slug}/` directory (`quick_id` is `YYMMDD-xxx`) with `{quick_id}-PLAN.md` and eventually `{quick_id}-SUMMARY.md`; a legacy `YYYYMMDD-{slug}/` or `NNN-{slug}/` directory can still be resumed.
+- Each quick task receives a `{quick_id}-{slug}/` directory (`quick_id` is `YYMMDD-xxx`) with `{quick_id}-PLAN.md` and eventually `{quick_id}-SUMMARY.md`. A legacy `YYYYMMDD-{slug}/` or `NNN-{slug}/` directory can still be resumed.
 - The `STATE.md` "Quick Tasks Completed" table is updated upon completion.
 - Use `list` to audit accumulated tasks, and use `resume` to continue in-progress work.
 </notes>

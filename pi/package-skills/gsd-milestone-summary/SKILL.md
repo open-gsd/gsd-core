@@ -36,7 +36,7 @@ Output: Write `MILESTONE_SUMMARY-v{version}.md` to `.planning/reports/`, present
 - `{planning_root}/phases/*-*/` (SUMMARY.md, VERIFICATION.md, CONTEXT.md, RESEARCH.md)
 
 **User input:**
-- Version: the `<arguments>` block (optional; defaults to the current or latest milestone).
+- Version: the `<arguments>` block (optional, defaults to the current or latest milestone).
 </context>
 
 <process>

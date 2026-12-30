@@ -28,7 +28,7 @@ This is the brownfield equivalent of `/gsd-new-project`. The project already exi
 - `{planning_root}/ROADMAP.md` — phase structure (continuing phase numbering)
 - `{planning_root}/STATE.md` — reset for the new milestone
 
-**After:** Run `/gsd-discuss-phase [N]` to clarify the approach (or `/gsd-plan-phase [N]` to plan directly); then `/gsd-execute-phase [N]` to execute.
+**After:** Run `/gsd-discuss-phase [N]` to clarify the approach (or `/gsd-plan-phase [N]` to plan directly). Then run `/gsd-execute-phase [N]` to execute.
 </objective>
 
 <execution_context>
@@ -40,7 +40,7 @@ This is the brownfield equivalent of `/gsd-new-project`. The project already exi
 </execution_context>
 
 <context>
-Milestone name: the `<arguments>` block (optional; the command will prompt if not provided).
+Milestone name: the `<arguments>` block (optional, the command will prompt if not provided).
 
 Project and milestone context files are resolved inside the workflow (`init new-milestone`) and delegated via `<required_reading>` blocks when subagents are used.
 </context>

@@ -1144,7 +1144,8 @@ describe('runner — orchestration', () => {
       spawn: (b, a, o) => { d.spawns.push({ b, a, o }); return { status: 0, stdout: 'R', stderr: '' }; },
     });
     await runLane(p, d, { repoRoot: ROOT });
-    assert.equal(d.spawns[0].o.input, 'THE PLAN');
+    assert.equal(d.spawns[0].o.stdinPath, p.promptPath);
+    assert.equal('input' in d.spawns[0].o, false);
   });
 
   test('a prompt-less lane is fed nothing', async () => {
@@ -1154,7 +1155,17 @@ describe('runner — orchestration', () => {
       spawn: (b, a, o) => { d.spawns.push({ b, a, o }); return { status: 0, stdout: 'R', stderr: '' }; },
     });
     await runLane(p, d, { repoRoot: ROOT });
-    assert.equal(d.spawns[0].o.input, undefined);
+    assert.equal(d.spawns[0].o.stdinPath, undefined);
+  });
+
+  test('a stdin lane whose prompt file does not exist is given no stdin file', async () => {
+    const p = plan('qwen');
+    const d = deps({
+      files: {},
+      spawn: (b, a, o) => { d.spawns.push({ b, a, o }); return { status: 0, stdout: 'R', stderr: '' }; },
+    });
+    await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(d.spawns[0].o.stdinPath, undefined);
   });
 
   test('every spawn carries a positive timeout', async () => {

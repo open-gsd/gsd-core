@@ -519,11 +519,13 @@ async function runThrough(lane, config = {}) {
 
 describe('#3997 the contribution reaches every prompt transport exactly once', () => {
   test('stdin (claude): the child receives the whole prompt, block once', async () => {
-    const { deps, result } = await runThrough(laneOf('claude'));
+    const { deps, result, plan, files } = await runThrough(laneOf('claude'));
     assert.equal(result.ok, true);
     assert.equal(deps.spawns.length, 1);
-    assert.equal(deps.spawns[0].opts.input, PROMPT);
-    assert.equal(count(deps.spawns[0].opts.input, 'USE-RULE-ALPHA'), 1);
+    const { stdinPath } = deps.spawns[0].opts;
+    assert.equal(stdinPath, plan.promptPath);
+    assert.equal(files[stdinPath], PROMPT);
+    assert.equal(count(files[stdinPath], 'USE-RULE-ALPHA'), 1);
   });
 
   test('argv-file-ref (kimi-code): argv names the prompt file once and that file carries the block once', async () => {
@@ -555,7 +557,7 @@ describe('#3997 the contribution reaches every prompt transport exactly once', (
   test('promptChannel none (coderabbit): no prompt bytes are delivered and the plan is unchanged by the block', async () => {
     const { deps, plan } = await runThrough(laneOf('coderabbit'));
     assert.equal(plan.stdin, null);
-    assert.equal(deps.spawns[0].opts.input, undefined);
+    assert.equal(deps.spawns[0].opts.stdinPath, undefined);
     assert.equal(deps.spawns[0].argv.join(' ').includes('USE-RULE-ALPHA'), false);
     assert.equal(deps.spawns[0].argv.some((a) => a.includes(plan.promptPath)), false);
   });

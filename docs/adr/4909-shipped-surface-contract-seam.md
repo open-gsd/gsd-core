@@ -7,6 +7,7 @@
 | **Issue** | [#4909](https://github.com/open-gsd/gsd-core/issues/4909) (epic); this ADR is Phase 0, [#6050](https://github.com/open-gsd/gsd-core/issues/6050) |
 | **Supersedes** | — |
 | **Amends** | [ADR-0002](0002-command-contract-validation-module.md) — its per-file `@`-ref rule and its reachability rule move into the extractor defined here |
+| **Amended by** | [ADR-7874](7874-workflow-run-context.md) — the shell that this ADR checks moves into verbs; when that is complete, R4 reads each block on its own |
 | **Constrained by** | [ADR-3473](3473-enforcement-by-construction.md) (failure is a value; `NamedArgSpec`), [ADR-2719](2719-emitted-artifact-attribution.md) (emitted-artifact attribution), [ADR-456](456-test-rigor-architecture.md) (exemptions cite an issue) |
 
 > **Status note.** Accepted with Phase 5 ([#6055](https://github.com/open-gsd/gsd-core/issues/6055)), which removed the subsumed scans. The merged phases are listed under [Ratification](#ratification-2026-12-26). The scan table under **Context** describes the tree as it was on the date above.
@@ -213,3 +214,30 @@ Status moves to `Accepted` with Phase 5. The phases of [#4909](https://github.co
 | 5, subsumed scans removed | [#6055](https://github.com/open-gsd/gsd-core/issues/6055) | [#7774](https://github.com/open-gsd/gsd-core/pull/7774) |
 
 The D6 table states what was deleted and what stays.
+
+## Amendment (2026-12-29): corrected limits and records, and what #7854 changed
+
+**Known limits.** `eval` and `trap` scripts, one-line function bodies and backslash line continuations are read; the first item under Known limits names them as unmodeled and is wrong there. The extractor is still a token scanner, not a shell interpreter, and the other limits stand.
+
+**Where R5 and R6 run.** They are rules of the D4 table, judged on the installed trees by `npm run lint:installs`, not by `scripts/lint-shipped-contract.cjs`. R5 reports a pointer only when its target is missing: one with a `.` or `..` segment that leads to an installed file is not reported.
+
+**Ratification.** Phase 1 also includes [#6087](https://github.com/open-gsd/gsd-core/issues/6087) (Phase 1a), pull request [#6100](https://github.com/open-gsd/gsd-core/pull/6100).
+
+**Tests that stay beside the rules** (D6), because no rule reports their case:
+
+- `tests/shipped-reference-cites.test.cjs`, that every reference pointer in `agents/` is one whole name: R5 passes a pointer with a `.` or `..` segment that leads to an installed file. And that no pointer there reaches its file through a directory link out of `references/`, names a second file with its trailing punctuation too, or dangles or has the bare form in backticks on a "For example" line: R5 follows such a link, reads the punctuation as the sentence's and skips the example.
+- `tests/command-contract.test.cjs`, that every workflow path a command names exists: R6 does not report a parent-relative path such as `execute-phase/steps/x.md`.
+- `tests/phase-arg-derivation.test.cjs`, that the named workflows assign `PHASE_ARG` in a canonical form: R4 does not report that a file lost its line, and it reads shell fences only.
+
+**R2 and R3: the CLI's own parser is the judge.** `scripts/shipped-calls.cjs` turns the words of a shipped call into the argument lists the shell can make of them and gives each to `parseNamedArgs` with the verb's entry of `CLI_SURFACE`. It no longer restates what a flag is or which words a verb takes. What follows from that:
+
+- `--flag=value` passes only where the CLI takes that form; D4 calls the two forms the same flag.
+- A quoted word is one word. An unquoted variable is one case for each value the file assigns to it; a value the file does not spell out is one neutral word. Of an unquoted command substitution, the words of each `echo` that is not piped or redirected are judged.
+- An unquoted word whose value the lint cannot read may pass any number of words: an expansion without a literal value in the file, an assigned value that holds an expansion or a substitution, a substitution that holds a command other than `echo`, `test`, `true`, `:`, an assignment or a shell keyword (`case` is one), and a substitution with a piped `echo` or one redirected elsewhere than to stderr (`>&2` puts nothing out). Where a `case` in a substitution writes its patterns as `(a)`, the flags its echoes put out are still checked; after `a)` they are not seen. Of such a call R2 reports unknown flags and a flag given twice, not surplus words or a missing value. A bundle (`"$@"`, `$ARGS`) still hides what it holds.
+- A flag the verb's entry does not declare is `unknown_flag` also where the CLI ignores it. The exceptions are verbs with open field names or third-party flags, the stored value of `config-set`, and words the parser takes as values.
+- R3 counts a required flag as passed where the call writes it, also inside `${X:+…}` or `${X+…}`. Beside a flag variable (a name ending in `_FLAG`, `_FLAGS`, `_PARAM`, `_PARAMS` or `_FLAG_ARG`) it does not ask for a flag that no positional word can replace, and beside a bundle it asks for nothing. A flag held by any other variable, or echoed by a substitution, does not count.
+- Limit: an unquoted variable or conditional that holds several words is judged as bash splits it. zsh passes it as one word, and that call is not judged.
+- `surplus_word` (R2) is a word the verb does not take, `refused_call` (R2) a flag given twice that the verb takes once. A flag without its value is `missing_required_input` (R3).
+- In prose without backticks, surplus words are not judged: the sentence goes on after the call.
+
+**D6: the scan that was left.** `tests/helpers/shipped-verb-calls.cjs` judged `gsd-tools` calls in the texts that R1 to R3 read. It now judges only `docs/` and `capabilities/`, and takes its verbs from `CLI_SURFACE` instead of a list of its own. One test asks it about the other shipped texts too, only whether a command is called at all. The scan of query names in `tests/documented-query-registry.test.cjs` is deleted, as R1 reads the same folders. So that nothing that scan read is lost, R1 alone also judges the name after `gsd_run query`, or another spelling of the launcher with `query`, where no command reader read the call: every name in a fence, a code span or `<code>`, and in plain prose (strings there included) only a name with a dot, without a second word. This replaces, for R1 only, "a bare verb is a mention" above. A family name without a subcommand is known there. A placeholder (`<verb>`, `$VERB`, `{verb}`, `…`, `init.<workflow>`) is no name. Not read: a launcher with a global flag whose value stands apart before `query` (`--cwd "$P" query`), a quoted name in a call no command reader read, a name on the next line of a wrapped code span, and a backticked name without a launcher. A file name after `query` in plain prose (`query output.json`) is read as a verb.

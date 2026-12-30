@@ -54,23 +54,23 @@ This step uses `onError: skip` at `discuss:post`, `plan:post`, and `verify:post`
 
 ## Step 2 -- Resolve target
 
-1. **Artifact.** Take the artifact from the `<arguments>` block; `--ws <name>` is never the artifact. If no artifact is given (empty or `--ws <name>` only), infer it from the loop point. `discuss:post` maps to `CONTEXT.md`, `plan:post` maps to `PLAN.md`, and `verify:post` maps to `SUMMARY.md`.
+1. **Artifact.** Take the artifact from the `<arguments>` block. `--ws <name>` is never the artifact. If no artifact is given (empty or `--ws <name>` only), infer it from the loop point. `discuss:post` maps to `CONTEXT.md`, `plan:post` maps to `PLAN.md`, and `verify:post` maps to `SUMMARY.md`.
 2. **Room.** Map the artifact to a room:
    - `CONTEXT.md` maps to `decisions`
    - `PLAN.md` maps to `planning`
    - `SUMMARY.md` maps to `milestones`
-   (Confirmed problem-to-fix pairs go to `problems`; see the `capture-problems` fragment used at `execute:post`.)
-3. **Wing.** Use `config.mempalace.wing` if non-empty; otherwise use `config.project_code`; otherwise fall back to the repository directory name.
+   (Confirmed problem-to-fix pairs go to `problems`. See the `capture-problems` fragment used at `execute:post`.)
+3. **Wing.** Use `config.mempalace.wing` if non-empty. Otherwise use `config.project_code`. Otherwise fall back to the repository directory name.
 4. **Mode and transport.** Read `config.mempalace.memory_mode`. Prefer MCP (`mempalace_*`) when your MemPalace MCP server is registered and your runtime permits those tools. Otherwise use the `mempalace` CLI (covered by this skill's `Bash` allow-tool), as in `mempalace-recall`.
 
 ## Step 3 -- File verbatim (idempotent)
 
-On any error or timeout, stop and let the phase continue; capture is best-effort.
+On any error or timeout, stop and let the phase continue. Capture is best-effort.
 
 1. **Deduplicate first.** For interactive runs, call `mempalace_check_duplicate` on the artifact's deterministic drawer ID. For headless runs, rely on the content-hash idempotency of `mempalace mine`.
 2. **Add the drawer (verbatim).** File the exact artifact text into `room: <room>` of `wing: <wing>` with provenance (`source_file`, phase ID). For interactive runs, use `mempalace_add_drawer`. For headless runs, follow the staging procedure below.
 
-   **`mempalace mine` has no `--room` flag**; only `search` accepts `--room` ([CLI reference](https://mempalaceofficial.com/reference/cli.html)). Room assignment is driven by `detect_room()` matching folder-path segments against the `rooms:` list in `mempalace.yaml` ([mining guide](https://mempalaceofficial.com/guide/mining.html); [config reference](https://mempalaceofficial.com/guide/configuration.html)). Stage the artifact under a room-named folder so `detect_room()` assigns it correctly:
+   **`mempalace mine` has no `--room` flag**. Only `search` accepts `--room` ([CLI reference](https://mempalaceofficial.com/reference/cli.html)). Room assignment is driven by `detect_room()` matching folder-path segments against the `rooms:` list in `mempalace.yaml` ([mining guide](https://mempalaceofficial.com/guide/mining.html), [config reference](https://mempalaceofficial.com/guide/configuration.html)). Stage the artifact under a room-named folder so `detect_room()` assigns it correctly:
 
    ```bash
    STAGE=".planning/.mempalace-stage"
@@ -133,7 +133,7 @@ Print a one-line summary: `Filed <artifact> → <wing>/<room> (<n> KG facts)`, `
 
 ## Anti-Patterns
 
-1. DO NOT let any MemPalace error fail the step; capture uses `onError: skip`.
-2. DO NOT write lossy summaries; store the verbatim artifact text (AAAK compression is a separate, optional index).
-3. DO NOT prune or delete drawers here; pruning (`sync --apply`) is the curator agent's job at `ship:post` and is wing-scoped only.
+1. DO NOT let any MemPalace error fail the step. Capture uses `onError: skip`.
+2. DO NOT write lossy summaries. Store the verbatim artifact text (AAAK compression is a separate, optional index).
+3. DO NOT prune or delete drawers here. Pruning (`sync --apply`) is the curator agent's job at `ship:post` and is wing-scoped only.
 4. DO NOT skip the config gate or the deduplication check.

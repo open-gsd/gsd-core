@@ -111,6 +111,25 @@ describe('#6054 the command: positive controls', () => {
   }
 });
 
+describe('#7854 the command: what an installed text names and the install does not hold', () => {
+  test('exit 1 naming the dangling `@`-ref and the dangling file in both scopes', (t) => {
+    const files = {
+      'gsd-core/workflows/help.md': '@~/.claude/gsd-core/references/gone.md\nRead `gsd-core/templates/gone.md`.\n',
+    };
+    const result = run(t, installerInBothScopes('.claude', files));
+    assert.equal(result.exitCode, 1, result.stderr);
+    const lines = result.stderr.split('\n');
+    for (const [root, cell] of [['home', 'claude/global'], ['project', 'claude/local']]) {
+      const at = `${root}/.claude/gsd-core/workflows/help.md`;
+      for (const [line, finding] of [[1, 'dangling_ref ~/.claude/gsd-core/references/gone.md'],
+        [2, 'dangling_file gsd-core/templates/gone.md']]) {
+        const expected = `${at}:${line}: ${finding} is not installed in ${cell}`;
+        assert.ok(lines.includes(expected), `no line "${expected}" in\n${result.stderr}`);
+      }
+    }
+  });
+});
+
 describe('#6054 scan', () => {
   test('paths, marks, unknown names and registered forms are not findings', () => {
     const text = [

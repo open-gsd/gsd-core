@@ -26,7 +26,7 @@ Output: `{phase_num}-UI-REVIEW.md`.
 </execution_context>
 
 <context>
-Phase: the `<arguments>` block (optional; defaults to the last completed phase).
+Phase: the `<arguments>` block (optional, defaults to the last completed phase).
 </context>
 
 <process>

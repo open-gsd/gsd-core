@@ -36,7 +36,7 @@ Investigate failures during a GSD workflow execution. This command analyzes git 
 - `.planning/reports/SESSION_REPORT.md`: Outcomes from the last session.
 
 **User input:**
-- Problem description: see the `<arguments>` block (optional; prompt the user if not provided).
+- Problem description: see the `<arguments>` block (optional, prompt the user if not provided).
 </context>
 
 <process>

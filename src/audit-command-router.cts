@@ -138,10 +138,16 @@ function routeAuditOpen({ args, cwd, raw, error, _audit, _core, ctx }: RouteAudi
   const words = positionalWords(args, specFor('audit-open.acknowledge'), 1);
   // An undeclared flag is named before an unknown subcommand: its value may be the word the Hub would see.
   if (words[0] !== 'acknowledge') readVerbArgs(args, 'audit-open', error, 1);
+  // #7891: the audit record holds every typed word except the subcommand word. Its place is where the
+  // first positional word ends a prefix of argv, so a flag value of the same spelling stays.
+  const subcommandAt = args.findIndex(
+    (_, i) => i >= 1 && positionalWords(args.slice(0, i + 1), specFor('audit-open.acknowledge'), 1).length > 0,
+  );
 
   routeHubCommandFamily({
     family: 'audit-open',
     args: ['audit-open', ...words],
+    recordedArgs: args.filter((_, i) => i >= 1 && i !== subcommandAt),
     subcommands: ['run', 'acknowledge'],
     defaultSubcommand: 'run',
     handlers: {

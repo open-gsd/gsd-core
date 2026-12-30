@@ -152,6 +152,7 @@ function routeRoadmapCommand({ roadmap, args, ctx, raw, error }: RouteRoadmapCom
 
   routeCjsCommandFamily({
     args,
+    cwd: ctx.projectRoot,
     subcommands: ROADMAP_SUBCOMMANDS,
     unsupported: {},
     error,
