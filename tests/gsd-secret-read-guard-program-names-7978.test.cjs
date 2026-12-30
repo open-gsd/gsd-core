@@ -574,13 +574,15 @@ describe('#7978 the parenthesis that starts a command', () => {
   ];
   for (const cmd of ASSIGNMENTS) test(`allowed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
 
+  const PLACES = [
+    (c) => c, (c) => `case x in x) ${c};; esac`, (c) => `case x in (x) ${c};; esac`, (c) => `f() { ${c}; }`,
+    (c) => `( ${c} )`, (c) => `if true; then ${c}; fi`, (c) => `bash -c '${c}'`,
+  ];
+
   test('property: an argument with = before a span has the verdict of the typed form, whatever stands before it', () => {
     const BETWEEN = [
       '', 'x', '<(true)', '>(cat)', '> out', '< <(true)', '$((1+2))', '$((1|2))', '"a b"', '$(date)', '<(sort a) <(sort b)',
-    ];
-    const PLACES = [
-      (c) => c, (c) => `case x in x) ${c};; esac`, (c) => `case x in (x) ${c};; esac`, (c) => `f() { ${c}; }`,
-      (c) => `( ${c} )`, (c) => `if true; then ${c}; fi`, (c) => `bash -c '${c}'`,
+      '$((1 +\n2))', '$[1 +\n2]', '$((1))x', 'a$((n))b',
     ];
     fc.assert(
       fc.property(fc.constantFrom(...BETWEEN), fc.constantFrom(...PLACES), (between, place) => {
@@ -590,6 +592,43 @@ describe('#7978 the parenthesis that starts a command', () => {
       { seed: 7978, numRuns: 150 },
     );
   });
+
+  test('property: an assigned span after other text of the word has the verdict of the form in double quotes', () => {
+    const PIECES = [
+      '', 'x', '$((n))', '$((n+1)):', '$((n * 60))s', '$[n]-', 'a$((1 +\n2))', '$((1))x', '"a b"', '$(date)', '${v}-',
+    ];
+    fc.assert(
+      fc.property(fc.constantFrom(...PIECES), fc.constantFrom(...PLACES), (piece, place) => {
+        const cmd = place(`NOTE=${piece}$(echo update the .env docs)`);
+        assert.equal(verdictOf(cmd), verdictOf(place(`NOTE=${piece}"update the .env docs"`)), cmd);
+      }),
+      { seed: 7978, numRuns: 100 },
+    );
+  });
+});
+
+// While the walk is in arithmetic, blanks, newlines and operators end no word and no command, and its parentheses open
+// no subshell. A reserved word is read where a command starts, with nothing before it in the command.
+describe('#7978 arithmetic is part of its word', () => {
+  const P = '$(echo update the .env docs)';
+  const ASSIGNMENTS = [
+    'T=$((n*60))s MSG=$(echo wait for .env)', `MSG=$((n+1)):${P}`, `NOTE=$((n))-${P}`, `NOTE=a$((n))${P}`, `NOTE=$[n]-${P}`,
+    'x=1 y=$((x+1))/z NOTE=$(echo copy .env.example to .env)', `a[$((1))]=2 NOTE=${P}`, `a[1 + 2]=3 NOTE=${P}`,
+    `((n++)); NOTE=${P}`, `if((n)) then NOTE=${P}; fi`, `x=$((1 +\n 2)) NOTE=${P}`, `((x = 1 +\n 2)); NOTE=${P}`,
+  ];
+  for (const cmd of ASSIGNMENTS) test(`allowed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
+
+  const E = '$(echo x .env)';
+  const ARGUMENTS = [
+    `cat $((1 +\n 2)) A=${E}`, `cat $((\n1\n)) A=${E}`, `cat $[1+\n2] A=${E}`, `cat $((1))x A=${E}`, `cat $(A=1 case) A=${E}`,
+    `cat $(>x case) A=${E}`, `cat $(<x esac; case) A=${E}`, `cat $("case") A=${E}`, `cat $(\\case) A=${E}`,
+    // A parenthesis that is escaped or quoted is text, so these two are subshells.
+    `((cat \\( ); cat A=${E} \\))`, `((cat "(" ); cat A=${E} ")")`,
+    `cat $(time -p case a in a) echo b;; esac) A=${E}`, `cat $(command -p case) A=${E}`,
+    // A heredoc body that waits is read at a newline in arithmetic.
+    'cat <<T $((1 +\n$(cat .env)\nT\n2))',
+  ];
+  for (const cmd of ARGUMENTS) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
 });
 
 describe('#7978 a find action that joins a protected name to {}', () => {
