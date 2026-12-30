@@ -40,10 +40,37 @@ const IMPLEMENTATIONS = [
 
 const tmpEnv = (dir) => ({ TMPDIR: dir, TEMP: dir, TMP: dir });
 
+const UNDO = new WeakMap();
+
+/**
+ * Run `step` after the test. The steps of one test run in reverse order, so the
+ * environment is restored before a folder is removed. A step that throws does
+ * not stop the others; the first error is reported.
+ */
+function undo(t, step) {
+  let steps = UNDO.get(t);
+  if (!steps) {
+    steps = [];
+    UNDO.set(t, steps);
+    t.after(() => {
+      const errors = [];
+      while (steps.length > 0) {
+        try {
+          steps.pop()();
+        } catch (err) {
+          errors.push(err);
+        }
+      }
+      if (errors.length > 0) throw errors[0];
+    });
+  }
+  steps.push(step);
+}
+
 /** A throwaway temporary directory, removed after the test. `mode` sets its mode. */
 function scratch(t, mode) {
   const dir = fs.realpathSync.native(createTempDir('gsd-7975-'));
-  t.after(() => {
+  undo(t, () => {
     fs.chmodSync(dir, 0o700);
     cleanup(dir);
   });
@@ -57,7 +84,7 @@ const sharedTmp = (t) => scratch(t, 0o1777);
 /** Point os.tmpdir() of this process at `dir` until the test ends. */
 function useTmp(t, dir) {
   const saved = TMP_KEYS.map((key) => [key, process.env[key]]);
-  t.after(() => {
+  undo(t, () => {
     for (const [key, value] of saved) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -202,7 +229,7 @@ for (const [implName, load] of IMPLEMENTATIONS) {
           const target = mkdirMode(path.join(root, 'target'), 0o700);
           mkdirMode(path.join(target, 'gsd'), 0o700);
           fs.chmodSync(target, mode);
-          t.after(() => fs.chmodSync(target, 0o700));
+          undo(t, () => fs.chmodSync(target, 0o700));
           let tmp = target;
           if (linked) {
             tmp = path.join(root, 'link');
@@ -291,7 +318,7 @@ for (const [implName, load] of IMPLEMENTATIONS) {
       fs.writeFileSync(path.join(tmp, 'other'), '');
       const platform = Object.getOwnPropertyDescriptor(process, 'platform');
       const getuid = process.getuid;
-      t.after(() => {
+      undo(t, () => {
         Object.defineProperty(process, 'platform', platform);
         process.getuid = getuid;
       });
@@ -357,7 +384,7 @@ const bigValue = 'a'.repeat(60000);
 
 function frontmatterProject(t) {
   const project = createTempProject('gsd-7975-proj-');
-  t.after(() => cleanup(project));
+  undo(t, () => cleanup(project));
   fs.writeFileSync(path.join(project, 'big.md'), `---\nvalue: ${bigValue}\n---\n`);
   return project;
 }
@@ -459,7 +486,7 @@ const SESSION_FILE = `gsd-session-key-${SESSION}`;
 
 function workstreamProject(t) {
   const project = fs.realpathSync.native(createTempProject('gsd-7975-ws-'));
-  t.after(() => cleanup(project));
+  undo(t, () => cleanup(project));
   fs.mkdirSync(path.join(project, '.planning', 'workstreams', 'alpha'), { recursive: true });
   const id = crypto.createHash('sha1').update(path.join(project, '.planning')).digest('hex').slice(0, 16);
   return { project, id };
