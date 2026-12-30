@@ -12,8 +12,9 @@
  * gate stays testable and side-effect-free. See docs/explanation/capability-trust-model.md.
  *
  * LEAF MODULE — imports ONLY: node:fs, node:path, ./semver-compare.cjs,
- * ./gate-predicate-evaluator.cjs (the owner of the list of command predicate kinds) and
- * ./review-lane-invocation.cjs (the owner of the request URL of a reviewer lane).
+ * ./gate-predicate-evaluator.cjs (the owner of the list of command predicate kinds),
+ * ./review-lane-invocation.cjs (the owner of the request URL of a reviewer lane) and
+ * ./capability-validator.cjs (the owner of the field names of a reviewer lane).
  *
  * ADR-2782 D5 (#2796): a `reviewer` lane is piped the plan text, requirements, research findings
  * and CONTEXT.md decisions, then its output is read back into REVIEWS.md — making it an executable
@@ -75,6 +76,13 @@ const predicateMod = require('./gate-predicate-evaluator.cjs') as {
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7971
 const laneMod = require('./review-lane-invocation.cjs') as typeof import('./review-lane-invocation.cjs');
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7971
+const validatorMod = require('./capability-validator.cjs') as {
+  KNOWN_REVIEWER_FIELDS: ReadonlySet<string>;
+  KNOWN_PROBE_FIELDS: ReadonlySet<string>;
+  HTTP_ONLY_INVOKE_FIELDS: ReadonlyArray<string>;
+};
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -207,7 +215,7 @@ interface McpServerSurface {
  * a URL, which never gets the `[local]` tag (#7971).
  */
 type ReviewerHostResolver =
-  (hostConfigKey: string) => string | { host: string; note?: string; notUrl?: boolean } | undefined;
+  (hostConfigKey: string) => string | { host: string; note?: string; noteCode?: string; notUrl?: boolean } | undefined;
 
 /**
  * ADR-2782 D5 (#2796): the reviewer-lane executable surface. A capability manifest carries AT MOST
@@ -243,6 +251,10 @@ interface ReviewerLaneSurface {
   resolvedHost: string;
   /** #7971: what the resolver says about the shown destination. Excluded from the signature too. */
   hostNote?: string;
+  /** #7971: the code of `hostNote`, so that a caller does not read its text. */
+  hostNoteCode?: string;
+  /** #7971: the declared entry of each config key that the lane names. Absent when there is none. */
+  declaredConfig?: DeclaredConfig;
   /** #7971: openai-http: the path the run appends to the host. The signature has it in `residualInvoke`. */
   requestPath?: string;
   /** #7971: the path of an `http-reachable` probe. The signature has `probe` in `residualLane`. */
@@ -355,10 +367,31 @@ interface TaskResolverSurface {
  * #7971: the declared `activationKey`, and the declared `config` entry of each key that it, a `when`
  * or a `pointFrom` of a gate command names. A value that the user sets is not part of it.
  */
-interface ActivationSurface {
+interface ActivationSurface extends DeclaredConfig {
   activationKey?: unknown;
+}
+
+/** #7971: the declared `config` entries that a surface names. */
+interface DeclaredConfig {
   /** Key to the whole declared entry: the signature binds its default and each other field. */
   config: Record<string, unknown>;
+  /** The names that overlap, in declared order. */
+  order?: string[];
+}
+
+/** #7971: one value that the consent text shows for a gate, a resolver or a lane. */
+interface SurfaceRow {
+  surface: 'gate' | 'resolver' | 'lane';
+  item: number;
+  field: 'point' | 'when' | 'command' | 'blocking' | 'onError' | 'runsWhen' | 'related' | 'timeout'
+    | 'other' | 'trackerPrefix' | 'binary' | 'args' | 'activationKey' | 'setting';
+  /** The value as declared. For a config key: its declared default. */
+  value: unknown;
+  /** The config key, or the name of another field. */
+  name?: string;
+  /** `runsWhen` of a `pointFrom`: the point that the key must name. */
+  point?: string;
+  unit?: 'seconds' | 'milliseconds';
 }
 
 /**
@@ -765,6 +798,7 @@ function collectMcpSurfaces(manifest: CapabilityManifest): McpServerSurface[] {
 interface ShownHost {
   resolvedHost: string;
   hostNote?: string;
+  hostNoteCode?: string;
   isLocalDestination: boolean;
 }
 
@@ -780,9 +814,11 @@ function showHost(key: string, resolveHost?: ReviewerHostResolver): ShownHost {
   const resolved = detail ? detail.host : answer;
   const resolvedHost = typeof resolved === 'string' && resolved ? resolved : UNRESOLVED_HOST_MARKER;
   const hostNote = asString(detail?.note);
+  const hostNoteCode = asString(detail?.noteCode);
   return {
     resolvedHost,
     ...(hostNote ? { hostNote } : {}),
+    ...(hostNoteCode ? { hostNoteCode } : {}),
     isLocalDestination:
       resolvedHost !== UNRESOLVED_HOST_MARKER && detail?.notUrl !== true && isLocalHostValue(resolvedHost),
   };
@@ -802,7 +838,7 @@ function requestLine(label: string, path: string, resolvedHost: string, defaultH
   return `        ${label}${unresolved ? ' with the fallback' : ''} (no plan data): GET ${renderExactText(url)}`;
 }
 
-const REFUSED_HOST_LINE = '        the run refuses this lane: the host is not the host of the request URL';
+const REFUSED_HOST_LINE = '        the run refuses this lane: the host must be an http or https URL with the host of the request URL';
 
 /**
  * Collect the reviewer-lane executable-surface class (ADR-2782 D5, #2796): 0 or 1 entries, since a
@@ -930,6 +966,7 @@ function collectReviewerLaneSurfaces(
     const hostNote = invokeHost?.hostNote;
     const isLocalDestination = invokeHost?.isLocalDestination === true;
     const probeHostKey = laneMod.separateProbeHostKey(rec);
+    const declaredConfig = collectDeclaredConfig(manifest, laneConfigKeys(rec));
 
     const surface: ReviewerLaneSurface = {
       slug,
@@ -940,6 +977,8 @@ function collectReviewerLaneSurfaces(
       hostConfigKey,
       resolvedHost,
       ...(hostNote ? { hostNote } : {}),
+      ...(invokeHost?.hostNoteCode ? { hostNoteCode: invokeHost.hostNoteCode } : {}),
+      ...(Object.keys(declaredConfig.config).length > 0 ? { declaredConfig } : {}),
       ...(hasHttpShape ? { requestPath: asString(invoke['path']) || laneMod.DEFAULT_REQUEST_PATH } : {}),
       ...(probeKind === 'http-reachable' ? { probePath: asString((probeRaw as Record<string, unknown>)['path']) } : {}),
       ...(probeHostKey
@@ -1112,10 +1151,51 @@ function collectTaskResolverSurfaces(manifest: CapabilityManifest): TaskResolver
 }
 
 /**
+ * #7971: the config keys that a reviewer lane names: each field of the lane, of its `invoke` and of
+ * its `probe` that the validator knows and whose name ends in `Key`.
+ */
+function laneConfigKeys(lane: Record<string, unknown>): unknown[] {
+  const bodies: Array<[unknown, Iterable<string>]> = [
+    [lane, validatorMod.KNOWN_REVIEWER_FIELDS],
+    [lane['invoke'], validatorMod.HTTP_ONLY_INVOKE_FIELDS],
+    [lane['probe'], validatorMod.KNOWN_PROBE_FIELDS],
+  ];
+  return bodies.flatMap(([body, fields]) => (typeof body === 'object' && body !== null
+    ? [...fields].filter((f) => f.endsWith('Key')).map((f) => (body as Record<string, unknown>)[f])
+    : []));
+}
+
+/** True when one dotted name is a prefix of the other: `a` and `a.b`. */
+function isDottedPrefix(a: string, b: string): boolean {
+  return a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
+}
+
+/**
+ * #7971: the declared `config` entry of each key that `names` holds, for a gate, a resolver and a
+ * lane. The config loader writes each declared default into one tree, so an entry whose name is a
+ * dotted prefix of a named key, or has a named key as its dotted prefix, also changes the value that
+ * the run reads. Such an entry is taken too, and the declared order of names that overlap is kept.
+ */
+function collectDeclaredConfig(manifest: CapabilityManifest, names: unknown[]): DeclaredConfig {
+  return safeCollect<DeclaredConfig>(() => {
+    const declared = manifest['config'] as Record<string, unknown> | null | undefined;
+    const config: Record<string, unknown> = {};
+    if (typeof declared !== 'object' || declared === null) return { config };
+    const keys = names.filter((n): n is string => typeof n === 'string' && n !== '');
+    const taken = Object.keys(declared).filter(
+      (name) => name !== '__proto__' && keys.some((key) => name === key || isDottedPrefix(name, key)),
+    );
+    for (const name of taken) config[name] = declared[name];
+    const order = taken.filter((name) => taken.some((other) => isDottedPrefix(name, other)));
+    return order.length > 0 ? { config, order } : { config };
+  }, { config: {} });
+}
+
+/**
  * #7971: collect what the manifest says about when its gate commands and task content resolver run.
- * The run reads a `when`, a `pointFrom` and an `activationKey` as the exact name of one `config`
- * entry (`resolveConfigKey`, capability-activation.cts), so the same exact name is looked up here.
- * Undefined when the manifest has no such surface, or says nothing. Total.
+ * The run reads a `when`, a `pointFrom` and an `activationKey` as the name of a `config` entry
+ * (`resolveConfigKey`, capability-activation.cts). Undefined when the manifest has no such surface,
+ * or says nothing. Total.
  */
 function collectActivationSurface(
   manifest: CapabilityManifest,
@@ -1125,15 +1205,10 @@ function collectActivationSurface(
   if (gates.length === 0 && resolvers.length === 0) return undefined;
   return safeCollect<ActivationSurface | undefined>(() => {
     const activationKey = manifest['activationKey'];
-    const declared = manifest['config'] as Record<string, unknown> | null | undefined;
     const names = [activationKey, ...gates.flatMap((g) => [g.when, g.residual['pointFrom']])];
-    const config: Record<string, unknown> = {};
-    for (const name of names) {
-      if (typeof name !== 'string' || name === '__proto__' || typeof declared !== 'object' || declared === null) continue;
-      if (Object.prototype.hasOwnProperty.call(declared, name)) config[name] = declared[name];
-    }
-    if (activationKey === undefined && Object.keys(config).length === 0) return undefined;
-    return activationKey === undefined ? { config } : { activationKey, config };
+    const declared = collectDeclaredConfig(manifest, names);
+    if (activationKey === undefined && Object.keys(declared.config).length === 0) return undefined;
+    return activationKey === undefined ? declared : { activationKey, ...declared };
   }, undefined);
 }
 
@@ -1589,6 +1664,8 @@ function disclosureSignature(d: Disclosure): string {
         || Object.keys(extra.residual).length > 0
         || Object.keys(extra.laneResidual).length > 0;
       if (declaresExtra) tuple.push(extra);
+      // #7971: only for a lane whose manifest declares an entry for a config key that it names.
+      if (l.declaredConfig) tuple.push({ declaredConfig: l.declaredConfig });
       return stableJson(tuple);
     })
     .sort();
@@ -1773,19 +1850,111 @@ function renderDeclared(value: unknown): string {
   return typeof value === 'boolean' || typeof value === 'number' ? String(value) : renderArgumentText(value);
 }
 
-/** #7971: one line for each declared field that has no line of its own. */
-function otherFieldLines(fields: Record<string, unknown> | undefined, prefix = ''): string[] {
-  return Object.entries(fields || {}).map(
-    ([k, v]) => `        other field ${renderArgumentText(prefix + k)}: ${renderArgumentText(v)}`,
-  );
+/** The declared default of `key`, or undefined when the surface names no declared entry for it. */
+function declaredDefault(declared: DeclaredConfig | undefined, key: string): unknown {
+  if (!declared || !Object.prototype.hasOwnProperty.call(declared.config, key)) return undefined;
+  return (declared.config[key] as Record<string, unknown> | null | undefined)?.['default'];
 }
 
-/** #7971: `<key> (default: <value>)` for a key that the manifest names. */
-function renderActivationKey(activation: ActivationSurface, key: string, suffix = ''): string {
-  const entry = Object.prototype.hasOwnProperty.call(activation.config, key)
-    ? activation.config[key] as Record<string, unknown> | null | undefined
-    : undefined;
-  return `${renderGateLabel(key, PLAIN_GATE_WHEN_RE)}${suffix} (default: ${renderDeclared(entry?.['default'])})`;
+/**
+ * #7971: the values that the consent text shows for the gate commands, the task content resolver and
+ * the config keys of a reviewer lane, in the order of the text. `summarizeDisclosure` renders these.
+ */
+function disclosureRows(disclosure: Disclosure): SurfaceRow[] {
+  const rows: SurfaceRow[] = [];
+  const adder = (surface: SurfaceRow['surface'], item: number) =>
+    (field: SurfaceRow['field'], value: unknown, extra: Partial<SurfaceRow> = {}): void => {
+      rows.push({ surface, item, field, value, ...extra });
+    };
+  const activation = disclosure.activation;
+  const activationKey = typeof activation?.activationKey === 'string' ? activation.activationKey : '';
+  const has = (key: unknown): key is string =>
+    typeof key === 'string' && !!activation && Object.prototype.hasOwnProperty.call(activation.config, key);
+  // The entries that have no line of their own, but overlap a key that the surface names.
+  const related = (add: ReturnType<typeof adder>, keys: unknown[]): void => {
+    const named = keys.filter((k): k is string => typeof k === 'string' && k !== '');
+    for (const name of Object.keys(activation?.config || {})) {
+      if (!named.includes(name) && named.some((key) => isDottedPrefix(name, key))) {
+        add('related', declaredDefault(activation, name), { name });
+      }
+    }
+  };
+  const others = (add: ReturnType<typeof adder>, fields: Record<string, unknown> | undefined, prefix = ''): void => {
+    for (const [k, v] of Object.entries(fields || {})) add('other', v, { name: prefix + k });
+  };
+  (disclosure.gateCommands || []).forEach((g, item) => {
+    const add = adder('gate', item);
+    add('point', g.point);
+    if (g.when) add('when', g.when);
+    add('command', g.command);
+    add('blocking', g.blocking);
+    add('onError', g.onError);
+    const pointFrom = g.residual?.['pointFrom'];
+    if (activationKey) add('runsWhen', declaredDefault(activation, activationKey), { name: activationKey });
+    if (has(g.when)) add('runsWhen', declaredDefault(activation, g.when), { name: g.when });
+    if (has(pointFrom)) add('runsWhen', declaredDefault(activation, pointFrom), { name: pointFrom, point: g.point });
+    related(add, [activationKey, g.when, pointFrom]);
+    const predicate = g.predicate || {};
+    if (predicate['timeout'] !== undefined) add('timeout', predicate['timeout'], { unit: 'seconds' });
+    others(add, otherFields(predicate, ['kind', 'command', 'timeout']));
+    others(add, g.residual);
+    others(add, g.checkResidual, 'check.');
+  });
+  (disclosure.taskResolvers || []).forEach((r, item) => {
+    const add = adder('resolver', item);
+    add('trackerPrefix', r.trackerPrefix);
+    add('binary', r.binary);
+    add('args', r.rawArgs);
+    // The task content resolver does not read the key: the row gives the declared setting only.
+    if (activationKey) add('activationKey', declaredDefault(activation, activationKey), { name: activationKey });
+    related(add, [activationKey]);
+    const invoke = r.invoke || {};
+    if (invoke['timeoutMs'] !== undefined) add('timeout', invoke['timeoutMs'], { unit: 'milliseconds' });
+    others(add, otherFields(invoke, ['binary', 'args', 'timeoutMs']));
+    others(add, r.residual);
+  });
+  (disclosure.reviewerLanes || []).forEach((l, item) => {
+    const add = adder('lane', item);
+    for (const name of Object.keys(l.declaredConfig?.config || {})) {
+      add('setting', declaredDefault(l.declaredConfig, name), { name });
+    }
+  });
+  return rows;
+}
+
+/** #7971: the line of one row that does not go into a header line. */
+function renderSurfaceRow(r: SurfaceRow): string {
+  const value = (): string => renderDeclared(r.value);
+  const key = (): string => renderGateLabel(r.name || '', PLAIN_GATE_WHEN_RE);
+  switch (r.field) {
+    case 'runsWhen': {
+      const at = r.point === undefined ? '' : ` is ${r.point ? renderGateLabel(r.point, PLAIN_GATE_POINT_RE) : '(point?)'}`;
+      return `        runs when: ${key()}${at} (default: ${value()})`;
+    }
+    case 'related': return `        related setting: ${key()} (default: ${value()})`;
+    case 'setting': return `        setting: ${key()} (default: ${value()})`;
+    case 'activationKey': return `        activationKey: ${key()} (default: ${value()})`;
+    case 'timeout': return `        ${r.unit === 'milliseconds' ? 'timeoutMs' : 'timeout'}: ${value()} ${r.unit}`;
+    case 'other': return `        other field ${renderArgumentText(r.name)}: ${renderArgumentText(r.value)}`;
+    default: return `        ${r.field}: ${value()}`;
+  }
+}
+
+/** #7971: the lines of one gate command or task content resolver, from its rows. */
+function renderSurfaceItem(rows: SurfaceRow[]): string[] {
+  const of = (field: SurfaceRow['field']): string => String(rows.find((r) => r.field === field)?.value ?? '');
+  let head: string;
+  if (rows[0]?.surface === 'gate') {
+    const point = of('point') ? renderGateLabel(of('point'), PLAIN_GATE_POINT_RE) : '(point?)';
+    const when = of('when') ? ` [when: ${renderGateLabel(of('when'), PLAIN_GATE_WHEN_RE)}]` : '';
+    head = `    - ${point}${when} -> ${of('command') ? renderGateCommand(of('command')) : '(no command declared)'}`;
+  } else {
+    const prefix = of('trackerPrefix') ? renderValueForPrompt(of('trackerPrefix')) : '(trackerPrefix?)';
+    const args = rows.find((r) => r.field === 'args')?.value as unknown[];
+    head = `    - ${prefix} -> ${renderCommandLine(of('binary'), args, '(no binary declared)')}`;
+  }
+  const headed: ReadonlyArray<SurfaceRow['field']> = ['point', 'when', 'command', 'trackerPrefix', 'binary', 'args'];
+  return [head, ...rows.filter((r) => !headed.includes(r.field)).map(renderSurfaceRow)];
 }
 
 /** #7971: `<program> <args>`; `missing` stands for an absent program. */
@@ -1956,6 +2125,7 @@ function renderMcpArgsNotArray(s: McpServerSurface): string | null {
 
 function summarizeDisclosure(disclosure: Disclosure): string[] {
   const lines: string[] = [];
+  const rows = disclosureRows(disclosure);
   const instructionLines = summarizeInstructionSurfaces(disclosure);
   // #3514 (F21c): computed once, appended before every return path so a future path cannot miss it.
   const integrity = integrityStatusLine(disclosure);
@@ -2051,7 +2221,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
   }
   if (disclosure.reviewerLanes.length > 0) {
     lines.push(`  reviewer lane (${disclosure.reviewerLanes.length}): an external reviewer receives plan/review data on every run`);
-    for (const l of disclosure.reviewerLanes) {
+    for (const [item, l] of disclosure.reviewerLanes.entries()) {
       // B1/B2/B3/B4: disclose binary+args for a spawn lane, or hostConfigKey+resolved destination
       // (flagged local when applicable, never omitted as "safe") for an openai-http lane — never
       // curl/the transport name alone, which would be true and useless (design B2).
@@ -2078,21 +2248,25 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         }
         // #7971: the URL the run sends to, built by the same function.
         const path = l.requestPath || laneMod.DEFAULT_REQUEST_PATH;
-        const url = (host: string): string | null => laneMod.requestUrl(laneMod.normalizeHost(host), path);
+        // #7971: with no configured value, a run reads the declared default of the key before
+        // `defaultHost`.
+        const entryDefault = declaredDefault(l.declaredConfig, l.hostConfigKey);
+        const fallback = typeof entryDefault === 'string' && entryDefault ? entryDefault : l.defaultHost;
+        const url =(host: string): string | null => laneMod.requestUrl(laneMod.normalizeHost(host), path);
         if (!laneMod.isRequestPath(path)) {
           lines.push(`        request path (the run refuses it): ${renderExactText(path)}`);
-        } else if (l.resolvedHost === UNRESOLVED_HOST_MARKER && !l.defaultHost) {
+        } else if (l.resolvedHost === UNRESOLVED_HOST_MARKER && !fallback) {
           lines.push(`        request path: ${renderExactText(path)}`);
         } else if (l.resolvedHost !== UNRESOLVED_HOST_MARKER) {
           const sent = url(l.resolvedHost);
           lines.push(sent === null ? REFUSED_HOST_LINE : `        request URL: ${renderExactText(sent)}`);
         } else {
-          const sent = url(l.defaultHost);
+          const sent = url(fallback);
           lines.push(sent === null ? REFUSED_HOST_LINE : `        request URL with the fallback: ${renderExactText(sent)}`);
         }
         const others = [
-          ...(l.probePath === undefined ? [] : [requestLine('probe request', l.probePath, l.resolvedHost, l.defaultHost)]),
-          ...(l.requestsModels ? [requestLine('models request', '/v1/models', l.resolvedHost, l.defaultHost)] : []),
+          ...(l.probePath === undefined ? [] : [requestLine('probe request', l.probePath, l.resolvedHost, fallback)]),
+          ...(l.requestsModels ? [requestLine('models request', '/v1/models', l.resolvedHost, fallback)] : []),
         ];
         // One refusal line says it for the lane.
         lines.push(...others.filter((line) => !(line === REFUSED_HOST_LINE && lines.includes(line))));
@@ -2109,7 +2283,10 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
           const localTag = probe.isLocalDestination ? ' [local]' : '';
           lines.push(`        probe host: ${renderValueForPrompt(probe.hostConfigKey)} => ${renderExactText(probe.resolvedHost)}${localTag}`);
           if (probe.hostNote) lines.push(`        ${renderValueForPrompt(probe.hostNote)}`);
-          lines.push(requestLine('probe request', l.probePath ?? '', probe.resolvedHost, ''));
+          const probeDefault = declaredDefault(l.declaredConfig, probe.hostConfigKey);
+          lines.push(requestLine(
+            'probe request', l.probePath ?? '', probe.resolvedHost, typeof probeDefault === 'string' ? probeDefault : '',
+          ));
         }
       }
       if (l.handler) lines.push(`        handler: ${renderValueForPrompt(l.handler)}`);
@@ -2144,54 +2321,28 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         //     incompleteness budget an enumeration like this can honestly carry.
         lines.push(...envWarningLines(laneEnv, 'lane'));
       }
+      // #7971: the declared default of each config key that the lane names. A host is shown as a run
+      // reads it, with no user name or password.
+      const probeKey = (l.residualLane?.['probe'] as { hostConfigKey?: unknown } | null | undefined)?.hostConfigKey;
+      for (const r of rows.filter((x) => x.surface === 'lane' && x.item === item)) {
+        const isHost = (r.name === l.hostConfigKey || r.name === probeKey) && typeof r.value === 'string' && r.value;
+        lines.push(renderSurfaceRow(isHost ? { ...r, value: laneMod.normalizeHost(r.value as string) } : r));
+      }
       lines.push(`        sends: ${l.egressPayloadClasses.join(', ')}`);
     }
   }
   // #7971: a caller-built disclosure may carry neither field.
   const gateCommands = disclosure.gateCommands || [];
-  const activation = disclosure.activation || { config: {} };
-  const activationKey = typeof activation.activationKey === 'string' ? activation.activationKey : '';
+  const taskResolvers = disclosure.taskResolvers || [];
+  const itemLines = (surface: SurfaceRow['surface'], item: number): string[] =>
+    renderSurfaceItem(rows.filter((r) => r.surface === surface && r.item === item));
   if (gateCommands.length > 0) {
     lines.push(`  gate commands (${gateCommands.length}): run in a shell at a loop point`);
-    for (const g of gateCommands) {
-      const point = g.point ? renderGateLabel(g.point, PLAIN_GATE_POINT_RE) : '(point?)';
-      const when = g.when ? ` [when: ${renderGateLabel(g.when, PLAIN_GATE_WHEN_RE)}]` : '';
-      const command = g.command ? renderGateCommand(g.command) : '(no command declared)';
-      lines.push(`    - ${point}${when} -> ${command}`);
-      lines.push(`        blocking: ${renderDeclared(g.blocking)}`);
-      lines.push(`        onError: ${renderDeclared(g.onError)}`);
-      if (activationKey) lines.push(`        runs when: ${renderActivationKey(activation, activationKey)}`);
-      if (Object.prototype.hasOwnProperty.call(activation.config, g.when)) {
-        lines.push(`        runs when: ${renderActivationKey(activation, g.when)}`);
-      }
-      const pointFrom = g.residual?.['pointFrom'];
-      if (typeof pointFrom === 'string' && Object.prototype.hasOwnProperty.call(activation.config, pointFrom)) {
-        lines.push(`        runs when: ${renderActivationKey(activation, pointFrom, ` is ${point}`)}`);
-      }
-      const predicate = g.predicate || {};
-      if (predicate['timeout'] !== undefined) lines.push(`        timeout: ${renderDeclared(predicate['timeout'])}`);
-      lines.push(
-        ...otherFieldLines(otherFields(predicate, ['kind', 'command', 'timeout'])),
-        ...otherFieldLines(g.residual),
-        ...otherFieldLines(g.checkResidual, 'check.'),
-      );
-    }
+    gateCommands.forEach((_, item) => lines.push(...itemLines('gate', item)));
   }
-  const taskResolvers = disclosure.taskResolvers || [];
   if (taskResolvers.length > 0) {
     lines.push(`  task content resolver (${taskResolvers.length}): started once for each task that names its tracker`);
-    for (const r of taskResolvers) {
-      const prefix = r.trackerPrefix ? renderValueForPrompt(r.trackerPrefix) : '(trackerPrefix?)';
-      lines.push(`    - ${prefix} -> ${renderCommandLine(r.binary, r.rawArgs, '(no binary declared)')}`);
-      // The task content resolver does not read the key: the line gives the declared setting only.
-      if (activationKey) lines.push(`        activationKey: ${renderActivationKey(activation, activationKey)}`);
-      const invoke = r.invoke || {};
-      if (invoke['timeoutMs'] !== undefined) lines.push(`        timeoutMs: ${renderDeclared(invoke['timeoutMs'])}`);
-      lines.push(
-        ...otherFieldLines(otherFields(invoke, ['binary', 'args', 'timeoutMs'])),
-        ...otherFieldLines(r.residual),
-      );
-    }
+    taskResolvers.forEach((_, item) => lines.push(...itemLines('resolver', item)));
   }
   for (const line of instructionLines) lines.push(line);
   if (disclosure.missingArtifacts.length > 0) {
@@ -2245,6 +2396,8 @@ export = {
   checkEngines,
   evaluateInstallTrust,
   executableSetChanged,
+  // #7971: the typed values behind the gate, resolver and lane config lines of the summary.
+  disclosureRows,
   summarizeDisclosure,
   // ADR-2363 D3/D5 (#3248): the instruction-surface section of the consent summary, exported so
   // callers/tests can assert on it directly — see `summarizeInstructionSurfaces`'s own JSDoc.

@@ -1006,11 +1006,17 @@ function normalizeReviewerHost(host: string): string {
   return laneInvocation().normalizeHost(host);
 }
 
+/** #7971: the code of each note that the consent text shows with a reviewer host. */
+const HOST_NOTE_CODE = Object.freeze({ GLOBAL_INSTALL: 'global_install', USERINFO_REMOVED: 'userinfo_removed' });
+
+/** The answer of the host resolver for the consent text. */
+type HostAnswer = { host: string; note?: string; noteCode?: string; notUrl?: boolean };
+
 /**
  * #7971: a configured host for the consent text, without a user name and password, which
  * `normalizeHost` removes. `notUrl` marks text that is not a URL, so it gets no `[local]` tag.
  */
-function withoutUserInfo(configured: string): { host: string; note?: string; notUrl?: boolean } {
+function withoutUserInfo(configured: string): HostAnswer {
   let parsed: URL | null = null;
   try {
     parsed = new URL(configured);
@@ -1021,7 +1027,9 @@ function withoutUserInfo(configured: string): { host: string; note?: string; not
   const removed = isUrl ? !!(parsed?.username || parsed?.password) : configured.includes('@');
   return {
     host: normalizeReviewerHost(configured),
-    ...(removed ? { note: 'the user name and password in the configured URL are not shown' } : {}),
+    ...(removed
+      ? { note: 'the user name and password in the configured URL are not shown', noteCode: HOST_NOTE_CODE.USERINFO_REMOVED }
+      : {}),
     ...(configured && !isUrl ? { notUrl: true } : {}),
   };
 }
@@ -1034,10 +1042,14 @@ function withoutUserInfo(configured: string): { host: string; note?: string; not
 function disclosureHostResolver(
   opts: LifecycleOptions,
   readHost: HostReader,
-): (key: string) => { host: string; note?: string; notUrl?: boolean } {
+): (key: string) => HostAnswer {
   return (key) => {
     if (opts.scope === 'global') {
-      return { host: '', note: 'a global install: each project sets this host in its own configuration' };
+      return {
+        host: '',
+        note: 'a global install: each project sets this host in its own configuration',
+        noteCode: HOST_NOTE_CODE.GLOBAL_INSTALL,
+      };
     }
     return withoutUserInfo(readHost(key));
   };
@@ -2163,6 +2175,8 @@ export = {
   // #7971: the codes of `consentReasons`, and the sentence for each.
   CONSENT_REASON,
   CONSENT_REASON_TEXT,
+  // #7971: the codes of a lane's `hostNoteCode`.
+  HOST_NOTE_CODE,
   reconcileCapabilities,
   outdatedCapabilities,
   applyCapabilitySharedEdits,
