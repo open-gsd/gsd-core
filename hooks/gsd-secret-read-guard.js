@@ -250,9 +250,11 @@
 //   quote, a comment or a heredoc, writes the text as an unquoted word, and is
 //   judged after the first where the two differ. A span directly after `NAME=`
 //   is one word there, with `_` for each character that is not an ASCII letter,
-//   a digit or one of `_ . / @ : = , % + -`. An escaped `\$(` is text in the command where it stands. A shell
-//   that gets the text of an unquoted heredoc reads it one escape level later,
-//   and so does the guard (heredocTexts). A fill changes
+//   a digit or one of `_ . / @ : = , % + -`. So is a span that stands later in
+//   such a word, after text, quotes or an expansion. An escaped `\$(` is text
+//   in the command where it stands. A shell that gets the text of an unquoted
+//   heredoc reads it one escape level later, and so does the guard
+//   (heredocTexts). A fill changes
 //   no verdict of the command as written; one that cannot finish makes a
 //   command that nothing else blocks `command-too-complex`. The words xargs
 //   gives fill the options of file, dd, gh and httpie. Not followed: words
@@ -264,7 +266,10 @@
 //   group that is only a part of a span body, and, after a quoted expansion
 //   that bash and dash reject, what only the first fill could read: a span
 //   body, a span after an argument with `=`, or a backtick body that starts on
-//   its next line.
+//   its next line. One form that bash also runs is the one exception to "only
+//   zsh": a span in which `case` or `esac` stands as a pattern, as a function
+//   name, or with an empty `case … in esac` can hide the start of the next
+//   argument with `=`. The guard then reads this argument as an assignment.
 //   Git (#5045, #5492): scanGitInvocation scans what a git command line runs
 //   — the command-valued `-c` keys, the alias it invokes (with the words
 //   after it, through other aliases, bounded by alias hops rather than
@@ -12227,6 +12232,7 @@ function fillAlone(text, variant, spans, level) {
   const { list, tick } = spanCloses(text);
   // From the last opener to the first, so the spans inside a span are done before it. The last edit starts first.
   const edits = [];
+  const assigned = new Map();
   for (let i = text.length - 2; i >= 0; i--) {
     const backtick = text[i] === '`';
     if (!backtick && (text[i] !== '$' || text[i + 1] !== '(')) continue;
@@ -12253,7 +12259,7 @@ function fillAlone(text, variant, spans, level) {
     // zsh reads `$({…})` as a group.
     const trimmed = inner.trim();
     const grouped = trimmed.startsWith('{') && trimmed.endsWith('}') ? trimmed.slice(1, -1) : inner;
-    const context = assignsAt(text, i) ? 'word' : 'bare';
+    const context = inAssignedWord(text, i, assigned) ? 'word' : 'bare';
     const written = spanWritten(grouped, variant, context, spans) ?? (body === raw || inner === body ? null : `$(${inner})`);
     if (written === null) continue;
     edits.length = inside;
@@ -12262,9 +12268,82 @@ function fillAlone(text, variant, spans, level) {
   return edits.length === 0 ? null : applyEdits(text, edits.reverse(), 0, text.length);
 }
 
-// Whether the span at `i` stands directly after `NAME=`, `NAME+=`, `NAME[…]=` or `NAME[…]+=`, the name at a word start.
-// Nothing before the name is read: the first fill follows the quotes and knows an argument from an assignment, and a
-// script in quotes gets a first fill of its own when the guard reads that script.
+// Whether the span at `i` is part of the value of an assignment: `NAME=` stands before it in its word, directly or with
+// quoted text and expansions between. Nothing before the name is read: the first fill follows the quotes and knows an
+// argument from an assignment, and a script in quotes gets a first fill of its own when the guard reads that script.
+// The walk back stays within WORD_HEAD characters, and `known` keeps the answer for each place it passed in one fill,
+// so that the spans of one long word do not each walk it again.
+function inAssignedWord(text, i, known) {
+  const limit = Math.max(0, i - WORD_HEAD);
+  const passed = [];
+  let found = false;
+  for (let at = i; at > limit && !' \t\n;&|<>('.includes(text[at - 1]); at = pieceStart(text, at, limit)) {
+    const answer = known.get(at);
+    if (answer !== undefined) {
+      found = answer;
+      break;
+    }
+    passed.push(at);
+    if (assignsAt(text, at)) {
+      found = true;
+      break;
+    }
+  }
+  chargeReader(passed.length);
+  for (const at of passed) known.set(at, found);
+  return found && oneWord(text, passed.length > 0 ? passed[passed.length - 1] : i, i);
+}
+
+// Whether `from` to `to` reads forward as one word: no blank or operator outside quotes and brackets, and no quote left
+// open. The walk back pairs quotes from their end, so it can pass the space between two quoted words.
+function oneWord(text, from, to) {
+  let quote = '';
+  let depth = 0;
+  let p = from;
+  for (; p < to; p++) {
+    const ch = text[p];
+    if (ch === '\\' && quote !== "'") {
+      p++;
+    } else if (quote !== '') {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+    } else if ('([{'.includes(ch)) {
+      depth++;
+    } else if (')]}'.includes(ch)) {
+      depth--;
+    } else if (depth === 0 && ' \t\n;&|<>'.includes(ch)) {
+      break;
+    }
+  }
+  chargeReader(p - from);
+  return p >= to && quote === '' && depth === 0;
+}
+
+// Where the piece of a word that ends at `at` starts: quoted text and a `$(…)`, `$((…))`, `$[…]` or `${…}` are one
+// piece, any other character is one. -1 where a `)` closes no expansion, so that no word goes on before it.
+function pieceStart(text, at, limit) {
+  const ch = text[at - 1];
+  if (ch === '"' || ch === "'" || ch === '`') {
+    let p = at - 2;
+    while (p >= limit && text[p] !== ch && text[p] !== '\n') p--;
+    chargeReader(at - p);
+    return p >= limit && text[p] === ch ? p : at - 1;
+  }
+  if (ch !== ')' && ch !== ']' && ch !== '}') return at - 1;
+  const open = { ')': '(', ']': '[', '}': '{' }[ch];
+  let depth = 0;
+  let p = at - 1;
+  for (; p >= limit; p--) {
+    if (text[p] === ch) depth++;
+    else if (text[p] === open && --depth === 0) break;
+  }
+  chargeReader(at - p);
+  if (p >= limit && text[p - 1] === '$') return p - 1;
+  return ch === ')' ? -1 : at - 1;
+}
+
+// Whether `NAME=`, `NAME+=`, `NAME[…]=` or `NAME[…]+=` ends at `i`, the name at a word start.
 const WORD_STARTS = ' \t\n;&|()<>`\'"';
 function assignsAt(text, i) {
   if (text[i - 1] !== '=') return false;
@@ -12340,7 +12419,7 @@ const newSimpleCommand = () => ({ named: false, declares: false, redirect: false
 // `for` is one for `for ((…)) {`, where a command starts after the `{`.
 const COMMAND_PREFIX_WORDS = new Set(['do', 'while', 'until', 'for', 'time', '-p', 'coproc', 'command', 'builtin']);
 // After these the shell reads a plain word, not a reserved one.
-const NO_RESERVED_AFTER = new Set(['for', '-p', 'command', 'builtin']);
+const NO_RESERVED_AFTER = new Set(['for', 'command', 'builtin']);
 
 // Whether `{` or `(` is the next text after `from`, past blanks.
 function groupFollows(text, from) {
@@ -12388,8 +12467,9 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
   const heredocs = [];
   const endWord = (i) => {
     if (word === null) return;
-    const head = text.slice(word.from, Math.min(i, word.from + WORD_HEAD)).replace(SPELLING_RE, '');
-    chargeReader(head.length + 1);
+    const spelled = text.slice(word.from, Math.min(i, word.from + WORD_HEAD));
+    const head = spelled.replace(SPELLING_RE, '');
+    chargeReader(spelled.length + 1);
     // A `{` or `!` before the command name is no word of it, nor is a word that runs the next one as written, the name
     // that `function` defines, the name of `coproc NAME {`, or a word of arithmetic.
     if (!word.redirect && !word.arithmetic && !cmd.named) {
@@ -12399,16 +12479,19 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
         cmd.defines = true;
       } else if (head === '{' || head === '!' || SHELL_KEYWORDS.has(head) || COMMAND_PREFIX_WORDS.has(head)
         || ASSIGNMENT_PREFIX_RE.test(head)) {
-        cmd.noReserved = NO_RESERVED_AFTER.has(head);
+        // `-p` leaves what the word before it decided: `time -p` or `command -p`.
+        if (head !== '-p') cmd.noReserved = NO_RESERVED_AFTER.has(head) || ASSIGNMENT_PREFIX_RE.test(head);
         cmd.coproc = head === 'coproc';
       } else if (cmd.coproc && groupFollows(text, i)) {
         cmd.coproc = false;
       } else {
         cmd.named = true;
         cmd.declares = DECLARATION_BUILTINS.has(head);
-        // `case` and `esac` count where the shell reads a reserved word.
-        if (!cmd.noReserved && head === 'case') cases.push(subshells.length);
-        else if (!cmd.noReserved && head === 'esac') cases.pop();
+        // `case` and `esac` count where the shell reads a reserved word: where the command starts, with no
+        // assignment or redirect before it, and no quote or backslash in the word.
+        const reserved = !cmd.noReserved && !/["'\\]/.test(spelled);
+        if (reserved && head === 'case') cases.push(subshells.length);
+        else if (reserved && head === 'esac') cases.pop();
       }
     }
     word = null;
@@ -12420,7 +12503,23 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
       read = i + 1;
     }
     const ch = text[i];
-    if (!inHeredoc && !quoted && braces.length === 0) {
+    const plain = !inHeredoc && !quoted && braces.length === 0;
+    // `((…))` where a command starts stands alone, so it ends the word before it.
+    if (plain && ch === '(' && text[i + 1] === '(' && i >= arithmeticTo) {
+      const close = arithmeticClose(walk, i);
+      if (close > 0) {
+        endWord(i);
+        arithmeticTo = close;
+      }
+    }
+    // While the walk is in arithmetic, blanks, newlines and operators end no word and no command, and its parentheses
+    // open no subshell: it is part of its word. A heredoc body that waits is still read at a newline.
+    const inArithmetic = arithmeticTo > 0 && i <= arithmeticTo;
+    if (plain && inArithmetic && ch === '\n' && heredocs.length > 0) {
+      i = readBodies(walk, i + 1, heredocs, level) - 1;
+      continue;
+    }
+    if (plain && !inArithmetic) {
       if (ch === ' ' || ch === '\t') {
         endWord(i);
         continue;
@@ -12429,21 +12528,16 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
         i++;
         continue;
       }
-      if (ch === '#' && word === null && i >= arithmeticTo) {
+      if (ch === '#' && word === null) {
         const newline = text.indexOf('\n', i);
         i = newline === -1 ? text.length : newline - 1;
-        continue;
-      }
-      if (ch === '(' && text[i + 1] === '(' && i >= arithmeticTo) arithmeticTo = arithmeticClose(walk, i);
-      // Arithmetic holds no redirect and ends no command, and its parentheses open no subshell.
-      if (arithmeticTo > 0 && i <= arithmeticTo && '<>;&|()'.includes(ch)) {
-        endWord(i);
         continue;
       }
       if (ch === '<' || ch === '>') {
         if (word !== null && /^\d+$/.test(text.slice(word.from, Math.min(i, word.from + WORD_HEAD)))) word = null;
         endWord(i);
-        if (ch === '<' && text[i + 1] === '<' && i >= arithmeticTo) {
+        cmd.noReserved = true;
+        if (ch === '<' && text[i + 1] === '<') {
           HEREDOC_OPEN_RE.lastIndex = i;
           const open = text[i + 2] === '<' ? null : HEREDOC_OPEN_RE.exec(text);
           if (open !== null) {
@@ -12509,11 +12603,11 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
       ({ quoted } = braces.pop());
       if (quoted) quotedBraces--;
     } else if (ch === '$' && (text[i + 1] === '[' || (text[i + 1] === '(' && text[i + 2] === '('))) {
-      if (i >= arithmeticTo) arithmeticTo = text[i + 1] === '[' ? partner(walk, i + 1, '[', ']') : arithmeticClose(walk, i + 1);
+      if (i >= arithmeticTo) arithmeticTo = text[i + 1] === '[' ? textPartner(walk, i + 1, '[', ']') : arithmeticClose(walk, i + 1);
     } else if (ch === '[' && !quoted && word !== null && i > word.from && i - word.from < WORD_HEAD && i >= arithmeticTo
       && (!cmd.named || cmd.declares) && /^[A-Za-z_]\w*$/.test(text.slice(word.from, i))) {
       // Arithmetic only as the subscript of an assignment, `name[…]=` or `name[…]+=`.
-      const close = partner(walk, i, '[', ']');
+      const close = textPartner(walk, i, '[', ']');
       if (close > 0 && (text[close + 1] === '=' || text.startsWith('+=', close + 1))) arithmeticTo = close;
     } else if (ch === '`' || (ch === '$' && text[afterContinued(text, i + 1)] === '(')) {
       const paren = ch === '`' ? i : afterContinued(text, i + 1);
@@ -12571,8 +12665,33 @@ function partner(walk, i, open, close) {
 // Where the arithmetic of the `((` at `i` closes, or 0 when this is none: the `)` that pairs with the second `(` is
 // then followed by no `)`, and the two are subshells.
 function arithmeticClose(walk, i) {
-  const inner = partner(walk, i + 1, '(', ')');
+  const inner = textPartner(walk, i + 1, '(', ')');
   return inner > 0 && walk.text[inner + 1] === ')' ? inner + 1 : 0;
+}
+
+// `partner`, with an escaped or quoted `open` or `close` read as text. Where the pair that `partner` finds holds a
+// backslash or a quote, one more pass from `i` steps over each backslash pair and quoted text, and is charged.
+function textPartner(walk, i, open, close) {
+  const { text } = walk;
+  const found = partner(walk, i, open, close);
+  if (found === 0 || !/[\\'"]/.test(text.slice(i, found))) return found;
+  let depth = 0;
+  let at = i;
+  let end = 0;
+  for (; at < text.length && end === 0; at++) {
+    const ch = text[at];
+    if (ch === '\\') {
+      at++;
+    } else if (ch === "'" || ch === '"') {
+      for (at++; at < text.length && text[at] !== ch; at++) if (ch === '"' && text[at] === '\\') at++;
+    } else if (ch === open) {
+      depth++;
+    } else if (ch === close && --depth === 0) {
+      end = at;
+    }
+  }
+  chargeReader(at - i);
+  return end;
 }
 
 // Fills the unquoted heredoc bodies that start at `from`; returns where the command goes on. A tag with no end line is
