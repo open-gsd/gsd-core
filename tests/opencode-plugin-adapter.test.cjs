@@ -680,7 +680,10 @@ test('hook runtime: a non-JS host executable never runs the hook; node from PATH
   const savedExec = process.execPath;
   const savedEnv = process.env.GSD_HOOK_RUNTIME;
   delete process.env.GSD_HOOK_RUNTIME;
+  const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...savedPlatform, value: 'linux' });
   t.after(() => {
+    Object.defineProperty(process, 'platform', savedPlatform);
     Object.defineProperty(process, 'execPath', { value: savedExec, configurable: true, writable: true });
     if (savedEnv === undefined) delete process.env.GSD_HOOK_RUNTIME; else process.env.GSD_HOOK_RUNTIME = savedEnv;
   });
@@ -769,4 +772,109 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{require('f
   await hooks['tool.execute.after']({ tool: 'write', status: 'completed', input: { path: file }, result });
   assert.ok(fs.existsSync(trace), 'config reload hook never ran');
   assert.equal(JSON.parse(fs.readFileSync(trace, 'utf8')).hook_event_name, 'FileChanged');
+});
+
+// ---------------------------------------------------------------------------
+// #7966: on Windows a hook starts only by a full program path.
+// ---------------------------------------------------------------------------
+
+const KILO_SRC = path.join(__dirname, '..', '.kilo', 'plugins', 'gsd-core.js');
+
+test('#7966 the Pi, OpenCode and Kilo resolvers give the same answers', () => {
+  const resolvers = {
+    pi: require('../pi/gsd.cjs')._internals.resolveHookProgram,
+    opencode: _internals.resolveHookProgram,
+    kilo: require(KILO_SRC).server._internals.resolveHookProgram,
+  };
+  const onPath = new Set(['C:\\node\\node.exe', '\\\\srv\\bin\\bash.exe', 'rel\\bash.exe']);
+  const exists = (f) => onPath.has(f);
+  const env = { Path: '\\\\srv\\bin;rel;C:\\node' };
+  const rows = [
+    ['win32', 'node', 'C:\\node\\node.exe'],
+    ['win32', 'node.EXE', 'C:\\node\\node.exe'],
+    ['win32', 'bash', null],
+    ['win32', 'C:\\t\\node.exe', 'C:\\t\\node.exe'],
+    ['win32', '\\\\srv\\s\\node.exe', '\\\\srv\\s\\node.exe'],
+    ['win32', '\\x\\node.exe', null],
+    ['win32', 'C:node.exe', null],
+    ['win32', '.\\node.exe', null],
+    ['win32', 'sub\\node.exe', null],
+    ['linux', 'node', 'node'],
+    ['darwin', './node', './node'],
+    ['linux', '/usr/bin/node', '/usr/bin/node'],
+  ];
+  for (const [name, resolve] of Object.entries(resolvers)) {
+    for (const [platform, value, want] of rows) {
+      assert.equal(resolve(value, env, platform, exists), want, `${name}: ${platform} ${value}`);
+    }
+  }
+});
+
+/**
+ * Load a copy of a plugin as on Windows with an empty PATH: spawnSync is recorded and not run,
+ * and console.error is collected.
+ */
+function windowsLayout(t, src, stubHooks, env) {
+  const cp = require('node:child_process');
+  const realSpawnSync = cp.spawnSync;
+  const realError = console.error;
+  const realExec = process.execPath;
+  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const values = { PATH: '', Path: undefined, GSD_HOOK_RUNTIME: undefined, GSD_HOOK_SHELL: undefined, ...env };
+  const saved = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));
+  const set = (next) => {
+    for (const [k, v] of Object.entries(next)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  const spawns = [];
+  const lines = [];
+  t.after(() => {
+    cp.spawnSync = realSpawnSync;
+    console.error = realError;
+    Object.defineProperty(process, 'execPath', { value: realExec, configurable: true, writable: true });
+    Object.defineProperty(process, 'platform', realPlatform);
+    set(saved);
+  });
+
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-plugin-win-')));
+  t.after(() => cleanup(root));
+  for (const dir of ['hooks', 'gsd-core', 'plugins', 'proj/.planning']) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  for (const name of stubHooks) fs.writeFileSync(path.join(root, 'hooks', name), '');
+  const proj = path.join(root, 'proj');
+  fs.writeFileSync(path.join(proj, '.planning', 'config.json'), JSON.stringify({ hooks: { community: true } }));
+  const dest = path.join(root, 'plugins', 'gsd-core.js');
+  fs.copyFileSync(src, dest);
+
+  cp.spawnSync = (...args) => { spawns.push(args); return { stdout: '', status: 0, signal: null }; };
+  delete require.cache[require.resolve(dest)];
+  const mod = require(dest);
+  Object.defineProperty(process, 'execPath', { value: '/opt/opencode/bin/opencode', configurable: true, writable: true });
+  Object.defineProperty(process, 'platform', { ...realPlatform, value: 'win32' });
+  set(values);
+  console.error = (...args) => { lines.push(args.join(' ')); };
+  return { mod, proj, spawns, lines };
+}
+
+for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
+  test(`#7966 ${name}: with no node on PATH a guard does not start, is reported once for each hook, and the call continues`, async (t) => {
+    const hooks = ['gsd-secret-read-guard.js'];
+    const { mod, proj, spawns, lines } = windowsLayout(t, src, hooks, {});
+    const handlers = await mod.server({ directory: proj });
+    for (let i = 0; i < 2; i += 1) await handlers['tool.execute.before']({ tool: 'read' }, { args: { filePath: '/p/a.txt' } });
+    assert.equal(spawns.length, 0);
+    const reports = lines.filter((l) => l.includes('no full program path was found'));
+    assert.equal(reports.length, 1, lines.join('\n'));
+    assert.match(reports[0], /gsd-secret-read-guard\.js/);
+  });
+}
+
+test('#7966 OpenCode: a shell that is not a full path does not start and is reported once', async (t) => {
+  const { mod, proj, spawns, lines } = windowsLayout(t, ADAPTER_SRC, ['gsd-validate-commit.sh'], { GSD_HOOK_SHELL: 'sub\\bash.exe' });
+  const handlers = await mod.server({ directory: proj });
+  for (let i = 0; i < 2; i += 1) await handlers['tool.execute.before']({ tool: 'bash' }, { args: { command: 'ls', workdir: proj } });
+  assert.equal(spawns.length, 0);
+  const reports = lines.filter((l) => l.includes('gsd-validate-commit.sh') && l.includes('no full program path was found'));
+  assert.equal(reports.length, 1, lines.join('\n'));
 });
