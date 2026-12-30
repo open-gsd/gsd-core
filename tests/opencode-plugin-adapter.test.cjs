@@ -1002,6 +1002,7 @@ const SPAWN_ROWS = [
   { code: null, status: null, signal: 'SIGKILL', stdout: 'out' },
   { code: null, status: null, signal: 'SIGABRT', stdout: 'out' },
   { code: null, status: null, signal: 'SIGKILL', stdout: PRINTED_BLOCK },
+  { code: 'EPIPE', status: null, signal: 'SIGTERM', stdout: 'out' },
 ];
 
 /** The program did not start: spawnSync gives no process id. */
@@ -1010,7 +1011,7 @@ const didNotStart = (code) => code === 'ENOENT';
 /** The rules, in their order. `report` is null, 'start' or the cause of a check that did not run. */
 function expectedHookResult({ code, status, signal, stdout }) {
   if (code === 'ENOBUFS') return { overflow: true, exitCode: 2, timedOut: false, report: null };
-  const timedOut = code === 'ETIMEDOUT' || (!code && signal === 'SIGTERM');
+  const timedOut = code === 'ETIMEDOUT' || signal === 'SIGTERM';
   if (status !== null) return { stdout, exitCode: status, timedOut, report: status === 0 && timedOut ? 'the time limit' : null };
   let report = code === 'ETIMEDOUT' ? 'the time limit' : code || `signal ${signal}`;
   if (didNotStart(code)) report = 'start';
