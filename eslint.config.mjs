@@ -52,7 +52,9 @@ import maxCommentBlockLines from './eslint-rules/max-comment-block-lines.cjs';
 import noAdhocEnvIsolation from './eslint-rules/no-adhoc-env-isolation.cjs';
 import noRawRootResolution from './eslint-rules/no-raw-root-resolution.cjs';
 import noLiteralCommandForm from './eslint-rules/no-literal-command-form.cjs';
+import noRawFsWrite from './eslint-rules/no-raw-fs-write.cjs';
 
+const rawFsWriteAllowlist = require('./eslint-rules/no-raw-fs-write.allowlist.json');
 const unconfinedPathJoinAllowlist = require('./eslint-rules/no-unconfined-path-join.allowlist.json');
 const adhocConfigMergeAllowlist = require('./eslint-rules/no-adhoc-config-merge.allowlist.json');
 const commentRatchetBaseline = require('./eslint-rules/comment-ratchet.baseline.json');
@@ -114,6 +116,7 @@ const localPlugin = {
     'no-adhoc-env-isolation': noAdhocEnvIsolation,
     'no-raw-root-resolution': noRawRootResolution,
     'no-literal-command-form': noLiteralCommandForm,
+    'no-raw-fs-write': noRawFsWrite,
   },
 };
 
@@ -1286,5 +1289,13 @@ export default tseslint.config(
       'local/directive-names-issue': ['error', { baseline: commentRatchetBaseline }],
       'local/max-comment-block-lines': ['error', { baseline: commentRatchetBaseline }],
     },
+  },
+
+  // #7875 (ADR-7874 D7): a write of a module that `gsd_run` can reach goes through the guarded seam,
+  // or stands in the allowlist with its count and a reason.
+  {
+    files: ['src/**/*.cts', 'gsd-core/bin/**/*.cjs'],
+    plugins: { local: localPlugin },
+    rules: { 'local/no-raw-fs-write': ['error', { allow: rawFsWriteAllowlist }] },
   },
 );

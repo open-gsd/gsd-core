@@ -35,6 +35,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformWriteInPlaceSync } from './shell-command-projection.cjs';
 
 import { estimateTokens } from './prompt-budget.cjs';
 import { tryWithinRootLexical } from './security.cjs';
@@ -163,7 +164,7 @@ export interface ReviewerStepDispatchResult {
 }
 
 function defaultWritePromptFile(filePath: string, content: string): void {
-  fs.writeFileSync(filePath, content, 'utf8');
+  platformWriteInPlaceSync(filePath, content, 'utf8');
 }
 
 /**

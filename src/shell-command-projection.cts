@@ -1602,6 +1602,8 @@ function atomicRenameWithRetry(tmpPath: string, filePath: string): NodeJS.ErrnoE
  * target open. Enforced by local/require-fs-op-fallback (ADR-1703 Phase 6).
  */
 export function retryRenameSync(fromPath: string, toPath: string): void {
+  writeLinkGuard?.(fromPath);
+  writeLinkGuard?.(toPath);
   const err = atomicRenameWithRetry(fromPath, toPath);
   if (err !== null) throw err;
 }
@@ -2484,6 +2486,7 @@ export function platformRestoreFileSync(
   bytes: Buffer | null,
   opts: { unlinkOnlyIf?: FileIdentity; mode?: number } = {},
 ): void {
+  writeLinkGuard?.(filePath);
   if (bytes === null) {
     const expected = opts.unlinkOnlyIf;
     if (expected !== undefined) {
@@ -2562,6 +2565,29 @@ export function platformReadSync(filePath: string, opts: { encoding?: BufferEnco
   }
 }
 
-export function platformEnsureDir(dirPath: string): void {
-  fs.mkdirSync(dirPath, { recursive: true });
+/** The one `mkdir -p` of a `gsd_run` verb: no folder is made through a link that leads out (#7875). */
+export function platformEnsureDir(dirPath: string, mode?: number): void {
+  writeLinkGuard?.(dirPath);
+  fs.mkdirSync(dirPath, { recursive: true, mode });
+}
+
+/**
+ * `fs.writeFileSync` in place, for a writer that must not replace the file: it keeps the mode and a
+ * link that stays inside the project. Under `gsd_run` a link that leads out is refused (#7875).
+ */
+export function platformWriteInPlaceSync(filePath: string, data: string | Buffer, options?: fs.WriteFileOptions): void {
+  writeLinkGuard?.(filePath);
+  fs.writeFileSync(filePath, data, options);
+}
+
+/** `fs.copyFileSync` under the same guard. */
+export function platformCopyFileSync(source: string, destination: string, mode?: number): void {
+  writeLinkGuard?.(destination);
+  fs.copyFileSync(source, destination, mode);
+}
+
+/** `fs.appendFileSync` that follows no link out of the project under `gsd_run` (#7875). */
+export function platformAppendSync(filePath: string, content: string): void {
+  writeLinkGuard?.(filePath);
+  fs.appendFileSync(filePath, content, 'utf8');
 }

@@ -32,7 +32,7 @@
 
 import path from 'node:path';
 import fs from 'node:fs';
-import { retryRenameSync } from './shell-command-projection.cjs';
+import { retryRenameSync, platformEnsureDir, platformWriteInPlaceSync } from './shell-command-projection.cjs';
 import { tryWithinRootLexical } from './security.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -245,9 +245,9 @@ function candidateKey(file: string, name: string): string {
  * effort unlinks the temp file and rethrows.
  */
 function writeTextAtomic(filePath: string, content: string): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  platformEnsureDir(path.dirname(filePath));
   const tmp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, content, 'utf8');
+  platformWriteInPlaceSync(tmp, content, 'utf8');
   try {
     retryRenameSync(tmp, filePath);
   } catch (err) {

@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execTool, execGit, platformWriteSync } from './shell-command-projection.cjs';
+import { execTool, execGit, platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
 import { assertWriteAllowed } from './write-target.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -773,7 +773,7 @@ function graphifyBuild(ctx: ProjectContext): unknown {
   // A shared umbrella graph is built in the umbrella project; sub-projects only
   // READ it via graphify.graph_path (#1825).
   const graphsDir = path.join(planningDir, 'graphs');
-  fs.mkdirSync(graphsDir, { recursive: true });
+  platformEnsureDir(graphsDir);
 
   // Read build timeout from config -- default 300s per D-02
   const config = safeReadConfigJson(planningDir) || {};

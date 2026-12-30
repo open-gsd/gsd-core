@@ -39,6 +39,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformEnsureDir } from './shell-command-projection.cjs';
 import os from 'node:os';
 import crypto from 'node:crypto';
 
@@ -772,7 +773,7 @@ function renameBackoff(): void {
 function writeConsentStore(gsdHome: string | undefined, store: ConsentStore): void {
   const filePath = consentStorePath(gsdHome);
   const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
+  platformEnsureDir(dir);
 
   const onDisk: { version: string; records: Record<string, ConsentRecord> } = {
     version: CONSENT_SCHEMA_VERSION,
@@ -871,7 +872,7 @@ function recordProjectConsent(args: {
   }
   const realRoot = realpathProject(projectRoot);
   const lockDir = path.dirname(consentStorePath(gsdHome));
-  try { fs.mkdirSync(lockDir, { recursive: true }); } catch { /* best-effort — write also mkdirs */ }
+  try { platformEnsureDir(lockDir); } catch { /* best-effort — write also mkdirs */ }
   // #1459 finding 3: never proceed UNLOCKED. A null handle (live holder / contention budget exhausted)
   // → throw rather than risk a lost update.
   const lock = acquireConsentLock(lockDir);
@@ -925,7 +926,7 @@ function revokeProjectConsent(args: { gsdHome?: string; projectRoot: string; id:
   if (isUnsafeCapabilityId(id)) return; // an unsafe id was never stored — nothing to revoke.
   const realRoot = realpathProject(projectRoot);
   const lockDir = path.dirname(consentStorePath(gsdHome));
-  try { fs.mkdirSync(lockDir, { recursive: true }); } catch { /* best-effort — write also mkdirs */ }
+  try { platformEnsureDir(lockDir); } catch { /* best-effort — write also mkdirs */ }
   // #1459 finding 3: never proceed UNLOCKED — a null handle throws rather than deleting unlocked.
   const lock = acquireConsentLock(lockDir);
   if (lock === null) {

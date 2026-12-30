@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeEol } from './text-lines.cjs';
-import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync } from './shell-command-projection.cjs';
+import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync } from './shell-command-projection.cjs';
 import { withGitConfig } from './read-only-git-env.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { advisorHostModifiers } from './session-advisor.cjs';
@@ -1092,7 +1092,7 @@ function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: bool
           originalModeInherit = fs.statSync(filePath).mode & 0o7777;
         } catch { /* non-fatal: fall back to writing without an explicit mode */ }
         try {
-          fs.writeFileSync(
+          platformWriteInPlaceSync(
             tmpPathInherit,
             removeEffortFrontmatter(content),
             originalModeInherit !== undefined ? { mode: originalModeInherit } : undefined,
@@ -1166,7 +1166,7 @@ function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: bool
         originalModeSet = fs.statSync(filePath).mode & 0o7777;
       } catch { /* non-fatal: fall back to writing without an explicit mode */ }
       try {
-        fs.writeFileSync(
+        platformWriteInPlaceSync(
           tmpPathSet,
           setEffortFrontmatter(content, newEffortValue),
           originalModeSet !== undefined ? { mode: originalModeSet } : undefined,
@@ -1341,7 +1341,7 @@ function cmdEffortSyncCodex(raw: boolean, dryRun: boolean, configDir?: string): 
         originalMode = fs.statSync(filePath).mode & 0o7777;
       } catch { /* non-fatal: fall back to writing without an explicit mode */ }
       try {
-        fs.writeFileSync(tmpPath, renderCodexAgentToml(doc), originalMode !== undefined ? { mode: originalMode } : undefined);
+        platformWriteInPlaceSync(tmpPath, renderCodexAgentToml(doc),originalMode !== undefined ? { mode: originalMode } : undefined);
         // Not redundant with the `mode` option above: `mode` only applies
         // when the file is actually created (O_CREAT). A leftover tmp file
         // from an earlier crashed run would be reused (truncated) at its OLD
@@ -1525,7 +1525,7 @@ function cmdEffortSyncOpencode(ctx: ProjectContext, raw: boolean, dryRun: boolea
         originalMode = fs.statSync(filePath).mode & 0o7777;
       } catch { /* non-fatal: fall back to writing without an explicit mode */ }
       try {
-        fs.writeFileSync(
+        platformWriteInPlaceSync(
           tmpPath,
           modelFormContent ?? (target === null ? removeFrontmatterKeyLine(content, 'variant') : setFrontmatterKeyLine(content, 'variant', target)),
           originalMode !== undefined ? { mode: originalMode } : undefined,

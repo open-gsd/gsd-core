@@ -44,7 +44,7 @@ import scanPhasePlans = require('./plan-scan.cjs');
 import coreUtilsMod = require('./core-utils.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
 import planningScopeMod = require('./planning-scope.cjs');
-import { execGit, platformWriteSync } from './shell-command-projection.cjs';
+import { execGit, platformWriteSync, platformWriteInPlaceSync } from './shell-command-projection.cjs';
 import { splitLines, joinLines } from './text-lines.cjs';
 import { capCodeUnits } from './code-unit-cap.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
@@ -3241,7 +3241,7 @@ function cmdVerificationAppendAudit(ctx: ProjectContext, args: string[], raw: bo
   }
   const result = planAuditAppend(content, { heading: heading as string, rows, date });
   if (result.appended) {
-    fs.writeFileSync(resolvedPath, result.content);
+    platformWriteInPlaceSync(resolvedPath, result.content);
   }
   output({ appended: result.appended }, raw);
 }

@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isContainedIn } from './security.cjs';
-import { execGit } from './shell-command-projection.cjs';
+import { execGit, platformAppendSync, platformEnsureDir } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
 
 /** Refuse a bare repository that git finds from the folder. git 2.38 and later read this. */
@@ -104,8 +104,8 @@ export function excludeFromGit(dir: string, filename: string): boolean {
     const entry = `/${escapeGitignore(prefix)}${name}`;
     const existing = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
     if (splitLines(existing).includes(entry)) return true;
-    fs.mkdirSync(path.dirname(exclude), { recursive: true });
-    fs.appendFileSync(exclude, (existing && !existing.endsWith('\n') ? '\n' : '') + entry + '\n');
+    platformEnsureDir(path.dirname(exclude));
+    platformAppendSync(exclude, (existing && !existing.endsWith('\n') ? '\n' : '') + entry + '\n');
     return true;
   } catch {
     // advisory: see the module header.

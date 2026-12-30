@@ -229,7 +229,9 @@ export function createStateIO(
         // drift lint and the test-time guard match that name exactly. On a
         // case-insensitive filesystem `state.md` reaches the file without the lock.
         if (nodePath.basename(path) !== 'STATE.md' && nodePath.basename(target) !== 'STATE.md') {
-          fs.writeFileSync(target, content, 'utf-8');
+          // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: loaded on first write
+          const seam = require('./shell-command-projection.cjs') as { platformWriteInPlaceSync: (f: string, c: string, e: 'utf-8') => void };
+          seam.platformWriteInPlaceSync(target, content, 'utf-8');
           return;
         }
         // The STATE.md location itself: confinement resolves a symlink, and the lock and

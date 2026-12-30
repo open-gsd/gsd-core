@@ -256,11 +256,11 @@ describe('#7875 a target outside the allowed places', () => {
   test('the milestone claim of phase begin does not follow a link that leads out', { skip: POSIX_ONLY }, () => {
     const box = sandbox();
     const target = write(path.join(box.outside, 'kept.txt'), 'kept\n');
-    write(path.join(box.cwd, '.planning', 'STATE.md'), '# State\n\n**Status:** Planning\n**Current Phase:** 1\n');
+    write(path.join(box.cwd, '.planning', 'STATE.md'), '# State\n\n**Status:** Planning\n**Current Phase:** 1\n**Total Plans in Phase:** 1\n');
     write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: One\n');
     fs.symlinkSync(target, path.join(box.cwd, '.planning', '.milestone-lock.json'));
-    run(box, ['state', 'begin-phase', '--phase', '1', '--name', 'one', '--plans', '1']);
-    assert.equal(read(target), 'kept\n');
+    const result = run(box, ['state', 'begin-phase', '--phase', '1', '--name', 'one', '--plans', '1']);
+    assert.equal(read(target), 'kept\n', result.stdout + result.stderr);
   });
 
   test('a milestone archive makes no folder through a link that leads out', { skip: POSIX_ONLY }, () => {
@@ -268,7 +268,7 @@ describe('#7875 a target outside the allowed places', () => {
     write(path.join(box.cwd, '.planning', 'STATE.md'), '# State\n');
     write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## Milestone v1.0\n');
     fs.symlinkSync(box.outside, path.join(box.cwd, '.planning', 'milestones'));
-    run(box, ['milestone', 'complete', 'v1.0', '--force']);
+    run(box, ['milestone', 'complete', 'v1.0', '--force', '--confirm']);
     assert.deepEqual(fs.readdirSync(box.outside), []);
   });
 
@@ -396,7 +396,7 @@ describe('#7875 each place that a shipped text uses is still written', () => {
     const box = sandbox();
     const store = path.join(box.outside, 'store');
     fs.cpSync(path.join(box.cwd, '.planning'), store, { recursive: true });
-    fs.rmSync(path.join(box.cwd, '.planning'), { recursive: true });
+    cleanup(path.join(box.cwd, '.planning'));
     fs.symlinkSync(store, path.join(box.cwd, '.planning'));
     assertRan(box, ['write-profile', '--input', 'analysis.json', '--output', '.planning/profile.md']);
     assert.ok(fs.existsSync(path.join(store, 'profile.md')));

@@ -48,6 +48,7 @@ import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
 import { sanitizeForDisplay, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { platformWriteInPlaceSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
@@ -831,12 +832,12 @@ function cmdUatCompleteSession(
     // restore to HEAD's own committed form) but never commits — this is a
     // no-op from git's perspective, not a new change.
     if (result.restored) {
-      fs.writeFileSync(resolvedPath, result.content);
+      platformWriteInPlaceSync(resolvedPath, result.content);
     }
     output({ changed: false, status: result.status, ...(result.restored ? { restored: true } : {}) }, raw);
     return;
   }
-  fs.writeFileSync(resolvedPath, result.content);
+  platformWriteInPlaceSync(resolvedPath, result.content);
   const message = options.message || `test: complete UAT session (${relPath})`;
 
   // eslint-disable-next-line @typescript-eslint/no-require-imports

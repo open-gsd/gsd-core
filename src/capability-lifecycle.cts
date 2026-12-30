@@ -21,6 +21,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformEnsureDir } from './shell-command-projection.cjs';
 import crypto from 'node:crypto';
 import { tryWithinRootLexical } from './security.cjs';
 
@@ -316,7 +317,7 @@ type LockHandle = { path: string; token: string; dev: bigint | null; ino: bigint
  */
 function acquireLock(runtimeDir: string): LockHandle | null {
   const root = capabilitiesRoot(runtimeDir);
-  try { fs.mkdirSync(root, { recursive: true }); } catch { /* best-effort — lockMod also mkdirs */ }
+  try { platformEnsureDir(root); } catch { /* best-effort — lockMod also mkdirs */ }
   return lockMod.acquireLock(path.join(root, '.lock'));
 }
 
@@ -652,7 +653,7 @@ function promoteStagingToFinal(
     fsyncDir(parent);
     return { backupDir };
   }
-  fs.mkdirSync(parent, { recursive: true });
+  platformEnsureDir(parent);
   retryRenameSync(stagingDir, finalDir);
   fsyncDir(parent); // DUR-3: durable fresh-install promotion.
   return { backupDir: null };

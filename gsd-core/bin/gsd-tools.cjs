@@ -1990,7 +1990,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         }
       },
       readFile: (p) => fsx.readFileSync(p, 'utf8'),
-      writeFile: (p, c) => fsx.writeFileSync(p, c, 'utf8'),
+      writeFile: (p, c) => require('./lib/shell-command-projection.cjs').platformWriteInPlaceSync(p, c, 'utf8'),
       exists: (p) => fsx.existsSync(p),
       // #5491: a plan the read check reads, through one descriptor and within its bound.
       readPlanBounded: (p, maxBytes) => require('./lib/review-read-check.cjs').readPlanBounded(p, maxBytes),
@@ -2427,8 +2427,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const reviewPath = entry.plan.reviewPath;
           let stubWritten = true;
           try {
-            fs.mkdirSync(path.dirname(reviewPath), { recursive: true });
-            fs.writeFileSync(reviewPath, renderPromptRefusalStub(entry.slug, refused.detail), 'utf8');
+            const seam = require('./lib/shell-command-projection.cjs');
+            seam.platformEnsureDir(path.dirname(reviewPath));
+            seam.platformWriteInPlaceSync(reviewPath, renderPromptRefusalStub(entry.slug, refused.detail), 'utf8');
           } catch (e) {
             stubWritten = false;
             process.stderr.write(
@@ -3456,7 +3457,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         : phaseSentinelPath(cwd, payload.phase);
       if (!keyedFile) return 'none';
       const keyedDir = nodePath.join(cwd, KEYED_SENTINEL_DIR);
-      nodeFs.mkdirSync(keyedDir, { recursive: true });
+      require('./lib/shell-command-projection.cjs').platformEnsureDir(keyedDir);
       if (nodeFs.lstatSync(keyedDir).isSymbolicLink() ||
           nodePath.relative(nodeFs.realpathSync(sentinelDir), nodeFs.realpathSync(keyedDir)) !== 'dispatch-isolation') {
         return 'failed';
@@ -3533,7 +3534,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       toolDir.ensureToolOwnedGsdDir(cwd, DISPATCH_SENTINEL_IGNORE);
       const gsdDir = nodePath.join(cwd, '.gsd');
       const identityDir = nodePath.join(cwd, sentinelLib.IDENTITY_RECORD_DIR);
-      nodeFs.mkdirSync(identityDir, { recursive: true });
+      require('./lib/shell-command-projection.cjs').platformEnsureDir(identityDir);
       // The tool-owned .gsd owner vetted `.gsd`; the record directory must be a real directory directly inside it.
       if (nodeFs.lstatSync(identityDir).isSymbolicLink() ||
           nodePath.relative(nodeFs.realpathSync(gsdDir), nodeFs.realpathSync(identityDir)) !== executorTypeLib.EXECUTOR_IDENTITY_DIR) {
@@ -4993,8 +4994,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       }
 
       try {
-        fs.mkdirSync(path.dirname(destPath), { recursive: true });
-        fs.copyFileSync(srcPath, destPath);
+        const seam = require('./lib/shell-command-projection.cjs');
+        seam.platformEnsureDir(path.dirname(destPath));
+        seam.platformCopyFileSync(srcPath, destPath);
         entries.push({ path: relPath, outcome: RESTORE_OUTCOME.RESTORED, warnings });
       } catch (err) {
         const code = err && err.code ? String(err.code) : 'ERROR';
@@ -5118,8 +5120,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const { prompt, metadata } = promptBudget.applyBudget({ sections, budget, options });
 
           // ── Write outputs ─────────────────────────────────────────────────
-          await fs.promises.writeFile(path.resolve(outputMetadataFile), JSON.stringify(metadata, null, 2));
-          await fs.promises.writeFile(path.resolve(outputPromptFile), prompt);
+          const { platformWriteInPlaceSync } = require('./lib/shell-command-projection.cjs');
+          platformWriteInPlaceSync(path.resolve(outputMetadataFile), JSON.stringify(metadata, null, 2));
+          platformWriteInPlaceSync(path.resolve(outputPromptFile), prompt);
 
           if (metadata.hardFailed) {
             throw new ExitError(2);
@@ -6617,7 +6620,7 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
     cwd = ctx.projectRoot;
   }
 
-  guardWrites(launcher, args, { project: ctx.projectRoot, cwd, invoking: invokingDir });
+  guardWrites(launcher, args, { project: ctx.projectRoot, cwd, invoking: invokingDir, worktree: ctx.worktreeRoot });
 
   // When --pick is active, capture stdout and extract the requested field.
   // ADR-3473 §8.4 (#3365, #3358): an absent field or non-JSON command output

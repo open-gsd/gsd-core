@@ -36,7 +36,7 @@ export type WriteKind =
   | 'project-root' | 'graph-snapshot' | 'name' | 'never';
 
 /** The folder that the handler resolves a relative target against. */
-export type WriteBase = 'project' | 'cwd' | 'process';
+export type WriteBase = 'project' | 'cwd' | 'process' | 'worktree';
 
 /** One place that a verb writes and that the caller names, as the CLI surface registry declares it. */
 export interface WriteTargetSpec {
@@ -54,7 +54,8 @@ export type RefusalReason =
   | 'outside' | 'git_folder' | 'settings_file' | 'runtime_folder' | 'link' | 'dot_dot'
   | 'stream_name' | 'not_a_name' | 'not_a_path' | 'never' | 'linked_store';
 
-export type WriteDecision = { ok: true } | { ok: false; reason: RefusalReason };
+/** `resolved` is the full path that was checked, when the decision got that far. */
+export type WriteDecision = { ok: true } | { ok: false; reason: RefusalReason; resolved?: string };
 
 type PathImpl = typeof path.posix;
 
@@ -111,6 +112,9 @@ function partsOf(resolved: string, pathImpl: PathImpl): string[] {
   return resolved.slice(pathImpl.parse(resolved).root.length).split(pathImpl.sep).filter(Boolean)
     .map((part) => part.toLowerCase().replace(/(?<![. ])[. ]+$/, ''));
 }
+
+const importRoot = (dir: string, pathImpl: PathImpl): string =>
+  (pathImpl.basename(dir) === '.gsd' ? pathImpl.dirname(dir) : dir);
 
 /** A place that no kind opens: a `.git` folder, a runtime settings file, or a runtime's program folders. */
 function protectedReason(resolved: string, env: WriteTargetEnv): RefusalReason | null {
@@ -190,7 +194,8 @@ function isProjectMarkdown(target: string, env: WriteTargetEnv): boolean {
 function isAllowed(kind: WriteKind, target: string, env: WriteTargetEnv): boolean {
   const { within, same, real } = comparisons(env);
   if (kind === 'graph-snapshot') return same(env.pathImpl.basename(target), SNAPSHOT_FILE);
-  if (kind === 'project-root') return planningOf(target, env) !== null;
+  // `from-gsd2` writes beside a `.gsd` folder that the caller names, not below it.
+  if (kind === 'project-root') return planningOf(importRoot(target, env.pathImpl), env) !== null;
   if (isTemp(target, env)) return true;
   switch (kind) {
     case 'scratch':
@@ -232,9 +237,9 @@ export function decideWriteTarget(
   const resolved = env.resolve(p.resolve(base, target));
   if (resolved === null) return REFUSED('link');
   const barred = protectedReason(resolved, env);
-  if (barred !== null) return REFUSED(barred);
+  if (barred !== null) return { ok: false, reason: barred, resolved };
   if (isAllowed(kind, resolved, env)) return ALLOWED;
-  return REFUSED(inRefusedStore(resolved, env) ? 'linked_store' : 'outside');
+  return { ok: false, reason: inRefusedStore(resolved, env) ? 'linked_store' : 'outside', resolved };
 }
 
 // ─── The file system of this process ─────────────────────────────────────────
@@ -319,14 +324,17 @@ function processEnv(roots: readonly string[]): WriteTargetEnv {
 export interface WriteGuard {
   /** The same call through `gsd_exec`, for the message. */
   readonly execCall: string;
-  readonly roots: { readonly project: string; readonly cwd: string; readonly invoking: string };
+  /** `worktree` is the checkout that the call is in, where git resolves a relative path. */
+  readonly roots: { readonly project: string; readonly cwd: string; readonly invoking: string; readonly worktree: string };
 }
 
 let guard: (WriteGuard & { env?: WriteTargetEnv }) | null = null;
 
 function guardEnv(): WriteTargetEnv {
   const held = guard as WriteGuard & { env?: WriteTargetEnv };
-  held.env ??= processEnv([...new Set([held.roots.project, held.roots.cwd, checkoutRoot(held.roots.invoking)])]);
+  held.env ??= processEnv([...new Set([
+    held.roots.project, held.roots.cwd, held.roots.worktree, checkoutRoot(held.roots.invoking),
+  ])]);
   return held.env;
 }
 
@@ -349,17 +357,23 @@ const WHY: Record<RefusalReason, string> = {
     + 'ROADMAP.md, or that holds the manifest of a project',
 };
 
-function message(what: string, reason: RefusalReason): string {
-  return `\`gsd_run\` does not ${what}: ${WHY[reason]}. Nothing was written. `
+/** `outcome` says what is true where the refusal is made: a handler can have written another file. */
+function message(what: string, reason: RefusalReason, outcome: string): string {
+  return `\`gsd_run\` does not ${what}: ${WHY[reason]}. ${outcome} `
     + `To do this on purpose, keep the global flags of the call and use:\n  ${(guard as WriteGuard).execCall}`;
+}
+
+function refuseTarget(kind: WriteKind, target: string, base: string, outcome: string): void {
+  const decision = decideWriteTarget({ kind, target, base }, guardEnv());
+  if (decision.ok) return;
+  const full = decision.resolved === undefined || decision.resolved === target ? '' : ` (full path ${decision.resolved})`;
+  const what = kind === 'never' ? 'run this verb' : `write ${target}${full}`;
+  error(message(what, decision.reason, outcome), ERROR_REASON.WRONG_LAUNCHER, undefined, 2);
 }
 
 /** Ends a `gsd_run` call that would write `target`, with exit 2. Without a guard it does nothing. */
 export function assertWriteAllowed(kind: WriteKind, target: string, base: string): void {
-  if (guard === null) return;
-  const decision = decideWriteTarget({ kind, target, base }, guardEnv());
-  if (decision.ok) return;
-  error(message(kind === 'never' ? 'run this verb' : `write ${target}`, decision.reason), ERROR_REASON.WRONG_LAUNCHER, undefined, 2);
+  if (guard !== null) refuseTarget(kind, target, base, 'This file was not written.');
 }
 
 /** True for a runtime settings file, which `gsd_run` does not restore. */
@@ -387,7 +401,7 @@ function checkWrittenPath(file: string): void {
       : protectedReason(resolved, env) ?? (roots.some((root) => within(resolved, root))
         || isTemp(resolved, env) || isPlanning(resolved, env) ? null
         : inRefusedStore(resolved, env) ? 'linked_store' : 'outside');
-  if (reason !== null) throw new Error(message(`write through ${file}`, reason));
+  if (reason !== null) throw new Error(message(`write through ${file}`, reason, 'This file was not written.'));
 }
 
 /**
@@ -405,7 +419,8 @@ export function setWriteGuard(next: WriteGuard | null): void {
  */
 export function checkWriteTargets(targets: readonly WriteTargetSpec[], args: readonly string[], processCwd: string): void {
   if (guard === null) return;
-  const base = { project: guard.roots.project, cwd: guard.roots.cwd, process: processCwd };
+  const base = { project: guard.roots.project, cwd: guard.roots.cwd, worktree: guard.roots.worktree, process: processCwd };
+  const before = 'Nothing was written.';
   for (const spec of targets) {
     const named: string[] = [];
     if (spec.flag !== undefined) {
@@ -417,12 +432,17 @@ export function checkWriteTargets(targets: readonly WriteTargetSpec[], args: rea
     } else if (spec.word !== undefined) {
       if (args[spec.word] !== undefined) named.push(args[spec.word]);
     } else {
-      assertWriteAllowed(spec.kind, '', base[spec.base]);
+      refuseTarget(spec.kind, '', base[spec.base], before);
     }
     // An empty value reads as "not given" to the handlers, which then take their own fixed place.
     for (const value of named.filter((v) => v !== '')) {
       const target = spec.tilde && /^~($|[\\/])/.test(value) ? os.homedir() + value.slice(1) : value;
-      assertWriteAllowed(spec.kind, target, base[spec.base]);
+      refuseTarget(spec.kind, target, base[spec.base], before);
+      // The imported project is a root of this call, as with `--cwd`: its links are checked at each write.
+      if (spec.kind === 'project-root') {
+        const imported = importRoot(path.resolve(base[spec.base], target), path);
+        guard.env = processEnv([...guardEnv().roots, imported]);
+      }
     }
   }
 }

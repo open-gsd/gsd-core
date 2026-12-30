@@ -23,6 +23,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformEnsureDir } from './shell-command-projection.cjs';
 import crypto from 'node:crypto';
 
 // ---------------------------------------------------------------------------
@@ -574,7 +575,7 @@ function fsyncContainingDir(dest: string): void {
 function writeLedger(runtimeDir: string, ledger: LedgerFile): void {
   const filePath = path.join(runtimeDir, LEDGER_FILE_NAME);
   const content = JSON.stringify(ledger, null, 2) + '\n';
-  fs.mkdirSync(runtimeDir, { recursive: true });
+  platformEnsureDir(runtimeDir);
   // Unique nonce in the name prevents predictable-path attacks; wx (O_EXCL) prevents
   // a pre-existing symlink from silently redirecting the write.
   const nonce = crypto.randomBytes(4).toString('hex');
