@@ -63,11 +63,12 @@ describe('#7875 process rows: the gsd_run that bash resolves after the PATH hook
   const env = (override = {}) => isolatedEnv({ home, override: { CLAUDE_ENV_FILE: envFile, ...override } });
 
   /** Runs the hook of `installed` for a session that started in `project`. */
-  const runPathHook = (installed, project, { override = {}, fromInput = false } = {}) => {
+  const runPathHook = (installed, project, { override = {}, projectVariable = true } = {}) => {
     const r = runHook(path.join(installed.dir, 'hooks', 'gsd-path-export.js'), [], {
       input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: project }),
-      cwd: root,
-      env: env(fromInput ? override : { CLAUDE_PROJECT_DIR: project, ...override }),
+      // Claude Code runs a command hook in the current directory of the session, the `cwd` of the input.
+      cwd: projectVariable ? root : project,
+      env: env(projectVariable ? { CLAUDE_PROJECT_DIR: project, ...override } : override),
     });
     assertSeamExit(assert, r, 0);
     assert.equal(r.stdout, '');
@@ -107,7 +108,7 @@ describe('#7875 process rows: the gsd_run that bash resolves after the PATH hook
   /** Runs the hooks in both orders; each order must resolve `expected` and leave one line. */
   const bothOrders = (first, second, project, expected) => {
     for (const order of [[first, second], [second, first]]) {
-      fs.rmSync(envFile, { force: true });
+      cleanup(envFile);
       for (const installed of order) runPathHook(installed, project);
       assert.equal(resolved(), launcherIn(expected));
       assert.equal(exportLines().length, 1, envText());
@@ -150,10 +151,10 @@ describe('#7875 process rows: the gsd_run that bash resolves after the PATH hook
     assert.equal(resolved(), launcherIn(inProject.bin));
   });
 
-  test('without CLAUDE_PROJECT_DIR the folder of the session is the cwd of the hook input', () => {
+  test('without CLAUDE_PROJECT_DIR the folder of the session is the directory that the hook runs in', () => {
     const project = folder('project');
     const inProject = projectInstall(project);
-    runPathHook(userInstall(), project, { fromInput: true });
+    runPathHook(userInstall(), project, { projectVariable: false });
     assert.equal(resolved(), launcherIn(inProject.bin));
   });
 
@@ -235,7 +236,7 @@ describe('#7875 process rows: the gsd_run that bash resolves after the PATH hook
     runPathHook(inHome, project);
     fs.rmdirSync(envFile);
 
-    fs.rmSync(path.join(inHome.bin, 'gsd_run'));
+    fs.unlinkSync(path.join(inHome.bin, 'gsd_run'));
     runPathHook(inHome, project);
     assert.ok(!fs.existsSync(envFile));
   });

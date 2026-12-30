@@ -18,6 +18,7 @@ const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const HOOK_SOURCE = path.join(__dirname, '..', 'hooks', 'gsd-path-export.js');
 const { MANAGED_HOOKS } = require('../hooks/managed-hooks-registry.cjs');
@@ -42,7 +43,8 @@ describe('gsd-path-export SessionStart hook (#5465)', () => {
   const run = (configDir, env = {}) => runHook(
     path.join(configDir, 'hooks', 'gsd-path-export.js'),
     [],
-    { input: '{}', env: { PATH: process.env.PATH, ...env } },
+    // Home and the session folder are the fixture: the hook also looks there for an install (#7875).
+    { input: '{}', cwd: root, env: isolatedEnv({ home: root, override: { CLAUDE_PROJECT_DIR: root, ...env } }) },
   );
 
   beforeEach(() => {
