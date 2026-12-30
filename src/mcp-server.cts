@@ -246,6 +246,7 @@ function readCallFolder(family: string, subcommand: string | null, args: string[
   if (first < 0) return { refusal: PROJECT_DIR_MISPLACED };
   if (call.filter((word) => gives(word, '--project-dir')).length > 1) return { refusal: PROJECT_DIR_TWICE };
   if (call.slice(0, at).includes('--')) return { refusal: PROJECT_DIR_AFTER_DASHES };
+  // eslint-disable-next-line local/named-args-spec-from-registry -- a global flag (GLOBAL_FLAGS, src/cli-surface.cts), read here as main() of gsd-tools reads it: by hand, before any verb spec applies (#7949)
   const twoWords = args[first] === '--project-dir';
   const value = twoWords ? args[first + 1] : args[first].slice('--project-dir='.length).trim();
   if (!value || (twoWords && value.startsWith('--'))) return { refusal: PROJECT_DIR_NO_VALUE };
