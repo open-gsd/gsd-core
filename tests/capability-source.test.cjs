@@ -2692,3 +2692,86 @@ describe('#3514 F21b — non-https tarball spec fails with a named reason', () =
     assert.strictEqual(calls, 0, 'the transport is never called for a plaintext URL');
   });
 });
+
+// ── #7875: npm runs in a folder of its own, so only the configuration of the user counts ──
+
+/** What npm saw of the folder that it ran in. */
+function seenBy(seen, opts) {
+  seen.push({ cwd: opts.cwd, entries: opts.cwd === undefined ? null : fs.readdirSync(opts.cwd) });
+}
+
+/** The folder of a call was a new one outside the project, and it is gone. */
+function assertOwnFolder(seen) {
+  assert.strictEqual(seen.length, 1);
+  const [{ cwd, entries }] = seen;
+  assert.ok(cwd, 'npm got a cwd');
+  assert.ok(path.relative(process.cwd(), cwd).startsWith('..') || path.isAbsolute(path.relative(process.cwd(), cwd)), cwd);
+  // The manifest stops the search of npm for a project configuration in a folder above.
+  assert.deepStrictEqual(entries, ['package.json']);
+  assert.ok(!fs.existsSync(cwd), 'the folder is removed');
+}
+
+for (const [name, answer] of [
+  ['succeeds', spawnOk('')],
+  ['fails', { ...spawnOk(''), exitCode: 1 }],
+]) {
+  test(`npm pack of a capability source runs in a folder of its own, which is gone when it ${name}`, async (t) => {
+    const gsdHome = createTempDir('gsd-cap-npm-cwd-');
+    t.after(() => cleanup(gsdHome));
+    const seen = [];
+    const npm = (args, opts) => {
+      seenBy(seen, opts);
+      fs.writeFileSync(path.join(args[args.indexOf('--pack-destination') + 1], 'cap.tgz'), 'bytes');
+      return answer;
+    };
+    const tar = (program, args) => {
+      if (args[0] === '-xzf') fs.writeFileSync(path.join(args[3], 'capability.json'), JSON.stringify(featureCap('npm-cwd')));
+      return spawnOk('');
+    };
+    const run = () => resolveCapabilitySource('npm:npm-cwd', {
+      gsdHome, hostVersion: '1.5.0', promote: false, execOverrides: { npm, tar },
+    });
+
+    if (answer.exitCode === 0) assert.strictEqual((await run()).id, 'npm-cwd');
+    else await assert.rejects(run, /npm pack failed/);
+
+    assertOwnFolder(seen);
+  });
+
+  test(`npm view of a capability source runs in a folder of its own, which is gone when it ${name}`, () => {
+    const seen = [];
+    const npm = (args, opts) => { seenBy(seen, opts); return { ...answer, stdout: '1.0.0' }; };
+
+    peekLatestVersion('npm:npm-cwd', { execOverrides: { npm } });
+
+    assertOwnFolder(seen);
+  });
+}
+
+test('npm view that throws leaves no folder', () => {
+  const seen = [];
+  const npm = (args, opts) => { seenBy(seen, opts); throw new Error('boom'); };
+
+  assert.strictEqual(peekLatestVersion('npm:npm-cwd', { execOverrides: { npm } }).status, 'unknown');
+
+  assertOwnFolder(seen);
+});
+
+for (const spec of [
+  '.', '..', './cap', '../cap', '.hidden', './cap.tgz', 'cap.tgz', 'a/b/c', 'file:cap', 'name@file:../cap',
+  'name@./cap', 'name@..', '@scope/name@../cap',
+]) {
+  test(`an npm spec that names a relative folder or file is refused: npm:${spec}`, () => {
+    assert.throws(() => parseSpec(`npm:${spec}`), /local source/);
+  });
+}
+
+// Controls: none of these names a place below the current folder.
+for (const spec of [
+  'name', 'name@1.2.3', '@scope/name@^1.0.0', 'user/repo', 'user/repo#v1', 'github:user/repo',
+  'git+https://example.com/x.git', 'alias@npm:name@1.0.0', '/abs/cap', 'file:/abs/cap', '~/cap',
+]) {
+  test(`an npm spec that means the same from each folder is accepted: npm:${spec}`, () => {
+    assert.strictEqual(parseSpec(`npm:${spec}`).target, spec);
+  });
+}
