@@ -49,6 +49,10 @@ const onHelper = (fn) => (text) => {
   return fn({ doc, job: jobs[0], triggers: doc.on ?? doc[true] ?? {} });
 };
 
+// A skipped or forgiven step would leave the workflow green while it does nothing.
+const everyStepRuns = ({ job }) => [job, ...stepsOf(job)].every((part) => part['continue-on-error'] === undefined)
+  && stepsOf(job).every((step) => step.if === undefined);
+
 // The `name:` the rerun workflow must listen for. null when the file is absent or does not parse: that is already a
 // finding of the review-event document.
 function workflowName(text) {
@@ -75,7 +79,8 @@ function checkHelpers(ctx) {
     .satisfies(onHelper(({ job }) => stepsOf(job).every((step) => typeof step.run !== 'string' || !step.run.includes('${{'))),
       'no run: script of the review-event workflow may interpolate a ${{ }} expression')
     .satisfies(onHelper(({ job }) => (typeof job.name === 'string' && job.name !== 'Reviewed or maintainer') || `job name: ${JSON.stringify(job.name)}`),
-      'the review-event job must not report a check named Reviewed or maintainer');
+      'the review-event job must not report a check named Reviewed or maintainer')
+    .satisfies(onHelper(everyStepRuns), 'no step of the review-event workflow may have if: or continue-on-error');
 
   const name = workflowName(reviewEvent.text);
   ctx.doc(RERUN)
@@ -120,7 +125,8 @@ function checkHelpers(ctx) {
         && concurrency['cancel-in-progress'] === false)
         || `workflow: ${JSON.stringify(doc.concurrency)}, job: ${JSON.stringify(job.concurrency)}`;
     }), 'the rerun job must be grouped by head sha at the job level, and a rerun loop must never be cancelled')
-    .satisfies(onHelper(({ job }) => job['timeout-minutes'] === 30 || `timeout-minutes: ${job['timeout-minutes']}`), 'the rerun job needs its 30 minute timeout');
+    .satisfies(onHelper(({ job }) => job['timeout-minutes'] === 30 || `timeout-minutes: ${job['timeout-minutes']}`), 'the rerun job needs its 30 minute timeout')
+    .satisfies(onHelper(everyStepRuns), 'no step of the rerun workflow may have if: or continue-on-error');
 }
 
 module.exports = {

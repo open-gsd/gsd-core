@@ -90,7 +90,10 @@ goes through two more workflows:
 A rerun uses the workflow file and base sha of the original run, with live
 review data. GitHub refuses a rerun of a run that is more than 30 days old, or
 that had 50 reruns. Then the rerun workflow fails and names the run. Push a
-commit.
+commit. A failed rerun workflow shows only in the Actions tab.
+
+A PR to a branch that does not have these files yet (`main`, a release branch)
+keeps the old review trigger. Such a PR can show two checks.
 
 Apps and bots (for example `github-actions[bot]`) never count as approvers. The
 head commit is read live, not from the event payload. **Before you make it
@@ -151,6 +154,10 @@ Dependabot PR and enables auto-merge. It enables auto-merge with the secret
 Such a PR merges without a person when the required checks and the queue pass.
 If the secret is empty, the step fails and names the secret. Then add the PR to
 the queue by hand.
+
+If Dependabot changes the PR and the update is no longer patch or minor, the
+workflow disables the auto-merge that it enabled. A push by a person does not
+disable auto-merge.
 
 ## `pull_request_target` needs an Actions event policy (#6253)
 

@@ -150,7 +150,8 @@ async function main(deps = {}) {
   for (const runId of result.rerun) out(`Re-ran "Reviewed or maintainer" run ${runId}.\n`);
   result.refused.forEach((runId, i) => out(`"Reviewed or maintainer" run ${runId} was not rerun: ${result.refusals[i]}\n`));
   if (result.action === 'error') {
-    const named = result.refused.length > 0 ? result.refused.join(', ') : result.runId;
+    // `runId` is the run of a timeout; each refused run has its own line already.
+    const named = result.runId || result.refused.join(', ');
     errOut(`::error::"Reviewed or maintainer" was not evaluated again (${result.reason})${named ? ` on run ${named}` : ''}; push a commit.\n`);
     return 1;
   }

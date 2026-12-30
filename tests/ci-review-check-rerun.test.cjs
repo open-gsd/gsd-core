@@ -28,8 +28,12 @@ function makeRun(id, extra = {}) {
  * A fake `gh`. `runs` are listed `pageSize` to an output chunk, newest first (as the API does). A rerun starts a new
  * attempt that completes after `rerunBusy` reads; `inFlight` holds every rerun that is not completed.
  */
-function fakeGh(runs, { rerunBusy = 1, refuse = [], refusal = 'HTTP 403: run cannot be rerun', pageSize = 100, fail } = {}) {
+function fakeGh(runs, {
+  rerunBusy = 1, refuse = [], refusal = 'HTTP 403: run cannot be rerun', pageSize = 100, fail, staleReads = 0, onRerun,
+} = {}) {
   const calls = [];
+  // Runs that the API still shows as before their rerun, for this many more reads.
+  const stale = new Map();
   const reruns = [];
   const inFlight = new Set();
   let maxInFlight = 0;
@@ -44,6 +48,8 @@ function fakeGh(runs, { rerunBusy = 1, refuse = [], refusal = 'HTTP 403: run can
       const run = runs.find((r) => String(r.id) === args[2]);
       if (refuse.includes(run.id)) throw new Error(refusal);
       reruns.push(run.id);
+      if (staleReads > 0) stale.set(run.id, { reads: staleReads, line: line(run) });
+      if (onRerun) onRerun(runs);
       Object.assign(run, { run_attempt: run.run_attempt + 1, status: 'queued', conclusion: null, busy: rerunBusy });
       inFlight.add(run.id);
       maxInFlight = Math.max(maxInFlight, inFlight.size);
@@ -54,6 +60,11 @@ function fakeGh(runs, { rerunBusy = 1, refuse = [], refusal = 'HTTP 403: run can
     const one = url.pathname.match(/\/actions\/runs\/(\d+)$/);
     if (one) {
       const run = runs.find((r) => String(r.id) === one[1]);
+      const old = stale.get(run.id);
+      if (old && old.reads > 0) {
+        old.reads -= 1;
+        return `${old.line}\n`;
+      }
       if (run.status !== 'completed') {
         if (run.busy > 0) run.busy -= 1;
         else {
@@ -130,6 +141,28 @@ describe('rerunReviewChecks', () => {
     const { result, gh } = await run([makeRun(1), makeRun(2)], { rerunBusy: Infinity }, { deadlineMs: 50 });
     assert.deepEqual(result, { action: 'error', reason: 'timeout', runId: '1', rerun: ['1'], refused: [], refusals: [] });
     assert.deepEqual(gh.reruns, [1]);
+  });
+
+  test('a completed read of the old attempt after a rerun is waited past', async () => {
+    const { result, gh } = await run([makeRun(1), makeRun(2)], { staleReads: 2 });
+    assert.deepEqual(gh.reruns, [1, 2]);
+    assert.equal(gh.maxInFlight(), 1);
+    assert.equal(gh.inFlight.size, 0);
+    assert.equal(result.action, 'done');
+  });
+
+  test('the head moves after the first rerun: the next run is not rerun', async () => {
+    const push = (runs) => runs.push(makeRun(9, { head_sha: NEW_SHA }));
+    const { result, gh } = await run([makeRun(1), makeRun(2)], { onRerun: push });
+    assert.deepEqual(gh.reruns, [1]);
+    assert.deepEqual(result, { action: 'skip', reason: 'head-moved', rerun: ['1'], refused: [], refusals: [] });
+  });
+
+  test('a listed run that is never completed stops at the deadline, and nothing is rerun', async () => {
+    const stuck = makeRun(1, { status: 'in_progress', conclusion: null, busy: Infinity });
+    const { result, gh } = await run([stuck, makeRun(2)], {}, { deadlineMs: 50 });
+    assert.deepEqual(result, { action: 'error', reason: 'timeout', runId: '1', rerun: [], refused: [], refusals: [] });
+    assert.deepEqual(gh.reruns, []);
   });
 
   test('a refused rerun does not stop the other runs', async () => {
@@ -222,6 +255,13 @@ describe('main()', () => {
     assert.match(err, /::error::.*41/);
     assert.match(err, /push a commit\.\n/);
     assert.doesNotMatch(err, /reopen/);
+  });
+
+  test('one run refused and a later one timed out: the error names the run that timed out', async () => {
+    const { code, out, err } = await exec(baseEnv, [makeRun(41), makeRun(42)], { refuse: [41], rerunBusy: Infinity });
+    assert.equal(code, 1);
+    assert.match(err, /\(timeout\) on run 42;/);
+    assert.match(out, /run 41 was not rerun/);
   });
 
   test('a refused rerun: the text of gh is in the output, on one line and with no workflow command', async () => {

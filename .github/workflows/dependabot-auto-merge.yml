@@ -36,10 +36,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
-
 jobs:
   auto-merge:
     # Defense-in-depth: check both the triggering actor and the PR author.
@@ -49,6 +45,11 @@ jobs:
       github.actor == 'dependabot[bot]' &&
       github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
+    # At the job level: a skipped run (another person's push) then takes no place in the
+    # group, so it cannot replace a Dependabot run that waits.
+    concurrency:
+      group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     # Scoped to this job so no future job inherits write access.
     # `gh pr merge --auto` calls the enablePullRequestAutoMerge GraphQL
     # mutation, which requires contents: write in addition to
