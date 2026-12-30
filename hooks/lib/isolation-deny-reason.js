@@ -119,8 +119,8 @@ function safePhaseArg(phase) {
 }
 
 /**
- * How the text of this deny names the launcher (#7875): `gsd_run` for Claude Code and for a source
- * checkout, the full path beside this hook for an install of another runtime.
+ * How the text of this deny names the launcher (#7875): the plain `gsd_run` where the runtime has it
+ * on PATH and in a source checkout, the full path beside this hook in every other install.
  */
 function launcherCall(gsdCore = path.join(__dirname, '..', '..', 'gsd-core')) {
   try {

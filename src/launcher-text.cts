@@ -175,7 +175,12 @@ function nameInProse(line: string, reference: LauncherReference): string {
     let close = i + 2;
     while (close < parts.length && parts[close] !== parts[i]) close += 2;
     if (close >= parts.length) { out += parts[i]; continue; }
-    out += parts[i] + nameInShell(parts.slice(i + 1, close).join(''), reference) + parts[close];
+    const code = nameInShell(parts.slice(i + 1, close).join(''), reference);
+    // A folder name can hold a backtick. The span then needs a longer delimiter, or Markdown ends
+    // it inside the path.
+    let delimiter = parts[i];
+    while (code.split(/(`+)/).includes(delimiter)) delimiter += '`';
+    out += delimiter + code + delimiter;
     i = close;
   }
   return out;
