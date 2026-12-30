@@ -26,7 +26,7 @@ Pi inputs the bridge maps to the Claude shape the hook scripts read:
 
 ## Fail-open, and where it fails closed
 
-Pi blocks a tool whose `tool_call` handler throws, so the bridge never throws. A missing hook script, unreadable JSON or an unexpected input allow the call. A spawn error with no exit status also allows the call. A missing Node or bash is reported once on stderr because that guard did not run. A hook blocks only by exiting 2 or printing `{"decision":"block","reason":"..."}`. When a hook gives an exit status, its status and output are the result, also beside a spawn error.
+Pi blocks a tool whose `tool_call` handler throws, so the bridge never throws. A missing hook script, unreadable JSON or an unexpected input allow the call. A spawn error with no exit status also allows the call, unless the hook printed a block before it stopped. A missing Node or bash is reported once on stderr because that guard did not run. A hook that stops with no exit status and no block is also reported one time, with the cause. A hook blocks only by exiting 2 or printing `{"decision":"block","reason":"..."}`. When a hook gives an exit status, its status and output are the result, also beside a spawn error. A time limit is the exception: a status 0 beside it counts as a timeout.
 
 Three cases refuse instead of allowing, because an allow would be a bypass:
 
