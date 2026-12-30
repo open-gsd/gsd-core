@@ -335,6 +335,20 @@ describe('#7875 settings files of each runtime, long names on Windows and NUL', 
     ]);
   });
 
+  test('an MCP server file of a runtime is refused inside its configuration folder', () => {
+    check(envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', {
+      configDirNames: ['.claude', '.cursor', '.agents', '.copilot', '.trae'],
+    }), [
+      ['scratch', '/var/tmp/s/r/.cursor/mcp.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.claude/MCP.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.trae/mcp.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.agents/mcp_config.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.copilot/mcp-config.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/mcp.json', 'ok'],
+      ['scratch', '/var/tmp/s/r/mcp_config.json', 'ok'],
+    ]);
+  });
+
   test('NUL is a permitted output on Windows and only there', () => {
     check(WIN, [
       ['scratch', 'NUL', 'ok'],

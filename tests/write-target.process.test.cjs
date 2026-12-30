@@ -288,6 +288,14 @@ describe('#7875 a target outside the allowed places', () => {
     assert.equal(read(path.join(box.cwd, '.claude', 'settings.json')), null);
   });
 
+  test('a target that is an MCP server file of a runtime is refused', () => {
+    const box = sandbox();
+    for (const target of ['.cursor/mcp.json', '.agents/mcp_config.json', path.join(box.home, '.copilot', 'mcp-config.json')]) {
+      assertRefused(run(box, ['generate-claude-md', '--output', target, '--force']), target);
+      assert.equal(read(path.resolve(box.cwd, target)), null, target);
+    }
+  });
+
   test('a link in the planning folder that leads outside, and a dangling link, are refused', { skip: POSIX_ONLY }, () => {
     const box = sandbox();
     const target = write(path.join(box.outside, 'kept.md'), '---\na: 1\n---\n');
