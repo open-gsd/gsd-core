@@ -19,6 +19,7 @@ const { cleanup, createTempDir } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runNode, runGit } = require('./helpers/process-seam.cjs');
 const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
 
 const BIN = path.join(__dirname, '..', 'gsd-core', 'bin');
 const TOOLS = path.join(BIN, 'gsd-tools.cjs');
@@ -95,17 +96,20 @@ const budget = (out) => [
   '--plan-file', 'in.md', '--output-prompt', out, '--output-metadata', `${out}.json`,
 ];
 
-/** Each declared target: the call for a target, and what the target holds before. */
+/**
+ * The declared targets whose write needs no other state: the call for a target, what the target holds
+ * before, and the declarations of the registry that the row covers.
+ */
 const WRITERS = [
-  { name: 'prompt-budget --output-prompt', call: budget },
-  { name: 'write-profile --output', call: (out) => ['write-profile', '--input', 'analysis.json', '--output', out] },
-  { name: 'write-profile --profile-path', call: (out) => ['write-profile', '--input', 'analysis.json', '--profile-path', out] },
-  { name: 'generate-dev-preferences --output', call: (out) => ['generate-dev-preferences', '--analysis', 'analysis.json', '--output', out] },
-  { name: 'generate-claude-profile --output', call: (out) => ['generate-claude-profile', '--analysis', 'analysis.json', '--output', out] },
-  { name: 'generate-claude-md --output', call: (out) => ['generate-claude-md', '--output', out] },
-  { name: 'frontmatter set', seed: '---\na: 1\n---\n\nbody\n', call: (out) => ['frontmatter', 'set', out, '--field', 'marker', '--value', 'x'] },
-  { name: 'frontmatter.merge', seed: '---\na: 1\n---\n\nbody\n', call: (out) => ['frontmatter.merge', out, '--data', '{"marker":"x"}'] },
-  { name: 'intel patch-meta', seed: '{}\n', call: (out) => ['intel', 'patch-meta', out] },
+  { name: 'prompt-budget --output-prompt', covers: ['prompt-budget output-prompt', 'prompt-budget output-metadata'], call: budget },
+  { name: 'write-profile --output', covers: ['write-profile output'], call: (out) => ['write-profile', '--input', 'analysis.json', '--output', out] },
+  { name: 'write-profile --profile-path', covers: ['write-profile profile-path'], call: (out) => ['write-profile', '--input', 'analysis.json', '--profile-path', out] },
+  { name: 'generate-dev-preferences --output', covers: ['generate-dev-preferences output'], call: (out) => ['generate-dev-preferences', '--analysis', 'analysis.json', '--output', out] },
+  { name: 'generate-claude-profile --output', covers: ['generate-claude-profile output'], call: (out) => ['generate-claude-profile', '--analysis', 'analysis.json', '--output', out] },
+  { name: 'generate-claude-md --output', covers: ['generate-claude-md output'], call: (out) => ['generate-claude-md', '--output', out] },
+  { name: 'frontmatter set', covers: ['frontmatter.set #2'], seed: '---\na: 1\n---\n\nbody\n', call: (out) => ['frontmatter', 'set', out, '--field', 'marker', '--value', 'x'] },
+  { name: 'frontmatter.merge', covers: ['frontmatter.merge #2'], seed: '---\na: 1\n---\n\nbody\n', call: (out) => ['frontmatter.merge', out, '--data', '{"marker":"x"}'] },
+  { name: 'intel patch-meta', covers: ['intel.patch-meta #2'], seed: '{}\n', call: (out) => ['intel', 'patch-meta', out] },
 ];
 
 describe('#7875 a target outside the allowed places', () => {
@@ -301,10 +305,53 @@ describe('#7875 the check resolves the path that the handler writes', () => {
   ];
   const fields = ['--agent-id', 'a1', '--branch', 'worktree-agent-a1', '--base', BASE_SHA];
   const RELATIVE = [
-    ...WRITERS.map((writer) => ({ name: writer.name, seed: writer.seed, call: () => writer.call(rel) })),
-    { name: 'worktree record-agent --manifest', seed: '{"worktrees":[]}\n', call: (box) => ['worktree', 'record-agent', '--manifest', rel, '--path', box.at('t'), ...fields] },
-    { name: 'worktree worker-record --path', file: (p) => `${p}.worker.json`, call: () => ['worktree', 'worker-record', '--path', 'zz/.claude/hooks/wt', '--pid', '1', '--plan', 'p', '--summary-path', 's'] },
+    ...WRITERS.map((writer) => ({ name: writer.name, covers: writer.covers, seed: writer.seed, call: () => writer.call(rel) })),
+    { name: 'worktree record-agent --manifest', covers: ['worktree.record-agent manifest'], seed: '{"worktrees":[]}\n', call: (box) => ['worktree', 'record-agent', '--manifest', rel, '--path', box.at('t'), ...fields] },
+    { name: 'worktree worker-record --path', covers: ['worktree.worker-record path'], file: (p) => `${p}.worker.json`, call: () => ['worktree', 'worker-record', '--path', 'zz/.claude/hooks/wt', '--pid', '1', '--plan', 'p', '--summary-path', 's'] },
   ];
+
+  // The other targets need the state of a run before their verb writes. The refusal names the path
+  // that was checked, and it is the path below the folder that the handler resolves against.
+  const tree = 'zz/.claude/hooks/wt';
+  const project = (box) => box.cwd;
+  const started = (box, cwd) => cwd;
+  const RESOLVED = [
+    { covers: ['restore-custom-files config-dir'], base: started, call: () => ['restore-custom-files', '--config-dir', rel, '--apply'] },
+    { covers: ['effort.sync config-dir'], base: started, call: () => ['effort', 'sync', '--config-dir', rel, '--apply'] },
+    { covers: ['review-lane.dispatch-step run-dir'], base: started, call: () => ['review-lane', 'dispatch-step', '--run-dir', rel] },
+    { covers: ['review-lane.invoke run-dir'], base: started, call: () => ['review-lane', 'invoke', '--slug', 'codex', '--run-dir', rel] },
+    { covers: ['from-gsd2 path'], base: project, call: () => ['from-gsd2', '--path', rel] },
+    { covers: ['capability.set config-dir'], base: started, call: () => ['capability', 'set', 'x', '--on', '--config-dir', rel] },
+    { covers: ['capability.disable config-dir'], base: started, call: () => ['capability', 'disable', 'x', '--config-dir', rel] },
+    { covers: ['capability.enable config-dir'], base: started, call: () => ['capability', 'enable', 'x', '--config-dir', rel] },
+    { covers: ['worktree.create path'], base: project, target: tree, call: (box) => ['worktree', 'create', '--manifest', box.at('tmp', 'm.json'), '--path', tree, '--root', box.cwd, ...fields] },
+    { covers: ['worktree.create manifest'], base: project, call: (box) => ['worktree', 'create', '--manifest', rel, '--path', box.at('t'), '--root', box.cwd, ...fields] },
+    { covers: ['worktree.worker-complete path'], base: project, target: tree, call: () => ['worktree', 'worker-complete', '--path', tree, '--exit-code', '0'] },
+  ];
+
+  test('each declared target of the registry has a row', () => {
+    const declared = Object.entries(CLI_SURFACE).flatMap(([verb, spec]) => (spec.writeTargets ?? [])
+      .filter((target) => target.kind !== 'never')
+      .map((target) => `${verb} ${target.flag ?? `#${target.word}`}`));
+    const covered = [...RELATIVE, ...RESOLVED].flatMap((row) => row.covers);
+    assert.deepEqual([...new Set(declared)].sort(), [...new Set(covered)].sort());
+  });
+
+  for (const [from, at] of FROM) {
+    for (const row of RESOLVED) {
+      test(`${row.covers[0]}, ${from}: the refusal names the handler's path`, () => {
+        const box = sandbox();
+        // A relative worktree path is below the root of the checkout.
+        git(box.cwd, ['init', '-q']);
+        fs.mkdirSync(path.join(box.cwd, '.planning', 'phases', 'x'), { recursive: true });
+        const { args, cwd } = at(box);
+        const refused = run(box, [...args, ...row.call(box)], TOOLS, cwd);
+        assertRefused(refused, row.covers[0]);
+        const expected = path.join(row.base(box, cwd), row.target ?? rel);
+        assert.ok(refused.stderr.includes(`(full path ${expected})`), `${expected}: ${refused.stderr}`);
+      });
+    }
+  }
 
   for (const [from, at] of FROM) {
     for (const row of RELATIVE) {
@@ -433,6 +480,10 @@ describe('#7875 git under gsd_run', () => {
   test('a planted repository layout starts no program', { skip: POSIX_ONLY }, () => {
     const box = sandbox();
     const { dir, marker } = planted(box);
+    // Control: without the setting, git starts the program of this layout.
+    git(dir, ['-c', 'safe.bareRepository=all', 'status', '--porcelain']);
+    assert.ok(fs.existsSync(marker), 'the planted layout starts no program even without the setting');
+    fs.unlinkSync(marker);
     run(box, ['--cwd', dir, 'smart-entry']);
     run(box, ['--cwd', dir, 'commit', 'm', '--files', 'f.txt']);
     assert.equal(fs.existsSync(marker), false);

@@ -57,87 +57,50 @@ describe('#7875 the launcher field of the CLI surface registry', () => {
   });
 });
 
-/** Value flags of a `gsd_run` verb whose value is no path. A flag that is not here is declared by its verb. */
-const NOT_PATH_FLAGS = new Set([
-  'action', 'active-cap', 'after', 'after-fingerprint', 'agent', 'agent-id', 'agent-sdk-version', 'allowed-bases',
-  'answers', 'archive-version', 'archived-milestone', 'as', 'at', 'attempt', 'authority', 'base', 'base-revision',
-  'base-sha', 'batch', 'branch', 'budget', 'cap-id', 'capacity', 'category', 'check-count', 'class', 'commit',
-  'committed-since', 'confidence', 'contains', 'content', 'context-window', 'convention', 'covered',
-  'current-base-revision', 'data', 'date', 'deletions', 'depth', 'description', 'descriptions', 'detail', 'duration',
-  'ecosystem', 'effort', 'eligible', 'executed', 'executor-model', 'executor-runtime', 'executor-type', 'exit-code',
-  'expected-base', 'explicit', 'failure-class', 'fallback-agent', 'fast-mode', 'field', 'fields', 'force-isolation',
-  'format', 'freshness', 'gate', 'granularity', 'handoff', 'harness-flag', 'head-revision', 'heading', 'host', 'id',
-  'in-flight', 'infra', 'integrity', 'is-protected', 'isolation', 'jobs', 'json', 'keep-recent', 'kind', 'limit',
-  'line', 'max-chars', 'max-commits', 'max-per-project', 'message', 'migrate-name', 'milestone', 'mode', 'model',
-  'name', 'note', 'observed-fork-base', 'older-than', 'options', 'package', 'phase', 'phase-marked', 'phase-number',
-  'phase-req-ids', 'pid', 'plan', 'plan-content', 'plan-index', 'plans', 'point', 'predicate', 'prefix', 'project',
-  'project-md-head-lines', 'prompt', 'provider', 'question', 'quick', 'quick-id', 'range', 'rationale', 'ready',
-  'reason', 'ref', 'refused', 'renew-held', 'requested', 'research-phase', 'resume', 'role', 'role-id', 'rows',
-  'run-id', 'runtime', 'safety-margin-pct', 'schema', 'scope', 'seed-id', 'selected', 'session', 'since', 'slug',
-  'source', 'stack', 'status', 'stopped-at', 'story', 'summary', 'tag', 'task', 'task-content', 'task-count',
-  'task-id', 'tasks', 'terms', 'text', 'tokens', 'tokens-used', 'total', 'type', 'updates', 'value', 'wave',
-  'wave-order', 'waves',
-]);
+/**
+ * For each `gsd_run` verb, the value flags and words that are no path: a flag by its name, a word by
+ * `#<index>`, and `*` for the words of a verb that takes any number. Each other one is declared.
+ */
+const NOT_PATH = require('./fixtures/launcher-not-path-inputs.json');
 
-/** `gsd_run` verbs that take words after their own, none of which is a path. */
-const NOT_PATH_WORDS = new Set([
-  'agent-skills', 'agent.classify-failure', 'assumption-delta.scan', 'audit-open', 'audit-uat', 'capability.disable',
-  'capability.enable', 'capability.remove', 'capability.set', 'capability.trust.revoke', 'check.api-coverage-verify-pre',
-  'check.auto-mode', 'check.gap-analysis-plan-post', 'check.tdd-review-checkpoint', 'check.ui-plan-gate',
-  'check.ui-safety-gate', 'check.verify-codebase-drift', 'check.verify-context-drift',
-  'check.verify-failure-directions', 'check.verify-schema-drift', 'commit', 'commit-to-subrepo', 'config-get',
-  'config-new-project', 'config-save-defaults', 'config-set', 'config-set-model-profile', 'current-timestamp',
-  'extract-messages',
-  'find-phase', 'generate-slug', 'git.base-branch', 'graphify.build', 'graphify.query', 'init.code-review',
-  'init.discuss-phase-assumptions', 'init.execute-phase', 'init.phase-op', 'init.plan-phase', 'init.quick',
-  'init.remove-workspace', 'init.review', 'init.todos', 'init.verify-work', 'intel.query', 'lane-evidence-persist',
-  'learnings.delete', 'list-seeds', 'list-todos', 'loop.render-hooks', 'milestone.archive-quick', 'milestone.complete',
-  'milestone.next-step', 'normalize-test-command', 'package-legitimacy.check', 'phase-plan-index', 'phase.add',
-  'phase.add-batch', 'phase.complete', 'phase.insert', 'phase.list-plans', 'phase.mvp-mode', 'phase.next-decimal',
-  'phase.remove', 'phase.uat-passed', 'pr-subrepo', 'project-instruction-file', 'quick-tasks-append',
-  'requirements.mark-complete', 'requirements.ready-ids', 'requirements.revert-phase', 'research-store.get',
-  'research-store.put', 'resolve-execution', 'resolve-granularity', 'resolve-model', 'resolve-package-manager',
-  'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.update-plan-progress', 'scaffold', 'skills-root',
-  'state.complete-phase', 'state.get', 'state.patch', 'state.update', 'template.fill', 'todo.match-phase',
-  'verification.all-summarized', 'verification.fingerprint', 'verify.commits', 'verify.context-drift',
-  'verify.phase-completeness', 'verify.schema-drift', 'websearch', 'windows.fixed', 'windows.waive',
-  'workstream.complete', 'workstream.create', 'workstream.set', 'workstream.status',
-]);
-
-/** Each path input of a verb that has no declaration, and each declaration that names no input of the verb. */
-function pathInputsNotDeclared(verb, spec) {
+/** Each path input of a verb that has no declaration, and each entry that names no input of the verb. */
+function pathInputsNotDeclared(verb, spec, notPath = NOT_PATH) {
   const flags = ['valueFlags', 'listFlags', 'multiwordFlags', 'optionalValueFlags'].flatMap((key) => spec[key] ?? []);
+  const words = [];
+  for (let i = verb.split('.').length; i < spec.positionals; i++) words.push(`#${i}`);
+  if (spec.positionals === 'rest' || (spec.freePositionals ?? false) !== false) words.push('*');
   const declared = new Set([
     ...(spec.writeTargets ?? []).flatMap((t) => (t.flag !== undefined ? [t.flag] : t.word !== undefined ? [`#${t.word}`] : [])),
     ...(spec.handlerPaths ?? []),
     ...(spec.readPaths ?? []),
   ]);
-  const takesWords = spec.positionals === 'rest' || spec.freePositionals !== undefined && spec.freePositionals !== false
-    || spec.positionals > verb.split('.').length;
-  const problems = flags.filter((f) => !NOT_PATH_FLAGS.has(f) && !declared.has(f)).map((f) => `${verb} --${f}: not declared`);
-  if (takesWords && !NOT_PATH_WORDS.has(verb) && ![...declared].some((d) => d.startsWith('#'))) {
-    problems.push(`${verb}: takes a word that is not declared`);
-  }
-  for (const d of declared) {
-    if (!d.startsWith('#') && !flags.includes(d)) problems.push(`${verb} --${d}: declared, but the verb has no such flag`);
-  }
-  return problems;
+  const listed = new Set(Object.hasOwn(notPath, verb) ? notPath[verb].split(' ') : []);
+  const inputs = new Set([...flags, ...words]);
+  const named = (name) => (name.startsWith('#') || name === '*' ? `${verb} ${name}` : `${verb} --${name}`);
+  return [
+    ...[...inputs].filter((name) => !listed.has(name) && !declared.has(name)).map((name) => `${named(name)}: not declared`),
+    ...[...listed].filter((name) => !inputs.has(name)).map((name) => `${named(name)}: listed, but the verb has no such input`),
+    ...[...declared].filter((name) => !name.startsWith('#') && !inputs.has(name))
+      .map((name) => `${named(name)}: declared, but the verb has no such flag`),
+  ];
 }
 
 describe('#7875 each path input of a gsd_run verb is declared as written, held or read', () => {
+  const runVerbs = Object.entries(CLI_SURFACE).filter(([, spec]) => spec.launcher === 'gsd_run');
+
   test('no verb of the registry has a path input without a declaration', () => {
-    const problems = Object.entries(CLI_SURFACE)
-      .filter(([, spec]) => spec.launcher === 'gsd_run')
-      .flatMap(([verb, spec]) => pathInputsNotDeclared(verb, spec));
-    assert.deepEqual(problems, []);
+    assert.deepEqual(runVerbs.flatMap(([verb, spec]) => pathInputsNotDeclared(verb, spec)), []);
+    const names = new Set(runVerbs.map(([verb]) => verb));
+    assert.deepEqual(Object.keys(NOT_PATH).filter((verb) => !names.has(verb)), []);
   });
 
-  test('a new path flag or word without a declaration is reported', () => {
-    const spec = { launcher: 'gsd_run', positionals: 2, valueFlags: ['report-file'] };
-    assert.deepEqual(pathInputsNotDeclared('new-verb', spec), [
-      'new-verb --report-file: not declared', 'new-verb: takes a word that is not declared',
+  test('a new path flag or word without a declaration is reported, also beside a declared word', () => {
+    const spec = { launcher: 'gsd_run', positionals: 3, valueFlags: ['report-file'] };
+    assert.deepEqual(pathInputsNotDeclared('new-verb', spec, {}), [
+      'new-verb --report-file: not declared', 'new-verb #1: not declared', 'new-verb #2: not declared',
     ]);
-    assert.deepEqual(pathInputsNotDeclared('new-verb', { ...spec, readPaths: ['report-file', '#1'] }), []);
+    assert.deepEqual(pathInputsNotDeclared('new-verb', { ...spec, readPaths: ['report-file', '#1'] }, {}), ['new-verb #2: not declared']);
+    assert.deepEqual(pathInputsNotDeclared('new-verb', { ...spec, readPaths: ['#1'] }, { 'new-verb': 'report-file #2' }), []);
   });
 });
 
