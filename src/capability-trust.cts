@@ -1539,10 +1539,12 @@ function truncateEnvValue(v: string): string {
  * joined with `\n` and written RAW to stderr on the needs-consent path, and every value in them is
  * attacker-controlled manifest data. A raw newline forges a line indistinguishable from genuine
  * disclosure text; a raw ESC lets a value rewrite or clear lines already printed; a bidi override
- * visually reorders one. C0, DEL, C1, the bidi/isolate controls, and the line/paragraph separators
- * are all escaped to a visible `\uXXXX`, so the value stays identifiable and cannot forge output.
+ * visually reorders one. A character that does not show hides text from the reader. C0, DEL, C1,
+ * soft hyphen, Arabic letter mark, Mongolian vowel separator, zero-width characters, bidi/isolate
+ * controls, line/paragraph separators, word joiner and invisible operators, byte order mark and tag
+ * characters are all escaped to a visible `\uXXXX` (`\u{XXXXX}` above U+FFFF).
  */
-const UNSAFE_PROMPT_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+const UNSAFE_PROMPT_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
 
 /** Max characters of any single manifest-supplied value rendered into the consent prompt. */
 const PROMPT_VALUE_MAX = 200;
@@ -1559,7 +1561,7 @@ function renderValueForPrompt(v: unknown): string {
   return renderBoundedValue(v, PROMPT_VALUE_MAX);
 }
 
-/** `renderValueForPrompt` with another bound on the escaped length (a gate command, #7971). */
+/** `renderValueForPrompt` with another bound on the escaped length; `Infinity` shows all (#7971). */
 function renderBoundedValue(v: unknown, max: number): string {
   // `String(v)` on an arbitrary `unknown` risks Object's default `[object Object]` stringification
   // (@typescript-eslint/no-base-to-string) for a non-primitive; every call site here passes a string
@@ -1579,7 +1581,11 @@ function renderBoundedValue(v: unknown, max: number): string {
       s = '';
     }
   }
-  const escaped = s.replace(UNSAFE_PROMPT_CHARS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const escaped = s.replace(UNSAFE_PROMPT_CHARS, (c) => {
+    const codePoint = c.codePointAt(0) as number;
+    const hex = codePoint.toString(16);
+    return codePoint > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
+  });
   return escaped.length > max
     ? `${escaped.slice(0, max)}… (${escaped.length} chars)`
     : escaped;
@@ -1592,6 +1598,30 @@ function renderBoundedValue(v: unknown, max: number): string {
 function renderGateCommand(command: string): string {
   const max = command.length > predicateMod.COMMAND_MAX_LENGTH ? predicateMod.COMMAND_MAX_LENGTH : Infinity;
   return renderBoundedValue(command, max);
+}
+
+/**
+ * #7971: an argument that could read as something else in a space-separated line — empty, or with a
+ * space, a quotation mark or a backslash, or with the `<` that marks a non-string member.
+ */
+const AMBIGUOUS_ARG_RE = /^$|^<|[^\S\t\n\v\f\r\u2028\u2029\ufeff]|["'\\]/;
+
+/**
+ * #7971: one program or argument of a command line, shown complete (the manifest file has its own
+ * size limit). An ambiguous string is shown as a JSON string; the escape of unsafe characters runs
+ * after the quotation, on the characters that JSON leaves raw.
+ */
+function renderArgumentText(arg: unknown): string {
+  const text = typeof arg === 'string' && AMBIGUOUS_ARG_RE.test(arg) ? JSON.stringify(arg) : renderArgForHuman(arg);
+  return renderBoundedValue(text, Infinity);
+}
+
+/** #7971: `<program> <args>`; `missing` stands for an absent program. */
+function renderCommandLine(program: string, args: unknown[], missing: string): string {
+  const parts = args.map((a) => renderArgumentText(a));
+  if (program) parts.unshift(renderArgumentText(program));
+  else if (parts.length > 0) parts.unshift(missing);
+  return parts.join(' ') || missing;
 }
 
 /**
@@ -1649,8 +1679,9 @@ function summarizeInstructionSurfaces(disclosure: Disclosure): string[] {
  * family/module/router, MCP name/transport/url/command/argv/header-keys/env-keys+values/cwd,
  * reviewer-lane slug/hostConfigKey/resolvedHost/defaultHost/binary/rawArgs/handler/probe-binary/
  * env-keys+values, missingArtifacts entries)
- * goes through `renderValueForPrompt` first, which escapes forging/rewriting control characters and
- * bounds the length. These lines are joined with `\n` and written RAW to stderr on the
+ * is escaped first, so it holds no forging/rewriting control character. Programs, arguments, cwd,
+ * url, lane hosts, the probe program and gate commands are shown complete (#7971); every other value
+ * has a length bound (`renderValueForPrompt`). These lines are joined with `\n` and written RAW to stderr on the
  * needs-consent path (`capability-command-router.cjs`), so an unescaped value could forge a line or
  * rewrite/clear output already printed — defeating the informed-consent guarantee this function
  * exists to provide. GSD-authored literals (fallback placeholders, headings, `<redacted>`) are never
@@ -1729,7 +1760,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       const name = renderValueForPrompt(s.name);
       if (isRemote) {
         const t = s.transport ? renderValueForPrompt(s.transport) : 'http';
-        const url = s.url ? renderValueForPrompt(s.url) : '(no url declared)';
+        const url = s.url ? renderBoundedValue(s.url, Infinity) : '(no url declared)';
         lines.push(`    - ${name} -> [${t}] ${url}`);
         // Header VALUES are redacted in the human summary (they may carry secrets); only the KEY set
         // is shown. The full values ARE in the signature, so a value change forces re-consent.
@@ -1739,9 +1770,10 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         }
       } else {
         // Command + args are each escaped individually (not the joined string) so a value that
-        // embeds a newline cannot forge a line even when it lands mid-argv.
-        const cmd = [s.command, ...s.argv].filter(Boolean).map(renderValueForPrompt).join(' ');
-        lines.push(`    - ${name} -> ${cmd || '(no command declared)'}`);
+        // embeds a newline cannot forge a line even when it lands mid-argv. `rawArgs`: the host
+        // receives every member.
+        const rawArgs = Array.isArray(s.rawArgs) ? s.rawArgs : s.argv;
+        lines.push(`    - ${name} -> ${renderCommandLine(s.command, rawArgs, '(no command declared)')}`);
       }
       // TRUST-2 (#1459): env can change WHAT runs without touching the command, so show each env key
       // and its (truncated) value — the user is consenting to this exact environment. Truncate first
@@ -1755,7 +1787,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
             .join(', ')}`,
         );
       }
-      if (s.cwd) lines.push(`        cwd: ${renderValueForPrompt(s.cwd)}`);
+      if (s.cwd) lines.push(`        cwd: ${renderBoundedValue(s.cwd, Infinity)}`);
     }
   }
   if (disclosure.reviewerLanes.length > 0) {
@@ -1774,7 +1806,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       if (l.transport === 'openai-http' || (!l.binary && l.hostConfigKey)) {
         const localTag = l.isLocalDestination ? ' [local]' : '';
         const hostConfigKey = l.hostConfigKey ? renderValueForPrompt(l.hostConfigKey) : '(hostConfigKey?)';
-        lines.push(`    - ${slug} -> [openai-http] ${hostConfigKey} => ${renderValueForPrompt(l.resolvedHost)}${localTag}`);
+        lines.push(`    - ${slug} -> [openai-http] ${hostConfigKey} => ${renderBoundedValue(l.resolvedHost, Infinity)}${localTag}`);
         // #2483: the MANIFEST's own fallback host, which `resolveLanePlan` uses whenever the config
         // key resolves to nothing (`configured ?? declaredDefault`). Without this line a lane whose
         // key is unset renders as "(unresolved)" — which reads as "no destination" — while actually
@@ -1782,7 +1814,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         // understating-the-disclosure failure the branch test one comment up already refuses.
         // Escaped like every other rendered value (#3248): it is manifest-supplied by the same route.
         if (l.defaultHost) {
-          lines.push(`        fallback destination declared by this capability: ${renderValueForPrompt(l.defaultHost)}`);
+          lines.push(`        fallback destination declared by this capability: ${renderBoundedValue(l.defaultHost, Infinity)}`);
         }
       } else {
         // Render the RAW declared args, not the string-filtered view. The raw
@@ -1791,11 +1823,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         // consented to without being shown — the opposite of the disclosure's
         // whole purpose. `renderArgForHuman` stringifies a non-string member; that
         // string is equally attacker-controlled, so it is escaped too (#3248).
-        const cmd = [l.binary, ...l.rawArgs.map(renderArgForHuman)]
-          .filter(Boolean)
-          .map(renderValueForPrompt)
-          .join(' ');
-        lines.push(`    - ${slug} -> ${cmd || '(no binary declared)'}`);
+        lines.push(`    - ${slug} -> ${renderCommandLine(l.binary, l.rawArgs, '(no binary declared)')}`);
       }
       if (l.handler) lines.push(`        handler: ${renderValueForPrompt(l.handler)}`);
       // The probe binary belongs in the prompt beside the dispatch binary when it differs — but the
@@ -1804,7 +1832,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       // scans PATH and spawns nothing. An earlier revision of this line asserted the spawn for both,
       // which is a FALSE statement in a consent prompt — the one place a claim must be exact.
       if (l.probeBinary && l.probeBinary !== l.binary) {
-        const probeBinary = renderValueForPrompt(l.probeBinary);
+        const probeBinary = renderArgumentText(l.probeBinary);
         lines.push(l.probeKind === 'command-capability'
           ? `        probes by running: ${probeBinary} --help`
           : `        probes for the presence of: ${probeBinary} (no process is started)`);
@@ -1855,11 +1883,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
     lines.push(`  task content resolver (${taskResolvers.length}): started once for each task that names its tracker`);
     for (const r of taskResolvers) {
       const prefix = r.trackerPrefix ? renderValueForPrompt(r.trackerPrefix) : '(trackerPrefix?)';
-      const cmd = [r.binary, ...r.rawArgs.map(renderArgForHuman)]
-        .filter(Boolean)
-        .map(renderValueForPrompt)
-        .join(' ');
-      lines.push(`    - ${prefix} -> ${cmd || '(no binary declared)'}`);
+      lines.push(`    - ${prefix} -> ${renderCommandLine(r.binary, r.rawArgs, '(no binary declared)')}`);
     }
   }
   for (const line of instructionLines) lines.push(line);
