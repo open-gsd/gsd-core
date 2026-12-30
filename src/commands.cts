@@ -1341,7 +1341,7 @@ function cmdEffortSyncCodex(raw: boolean, dryRun: boolean, configDir?: string): 
         originalMode = fs.statSync(filePath).mode & 0o7777;
       } catch { /* non-fatal: fall back to writing without an explicit mode */ }
       try {
-        platformWriteInPlaceSync(tmpPath, renderCodexAgentToml(doc),originalMode !== undefined ? { mode: originalMode } : undefined);
+        platformWriteInPlaceSync(tmpPath, renderCodexAgentToml(doc), originalMode !== undefined ? { mode: originalMode } : undefined);
         // Not redundant with the `mode` option above: `mode` only applies
         // when the file is actually created (O_CREAT). A leftover tmp file
         // from an earlier crashed run would be reused (truncated) at its OLD

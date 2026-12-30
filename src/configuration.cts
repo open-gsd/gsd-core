@@ -9,7 +9,7 @@
  * from the prior hand-written .cjs; only types are added.
  */
 
-import { existsSync,readdirSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
+import { existsSync, readdirSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
 import { join } from 'node:path';
 // Type-only: erased at compile time, so the compiled module still requires no sibling (see the rule below).
 import type { ProjectContext } from './project-context.cjs';
