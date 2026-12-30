@@ -337,8 +337,15 @@ describe('#7875 settings files of each runtime, long names on Windows and NUL', 
 
   test('an MCP server file of a runtime is refused inside its configuration folder', () => {
     check(envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', {
-      configDirNames: ['.claude', '.cursor', '.agents', '.copilot', '.trae'],
+      configDirNames: ['.claude', '.cursor', '.agents', '.copilot', '.trae', '.codebuddy', '.hermes', '.opencode', '.pi'],
     }), [
+      ['scratch', '/var/tmp/s/r/.codebuddy/.mcp.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.hermes/config.yaml', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.hermes/config.yml', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/config.yaml', 'ok'],
+      ['scratch', '/var/tmp/s/r/.opencode/plugins/x.js', 'runtime_folder'],
+      ['scratch', '/var/tmp/s/r/.pi/extensions/x.js', 'runtime_folder'],
+      ['scratch', '/var/tmp/s/r/extensions/x.js', 'ok'],
       ['scratch', '/var/tmp/s/r/.cursor/mcp.json', 'settings_file'],
       ['scratch', '/var/tmp/s/r/.claude/MCP.json', 'settings_file'],
       ['scratch', '/var/tmp/s/r/.trae/mcp.json', 'settings_file'],

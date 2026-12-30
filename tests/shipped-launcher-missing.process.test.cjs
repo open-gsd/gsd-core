@@ -53,7 +53,6 @@ const BLOCKS = [
   [workflow('execute-phase.md'), 'GL_ENABLED=$(gsd_run'],
   [workflow('execute-plan.md'), 'INLINE_THRESHOLD=$(gsd_run'],
   [workflow('execute-plan.md'), 'NODE_REPAIR=$(gsd_run'],
-  [step('code-review-disposition.md'), 'COMMIT_DOCS=$(gsd_run'],
   [workflow('plan-phase.md'), 'MVP_MODE_CFG=$(gsd_run'],
   [workflow('plan-phase/detail/elaboration.md'), 'BOUNCE_SCRIPT=$(gsd_run'],
   [workflow('pr-branch.md'), 'PR_STRICT=$(gsd_run'],
@@ -213,6 +212,18 @@ describe('#7875 a block stops before it reads the result of a missing launcher',
       }
     });
   }
+
+  test('the advisory disposition step reports a missing gsd_run, commits nothing and does not fail', (t) => {
+    const bodies = blocksOf(step('code-review-disposition.md'), 'gsd_run', 'COMMIT_DOCS=$(gsd_run');
+    for (const body of bodies) {
+      const box = sandbox(t);
+      const before = snapshot(box.project);
+      const result = run(box, body);
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.match(result.stderr, /ERROR: gsd_run is not defined here: the record was not committed/);
+      assert.deepEqual(snapshot(box.project), before);
+    }
+  });
 
   for (const [text, words] of EXEC_BLOCKS) {
     test(`${text}: without gsd_exec the block that holds ${words} exits 1 before any call`, (t) => {
