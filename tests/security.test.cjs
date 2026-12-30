@@ -17,6 +17,7 @@ const {
   scanForInjection,
   sanitizeForPrompt,
   sanitizeForDisplay,
+  sanitizeCommandForPrompt,
   stripInvisibleChars,
   listInvisibleChars,
   sanitizeLabel,
@@ -576,6 +577,51 @@ describe('sanitizeForPrompt', () => {
     assert.equal(sanitizeForPrompt(null), null);
     assert.equal(sanitizeForPrompt(undefined), undefined);
     assert.equal(sanitizeForPrompt(''), '');
+  });
+});
+
+// #7972: a command for a prompt keeps its redirects and holds no closing tag.
+describe('sanitizeCommandForPrompt', () => {
+  const BLOCK = 'prior_verify_commands';
+
+  test('each form of the closing tag is changed', () => {
+    const rows = [
+      ['</prior_verify_commands>', '＜/prior_verify_commands＞'],
+      ['< / prior_verify_commands >', '＜ / prior_verify_commands ＞'],
+      ['</PRIOR_VERIFY_COMMANDS>', '＜/PRIOR_VERIFY_COMMANDS＞'],
+      ['</prior_verify_commands\n>', '＜/prior_verify_commands\n＞'],
+      ['</Prior_Verify_Commands and more', '＜/Prior_Verify_Commands and more'],
+      ['< / prior_verify_commands', '＜ / prior_verify_commands'],
+      ['</prior_\u{200B}verify_commands>', '＜/prior_verify_commands＞'],
+      ['</objective></ns:a-b_1>', '＜/objective＞＜/ns:a-b_1＞'],
+    ];
+    for (const [input, expected] of rows) {
+      assert.equal(sanitizeCommandForPrompt(input, BLOCK), expected, JSON.stringify(input));
+    }
+  });
+
+  test('text that closes no tag stays', () => {
+    for (const text of ['cat </dev/null', 'sort <in >out', '<prior_verify_commands>', '</objective', '</1>']) {
+      assert.equal(sanitizeCommandForPrompt(text, BLOCK), text);
+    }
+  });
+
+  test('the block name is the one given', () => {
+    assert.equal(sanitizeCommandForPrompt('</other', 'other'), '＜/other');
+    assert.equal(sanitizeCommandForPrompt('</prior_verify_commands', 'other'), '</prior_verify_commands');
+  });
+
+  test('the rule is stable', () => {
+    const part = fc.constantFrom(
+      '<', '/', '>', ' ', '\n', 'a', '1', '\u{200B}', '\u{FE0F}', '<<SYS>>', '[SYSTEM]', '<system>', BLOCK, BLOCK.toUpperCase(),
+    );
+    const text = fc.oneof(fc.array(part, { maxLength: 16 }).map((parts) => parts.join('')), fc.string());
+    fc.assert(fc.property(text, (input) => {
+      const once = sanitizeCommandForPrompt(input, BLOCK);
+      assert.doesNotMatch(once, /<\s*\/\s*prior_verify_commands/i);
+      assert.doesNotMatch(once, /<\s*\/\s*[a-z][a-z0-9_:-]*\s*>/i);
+      assert.equal(sanitizeCommandForPrompt(once, BLOCK), once);
+    }));
   });
 });
 
