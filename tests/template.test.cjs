@@ -225,7 +225,7 @@ describe('template fill --plan value', () => {
   });
 
   test('refuses each value that is not a plan number, for each type', () => {
-    const values = ['..', '../x', 'a\\b', path.join(tmpDir, 'x'), ' 1', '1 ', 'abc', '1\n', '01_x', '-1', '03-02', '03-02-hardening', '02-2024-report'];
+    const values = ['..', '../x', 'a\\b', path.join(tmpDir, 'x'), ' 1', '1 ', 'abc', '1\n', '01_x', '-1', '03-02', '3-2', '03-02A', '03-2A', '03-02-hardening', '02-3d'];
     for (const type of ['summary', 'plan', 'verification']) {
       for (const value of values) assertRefused(type, value);
     }
@@ -235,7 +235,7 @@ describe('template fill --plan value', () => {
     const forms = [
       [undefined, '01'], ['', '01'], ['1', '01'], ['01', '01'], ['03', '03'], ['0', '00'],
       ['100', '100'], ['12A', '12A'], ['01.1', '01.1'], ['02-hardening', '02-hardening'],
-      ['02-2fa', '02-2fa'], ['02-api-2024', '02-api-2024'],
+      ['02-2fa', '02-2fa'], ['02-api-2024', '02-api-2024'], ['02-2024-report', '02-2024-report'], ['02-123', '02-123'],
     ];
     for (const [value, planNum] of forms) {
       const expected = `.planning/phases/01-setup/01-${planNum}-PLAN.md`;
