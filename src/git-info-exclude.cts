@@ -32,6 +32,7 @@ export type GitIgnoreState = 'ignored' | 'not-ignored' | 'no-answer';
 /**
  * git's answer on `<dir>/<filename>`, by every rule it reads. A tracked file is
  * `not-ignored`. `no-answer` covers no repository, a git failure and no git.
+ * git 2.38 and later only: an older git answers from a planted bare `dir`.
  */
 export function gitIgnoreState(dir: string, filename: string): GitIgnoreState {
   try {
@@ -87,12 +88,15 @@ export function excludeFromGit(dir: string, filename: string): boolean {
     // The prefix goes last: stdout is trimmed, and a non-empty prefix ends in `/`, so only an
     // empty prefix (dir is the git root) loses its line; a leading space survives.
     const revParse = execGit(
-      [...NO_PLANTED_REPOSITORY, 'rev-parse', '--is-bare-repository', '--git-path', 'info/exclude', '--show-prefix'],
+      [...NO_PLANTED_REPOSITORY, 'rev-parse', '--is-bare-repository', '--git-dir', '--git-path', 'info/exclude', '--show-prefix'],
       { cwd: dir },
     );
-    const [bare, excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
-    // The bare answer also stops the planted shape on a git that does not read the option above.
-    if (revParse.exitCode !== 0 || bare !== 'false' || !excludeRel) return false;
+    const [bare, gitDir, excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
+    // Three checks on a planted `dir`: the option above refuses any bare repository found from it
+    // (git 2.38 and later); the bare answer covers `core.bare=true` on an older git; the git folder
+    // being `dir` itself covers `core.bare=false` there.
+    if (revParse.exitCode !== 0 || bare !== 'false' || !gitDir || !excludeRel) return false;
+    if (fs.realpathSync(path.resolve(realDir, gitDir)) === realDir) return false;
     const exclude = path.resolve(realDir, excludeRel);
     // git drops a trailing space unless it is escaped.
     const name = escapeGitignore(filename).replace(/ +$/, (spaces) => '\\ '.repeat(spaces.length));

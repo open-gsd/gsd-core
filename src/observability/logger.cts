@@ -28,7 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { redactEvent, shouldIncludeArgs } from './redaction.cjs';
+import { redactEvent } from './redaction.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('../planning-workspace.cjs');
 import { excludeFromGit, gitIgnoreState, isInRepository } from '../git-info-exclude.cjs';
@@ -110,8 +110,8 @@ function _warn(message: string): void {
  * Append one JSON line to the audit file.
  * Creates .planning/ directory if it does not exist.
  *
- * #7891: the trail is per-machine state that can hold typed words. A new trail, and
- * any trail that receives arguments, goes into git's `info/exclude` before the write.
+ * #7891: the trail is per-machine state that can hold typed words. Each record puts it
+ * into git's `info/exclude` first, so a trail older than `git init` is excluded too.
  * A record loses its arguments when git would pick the trail up (`_argsRefusal`).
  * A trail that is a symbolic link is refused: the append would write to its target.
  * Any other trail that is not a regular file is refused too: a FIFO makes the append wait.
@@ -133,14 +133,14 @@ function _appendAuditLine(cwd: string, event: Record<string, unknown>): void {
     throw new Error('audit file is not a regular file');
   }
   // Best-effort: the result does not matter to the command.
-  if (!existing || shouldIncludeArgs()) excludeFromGit(planningDir, AUDIT_FILE_NAME);
+  excludeFromGit(planningDir, AUDIT_FILE_NAME);
   let record = event;
   const { args, ...withoutArgs } = event;
   if (Array.isArray(args) && args.length > 0) {
     const refusal = _argsRefusal(planningDir);
     if (refusal !== null) {
       record = withoutArgs;
-      _warn(`audit record written without args: ${refusal}`);
+      _warn(`audit record written without args, but other fields can quote a typed word: ${refusal}`);
     }
   }
   fs.appendFileSync(auditPath, _safeStringify(record) + '\n', 'utf8');
