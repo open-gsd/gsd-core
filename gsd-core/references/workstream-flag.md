@@ -154,7 +154,7 @@ first. The reserved list has a single owner
 ## CLI Usage
 
 ```bash
-# All gsd_run query commands accept --ws
+# All query commands accept --ws
 gsd_run query state.json --ws feature-a
 gsd_run query find-phase 3 --ws feature-b
 

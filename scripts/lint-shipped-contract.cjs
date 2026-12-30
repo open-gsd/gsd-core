@@ -595,10 +595,10 @@ function lintTree(root) {
 }
 
 /**
- * `text` as one line that only shows: a finding quotes the source, and a control
- * character there could move the cursor or start a command of the CI log.
+ * `text` as one line that only shows: a finding quotes the source, and a control or
+ * format character there could reorder the line or start a command of the CI log.
  */
-const printable = (text) => text.replace(/[\p{Cc}\u2028\u2029]/gu,
+const printable = (text) => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,
   (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 function parseArgs(argv) {
