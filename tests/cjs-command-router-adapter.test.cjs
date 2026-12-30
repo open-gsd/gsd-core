@@ -847,6 +847,7 @@ describe('bug #3631 — SDK family routers forward --raw to output()', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const { cleanup, createCanonicalTempDir, runGsdTools, runGsdToolsCaptured } = require('./helpers.cjs');
+  const { routeAuditOpen } = require('../gsd-core/bin/lib/audit-command-router.cjs');
 
   // Routers that routeCjsCommandFamily serves: each one dropped the project folder.
   const DROPPED = [
@@ -971,6 +972,56 @@ describe('bug #3631 — SDK family routers forward --raw to output()', () => {
         runGsdTools(['phases', 'list', '--ws', 'alpha', '--cwd', project], makeDir(t));
 
         assert.equal(readTrail(project).length, lines);
+      });
+    }
+  });
+
+  describe('the audit record names the command (#7891)', () => {
+    for (const command of [...DROPPED, ...KEPT]) {
+      const [family, sub = 'run'] = command;
+      test(`${command.join(' ')}: command is "${family} ${sub}"`, (t) => {
+        pinEnv(t);
+        const project = makeProject(t, true);
+
+        runGsdTools(command, project);
+
+        assert.deepEqual(readTrail(project).map((event) => event.command), [`${family} ${sub}`]);
+      });
+    }
+  });
+
+  describe('audit-open records all words except the subcommand word (#7891)', () => {
+    test('audit-open --json records the flag', (t) => {
+      pinEnv(t);
+      const project = makeProject(t, true);
+
+      runGsdTools(['audit-open', '--json'], project, { GSD_AUDIT_ARGS: '1' });
+
+      assert.deepEqual(readTrail(project).map((event) => event.args), [['--json']]);
+    });
+
+    // The router with a mock audit module: a real `acknowledge` with these values stops before the record.
+    const cases = [
+      [['acknowledge', '--category', 'x', '--milestone', 'y'], ['--category', 'x', '--milestone', 'y']],
+      [['--category', 'acknowledge', 'acknowledge', '--milestone', 'y'], ['--category', 'acknowledge', '--milestone', 'y']],
+    ];
+    for (const [given, recorded] of cases) {
+      test(`audit-open ${given.join(' ')}`, (t) => {
+        pinEnv(t);
+        process.env.GSD_AUDIT_ARGS = '1';
+        const project = makeProject(t, true);
+        const acknowledged = [];
+
+        routeAuditOpen({
+          args: ['audit-open', ...given],
+          cwd: project,
+          raw: false,
+          error: (message) => assert.fail(message),
+          _audit: { cmdAuditAcknowledge: (_ctx, args) => acknowledged.push(args) },
+        });
+
+        assert.deepEqual(acknowledged, [['audit-open', ...given]], 'the verb still reads the whole argv');
+        assert.deepEqual(readTrail(project).map((event) => event.args), [recorded]);
       });
     }
   });

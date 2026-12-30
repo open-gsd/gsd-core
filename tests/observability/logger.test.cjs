@@ -545,3 +545,149 @@ describe('resolveDispatchLogger — config audit.enabled opt-in gate (#4975)', (
     );
   });
 });
+
+// ─── #7891: the trail stays out of git, and is never written through a link ───
+
+describe('audit trail file: git exclusion and symbolic links (#7891)', () => {
+  const { createCanonicalTempDir, createTempGitProject, runGsdTools, runGsdToolsCaptured } = require('../helpers.cjs');
+  const { gitOrThrow } = require('../helpers/git-fixture.cjs');
+
+  const TRAIL = '.gsd-trace.jsonl';
+  const AUDIT_ON = JSON.stringify({ audit: { enabled: true } });
+  const SKIP_WITHOUT_SYMLINKS = process.platform === 'win32' ? 'symlink creation needs privilege on Windows' : false;
+
+  let savedEnv;
+  let dirs;
+
+  beforeEach(() => {
+    savedEnv = Object.entries(process.env).filter(([key]) => key.startsWith('GSD_'));
+    for (const [key] of savedEnv) delete process.env[key];
+    dirs = [];
+  });
+
+  afterEach(() => {
+    for (const key of Object.keys(process.env)) {
+      if (key.startsWith('GSD_')) delete process.env[key];
+    }
+    for (const [key, value] of savedEnv) process.env[key] = value;
+    for (const dir of dirs.reverse()) cleanup(dir);
+  });
+
+  function track(dir) {
+    dirs.push(dir);
+    return dir;
+  }
+
+  function auditOn(planningDir) {
+    fs.mkdirSync(planningDir, { recursive: true });
+    fs.writeFileSync(path.join(planningDir, 'config.json'), AUDIT_ON);
+  }
+
+  function gitProject() {
+    const dir = track(createTempGitProject('gsd-7891-git-'));
+    auditOn(path.join(dir, '.planning'));
+    return dir;
+  }
+
+  const trailOf = (dir) => path.join(dir, '.planning', TRAIL);
+  const tracked = (cwd) => gitOrThrow(['ls-files'], { cwd }).split(/\r?\n/).filter(Boolean);
+
+  function stagedByAddOfPlanning(cwd, folder = '.planning/') {
+    gitOrThrow(['add', folder], { cwd });
+    return tracked(cwd);
+  }
+
+  test('gsd-tools commit without --files leaves the trail out', () => {
+    const project = gitProject();
+
+    runGsdTools(['phases', 'list'], project);
+    runGsdTools(['commit', 'm'], project);
+
+    assert.equal(fs.existsSync(trailOf(project)), true);
+    const files = tracked(project);
+    assert.ok(files.includes('.planning/config.json'), 'control: the commit staged .planning/');
+    assert.equal(files.includes(`.planning/${TRAIL}`), false);
+  });
+
+  test('git add .planning/ leaves the trail out', () => {
+    const project = gitProject();
+
+    runGsdTools(['phases', 'list'], project);
+
+    const files = stagedByAddOfPlanning(project);
+    assert.ok(files.includes('.planning/config.json'), 'control: the add staged .planning/');
+    assert.equal(files.includes(`.planning/${TRAIL}`), false);
+  });
+
+  test('a trail that existed and was not ignored is left out after a run with GSD_AUDIT_ARGS=1', () => {
+    const project = gitProject();
+    fs.writeFileSync(trailOf(project), '{}\n');
+
+    runGsdTools(['phases', 'list'], project, { GSD_AUDIT_ARGS: '1' });
+
+    assert.equal(stagedByAddOfPlanning(project).includes(`.planning/${TRAIL}`), false);
+  });
+
+  test('outside a git repository the trail is written and nothing is printed on stderr', () => {
+    const project = track(createCanonicalTempDir('gsd-7891-nogit-'));
+    auditOn(path.join(project, '.planning'));
+
+    const result = runGsdToolsCaptured(['phases', 'list'], project, { GSD_AUDIT_ARGS: '1' });
+
+    assert.equal(result.stderr, '');
+    assert.equal(fs.readFileSync(trailOf(project), 'utf8').split(/\r?\n/).filter(Boolean).length, 1);
+  });
+
+  test('a linked worktree leaves its trail out', () => {
+    const main = gitProject();
+    const worktree = path.join(track(createCanonicalTempDir('gsd-7891-wt-')), 'linked');
+    gitOrThrow(['worktree', 'add', '-q', '-b', 'linked', worktree], { cwd: main });
+    auditOn(path.join(worktree, '.planning'));
+
+    runGsdTools(['phases', 'list'], worktree);
+
+    assert.equal(fs.existsSync(trailOf(worktree)), true);
+    const files = stagedByAddOfPlanning(worktree);
+    assert.ok(files.includes('.planning/config.json'), 'control: the add staged .planning/');
+    assert.equal(files.includes(`.planning/${TRAIL}`), false);
+  });
+
+  test('a .planning link into another repository leaves the trail out of that repository', { skip: SKIP_WITHOUT_SYMLINKS }, () => {
+    const project = track(createTempGitProject('gsd-7891-git-'));
+    const other = track(createTempGitProject('gsd-7891-other-'));
+    const shared = path.join(other, 'shared');
+    auditOn(shared);
+    cleanup(path.join(project, '.planning'));
+    fs.symlinkSync(shared, path.join(project, '.planning'), 'dir');
+
+    runGsdTools(['phases', 'list'], project);
+
+    assert.equal(fs.existsSync(path.join(shared, TRAIL)), true, 'a linked .planning folder stays allowed');
+    const files = stagedByAddOfPlanning(other, 'shared/');
+    assert.ok(files.includes('shared/config.json'), 'control: the add staged the shared folder');
+    assert.equal(files.includes(`shared/${TRAIL}`), false);
+  });
+
+  for (const [label, initial] of [['existing target', 'keep\n'], ['dangling link', null]]) {
+    test(`a trail that is a symbolic link is not written through (${label})`, { skip: SKIP_WITHOUT_SYMLINKS }, () => {
+      const project = track(createCanonicalTempDir('gsd-7891-link-'));
+      auditOn(path.join(project, '.planning'));
+      const target = path.join(track(createCanonicalTempDir('gsd-7891-target-')), 'target');
+      if (initial !== null) fs.writeFileSync(target, initial);
+      const plain = runGsdToolsCaptured(['phases', 'list'], project);
+      fs.rmSync(trailOf(project));
+      fs.symlinkSync(target, trailOf(project));
+
+      const linked = runGsdToolsCaptured(['phases', 'list'], project);
+
+      assert.equal(linked.exitCode, plain.exitCode);
+      assert.equal(linked.stdout, plain.stdout);
+      assert.deepEqual(
+        linked.stderr.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)),
+        [{ level: 'warn', source: 'DispatchLogger', message: 'audit file write failed: audit file is a symbolic link' }],
+      );
+      if (initial === null) assert.equal(fs.existsSync(target), false);
+      else assert.equal(fs.readFileSync(target, 'utf8'), initial);
+    });
+  }
+});
