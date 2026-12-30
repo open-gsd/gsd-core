@@ -416,6 +416,19 @@ describe('#7978 a span gets the verdict of its plain form, whatever the quotes b
   ];
   for (const cmd of DATA) test(`allowed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
 
+  // The shell does not split a value it assigns, so the text there is one word, as typed in quotes.
+  const ASSIGNED = [
+    'export NOTE=$(echo update the .env docs)', 'NOTE=$(echo update the .env docs)',
+    'local a=1 NOTE=$(echo see .env)',
+  ];
+  for (const cmd of ASSIGNED) test(`allowed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
+
+  // An argument that only looks like an assignment is split, and a value the command assigns is read by its name.
+  const NOT_ASSIGNED = [
+    'cat A=$(echo x .env)', `${L}; cat A=$(echo x .env)`, `${L}; F=$(echo './my dir/.env'); cat "$F"`,
+  ];
+  for (const cmd of NOT_ASSIGNED) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+
   test('an opener with no close does not make the work grow with the square of the command', () => {
     for (const opener of ['$( ', '` ', "$(#'", '$("', '$((']) {
       const cmd = `echo $(echo a) '${opener.repeat(100_000)}'`;
