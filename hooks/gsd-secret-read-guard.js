@@ -235,14 +235,15 @@
 //   operand. A `sort` exemption holds only with options that write and start
 //   nothing. A find action word that joins a protected name's start or end to
 //   `{}` is a read. A second xargs takes the piped words as a shell does.
-//   What echo or printf prints in a `$( )` or backtick span, and the words
-//   xargs gives, are put into the command's words before its checks. A span
-//   with an echo or printf that does not render is judged by the name it
-//   mentions, in a file operand of a reading command. Not followed: words
-//   xargs reads from a file or a program such as `ls`, as options or fields; a
-//   span another program writes; a name only variables or escapes spell in an
-//   unrendered span; quoted printed text with a blank or newline (a message);
-//   the decompressors `rg -z` starts under an exemption.
+//   One more reading of the command puts what echo or printf prints in a `$( )`
+//   or backtick span into the text, then scans it (fillPrintedSpans). A span
+//   with an echo or printf that does not render becomes the secret name one of
+//   their operands names. The words xargs gives fill the options of file, dd,
+//   gh and httpie. Not followed: words xargs reads from a file or a program
+//   such as `ls`, as options or fields; a span another program writes; a name
+//   only variables or escapes spell in an unrendered span; a glob a span
+//   prints; quoted or assigned printed text with a blank or newline (a
+//   message); the decompressors `rg -z` starts under an exemption.
 //   Git (#5045, #5492): scanGitInvocation scans what a git command line runs
 //   — the command-valued `-c` keys, the alias it invokes (with the words
 //   after it, through other aliases, bounded by alias hops rather than

@@ -17,15 +17,18 @@ The secret-read guard also applies these rules (#7978):
 - A Bash exemption holds with `sort` only when each option writes nothing and starts nothing. `sort.exe` also loses it with a `/` switch.
 - The guard blocks a find action word that joins the start or the end of a protected name to `{}`.
 - A second `xargs` behind an `xargs` takes the piped words as a shell does.
-- The guard fills in what `echo` or `printf` prints in `$( )` or backticks, and the words that `xargs` gives. Then it checks the result.
-- Some `$( )` spans with `echo` or `printf` do not render. The guard blocks one that names a secret file in a file operand of a reading command.
+- The guard reads a `$( )` or backtick span that is one `echo` or `printf` as the text it prints. A command with that span gets the verdict of the plain command.
+- Some spans with `echo` or `printf` do not render. The guard reads such a span as the secret name that one of those commands is given.
+- A span that only tests whether a file exists, such as `$([ -f .env ] && echo prod)`, does not read the file.
+- The words that `xargs` gives fill the file options of `file` and `dd`, and the request fields of `gh` and `httpie`.
 
 The guard does not follow these forms:
 
 - Words that `xargs` reads from a file, or from a program such as `ls`. The guard cannot check them as options or fields.
 - A span whose text comes from another program, such as `$(cat list)`.
 - A name that only variables or escapes spell in a span that does not render.
-- Quoted printed text that has a blank or a newline. The guard reads it as message text, not as a path.
+- Quoted or assigned printed text that has a blank or a newline. The guard reads it as message text, not as a path.
+- A file pattern that a span prints, such as `$(echo '.en*')`. The guard reads it as plain text.
 - The decompressors that `rg -z` starts under an exemption.
 
 Git configuration and the commands Git and other launchers run get the same bounded shell analysis (#5045, #5492), also behind a shell keyword, a wrapper such as `noglob` or a subscripted assignment (#5779):
