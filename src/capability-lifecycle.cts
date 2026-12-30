@@ -1594,7 +1594,8 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
     const { files, sharedEdits } = recorded.entries[id];
     const refusal = removalRefusal(id, files, opts);
     if (refusal !== null) return { status: 'blocked', id, blockReasons: [refusal] };
-    // Under `gsd_run`, a removal that would change a runtime settings file ends here.
+    // Under `gsd_run`, a removal that would change a runtime settings file ends here. With `probe`,
+    // the function changes nothing.
     stripCapabilitySharedEdits({ runtimeDir, capId: id, sharedEdits: Array.isArray(sharedEdits) ? sharedEdits : [], probe: true });
   }
   const lock = acquireLock(runtimeDir);
