@@ -58,7 +58,7 @@ export function isContainedIn(
  * the missing segments. Base and target are both named this way, so a link above a missing folder (macOS
  * `/var` -> `/private/var`) cannot make them differ, however many leading folders are missing.
  */
-function resolveThroughAncestor(missingPath: string): string {
+export function resolveThroughAncestor(missingPath: string): string {
   let ancestor = path.dirname(missingPath);
   const remainder: string[] = [path.basename(missingPath)];
   for (;;) {
