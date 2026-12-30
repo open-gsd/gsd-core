@@ -842,7 +842,7 @@ describe('#7912 what a lane gives its reviewer CLI as stdin', () => {
     assert.equal(fs.existsSync(p.seen), false, 'the review call must not reach the CLI');
   });
 
-  test('a lane without a prompt gets an empty stdin that is no socket',{ skip: POSIX_ONLY }, async (t) => {
+  test('a lane without a prompt gets an empty stdin that is no socket', { skip: POSIX_ONLY }, async (t) => {
     const p = makeProject(t);
     const record = path.join(p.dir, 'stdin-record.txt');
     fs.writeFileSync(

@@ -370,14 +370,15 @@ interface MonitorRequest {
 
 /**
  * Reads the one-line request and stops at its newline. The end of the stream is not waited for: `spawnSync` marks
- * it with a half-close of a socket, which a reader on macOS can miss, and then both processes wait (#7912).
+ * it with a half-close of a socket, which a reader on macOS can miss (nodejs/node#67280), and then both
+ * processes wait (#7912).
  */
 export async function readRequest(stream: AsyncIterable<Buffer | string>): Promise<MonitorRequest> {
   const chunks: Buffer[] = [];
   for await (const chunk of stream) {
     const bytes = Buffer.from(chunk);
     chunks.push(bytes);
-    // JSON.stringify escapes every newline inside a string, and no UTF-8 character contains the byte 0x0a.
+    // JSON.stringify escapes every newline inside a string, and no multi-byte UTF-8 character contains the byte 0x0a.
     if (bytes.includes(0x0a)) break;
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as MonitorRequest;

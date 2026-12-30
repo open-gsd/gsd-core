@@ -1930,8 +1930,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         const { projectSpawnInvocation } = require('./lib/shell-command-projection.cjs');
         const { command: spawnBinary, args: spawnArgv, windowsVerbatimArguments } = projectSpawnInvocation(binary, argv);
         // #7912: the child's stdin is the file itself, or the null device. `input` sends the text
-        // through a socket whose only end is a half-close, which a reader on macOS can miss; then
-        // both processes wait. Opened right before the spawn, so nothing in between can leak it.
+        // through a socket whose only end is a half-close, which a reader on macOS can miss
+        // (nodejs/node#67280); then both processes wait. Opened right before the spawn, so
+        // nothing in between can leak it.
         const stdinFd = opts.stdinPath ? fs.openSync(opts.stdinPath, 'r') : undefined;
         let r;
         try {
