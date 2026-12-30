@@ -954,6 +954,11 @@ describe('capability consent store (#1459)', () => {
       entries: { x: { id: 'x', version: '1.0.0', source: './\u001b[31m', integrity: '', files: [], sharedEdits: [] } },
     }],
     ['an unsupported schema version', { version: '\u001b[31m', entries: {} }],
+    ['a source that is refused as a spec', {
+      version: '1',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      entries: { x: { id: 'x', version: '1.0.0', source: 'npm:./\u001b[31m', integrity: '', files: [], sharedEdits: [] } },
+    }],
   ]) {
     test(`capability update prints ${name} of the ledger without control characters`, async () => {
       const home = tmpDir('cap-cli-home-');
