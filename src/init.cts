@@ -1462,6 +1462,7 @@ function cmdInitPlanPhase(
       });
       priorVerifyCommands = harvest.commands.map((entry) => ({
         ...entry,
+        phase: withoutTags(entry.phase),
         task: withoutTags(entry.task),
         command: sanitizeCommandForPrompt(entry.command, 'prior_verify_commands'),
       }));
@@ -1472,8 +1473,8 @@ function cmdInitPlanPhase(
     priorVerifyReadError = err instanceof Error ? err.message : String(err);
   }
   result['prior_verify_commands'] = priorVerifyCommands;
-  // The planner prompt holds the list and this text in tagged blocks. The task names and every part of this text
-  // (tracker output, names, fs and registry messages) lose each `<` and `>`; a command, which the planner may run
+  // The planner prompt holds the list and this text in tagged blocks. The phases, the task names and every part of
+  // this text (tracker output, names, fs and registry messages) lose each `<` and `>`; a command, which the planner may run
   // again, keeps its redirects and loses only its closing tags.
   result['prior_verify_commands_read_error'] = priorVerifyReadError === null
     ? null
