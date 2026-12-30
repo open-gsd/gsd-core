@@ -84,8 +84,12 @@ describe('bash reads each context (B1 to B4, B8, B12)', { skip }, () => {
         const written = nameLaunchers('Run `gsd_run query x` now.\n', reference);
         // The code span as Markdown reads it: it ends at the next run of as many backticks. The
         // folder holds one backtick, so one backtick cannot delimit the span.
-        const code = /^Run (`+)([\s\S]{0,2000}?)(?<!`)\1(?!`) now\.\n$/.exec(written)[2];
-        assert.strictEqual(bash(code), 'gsd_run\nquery\nx\n');
+        // So the end is the first run of exactly that many backticks, whatever follows it.
+        const open = /^Run (`+)/.exec(written)[1];
+        const rest = written.slice('Run '.length + open.length);
+        const close = [...rest.matchAll(/`+/g)].find((run) => run[0].length === open.length);
+        assert.strictEqual(rest.slice(close.index + open.length), ' now.\n', written);
+        assert.strictEqual(bash(rest.slice(0, close.index)), 'gsd_run\nquery\nx\n');
         assert.strictEqual(nameLaunchers(written, reference), written, 'a second pass changes nothing');
     });
 });
