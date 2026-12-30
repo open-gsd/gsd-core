@@ -279,7 +279,7 @@ CDT_BASH
 fi
 ```
 
-`wait_for` is MCP-only: to let a state settle, poll `cdt "$CDT_T_STEP" evaluate_script "() => document.readyState" --pageId "$PAGE_ID"` for `complete`. The driver is Chromium-only. Firefox and WebKit stay on `npx playwright screenshot -b firefox|webkit`.
+`wait_for` is MCP-only: to settle a state, poll `cdt "$CDT_T_STEP" evaluate_script "() => document.readyState" --pageId "$PAGE_ID"` for `complete`. The driver is Chromium-only. Firefox and WebKit stay on `npx playwright screenshot -b firefox|webkit`.
 
 Put the text after `Interaction capture:` in the report's `**Interaction captures:**` field. **Never report an interaction state you did not capture** — key off or section skipped, interaction findings are code-derived and say so.
 
