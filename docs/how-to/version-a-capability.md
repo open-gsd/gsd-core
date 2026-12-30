@@ -103,7 +103,7 @@ GSD contacts the source of each installed capability and reports which ones have
 | Tarball URL | **No** — a tarball exposes one version; updates must be applied manually by re-installing from a new URL. |
 | Registry (`<name>@<registry>`) | **Not yet** — the registry source kind is reserved but unimplemented today; `outdated` reports `status: unknown` for it and `update` cannot re-resolve it. |
 
-If a capability is installed from a tarball and the author publishes a new version at a different URL, `gsd_exec capability update <id>` will not help. It only re-resolves the URL recorded at install time, and takes no new-URL argument. Once the author communicates the new address, **re-install from it** with `gsd_exec capability install <new-url> …`; that overwrites the recorded source with the new version.
+If a capability is installed from a tarball and the author publishes a new version at a different URL, `gsd_exec capability update <id>` will not help. It only re-resolves the URL recorded at install time, and takes no new-URL argument. Once the author communicates the new address, **re-install from it** with `gsd_exec capability install <new-url> …`. That install overwrites the recorded source with the new version.
 
 ### Apply an update
 

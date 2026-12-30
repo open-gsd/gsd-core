@@ -403,17 +403,17 @@ and no prompt stops it. Some verbs take the place that they write to from the
 command line or from `.planning/config.json`. `gsd_run` checks that place before
 it writes. These places are permitted:
 
-- the `.planning` folder of the project;
-- the temporary folders;
-- the project instruction file, such as `CLAUDE.md`, for the verbs that write it;
+- the `.planning` folder of the project.
+- the temporary folders.
+- the project instruction file, such as `CLAUDE.md`, for the verbs that write it.
 - each `.md` file in the project, for `generate-claude-md` and
-  `generate-claude-profile`;
-- `.claude/worktrees` in the project, for the worktree verbs;
-- a runtime configuration folder that the installer computes, for `--config-dir`;
-- the user profile file in that folder, for `write-profile`;
+  `generate-claude-profile`.
+- `.claude/worktrees` in the project, for the worktree verbs.
+- a runtime configuration folder that the installer computes, for `--config-dir`.
+- the user profile file in that folder, for `write-profile`.
 - the fixed graph snapshot file beside the configured graph.
 
-The temporary folders are the folders that the system defines: `/tmp` and
+The temporary folders are the folders that the system defines. They are `/tmp` and
 `/var/tmp`, on macOS the temporary folder of the user below `/var/folders`, and
 on Windows `AppData\Local\Temp` in the user profile. A folder that only
 `TMPDIR`, `TEMP` or `TMP` names counts too, but not when it holds a home folder.
@@ -435,8 +435,8 @@ store, but holds one of the three files and no manifest, passes this check.
 planning store, as it does for `--cwd`.
 
 For a place that the caller names, `gsd_run` refuses a `.git` folder, a settings
-file of the runtime, and the `hooks`, `agents`, `commands` and `skills` folders
-of the runtime. It follows each link before the decision, and it refuses a link
+file of the runtime. It also refuses the `hooks`, `agents`, `commands` and `skills`
+folders of the runtime. It follows each link before the decision, and it refuses a link
 that does not resolve and a path with `..`. It also refuses
 `commit-docs-guard enable` and `disable` and `worktree set-baseref`, because they
 write a git hook or a settings file. The refusal names the full path that was
@@ -444,7 +444,7 @@ checked and the `gsd_exec` command. `gsd_exec` accepts the same command with
 each path.
 
 The check of the named places runs before the command does its work. A command
-also checks each file that it writes, makes or renames, so that a link in the
+also checks each file that it writes, makes or renames. Thus a link in the
 project does not take a write outside the permitted places. That check can stop
 a command after it wrote other files.
 
@@ -470,7 +470,7 @@ programs.
 
 One limit of ADR-7874 stays: a GSD install in the folder of the project runs
 without a prompt. Claude Code asks you to trust that folder before it uses the
-settings and hooks of the folder, and the allow rule relies on that decision.
+settings and hooks of the folder. The allow rule relies on that decision.
 
 ---
 

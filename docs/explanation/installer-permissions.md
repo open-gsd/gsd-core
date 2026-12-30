@@ -27,8 +27,8 @@ are only appended. Uninstalling GSD removes exactly these entries and preserves
 any others.
 
 **The launcher rule (#7875).** `Bash(gsd_run *)` lets Claude Code call the GSD
-command line without a prompt. No rule names `gsd_exec`, so Claude Code asks you
-before each command that runs a program or changes what GSD installed:
+command line without a prompt. No rule names `gsd_exec`. Therefore Claude Code asks
+you before each command that runs a program or changes what GSD installed:
 `run-with-timeout`, `check predicate`, `check prohibition-enforcement`,
 `capability install` and `capability update`. No rule names `gsd-tools`, because
 an install puts no program with that name on `PATH`. `gsd_run` also checks each

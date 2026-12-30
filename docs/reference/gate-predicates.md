@@ -159,8 +159,8 @@ Reads a Markdown file with YAML frontmatter from the current phase directory (or
 ## Extensibility
 
 The evaluator dispatches through a `KIND_TABLE`. Adding a new built-in kind is
-a one-line registration in `gate-predicate-evaluator.cts` — no workflow changes
-required, since the workflow dispatches any `check.predicate` to the same
+a one-line registration in `gate-predicate-evaluator.cts`. No workflow changes
+are required, since the workflow dispatches any `check.predicate` to the same
 `gsd_exec check predicate` subcommand.
 
 ## Related

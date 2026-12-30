@@ -335,7 +335,7 @@ issue:
 4. **Smart-zone estimate check (#2631, ADR-2629).** For each plan carrying an `estimate` block, run the
    `estimate-check --calibrated` verb against its `estimate.tokens` (the `--calibrated` flag is required —
    the plan's figure already has the factor applied, and omitting it would square the correction) (invoked in Step 1 below). The verb reads `workflow.smart_zone_tokens` and applies the project's calibration. Report
-   one line per plan: plan id, estimated tokens, the budget, and — when `over_budget` is true — the
+   one line per plan: plan id, estimated tokens and the budget. When `over_budget` is true, add the
    returned `recommendation`, which names how many slices the phase should become.
 
    **Over budget is a WARNING, never a blocker** (ADR-2629 Decision 5). Recommend re-slicing into a tracer

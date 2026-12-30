@@ -388,7 +388,7 @@ Resume with: `/gsd:progress --next --auto` once resolved.
 - [ ] Default (no flag): Route 0 resumes incomplete phase silently, exits — user never sees the prior-phase defer prompt
 - [ ] `--no-resume`: Route 0 skipped, prior_phase_completeness defer prompt runs as before
 - [ ] `--force`: everything skipped (Gates, Route 0, prior_phase_completeness) → straight to `determine_next_action`
-- [ ] Scan uses `gsd_run`; errors are surfaced rather than suppressed
+- [ ] Scan uses `gsd_run`. Errors are surfaced rather than suppressed
 - [ ] A `roadmap.analyze` result whose `scope` is not `complete` is treated as scan-failed (warn + fall through), never as a clean empty scan (#3184/#3165)
 - [ ] Predicate is `phase-plan-index`'s `completion` (plans without a completion record) — consistent with `determine_next_action` Route 4
 - [ ] Next action correctly determined from routing rules

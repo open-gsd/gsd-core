@@ -618,8 +618,8 @@ round-trip.
 slash command of its own) that previously called NO `init.*` command at
 all. It calls `gsd_run` as a plain command, as every workflow does. The section's
 body previously re-derived its own gating condition via an inline `gsd_run
-query workstream.list --raw` call wrapped in `if [ -n "$GSD_WORKSTREAM" ]`
-— the identical condition that now backs the section's own admission (the
+query workstream.list --raw` call wrapped in `if [ -n "$GSD_WORKSTREAM" ]`.
+That condition is identical to the one that now backs the section's own admission (the
 same resolver-in-body hazard `code-review.md`'s `structural-pre-pass` and
 `complete-milestone.md`'s `git-tag` documented). `cmdInitTransition` hoists
 this via `getOtherActiveWorkstreamInventories` (`src/workstream-inventory.cts`

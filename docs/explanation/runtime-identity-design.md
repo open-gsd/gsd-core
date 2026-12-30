@@ -1,8 +1,8 @@
 # Runtime identity: why workflows call `gsd_run`
 
 > Explanation. This page records how GSD keeps a workflow away from a foreign `gsd-tools`
-> binary. The behavior and the verb are in the [Runtime Identity feature entry](../FEATURES.md);
-> the diagnostic steps are in
+> binary. The behavior and the verb are in the [Runtime Identity feature entry](../FEATURES.md).
+> The diagnostic steps are in
 > [Diagnose which gsd-tools is running](../how-to/diagnose-a-foreign-gsd-tools.md).
 
 ## The defect: two packages, one binary name
@@ -16,7 +16,7 @@ warning. The workflow could not tell that it reached the wrong handler (#3146).
 
 ## Why the name is the defense
 
-A workflow shell block calls `gsd_run`. Only this package publishes `gsd_run`; the
+A workflow shell block calls `gsd_run`. Only this package publishes `gsd_run`. The
 predecessor publishes `gsd-tools` and `gsd-sdk`. `gsd_run` follows its own symlink chain and
 runs the `gsd-tools.cjs` beside it. It cannot reach a foreign handler.
 
@@ -31,5 +31,5 @@ install on `PATH`.
 A shell block that cannot find `gsd_run` gets a "command not found" error. A block that would
 then write, or run a command of the project, with a default value stops first, with an `ERROR`
 line. Other blocks can continue with a default value. No block calls `gsd-tools` by name in the
-place of `gsd_run`. One lookup is different: when `/gsd-update` finds no `gsd-tools.cjs` in the
+place of `gsd_run`. One lookup is different. When `/gsd-update` finds no `gsd-tools.cjs` in the
 install folders, it uses the path of the `gsd-tools` on `PATH` to read the installed version.

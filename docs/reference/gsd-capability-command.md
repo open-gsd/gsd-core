@@ -1,6 +1,6 @@
 # `gsd capability` Command Reference
 
-> **CLI form:** `gsd capability`, and `gsd_exec capability` for `install` and `update` (see [the two launchers](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec))
+> **CLI form:** `gsd capability`. Use `gsd_exec capability` for `install` and `update` (see [the two launchers](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec))
 > **Canonical ADR:** [ADR-1244](../adr/1244-capability-ecosystem.md)
 > **See also:** [Capability Manifest Reference](capability-manifest.md) · [How to develop a capability](../how-to/develop-a-capability.md) · [The capability trust model](../explanation/capability-trust-model.md)
 

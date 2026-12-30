@@ -19,8 +19,8 @@ The detector is a deterministic scan over the phase scope. It strips fenced
 code blocks first, so a trigger term inside a code snippet does not fire. It
 returns a typed result: `{ detected, signals[], terms }`. Run it on the phase
 scope (the concatenation of this phase's ROADMAP section + the PLAN body). The
-path is resolved through the shipped `gsd_run` launcher on PATH, so it works from a local checkout, a config-dir install and a
-global install alike:
+path is resolved through the shipped `gsd_run` launcher on PATH. Therefore it works
+from a local checkout, a config-dir install and a global install alike:
 
 ```bash
 SCOPE="$(cat "${PHASE_DIR}"/*-PLAN.md 2>/dev/null) $(gsd_run query roadmap.get-phase "${PHASE}" 2>/dev/null || true)"
