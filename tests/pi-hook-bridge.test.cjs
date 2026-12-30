@@ -608,6 +608,48 @@ describe('#7966 on Windows a hook starts only by a full program path', () => {
     assert.match(reports[0], /no full program path was found/);
   });
 
+  /** A fresh copy of the extension whose spawnSync answers `result`. */
+  function extensionWithSpawn(t, result) {
+    const cp = require('node:child_process');
+    const real = cp.spawnSync;
+    const file = require.resolve('../pi/gsd.cjs');
+    const cached = require.cache[file];
+    t.after(() => { require.cache[file] = cached; });
+    try {
+      cp.spawnSync = () => result;
+      delete require.cache[file];
+      return require(file)._internals;
+    } finally { cp.spawnSync = real; }
+  }
+
+  // A hook that ended before it read its input: spawnSync gives EPIPE beside the status of the hook.
+  for (const [runner, hook] of [['runHook', 'gsd-secret-read-guard.js'], ['runShellHook', 'gsd-validate-commit.sh']]) {
+    for (const status of [0, 2]) {
+      test(`${runner}: EPIPE with exit ${status} gives the result of that status, with no report`, (t) => {
+        const stdout = status === 2 ? '{"reason":"denied by the hook"}' : '';
+        const internals = extensionWithSpawn(t, { error: Object.assign(new Error('pipe'), { code: 'EPIPE' }), status, signal: null, stdout });
+        const lines = inject(t, process.platform, {});
+        const out = internals[runner](hook, {});
+        assert.deepEqual(out, { stdout, exitCode: status, timedOut: false });
+        assert.equal(!!(internals.interpretHookResult(out) || {}).block, status === 2);
+        assert.deepEqual(lines, []);
+      });
+    }
+  }
+
+  for (const [runner, hook, remedy] of [
+    ['runHook', 'gsd-prompt-guard.js', 'Install Node.js or set GSD_HOOK_RUNTIME to a full path.'],
+    ['runShellHook', 'gsd-phase-boundary.sh', 'Install bash or set GSD_HOOK_SHELL to a full path.'],
+  ]) {
+    test(`${runner}: the report for a missing program names the remedy`, (t) => {
+      const internals = extensionWithSpawn(t, { error: Object.assign(new Error('none'), { code: 'ENOENT' }), status: null, signal: null });
+      const lines = inject(t, process.platform, {});
+      internals[runner](hook, {});
+      assert.equal(lines.length, 1, lines.join('\n'));
+      assert.ok(lines[0].includes(`cannot run hook ${hook}`) && lines[0].endsWith(remedy), lines[0]);
+    });
+  }
+
   test('a shell hook with a relative GSD_HOOK_SHELL does not start and is reported once', (t) => {
     const lines = inject(t, 'win32', { GSD_HOOK_SHELL: 'sub\\bash.exe' });
     for (let i = 0; i < 2; i += 1) {
