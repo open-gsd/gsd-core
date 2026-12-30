@@ -542,6 +542,10 @@ function isSafeRevisionRef(ref: string): boolean {
 /**
  * List files changed between `sinceRef` and `HEAD`, NUL-delimited and
  * quotepath-safe. Load-bearing details (see the router contract):
+ *   - `--relative` gives each path from `ctx.projectRoot`, which the caller
+ *     joins it with, and leaves out the changes outside that folder. Without
+ *     it, git answers from the top of the checkout, and the two differ for a
+ *     project in a subfolder;
  *   - `-z` and `-c core.quotepath=false` avoid git's lossy quote-and-escape
  *     round-trip for non-ASCII paths;
  *   - splitting on `NUL` (never `\n`) tolerates a filename containing a real
@@ -572,7 +576,7 @@ export function changedFilesSince(
   const git: ExecGitFn = execGit ?? execGitSeam;
   try {
     const r = git(
-      ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', '--end-of-options', `${sinceRef}..HEAD`, '--'],
+      ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', '--relative', '--end-of-options', `${sinceRef}..HEAD`, '--'],
       { cwd, timeout: 15_000 }
     );
     if (r.exitCode !== 0) return null;
