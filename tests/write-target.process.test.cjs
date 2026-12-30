@@ -582,6 +582,8 @@ describe('#7875 a markdown file is written in a project alone', () => {
       const box = sandbox();
       const root = path.join(box.home, ...parts);
       fs.mkdirSync(root, { recursive: true });
+      // A repository of its own, so that the folder is the root of the project of the call.
+      git(root, ['init', '-q']);
       assertRefused(run(box, ['--cwd', root, ...markdown('notes.md')]), name);
       assert.equal(read(path.join(root, 'notes.md')), null);
       // Control: the same call in a project writes.
@@ -613,8 +615,12 @@ describe('#7875 a committed link in a configuration folder', () => {
   const off = (box) => ['capability', 'set', capability, '--off', '--runtime', 'claude', '--config-dir', path.join(box.cwd, '.claude')];
   const exists = (...parts) => fs.existsSync(path.join(...parts));
 
+  // The marker names the source of the skills, so that no installed copy is needed.
+  const source = (dir) => write(path.join(dir, '.gsd-source'), path.join(__dirname, '..', 'commands', 'gsd'));
+
   test('control: without a link, capability set writes the skills of the folder', () => {
     const box = sandbox();
+    source(path.join(box.cwd, '.claude'));
     assertRan(box, off(box));
     assert.ok(exists(box.cwd, '.claude', 'skills'));
   });
@@ -625,13 +631,15 @@ describe('#7875 a committed link in a configuration folder', () => {
       write(path.join(box.outside, 'gsd-kept.md'), 'kept\n');
       fs.mkdirSync(path.dirname(path.join(box.cwd, ...link)), { recursive: true });
       fs.symlinkSync(box.outside, path.join(box.cwd, ...link));
+      source(path.join(box.cwd, '.claude'));
+      const before = fs.readdirSync(box.outside).sort();
       const result = run(box, off(box));
       assert.notEqual(result.exitCode, 0, result.stdout);
       assert.ok(result.stderr.includes('gsd_exec'), result.stderr);
-      assert.deepEqual(fs.readdirSync(box.outside), ['gsd-kept.md']);
+      assert.deepEqual(fs.readdirSync(box.outside).sort(), before);
       // gsd_exec is as today: it follows the link.
       assertRan(box, off(box), EXEC);
-      assert.ok(fs.readdirSync(box.outside).length > 1);
+      assert.ok(fs.readdirSync(box.outside, { recursive: true }).length > before.length);
     });
   }
 });
