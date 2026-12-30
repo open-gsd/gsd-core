@@ -28,25 +28,14 @@ verifies them.
 node scripts/slurm-adapter.cjs submit \
   --plan 3.1 --phase 3 \
   --expected Artifacts/jobs/12345/result.h5,Artifacts/jobs/12345/metrics.json \
-  --verify "python -m verify.py 12345" \
-  --resume "/gsd-execute-phase 3" \
+  --verify 'python -m verify.py 12345' \
+  --resume '/gsd-execute-phase 3' \
   -- sbatch --parsable --output=Artifacts/jobs/%j/out.log ./train.sh
 ```
 
-`--resume` is optional. If you do not give it, the adapter stores the command
-that resumes the phase in the form of your runtime. For phase 3:
-
-| Runtime | Default `resume_command` |
-|---|---|
-| Runtimes with `/gsd-` commands (for example, Claude Code, and the default when no runtime is set) | `/gsd-execute-phase 3` |
-| Codex | `$gsd-execute-phase 3` |
-| Runtimes with `/skill:gsd-` commands (for example, Kimi) | `/skill:gsd-execute-phase 3` |
-
-The adapter reads `GSD_RUNTIME` first, and then `runtime` in the project
-configuration.
-
-A flag without a value, an unknown flag, or a repeated flag stops the call before
-the job starts. A word before `--` that is not a flag or a value also stops it.
+The default `--resume` command follows `GSD_RUNTIME`, then the project `runtime`,
+then the marker `gsd-core/.gsd-runtime`, else the Claude Code form (see
+[Submit arguments](../reference/long-running-operations.md#7-submit-arguments-of-the-slurm-adapter)).
 
 What happens:
 - `sbatch` runs with a **bounded** subprocess timeout
