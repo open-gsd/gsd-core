@@ -50,6 +50,7 @@ const ledgerMod = require('./capability-ledger.cjs') as {
   recordInstall: (runtimeDir: string, entry: LedgerEntry, opts?: { baseLedger?: LedgerFile | null }) => void;
   removeEntry: (runtimeDir: string, capId: string) => boolean;
   reconcile: (runtimeDir: string) => unknown;
+  slashed: (file: string) => string;
   isUnsafeCapabilityId: (id: unknown) => boolean;
   CorruptLedgerError: new (message: string, ledgerPath: string) => Error & { ledgerPath: string };
   LEDGER_FILE_NAME: string;
@@ -81,6 +82,7 @@ const consentMod = require('./capability-consent.cjs') as {
   consentStorePath: (gsdHome?: string) => string;
 };
 const { printableArg } = io;
+const { slashed } = ledgerMod;
 const projectRootMod = require('./project-root.cjs') as {
   // #1459 IC-01/CB-4: the canonical consent project root (RECORD site parity with the loader LOOKUP).
   consentProjectRoot: (cwd: string) => string;
@@ -347,14 +349,6 @@ function intentBackupName(entry: LedgerEntry | null | undefined, id: string): st
 function linkedHeldBackup(opts: Pick<LifecycleOptions, 'runtimeDir' | 'scope'>, entry: LedgerEntry | null, id: string): string | null {
   const name = isProjectScope(opts.scope) ? intentBackupName(entry, id) : null;
   return name === null ? null : linkInStore(opts.runtimeDir, name);
-}
-
-/**
- * The stored form of a path of the ledger. An earlier release stored `\` on Windows, and the ledger of
- * a project goes to other systems, so `\` reads as `/` everywhere (#7875).
- */
-function slashed(file: string): string {
-  return file.replace(/\\/g, '/');
 }
 
 /**
