@@ -1,12 +1,8 @@
 'use strict';
 
-// Real-OS tests of the session pointer (#7975), split from active-workstream-store.unit.test.cjs:
-// - "a read makes no project folder": makes the base folder with a mode (mode bits).
-// - "a pointer in a folder that others can write to is not read": chmod; no mode bits on Windows.
-// - "a write to a folder that others can write to ends with an error that names it": the same.
-// - "a linked pointer is not read": a file symlink; creation needs a privilege on Windows.
-// - "a linked pointer is not written, and the error says what to remove": the same.
-// - "a pointer that cannot be written is reported, and the assertion ends the command": the same.
+// Real-OS tests of the session pointer (#7975), split from active-workstream-store.unit.test.cjs.
+// These cases use mode bits, which Windows does not have, or a file symlink, which needs
+// a privilege there.
 
 const { describe, test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -79,9 +75,95 @@ describe('session pointer in the temporary directory (#7975)', () => {
     assert.deepEqual(fs.readdirSync(baseDir()), []);
   });
 
-  test('a pointer in a folder that others can write to is not read', noOwnerChecks, () => {
+  const ownDir = () => `${baseDir()}-${process.getuid()}`;
+  /** The message of a folder that cannot be used. */
+  const refusal = (dir) => ({
+    message: `GSD cannot use ${dir}: a temporary folder of GSD must be a real folder of the current user ` +
+      'that other users cannot write to. Remove or rename what is there, or set TMPDIR to a folder of your own ' +
+      'on a file system that keeps file modes.',
+  });
+  const notAPointer = (file) => ({
+    message: `GSD cannot use ${file}: a session pointer must be a regular file of the current user. ` +
+      'Remove what is there.',
+  });
+
+  test('a read of a pointer in a folder that others can write to ends with the folder error', noOwnerChecks, (t) => {
     openProjectDir();
+    const error = stubError(t);
+    assert.throws(() => adapterFor('k1').read(), refusal(projectDir()));
+    assert.equal(error.mock.callCount(), 1);
+  });
+
+  test('a pointer below an open base folder ends a read, and below a 0755 base folder is read', noOwnerChecks, (t) => {
+    adapterFor('k1').write('alpha');
+    stubError(t);
+    fs.chmodSync(baseDir(), 0o755);
+    assert.equal(adapterFor('k1').read(), 'alpha');
+    fs.chmodSync(baseDir(), 0o777);
+    assert.throws(() => adapterFor('k1').read(), refusal(baseDir()));
+  });
+
+  test('a pointer in an open <name>-<uid> folder ends a read', noOwnerChecks, (t) => {
+    fs.writeFileSync(baseDir(), '');
+    adapterFor('k1').write('alpha');
+    stubError(t);
+    fs.chmodSync(ownDir(), 0o777);
+    assert.throws(() => adapterFor('k1').read(), refusal(ownDir()));
+  });
+
+  test('a refused pointer ends a read although the preferred folder is good', noOwnerChecks, (t) => {
+    adapterFor('k1').write('alpha');
+    fs.chmodSync(baseDir(), 0o777);
+    fs.mkdirSync(ownDir(), { mode: 0o700 });
+    stubError(t);
+    assert.throws(() => adapterFor('k1').read(), refusal(baseDir()));
+  });
+
+  test('a pointer in a good folder that is not the preferred one is no pointer', noOwnerChecks, (t) => {
+    adapterFor('k1').write('alpha');
+    fs.mkdirSync(ownDir(), { mode: 0o700 });
+    const error = stubError(t);
     assert.equal(adapterFor('k1').read(), null);
+    assert.equal(error.mock.callCount(), 0);
+  });
+
+  test('an open folder with no pointer of this session is no pointer', noOwnerChecks, (t) => {
+    fs.mkdirSync(baseDir());
+    fs.chmodSync(baseDir(), 0o777);
+    const error = stubError(t);
+    assert.equal(adapterFor('k1').read(), null);
+    adapterFor('k1').clear();
+    assert.equal(error.mock.callCount(), 0);
+  });
+
+  test('an open temporary directory with no sticky bit refuses a pointer that is there', noOwnerChecks, (t) => {
+    adapterFor('k1').write('alpha');
+    fs.chmodSync(tmp, 0o777);
+    const error = stubError(t);
+    assert.equal(adapterFor('k2').read(), null);
+    assert.equal(error.mock.callCount(), 0);
+    assert.throws(() => adapterFor('k1').read(), {
+      message: `GSD cannot use ${tmp}: other users can write to it and it has no sticky bit. ` +
+        'Set TMPDIR to a folder of your own on a file system that keeps file modes.',
+    });
+  });
+
+  test('a clear of a refused pointer ends with the error and removes nothing', noOwnerChecks, (t) => {
+    openProjectDir();
+    stubError(t);
+    assert.throws(() => adapterFor('k1').clear(), refusal(projectDir()));
+    assert.equal(fs.readFileSync(path.join(projectDir(), 'k1'), 'utf8'), 'alpha\n');
+  });
+
+  test('a clear that leaves a refused pointer of the session ends with the error', noOwnerChecks, (t) => {
+    adapterFor('k1').write('alpha');
+    fs.chmodSync(baseDir(), 0o777);
+    adapterFor('k1').write('beta');
+    const written = path.join(ownDir(), path.basename(projectDir()), 'k1');
+    assert.equal(adapterFor('k1').read(), 'beta');
+    stubError(t);
+    assert.throws(() => adapterFor('k1').clear(), refusal(baseDir()));
+    assert.equal(fs.existsSync(written), false);
   });
 
   test('a write to a folder that others can write to ends with an error that names it', noOwnerChecks, (t) => {
@@ -92,18 +174,27 @@ describe('session pointer in the temporary directory (#7975)', () => {
     assert.equal(fs.readFileSync(path.join(projectDir(), 'k1'), 'utf8'), 'alpha\n');
   });
 
-  test('a linked pointer is not read', noOwnerChecks, () => {
+  test('a linked pointer ends a read and a clear, and the link stays', noOwnerChecks, (t) => {
     linkPointer('k1');
-    assert.equal(adapterFor('k1').read(), null);
+    const file = path.join(projectDir(), 'k1');
+    stubError(t);
+    assert.throws(() => adapterFor('k1').read(), notAPointer(file));
+    assert.throws(() => adapterFor('k1').clear(), notAPointer(file));
+    assert.ok(fs.lstatSync(file).isSymbolicLink());
+  });
+
+  test('a folder at the place of a pointer ends a read', noOwnerChecks, (t) => {
+    adapterFor('other-session').write('keep');
+    const file = path.join(projectDir(), 'k1');
+    fs.mkdirSync(file);
+    stubError(t);
+    assert.throws(() => adapterFor('k1').read(), notAPointer(file));
   });
 
   test('a linked pointer is not written, and the error says what to remove', noOwnerChecks, (t) => {
     const target = linkPointer('k1');
     stubError(t);
-    assert.throws(() => adapterFor('k1').write('beta'), {
-      message: `GSD cannot use ${path.join(projectDir(), 'k1')}: ` +
-        'a session pointer must be a regular file of the current user. Remove what is there.',
-    });
+    assert.throws(() => adapterFor('k1').write('beta'), notAPointer(path.join(projectDir(), 'k1')));
     assert.equal(fs.readFileSync(target, 'utf8'), 'elsewhere\n');
   });
 

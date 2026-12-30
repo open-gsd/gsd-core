@@ -534,7 +534,9 @@ describe('session pointers', () => {
     const behind = path.join(tmp, 'behind');
     fs.writeFileSync(behind, 'alpha\n');
     fs.symlinkSync(behind, path.join(folder, SESSION_FILE));
-    assert.equal(workstream(['get'], project, tmp).output, 'none');
+    const get = workstream(['get'], project, tmp);
+    assert.equal(get.success, false);
+    assert.ok(get.error.startsWith(`Error: GSD cannot use ${path.join(folder, SESSION_FILE)}:`), get.error);
     assert.equal(workstream(['set', 'alpha'], project, tmp).success, false);
     assert.equal(fs.readFileSync(behind, 'utf8'), 'alpha\n');
   });
@@ -617,6 +619,66 @@ describe('workstream commands when the session pointer cannot be written', () =>
     assert.equal(answer.error, 'archive_failed');
     assert.ok(answer.pointer_error.includes(plain), answer.pointer_error);
     assert.ok(fs.existsSync(path.join(planning, 'workstreams', 'alpha', 'ROADMAP.md')));
+  });
+});
+
+// ─── A pointer that is refused ───────────────────────────────────────────────
+
+/** The session names `alpha`, the shared marker names `beta`, and the pointer folder has `mode`. */
+function twoPointers(t, mode) {
+  const tmp = sharedTmp(t);
+  const { project, id } = workstreamProject(t);
+  const planning = path.join(project, '.planning');
+  fs.mkdirSync(path.join(planning, 'workstreams', 'beta'));
+  const set = workstream(['set', 'alpha'], project, tmp);
+  assert.ok(set.success, set.error);
+  const folder = path.join(tmp, 'gsd-workstream-sessions');
+  fs.writeFileSync(path.join(planning, 'active-workstream'), 'beta\n');
+  fs.chmodSync(folder, mode);
+  return { tmp, project, planning, folder, pointer: path.join(folder, id, SESSION_FILE) };
+}
+
+describe('workstream commands when the session pointer is refused', () => {
+  for (const args of [['get'], ['set', '--clear']]) {
+    test(`workstream ${args.join(' ')} ends with one error and does not use the shared marker`, (t) => {
+      if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+      const { tmp, project, planning, folder, pointer } = twoPointers(t, 0o777);
+      const result = workstream(args, project, tmp);
+      assert.equal(result.success, false);
+      assert.ok(result.error.startsWith(`Error: GSD cannot use ${folder}:`), result.error);
+      assert.equal(result.error.split('Error: ').length, 2, result.error);
+      assert.equal(fs.readFileSync(pointer, 'utf8'), 'alpha\n');
+      assert.equal(fs.readFileSync(path.join(planning, 'active-workstream'), 'utf8'), 'beta\n');
+    });
+  }
+
+  test('with a 0755 folder the session pointer is read and cleared', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { tmp, project } = twoPointers(t, 0o755);
+    assert.equal(workstream(['get'], project, tmp).output, 'alpha');
+    const cleared = workstream(['set', '--clear'], project, tmp);
+    assert.ok(cleared.success, cleared.error);
+    assert.equal(JSON.parse(cleared.output).cleared, true);
+    assert.equal(workstream(['get'], project, tmp).output, 'beta');
+  });
+
+  test('the statusline renders, warns on stderr and shows no workstream of the shared marker', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { tmp, project, folder } = twoPointers(t, 0o777);
+    const result = runHook(STATUSLINE, [], {
+      input: JSON.stringify({ model: { display_name: 'Claude' }, workspace: { current_dir: project } }),
+      cwd: project,
+      env: {
+        ...process.env,
+        ...tmpEnv(tmp),
+        GSD_SESSION_KEY: SESSION,
+        GSD_WORKSTREAM: '',
+        CLAUDE_CONFIG_DIR: path.join(project, 'cfg'),
+      },
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.ok(result.stdout.includes('no active workstream'), result.stdout);
+    assert.ok(result.stderr.includes(`GSD cannot use ${folder}:`), result.stderr);
   });
 });
 
