@@ -62,12 +62,12 @@ axis. It validates, but `negotiateHostCapabilities` **fail-closes** on it (degra
 restrictive known value) — so it is always safe and never a silent capability claim. A dispatch
 boolean, `maxDepth`, `isolation`, or `maxConcurrency` may also be `"undocumented"`.
 
-**`backgroundSurvivesHeadless` is the one optional dispatch field where leaving it out differs from
-`undocumented`:** `shouldFlattenDispatch` flattens on `undocumented`, and an omitted field leaves
-the verdict to the other fields. Always write it in a new descriptor. Omit it only in a descriptor
-that predates the field (#6119). If that host can background (`cursor` today), record what you
-searched in its matrix section; for a host the other fields already flatten, the omission changes
-nothing.
+**Do not leave out `backgroundSurvivesHeadless` in a new descriptor.** It is the one optional
+dispatch field where an omission differs from `undocumented`. `shouldFlattenDispatch` flattens on
+`undocumented`, but an omitted field leaves the verdict to the other fields. Omit it only in a
+descriptor that predates the field (#6119). If that host can background (`cursor` today), record
+what you searched in its matrix section. For a host that the other fields already flatten, the
+omission changes nothing.
 
 **Do not conflate the orthogonal axes:** `commandStyle` (GSD's emission style) is *not*
 `commandSurface` (the host's surface type); the `hookEvents` dialect is *not* `hookBus` (bus
