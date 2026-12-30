@@ -22,6 +22,7 @@ The secret-read guard also applies these rules (#7978):
 - The guard fills the spans two times. The first fill follows the quotes, comments and heredocs of the command.
 - The second fill does not read the text before a span. It also fills a span in single quotes, in a comment or in a heredoc. Thus `cat '$(echo .env)'` is blocked, as `cat '.env'` is.
 - The second fill writes a printed text as an unquoted word. Where the span is the value of an assignment, it writes the text as one word.
+- An escaped `\$(` is text. The second fill does not read it as a span.
 - The guard checks the second text when it is different from the first.
 - A command with a printer span can thus be `command-too-complex` at a smaller size than a plain command.
 - A printed text gets the verdict of the same text typed in its place, also in a message.
@@ -40,6 +41,8 @@ The guard does not follow these forms:
 - A function substitution, `${ cmd; }`.
 - A name that only variables or escapes spell in a span that does not render.
 - The decompressors that `rg -z` starts under an exemption.
+- A zsh group that is only a part of a span body. Only zsh runs this form.
+- Some forms that only zsh runs, after a quoted expansion that bash and dash reject. Examples are a `case` pattern or a heredoc in a span body, and an assignment whose place is not certain.
 
 Git configuration and the commands Git and other launchers run get the same bounded shell analysis (#5045, #5492), also behind a shell keyword, a wrapper such as `noglob` or a subscripted assignment (#5779):
 
