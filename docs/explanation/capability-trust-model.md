@@ -62,8 +62,9 @@ When it is enabled, a change to the *executable set* (the set of hooks, MCP
 servers, command modules, or reviewer lanes the capability declares) triggers a
 re-consent prompt before the update applies. Updating a non-executable
 capability (documentation, agents, skills) does not require re-consent. In a
-project, an executable capability also asks when this machine has no consent
-record of the installed bundle, or did not accept the source of the update.
+project, an executable capability also asks in two other cases. This machine has
+no consent record of the installed bundle, or did not accept the source of the
+update.
 
 VS Code also has no signature check on VSIX packages. GSD requires an
 `integrity` SHA-512 pin in the ledger, verified before extraction.
