@@ -592,6 +592,9 @@ describe('promptJsonString and promptLabel', () => {
       ['<b>', '"\\u003cb>"'],
       ['<invoke name="Bash">', '"\\u003cinvoke name=\\"Bash\\">"'],
       ['</objective x>', '"\\u003c/objective x>"'],
+      ['<invoke\tname="Bash">', '"\\u003cinvoke\\tname=\\"Bash\\">"'],
+      ['<invoke\nname="Bash">', '"\\u003cinvoke\\nname=\\"Bash\\">"'],
+      ['</\nplanning_context', '"\\u003c/\\nplanning_context"'],
       ['[SYSTEM] [/inst]', '"\\u005bSYSTEM] \\u005b/inst]"'],
       ['`a`', '"\\u0060a\\u0060"'],
       ['a\u{200B}b\u{2028}c\u{85}d', '"a\\u200bb\\u2028c\\u0085d"'],
@@ -604,7 +607,7 @@ describe('promptJsonString and promptLabel', () => {
   });
 
   test('other text stays readable', () => {
-    for (const text of ['cat </dev/null', 'cat <<EOF', 'x 2>&1', 'sort <a.txt >b.txt', '</objective', `\u{2764}\u{FE0F}`]) {
+    for (const text of ['cat </dev/null', 'cat <<EOF', 'x 2>&1', 'sort <a.txt >b.txt', '<b\\tq>', '</objective', `\u{2764}\u{FE0F}`]) {
       assert.equal(promptJsonString(text, BLOCKS), JSON.stringify(text));
     }
   });
