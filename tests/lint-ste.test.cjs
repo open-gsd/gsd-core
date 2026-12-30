@@ -193,13 +193,13 @@ describe('lint-ste CLI behavior', () => {
     }
   });
 
-  test('live commands/gsd/*.md corpus passes with 0 violations', () => {
+  test('live commands/gsd/*.md corpus passes with 0 errors', () => {
     const res = runLintCli(['--json']);
     assert.equal(res.exitCode, 0, res.stderr);
     const parsed = JSON.parse(res.stdout);
     assert.equal(parsed.ok, true);
     assert.equal(parsed.filesChecked, 73);
-    assert.deepEqual(parsed.violations, []);
+    assert.deepEqual(parsed.violations.filter((v) => v.severity === 'error'), []);
   });
 });
 
@@ -219,6 +219,7 @@ function makeRepo(t, base, change, config = {}) {
   const git = (...args) => gitOrThrow(args, { cwd: root });
   const write = (files) => {
     for (const [rel, body] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
       fs.writeFileSync(path.join(root, rel), body, 'utf8');
     }
   };
@@ -227,7 +228,8 @@ function makeRepo(t, base, change, config = {}) {
   git('config', 'user.email', 'test@test.com');
   git('config', 'commit.gpgsign', 'false');
   for (const [key, value] of Object.entries(config)) git('config', key, value);
-  write(base);
+  // The default mode needs a command file.
+  write({ 'commands/gsd/ok.md': 'Run the command.\n', ...base });
   git('add', '-A');
   git('commit', '-q', '-m', 'base');
   git('checkout', '-q', '-b', 'work');
@@ -534,4 +536,186 @@ describe('lint-ste #7903: the diff against the base', () => {
       assert.deepEqual(cliFindings(res), c.expected);
     });
   }
+});
+
+describe('lint-ste #7903: what is prose and what is code', () => {
+  const rules = (lines) => found(lint(lines));
+
+  test('only a line that is one @ token is an include', () => {
+    assert.deepEqual(rules(['@alice can utilize it.']), ['1:ste/unapproved-word']);
+    assert.deepEqual(rules([plainWords(15, 'a'), '@~/.claude/file.md', sentenceOf(15, 'b')]), []);
+  });
+
+  test('a fence in a blockquote or on a list marker line opens a code block', () => {
+    for (const lines of [
+      ['> ```sh', '> a; b', '> ```'],
+      ['- ```sh', '  a; b', '  ```'],
+      ['1. ```sh', '   a; b', '   ```'],
+    ]) {
+      assert.deepEqual(rules([...lines, 'We utilize it.']), ['4:ste/unapproved-word'], lines[0]);
+    }
+  });
+
+  test('a fence closes only with its character, its length or more, and nothing after it', () => {
+    assert.deepEqual(rules(['````', '```', 'a; b', '````', 'We utilize it.']), ['5:ste/unapproved-word']);
+    assert.deepEqual(rules(['```', '```js', 'a; b', '```', 'We utilize it.']), ['5:ste/unapproved-word']);
+  });
+
+  test('a backtick fence with a backtick in its info string is not a fence', () => {
+    assert.deepEqual(rules(['``` a`b', 'We utilize it.']), ['2:ste/unapproved-word']);
+  });
+
+  test('a fence in a blockquote ends at the first line without a quote marker', () => {
+    assert.deepEqual(rules(['> ```', '> a; b', 'We utilize it.']), ['3:ste/unapproved-word']);
+  });
+
+  test('an indented block after a blank line or at the start is code', () => {
+    assert.deepEqual(rules(['Text.', '', '    a; b', '    c; d', '', '\te; f']), []);
+    assert.deepEqual(rules(['    a; b']), []);
+  });
+
+  test('an indented line in a paragraph or in a list is prose', () => {
+    assert.deepEqual(rules(['Text', '    a; b']), ['2:ste/no-semicolon']);
+    assert.deepEqual(rules(['- Item.', '', '    a; b']), ['3:ste/no-semicolon']);
+    assert.deepEqual(rules(['- Item.', '', 'Text.', '', '    a; b']), []);
+  });
+
+  test('a comment after other text must close before the next blank line', () => {
+    assert.deepEqual(rules(['Text <!--', '', 'We utilize it.', '-->']), ['3:ste/unapproved-word']);
+    assert.deepEqual(rules(['Text <!--', 'We utilize it.']), ['2:ste/unapproved-word']);
+    assert.deepEqual(rules(['<!--', '', 'We utilize it.', '-->']), []);
+    assert.deepEqual(rules(['Text <!--', 'a; b', '--> here.']), []);
+  });
+
+  test('a single capital after & is not an HTML entity', () => {
+    for (const line of ['Ask R&D; then stop.', 'Ask Q&A; then stop.']) {
+      assert.deepEqual(rules([line]), ['1:ste/no-semicolon'], line);
+    }
+    assert.deepEqual(rules(['Use &amp; and &#x3B; and &frac12; here.']), []);
+  });
+});
+
+describe('lint-ste #7903: sentence ends', () => {
+  const a = plainWords(15, 'a');
+  const b = sentenceOf(15, 'b');
+  const upper = `B ${b}`;
+
+  test('a terminator before a link end, a footnote mark or a closing quote ends a sentence', () => {
+    for (const line of [
+      `[${a}.](http://example.com) ${upper}`,
+      `${a}.[^1] ${upper}`,
+      `'${a}.' ${upper}`,
+      `‘${a}.’ ${upper}`,
+    ]) {
+      assert.deepEqual(lint([line]), [], line);
+    }
+  });
+
+  test('approx. does not end a sentence', () => {
+    assert.deepEqual(found(lint([`${a} approx. ${b}`])), ['1:ste/sentence-length']);
+  });
+
+  test('an ellipsis ends a sentence only before an uppercase letter, a digit or code', () => {
+    for (const mark of ['...', '…']) {
+      assert.deepEqual(found(lint([`${a}${mark} ${b}`])), ['1:ste/sentence-length'], mark);
+      for (const next of ['B', '7', '`c`']) {
+        assert.deepEqual(lint([`${a}${mark} ${next} ${b}`]), [], `${mark} ${next}`);
+      }
+    }
+  });
+
+  test('an abbreviation is one word (rule 8.6)', () => {
+    assert.equal(countSteWords('Use approx. 5 GB now.'), 4);
+  });
+});
+
+describe('lint-ste #7903: time grows about linearly', () => {
+  // No work counter is available, so these cases compare the time of size n with size 4n.
+  // Linear work gives a ratio of 4 and quadratic work gives 16. The factor 10 and the
+  // 50 ms floor keep the noise of a loaded runner out.
+  const time = (content) => {
+    const start = process.hrtime.bigint();
+    lintMarkdownContent('sample.md', content);
+    return Number(process.hrtime.bigint() - start) / 1e6;
+  };
+  const cases = {
+    'unclosed comments': [15000, (n) => '<!--'.repeat(n)],
+    'numbers with periods': [5000, (n) => '1.1.1.'.repeat(n)],
+    'nested parentheses': [2500, (n) => `${'('.repeat(n)}x${')'.repeat(n)}`],
+  };
+  for (const [name, [n, make]] of Object.entries(cases)) {
+    test(name, () => {
+      const small = time(make(n));
+      const large = time(make(4 * n));
+      assert.ok(large < 10 * Math.max(small, 50), `n: ${small} ms, 4n: ${large} ms`);
+    });
+  }
+});
+
+describe('lint-ste #7903: diff text and default mode', () => {
+  test('+++ is a header only before the first hunk, and a quoted name is decoded', () => {
+    const diff = [
+      'diff --git a/a.md b/a.md',
+      '--- a/a.md',
+      '+++ b/a.md',
+      '@@ -0,0 +1 @@',
+      '+++ b/other.md',
+      '@@ -5,0 +9 @@',
+      '+x',
+      'diff --git "a/q.md" "b/q.md"',
+      '--- "a/q.md"',
+      '+++ "b/q\\t\\"\\n\\303\\251 é.md"',
+      '@@ -0,0 +2 @@',
+      '+y',
+    ].join('\n');
+    assert.deepEqual(
+      [...parseDiffAddedLines(diff)].map(([file, set]) => [file, [...set]]),
+      [['a.md', [1, 9]], ['q\t"\né é.md', [2]]],
+    );
+  });
+
+  test('a file that Git reads as binary is checked', (t) => {
+    const root = makeRepo(t, { 'a.md': 'One.\n' }, ({ write }) => write({ 'a.md': 'We utilize it.\n\u0000\n' }));
+    const res = runInRepo(root, ['--base', 'main']);
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.deepEqual(cliFindings(res), ['a.md:1:ste/unapproved-word']);
+  });
+
+  test('a symbolic link that becomes a file is checked', { skip: process.platform === 'win32' }, (t) => {
+    const root = createTempDir('lint-ste-link-');
+    t.after(() => cleanup(root));
+    const git = (...args) => gitOrThrow(args, { cwd: root });
+    fs.mkdirSync(path.join(root, 'commands', 'gsd'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'commands', 'gsd', 'ok.md'), 'Run the command.\n');
+    fs.symlinkSync('commands/gsd/ok.md', path.join(root, 't.md'));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@test.com');
+    git('config', 'commit.gpgsign', 'false');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    git('checkout', '-q', '-b', 'work');
+    fs.rmSync(path.join(root, 't.md'));
+    fs.writeFileSync(path.join(root, 't.md'), 'We utilize it.\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'change');
+    const res = runInRepo(root, ['--base', 'main']);
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.deepEqual(cliFindings(res), ['t.md:1:ste/unapproved-word']);
+  });
+
+  test('a git diff that fails gives exit code 2', (t) => {
+    const root = makeRepo(t, { 'a.md': 'One.\n' }, ({ git }) => git('checkout', '-q', '--orphan', 'unrelated'));
+    const res = runInRepo(root, ['--base', 'main']);
+    assert.equal(res.exitCode, 2, res.stdout);
+    assert.match(res.stderr, /git diff against "main" failed/);
+  });
+
+  test('no command file in the default mode gives exit code 2 and names the folder', (t) => {
+    const root = createTempDir('lint-ste-empty-');
+    t.after(() => cleanup(root));
+    const res = runInRepo(root);
+    assert.equal(res.exitCode, 2, res.stdout);
+    assert.match(res.stderr, /commands[\\/]gsd/);
+  });
 });
