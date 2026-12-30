@@ -1669,7 +1669,11 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
   } catch (err) {
     return { status: 'blocked', id, blockReasons: [(err as Error).message] };
   }
-  // #7875: each refusal comes before the lock, so that a refused call changes nothing.
+  // #7875: the refusals that the ledger as read gives come before the lock, so that such a call
+  // changes nothing. The entry is checked again under the lock, since it can change. The lock is in
+  // the store, so in a project a linked store is refused also without a ledger entry.
+  const linkedStore = isProjectScope(opts.scope) ? linkInStore(runtimeDir) : null;
+  if (linkedStore !== null) return { status: 'blocked', id, blockReasons: [linkRefusal(linkedStore, 'Nothing was removed.')] };
   if (recorded && Object.prototype.hasOwnProperty.call(recorded.entries, id)) {
     const held = recorded.entries[id];
     const refusal = removalRefusal(id, held.files, opts);
@@ -1859,18 +1863,25 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
    * so its hooks and MCP servers are applied only with the consent of the user. `gsd_run` changes no
    * runtime settings file.
    */
+  /** The commands that end a held upgrade of `id`, in the scope of this call. */
+  const wayOut = (id: string, files: string[]): string => {
+    const scope = `--scope ${isProjectScope(opts.scope) ? 'project' : 'global'}`;
+    // The ledger can be from the repository, so a name that a shell reads as more is not quoted.
+    const shared = files.map((f) => ` --shared-file ${/^[\w.][\w./-]*$/.test(f) ? f : '<file>'}`).join('');
+    return `Run \`gsd_exec capability install <spec> ${scope}${shared}\`, or remove the capability with ` +
+      `\`gsd_exec capability remove ${id} ${scope}\`.`;
+  };
+
   const upgradeHold = (id: string, bundleDir: string, files: string[]): string | null => {
     const manifest = readManifest(bundleDir) ?? {};
     const declared = [manifest['hooks'], manifest['mcpServers']]
       .some((v) => v !== null && typeof v === 'object' && Object.keys(v).length > 0);
     if (declared && isProjectScope(opts.scope) && !consentedBundle(opts, id, bundleDir)) {
-      return `this machine has no consent record for the bundle at ${bundleDir}. ` +
-        `Run gsd_exec capability install again, or remove the capability.`;
+      return `this machine has no consent record for the bundle at ${bundleDir}. ${wayOut(id, files)}`;
     }
     const applied = applyCapabilitySharedEdits({ runtimeDir, capId: id, manifest, sharedFiles: files, dryRun: true, bundleDir }).map((r) => r.file);
     const unwritable = writtenFilesRefusal(runtimeDir, id, files, applied);
-    return unwritable === null ? null : `${unwritable} ` +
-      `Run gsd_exec capability install again, or remove the capability with gsd_exec.`;
+    return unwritable === null ? null : `${unwritable} ${wayOut(id, files)}`;
   };
 
   // Finding 2 (HIGH): READ-ONLY corruption preflight BEFORE acquireLock. acquireLock creates
