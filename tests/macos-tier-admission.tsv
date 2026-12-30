@@ -340,6 +340,7 @@ tests/shared-install-fixture.test.cjs	baseline (#6551)
 tests/shell-command-projection-dispatch.test.cjs	baseline (#6551)
 tests/shell-command-projection-md-normalize.test.cjs	baseline (#6551)
 tests/shipped-find-replacements.test.cjs	#7473: joins the tier: it runs the shipped file-listing snippets under real bash and zsh against real git trees with symlinks, shell, git and path behavior only a real macOS lane proves
+tests/shipped-launcher-missing.process.test.cjs	#7875: joins the tier: it runs the shipped blocks that act on a setting under the macOS bash on a PATH with no launcher, behavior only a real macOS lane proves
 tests/shipped-lib-beside-launcher.process.test.cjs	#7875: joins the tier: it runs the shipped library lookups under the macOS bash against linked and resolved paths, behavior only a real macOS lane proves
 tests/shipped-markdown.test.cjs	#7473: the reader behind lint-shipped-contract splits shipped markdown and shell text, and the tier sweep puts it on a real macOS lane
 tests/shipped-reference-cites.test.cjs	baseline (#6551)

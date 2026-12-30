@@ -389,6 +389,7 @@ tests/shell-command-projection-md-normalize.test.cjs	baseline (#6551)
 tests/shell-tool-guard-coverage.test.cjs	#6982: joins the tier: it runs the shipped commit, secret-read and workflow guards as real subprocesses (shell guard behavior only a real Windows lane proves)
 tests/ship-note-no-skip-token.test.cjs	baseline (#6551)
 tests/shipped-find-replacements.test.cjs	#7473: joins the tier: it runs the shipped file-listing snippets under real bash and zsh against real git trees with symlinks, shell, git and path behavior only a real Windows lane proves
+tests/shipped-launcher-missing.process.test.cjs	#7875: joins the tier: it runs the shipped blocks that act on a setting under real bash on a PATH with no launcher, Git Bash PATH and git behavior only a real Windows lane proves
 tests/shipped-lib-beside-launcher.process.test.cjs	#7875: joins the tier: it runs the shipped library lookups under real bash against a gsd_run file, Git Bash path, PATH and drive-letter behavior only a real Windows lane proves
 tests/shipped-reference-cites.test.cjs	baseline (#6551)
 tests/skill-manifest.test.cjs	baseline (#6551)
