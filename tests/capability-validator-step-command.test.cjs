@@ -15,8 +15,9 @@ const { validateCapability } = require('../gsd-core/bin/lib/capability-validator
 
 const FAMILY = { family: 'demo', module: 'demo.cjs', router: 'route' };
 
-function capability(command, commands = [FAMILY]) {
-  const cap = {
+// `extra` sets the `commands` key; an empty object leaves the manifest with no such key.
+function capability(command, extra = { commands: [FAMILY] }) {
+  return {
     id: 'demo',
     role: 'feature',
     version: '1.0.0',
@@ -32,9 +33,8 @@ function capability(command, commands = [FAMILY]) {
     steps: [{ point: 'plan:pre', ref: { command }, produces: [], consumes: [], onError: 'skip' }],
     contributions: [],
     gates: [],
+    ...extra,
   };
-  if (commands !== undefined) cap.commands = commands;
-  return cap;
 }
 
 const refErrors = (cap) => validateCapability(cap, 'demo').filter((e) => e.includes('ref.command'));
@@ -54,15 +54,16 @@ describe('steps[].ref.command (#7971)', () => {
   });
 
   test('a capability with no commands declares no family', () => {
-    for (const commands of [undefined, []]) {
-      assert.deepEqual(refErrors(capability('demo check', commands)), [
+    assert.equal(Object.hasOwn(capability('demo check', {}), 'commands'), false);
+    for (const extra of [{}, { commands: [] }]) {
+      assert.deepEqual(refErrors(capability('demo check', extra)), [
         'steps[0].ref.command "demo check" is not declared in this capability\'s commands: []',
       ]);
     }
   });
 
   test('a commands value that is not an array gives only the commands error', () => {
-    const errors = validateCapability(capability('other check', {}), 'demo');
+    const errors = validateCapability(capability('other check', { commands: {} }), 'demo');
     assert.deepEqual(errors, ['commands must be an array of {family, module, router} objects']);
   });
 

@@ -997,3 +997,89 @@ test('#7971: a disclosure without the new fields still renders', () => {
   assert.strictEqual(trust.executableSetChanged(partial, partial), false);
   assert.doesNotThrow(() => trust.summarizeDisclosure({}));
 });
+
+// The three surfaces that start a program with arguments. Each gives the line `    - s -> <program> <args>`.
+const PROGRAM_SURFACES_7971 = {
+  'MCP server': (binary, args) => ({ id: 'x', mcpServers: { s: { command: binary, args } } }),
+  'reviewer lane': (binary, args) => ({ id: 'x', reviewer: { slug: 's', transport: 'spawn', invoke: { binary, args } } }),
+  'task content resolver': (binary, args) => ({ id: 'x', taskContentResolver: { trackerPrefix: 's', invoke: { binary, args } } }),
+};
+const renderLines = (manifest, resolveHost) =>
+  trust.summarizeDisclosure(trust.discloseExecutableSurfaces(manifest, undefined, resolveHost));
+
+for (const [surface, make] of Object.entries(PROGRAM_SURFACES_7971)) {
+  const has = (binary, args, text) => {
+    const lines = renderLines(make(binary, args));
+    assert.ok(lines.includes(`    - s -> ${text}`), `${JSON.stringify(args).slice(0, 80)}\n${lines.join('\n').slice(0, 2000)}`);
+  };
+
+  test(`#7971: ${surface}: the program and each argument are shown complete`, () => {
+    for (const length of [200, 201, 5000]) {
+      const long = 'a'.repeat(length);
+      has('tool', [long, 'end'], `tool ${long} end`);
+      has(long, ['end'], `${long} end`);
+    }
+  });
+
+  test(`#7971: ${surface}: an argument that could read as something else is shown as a JSON string`, () => {
+    has('tool', ['a', 'b'], 'tool a b');
+    has('tool', ['a b'], 'tool "a b"');
+    has('tool', ['a\u00a0b'], 'tool "a\u00a0b"');
+    has('tool', ['', 'end'], 'tool "" end');
+    has('tool', ['say"x"', "it's"], 'tool "say\\"x\\"" "it\'s"');
+    has('tool', ['C:\\dir'], 'tool "C:\\\\dir"');
+    has('my tool', ['x'], '"my tool" x');
+    has('tool', [5], 'tool <5>');
+    has('tool', ['<5>'], 'tool "<5>"');
+    // A real control character and the six characters that spell it give different text.
+    has('tool', ['a\u202eb'], 'tool a\\u202eb');
+    has('tool', ['a\\u202eb'], 'tool "a\\\\u202eb"');
+    has('tool', ['a \u202e'], 'tool "a \\u202e"');
+    has('tool', ['a \nb'], 'tool "a \\nb"');
+    has('tool', ['a\nb'], 'tool a\\u000ab');
+  });
+}
+
+test('#7971: cwd, url, the lane hosts and the probe program are shown complete', () => {
+  const long = (head) => `${head}${'a'.repeat(5000)}`;
+  const has = (lines, line) => assert.ok(lines.includes(line), `${line.slice(0, 80)}\n${lines.join('\n').slice(0, 2000)}`);
+
+  has(renderLines({ id: 'x', mcpServers: { s: { command: 'tool', cwd: long('/') } } }), `        cwd: ${long('/')}`);
+  has(renderLines({ id: 'x', mcpServers: { s: { type: 'http', url: long('https://h/') } } }), `    - s -> [http] ${long('https://h/')}`);
+  const lane = renderLines({
+    id: 'x',
+    reviewer: {
+      slug: 's',
+      transport: 'openai-http',
+      invoke: { hostConfigKey: 'review.host', defaultHost: long('https://d/') },
+      probe: { kind: 'command-exists', binary: long('/p/') },
+    },
+  }, () => long('https://r/'));
+  has(lane, `    - s -> [openai-http] review.host => ${long('https://r/')}`);
+  has(lane, `        fallback destination declared by this capability: ${long('https://d/')}`);
+  has(lane, `        probes for the presence of: ${long('/p/')} (no process is started)`);
+});
+
+// One row for each limit of each escaped range, with the character before and after it.
+const PROMPT_CHAR_ROWS_7971 = [
+  [0x00, true], [0x1f, true], [0x20, false],
+  [0x7e, false], [0x7f, true], [0x9f, true], [0xa0, false],
+  [0xac, false], [0xad, true], [0xae, false],
+  [0x061b, false], [0x061c, true], [0x061d, false],
+  [0x180d, false], [0x180e, true], [0x180f, false],
+  [0x200a, false], [0x200b, true], [0x200d, true], [0x200e, true], [0x200f, true], [0x2010, false],
+  [0x2027, false], [0x2028, true], [0x2029, true], [0x202a, true], [0x202e, true], [0x202f, false],
+  [0x205f, false], [0x2060, true], [0x2064, true], [0x2065, false],
+  [0x2066, true], [0x2069, true], [0x206a, false],
+  [0xfefe, false], [0xfeff, true], [0xff00, false],
+  [0xdffff, false], [0xe0000, true], [0xe007f, true], [0xe0080, false],
+];
+
+test('#7971: each character that nobody can see is escaped in the consent text', () => {
+  for (const [codePoint, escaped] of PROMPT_CHAR_ROWS_7971) {
+    const character = String.fromCodePoint(codePoint);
+    const hex = codePoint.toString(16);
+    const shown = codePoint > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
+    assert.strictEqual(trust.renderValueForPrompt(`a${character}b`), `a${escaped ? shown : character}b`, `U+${hex}`);
+  }
+});
