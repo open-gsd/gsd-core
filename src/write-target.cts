@@ -513,6 +513,18 @@ export function guardedPlaceReason(file: string): string | null {
   return reason === null ? null : WHY[reason];
 }
 
+/**
+ * True when `gsd_run` restores no file at `file`: a protected place other than a runtime folder, which
+ * holds the files that a restore puts back. Without a guard it is false.
+ */
+export function isRestoreBarred(file: string): boolean {
+  if (guard === null) return false;
+  const resolved = resolveReal(file);
+  if (resolved === null) return true;
+  const reason = protectedReason(resolved, guardEnv());
+  return reason !== null && reason !== 'runtime_folder';
+}
+
 /** True for a path, also a relative one with `/`, that is a `.git` entry or is below one, in any letter case. */
 export function namesGitEntry(file: string): boolean {
   return partsOf(path.normalize(file), path).some((part) => part === '.git' || part === 'git~1');

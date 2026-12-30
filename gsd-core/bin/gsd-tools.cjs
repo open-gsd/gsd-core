@@ -4954,8 +4954,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         || !isInsideDir(resolvedConfigDir, destPath)
         || isSymlinkPath(destPath)
         || hasSymlinkedAncestor(resolvedConfigDir, destPath)
-        // #7875: gsd_run restores no file in a protected place.
-        || loadLib('./lib/write-target.cjs').guardedPlaceReason(destPath) !== null) {
+        // #7875: gsd_run restores no settings file and no .git file.
+        || loadLib('./lib/write-target.cjs').isRestoreBarred(destPath)) {
         entries.push({
           path: relPath,
           outcome: RESTORE_OUTCOME.SKIPPED_UNSAFE_PATH,
