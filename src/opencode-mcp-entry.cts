@@ -41,6 +41,7 @@ function isInstalledForm(argv: unknown[]): boolean {
 }
 
 function isFlagTail(rest: unknown[]): boolean {
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the server command line GSD writes, not argv
   return rest.length === 0 || (rest.length === 1 && rest[0] === GSD_MCP_NO_PROMPTS_FLAG);
 }
 
@@ -85,7 +86,8 @@ export function nextGsdMcpCommand(
   existing: unknown[] | null,
   { isGlobal, installed, noPrompts }: { isGlobal: boolean; installed: [string, string] | null; noPrompts: boolean },
 ): string[] | null {
-  const flag = noPrompts || (existing !== null && existing.includes(GSD_MCP_NO_PROMPTS_FLAG));
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the server command line GSD writes, not argv
+  const flag = noPrompts ||(existing !== null && existing.includes(GSD_MCP_NO_PROMPTS_FLAG));
   const flags = flag ? [GSD_MCP_NO_PROMPTS_FLAG] : [];
   let next: string[] | null;
   if (isGlobal) {
