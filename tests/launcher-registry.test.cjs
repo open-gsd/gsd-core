@@ -67,6 +67,9 @@ const PROCESS_STARTERS = {
   'gsd-core/bin/check-latest-version.cjs': ['fixed'],
   'gsd-core/bin/ensure-runtime-build.cjs': ['fixed'],
   'gsd-core/bin/gsd-tools.cjs': ['fixed', 'git', 'capability', 'caller'], // caller: run-with-timeout (gsd_exec)
+  // `submit` runs the program and arguments that the caller writes after `--`; `poll` runs squeue
+  // and sacct. It is its own file: no verb of gsd_run starts it, and no allow rule names it.
+  'gsd-core/bin/slurm-adapter.cjs': ['fixed', 'caller'],
   'src/active-workstream-store.cts': ['fixed'],
   'src/capability-lock.cts': ['fixed'],
   'src/capability-source.cts': ['fixed', 'git'], // install and update (gsd_exec)

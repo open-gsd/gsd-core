@@ -8781,6 +8781,7 @@ describe('install() global codex — @~/.claude include rewrite (#4667)', () => 
 // against the filesystem, so the assertion is "the file is there", not "the
 // text equals what the converter wrote".
 describe('installed @ includes resolve to installed files (#5123)', () => {
+  const { PROJECT_ROOT, inDoubleQuotes, launcherWord } = require('./helpers/launcher-path.cjs');
   const path5123 = path;
   const created = [];
 
@@ -8994,7 +8995,7 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
       const workflow = fs4667.readFileSync(
         path5123.join(home, ...defaultHome.split('/'), 'gsd-core', 'workflows', 'profile-user.md'), 'utf8');
       assert.ok(!workflow.includes('--profile-path'), 'a default install passes write-profile no path');
-      assert.ok(workflow.includes('gsd_run query write-profile --input "$ANALYSIS_PATH" --json'));
+      assert.ok(workflow.includes(`${launcherWord(`$HOME/${defaultHome}`)} query write-profile --input "$ANALYSIS_PATH" --json`));
       assert.ok(workflow.includes(`BACKUP_PATH="$HOME/${defaultHome}/USER-PROFILE.backup.md"`));
       assert.ok(workflow.includes(`cp "$HOME/${defaultHome}/gsd-core/USER-PROFILE.md" "$HOME/${defaultHome}/USER-PROFILE.backup.md"`));
       assert.ok(!workflow.includes('gsd-core/USER-PROFILE.backup.md'));
@@ -9028,6 +9029,13 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
       assert.equal(result.status, 0, `${runtimeFlag} --local install failed:\n${result.stdout}\n${result.stderr}`);
     }
 
+    // #7875: the launcher word of each runtime. Claude Code has the plain name on PATH.
+    const localCall = {
+      '--claude': () => 'gsd_run',
+      '--copilot': () => launcherWord(`${PROJECT_ROOT}/.github`),
+      '--codex': (project) => launcherWord(inDoubleQuotes(path5123.join(fs4667.realpathSync(project), '.codex'))),
+    };
+
     for (const [flag, localDir] of [['--claude', '.claude'], ['--copilot', '.github'], ['--codex', '.codex']]) {
       test(`${flag}: write-profile takes no path and the readers name the project's own profile`, () => {
         const home = tempDir(`local${flag}-home`);
@@ -9039,7 +9047,7 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
         const lines = (rel) => splitLines(fs4667.readFileSync(path5123.join(workflowsDir, rel), 'utf8'));
         const profileUser = lines('profile-user.md');
         const written = profileUser.filter((line) => line.includes('write-profile') && line.includes('gsd_run'));
-        assert.deepStrictEqual(written, ['gsd_run query write-profile --input "$ANALYSIS_PATH" --json']);
+        assert.deepStrictEqual(written, [`${localCall[flag](project)} query write-profile --input "$ANALYSIS_PATH" --json`]);
         const readerPath = (rows) => rows.filter((row) => row.startsWith('PROFILE_PATH='));
         const own = readerPath(profileUser);
         assert.equal(own.length, 1);
@@ -9064,7 +9072,8 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
         runtimeInstall(flag, home, null);
         const workflow = profileWorkflow(path5123.join(home, ...defaultDir.split('/')));
         assert.ok(!workflow.includes('--profile-path'));
-        assert.ok(workflow.includes('gsd_run query write-profile --input "$ANALYSIS_PATH" --json'));
+        const call = flag === '--claude' ? 'gsd_run' : launcherWord(`$HOME/${defaultDir}`);
+        assert.ok(workflow.includes(`${call} query write-profile --input "$ANALYSIS_PATH" --json`));
         assert.ok(workflow.includes(`BACKUP_PATH="$HOME/${defaultDir}/USER-PROFILE.backup.md"`));
         assert.ok(!workflow.includes('gsd-core/USER-PROFILE.backup.md'));
       });
@@ -9075,7 +9084,8 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
         runtimeInstall(flag, home, configDir);
         const workflow = profileWorkflow(configDir);
         const profile = '$HOME/cfg/gsd-core/USER-PROFILE.md';
-        assert.ok(workflow.includes(`gsd_run query write-profile --input "$ANALYSIS_PATH" --profile-path "${profile}" --json`));
+        const call = flag === '--claude' ? 'gsd_run' : launcherWord('$HOME/cfg');
+        assert.ok(workflow.includes(`${call} query write-profile --input "$ANALYSIS_PATH" --profile-path "${profile}" --json`));
         assert.ok(workflow.includes(`cp "${profile}" "$HOME/cfg/gsd-core/USER-PROFILE.backup.md"`));
         assert.ok(workflow.includes('BACKUP_PATH="$HOME/cfg/gsd-core/USER-PROFILE.backup.md"'));
         // The profile workflow's display text also names the runtime's global instruction file and

@@ -16,4 +16,20 @@ function withLaunchers(env, dir = LAUNCHER_BIN) {
   return { ...env, [key]: [dir, env[key]].filter(Boolean).join(path.delimiter) };
 }
 
-module.exports = { withLaunchers, LAUNCHER_BIN };
+/** How a project-relative install finds its root: the start of its launcher path. */
+const PROJECT_ROOT = '$(git rev-parse --show-toplevel 2>/dev/null || pwd)';
+
+/** `folder`, a literal folder path, as it stands inside a double-quoted shell word. */
+const inDoubleQuotes = (folder) => folder.replace(/\\/g, '/').replace(/[$`"]/g, '\\$&');
+
+/**
+ * The launcher word of an installed text of a runtime other than Claude Code. `root` is the
+ * install root as the text writes it: `$HOME/.codex`, `${PROJECT_ROOT}/.github`, or
+ * `inDoubleQuotes(configDir)`.
+ */
+const launcherWord = (root, name = 'gsd_run') => `"${root}/gsd-core/bin/${name}"`;
+
+/** `text` with each `gsd_run` call written for the install at `root`; the rest is unchanged. */
+const forInstall = (text, root) => text.split('gsd_run ').join(`${launcherWord(root)} `);
+
+module.exports = { withLaunchers, LAUNCHER_BIN, PROJECT_ROOT, inDoubleQuotes, launcherWord, forInstall };

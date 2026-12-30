@@ -371,16 +371,17 @@ test('#4482 runtime-note-filtered command and skill surfaces declare their conve
   const workflow = attributeEmittedPath('gsd-core/workflows/mvp-phase.md', 'opencode');
   assert.deepEqual(command.transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
   assert.deepEqual(skill.transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
-  assert.deepEqual(workflow.transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
+  // #7875: an installed gsd-core text of a runtime other than Claude Code names the launchers by path.
+  assert.deepEqual(workflow.transforms, [...RUNTIME_NOTE_FILTER_TRANSFORM_SRCS, 'src/launcher-text.cts']);
 
   assert.deepEqual(attributeEmittedPath('commands/gsd-plan-phase.md', 'kilo').transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
   assert.deepEqual(attributeEmittedPath('skills/gsd-plan-phase/SKILL.md', 'cursor').transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
   assert.deepEqual(attributeEmittedPath('gsd-core/workflows/mvp-phase.md', 'claude-local').transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
-  assert.deepEqual(attributeEmittedPath('gsd-core/workflows/mvp-phase.md', 'copilot').transforms, []);
+  assert.deepEqual(attributeEmittedPath('gsd-core/workflows/mvp-phase.md', 'copilot').transforms, ['src/launcher-text.cts']);
 });
 
 test('a rule with no transforms field still returns an empty array, never undefined', () => {
-  const got = attributeEmittedPath('agents/gsd-planner.agent.md', 'copilot');
+  const got = attributeEmittedPath('agents/subagents/gsd-planner.yaml', 'kimi');
   assert.deepEqual(got.transforms, [], 'absence of transforms must be a stable empty array, not undefined');
 });
 

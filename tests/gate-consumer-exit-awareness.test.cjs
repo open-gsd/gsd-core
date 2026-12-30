@@ -25,6 +25,7 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+const { launcherWord } = require('./helpers/launcher-path.cjs');
 const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 
 const SKIP = skipUnless('bash', 'node');
@@ -509,16 +510,19 @@ describe('decision format check: a large payload is read and the workstream is p
 
 describe('roadmap.update-plan-progress: a missing_phase_details decline or a failed query stops the plan\'s completion step (#5221)', { skip: SKIP }, () => {
   const marker = 'PROGRESS=$(gsd_run query roadmap.update-plan-progress';
-  for (const [name, file] of [
+  // #7875: the Pi copy names the launcher of the package root; the stub takes the plain name.
+  const PI_LAUNCHER = launcherWord('__GSD_PI_ENGINE_ROOT__');
+  for (const [name, file, launcher = 'gsd_run'] of [
     ['gsd-executor', 'agents/gsd-executor.md'],
-    ['gsd-executor (pi copy)', 'pi/package-agents/gsd-executor.md'],
+    ['gsd-executor (pi copy)', 'pi/package-agents/gsd-executor.md', PI_LAUNCHER],
     ['execute-plan', EXECUTE_PLAN],
     ['execute-phase wave tracking', EXECUTE_PHASE],
   ]) {
-    const run = (stdout, rc) => runBash(span(file, marker, marker), { stdout, rc }, {
-      preamble: ['PHASE=3; PHASE_NUMBER=3; PLAN=01; plan_id=01'],
-      probe: 'echo CONTINUED',
-    });
+    const written = marker.split('gsd_run').join(launcher);
+    const run = (stdout, rc) => {
+      const lines = span(file, written, written).map((line) => line.split(launcher).join('gsd_run'));
+      return runBash(lines, { stdout, rc }, { preamble: ['PHASE=3; PHASE_NUMBER=3; PLAN=01; plan_id=01'], probe: 'echo CONTINUED' });
+    };
 
     test(`${name}: updated true continues`, () => {
       const r = run('{"updated":true}', 0);
