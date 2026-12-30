@@ -267,6 +267,15 @@ function linkInStore(runtimeDir: string, ...names: string[]): string | null {
   return null;
 }
 
+/**
+ * True where the link checks of a capability store apply: a repository chooses the content of a
+ * project. The global store is the user's own, and a user can reach it through a link. A missing
+ * scope counts as a project.
+ */
+function linkChecksApply(scope: 'global' | 'project' | undefined): boolean {
+  return (scope ?? 'project') !== 'global';
+}
+
 /** Errnos from a directory fsync that are tolerated (platforms/filesystems disallowing dir fsync). */
 const DIR_FSYNC_TOLERATED_ERRNOS = new Set(['EISDIR', 'EPERM', 'EINVAL', 'EBADF']);
 
@@ -1514,15 +1523,17 @@ function linkInData(runtimeDir: string, id: string): string | null {
 /**
  * Why a removal of `id` must not run, or null. The ledger of a project is a file of the repository.
  * A removal deletes only what is below the folder of the capability itself, which is what an install
- * records, and it reaches that folder without a link.
+ * records, and in a project it reaches that folder without a link.
  */
-function removalRefusal(runtimeDir: string, id: string, files: unknown, removeData: boolean | undefined): string | null {
+function removalRefusal(id: string, files: unknown, opts: LifecycleOptions): string | null {
+  const { runtimeDir, removeData, scope } = opts;
   const own = path.resolve(capDir(runtimeDir, id));
   const foreign = (Array.isArray(files) ? files : [])
     .filter((f) => typeof f === 'string' && tryWithinRootLexical(path.resolve(runtimeDir, f), own) === null);
   if (path.dirname(own) !== path.resolve(capabilitiesRoot(runtimeDir)) || foreign.length > 0) {
     return `the ledger entry names a place outside ${own}: ${foreign.join(', ') || id}. Nothing was removed.`;
   }
+  if (!linkChecksApply(scope)) return null;
   const link = linkInStore(runtimeDir, id) ?? (removeData ? linkInData(runtimeDir, id) : null);
   return link === null ? null : `${link} is a link or cannot be checked. Nothing was removed.`;
 }
@@ -1547,7 +1558,7 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
   // #7875: each refusal comes before the lock, so that a refused call changes nothing.
   if (recorded && Object.prototype.hasOwnProperty.call(recorded.entries, id)) {
     const { files, sharedEdits } = recorded.entries[id];
-    const refusal = removalRefusal(runtimeDir, id, files, removeData);
+    const refusal = removalRefusal(id, files, opts);
     if (refusal !== null) return { status: 'blocked', id, blockReasons: [refusal] };
     // Under `gsd_run`, a removal that would change a runtime settings file ends here.
     stripCapabilitySharedEdits({ runtimeDir, capId: id, sharedEdits: Array.isArray(sharedEdits) ? sharedEdits : [], probe: true });
@@ -1568,7 +1579,7 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
     if (!entry) return { status: 'not_installed', id };
 
     // The ledger can have changed since the preflight: the entry that is acted on is checked.
-    const refusal = removalRefusal(runtimeDir, id, entry.files, removeData);
+    const refusal = removalRefusal(id, entry.files, opts);
     if (refusal !== null) return { status: 'blocked', id, blockReasons: [refusal] };
 
     // #5315: refuse a symlinked shared file before stripping or deleting anything.
@@ -1742,8 +1753,10 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
     return report; // no lock taken, no directory created, no filesystem mutation (finding 2)
   }
 
-  // Recovery renames and removes entries of the store, so it acts only on the store of this scope.
-  const link = linkInStore(runtimeDir, '.staging');
+  // Recovery renames and removes entries of the store, so in a project it acts only on a store that
+  // is reached without a link.
+  const checkLinks = linkChecksApply(opts.scope);
+  const link = checkLinks ? linkInStore(runtimeDir, '.staging') : null;
   if (link !== null) {
     report.warnings.push(
       `Capability recovery did nothing: ${link} is a link or cannot be checked. Nothing was swept or rolled back.`,
@@ -1801,7 +1814,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
           const entry = workingLedger.entries[id];
           const pending = entry._pending;
           if (!pending) continue;
-          const linked = linkInStore(runtimeDir, id);
+          const linked = checkLinks ? linkInStore(runtimeDir, id) : null;
           if (linked !== null) throw new Error(`${linked} is a link or cannot be checked.`); // the intent stays
           // Candidate shared files: the intent's list UNION the entry's recorded files, so a
           // tampered/missing `sharedFiles` still cleans the genuinely-touched files (Codex R2 M5).
