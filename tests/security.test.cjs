@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
-const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { runGsdTools, createTempProject, createCanonicalTempDir, cleanup } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
@@ -1683,5 +1683,31 @@ describe('assertWithinRoot / tryWithinRoot — narrowed export (#4653)', () => {
       () => assertWithinRoot('../../etc/passwd', base),
       /escapes allowed directory/,
     );
+  });
+});
+
+describe('assertWithinRoot / tryWithinRoot — a base folder that does not exist below a linked folder (#7949)', () => {
+  function makeLinkedParent(t) {
+    const dir = createCanonicalTempDir('gsd-sec-7949-');
+    t.after(() => cleanup(dir));
+    const real = path.join(dir, 'real');
+    const link = path.join(dir, 'link');
+    fs.mkdirSync(real);
+    fs.symlinkSync(real, link, 'junction');
+    return { real, base: path.join(link, 'missing') };
+  }
+
+  test('a file in the base is accepted and named by the real path', (t) => {
+    const { real, base } = makeLinkedParent(t);
+    const expected = path.join(real, 'missing', 'x');
+    assert.equal(tryWithinRoot('x', base), expected);
+    assert.equal(tryWithinRoot(path.join(base, 'x'), base, PathAcceptance.AbsoluteInsideRoot), expected);
+  });
+
+  test('../ traversal and a sibling with the same prefix are refused', (t) => {
+    const { base } = makeLinkedParent(t);
+    assert.equal(tryWithinRoot('../x', base), null);
+    assert.equal(tryWithinRoot('../missing-x/f', base), null);
+    assert.equal(tryWithinRoot(path.join(`${base}-x`, 'f'), base, PathAcceptance.AbsoluteInsideRoot), null);
   });
 });

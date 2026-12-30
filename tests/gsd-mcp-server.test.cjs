@@ -414,8 +414,7 @@ const STORE_CONFIG = JSON.stringify({ workflow: { research: false } });
 
 /** A project and, beside it, a planning store. `link: false` leaves the project without `.planning`. */
 function makeLinkedStore(t, { link = true } = {}) {
-  // Named by real path: a project without .planning then reaches the missing-file answer.
-  const base = createCanonicalTempDir('mcp-7949-');
+  const base = createTempDir('mcp-7949-');
   t.after(() => cleanup(base));
   t.after(scrubConfigLocationEnv());
   const project = path.join(base, 'project');
@@ -504,6 +503,22 @@ test('a project folder that is reached through a link needs no setting (#7949)',
   const viaLink = path.join(base, 'via-link');
   fs.symlinkSync(project, viaLink, 'junction');
   assertStoreUsed({ cwd: viaLink }, planning);
+});
+
+test('a project reached through a link and with no .planning reports a missing file, and writes in the real folder (#7949)', (t) => {
+  const { base, project } = makeLinkedStore(t, { link: false });
+  const viaLink = path.join(base, 'via-link');
+  fs.symlinkSync(project, viaLink, 'junction');
+  for (const res of [readStored({ cwd: viaLink }), writeStored({ cwd: viaLink })]) {
+    assert.strictEqual(res.isError, true);
+    assert.match(res.content[0].text, /ENOENT/);
+  }
+  assert.strictEqual(fs.existsSync(path.join(project, '.planning')), false);
+
+  fs.mkdirSync(path.join(project, '.planning'));
+  const write = writeStored({ cwd: viaLink });
+  assert.strictEqual(write.isError, undefined, write.content[0].text);
+  assert.strictEqual(fs.readFileSync(path.join(project, '.planning', 'notes.md'), 'utf-8'), 'noted\n');
 });
 
 test('no .planning folder is reported as a missing file, and a link that leads nowhere is refused (#7949)', (t) => {
