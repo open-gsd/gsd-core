@@ -690,7 +690,7 @@ const MONITOR_PATH = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js
 
 /**
  * Run the statusline hook with a synthetic payload and return the full
- * bridge JSON object written to /tmp/claude-ctx-{sessionId}.json.
+ * bridge JSON object written to claude-ctx-{sessionId}.json in the context folder.
  */
 function runStatuslineHook(remainingPct, totalTokens = 1_000_000, acwEnv = null) {
   const sessionId = `test-2451-${Date.now()}-${Math.random().toString(36).slice(2)}`;

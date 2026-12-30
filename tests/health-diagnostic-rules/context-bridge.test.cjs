@@ -68,7 +68,7 @@ describe('W032 (context warnings inactive on a plugin-only Claude install)', () 
     assert.equal(d.code, 'W032');
     assert.equal(d.severity, SEVERITY.WARNING);
     assert.match(d.message, /Context warnings are inactive/);
-    assert.match(d.message, /\/tmp\/claude-ctx-\{session_id\}\.json/);
+    assert.match(d.message, /claude-ctx-\{session_id\}\.json in the context folder/);
     assert.match(d.message, /hooks\.workflow_guard/);
     assert.equal(d.remedy.action, REMEDY_ACTION.ADVISE);
     assert.ok(d.remedy.args.command.includes(`npx ${PACKAGE_NAME}@latest --global`), d.remedy.args.command);
