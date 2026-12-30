@@ -24,8 +24,8 @@
     },
     "agents/gsd-code-fixer.md": {
       "offTokens": 10969,
-      "onTokens": 6734,
-      "reductionPct": 38.61
+      "onTokens": 6725,
+      "reductionPct": 38.69
     },
     "agents/gsd-code-reviewer.md": {
       "offTokens": 5294,
@@ -38,9 +38,9 @@
       "reductionPct": 8.7
     },
     "agents/gsd-debug-session-manager.md": {
-      "offTokens": 4331,
-      "onTokens": 4051,
-      "reductionPct": 6.47
+      "offTokens": 4372,
+      "onTokens": 4092,
+      "reductionPct": 6.4
     },
     "agents/gsd-doc-classifier.md": {
       "offTokens": 3099,
@@ -93,9 +93,9 @@
       "reductionPct": 45.72
     },
     "agents/gsd-intel-updater.md": {
-      "offTokens": 3374,
-      "onTokens": 3177,
-      "reductionPct": 5.84
+      "offTokens": 3372,
+      "onTokens": 3135,
+      "reductionPct": 7.03
     },
     "agents/gsd-mempalace-curator.md": {
       "offTokens": 1547,
@@ -133,9 +133,9 @@
       "reductionPct": 8.96
     },
     "agents/gsd-ui-auditor.md": {
-      "offTokens": 6791,
+      "offTokens": 6857,
       "onTokens": 4200,
-      "reductionPct": 38.15
+      "reductionPct": 38.75
     },
     "agents/gsd-ui-checker.md": {
       "offTokens": 4444,
@@ -167,10 +167,5 @@
       "onTokens": 6998,
       "reductionPct": 32.59
     }
-  },
-  "aggregate": {
-    "offTokens": 121889,
-    "onTokens": 94643,
-    "reductionPct": 22.35
   }
 }

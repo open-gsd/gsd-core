@@ -1,0 +1,50 @@
+name: Reviewed or Maintainer re-run
+
+# #7945: after a review is submitted or dismissed, rerun the
+# `pull_request_target` runs of reviewed-or-maintainer.yml for that commit. A
+# rerun replaces the check of its run, so the PR shows one current result.
+#
+# Only `completed` is listed. A review-event run that is held for approval (a new
+# fork contributor) is expected to end as `completed` with the conclusion
+# `action_required`. This is not verified.
+#
+# Trust boundary. `workflow_run` loads this file from the default branch and
+# holds `actions: write`. It checks out the scripts of the default branch only.
+# The head sha comes from an event that a fork can cause. That is safe: a rerun
+# uses the workflow file and base sha of the original run, with live review data,
+# so it cannot make a result that the policy does not give.
+on:
+  workflow_run:
+    workflows: ['Reviewed or Maintainer review event']
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Re-run Reviewed or maintainer
+    if: github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: read
+    # Job level, so a skipped run cannot replace a working one. A rerun loop is
+    # never cancelled in the middle. A newer run replaces one that waits, which is
+    # sufficient: each run does the full work with live data.
+    concurrency:
+      group: reviewed-or-maintainer-rerun-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      # No ref: on workflow_run the default is the default branch.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          sparse-checkout: scripts
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Re-run the policy runs of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: node scripts/ci-review-check-rerun.cjs
