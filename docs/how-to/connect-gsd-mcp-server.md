@@ -203,11 +203,11 @@ rather than a real marker.
 ## If something does not work
 
 - **`gsd_invoke_command` says that the project folder of the MCP server is not
-  known** — git did not answer or it gave an error. Also, the server is in a
-  linked worktree, or a `.git` entry there is not clear. A submodule and a
-  `--separate-git-dir` checkout are not affected. Make sure that git is installed and that the server can find it on
-  `PATH`. Also run `git status` in that folder, which must succeed. Then try
-  again.
+  known** — git did not answer or it gave an error. This occurs only when the
+  server is in a linked worktree, or when a `.git` entry there is not clear. A
+  submodule and a `--separate-git-dir` checkout are not affected. Make sure that
+  git is installed and that the server can find it on `PATH`. Also run
+  `git status` in that folder, which must succeed. Then try again.
 - **`gsd_invoke_command` says that a call must not give `--cwd` or
   `--project-dir`** — remove the flag from `family`, `subcommand` and `args`.
   The server uses its own project folder. To manage a different project, set
