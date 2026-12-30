@@ -602,20 +602,16 @@ function jsonEscapes(match: string): string {
 }
 
 /**
- * `text` as a JSON string that a prompt can hold on one line inside the tagged blocks
- * `closingBlockNames`; `JSON.parse` gives `text` back. On top of `JSON.stringify`, a JSON
- * escape replaces:
- * - each backtick;
- * - the `<` of a tag: `<`, optional blanks, optional `/`, optional blanks, a name, then
- *   either optional blanks and `>`, or a blank, text without `<` and `>`, and `>`
- *   (a redirect of this form is escaped too);
- * - the `<` of `<`, optional blanks, `/`, optional blanks and a block name, in any letter
- *   case, with or without a `>`;
- * - the `[` of the markers `[SYSTEM]` and `[INST]` and of their closing forms;
- * - U+0085, U+2028, U+2029 and each character that `stripInvisibleChars` removes.
- * In the two `<` rules a blank is a white space character or one of the escapes `\t`, `\n`,
- * `\f` and `\r` of the result. A backslash of `text` is `\\` there, so it starts no blank.
- * `sanitizeForPrompt` leaves the result as it is.
+ * `text` as a JSON string for one line inside the tagged blocks `closingBlockNames`;
+ * `JSON.parse` gives `text` back, and `sanitizeForPrompt` leaves it as it is. On top of
+ * `JSON.stringify`, a `\uXXXX` escape replaces each backtick, U+0085, U+2028, U+2029, each
+ * character that `stripInvisibleChars` removes, the `[` of a `[SYSTEM]` or `[INST]` marker
+ * or its closing form, and the `<` of:
+ * - a tag: `<`, blanks, optional `/`, blanks, a name, then blanks and `>`, or a blank, text
+ *   without `<` and `>`, and `>` (so also a redirect of this form);
+ * - `<`, blanks, `/`, blanks, a block name, in any letter case, with or without `>`.
+ * Blanks are optional. A blank is white space or an escape `\t`, `\n`, `\f` or `\r` of
+ * the result; a backslash of `text` is `\\` there, so it starts no blank.
  */
 export function promptJsonString(text: string, closingBlockNames: readonly string[]): string {
   const blockNames = closingBlockNames.map((name) => escapeRegex(name)).join('|');
