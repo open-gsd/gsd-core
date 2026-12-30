@@ -754,14 +754,16 @@ describe('validatePlanNumber', () => {
     }));
   });
 
-  test('an accepted value with a two-digit number keeps that number in the plan id', () => {
+  test('an accepted value keeps its number in the plan id of the file name', () => {
     const candidate = fc.oneof(
       fc.constantFrom(...VALID_SLUG_FORMS, ...PLAN_ID_FORMS),
-      fc.stringMatching(/^\d{2}[A-Za-z]?(\.\d{1,3}){0,2}(-\d{0,4}[A-Za-z]?[A-Za-z0-9]{0,8}(-[A-Za-z0-9]{1,8}){0,3})?$/),
+      fc.stringMatching(/^\d{1,2}[A-Za-z]?(\.\d{1,3}){0,2}(-\d{0,4}[A-Za-z]?[A-Za-z0-9]{0,8}(-[A-Za-z0-9]{1,8}){0,3})?$/),
     );
     fc.assert(fc.property(candidate, (value) => {
       if (!validatePlanNumber(value).valid) return;
-      assert.equal(extractCanonicalPlanId(`01-${value}-PLAN.md`), `01-${value.split('-')[0]}`);
+      // `template fill` writes the first group of digits with two digits: `3-2` is `03-2`.
+      const inFileName = value.replace(/^\d+/, (digits) => digits.padStart(2, '0'));
+      assert.equal(extractCanonicalPlanId(`01-${inFileName}-PLAN.md`), `01-${inFileName.split('-')[0]}`);
     }));
   });
 
