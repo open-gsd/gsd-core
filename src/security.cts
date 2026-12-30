@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { escapeRegex } from './pattern.cjs';
 
 // ─── Path Traversal Prevention ──────────────────────────────────────────────
 
@@ -595,6 +596,43 @@ export function sanitizeForPrompt(text: unknown): string {
   sanitized = sanitized.replace(/<<\/?\s*SYS\s*>>/gi, '«SYS-TEXT»');
 
   return sanitized;
+}
+
+/** JSON `\uXXXX` escapes, one for each UTF-16 code unit of `match`. */
+function jsonEscapes(match: string): string {
+  return match.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+}
+
+/**
+ * `text` as a JSON string for one line inside the tagged blocks `closingBlockNames`;
+ * `JSON.parse` gives `text` back, and `sanitizeForPrompt` leaves it as it is. On top of
+ * `JSON.stringify`, a `\uXXXX` escape replaces each backtick, U+0085, U+2028, U+2029, each
+ * character that `stripInvisibleChars` removes, the `[` of a `[SYSTEM]` or `[INST]` marker
+ * or its closing form, and the `<` of:
+ * - a tag: `<`, blanks, optional `/`, blanks, a name, then blanks and `>`, or a blank, text
+ *   without `<` and `>`, and `>` (so also a redirect of this form);
+ * - `<`, blanks, `/`, blanks, a block name, in any letter case, with or without `>`.
+ * Blanks are optional. A blank is white space or an escape `\t`, `\n`, `\f` or `\r` of
+ * the result; a backslash of `text` is `\\` there, so it starts no blank.
+ */
+export function promptJsonString(text: string, closingBlockNames: readonly string[]): string {
+  const blockNames = closingBlockNames.map((name) => escapeRegex(name)).join('|');
+  // The two forms of a blank start differently, so each pattern stays linear.
+  const blank = '(?:\\s|\\\\[tnfr])';
+  return JSON.stringify(text)
+    // Invisible characters first: the variation selector rules look at what is then before a selector.
+    .replace(new RegExp(`${INVISIBLE_CHAR_PATTERN}|\\u0085`, 'gu'), (match: string, flag: string | undefined) => flag ?? jsonEscapes(match))
+    .replace(new RegExp(`${STRAY_VARIATION_SELECTOR_PATTERN}|(?<=\\\\u[0-9a-f]{4})[\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]+`, 'gu'), jsonEscapes)
+    .replace(/`/g, jsonEscapes)
+    .replace(new RegExp(`<(?=${blank}*(?:/${blank}*)?[A-Za-z][A-Za-z0-9_:-]*(?:${blank}*>|${blank}[^<>]*>))`, 'g'), jsonEscapes)
+    .replace(new RegExp(`<(?=${blank}*/${blank}*(?:${blockNames}))`, 'gi'), jsonEscapes)
+    .replace(/\[(?=\/?(?:SYSTEM|INST)\])/gi, jsonEscapes);
+}
+
+/** `text` as a one-line label of a prompt row, with full-width angle brackets, so it holds no tag. */
+export function promptLabel(text: string): string {
+  // The space stands for the one before the label in the row: a variation selector needs what is before it.
+  return sanitizeForPrompt(` ${sanitizeLabel(text)}`).slice(1).replace(/</g, '＜').replace(/>/g, '＞');
 }
 
 /**

@@ -17,6 +17,8 @@ const {
   scanForInjection,
   sanitizeForPrompt,
   sanitizeForDisplay,
+  promptJsonString,
+  promptLabel,
   stripInvisibleChars,
   listInvisibleChars,
   sanitizeLabel,
@@ -579,6 +581,68 @@ describe('sanitizeForPrompt', () => {
     assert.equal(sanitizeForPrompt(null), null);
     assert.equal(sanitizeForPrompt(undefined), undefined);
     assert.equal(sanitizeForPrompt(''), '');
+  });
+});
+
+// #7972: a prompt row holds a command as a JSON string, and its labels on one line.
+describe('promptJsonString and promptLabel', () => {
+  const BLOCKS = ['prior_verify_commands', 'planning_context'];
+
+  test('what could end the row or its block, or read as a marker, is a JSON escape', () => {
+    const rows = [
+      ['</prior_verify_commands>', '"\\u003c/prior_verify_commands>"'],
+      ['< / Planning_Context', '"\\u003c / Planning_Context"'],
+      ['<b>', '"\\u003cb>"'],
+      ['<invoke name="Bash">', '"\\u003cinvoke name=\\"Bash\\">"'],
+      ['</objective x>', '"\\u003c/objective x>"'],
+      ['<invoke\tname="Bash">', '"\\u003cinvoke\\tname=\\"Bash\\">"'],
+      ['<invoke\nname="Bash">', '"\\u003cinvoke\\nname=\\"Bash\\">"'],
+      ['</\nplanning_context', '"\\u003c/\\nplanning_context"'],
+      ['[SYSTEM] [/inst]', '"\\u005bSYSTEM] \\u005b/inst]"'],
+      ['`a`', '"\\u0060a\\u0060"'],
+      ['a\u{200B}b\u{2028}c\u{85}d', '"a\\u200bb\\u2028c\\u0085d"'],
+      ['a\u{E0041}', '"a\\udb40\\udc41"'],
+      ['x\u{FE0F}', '"x\\ufe0f"'],
+    ];
+    for (const [input, expected] of rows) {
+      assert.equal(promptJsonString(input, BLOCKS), expected, JSON.stringify(input));
+    }
+  });
+
+  test('other text stays readable', () => {
+    for (const text of ['cat </dev/null', 'cat <<EOF', 'x 2>&1', 'sort <a.txt >b.txt', '<b\\tq>', '</objective', `\u{2764}\u{FE0F}`]) {
+      assert.equal(promptJsonString(text, BLOCKS), JSON.stringify(text));
+    }
+  });
+
+  test('the block names are the ones given', () => {
+    assert.equal(promptJsonString('</other', ['other']), '"\\u003c/other"');
+    assert.equal(promptJsonString('</prior_verify_commands', ['other']), '"</prior_verify_commands"');
+  });
+
+  test('a label is one line with no angle bracket', () => {
+    assert.equal(promptLabel('a\nb\u{2028}<c>'), 'a\\nb＜c＞');
+  });
+
+  test('the row property', () => {
+    const part = fc.constantFrom(
+      '<', '/', '>', '[', ']', ' ', '\n', '\r', '\\', '"', '`', ':', 'a', '1', '\u{e9}', 'SYSTEM', 'INST', '<<SYS>>', '<system>',
+      '\u{200B}', '\u{FE0F}', '\u{E0100}', '\u{2028}', '\u{85}', '\u{9F}', '\u{1F600}', '\u{E0041}', '\ud800', ...BLOCKS,
+    );
+    const text = fc.oneof(
+      fc.array(part, { maxLength: 16 }).map((parts) => parts.join('')),
+      fc.string({ unit: 'binary' }),
+    );
+    fc.assert(fc.property(text, text, text, (command, task, phase) => {
+      const json = promptJsonString(command, BLOCKS);
+      const name = promptJsonString(task, BLOCKS);
+      const row = `- [ran] Phase ${promptLabel(phase)} \u{b7} ${name}: ${json}`;
+      assert.doesNotMatch(row, /[\n\r\u{85}\u{2028}\u{2029}]/u);
+      assert.doesNotMatch(row, /<\s*\/\s*(?:prior_verify_commands|planning_context)/i);
+      assert.equal(sanitizeForPrompt(row), row);
+      assert.equal(JSON.parse(json), command);
+      assert.equal(JSON.parse(name), task);
+    }));
   });
 });
 
