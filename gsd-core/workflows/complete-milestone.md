@@ -250,7 +250,9 @@ Key accomplishments for this milestone:
 5. [Achievement from phase 5]
 ```
 
-Then write the list as a JSON array of strings, one single-line string per accomplishment (at most 32 entries, 500 characters each), to the `ACCOMPLISHMENTS_FILE` path the block above printed, with the Write tool; write it again if the user edits the list. Replace `[ACCOMPLISHMENTS_FILE]` below with that path. Never build the file with `echo`, a heredoc or any shell interpolation of the text. `archive_milestone` passes this file to `milestone complete` as `--accomplishments-file` (#6175), so MILESTONES.md carries exactly this curated list instead of every SUMMARY one-liner. If the block printed no one-liner, there is nothing to list: write no file, invent no entry, and leave `--accomplishments-file` off the call; the command then records `- (none recorded)`.
+Then write the list with the Write tool to the `ACCOMPLISHMENTS_FILE` path that the block above printed. The file is a JSON array of strings with one single-line string per accomplishment. It holds at most 32 entries of at most 500 characters each. If the user edits the list, write the file again. Replace `[ACCOMPLISHMENTS_FILE]` below with that path. Never build the file with `echo`, a heredoc or any shell interpolation of the text. `archive_milestone` passes this file to `milestone complete` as `--accomplishments-file` (#6175). MILESTONES.md then carries exactly this curated list instead of every SUMMARY one-liner.
+
+If the block printed no one-liner, there is nothing to list. Write no file, invent no entry, and leave `--accomplishments-file` off the call. The command then records `- (none recorded)`.
 
 </step>
 
@@ -319,7 +321,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 ARCHIVE=$(gsd_run query milestone.complete "v[X.Y]" --name "[Milestone Name]" --confirm $ARCHIVE_QUICK_FLAG ${GSD_WS:+--ws=${GSD_WS##* }} --accomplishments-file "[ACCOMPLISHMENTS_FILE]")
 ```
 
-**Curated accomplishments (#6175).** `--accomplishments-file` is the file `extract_accomplishments` wrote, and it goes on EVERY `milestone complete` call in this step, including the `--no-archive-phases` form below, unless that step had nothing to list and wrote no file: then leave the flag and its value off. The command validates it before changing anything (a missing, oversized or malformed file refuses and writes nothing) and writes exactly those lines under "Key accomplishments". If a list was written but its path is not known or the file is missing (a resumed session), re-run `extract_accomplishments` to write it again, then make the call. The `accomplishments` field of the result stays the raw SUMMARY one-liner list.
+**Curated accomplishments (#6175).** `--accomplishments-file` is the file that `extract_accomplishments` wrote. Pass it on EVERY `milestone complete` call in this step, including the `--no-archive-phases` form below. If that step had nothing to list and wrote no file, leave the flag and its value off. The command validates the file before it changes anything. A missing, oversized or malformed file is refused and nothing is written. Otherwise the command writes exactly those lines under "Key accomplishments". A resumed session can lose the path or the file of a list that was written. In that case, run `extract_accomplishments` again to write the file, then make the call. The `accomplishments` field of the result stays the raw SUMMARY one-liner list.
 
 `--confirm` is required (#3726): the archive is irreversible (ROADMAP/REQUIREMENTS archived, phase
 directories MOVED, STATE.md rewritten), so `milestone complete` refuses to mutate without it. This
