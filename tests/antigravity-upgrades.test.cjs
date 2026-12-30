@@ -177,14 +177,30 @@ for (const scope of ['global', 'local']) {
 
     const mcpConfig = JSON.parse(fs.readFileSync(mcpConfigPath, 'utf8'));
     assert.ok(mcpConfig.mcpServers && mcpConfig.mcpServers.gsd, 'mcpServers.gsd must be present');
-    assert.equal(mcpConfig.mcpServers.gsd.command, 'npx');
-    assert.deepEqual(mcpConfig.mcpServers.gsd.args, ['-y', '-p', PACKAGE_NAME, 'gsd-mcp-server']);
+    // A global install starts the installed server; a local one keeps npx, which a shared project can hold (#7875).
+    const { command, args } = mcpConfig.mcpServers.gsd;
+    if (scope === 'global') {
+      assert.match(command, /(^|\/)node(js)?(\.exe)?$/);
+      assert.equal(args.length, 1);
+      assert.match(args[0], /\/gsd-core\/bin\/gsd-mcp-server\.cjs$/);
+      assert.ok(fs.existsSync(args[0]), args[0]);
+    } else {
+      assert.equal(command, 'npx');
+      assert.deepEqual(args, ['-y', '-p', PACKAGE_NAME, 'gsd-mcp-server']);
+    }
   });
+}
+
+// A global entry is written only where the installed server file is (#7875).
+function layDownServer(root) {
+  fs.mkdirSync(path.join(root, 'gsd-core', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'gsd-core', 'bin', 'gsd-mcp-server.cjs'), '');
 }
 
 test('configureAntigravityMcpConfig is idempotent — a second call does not clobber an existing gsd entry', (t) => {
   const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'gsd-ag-mcp-idem-'));
   t.after(() => cleanup(root));
+  layDownServer(root);
 
   configureAntigravityMcpConfig(true, root);
   // Simulate a user hand-edit of the gsd entry after install.
@@ -208,6 +224,7 @@ test('configureAntigravityMcpConfig preserves a pre-existing unrelated mcpServer
       'my-own-server': { command: 'my-tool', args: ['--flag'] },
     },
   }, null, 2));
+  layDownServer(root);
 
   configureAntigravityMcpConfig(true, root);
 
