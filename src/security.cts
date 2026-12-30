@@ -596,16 +596,34 @@ export function sanitizeForPrompt(text: unknown): string {
   return sanitized;
 }
 
+/** JSON `\uXXXX` escapes, one for each UTF-16 code unit of `match`. */
+function jsonEscapes(match: string): string {
+  return match.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+}
+
 /**
- * Sanitize a shell command that a prompt holds inside the tagged block `blockName`.
- * On top of `sanitizeForPrompt`, each closing tag, and each start of the block's own
- * closing tag, takes full-width angle brackets. Redirects such as `</dev/null` and
- * `<in >out` stay as written.
+ * `text` as a JSON string that a prompt can hold on one line inside the tagged blocks
+ * `closingBlockNames`; `JSON.parse` gives `text` back. JSON escapes replace what could
+ * end the line or a block or read as a marker: backticks, the `<` of each tag and of
+ * each start of a block's closing tag, the `[` of a `[SYSTEM]` or `[INST]` marker,
+ * line separators and invisible characters. `sanitizeForPrompt` leaves the result as it is.
  */
-export function sanitizeCommandForPrompt(text: string, blockName: string): string {
-  return sanitizeForPrompt(text)
-    .replace(/<(\s*\/\s*[A-Za-z][A-Za-z0-9_:-]*\s*)>/g, '＜$1＞')
-    .replace(new RegExp(`<(?=\\s*/\\s*${escapeRegex(blockName)})`, 'gi'), '＜');
+export function promptJsonString(text: string, closingBlockNames: readonly string[]): string {
+  const blockNames = closingBlockNames.map((name) => escapeRegex(name)).join('|');
+  return JSON.stringify(text)
+    // Invisible characters first: the variation selector rules look at what is then before a selector.
+    .replace(new RegExp(`${INVISIBLE_CHAR_PATTERN}|\\u0085`, 'gu'), (match: string, flag: string | undefined) => flag ?? jsonEscapes(match))
+    .replace(new RegExp(`${STRAY_VARIATION_SELECTOR_PATTERN}|(?<=\\\\u[0-9a-f]{4})[\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]+`, 'gu'), jsonEscapes)
+    .replace(/`/g, jsonEscapes)
+    .replace(/<(?=\s*(?:\/\s*)?[A-Za-z][A-Za-z0-9_:-]*\s*>)/g, jsonEscapes)
+    .replace(new RegExp(`<(?=\\s*/\\s*(?:${blockNames}))`, 'gi'), jsonEscapes)
+    .replace(/\[(?=\/?(?:SYSTEM|INST)\])/gi, jsonEscapes);
+}
+
+/** `text` as a one-line label of a prompt row, with full-width angle brackets, so it holds no tag. */
+export function promptLabel(text: string): string {
+  // The space stands for the one before the label in the row: a variation selector needs what is before it.
+  return sanitizeForPrompt(` ${sanitizeLabel(text)}`).slice(1).replace(/</g, '＜').replace(/>/g, '＞');
 }
 
 /**
