@@ -3536,9 +3536,14 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     }
 
     // no-hardcoded-home-gsd-tools: shapes the old patterns did not match stay unmatched; the per-directory bash-block floor.
+    // #7875: no shipped block holds the launcher preamble, so its two markers exempt no line.
+    for (const [title, line] of [
+      ['a line with GSD_TOOLS=', 'GSD_TOOLS="x"; node ~/x/gsd-tools.cjs'],
+      ['a line with [ -f', '[ -f ~/x/gsd-tools.cjs ] && node ~/x/gsd-tools.cjs'],
+    ]) {
+      findsOne(`${title} is a hardcoded call`, 'agents/gsd-verifier.md', append(`\`\`\`bash\n${line}\n\`\`\``), 'no-hardcoded-home-gsd-tools', 'hardcoded invocation(s)');
+    }
     for (const [title, text, rel] of [
-      ['the preamble marker GSD_TOOLS= on the line', '```bash\nGSD_TOOLS="x"; node ~/x/gsd-tools.cjs\n```', 'agents/gsd-verifier.md'],
-      ['the preamble marker [ -f on the line', '```bash\n[ -f ~/x/gsd-tools.cjs ] && node ~/x/gsd-tools.cjs\n```', 'agents/gsd-verifier.md'],
       ['the same call in prose outside a fence', 'node ~/x/gsd-tools.cjs state', 'agents/gsd-verifier.md'],
       ['the same call in a text block', '```text\nnode ~/x/gsd-tools.cjs state\n```', 'agents/gsd-verifier.md'],
       ['the same call in a tilde block', '~~~bash\nnode ~/x/gsd-tools.cjs state\n~~~', 'agents/gsd-verifier.md'],
