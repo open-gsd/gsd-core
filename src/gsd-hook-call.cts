@@ -29,10 +29,26 @@ export interface HookCallOptions {
   installDir?: string | null;
 }
 
-// The text of the node runner chain around the baked path; afterNodeChain matches it whole. `${…}` in the tail is
-// shell parameter expansion, not interpolation.
+// The text of the node runner chain around the baked path; afterNodeChain matches it whole. `${…}` in its parts is
+// shell parameter expansion, not interpolation. The rule is the one of hooks/gsd-node-runner.sh (#7974). The text has no
+// `case`: bash 3.2 reads the `)` of a pattern as the end of a command substitution.
 export const NODE_CHAIN_HEAD = '"$(for n in "';
-export const NODE_CHAIN_TAIL = '" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${n#/}" != "$n" ] || [ "${n#?:}" != "$n" ]; } && printf \'%s\' "$n" && break; done)"';
+// The first `node` in an absolute PATH entry. The walk splits PATH by parameter expansion, because zsh does not split an
+// unquoted one, and does not ask `command -v`, whose answer can be a relative entry and differs between shells.
+const CHAIN_PATH_WALK = '"$(p="${PATH-}:"; while [ -n "$p" ]; do d="${p%%:*}"; p="${p#*:}"; '
+  + '[ "${d#/}" != "$d" ] && [ -f "$d/node" ] && [ -x "$d/node" ] && printf \'%s\' "$d/node" && break; done)"';
+// The fixed places, in the order of the runner script.
+const CHAIN_FIXED_PLACES = '"${HOME-}/.local/share/mise/shims/node" "${HOME-}/.volta/bin/node" '
+  + '/opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node';
+// A candidate is a regular file that can run, not a folder.
+const CHAIN_RUNNABLE = '[ -f "$n" ] && [ -x "$n" ]';
+// Absolute: a `/` root, or a drive letter with its `/`. `a:node` is relative.
+const CHAIN_ABSOLUTE = '{ [ "${n#/}" != "$n" ] || [ "${n#[A-Za-z]:/}" != "$n" ]; }';
+export const NODE_CHAIN_TAIL = `" ${CHAIN_PATH_WALK} ${CHAIN_FIXED_PLACES}; `
+  + `do ${CHAIN_RUNNABLE} && ${CHAIN_ABSOLUTE} && printf '%s' "$n" && break; done)"`;
+// The tail that releases wrote from PR #3790 up to #7974. It is read, so that such a command stays GSD's own, and it
+// is not written.
+const OLDER_NODE_CHAIN_TAIL = '" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${n#/}" != "$n" ] || [ "${n#?:}" != "$n" ]; } && printf \'%s\' "$n" && break; done)"';
 
 // The text of the PowerShell runner around the baked path and the script argument; powerShellRunnerArg matches it
 // whole. This is the only form the installer has written (#5850).
@@ -200,12 +216,30 @@ export function substitutes(text: string): boolean {
   return /\$\(|`[^`]*`/.test(text.replace(/\\./g, ''));
 }
 
+/** The parts of a command that starts with exactly the installer's node runner chain, of this or an older release. */
+function readNodeChain(command: string): { baked: string; rest: string; older: boolean } | null {
+  if (!command.startsWith(NODE_CHAIN_HEAD)) return null;
+  for (const tail of [NODE_CHAIN_TAIL, OLDER_NODE_CHAIN_TAIL]) {
+    const end = command.indexOf(tail, NODE_CHAIN_HEAD.length);
+    if (end < 0) continue;
+    const baked = command.slice(NODE_CHAIN_HEAD.length, end);
+    if (/^(?:\\.|[^"\\`$])*$/.test(baked)) return { baked, rest: command.slice(end + tail.length), older: tail !== NODE_CHAIN_TAIL };
+  }
+  return null;
+}
+
 /** The text after the installer's node runner chain, when `command` starts with exactly that chain; else null. */
 function afterNodeChain(command: string): string | null {
-  if (!command.startsWith(NODE_CHAIN_HEAD)) return null;
-  const end = command.indexOf(NODE_CHAIN_TAIL, NODE_CHAIN_HEAD.length);
-  if (end < 0 || !/^(?:\\.|[^"\\`$])*$/.test(command.slice(NODE_CHAIN_HEAD.length, end))) return null;
-  return command.slice(end + NODE_CHAIN_TAIL.length);
+  return readNodeChain(command)?.rest ?? null;
+}
+
+/**
+ * #7974: `command` with the chain of this release in place of an older one, the baked path and everything after the chain
+ * as written; null for a command that does not start with an older chain.
+ */
+export function withCurrentNodeChain(command: string): string | null {
+  const chain = readNodeChain(command);
+  return chain?.older ? `${NODE_CHAIN_HEAD}${chain.baked}${NODE_CHAIN_TAIL}${chain.rest}` : null;
 }
 
 /** A path with `/` for each run of separators: a JSON-escaped Windows path reaches the command with `\\` doubled. */
