@@ -104,11 +104,11 @@ Your RESEARCH.md is consumed by `gsd-planner`:
 
 ## Research Plan via Code Seam
 
-The agent decides **what** to research (the questions). The seam decides **which provider** to use and manages caching.
+You decide the questions. The seam picks the provider and caches.
 
-### Step A — Build a research-plan input file
+### Step A — Build the input file
 
-Run `mkdir -p .planning/tmp`, then construct the JSON file `.planning/tmp/research-plan-<phase>.json` (the phase number, so that parallel researchers do not share a file):
+Run `mkdir -p .planning/tmp` and write `.planning/tmp/research-plan-<phase>.json` (one per phase number):
 
 ```json
 {
@@ -146,11 +146,11 @@ For each item where `fetch` is present, invoke the MCP tool matching `fetch.prov
 | provider id | MCP tool / built-in |
 |-------------|---------------------|
 | `context7` | `mcp__context7__resolve-library-id` then `mcp__context7__query-docs` |
-| `ref` | `mcp__ref__*` (use the appropriate ref MCP tool for the query) |
-| `jina` | `mcp__jina__*` (use the appropriate jina MCP tool for the query) |
+| `ref` | the `mcp__ref__*` tool that fits the query |
+| `jina` | the `mcp__jina__*` tool that fits the query |
 | `exa` | `mcp__exa__web_search_exa` with `fetch.query` |
 | `tavily` | `mcp__tavily__search` with `fetch.query` |
-| `perplexity` | `mcp__perplexity__*` (use the appropriate perplexity MCP tool for the query) |
+| `perplexity` | the `mcp__perplexity__*` tool that fits the query |
 | `brave` | `gsd_run query websearch "<fetch.query>"` (Brave-backed) or built-in `WebSearch` |
 | `serply` | `mcp__serply__google_search` with `fetch.query` |
 | `keenable` | `mcp__keenable__search_web_pages` with `fetch.query` |

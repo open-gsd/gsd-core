@@ -57,7 +57,7 @@ The agent decides **what** to research (the questions). The seam decides **which
 
 ### Step A — Build a research-plan input file
 
-Run `mkdir -p .planning/tmp`, then construct the JSON file `.planning/tmp/research-plan-<dimension>.json` (your research dimension, so that parallel researchers do not share a file):
+Run `mkdir -p .planning/tmp` and write `.planning/tmp/research-plan-<dimension>.json` (one per research dimension):
 
 ```json
 {
