@@ -341,7 +341,7 @@ describe('#7875 settings files of each runtime, long names on Windows and NUL', 
     }), [
       ['scratch', '/var/tmp/s/r/.codebuddy/.mcp.json', 'settings_file'],
       ['scratch', '/var/tmp/s/r/.hermes/config.yaml', 'settings_file'],
-      ['scratch', '/var/tmp/s/r/.hermes/config.yml', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.hermes/cache/config.yaml', 'ok'],
       ['scratch', '/var/tmp/s/r/config.yaml', 'ok'],
       ['scratch', '/var/tmp/s/r/.opencode/plugins/x.js', 'runtime_folder'],
       ['scratch', '/var/tmp/s/r/.pi/extensions/x.js', 'runtime_folder'],
@@ -356,6 +356,19 @@ describe('#7875 settings files of each runtime, long names on Windows and NUL', 
       ['scratch', '/var/tmp/s/r/mcp.json', 'ok'],
       ['scratch', '/var/tmp/s/r/mcp_config.json', 'ok'],
     ]);
+  });
+
+  test('each folder that the installer fills for a runtime is refused inside a configuration folder', () => {
+    const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
+    const folders = new Set(Object.values(runtimes)
+      .flatMap(({ runtime }) => Object.values(runtime.artifactLayout).flat())
+      .map(({ destSubpath }) => destSubpath));
+    for (const folder of ['agents', 'command', 'commands', 'skills', 'workflows']) assert.ok(folders.has(folder), folder);
+    const env = envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', { configDirNames: ['.claude', '.kilo'] });
+    check(env, [...folders].flatMap((folder) => [
+      ['scratch', `/var/tmp/s/r/.kilo/${folder}/x.md`, 'runtime_folder'],
+      ['scratch', `/var/tmp/s/r/${folder}/x.md`, 'ok'],
+    ]));
   });
 
   test('NUL is a permitted output on Windows and only there', () => {
