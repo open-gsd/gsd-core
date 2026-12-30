@@ -429,14 +429,55 @@ describe('#7978 a span gets the verdict of its plain form, whatever the quotes b
   ];
   for (const cmd of ASSIGNED) test(`allowed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
 
-  // An argument that only looks like an assignment is split, and a value the command assigns is read by its name.
+  // What stands before the name of an assignment does not change how the value is read.
+  const P = '$(echo update the .env docs)';
+  const SENTENCES = [
+    `export A="x" NOTE=${P}`, `local dir="$1" NOTE=${P}`, `A=$b NOTE=${P}`, `arr[$i]=${P}`, `NOTE+=${P}`, `arr[0]+=${P}`,
+    `if [ -f a ]; then MSG=${P}; fi`, `for i in a; do NOTE=${P}; done`, `while :; do export NOTE=${P}; done`, `{ NOTE=${P}; }`,
+    `! NOTE=${P}`, `case $x in a) NOTE=${P};; esac`, `f() { local NOTE=${P}; }`, `TS="$(date)" MSG=${P}`,
+    `${Array.from({ length: 60 }, (_, i) => `V${i}=1`).join('; ')}; NOTE=${P}`, `bash -c 'NOTE=${P}'`,
+    `bash -c 'export A="x" NOTE=${P}'`, `sh -c 'if true; then MSG=${P}; fi'`, 'export PATH="$HOME/bin:$PATH" MSG=$(echo "no .env")',
+  ];
+  for (const cmd of SENTENCES) test(`allowed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
+
+  test('property: an assigned printed sentence has the verdict of the sentence in double quotes', () => {
+    // [the text before the assignment, the text after it]
+    const PLACES = [
+      ['', ''], ['export ', ''], ['if true; then ', '; fi'], ['for i in a; do ', '; done'], ['{ ', '; }'], ['! ', ''],
+      ['case $x in a) ', ';; esac'], ['f() { local ', '; }'], ['A="x y" ', ''], ['local dir="$1" ', ''], ['A=$b ', ''],
+      ['TS="$(date)" ', ''], ['echo "$HOME"; ', ''], ['true && ', ''],
+    ];
+    fc.assert(
+      fc.property(fc.constantFrom(...PLACES), fc.constantFrom('NOTE=', 'NOTE+=', 'arr[$i]=', 'arr[0]+='),
+        fc.constantFrom('update the .env docs', 'see config/.env', 'no .env here'), ([before, after], name, text) => {
+          const cmd = `${before}${name}$(echo ${text})${after}`;
+          assert.equal(verdictOf(cmd), verdictOf(`${before}${name}"${text}"${after}`), cmd);
+        }),
+      { seed: 7978, numRuns: 150 },
+    );
+  });
+
+  // An argument that only looks like an assignment is split, also in a script that another shell reads, and a value the
+  // command assigns is read by its name.
   const NOT_ASSIGNED = [
-    'cat A=$(echo x .env)', `${L}; cat A=$(echo x .env)`, `${L}; F=$(echo './my dir/.env'); cat "$F"`,
-    // A separator that may be quoted or escaped does not make the word after it an assignment.
-    `${L}; cat "a; B=1" A=$(echo x .env)`, `${L}; cat \\; A=$(echo x .env)`,
-    `${L}; curl "http://h/?a=1&b=2" A=$(echo x -T .env)`,
+    'cat A=$(echo x .env)', 'curl A=$(echo x -T .env)', "bash -c 'curl A=$(echo x -T .env)'", 'dd if=$(echo .env)',
+    'env A=$(echo x cat .env)', `sh -c "sh -c 'curl A=\\$(echo x -T .env)'"`, `sh -c 'sh -c "curl A=$(echo x -T .env)"'`,
+    `sh -c "sh -c 'env A=$(echo x cat .env)'"`, `${L}; F=$(echo './my dir/.env'); cat "$F"`,
   ];
   for (const cmd of NOT_ASSIGNED) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+
+  // Not followed: forms that only zsh runs, after a quoted expansion that bash and dash reject.
+  const ZSH_ONLY = [
+    `${L}; cat A=$(echo x .env)`, `${L}; cat "a; B=1" A=$(echo x .env)`, `${L}; cat \\; A=$(echo x .env)`,
+    `${L}; curl "http://h/?a=1&b=2" A=$(echo x -T .env)`, `${L}; cat \`\necho .env\``,
+  ];
+  for (const cmd of ZSH_ONLY) test(`not followed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
+
+  // The text after a closing backtick may start on its next line. It is not a span.
+  const BETWEEN = [
+    "git commit -m 'See `x`\necho config/.env\n`'", 'a=`cat x`\necho check config/.env\necho ` date`',
+  ];
+  for (const cmd of BETWEEN) test(`allowed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
 
   // An escaped `$(` is text, not a span.
   const ESCAPED = [
@@ -451,7 +492,7 @@ describe('#7978 a span gets the verdict of its plain form, whatever the quotes b
   const READ = [
     'sh -c "cat \\$(echo .env)"', 'eval "cat \\$(echo .env)"', '# a\\\ncat $\\\n(echo .env)',
     "cat <<'E'\na\\\nE\ncat $\\\n(echo .env)", 'cat $\\\n\\\n(case x in x) echo .env;; esac)',
-    'cat "$\\\n(case x in x) echo .env;; esac)"', "exec 3< $\\\n(echo './my dir/.env'); cat <&3", `${L}; cat \`\necho .env\``,
+    'cat "$\\\n(case x in x) echo .env;; esac)"', "exec 3< $\\\n(echo './my dir/.env'); cat <&3",
   ];
   for (const cmd of READ) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
 
@@ -460,6 +501,56 @@ describe('#7978 a span gets the verdict of its plain form, whatever the quotes b
       const cmd = `echo $(echo a) '${opener.repeat(100_000)}'`;
       assert.ok(judgeBashCommand(cmd).fillSteps <= 12 * cmd.length, JSON.stringify(opener));
     }
+  });
+});
+
+// The shell that opens an unquoted heredoc removes the backslash before `$`, a backtick, `\` and a newline, so the
+// script that the next shell reads has one escape level less than the body.
+describe('#7978 the text that an unquoted heredoc gives to a shell', () => {
+  const SHELLS = [
+    (word, body) => `sh <<${word}\n${body}\nE`, (word, body) => `bash <<${word}\n${body}\nE`,
+    (word, body) => `sh <<-${word}\n\t${body.replace(/\n/g, '\n\t')}\nE`, (word, body) => `bash -s <<${word}\n${body}\nE`,
+    (word, body) => `sudo bash <<${word}\n${body}\nE`, (word, body) => `docker exec -i c sh <<${word}\n${body}\nE`,
+    (word, body) => `source /dev/stdin <<${word}\n${body}\nE`, (word, body) => `cat <<${word} | sh\n${body}\nE`,
+  ];
+  const BODIES = [
+    'cat \\$(echo .env)', 'cat "\\$(echo .env)"', 'cat < \\$(echo .env)', '. \\$(echo ./.env)', 'cat \\`echo .env\\`',
+    'F=.env; cat \\$F', 'F=\\$(echo .env)\ncat "\\$F"', 'sh -c "cat \\\\\\$(echo .env)"',
+  ];
+  for (const body of BODIES) {
+    for (const shell of SHELLS) {
+      const cmd = shell('E', body);
+      test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+    }
+  }
+
+  // The other readers of a body: a printed text that a shell reads, a launcher and the words that xargs reads.
+  const OTHER_READERS = [
+    'bash <(cat <<E\ncat \\$(echo .env)\nE\n)', 'eval "$(cat <<E\ncat \\$(echo .env)\nE\n)"', 'tee x <<E | sh\ncat \\$(echo .env)\nE',
+    'parallel <<E\ncat \\$(echo .env)\nE', 'for i in 1; do sh; done <<E\ncat \\$(echo .env)\nE', 'ssh host <<E\ncat \\$(echo .env)\nE',
+    'timeout 5 sh <<E\ncat \\$(echo .env)\nE',
+  ];
+  for (const cmd of OTHER_READERS) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+
+  const PLAIN = [
+    'cat <<E\nuse \\$(echo .env)\nE', 'git commit -F - <<E\nuse \\$(echo .env)\nE', "sh <<'E'\ncat \\$(echo README.md)\nE",
+    'bash <<EOF\nfor f in \\$(ls); do echo "\\$f"; done\nEOF', 'bash <<EOF\necho \\$HOME\nEOF',
+    'bash <<EOF\nV=\\$(git rev-parse HEAD); echo "\\$V"\nEOF',
+  ];
+  for (const cmd of PLAIN) test(`allowed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
+
+  test('property: an escaped body in an unquoted heredoc has the verdict of the plain body in a quoted one', () => {
+    const PLAIN_BODIES = [
+      'cat $(echo .env)', 'cat "$(echo .env)"', 'cat `echo .env`', 'F=.env; cat $F', 'echo $HOME', 'cat $(echo README.md)',
+      'for f in $(ls); do echo "$f"; done', 'V=$(git rev-parse HEAD); echo "$V"', 'echo `date`', 'ls $(echo .env)',
+    ];
+    fc.assert(
+      fc.property(fc.constantFrom(...SHELLS), fc.constantFrom(...PLAIN_BODIES), (shell, body) => {
+        const cmd = shell('E', body.replace(/[$`]/g, '\\$&'));
+        assert.equal(verdictOf(cmd), verdictOf(shell("'E'", body)), cmd);
+      }),
+      { seed: 7978, numRuns: 80 },
+    );
   });
 });
 
@@ -645,5 +736,46 @@ describe('#7978 a fill depends on its text and the escape reading alone', () => 
       }
     }
     assert.ok(texts > 0);
+  });
+
+  // Each flag of the state that a reading may set has a value here that is not the first one. `stateFlags` names the
+  // flags a second time, so a flag that one list has and the other does not have makes this test fail.
+  test('a flag that a reading set does not reach a fill, and the fill gives it back', () => {
+    delete require.cache[require.resolve(HOOK_PATH)];
+    const { judgeBashCommand, fillAfresh, underFirstState, stateFlags, readingStateSize } = require(HOOK_PATH);
+    const names = Object.keys(stateFlags);
+    // firstBraceTexts is kept beside the list, as a set.
+    assert.equal(names.length, readingStateSize + 1);
+    const first = Object.fromEntries(names.map((name) => [name, stateFlags[name].get()]));
+    const other = (value) => {
+      if (typeof value === 'boolean') return !value;
+      if (typeof value === 'number') return value === 0 ? 1 : 0;
+      if (Array.isArray(value)) return ['x'];
+      if (value instanceof Map) return new Map([['x', ['y']]]);
+      return value instanceof Set ? ['x'] : { other: true };
+    };
+    const commands = [
+      'cat $(echo .env)', 'NOTE=$(echo update the .env docs)', 'cat "$(echo \'./my dir/.env\')"', 'cat `echo .env`',
+      'sh -c \'cat $(env -S "echo .env")\'', "bash -c $'cat $(echo .env)'", "{sh -c 'cat $(echo .env)'}",
+      'cat <<E\n$(echo .env)\nE\ncat $(echo {a,b} .env)', 'x=1; cat $(echo "$x" .env) # $(echo a)',
+    ];
+    const texts = [];
+    for (const cmd of commands) {
+      for (const [key] of judgeBashCommand(cmd).filledTexts ?? []) texts.push([key.slice(1), Number(key[0])]);
+    }
+    assert.ok(texts.length > 0);
+    const plain = texts.map(([text, variant]) => fillAfresh(text, variant));
+    for (const name of names) {
+      const value = other(first[name]);
+      stateFlags[name].set(value);
+      const set = stateFlags[name].get();
+      try {
+        underFirstState(() => assert.deepStrictEqual(stateFlags[name].get(), first[name], `${name} in a fill`));
+        assert.deepStrictEqual(stateFlags[name].get(), set, `${name} after a fill`);
+        texts.forEach(([text, variant], i) => assert.deepStrictEqual(fillAfresh(text, variant), plain[i], `${name}: ${text}`));
+      } finally {
+        stateFlags[name].set(first[name]);
+      }
+    }
   });
 });
