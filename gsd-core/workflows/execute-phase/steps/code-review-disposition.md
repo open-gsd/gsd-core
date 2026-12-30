@@ -1192,6 +1192,7 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
 " || echo "Code review disposition record skipped (non-blocking)."
 
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the record was not committed" >&2; exit 1; }
 COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 # `-f` FOLLOWS a symlink, so this could hand the commit helper a link the script above just
 # refused to write through -- the guard and its consumer disagreeing about the same path.

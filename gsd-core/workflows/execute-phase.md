@@ -128,6 +128,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "claude")
 USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 EXECUTOR_STALL_INTERVAL_MINUTES=$(gsd_run query config-get executor.stall_detect_interval_minutes --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "5")
@@ -868,6 +869,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 5. **Post-wave hook validation (parallel mode only):** Hooks run on every executor commit by default (#2924); this post-wave run only fires when `workflow.worktree_skip_hooks=true` opted out of per-commit hooks:
    ```bash
    : "${GSD_WS?}"
+   command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
    SKIP_HOOKS=$(gsd_run query config-get workflow.worktree_skip_hooks --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
    if [ "$SKIP_HOOKS" = "true" ]; then
      # Stash uncommitted changes under a named ref so we always pop (bare `git stash` strands them on hook/script failure). #3542: `refs/stash` is shared across worktrees, so this helper runs ONLY in the orchestrator's main checkout after all wave worktrees have been merged + removed; executors are forbidden from running any `git stash` subcommand (see `<destructive_git_prohibition>` in `agents/gsd-executor.md`).
@@ -1317,6 +1319,7 @@ learnings artifact (the sole producer is otherwise the user-invoked
 **Check config gate:**
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 GL_ENABLED=$(gsd_run query config-get features.global_learnings --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 ```
 

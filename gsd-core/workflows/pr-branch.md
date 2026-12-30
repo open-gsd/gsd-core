@@ -65,6 +65,7 @@ strict.
 
 ```bash
 # config-get answers each spelling on its own (#5470), so ask the top-level `pr_strict` too.
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 PR_STRICT=$(gsd_run query config-get planning.pr_strict --raw 2>/dev/null)
 [ "$PR_STRICT" = "true" ] || PR_STRICT=$(gsd_run query config-get pr_strict --raw 2>/dev/null)
 if [ "$PR_STRICT" = "true" ]; then PR_MODE="strict"; else PR_MODE="default"; PR_STRICT="false"; fi
@@ -100,6 +101,7 @@ Read the sub-repo list by its canonical key path: `gsd_run query config-get plan
 A non-zero exit code means the key is absent; treat that as "no sub-repos configured".
 
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 SUB_REPOS_JSON=$(gsd_run query config-get planning.sub_repos 2>/dev/null)
 if [ $? -ne 0 ] || [ -z "$SUB_REPOS_JSON" ] || [ "$SUB_REPOS_JSON" = "null" ] || [ "$SUB_REPOS_JSON" = "[]" ]; then
   : # Not configured or empty — skip to analyze_commits
