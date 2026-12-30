@@ -5,6 +5,7 @@
 | **Status** | Accepted |
 | **Date** | 2026-09-30 |
 | **Issue** | [#4780](https://github.com/open-gsd/gsd-core/issues/4780) |
+| **Amended by** | [ADR-4909](4909-shipped-surface-contract-seam.md) (who enforces the block; see the amendment below) |
 
 Every command or skill template that takes arguments now opens with a standing, always-present `<arguments>$ARGUMENTS</arguments>` block and a data-not-instructions note, so the model can tell what the user typed from template prose and an empty invocation is visibly empty. A parity test enforces it.
 
@@ -37,7 +38,7 @@ Measured against `origin/next` before this change: 64 templates under `commands/
 
 3. **Scope is the command and skill body.** The labeled block belongs where the typed text is delivered: the body of each command or skill template. Workflow, reference and agent files are reached through `@`-includes or spawn prompts; their prose mentions of `$ARGUMENTS` refer to the command's text and are unchanged here. Skills under `skills/` are generated from the commands (`npm run gen:plugin-skills`) and inherit the block.
 
-4. **A check enforces the convention.** Rule R8 of `scripts/lint-shipped-contract.cjs` ([ADR-4909](4909-shipped-surface-contract-seam.md)) fails when any argument-taking template lacks the block, carries it twice, places it after other content, drops the data note, or splices the placeholder elsewhere. `tests/command-arguments-block.test.cjs` carries the property test that arbitrary typed text is isolated exactly inside the block.
+4. **A parity test enforces the convention.** `tests/command-arguments-block.test.cjs` fails when any argument-taking template lacks the block, carries it twice, places it after other content, drops the data note, or splices the placeholder elsewhere. It carries mutation controls proving the validator can fail, and a property test that arbitrary typed text is isolated exactly inside the block.
 
 5. **The block must survive every install converter.** Converters that rewrite the token (`$ARGUMENTS` to `{{GSD_ARGS}}` for Trae, Codex, Cursor and CodeBuddy) rewrite the block's content uniformly; the delimiters are untouched. The same test converts a real template with every `convertClaudeCommandTo*` converter and asserts the block remains.
 
@@ -57,3 +58,7 @@ Measured against `origin/next` before this change: 64 templates under `commands/
   - `GSD_ARGS_NONCE_OFF=1` disables stamping for generators that bake a static template and prints a warning from `install()` when set.
   - **Upgrade:** the first reinstall over an install made before this change finds no nonce and mints one. Locally modified workflows that contain a terminator then no longer match the hashes saved for them, so the reapply-patches flow falls back to its broader mode once.
   - **Tests:** the emitted-artifact differential folds the nonce back to the canonical token to stay deterministic, so `tests/args-terminator-nonce.test.cjs` is what proves each runtime stamps; it installs every runtime globally and fails on a bare or missing terminator.
+
+## Amendment (2026-12-29): rule R8 enforces the block
+
+Since [#6055](https://github.com/open-gsd/gsd-core/issues/6055), rule R8 of `scripts/lint-shipped-contract.cjs` ([ADR-4909](4909-shipped-surface-contract-seam.md)) fails on what Decision item 4 names: a missing, repeated or misplaced block, a dropped data note, or a placeholder spliced elsewhere. Where this ADR says that the parity test does so, R8 does. `tests/command-arguments-block.test.cjs` keeps the property test that arbitrary typed text is isolated exactly inside the block.

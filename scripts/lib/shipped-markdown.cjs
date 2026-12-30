@@ -221,6 +221,16 @@ function readsStdin(args) {
   return true;
 }
 
+// Records the command that the wrapper `name` runs, if it runs one. `env X=1 cmd`
+// gives the command X too, whether `env` is named by name or by path.
+function emitWrapped(reading, words, name, heredocs, prefix) {
+  const inner = wrappedIndex(words, name);
+  if (inner === -1) return;
+  const wrapped = words.slice(1, inner).filter((w) => ASSIGNMENT_RE.test(w.value));
+  for (const word of wrapped) notePrefix(reading, word);
+  emit(reading, words.slice(inner), heredocs, [...prefix, ...wrapped.map((w) => w.value)]);
+}
+
 // Records `words` as a call, then whatever it wraps or runs as a script.
 // `prefix` holds the assignments before the command, which set them for it only.
 function emit(reading, words, heredocs, prefix = []) {
@@ -240,8 +250,7 @@ function emit(reading, words, heredocs, prefix = []) {
     const base = namedByPath(head);
     if (base && isJudged(base)) push(base);
     // A wrapper or a shell named by path still runs what it is given.
-    const inner = base ? wrappedIndex(words, base) : -1;
-    if (inner !== -1) emit(reading, words.slice(inner), heredocs, prefix);
+    if (base) emitWrapped(reading, words, base, heredocs, prefix);
     if (head.subs || !SHELL_INVOKER_RE.test(head.value)) return;
     readPayloads(reading, words, prefix);
     name = head.value;
@@ -253,12 +262,7 @@ function emit(reading, words, heredocs, prefix = []) {
       const written = words.find((w) => w.value.startsWith(`${bound}=`));
       assign(reading, bound, words[words.length - 1].end, written?.value.slice(bound.length + 1));
     }
-    const inner = wrappedIndex(words, name);
-    // `env X=1 cmd` gives the command X too.
-    const wrapped = inner === -1 ? [] : words.slice(1, inner).filter((w) => ASSIGNMENT_RE.test(w.value));
-    for (const word of wrapped) notePrefix(reading, word);
-    const given = [...prefix, ...wrapped.map((w) => w.value)];
-    if (inner !== -1) emit(reading, words.slice(inner), heredocs, given);
+    emitWrapped(reading, words, name, heredocs, prefix);
     if (SHELL_INVOKER_RE.test(name)) readPayloads(reading, words, prefix);
   }
   if (name === 'eval') {
