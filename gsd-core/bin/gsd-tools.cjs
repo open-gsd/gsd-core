@@ -6410,8 +6410,14 @@ function main(commandStartedAt = Date.now()) {
     // calling adapter.clear(); self-heal still happens, exactly once, at
     // whichever call site actually consumes the workstream for real.
     // #6898: the workstream store takes the resolved context, so the pointer is read from the project root from any subdirectory.
+    // #7975: help, usage, a version flag and runtime-identity read no project, so they read no session
+    // pointer. The value of --default is not a flag.
+    const noProjectFlags = [...GLOBAL_FLAGS.helpTokens, ...GLOBAL_FLAGS.rejectedTokens];
+    const readsNoProject = args.length === 0
+      || args[args[0] === 'query' ? 1 : 0] === 'runtime-identity'
+      || args.some((arg, i) => noProjectFlags.includes(arg) && args[i - 1] !== '--default');
     workstreamContext = resolveActiveWorkstream(ctx, args, process.env, {
-      getStored: peekActiveWorkstream,
+      getStored: readsNoProject ? () => null : peekActiveWorkstream,
     });
     args = workstreamContext.args;
     // Set env var so all modules (planningDir, planningPaths) auto-resolve workstream paths.
