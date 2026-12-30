@@ -113,7 +113,7 @@ You decide the questions. The seam picks the provider and caches.
 
 ### Step A — Build the input file
 
-Write `<phase_dir>/research-plan-<phase>.json` (one per phase number; `phase_dir` from init):
+Write `<phase_dir>/research-plan-<phase>.json` (one per phase number, with `phase_dir` from init):
 
 ```json
 {
