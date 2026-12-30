@@ -36,6 +36,7 @@ const shellSeam = require('./shell-command-projection.cjs') as {
   execGit: (args: string[], opts?: { cwd?: string; timeout?: number }) => SpawnResult;
   execNpm: (args: string[], opts?: { cwd?: string; timeout?: number }) => SpawnResult;
   execTool: (program: string, args: string[], opts?: { cwd?: string; timeout?: number }) => SpawnResult;
+  platformWriteSync: (filePath: string, content: string) => void;
   retryRenameSync: (fromPath: string, toPath: string) => void;
 };
 
@@ -510,10 +511,39 @@ function assertSafeId(id: string): void {
 // never valid in a real npm package spec (scope/name@version|tag|^range|~range).
 const SHELL_METACHAR_RE = /[;&|$`()<>!"'\\%\s]/;
 
-/** Reject an npm package spec that could break out of the (Windows) shell. */
+/**
+ * True for a spec that npm reads as a folder or file relative to its own folder. npm runs in a new
+ * folder (`inNpmFolder`), so such a spec would not name what the user means. The order of the tests
+ * is the one of `npm-package-arg`: a URL, then a path, then `name@spec`; `user/repo` is GitHub.
+ */
+function namesRelativeFile(pkgSpec: string): boolean {
+  const url = /^(?:git\+)?[a-z]+:/i;
+  const pathLike = /[\\/]|\.(?:tgz|tar\.gz|tar)$/i;
+  const at = pkgSpec.indexOf('@', 1);
+  const name = at > 0 ? pkgSpec.slice(0, at) : pkgSpec;
+  let spec = '';
+  if (url.test(pkgSpec) || /^[^@]+@[^:.]+\.[^:]+:.+$/.test(pkgSpec)) spec = pkgSpec;
+  else if (!name.startsWith('@') && pathLike.test(name)) spec = pkgSpec;
+  else if (at > 0) spec = pkgSpec.slice(at + 1);
+  else if (name.startsWith('.') || (pathLike.test(name) && !/^@[^\\/]+[\\/][^\\/]+$/.test(name))) spec = pkgSpec;
+  const rooted = /^(?:[\\/]|~[\\/]|[a-z]:[\\/])/i;
+  if (/^file:/i.test(spec)) return !rooted.test(spec.slice('file:'.length));
+  if (rooted.test(spec)) return false;
+  if (/^(?:\.|[a-z]:)/i.test(spec)) return true;
+  if (url.test(spec) || /^[^./@:#][^/@:#]*\/[^/@:#]+(?:#.*)?$/.test(spec)) return false;
+  return pathLike.test(spec);
+}
+
+/** Reject an npm package spec that could break out of the (Windows) shell, or that names a relative path. */
 function assertSafeNpmSpec(pkgSpec: string): void {
   if (SHELL_METACHAR_RE.test(pkgSpec)) {
     throw new Error(`Unsafe npm package spec (shell metacharacters not allowed): "${pkgSpec}"`);
+  }
+  if (namesRelativeFile(pkgSpec)) {
+    throw new Error(
+      `An npm package spec cannot name a relative folder or file: "${pkgSpec}". Give the folder as a local ` +
+      'source instead: a path that starts with ./ or ../, or an absolute path.'
+    );
   }
 }
 
@@ -1141,6 +1171,21 @@ function resolveGit(
   }
 }
 
+/**
+ * Runs `use` with a new folder as the cwd of npm, and removes the folder. npm reads the `.npmrc` of the
+ * project that it runs in, so a capability source is asked for from a folder of its own: only the
+ * configuration of the user counts. The manifest stops npm from taking a folder above as the project.
+ */
+function inNpmFolder<T>(use: (cwd: string) => T): T {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cap-npm-cwd-'));
+  try {
+    shellSeam.platformWriteSync(path.join(cwd, 'package.json'), '{}\n');
+    return use(cwd);
+  } finally {
+    try { fs.rmSync(cwd, { recursive: true, force: true }); } catch { /* best-effort */ }
+  }
+}
+
 function resolveNpm(
   parsed: ParsedSpec,
   opts: ResolveOptions,
@@ -1158,10 +1203,10 @@ function resolveNpm(
     // npm pack — creates a tarball. CRITICAL: `npm pack` runs prepack/prepare
     // lifecycle scripts by default, which would EXECUTE fetched code — so we pass
     // --ignore-scripts to guarantee copy-only. NEVER npm install.
-    const packResult = execNpm(
+    const packResult = inNpmFolder((cwd) => execNpm(
       ['pack', '--ignore-scripts', '--silent', '--pack-destination', tmpPackDir, '--', parsed.target],
-      { timeout: 60_000 }
-    );
+      { cwd, timeout: 60_000 }
+    ));
     if (packResult.exitCode !== 0) {
       throw new Error(`npm pack failed (exit ${packResult.exitCode}): ${packResult.stderr}`);
     }
@@ -1564,7 +1609,7 @@ function classifyBareGitRefRemote(
 function peekLatestVersion(
   source: string,
   opts: {
-    execOverrides?: { git?: (args: string[], o?: { timeout?: number }) => SpawnResult; npm?: (args: string[], o?: { timeout?: number }) => SpawnResult };
+    execOverrides?: { git?: (args: string[], o?: { timeout?: number }) => SpawnResult; npm?: (args: string[], o?: { cwd?: string; timeout?: number }) => SpawnResult };
   } = {},
 ): PeekResult {
   let parsed: ParsedSpec;
@@ -1638,7 +1683,7 @@ function peekLatestVersion(
         // the matching version(s). parsed.target is the npm package spec (parseSpec asserted it is free of
         // shell metacharacters) and is passed UNCHANGED — for a range npm prints every matching version,
         // for a bare name the single latest. `--` terminates options.
-        r = execNpm(['view', '--', parsed.target, 'version'], { timeout: PEEK_NPM_TIMEOUT_MS });
+        r = inNpmFolder((cwd) => execNpm(['view', '--', parsed.target, 'version'], { cwd, timeout: PEEK_NPM_TIMEOUT_MS }));
       } catch (err) {
         return { status: 'unknown', version: null, reason: `npm view error: ${(err as Error).message}` };
       }

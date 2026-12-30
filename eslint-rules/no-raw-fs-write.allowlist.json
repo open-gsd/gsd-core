@@ -25,7 +25,7 @@
   {"file":"src/capability-lock.cts","call":"writeFileSync","count":1,"reason":"exclusive create (O_EXCL), which follows no link at the name"},
   {"file":"src/capability-source.cts","call":"copyFileSync","count":1,"reason":"writes into the staging folder this process made in the temp folder"},
   {"file":"src/capability-source.cts","call":"mkdirSync","count":3,"reason":"makes a staging folder of this process in the temp folder"},
-  {"file":"src/capability-source.cts","call":"rmSync","count":7,"reason":"removes staging, lock and bundle entries that the capability store made"},
+  {"file":"src/capability-source.cts","call":"rmSync","count":8,"reason":"removes staging, lock and bundle entries that the capability store made, and the empty folder of an npm call"},
   {"file":"src/capability-source.cts","call":"writeFileSync","count":1,"reason":"writes into the staging folder this process made in the temp folder"},
   {"file":"src/commands.cts","call":"unlinkSync","count":6,"reason":"removes an entry at a name GSD made or a record GSD keeps; a removal opens no file for writing"},
   {"file":"src/config.cts","call":"rmSync","count":1,"reason":"removes an entry at a name GSD made or a record GSD keeps; a removal opens no file for writing"},
