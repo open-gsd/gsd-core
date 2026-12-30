@@ -2221,7 +2221,7 @@ The Command Routing Hub emits a structured `DispatchEvent` after every dispatch 
 
 **Which folder is the project.** `--project-dir` names the project root itself. `--cwd` and the current folder are only start points: GSD walks up from them to the project. In a linked worktree without `.planning/`, this is the project of the main checkout. If there is no project, the start folder is used, and the audit file makes `.planning/` in it.
 
-**Limit.** A command that stops with its own error report writes no audit record and no JSON line. You see only the error text. Examples: `phases list --phase 1 --phase 2`, `state get --nope` and `phase add` without a description. A command that the router refuses is recorded. Examples: the unknown subcommand in `phases bogus`, and `phase remove` without a phase number. `phase mvp-mode` and `phase tdd-applicable` write no record, also when they succeed.
+**Limit.** A command that stops with its own error report writes no audit record and no JSON line. You see only the error text. Examples: `phases list --phase 1 --phase 2`, and `phase add` without a description. A command that the router refuses is recorded. Examples: the unknown subcommand in `phases bogus`, and `phase remove` without a phase number. `phase mvp-mode` and `phase tdd-applicable` write no record, also when they succeed.
 
 ### Stderr error format
 
