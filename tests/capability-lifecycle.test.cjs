@@ -346,8 +346,12 @@ async function stoppedAtCommit(t, run) {
   stop.mock.restore();
 }
 
-/** `e` in an interrupted upgrade whose hook is in the settings file, which no `sharedEdits` names. */
-async function heldWithHook(t, first) {
+/**
+ * `e` in an interrupted upgrade whose hook is in the settings file, which no `sharedEdits` names.
+ * With `held`, recovery runs and leaves it: the first version has a hook and no consent record.
+ * Without, recovery would end it, so the operation gets the state as the stop left it.
+ */
+async function heldWithHook(t, first, held) {
   const dir = runtime();
   const opts = { runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true };
   assert.strictEqual((await lifecycle.installCapability('./e', { ...opts, ...first })).status, 'installed');
@@ -356,8 +360,8 @@ async function heldWithHook(t, first) {
   }));
   assert.deepStrictEqual(readLedgerEntry(dir, 'e').sharedEdits, []);
   assert.strictEqual(readSettings(dir).hooks.PostToolUse.length, 1);
-  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
-  assert.ok(readLedgerEntry(dir, 'e')._pending, report.warnings.join('\n'));
+  if (held) assert.strictEqual(lifecycle.reconcileCapabilities({ runtimeDir: dir }).warnings.length, 1);
+  assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent is there');
   return dir;
 }
 
@@ -365,9 +369,9 @@ const nextCap = () => ({
   hostVersion: '1.6.0', _resolve: fakeResolve(declarativeCap('e', '3.0.0')),
 });
 
-for (const [name, first] of [
-  ['the first version had no hook', () => ({ sharedFiles: ['settings.json'], _resolve: fakeResolve(declarativeCap('e')) })],
-  ['the install named no shared file', () => ({ _resolve: fakeResolve(execCap('e', '1.0.0')) })],
+for (const [name, first, held] of [
+  ['the first version had no hook', () => ({ sharedFiles: ['settings.json'], _resolve: fakeResolve(declarativeCap('e')) }), false],
+  ['the install named no shared file', () => ({ _resolve: fakeResolve(execCap('e', '1.0.0')) }), true],
 ]) {
   for (const [verb, run] of [
     ['remove', async (dir) => lifecycle.removeCapability('e', { runtimeDir: dir })],
@@ -375,7 +379,7 @@ for (const [name, first] of [
     ['upgrade', (dir) => lifecycle.upgradeCapability('./e', { ...nextCap(), runtimeDir: dir })],
   ]) {
     test(`${verb} of a held entry takes its hook out of the settings file: ${name}`, async (t) => {
-      const dir = await heldWithHook(t, first());
+      const dir = await heldWithHook(t, first(), held);
 
       const result = await run(dir);
 
@@ -386,7 +390,7 @@ for (const [name, first] of [
 
   for (const [verb, run] of [['install', lifecycle.installCapability], ['upgrade', lifecycle.upgradeCapability]]) {
     test(`an ${verb} that stops again still names the settings file: ${name}`, async (t) => {
-      const dir = await heldWithHook(t, first());
+      const dir = await heldWithHook(t, first(), held);
 
       await stoppedAtCommit(t, () => run('./e', { ...nextCap(), runtimeDir: dir }));
 
@@ -497,12 +501,13 @@ for (const [name, scope] of [['global', 'global'], ['project', 'project']]) {
     // A consent record lets the project scope reach the check of the shared file.
     const home = runtime();
     require('../gsd-core/bin/lib/capability-consent.cjs').recordProjectConsent({
-      gsdHome: home, projectRoot: dir, id: 'e',
-      bundleDir: path.join(dir, '.gsd', 'capabilities', 'e.upgrading-1-1'),
+      gsdHome: home, projectRoot: fs.realpathSync(dir), id: 'e', integrity: '', disclosureSignature: 's',
+      contentHash: installedContentHash(dir, 'e.upgrading-1-1'), source: 's',
     });
 
     const [warning] = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope, consentStoreDir: home }).warnings;
 
+    assert.ok(warning.includes('s.json holds no JSON object'), warning);
     assert.ok(warning.includes(`gsd_exec capability install <spec> --scope ${scope} --shared-file s.json`), warning);
     assert.ok(warning.includes(`gsd_exec capability remove e --scope ${scope}`), warning);
   });
