@@ -45,6 +45,7 @@ The guard does not follow these forms:
 - The decompressors that `rg -z` starts under an exemption.
 - A zsh group that is only a part of a span body. Only zsh runs this form.
 - Some forms that only zsh runs, after a quoted expansion that bash and dash reject. Examples are a `case` pattern or a heredoc in a span body. Others are a span after an argument with `=` and a backtick body that starts on its next line.
+- One form is the exception to "only zsh", because bash also runs it. In a span, `case` or `esac` can be a pattern or a function name. A span can also hold an empty `case ... in esac`. Such a span can hide the start of the next argument with `=`. The guard then reads this argument as an assignment.
 
 Git configuration and the commands Git and other launchers run get the same bounded shell analysis (#5045, #5492), also behind a shell keyword, a wrapper such as `noglob` or a subscripted assignment (#5779):
 
