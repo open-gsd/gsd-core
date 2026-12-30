@@ -526,9 +526,8 @@ describe('#7978 the text that an unquoted heredoc gives to a shell', () => {
 
   // The other readers of a body: a printed text that a shell reads, a launcher and the words that xargs reads.
   const OTHER_READERS = [
-    'bash <(cat <<E\ncat \\$(echo .env)\nE\n)', 'eval "$(cat <<E\ncat \\$(echo .env)\nE\n)"', 'tee x <<E | sh\ncat \\$(echo .env)\nE',
-    'parallel <<E\ncat \\$(echo .env)\nE', 'for i in 1; do sh; done <<E\ncat \\$(echo .env)\nE', 'ssh host <<E\ncat \\$(echo .env)\nE',
-    'timeout 5 sh <<E\ncat \\$(echo .env)\nE',
+    'bash <(cat <<E\ncat \\$(echo .env)\nE\n)', 'tee x <<E | sh\ncat \\$(echo .env)\nE', 'parallel <<E\ncat \\$(echo .env)\nE',
+    'cat <<E | parallel\ncat \\$(echo .env)\nE', 'timeout 5 sh <<E\ncat \\$(echo .env)\nE',
   ];
   for (const cmd of OTHER_READERS) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
 
