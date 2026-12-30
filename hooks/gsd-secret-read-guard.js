@@ -249,8 +249,8 @@
 //   fills each span that a scan from its own `$(` or backtick closes, also in a
 //   quote, a comment or a heredoc, writes the text as an unquoted word, and is
 //   judged after the first where the two differ. A span directly after `NAME=`
-//   is one word there, with `_` for each character that could end a word or a
-//   quote. An escaped `\$(` is text in the command where it stands. A shell
+//   is one word there, with `_` for each character that is not an ASCII letter,
+//   a digit or one of `_ . / @ : = , % + -`. An escaped `\$(` is text in the command where it stands. A shell
 //   that gets the text of an unquoted heredoc reads it one escape level later,
 //   and so does the guard (heredocTexts). A fill changes
 //   no verdict of the command as written; one that cannot finish makes a

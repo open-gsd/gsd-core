@@ -22,7 +22,7 @@ The secret-read guard also applies these rules (#7978):
 - The guard fills the spans two times. The first fill follows the quotes, comments and heredocs of the command.
 - The second fill does not read the text before a span. It also fills a span in single quotes, in a comment or in a heredoc. Thus `cat '$(echo .env)'` is blocked, as `cat '.env'` is.
 - The second fill writes a printed text as an unquoted word.
-- A span directly after `NAME=` is one word in the second fill. An underscore replaces each character that could end a word or a quote.
+- A span directly after `NAME=` is one word in the second fill. `_` replaces each character that is not a letter, a digit or one of `_ . / @ : = , % + -`.
 - An escaped `\$(` is text in the command where it stands. The second fill does not read it as a span.
 - A shell that gets the text of an unquoted heredoc reads it one escape level later. The guard reads that text too, so `cat \$(echo .env)` there is blocked.
 - The guard checks the second text when it is different from the first.
