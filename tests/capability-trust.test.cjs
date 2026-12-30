@@ -1119,7 +1119,7 @@ test('#7971: cwd, url, the lane hosts and the probe program are shown complete',
     },
   }, () => long('https://r/'));
   has(lane, `    - s -> [openai-http] review.host => ${long('https://r/')}`);
-  has(lane, `        fallback destination declared by this capability: ${long('https://d/')}`);
+  has(lane, `        fallback destination declared by this capability: ${long('https://d/')} (defaultHost)`);
   has(lane, `        probes for the presence of: ${long('/p/')} (no process is started)`);
 });
 
@@ -1268,7 +1268,7 @@ test('#7971: the lane text shows the full URL of the request', () => {
   const has = (lines, line) => assert.ok(lines.includes(line), `${line}\n${lines.join('\n')}`);
   has(renderLines(lane('/api/chat', 'http://d:1/'), () => 'https://r'), '        request URL: https://r/api/chat');
   has(renderLines(lane(undefined, 'http://d:1/'), () => 'https://r'), '        request URL: https://r/v1/chat/completions');
-  has(renderLines(lane('/api/chat', 'http://d:1/')), '        request URL with the fallback: http://d:1/api/chat');
+  has(renderLines(lane('/api/chat', 'http://d:1/'), () => ''), '        request URL with the fallback: http://d:1/api/chat');
   has(renderLines(lane('/api/chat', undefined)), '        request path: /api/chat');
 });
 
@@ -1332,7 +1332,7 @@ test('#7971: a newline and the text of its escape give different text', () => {
     shows(url(value), `    - s -> [http] ${text}`);
     shows(cwd(value), `        cwd: ${text}`);
     shows(lane(value), `    - s -> [openai-http] review.host => https://r/`, () => 'https://r/');
-    shows(lane(value), `        fallback destination declared by this capability: ${text}`, () => 'https://r/');
+    shows(lane(value), `        fallback destination declared by this capability: ${text} (defaultHost)`, () => 'https://r/');
     shows(lane('https://d/'), `    - s -> [openai-http] review.host => ${text}`, () => value);
   }
   // A backslash before an escaped character cannot make the escape look like quoted text.
@@ -1498,9 +1498,93 @@ test('#7971: the declared entry of each config key that a reviewer lane names is
   assert.strictEqual(changed(probe, { ...probe, config: { 's.probe_host': configEntry('http://two.test:2') } }), true);
 });
 
-test('#7971: the declared default of a host key is the fallback, with no user name or password', () => {
-  const lines = renderLines({ ...KEYED_LANE_7971, config: { 's.host': configEntry('http://user:pw@entry.test:2') } });
+const USERINFO_NOTE_LINE_7971 = '        the user name and password in the configured URL are not shown';
+
+test('#7971: the default that the resolver gives is the fallback, with no user name or password', () => {
+  const secret = 'http://user:pw@entry.test:2';
+  const manifest = { ...KEYED_LANE_7971, config: { 's.host': configEntry(secret) } };
+  const lines = renderLines(manifest, () => ({ host: '', keyDefault: secret }));
   assert.ok(lines.includes('        setting: s.host (default: http://entry.test:2)'), lines.join('\n'));
+  assert.ok(lines.includes('        fallback destination: http://entry.test:2 (the default of the key)'), lines.join('\n'));
   assert.ok(lines.includes('        request URL with the fallback: http://entry.test:2/v1/chat'), lines.join('\n'));
+  assert.strictEqual(lines.filter((line) => line === USERINFO_NOTE_LINE_7971).length, 1, lines.join('\n'));
   assert.ok(lines.every((line) => !line.includes('user:pw')), lines.join('\n'));
+});
+
+test('#7971: each shown default of a host has the note about a removed user name and password', () => {
+  const secret = 'http://user:pw@entry.test:2';
+  const defaultHost = {
+    ...KEYED_LANE_7971,
+    reviewer: { slug: 's', transport: 'openai-http', invoke: { hostConfigKey: 's.host', defaultHost: secret } },
+  };
+  const setting = { ...KEYED_LANE_7971, config: { 's.host': configEntry(secret) } };
+  for (const manifest of [defaultHost, setting]) {
+    const lines = renderLines(manifest);
+    assert.strictEqual(lines.filter((line) => line === USERINFO_NOTE_LINE_7971).length, 1, lines.join('\n'));
+    assert.ok(lines.every((line) => !line.includes('user:pw')), lines.join('\n'));
+  }
+});
+
+test('#7971: with no resolver the lane text shows defaultHost and no URL', () => {
+  const lines = renderLines({
+    ...KEYED_LANE_7971,
+    reviewer: {
+      ...KEYED_LANE_7971.reviewer,
+      probe: { kind: 'http-reachable', hostConfigKey: 's.host', path: '/up' },
+    },
+    config: { 's.host': configEntry('http://entry.test:2') },
+  });
+  assert.ok(lines.includes('        fallback destination declared by this capability: http://localhost:11434 (defaultHost)'), lines.join('\n'));
+  assert.ok(lines.includes('        setting: s.host (default: http://entry.test:2)'), lines.join('\n'));
+  assert.ok(!lines.some((line) => /request URL|GET http/.test(line)), lines.join('\n'));
+});
+
+test('#7971: a host key with no declared entry is marked', () => {
+  const invoke = { id: 'x', reviewer: { slug: 's', transport: 'openai-http', invoke: { hostConfigKey: 's.host' } } };
+  const probe = {
+    id: 'x',
+    reviewer: {
+      slug: 's', transport: 'spawn', invoke: { binary: 's-cli' },
+      probe: { kind: 'http-reachable', hostConfigKey: 's.host', path: '/up' },
+    },
+  };
+  for (const manifest of [invoke, probe]) {
+    assert.deepStrictEqual(surfaceRows(manifest), [row('lane', 'undeclared', undefined, { name: 's.host' })]);
+    const lines = renderLines(manifest);
+    assert.ok(lines.includes('        setting: s.host (not declared by this capability)'), lines.join('\n'));
+    assert.deepStrictEqual(surfaceRows({ ...manifest, config: { 's.host': configEntry('') } }),
+      [row('lane', 'setting', '', { name: 's.host' })]);
+  }
+});
+
+test('#7971: the overlap search runs again from each name that it takes', () => {
+  const entry = configEntry(false);
+  const config = { 's.c': entry, s: entry, 's.host': entry, t: entry };
+  const base = { id: 'x', config, gates: [commandGate('true', { when: 's.c' })] };
+  assert.deepStrictEqual(surfaceRows(base).filter((r) => r.field === 'related'), [
+    row('gate', 'related', false, { name: 's' }),
+    row('gate', 'related', false, { name: 's.host' }),
+  ]);
+  assert.strictEqual(changed(base, { ...base, config: { ...config, 's.host': configEntry(true) } }), true);
+  assert.strictEqual(changed(base, { ...base, config: { ...config, t: configEntry(true) } }), false);
+});
+
+test('#7971: each row of a gate command or a resolver that is not in the header gives one line', () => {
+  const config = { 'a.on': configEntry(true), 'a.when': configEntry(true), 'a.point': configEntry('verify:pre'), a: configEntry(true) };
+  const gate = commandGate('true', {
+    when: 'a.when', pointFrom: 'a.point', note: 'n',
+    check: { predicate: { kind: 'command-exit-zero', command: 'true', timeout: 5, extra: 'e' }, more: 'm' },
+  });
+  const manifest = {
+    id: 'x', activationKey: 'a.on', config, gates: [gate, gate],
+    taskContentResolver: { ...resolverBody({ timeoutMs: 5, note: 'n' }), extra: 'e' },
+  };
+  const rows = surfaceRows(manifest);
+  for (const field of ['point', 'when', 'command', 'blocking', 'onError', 'runsWhen', 'related', 'timeout', 'other', 'activationKey', 'trackerPrefix', 'binary', 'args']) {
+    assert.ok(rows.some((r) => r.field === field), field);
+  }
+  const header = ['point', 'when', 'command', 'trackerPrefix', 'binary', 'args'];
+  const items = 3;
+  // The intro line, one line for each of the two parts, one header line for each item.
+  assert.strictEqual(renderLines(manifest).length, 1 + 2 + items + rows.filter((r) => !header.includes(r.field)).length);
 });
