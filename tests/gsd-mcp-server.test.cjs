@@ -103,7 +103,9 @@ test('tools/call: spawn guard positive control intercepts a valid dispatch (#532
     params: { name: 'gsd_invoke_command', arguments: { family: 'config-path' } },
   });
   assert.notEqual(res.result.isError, true);
-  assert.equal(spawn.mock.callCount(), 1, 'the mock must observe a valid command dispatch');
+  // The server also asks git for the project folder (#7949); only a start of the CLI is a dispatch.
+  const dispatches = spawn.mock.calls.filter((call) => call.arguments[0] === process.execPath);
+  assert.equal(dispatches.length, 1, 'the mock must observe a valid command dispatch');
 });
 
 test('tools/call: a supplied non-string subcommand never dispatches (#5325 property)', async (t) => {
