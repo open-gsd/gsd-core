@@ -99,6 +99,11 @@ const SMOKE = Object.freeze({
   ENTRYPOINT_UNRESOLVED: 'entrypoint_unresolved',
 });
 
+/** `details.cause` of a failure that has one code but more than one possible cause. */
+const SMOKE_CAUSE = Object.freeze({
+  PACKAGE_NOT_IN_PREFIX: 'package_not_in_prefix',
+});
+
 // ---------------------------------------------------------------------------
 // Exported helper: binInvocation
 // ---------------------------------------------------------------------------
@@ -503,7 +508,11 @@ function runSmoke({
     if (!fs.existsSync(installed)) {
       return {
         code: SMOKE.INSTALL_FAILED,
-        details: { ...details, reason: `reuseInstalledPrefix: no installed package at ${installed}` },
+        details: {
+          ...details,
+          cause: SMOKE_CAUSE.PACKAGE_NOT_IN_PREFIX,
+          reason: `reuseInstalledPrefix: no installed package at ${installed}`,
+        },
       };
     }
   } else {
@@ -907,6 +916,7 @@ function cleanup(...dirs) {
 
 module.exports = {
   SMOKE,
+  SMOKE_CAUSE,
   runSmoke,
   withNpmLog,
   binInvocation,
