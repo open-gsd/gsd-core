@@ -28,7 +28,6 @@ const EXTERNAL = Object.freeze({
   // GSD's own entry points
   gsd_run: plain,
   gsd_exec: plain,
-  'gsd-tools': plain,
   // POSIX and coreutils tools present on Linux, macOS and Git Bash
   ...rows([
     'awk', 'basename', 'bash', 'cat', 'cksum', 'cmp', 'cp', 'cut', 'date', 'dirname', 'head', 'ls',
