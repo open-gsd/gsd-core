@@ -1573,11 +1573,11 @@ test('#7971: each row of a gate command or a resolver that is not in the header 
   const config = { 'a.on': configEntry(true), 'a.when': configEntry(true), 'a.point': configEntry('verify:pre'), a: configEntry(true) };
   const gate = commandGate('true', {
     when: 'a.when', pointFrom: 'a.point', note: 'n',
-    check: { predicate: { kind: 'command-exit-zero', command: 'true', timeout: 5, extra: 'e' }, more: 'm' },
+    check: { predicate: { kind: 'command-exit-zero', command: 'true', timeout: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS, extra: 'e' }, more: 'm' },
   });
   const manifest = {
     id: 'x', activationKey: 'a.on', config, gates: [gate, gate],
-    taskContentResolver: { ...resolverBody({ timeoutMs: 5, note: 'n' }), extra: 'e' },
+    taskContentResolver: { ...resolverBody({ timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS, note: 'n' }), extra: 'e' },
   };
   const rows = surfaceRows(manifest);
   for (const field of ['point', 'when', 'command', 'blocking', 'onError', 'runsWhen', 'related', 'timeout', 'other', 'activationKey', 'trackerPrefix', 'binary', 'args']) {
