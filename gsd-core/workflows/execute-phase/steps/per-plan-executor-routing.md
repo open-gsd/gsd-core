@@ -42,6 +42,7 @@ Set `plan_id` to this plan's `id` from the `phase-plan-index` JSON, in each bloc
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 # One resolution from the plan on disk: the routing toggle (workflow.agent_hint_routing, default
 # on), the plan's own agent_hint and the installed-agent check, the same one the dispatch-isolation
 # record uses. stderr stays visible: a refused GSD-role hint prints its warning there (stdout is the name only).

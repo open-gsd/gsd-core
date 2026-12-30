@@ -63,6 +63,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 # is excluded from staging ONLY when commit_docs is false — otherwise this path is
 # byte-identical to an unconditional `git add -A`, unchanged from before #3585.
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 if [ "$COMMIT_DOCS" = "false" ]; then
   git add -A -- ':!.planning'

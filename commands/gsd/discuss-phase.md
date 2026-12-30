@@ -51,6 +51,7 @@ Context files are resolved inside the workflow using `init phase-op` and roadmap
 <process>
 **Mode routing:**
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 DISCUSS_MODE=$(gsd_run query config-get workflow.discuss_mode --raw 2>/dev/null || echo "discuss")
 ```
 

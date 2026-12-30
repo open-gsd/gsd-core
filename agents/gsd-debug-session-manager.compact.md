@@ -125,6 +125,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Resolve the debugger model before spawning:
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 debugger_model=$(gsd_run query resolve-model gsd-debugger ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null | jq -r '.model' 2>/dev/null || true)
 ```
 

@@ -75,6 +75,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 CROSS_AI_ENABLED=$(gsd_run query config-get workflow.cross_ai_execution --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
 CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "300")

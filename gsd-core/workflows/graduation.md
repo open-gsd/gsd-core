@@ -24,6 +24,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
 GRADUATION_ENABLED=$(gsd_run query config-get features.graduation --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 GRADUATION_WINDOW=$(gsd_run query config-get features.graduation_window --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "5")
