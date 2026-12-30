@@ -382,21 +382,26 @@ Then inform the user:
 </step>
 
 <step name="run_update">
-Run the update using the install type detected in step 1:
+Run the update using the runtime and the install type (`LOCAL` or `GLOBAL`) from step 1.
 
-Build runtime flag from step 1:
+npm reads the `.npmrc` of the folder that it starts in. Thus npm gets the package in a new folder, never in the project. The installer of that folder then runs in the project.
+
 ```bash
 RUNTIME_FLAG="--$TARGET_RUNTIME"
-```
+case "$INSTALL_SCOPE" in
+  LOCAL) SCOPE_FLAG="--local" ;;
+  GLOBAL) SCOPE_FLAG="--global" ;;
+  *) echo "Unknown install type: $INSTALL_SCOPE" >&2; exit 1 ;;
+esac
 
-**If LOCAL install:**
-```bash
-npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core "$RUNTIME_FLAG" --local
-```
-
-**If GLOBAL install:**
-```bash
-npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core "$RUNTIME_FLAG" --global
+(
+  PKG_DIR="$(mktemp -d)" || exit
+  trap 'rm -rf "$PKG_DIR"' EXIT
+  trap 'exit 130' HUP INT TERM
+  printf '{}\n' > "$PKG_DIR/package.json" || exit
+  (cd "$PKG_DIR" && npm install --workspaces=false --ignore-scripts --no-audit --no-fund "@opengsd/gsd-core@$TAG" </dev/null) || exit
+  node "$PKG_DIR/node_modules/@opengsd/gsd-core/bin/install.js" "$RUNTIME_FLAG" "$SCOPE_FLAG"
+)
 ```
 
 Capture output. If install fails, show error and exit.
