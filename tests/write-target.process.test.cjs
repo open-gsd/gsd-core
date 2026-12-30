@@ -1192,7 +1192,7 @@ describe('#7875 the default run folder, a linked agents folder and the text of a
       const box = sandbox();
 
       assertRefused(run(box, call, TOOLS), name);
-      assertRefused(run(box, [...call, '--run-dir='], TOOLS), `${name} with an empty flag`);
+      assertRefused(run(box, [...call, '--run-dir', ''], TOOLS), `${name} with an empty flag`);
       // Control: a run folder in the temp folder is not refused.
       const inTemp = run(box, [...call, '--run-dir', box.tmp], TOOLS);
       assert.ok(!inTemp.stderr.includes('gsd_exec'), inTemp.stderr);
