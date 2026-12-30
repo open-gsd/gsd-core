@@ -74,8 +74,14 @@ server configuration names it in `GSD_MCP_PLANNING_STORE`:
 
 The value must be the full path of the folder that `.planning` links to. A
 relative path, a parent folder and a folder in the store do not count. Put the
-setting in the server configuration, and then start the server again. If your
-host uses a different key for environment variables, use that key.
+setting in the server configuration, and then start the server again. OpenCode
+and Kilo name the key `environment`, not `env`, as
+[OpenCode / Kilo entry shape](#opencode--kilo-entry-shape) shows. If your host
+uses a different key for environment variables, use that key.
+
+The two state tools check `<cwd>/.planning`. `gsd_invoke_command` checks the
+project folder that the command line finds. That folder can be above `cwd`, or
+it can be the main checkout of a linked worktree.
 
 Without the setting, each of the three tools returns a tool error that names
 the variable. The `gsd-tools` command line does not read the variable. A
@@ -98,6 +104,13 @@ OpenCode (and Kilo, which shares OpenCode's config schema) use a
     }
   }
 }
+```
+
+For [a planning store outside the project](#a-planning-store-outside-the-project),
+add this key to the `gsd` entry:
+
+```jsonc
+"environment": { "GSD_MCP_PLANNING_STORE": "/abs/path/to/your/planning-store" }
 ```
 
 ## 2. Restart the host
@@ -203,6 +216,9 @@ rather than a real marker.
   shows. If the variable is set, examine its value. It must be the full path of
   the folder that `.planning` links to, and that folder must be there. Then start
   the server again.
+- **A tool says that "The .planning entry of this project does not resolve to a
+  folder"** — `.planning` is a link that the server cannot follow. Make sure
+  that the folder is there and that the server can read it.
 - **The host lists no GSD tools** — confirm the server starts in isolation:
   `npx @opengsd/gsd-core gsd-mcp-server` then send an `initialize` request on
   stdin; it writes a `protocolVersion` response and exits on EOF.
