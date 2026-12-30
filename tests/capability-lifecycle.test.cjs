@@ -3108,7 +3108,7 @@ test('#7971: a config file that is not valid JSON does not stop the install and 
 // until it has consent for its content, so the lookup reads the staged manifest.
 const ACME_ID = 'acme-reviewer';
 const ACME_SLUG = 'gemma_box';
-function acmeCap({ entryDefault = '', version = '1.0.0', args = [] } = {}) {
+function acmeCap({ entryDefault = '', version = '1.0.0', path: requestPath = '/v1/chat/completions' } = {}) {
   return {
     id: ACME_ID, role: 'reviewer', version, title: 'Acme', description: `test capability ${version}`,
     tier: 'full', requires: [], engines: { gsd: '>=1.0.0' },
@@ -3116,8 +3116,8 @@ function acmeCap({ entryDefault = '', version = '1.0.0', args = [] } = {}) {
       slug: ACME_SLUG, flags: ['--gemma-box'], transport: 'openai-http',
       probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: '/v1/models', timeoutMs: 2000 },
       invoke: {
-        hostConfigKey: 'review.acme_host', defaultHost: 'http://localhost:11434', path: '/v1/chat/completions',
-        effortChannel: 'none', modelDiscovery: 'none', args,
+        hostConfigKey: 'review.acme_host', defaultHost: 'http://localhost:11434', path: requestPath,
+        effortChannel: 'none', modelDiscovery: 'none',
       },
       timeoutFloorMs: 120000, emptyOutput: 'stub-with-stderr', reviewsSection: 'Acme',
       evidenceClass: 'source-grounded', requiresBinaries: [], handler: 'openai-compatible', promptBudgetKey: null,
@@ -3182,7 +3182,7 @@ for (const row of [
     bound();
     assert.strictEqual(await step('installCapability', acmeCap({ entryDefault: row.entryDefault, version: '1.1.0' }), { consentGranted: true }), 'installed');
     bound();
-    const next = acmeCap({ entryDefault: row.entryDefault, version: '2.0.0', args: ['--changed'] });
+    const next = acmeCap({ entryDefault: row.entryDefault, version: '2.0.0', path: '/v2/chat/completions' });
     assert.strictEqual(await step('upgradeCapability', next), 'aborted');
     assert.strictEqual(await step('upgradeCapability', next, { consentGranted: true }), 'upgraded');
     bound();
@@ -3279,7 +3279,10 @@ test('#7971: both run paths find the consent record by the capability id, not by
   );
   const invoke = run(['invoke', '--slug', ACME_SLUG]);
   assert.strictEqual(JSON.parse(invoke.stdout.trim()).reason, 'egress_host_changed', invoke.stdout + invoke.stderr);
-  const step = run(['dispatch-step', '--explicit', ACME_SLUG, '--cap-id', 'code-review', '--point', 'execute:post']);
+  const step = run([
+    'dispatch-step', '--explicit', ACME_SLUG, '--cap-id', 'code-review', '--point', 'execute:post',
+    '--depth', 'standard', '--base-sha', '0'.repeat(40),
+  ]);
   assert.ok(step.stdout.includes('egress_host_changed'), step.stdout + step.stderr);
 });
 
