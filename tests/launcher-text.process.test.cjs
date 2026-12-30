@@ -26,7 +26,8 @@ after(() => cleanup(root));
 
 /** A folder that holds both stubs below `segment`, and the reference of an install there. */
 function install(segment) {
-    const prefix = `${path.join(root, segment)}/`;
+    // The installer writes `/` on every OS.
+    const prefix = `${path.join(root, segment).replace(/\\/g, '/')}/`;
     const binDir = path.join(prefix, 'gsd-core', 'bin');
     fs.mkdirSync(binDir, { recursive: true });
     for (const name of ['gsd_run', 'gsd_exec']) fs.writeFileSync(path.join(binDir, name), STUB, { mode: 0o755 });
@@ -47,6 +48,14 @@ function bash(script) {
 
 /** The shell code of a named shell block. */
 const block = (code, reference) => nameLaunchers(`\`\`\`bash\n${code}\n\`\`\`\n`, reference).split('\n').slice(1, -2).join('\n');
+
+// No skip: on Windows this is a drive-letter path that Git Bash has to read.
+describe('bash runs the launcher of a folder name that every OS takes (B8)', () => {
+    test('a call', () => {
+        const { reference } = install("a b $x `y 'q (z) & é");
+        assert.strictEqual(bash(block('gsd_run query x', reference)), 'gsd_run\nquery\nx\n');
+    });
+});
 
 describe('bash reads each context (B1 to B4, B8, B12)', { skip }, () => {
     const CASES = [
