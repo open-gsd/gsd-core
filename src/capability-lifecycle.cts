@@ -269,12 +269,27 @@ function linkInStore(runtimeDir: string, ...names: string[]): string | null {
 }
 
 /**
- * True where the link checks of a capability store apply: a repository chooses the content of a
- * project. The global store is the user's own, and a user can reach it through a link. A missing
- * scope counts as a project.
+ * True where a repository chooses the content of the capability store: a project. There the link
+ * checks and the consent checks apply. The global store is the user's own, and a user can reach it
+ * through a link. A missing scope counts as a project.
  */
-function linkChecksApply(scope: 'global' | 'project' | undefined): boolean {
+function isProjectScope(scope: 'global' | 'project' | undefined): boolean {
   return (scope ?? 'project') !== 'global';
+}
+
+/** True when this machine holds the consent of the user to exactly the bundle at `bundleDir`. */
+function consentedBundle(opts: Pick<LifecycleOptions, 'runtimeDir' | 'consentStoreDir'>, id: string, bundleDir: string): boolean {
+  if (!opts.consentStoreDir) return false;
+  try {
+    return consentMod.hasProjectConsent({
+      gsdHome: opts.consentStoreDir,
+      projectRoot: projectRootMod.consentProjectRoot(opts.runtimeDir),
+      id,
+      contentHash: consentMod.bundleContentHash(bundleDir), // as the loader computes it
+    });
+  } catch {
+    return false; // a bundle that cannot be hashed matches no record
+  }
 }
 
 /** The message for a link in a project store: what it is, the way out, and `outcome`. */
@@ -1160,7 +1175,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
     return { status: 'blocked', blockReasons: [(err as Error).message] };
   }
 
-  const linkedStaging = linkChecksApply(opts.scope) ? linkInStore(runtimeDir, '.staging') : null;
+  const linkedStaging = isProjectScope(opts.scope) ? linkInStore(runtimeDir, '.staging') : null;
   if (linkedStaging !== null) return { status: 'blocked', blockReasons: [linkRefusal(linkedStaging, 'Nothing was installed.')] };
 
   // Resolve copy-only into staging (do NOT promote — trust gate decides first).
@@ -1205,7 +1220,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
       return { status: 'blocked', id: resolved.id, blockReasons: [`"${resolved.id}" is a first-party capability id and cannot be overridden by a third-party overlay`] };
     }
     // The promotion renames and deletes in the folder of this id.
-    const linked = linkChecksApply(opts.scope) ? linkInStore(runtimeDir, resolved.id) : null;
+    const linked = isProjectScope(opts.scope) ? linkInStore(runtimeDir, resolved.id) : null;
     if (linked !== null) {
       return { status: 'blocked', id: resolved.id, blockReasons: [linkRefusal(linked, 'Nothing was installed.')] };
     }
@@ -1367,7 +1382,7 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     return { status: 'blocked', blockReasons: [(err as Error).message] };
   }
 
-  const linkedStaging = linkChecksApply(opts.scope) ? linkInStore(runtimeDir, '.staging') : null;
+  const linkedStaging = isProjectScope(opts.scope) ? linkInStore(runtimeDir, '.staging') : null;
   if (linkedStaging !== null) return { status: 'blocked', blockReasons: [linkRefusal(linkedStaging, 'Nothing was updated.')] };
 
   const resolve = opts._resolve ?? sourceMod.resolveCapabilitySource;
@@ -1402,7 +1417,7 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       return { status: 'blocked', id: resolved.id, blockReasons: [`capability id "${resolved.id}" is unsafe (prototype-pollution key or invalid kebab-case); refusing to upgrade`] };
     }
     // The swap renames and deletes in the folder of this id.
-    const linked = linkChecksApply(opts.scope) ? linkInStore(runtimeDir, resolved.id) : null;
+    const linked = isProjectScope(opts.scope) ? linkInStore(runtimeDir, resolved.id) : null;
     if (linked !== null) {
       return { status: 'blocked', id: resolved.id, blockReasons: [linkRefusal(linked, 'Nothing was updated.')] };
     }
@@ -1439,11 +1454,17 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       return { status: 'blocked', disclosure: verdict.disclosure, blockReasons: verdict.blockReasons };
     }
 
-    // Re-consent only when the executable surface set changed between versions.
+    // Re-consent when the executable surface set changed between versions. In a project the bundle on
+    // disk can be from the repository, so an unchanged set counts only with the consent of this
+    // machine to that bundle. A version without an executable surface asks nothing, as at install.
     const finalDir = capDir(runtimeDir, resolved.id);
     const oldManifest = readManifest(finalDir) ?? {};
     const oldDisclosure = trustMod.discloseExecutableSurfaces(oldManifest);
-    if (trustMod.executableSetChanged(oldDisclosure, verdict.disclosure) && !consentGranted) {
+    const changed = trustMod.executableSetChanged(oldDisclosure, verdict.disclosure);
+    const asks = isProjectScope(opts.scope)
+      ? verdict.requiresConsent && (changed || !consentedBundle(opts, resolved.id, finalDir))
+      : changed;
+    if (asks && !consentGranted) {
       return { status: 'aborted', disclosure: verdict.disclosure, requiresConsent: true };
     }
 
@@ -1561,7 +1582,7 @@ function removalRefusal(id: string, files: unknown, opts: LifecycleOptions): str
   if (path.dirname(own) !== path.resolve(capabilitiesRoot(runtimeDir)) || foreign.length > 0) {
     return `the ledger entry names a place outside ${own}: ${foreign.join(', ') || id}. Nothing was removed.`;
   }
-  if (!linkChecksApply(scope)) return null;
+  if (!isProjectScope(scope)) return null;
   // The folder of the capability, and each folder on the way to a recorded path below it. The last
   // part of a recorded path may be a link, which the removal unlinks.
   const parents = (Array.isArray(files) ? files : [])
@@ -1773,21 +1794,6 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
     } catch { /* best-effort — a consent-store IO error must never abort crash recovery */ }
   };
 
-  /** True when this machine holds the consent of the user to exactly the bundle at `bundleDir`. */
-  const consentedBundle = (id: string, bundleDir: string): boolean => {
-    if (!opts.consentStoreDir) return false;
-    try {
-      return consentMod.hasProjectConsent({
-        gsdHome: opts.consentStoreDir,
-        projectRoot: projectRootMod.consentProjectRoot(runtimeDir),
-        id,
-        contentHash: consentMod.bundleContentHash(bundleDir), // as the loader computes it
-      });
-    } catch {
-      return false; // a bundle that cannot be hashed matches no record
-    }
-  };
-
   /**
    * Why recovery must leave an interrupted upgrade as it is, or null. `bundleDir` is the bundle that
    * recovery would leave in place. In a project that bundle and the ledger come from the repository,
@@ -1798,7 +1804,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
     const manifest = readManifest(bundleDir) ?? {};
     const declared = [manifest['hooks'], manifest['mcpServers']]
       .some((v) => v !== null && typeof v === 'object' && Object.keys(v).length > 0);
-    if (declared && linkChecksApply(opts.scope) && !consentedBundle(id, bundleDir)) {
+    if (declared && isProjectScope(opts.scope) && !consentedBundle(opts, id, bundleDir)) {
       return `this machine has no consent record for the bundle at ${bundleDir}. ` +
         `Run gsd_exec capability install again, or remove the capability.`;
     }
@@ -1831,7 +1837,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
 
   // Recovery renames and removes entries of the store, so in a project it acts only on a store that
   // is reached without a link.
-  const checkLinks = linkChecksApply(opts.scope);
+  const checkLinks = isProjectScope(opts.scope);
   const link = checkLinks ? linkInStore(runtimeDir, '.staging') : null;
   if (link !== null) {
     report.warnings.push(
