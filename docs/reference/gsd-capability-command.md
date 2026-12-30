@@ -1,6 +1,6 @@
 # `gsd capability` Command Reference
 
-> **CLI form:** `gsd capability`. Use `gsd_exec capability` for `install` and `update` (see [the two launchers](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec))
+> **CLI form:** `gsd capability`. For `install` and `update`, use `gsd_exec capability`. Use it also to `remove` a capability with hooks in a settings file. See [the two launchers](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec).
 > **Canonical ADR:** [ADR-1244](../adr/1244-capability-ecosystem.md)
 > **See also:** [Capability Manifest Reference](capability-manifest.md) · [How to develop a capability](../how-to/develop-a-capability.md) · [The capability trust model](../explanation/capability-trust-model.md)
 
@@ -97,6 +97,8 @@ In a project, a version with executable parts also needs `--yes` in two more cas
 ```
 gsd capability remove <id> [--purge-data] [--scope global|project]
 ```
+
+For a capability with hooks in a settings file, use `gsd_exec capability remove`. `gsd_run` writes no settings file, and `gsd_run capability remove` exits with status 2 for such a capability.
 
 **Arguments**
 

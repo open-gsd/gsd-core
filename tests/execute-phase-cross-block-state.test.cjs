@@ -168,7 +168,7 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
 
   /**
    * The Step 1 fence as the model runs it: `{phase_number}` and `$ARGUMENTS` written in (unless
-   * `substitute` is false), the launcher preamble replaced by a gsd_run that calls this checkout's CLI.
+   * `substitute` is false). The caller binds gsd_run to this checkout's CLI.
    */
   function discoveryFence(phase, args, substitute) {
     const lines = splitLines(fs.readFileSync(FILES.regression, 'utf8'));

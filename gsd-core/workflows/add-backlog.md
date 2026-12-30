@@ -60,6 +60,7 @@ Plans:
 Apply the `project_code` prefix, read by the block below, so the backlog directory name is consistent with all other phase-creation paths:
 
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 : "${GSD_WS?}"
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS

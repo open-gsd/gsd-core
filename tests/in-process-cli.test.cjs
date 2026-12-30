@@ -1596,4 +1596,15 @@ test('runGsdTools runs the command in this process (#6333)', async (t) => {
     assert.equal(thrownBy(() => runGsdTools('generate-slug x')), failure);
     assert.equal(seam.mock.callCount(), 0);
   });
+
+  await t.test('an asynchronous verb of gsd_exec is refused before it starts (#7875)', (t2) => {
+    const tools = require(TOOLS_PATH);
+    const main = t2.mock.method(tools, 'main', async () => {});
+
+    for (const args of [['run-with-timeout', '60', '--', 'x'], ['capability.update', 'x']]) {
+      const error = thrownBy(() => runGsdTools(args));
+      assert.equal(error.cause.code, IN_PROCESS_REASON.ASYNC_COMMAND, args[0]);
+    }
+    assert.equal(main.mock.callCount(), 0);
+  });
 });

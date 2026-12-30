@@ -132,6 +132,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 HUMAN_VERIFY_MODE=$(gsd_run query config-get workflow.human_verify_mode --default end-of-phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "end-of-phase")
 ```
 </type>
@@ -492,6 +493,7 @@ I'll verify: vercel whoami returns your account
 
 **Server lifecycle:**
 ```bash
+command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the server was not started" >&2; exit 1; }
 # Run in background, capture PID
 npm run dev &
 DEV_SERVER_PID=$!

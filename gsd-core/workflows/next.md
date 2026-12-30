@@ -17,10 +17,13 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Read project state to determine current position:
 
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: no state was read" >&2; exit 1; }
 : "${GSD_WS?}"
 # Get state snapshot
 gsd_run query state.json ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "{}"
 ```
+
+If the block prints `is not defined here`, stop and report the error. Do not route.
 
 Also read:
 - `{planning_root}/STATE.md` (`{planning_root}`: the active scope's root, from `planning.inspect`) — current phase, progress, plan counts
@@ -327,6 +330,7 @@ fi
 If `PLAN_STRATEGY` is `converge`, fail fast unless the convergence feature gate is enabled:
 
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 : "${GSD_WS?}"
 if [ "$PLAN_STRATEGY" = "converge" ]; then
   CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")

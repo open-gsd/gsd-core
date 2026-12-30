@@ -7,6 +7,7 @@ no block; put the block, and nothing else it prints, where the prompt says `${RE
 variable does not reach an `Agent()` call. This is advisory by construction: a failure to resolve, render or read the rules
 prints no block and never blocks the review.
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END

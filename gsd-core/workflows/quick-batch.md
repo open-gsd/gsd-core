@@ -85,6 +85,7 @@ Parse `$INIT` for: `planner_model`, `executor_model`, `checker_model`, `verifier
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 STATE_PATH="${quick_dir%/quick}/STATE.md"
 PROJECT_PATH="${quick_dir%/quick}/PROJECT.md"
 USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")

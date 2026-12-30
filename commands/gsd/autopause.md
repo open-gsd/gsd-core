@@ -21,7 +21,7 @@ Operate the opt-in autopause capability (Claude Code only, `autopause.enabled`, 
 <process>
 1. Select exactly one subcommand from the first word of the `<arguments>` block: `status` (the default when the block is empty), `request`, `keep`, or `logs`. For any other word, print `Usage: /gsd:autopause [status | request | keep | logs]` and stop. Never insert argument text into a command line.
 
-2. The staged hook is in the `hooks` folder of the install that holds `gsd_run`. A hook of the project folder is not used. Run the matching command from the project root exactly as written (the four variants differ only in the final words):
+2. The staged hook is in the `hooks` folder of the install that supplies `gsd_run`. That install can be a user install or a project install. The command takes no hook from the current directory by itself. Run the matching command from the project root exactly as written (the four variants differ only in the final words):
 
 ```bash
 # fence=autopause-run

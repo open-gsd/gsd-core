@@ -169,6 +169,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 PLANNER_STALL_DETECTION_ENABLED=$(gsd_run query config-get planner.stall_detection_enabled --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 # Defense in depth for hand-edited config and old runtimes: only the exact
 # canonical false token may disable the default-on recovery policy.

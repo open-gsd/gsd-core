@@ -36,6 +36,8 @@ Removal is permanent within the current install. Use it when you no longer need 
 gsd capability remove <id>
 ```
 
+For a capability with hooks in a settings file, use `gsd_exec capability remove <id>`. `gsd_run` writes no settings file, and `gsd_run capability remove` exits with status 2 for such a capability.
+
 ### What is removed
 
 GSD uses the **ledger** — a per-runtime record written at install time (for example, `~/.claude/.gsd-capabilities.json`) — as the authoritative list of what the install owns. Removal acts precisely on that record:

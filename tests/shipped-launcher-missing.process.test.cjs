@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * #7875: the resolver that each block held ended the block with exit 1 when it
- * found no tools. A block that takes a default for a failed call, and then
- * commits, writes, deletes or dispatches, must still stop without `gsd_run`.
- * These tests run those blocks, as shipped, on a PATH with no launcher.
+ * #7875: a missing launcher never reads as a test result, a setting, a state or a
+ * passed gate. A block checks each launcher that it calls before it reads a
+ * result, and stops with status 1. These tests run those blocks, as shipped, on
+ * a PATH with no launcher, and on a PATH with `gsd_run` only.
  */
 
 const { describe, test } = require('node:test');
@@ -21,8 +21,21 @@ const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const workflow = (name) => `gsd-core/workflows/${name}`;
+const reference = (name) => `gsd-core/references/${name}`;
+const step = (name) => workflow(`execute-phase/steps/${name}`);
+const NAMED_GATE = 'GATE_RESULT=$(gsd_run check';
+const PREDICATE_GATE = 'gsd_exec check predicate';
+const GATE_STEPS = [
+  step('pre-execute-gate-hooks.md'),
+  step('verify-phase-goal.md'),
+  step('wave-post-gate-hooks.md'),
+  workflow('plan-phase/steps/plan-post-gates.md'),
+  workflow('plan-phase/steps/plan-pre-dispatch.md'),
+  workflow('ship.md'),
+  workflow('verify-work.md'),
+];
 
-// [text, words that only the block holds]
+// [text, words that only the block holds]: each of these blocks calls gsd_run.
 const BLOCKS = [
   [workflow('fast.md'), 'git add -A'],
   [workflow('quick/steps/worktree-pre-dispatch-commit.md'), 'QUICK_PLAN_PARENT=""'],
@@ -31,10 +44,11 @@ const BLOCKS = [
   [workflow('spike-wrap-up.md'), 'COMMIT_DOCS=$(gsd_run'],
   [workflow('sketch.md'), 'COMMIT_DOCS=$(gsd_run'],
   [workflow('diagnose-issues.md'), 'USE_WORKTREES=$(gsd_run'],
-  [workflow('execute-phase/steps/regression-gate-run.md'), 'workflow.test_command'],
-  [workflow('execute-phase/steps/tdd-gate-split-dispatch.md'), 'TDD_PLAN_TYPE=$(gsd_run'],
+  [workflow('diagnose-issues.md'), '_DIAG_SHOULD_DEGRADE=$(gsd_run'],
+  [step('regression-gate-run.md'), 'workflow.test_command'],
+  [step('tdd-gate-split-dispatch.md'), 'TDD_PLAN_TYPE=$(gsd_run'],
   [workflow('execute-phase/detail/elaboration.md'), 'CROSS_AI_ENABLED=$(gsd_run'],
-  [workflow('execute-phase/steps/per-plan-executor-routing.md'), 'EXECUTOR_TYPE=$(gsd_run'],
+  [step('per-plan-executor-routing.md'), 'EXECUTOR_TYPE=$(gsd_run'],
   [workflow('plan-phase/steps/auto-advance-check.md'), 'workflow._auto_chain_active false'],
   [workflow('discuss-phase/modes/chain.md'), 'workflow._auto_chain_active false'],
   [workflow('graduation.md'), 'GRADUATION_ENABLED=$(gsd_run'],
@@ -42,6 +56,64 @@ const BLOCKS = [
   ['commands/gsd/discuss-phase.md', 'DISCUSS_MODE=$(gsd_run'],
   ['agents/gsd-debug-session-manager.md', 'debugger_model=$(gsd_run'],
   ['agents/gsd-debug-session-manager.compact.md', 'debugger_model=$(gsd_run'],
+  [workflow('add-backlog.md'), 'PROJECT_CODE=$(gsd_run'],
+  [workflow('ai-integration-phase.md'), 'AI_PHASE_ENABLED=$(gsd_run'],
+  [workflow('audit-fix.md'), 'AUDIT_TEST_CMD=$(gsd_run'],
+  [workflow('autonomous.md'), 'SKIP_DISCUSS=$(gsd_run'],
+  [workflow('autonomous.md'), 'FLATTEN=$(gsd_run'],
+  [workflow('code-review-fix.md'), 'CODE_REVIEW_ENABLED=$(gsd_run'],
+  [workflow('code-review.md'), 'CODE_REVIEW_ENABLED=$(gsd_run'],
+  [workflow('code-review/steps/reviewer-rules.md'), 'REVIEWER_POINT=$(gsd_run'],
+  [workflow('manager.md'), 'FLATTEN=$(gsd_run'],
+  [workflow('new-milestone.md'), 'OUTGOING_MILESTONE=$(gsd_run'],
+  [workflow('new-milestone.md'), 'COMMIT_DOCS=$(gsd_run'],
+  [workflow('next.md'), 'gsd_run query state.json'],
+  [workflow('next.md'), 'CONVERGENCE_ENABLED=$(gsd_run'],
+  [workflow('plan-phase.md'), 'CHUNKED_CFG=$(gsd_run'],
+  [workflow('plan-phase.md'), 'DISCUSS_MODE=$(gsd_run'],
+  [workflow('plan-phase.md'), 'GATE_CFG=$(gsd_run'],
+  [workflow('plan-phase/steps/chunked-planning-mode.md'), 'CHUNKED_PARALLEL_CFG=$(gsd_run'],
+  [workflow('plan-phase/steps/stall-detection-helpers.md'), 'PLANNER_STALL_DETECTION_ENABLED=$(gsd_run'],
+  [workflow('plan-review-convergence.md'), 'CONVERGENCE_ENABLED=$(gsd_run'],
+  [workflow('plan-review-convergence.md'), 'DEFAULT_REVIEWERS_JSON=$(gsd_run'],
+  [workflow('progress.md'), 'DISCUSS_MODE=$(gsd_run'],
+  [workflow('quick-batch.md'), 'USE_WORKTREES=$(gsd_run'],
+  [workflow('quick-batch/steps/completion.md'), 'COMMIT_DOCS=$(gsd_run'],
+  [workflow('quick.md'), 'USE_WORKTREES=$(gsd_run'],
+  [workflow('quick.md'), 'COMMIT_DOCS=$(gsd_run'],
+  [workflow('quick.md'), '_QUICK_SHOULD_DEGRADE=$(gsd_run'],
+  [workflow('review.md'), 'REVIEW_HOOKS_JSON=$(gsd_run'],
+  [workflow('review.md'), 'PARALLEL_LANES=$(gsd_run'],
+  [workflow('secure-phase.md'), 'SECURITY_ASVS=$(gsd_run'],
+  [workflow('ship.md'), 'WINDOWS_STATUS_JSON=$(gsd_run'],
+  [workflow('ship.md'), 'CUSTOM_PR_SECTIONS=$(gsd_run'],
+  [workflow('ship.md'), 'REVIEW_CMD=$(gsd_run'],
+  [workflow('smart-entry.md'), 'smart-entry --json'],
+  [workflow('spike.md'), 'COMMIT_DOCS=$(gsd_run'],
+  [workflow('ui-phase.md'), 'UI_ENABLED=$(gsd_run'],
+  [workflow('undo.md'), 'COMMITS=$(gsd_run query select-revert-commits'],
+  [workflow('verify-work/steps/automated-ui-verification.md'), 'LIVE_DOM_UAT=$(gsd_run'],
+  [step('verify-phase-goal.md'), 'VERIFIER_HOOKS_JSON=$(gsd_run'],
+  [reference('checkpoints.md'), 'HUMAN_VERIFY_MODE=$(gsd_run'],
+  [reference('compact-content-gate.md'), 'COMPACT_CONTENT=$(gsd_run'],
+  [reference('execute-phase-between-wave-reset.md'), '_BETWEEN_DEGRADE=$(gsd_run'],
+  [reference('execute-phase-wave-guard.md'), '_WAVE_DEGRADE=$(gsd_run'],
+  [reference('offer-next.md'), 'AUTO_MODE=$(gsd_run'],
+  [reference('verifier-phase-gates.md'), 'GATE_CFG=$(gsd_run'],
+  ['agents/gsd-executor.md', 'AUTO_CHAIN=$(gsd_run'],
+  ...GATE_STEPS.map((text) => [text, text.endsWith('verify-work.md') ? 'gsd_run check "${hook_check_query}"' : NAMED_GATE]),
+];
+
+// [text, words that only the block holds]: each of these blocks calls gsd_exec.
+const EXEC_BLOCKS = [
+  ...GATE_STEPS.map((text) => [text, PREDICATE_GATE]),
+  [workflow('audit-fix.md'), 'AUDIT_TEST_CMD=$(gsd_run'],
+  [step('regression-gate-run.md'), 'workflow.test_command'],
+  [workflow('execute-phase/detail/elaboration.md'), '"$TASK_PROMPT" | gsd_exec'],
+  [workflow('code-review/steps/structural-pre-pass.md'), 'FALLOW_SCOPE_ARGS=()'],
+  [workflow('ship.md'), 'REVIEW_OUTPUT='],
+  [reference('checkpoints.md'), 'run-with-timeout 30'],
+  ['agents/gsd-verifier.md', 'bash "$probe"'],
 ];
 
 /** A path as the shell on each OS reads it. */
@@ -63,7 +135,13 @@ function sandbox(t) {
   git(['commit', '-q', '--allow-empty', '-m', 'base']);
   fs.writeFileSync(path.join(project, '.planning', 'STATE.md'), 'state\n');
   fs.writeFileSync(path.join(project, 'change.txt'), 'change\n');
-  return { project, home, tools };
+  return { project, home, tools, calls: path.join(dir, 'calls') };
+}
+
+/** A `gsd_run` that records each call and answers nothing. There is no `gsd_exec` beside it. */
+function addRunLauncher(box) {
+  const body = `#!/bin/sh\nprintf '%s\\n' "$*" >> '${posix(box.calls)}'\n`;
+  fs.writeFileSync(path.join(box.tools, 'gsd_run'), body, { mode: 0o755 });
 }
 
 /** Every file below `dir`, the repository's own included, with its content. */
@@ -84,23 +162,41 @@ function run(box, script) {
   );
 }
 
-describe('#7875 a block that acts on a setting stops without gsd_run', () => {
+/** The shipped blocks of `text` that call `launcher` and hold `words`. */
+function blocksOf(text, launcher, words) {
+  const blocks = shellFences(fs.readFileSync(path.join(ROOT, text), 'utf8'))
+    .filter((fence) => fence.body.includes(`${launcher} `) && fence.body.includes(words));
+  assert.ok(blocks.length > 0, `${text} has no block with ${words}`);
+  return blocks.map((fence) => fence.body);
+}
+
+describe('#7875 a block stops before it reads the result of a missing launcher', () => {
   test('control: the sandbox has no launcher and has git', (t) => {
-    const result = run(sandbox(t), 'command -v gsd_run && exit 3\ngit --version >/dev/null');
+    const result = run(sandbox(t), 'command -v gsd_run && exit 3\ncommand -v gsd_exec && exit 4\ngit --version >/dev/null');
     assert.equal(result.exitCode, 0, result.stderr);
   });
 
   for (const [text, words] of BLOCKS) {
-    test(`${text}: the block that holds ${words} exits non-zero and writes nothing`, (t) => {
-      const blocks = shellFences(fs.readFileSync(path.join(ROOT, text), 'utf8'))
-        .filter((fence) => fence.body.includes('gsd_run') && fence.body.includes(words));
-      assert.ok(blocks.length > 0, `${text} has no block with ${words}`);
-      for (const { body } of blocks) {
+    test(`${text}: without gsd_run the block that holds ${words} exits 1 and writes nothing`, (t) => {
+      for (const body of blocksOf(text, 'gsd_run', words)) {
         const box = sandbox(t);
         const before = snapshot(box.project);
         const result = run(box, body);
-        assert.notEqual(result.exitCode, 0, result.stdout);
-        assert.ok(result.stderr.includes('gsd_run is not defined here'), result.stderr);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.deepEqual(snapshot(box.project), before);
+      }
+    });
+  }
+
+  for (const [text, words] of EXEC_BLOCKS) {
+    test(`${text}: without gsd_exec the block that holds ${words} exits 1 before any call`, (t) => {
+      for (const body of blocksOf(text, 'gsd_exec', words)) {
+        const box = sandbox(t);
+        addRunLauncher(box);
+        const before = snapshot(box.project);
+        const result = run(box, body);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.equal(fs.existsSync(box.calls), false, 'the block ran no gsd_run call');
         assert.deepEqual(snapshot(box.project), before);
       }
     });

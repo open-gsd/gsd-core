@@ -7,9 +7,8 @@ const { after, before, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, createTempDir } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { RUNTIME_META, installRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
 const { runHook, runNode, runGit, requireExited } = require('./helpers/process-seam.cjs');
@@ -24,6 +23,9 @@ const onWindows = process.platform === 'win32' && 'the launchers are sh scripts 
 // This scanner is written again here on purpose: it must not share the rules of the text step.
 const BARE = /(?<![\w\-./\\])(?<!Bash\()gsd_(?:run|exec)(?![\w\-/=]|\.\w|\(\))/g;
 const NAMED = /((?:\$HOME|\$\(git rev-parse --show-toplevel 2>\/dev\/null \|\| pwd\)|[A-Za-z]:)?\/[^"'`\s()]*)\/gsd-core\/bin\/(gsd_run|gsd_exec)(?![\w.])/g;
+
+/** A local Kimi install writes no text that the host reads, so it names no launcher. */
+const NAMES_NOTHING = new Set(['kimi local', 'kimi-code local']);
 
 function walk(dir, out = []) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -75,6 +77,8 @@ describe('every runtime and scope (B5, B6, B7, B9, B15)', () => {
                     return;
                 }
                 assert.deepStrictEqual(bare, []);
+                // An empty list would pass the two checks above and the one below for any reason.
+                assert.equal(named.length > 0, !NAMES_NOTHING.has(`${runtime} ${scope}`), `${named.length} launcher paths`);
                 const missing = named.filter((n) => !fs.existsSync(path.join(onDisk(n.prefix, root), 'gsd-core', 'bin', n.name)));
                 assert.deepStrictEqual(missing, []);
             });
@@ -84,7 +88,7 @@ describe('every runtime and scope (B5, B6, B7, B9, B15)', () => {
 
 describe('the whole corpus (matrix row 10)', { skip: onWindows }, () => {
     let dir;
-    before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-corpus-')); });
+    before(() => { dir = createTempDir('gsd-corpus-'); });
     after(() => cleanup(dir));
 
     /** The indexes of the blocks that `bash -n` accepts, read by one shell. */
@@ -133,7 +137,7 @@ describe('installed text runs', { skip: onWindows }, () => {
     };
 
     test('a project-relative install works in a clone at another path, from a subfolder (B7)', (t) => {
-        const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-clone-'));
+        const base = createTempDir('gsd-clone-');
         t.after(() => cleanup(base));
         const first = path.join(base, 'first');
         const second = path.join(base, 'second');
@@ -162,7 +166,7 @@ describe('installed text runs', { skip: onWindows }, () => {
     const launcherIn = (text) => /"[^"\n]*\/gsd-core\/bin\/gsd_run"/.exec(text)?.[0];
 
     test('the pi package names its own launcher (B13)', (t) => {
-        const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-pi-cache-'));
+        const cache = createTempDir('gsd-pi-cache-');
         t.after(() => cleanup(cache));
         const skills = require('../pi/gsd.cjs')._internals.renderPackageSkills(REPO, cache);
         const texts = walk(skills).map((f) => fs.readFileSync(f, 'utf8'));
@@ -173,7 +177,7 @@ describe('installed text runs', { skip: onWindows }, () => {
     });
 
     test('the MCP catalog names the launcher of its package (B14)', (t) => {
-        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-mcp-'));
+        const home = createTempDir('gsd-mcp-');
         t.after(() => cleanup(home));
         const catalog = require('../gsd-core/bin/lib/mcp-catalog.cjs');
         const built = catalog.buildCatalog({ root: REPO });
@@ -191,7 +195,7 @@ describe('a Claude Code install (B16, D1, D2)', () => {
     const RULES = ['Bash(gsd_run *)'];
 
     function install(t) {
-        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-claude-'));
+        const root = createTempDir('gsd-claude-');
         t.after(() => cleanup(root));
         return runMinimalInstall({ runtime: 'claude', scope: 'global', root });
     }

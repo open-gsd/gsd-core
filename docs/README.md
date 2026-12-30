@@ -217,7 +217,7 @@ Language versions: [English](README.md) · [Português (pt-BR)](pt-BR/README.md)
 - [Decision coverage gates explained](explanation/decision-coverage-gates.md) — how the plan-phase and verify-phase decision gates work, and when a decision is exempt
 - [About the code-review pipeline design](explanation/review-pipeline-design.md) — why depth escalation, prefix matching, ledger replacement and the sibling record are shaped as they are
 - [Why failures are surfaced, not absorbed](explanation/why-failures-are-surfaced-not-absorbed.md) — the ADR-3473 and ADR-3889 hardening: dropped data, unreadable directories, the raw terminator and short-form dependencies
-- [Runtime identity design](explanation/runtime-identity-design.md) — why the launcher's PATH branch and anchored probe defend against a foreign `gsd-tools`
+- [Runtime identity design](explanation/runtime-identity-design.md) — why workflows do not define the launcher, and how GSD keeps away from a foreign `gsd-tools`
 - [Spec-phase probe design](explanation/spec-phase-probe-design.md) — why the edge and prohibition probes classify, tier and abstain the way they do
 - [Deep verify capability](explanation/deep-verify-capability.md) — why interaction-level behaviors are enumerated during UAT and how the capability is shaped
 - [Why planners query graphify first](explanation/graphify-query-path.md) — why the single graph query per phase goes to the CLI, with the built-in reader as fallback

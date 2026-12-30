@@ -1527,6 +1527,7 @@ prose only a name with a dot is judged.
 | Reason | Fix |
 |---|---|
 | `unknown_verb` | Use a verb the manifest lists. |
+| `wrong_launcher` | Call the verb through the launcher that the message names. A verb that may never write a target needs `gsd_exec`. |
 | `unknown_flag` | Use a flag of that verb, or declare it ([how to](docs/how-to/declare-a-gsd-tools-flag.md)). A flag the verb does not declare is reported also where the CLI ignores it. Before the verb only the global flags exist. Write `--flag value` where the verb does not take `--flag=value`. |
 | `surplus_word` | Remove the word: the verb takes no further one. An optional argument goes into the sentence beside the fence, not in `[…]` into the command. |
 | `refused_call` | Pass a flag once that the verb takes once. |

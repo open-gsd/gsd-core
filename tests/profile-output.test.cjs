@@ -311,6 +311,8 @@ describe('write-profile command', () => {
         assert.ok(!result.success, `${argv.join(' ')} must fail`);
         assert.ok(result.error.includes('--profile-path'), `error names the flag: ${result.error}`);
         assert.deepStrictEqual(fs.readdirSync(tmpDir).sort(), before, `${argv.join(' ')} wrote a file`);
+        // A dropped flag writes the profile at its default path, below the home of this test.
+        assert.ok(!fs.existsSync(path.join(home, '.claude', 'gsd-core', 'USER-PROFILE.md')), `${argv.join(' ')} wrote the default profile`);
       }
     });
 

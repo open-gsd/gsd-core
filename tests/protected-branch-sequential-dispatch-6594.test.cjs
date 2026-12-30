@@ -88,7 +88,7 @@ function checkBlock(file) {
   return blocks[0];
 }
 
-/** The block minus its launcher-preamble line(s): everything from CURRENT_BRANCH= on. */
+/** The block without its launcher guard: everything from CURRENT_BRANCH= on. */
 function blockBody(block) {
   const at = block.findIndex((l) => l.startsWith('CURRENT_BRANCH='));
   assert.notEqual(at, -1, 'block queries the current branch');

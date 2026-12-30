@@ -49,6 +49,7 @@ diverges between bash and zsh, the #4109 word-splitting bug class).
 Set `BATCH_ARTIFACT_FILES` to those paths in the block:
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 if [ "$COMMIT_DOCS" != "false" ]; then
   git add "${BATCH_ARTIFACT_FILES[@]}" 2>/dev/null

@@ -6205,17 +6205,7 @@ function endWriteGuard() {
 }
 
 /** The version of this install, for a message about a verb that it does not have. */
-function installedVersion() {
-  try {
-    return fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf8').trim();
-  } catch {
-    try {
-      return require('../../package.json').version;
-    } catch {
-      return '0.0.0';
-    }
-  }
-}
+const installedVersion = lazyFn('./lib/capability-loader.cjs', 'readHostVersion');
 
 // Multi-repo guard: resolve project root for commands that read/write .planning/.
 // Skip for pure-utility commands that don't touch .planning/ to avoid unnecessary

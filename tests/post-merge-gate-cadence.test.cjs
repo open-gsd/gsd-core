@@ -156,12 +156,18 @@ describe('#5822: post-merge gate cadence, run from the shipped step file', () =>
     writeWorkflowConfig(tmpDir, {});
     const content = fs.readFileSync(POST_MERGE_GATE, 'utf-8');
     for (const [step, body] of [['build', bashFenceAfter(content, STEP_A, STEP_B)], ['test', bashFenceAfter(content, STEP_B, null)]]) {
-      const scriptPath = path.join(tmpDir, `.bare-${step}.sh`);
-      fs.writeFileSync(scriptPath, `PATH=/usr/bin:/bin\n${body}`);
-      const r = requireExited(runHook(scriptPath, [], { interpreter: 'bash', cwd: tmpDir, env: gateEnv(tmpDir) }), step);
-      assert.equal(r.exitCode, 1, r.summary);
-      assert.match(r.stderr, new RegExp(`the ${step} gate did not run`));
-      assert.doesNotMatch(r.stdout, /Post-merge/);
+      const run = (name, stubs) => {
+        const scriptPath = path.join(tmpDir, `.${name}-${step}.sh`);
+        fs.writeFileSync(scriptPath, `PATH=/usr/bin:/bin\n${stubs}\n${body}`);
+        const env = gateEnv(tmpDir, { GSD_WS: '' });
+        return requireExited(runHook(scriptPath, [], { interpreter: 'bash', cwd: tmpDir, env }), step);
+      };
+      const bare = run('bare', '');
+      assert.equal(bare.exitCode, 1, bare.summary);
+      assert.doesNotMatch(bare.stdout, /Post-merge/);
+      // With the two names defined the same block ends with 0, so the 1 above is the missing launcher.
+      const control = run('stubbed', 'gsd_run() { :; }; gsd_exec() { :; }');
+      assert.equal(control.exitCode, 0, control.summary);
     }
     assert.equal(fs.existsSync(path.join(tmpDir, 'build.ran')), false);
     assert.equal(fs.existsSync(path.join(tmpDir, 'test.ran')), false);

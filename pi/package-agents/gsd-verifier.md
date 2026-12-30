@@ -483,6 +483,7 @@ Set `PROBES` to the list step 1 builds, each path single-quoted; stop at one hol
 3. Run each probe from the built `PROBES` list from the repository root, unless held back above (`? SKIP (not run)`):
 
 ```bash
+command -v "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_exec" >/dev/null 2>&1 || { echo "ERROR: __GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_exec is not defined here: no probe ran" >&2; exit 1; }
 for probe in "${PROBES[@]}"; do
   "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_exec" run-with-timeout 30 -- bash "$probe"
 done

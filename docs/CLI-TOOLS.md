@@ -2545,7 +2545,9 @@ gsd-tools review-lane availability [--selected <a,b>] [--run-dir <dir>] [--repo-
 gsd-tools review-lane dispatch-step [--explicit <flags>] [--depth <n>] [--base-sha <sha>] [--cap-id <id> --point <point>] [--run-dir <dir>] [--repo-root <dir>]
 ```
 
-The lane roster is the first-party lanes plus installed third-party lanes. Without `--selected` every lane is used (`dispatch-step` always uses the whole roster and does not take it); `--run-dir` (default `.`) is where prompts and results are written; `--repo-root` defaults to the working directory.
+The lane roster is the first-party lanes plus installed third-party lanes. Without `--selected`, every lane is used. `dispatch-step` always uses the whole roster and does not take this flag.
+
+`--run-dir` names the folder for prompts and results. Its default is the working directory. For `invoke` and `dispatch-step`, `gsd_run` accepts only the `.planning` folder or the temporary folder. Thus give `--run-dir` in those two calls. `--repo-root` defaults to the working directory.
 
 - **`plan`** prints a JSON array with one entry per lane: `{ slug, ok, section, transport, promptBudget, promptCapSource, contextWindowTokens, promptPath }`. A lane that cannot run has `ok: false` with a `reason`.
 - **`sections`** prints one `<slug><TAB><reviews section>` line per lane.
