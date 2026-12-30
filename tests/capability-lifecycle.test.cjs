@@ -771,6 +771,102 @@ test('reconcile: a linked capability folder is not rolled back, and a warning na
   assert.ok(report.warnings.some((w) => w.includes(link)), report.warnings.join('\n'));
 });
 
+/**
+ * An upgrade of `e` from 1.0.0 to 2.0.0 that stops at its ledger commit, so that the intent, the new
+ * bundle and the backup of the old one stay. The install before it records a consent in `home`.
+ */
+async function interruptedUpgrade(t, scope) {
+  const dir = runtime();
+  const home = runtime();
+  const opts = (version) => ({
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['settings.json'],
+    scope, consentStoreDir: home, _resolve: fakeResolve(execCap('e', version)),
+  });
+  assert.strictEqual((await lifecycle.installCapability('./e', opts('1.0.0'))).status, 'installed');
+  const record = ledgerMod.recordInstall;
+  let calls = 0;
+  const stop = t.mock.method(ledgerMod, 'recordInstall', (...args) => {
+    // The first call writes the intent and the second one commits.
+    if (++calls > 1) throw new Error('stopped');
+    return record(...args);
+  });
+  assert.strictEqual((await lifecycle.upgradeCapability('./e', opts('2.0.0'))).status, 'blocked');
+  stop.mock.restore();
+  assert.strictEqual(capManifestVersion(dir, 'e'), '2.0.0');
+  assert.ok(readLedgerEntry(dir, 'e')._pending);
+  return { dir, home };
+}
+
+const backupsOf = (dir) => fs.readdirSync(path.join(dir, '.gsd', 'capabilities')).filter((n) => n.includes('.upgrading-'));
+
+/** Asserts that recovery changed nothing of the interrupted upgrade of `e`, and said why. */
+function assertHeld(dir, report, settings) {
+  assert.deepStrictEqual(report.rolledBack, []);
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'), settings);
+  assert.strictEqual(capManifestVersion(dir, 'e'), '2.0.0');
+  assert.strictEqual(backupsOf(dir).length, 1);
+  assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent stays');
+  assert.strictEqual(report.warnings.length, 1, report.warnings.join('\n'));
+  for (const part of ['"e"', 'gsd_exec capability install', 'remove']) {
+    assert.ok(report.warnings[0].includes(part), report.warnings[0]);
+  }
+}
+
+test('reconcile, project scope: an interrupted upgrade restores the old bundle that the user consented to', async (t) => {
+  const { dir, home } = await interruptedUpgrade(t, 'project');
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'project', consentStoreDir: home });
+
+  assert.deepStrictEqual(report.warnings, []);
+  assert.deepStrictEqual(report.rolledBack, ['e']);
+  assert.strictEqual(capManifestVersion(dir, 'e'), '1.0.0');
+  assert.strictEqual(readSettings(dir).hooks.PostToolUse.length, 1);
+});
+
+for (const [name, storeOf] of [['no consent store', () => undefined], ['a consent store without the record', () => runtime()]]) {
+  test(`reconcile, project scope: with ${name}, nothing of an interrupted upgrade changes`, async (t) => {
+    const { dir } = await interruptedUpgrade(t, 'project');
+    const settings = fs.readFileSync(path.join(dir, 'settings.json'), 'utf8');
+
+    assertHeld(dir, lifecycle.reconcileCapabilities({ runtimeDir: dir, consentStoreDir: storeOf() }), settings);
+  });
+}
+
+test('reconcile, project scope: a bundle that differs from the consented one is not restored', async (t) => {
+  const { dir, home } = await interruptedUpgrade(t, 'project');
+  const settings = fs.readFileSync(path.join(dir, 'settings.json'), 'utf8');
+  fs.writeFileSync(path.join(dir, '.gsd', 'capabilities', backupsOf(dir)[0], 'hooks', 'run.js'), '// other', 'utf8');
+
+  assertHeld(dir, lifecycle.reconcileCapabilities({ runtimeDir: dir, consentStoreDir: home }), settings);
+});
+
+test('reconcile, global scope: an interrupted upgrade needs no consent record', async (t) => {
+  const { dir } = await interruptedUpgrade(t, 'global');
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' });
+
+  assert.deepStrictEqual(report.rolledBack, ['e']);
+  assert.strictEqual(capManifestVersion(dir, 'e'), '1.0.0');
+});
+
+test('reconcile, project scope: a backup that is a link is not restored', () => {
+  const dir = runtime();
+  seedCapDir(dir, 'c', declarativeCap('c', '2.0.0'));
+  const elsewhere = path.join(dir, 'src');
+  fs.mkdirSync(elsewhere);
+  fs.writeFileSync(path.join(elsewhere, 'capability.json'), JSON.stringify(declarativeCap('c')), 'utf8');
+  const link = path.join(dir, '.gsd', 'capabilities', 'c.upgrading-111-222');
+  fs.symlinkSync(elsewhere, link, 'junction');
+  recordPending(dir, 'c', '1.0.0', { backupName: 'c.upgrading-111-222' });
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
+
+  assert.deepStrictEqual(report.rolledBack, []);
+  assert.strictEqual(capManifestVersion(dir, 'c'), '2.0.0');
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.ok(report.warnings.some((w) => w.includes(link)), report.warnings.join('\n'));
+});
+
 // The global store is the user's own: a link below the runtime folder, to a folder that is also
 // below it, is how a user keeps `.gsd` with the dotfiles.
 const userLinks = [['.gsd'], ['.gsd', 'capabilities'], ['.gsd', 'capabilities', '.staging']];

@@ -687,6 +687,22 @@ describe('#7875 the write seam under gsd_run', () => {
     }
   }
 
+  test('the shared edits of a capability add nothing to a settings file', () => {
+    const box = sandbox();
+    const settings = write(path.join(box.cwd, '.claude', 'settings.json'), '{}\n');
+    const { applyCapabilitySharedEdits } = require('../gsd-core/bin/lib/capability-lifecycle.cjs');
+    const apply = (file, dryRun) => applyCapabilitySharedEdits({
+      runtimeDir: box.cwd, capId: 'x', manifest: { mcpServers: { s: { command: 'node' } } }, sharedFiles: [file], dryRun,
+    });
+    guarded(box, () => {
+      assert.throws(() => apply('.claude/settings.json'), /gsd_exec/);
+      // Controls: a dry run writes nothing, and another file is written.
+      assert.equal(apply('.claude/settings.json', true).length, 1);
+      assert.equal(apply('.claude/other.json').length, 1);
+    });
+    assert.equal(read(settings), '{}\n');
+  });
+
   test('a link below the configuration folder opens no protected place and no other file', { skip: POSIX_ONLY }, () => {
     const box = sandbox();
     const config = path.join(box.cwd, '.claude');
@@ -846,4 +862,86 @@ describe('#7875 capability remove', () => {
     assertRan(box, remove, EXEC);
     assert.ok(!read(settings).includes(CAP_MARKER));
   });
+});
+
+// Each call below removes another capability, `y`. Recovery runs first and meets the entry `x`.
+describe('#7875 recovery of an interrupted capability operation', () => {
+  const consent = require('../gsd-core/bin/lib/capability-consent.cjs');
+  const BACKUP = 'x.upgrading-1-1';
+  const removeOther = ['capability', 'remove', 'y', '--scope', 'project'];
+  const capabilities = (box, ...parts) => path.join(box.cwd, '.gsd', 'capabilities', ...parts);
+
+  const bundle = (box, folder, script) => {
+    write(capabilities(box, folder, 'capability.json'), JSON.stringify({ id: 'x', hooks: [{ event: 'PostToolUse', script }] }));
+    write(capabilities(box, folder, script), '// hook\n');
+  };
+
+  /** A project with an intent of `kind` for `x`, whose new bundle left `stamped` in the settings file. */
+  function interrupted(kind, stamped = true) {
+    const box = sandbox();
+    const settings = write(path.join(box.cwd, '.claude', 'settings.json'), stamped
+      ? JSON.stringify({ hooks: { PostToolUse: [{ [CAP_MARKER]: 'x', hooks: [{ type: 'command', command: 'new' }] }] } })
+      : '{}\n');
+    bundle(box, 'x', 'hooks/new.js');
+    if (kind === 'upgrade') bundle(box, BACKUP, 'hooks/old.js');
+    const entry = (id, extra) => ({ id, version: '1.0.0', source: 's', integrity: '', files: [`.gsd/capabilities/${id}`], sharedEdits: [], ...extra });
+    write(path.join(box.cwd, '.gsd-capabilities.json'), JSON.stringify({
+      version: '1', updatedAt: '2026-01-01T00:00:00.000Z',
+      entries: {
+        x: entry('x', { _pending: { kind, backupName: kind === 'upgrade' ? BACKUP : null, sharedFiles: ['.claude/settings.json'] } }),
+        y: entry('y'),
+      },
+    }));
+    write(capabilities(box, 'y', 'capability.json'), '{}');
+    const pending = () => JSON.parse(read(path.join(box.cwd, '.gsd-capabilities.json'))).entries.x?._pending;
+    return { box, settings, pending };
+  }
+
+  const consentTo = (box, folder) => consent.recordProjectConsent({
+    gsdHome: box.home, projectRoot: box.cwd, id: 'x', integrity: '', disclosureSignature: 's',
+    contentHash: consent.bundleContentHash(capabilities(box, folder)),
+  });
+
+  /** One call, which leaves the settings file and the interrupted upgrade as they are. */
+  function assertLeft({ box, settings, pending }, entry, named) {
+    const before = read(settings);
+    const result = run(box, removeOther, entry);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.ok(result.stderr.includes(named), result.stderr);
+    assert.equal(read(settings), before);
+    assert.ok(pending(), 'the intent stays');
+    assert.ok(fs.existsSync(capabilities(box, BACKUP)) && fs.existsSync(capabilities(box, 'x', 'hooks', 'new.js')));
+  }
+
+  for (const [launcher, entry] of [['gsd_run', TOOLS], ['gsd_exec', EXEC]]) {
+    test(`without a consent record, ${launcher} restores no hook`, () => {
+      assertLeft(interrupted('upgrade'), entry, 'gsd_exec capability install');
+    });
+  }
+
+  for (const [name, stamped] of [['removes and adds', true], ['adds', false]]) {
+    test(`with a consent record, gsd_run leaves a recovery that ${name} a hook and gsd_exec does it`, () => {
+      const state = interrupted('upgrade', stamped);
+      consentTo(state.box, BACKUP);
+      assertLeft(state, TOOLS, 'gsd_exec');
+
+      // `y` went with the call above, so this one reports it as not installed. Recovery runs first.
+      run(state.box, removeOther, EXEC);
+
+      assert.ok(read(state.settings).includes('old.js'), read(state.settings));
+      assert.ok(!read(state.settings).includes('"new"'), read(state.settings));
+      assert.equal(state.pending(), undefined);
+      assert.equal(fs.existsSync(capabilities(state.box, BACKUP)), false);
+    });
+  }
+
+  for (const [launcher, entry, stamped] of [['gsd_run', TOOLS, false], ['gsd_exec', EXEC, true]]) {
+    test(`an interrupted install is cleaned up by ${launcher} without a consent record`, () => {
+      const { box, settings, pending } = interrupted('install', stamped);
+      assertRan(box, removeOther, entry);
+      assert.equal(pending(), undefined);
+      assert.equal(fs.existsSync(capabilities(box, 'x')), false);
+      assert.ok(!read(settings).includes(CAP_MARKER));
+    });
+  }
 });
