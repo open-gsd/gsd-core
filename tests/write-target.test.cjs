@@ -360,15 +360,35 @@ describe('#7875 settings files of each runtime, long names on Windows and NUL', 
 
   test('each folder that the installer fills for a runtime is refused inside a configuration folder', () => {
     const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
-    const folders = new Set(Object.values(runtimes)
-      .flatMap(({ runtime }) => Object.values(runtime.artifactLayout).flat())
-      .map(({ destSubpath }) => destSubpath));
-    for (const folder of ['agents', 'command', 'commands', 'skills', 'workflows']) assert.ok(folders.has(folder), folder);
+    const declared = Object.values(runtimes).flatMap(({ runtime }) => [
+      ...Object.values(runtime.artifactLayout).flat().map(({ destSubpath }) => destSubpath.split('/')[0]),
+      ...[runtime.hostBehaviors?.sharedHooksDirName].filter(Boolean),
+    ]);
+    const folders = [...new Set([...declared, 'gsd-core'])].sort();
+    // A new name here also belongs in the list of docs/explanation/security-model.md.
+    assert.deepEqual(folders, ['agents', 'command', 'commands', 'gsd-core', 'gsd-hooks', 'skills', 'workflows']);
     const env = envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', { configDirNames: ['.claude', '.kilo'] });
-    check(env, [...folders].flatMap((folder) => [
+    check(env, folders.flatMap((folder) => [
       ['scratch', `/var/tmp/s/r/.kilo/${folder}/x.md`, 'runtime_folder'],
       ['scratch', `/var/tmp/s/r/${folder}/x.md`, 'ok'],
     ]));
+  });
+
+  test('the user profile file is the one open file in gsd-core of a configuration folder', () => {
+    check(POSIX, [
+      ['profile', '/home/u/.claude/gsd-core/USER-PROFILE.md', 'ok'],
+      ['profile', '/home/u/.claude/gsd-core/bin/USER-PROFILE.md', 'runtime_folder'],
+      ['profile', '/home/u/.claude/gsd-core/bin/gsd-tools.cjs', 'runtime_folder'],
+    ]);
+  });
+
+  test('a profile folder of a configuration folder is a configuration folder', () => {
+    check(envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', { configDirNames: ['.claude', '.hermes'] }), [
+      ['scratch', '/var/tmp/s/r/.hermes/profiles/a/config.yaml', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.hermes/profiles/a/skills/x.md', 'runtime_folder'],
+      ['scratch', '/var/tmp/s/r/.hermes/profiles/a/notes/config.yaml', 'ok'],
+      ['scratch', '/var/tmp/s/r/profiles/a/config.yaml', 'ok'],
+    ]);
   });
 
   test('NUL is a permitted output on Windows and only there', () => {
