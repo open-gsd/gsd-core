@@ -378,7 +378,9 @@ const NO_HOOK_PROGRAM = Object.freeze({ error: Object.freeze({ message: 'no full
  */
 function resolveWinExe(name, env = process.env, platform = process.platform, exists = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) {
   if (platform !== 'win32') return null;
-  const dirs = String(env.Path || env.PATH || '').split(';').filter((d) => /^[A-Za-z]:[\\/]/.test(d));
+  // A quoted entry can hold a `;`, so it is read as one entry; its pair of quotation marks is removed.
+  const entries = String(env.Path || env.PATH || '').match(/(?:"[^"]*"|[^;"]|")+/g) || [];
+  const dirs = entries.map((d) => d.replace(/^"([^"]*)"$/, '$1')).filter((d) => /^[A-Za-z]:[\\/]/.test(d));
   for (const dir of dirs) {
     const candidate = path.win32.join(dir, `${name}.exe`);
     if (exists(candidate)) return candidate;

@@ -269,7 +269,9 @@ function resolveHookProgram(value, env = process.env, platform = process.platfor
   if (/^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(value)) return value;
   if (/[\\/:]/.test(value)) return null;
   const file = `${value.replace(/\.exe$/i, "")}.exe`;
-  for (const dir of String(env.Path || env.PATH || "").split(";")) {
+  // A quoted entry can hold a `;`, so it is read as one entry; its pair of quotation marks is removed.
+  for (const entry of String(env.Path || env.PATH || "").match(/(?:"[^"]*"|[^;"]|")+/g) || []) {
+    const dir = entry.replace(/^"([^"]*)"$/, "$1");
     if (!/^[A-Za-z]:[\\/]/.test(dir)) continue;
     const candidate = path.win32.join(dir, file);
     if (exists(candidate)) return candidate;
@@ -336,7 +338,7 @@ function runHook(hookFile, payload, opts = {}) {
     // never silently (#4849).
     warnedMissingRuntime = true;
     console.error(
-      `[gsd-core] cannot start hook runtime '${runtime}'(${result.error.code || result.error.message}) — ` +
+      `[gsd-core] cannot start hook runtime '${runtime}' (${result.error.code || result.error.message}) — ` +
         "GSD hooks are NOT enforced. Install Node.js or set GSD_HOOK_RUNTIME to a node/bun executable.",
     );
   }
