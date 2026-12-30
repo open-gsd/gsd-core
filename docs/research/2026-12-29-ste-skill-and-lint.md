@@ -361,7 +361,7 @@ Notes on the table:
 | Reports candidates for passive, progressive, modal and condition order. | Decides meaning, active voice, one instruction, topic, safety content and terms. |
 | Reads the term list for rejected synonyms. | Proposes new terms and their category. |
 
-The skill must not repeat the rules that the lint decides. It tells the agent to run the lint and to correct the findings.
+The skill must not contain a copy of the rules that the lint decides. It tells the agent to run the lint and to correct the findings.
 
 ### 8.2 Triggers
 
