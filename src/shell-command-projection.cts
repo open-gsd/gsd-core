@@ -1602,8 +1602,8 @@ function atomicRenameWithRetry(tmpPath: string, filePath: string): NodeJS.ErrnoE
  * target open. Enforced by local/require-fs-op-fallback (ADR-1703 Phase 6).
  */
 export function retryRenameSync(fromPath: string, toPath: string): void {
-  writeLinkGuard?.(fromPath);
-  writeLinkGuard?.(toPath);
+  writeLinkGuard?.(fromPath, { entry: true });
+  writeLinkGuard?.(toPath, { entry: true });
   const err = atomicRenameWithRetry(fromPath, toPath);
   if (err !== null) throw err;
 }
@@ -2086,11 +2086,43 @@ function makeParentGuard(
  * included, never writing through it, and is otherwise unaffected. A crash between the temp
  * create and the rename leaves `<file>.tmp.<pid>.<hex>` behind; such files are not reaped.
  */
-let writeLinkGuard: ((filePath: string) => void) | null = null;
+/** How a write reaches its path: what the check of `gsd_run` looks at (#7875). */
+export interface WritePlace {
+  /** A rename or a removal changes the entry itself, so only the folder that holds it is checked. */
+  readonly entry?: boolean;
+  /** The configuration folder that the path must stay below, each link followed. */
+  readonly below?: string;
+}
+
+type WriteLinkCheck = (filePath: string, place?: WritePlace) => void;
+
+let writeLinkGuard: WriteLinkCheck | null = null;
 
 /** Sets the check that `gsd_run` makes on each path `platformWriteSync` writes (#7875); null ends it. */
-export function setWriteLinkGuard(check: ((filePath: string) => void) | null): void {
+export function setWriteLinkGuard(check: WriteLinkCheck | null): void {
   writeLinkGuard = check;
+}
+
+/** Runs the check of `gsd_run` alone, so that a sync of several folders refuses before its first write. */
+export function platformAssertWritable(filePath: string, below: string): void {
+  writeLinkGuard?.(filePath, { below });
+}
+
+/** `fs.rmSync` under the same guard. */
+export function platformRemoveSync(filePath: string, options: fs.RmOptions, below?: string): void {
+  writeLinkGuard?.(filePath, { entry: true, below });
+  fs.rmSync(filePath, options);
+}
+
+/** A recursive `fs.cpSync`; each path that it writes is checked first. */
+export function platformCopyTreeSync(source: string, destination: string, below?: string): void {
+  if (writeLinkGuard !== null) {
+    writeLinkGuard(destination, { below });
+    for (const name of fs.readdirSync(source, { recursive: true }) as string[]) {
+      writeLinkGuard(path.join(destination, name), { below });
+    }
+  }
+  fs.cpSync(source, destination, { recursive: true });
 }
 
 export function platformWriteSync(filePath: string, content: string, opts: PlatformWriteOptions = {}): void {
@@ -2486,7 +2518,7 @@ export function platformRestoreFileSync(
   bytes: Buffer | null,
   opts: { unlinkOnlyIf?: FileIdentity; mode?: number } = {},
 ): void {
-  writeLinkGuard?.(filePath);
+  writeLinkGuard?.(filePath, { entry: bytes === null });
   if (bytes === null) {
     const expected = opts.unlinkOnlyIf;
     if (expected !== undefined) {
@@ -2566,8 +2598,8 @@ export function platformReadSync(filePath: string, opts: { encoding?: BufferEnco
 }
 
 /** The one `mkdir -p` of a `gsd_run` verb: no folder is made through a link that leads out (#7875). */
-export function platformEnsureDir(dirPath: string, mode?: number): void {
-  writeLinkGuard?.(dirPath);
+export function platformEnsureDir(dirPath: string, mode?: number, below?: string): void {
+  writeLinkGuard?.(dirPath, { below });
   fs.mkdirSync(dirPath, { recursive: true, mode });
 }
 
@@ -2581,8 +2613,8 @@ export function platformWriteInPlaceSync(filePath: string, data: string | Buffer
 }
 
 /** `fs.copyFileSync` under the same guard. */
-export function platformCopyFileSync(source: string, destination: string, mode?: number): void {
-  writeLinkGuard?.(destination);
+export function platformCopyFileSync(source: string, destination: string, mode?: number, below?: string): void {
+  writeLinkGuard?.(destination, { below });
   fs.copyFileSync(source, destination, mode);
 }
 

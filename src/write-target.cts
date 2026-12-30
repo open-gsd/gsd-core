@@ -17,14 +17,15 @@ import path from 'node:path';
 import io = require('./io.cjs');
 const { error, ERROR_REASON } = io;
 import { validatePath, isContainedIn } from './security.cjs';
-import { setWriteLinkGuard } from './shell-command-projection.cjs';
+import { setWriteLinkGuard, execGit, type WritePlace } from './shell-command-projection.cjs';
 import { getGlobalConfigDir, getDefaultGlobalConfigDir } from './runtime-homes.cjs';
 import { getDirName, getProjectInstructionFile } from './runtime-name-policy.cjs';
 
 /**
  * What a verb writes, which fixes the places it can take:
  * `scratch` — the planning folder or the temp folder; `document` — also the project instruction file;
- * `markdown` — also each `.md` file in a project root that neither is nor holds a home folder;
+ * `markdown` — also each `.md` file of a project with a planning folder, outside the configuration
+ * folders of the runtimes;
  * `profile` — also the user profile in a configuration folder; `worktree` — below
  * `<root>/.claude/worktrees`, or the temp folder; `config-dir` — a configuration folder that the
  * installer computes, or the temp folder; `project-root` — a root whose `.planning` gets fixed names;
@@ -67,6 +68,10 @@ export interface WriteTargetEnv {
   readonly hasPlanningMarker: (dir: string) => boolean;
   /** True when the folder holds the manifest of a project, so it is more than a planning store. */
   readonly holdsProject: (dir: string) => boolean;
+  /** True when the folder is on disk. */
+  readonly isFolder: (dir: string) => boolean;
+  /** True when git tracks the `.planning` of the root as a link. */
+  readonly isTrackedLink: (root: string) => boolean;
   /** The project roots of the call. */
   readonly roots: readonly string[];
   /** The temp folders that the system defines. They count whatever they hold. */
@@ -136,7 +141,44 @@ function protectedReason(resolved: string, env: WriteTargetEnv): RefusalReason |
   return null;
 }
 
-/** The planning folder of a root, or null when a linked one leads somewhere that holds no planning. */
+const configNames = (env: WriteTargetEnv): Set<string> =>
+  new Set(env.configDirNames.map((n) => n.toLowerCase()).filter((n) => n.startsWith('.')));
+
+/**
+ * True for a path inside a configuration folder of a runtime. A checkout below `.claude/worktrees` is
+ * no configuration when it is the root.
+ */
+function inConfigFolder(target: string, root: string, env: WriteTargetEnv): boolean {
+  const { within, real } = comparisons(env);
+  const names = configNames(env);
+  const rootParts = partsOf(root, env.pathImpl);
+  let checkout = -1;
+  for (let i = 0; i + 2 < rootParts.length; i++) {
+    if (rootParts[i] === '.claude' && rootParts[i + 1] === 'worktrees') checkout = i;
+  }
+  return partsOf(target, env.pathImpl).slice(checkout === -1 ? 0 : checkout + 3, -1).some((part) => names.has(part))
+    || real(env.globalConfigDirs).some((dir) => within(target, dir));
+}
+
+/** The configuration folders, resolved. One of a project counts only when it stays in that project. */
+function configFolders(env: WriteTargetEnv): string[] {
+  const { within, same, real } = comparisons(env);
+  const globals = real(env.globalConfigDirs);
+  return env.configDirs.flatMap((dir) => {
+    const resolved = env.resolve(dir);
+    if (resolved === null) return [];
+    const leaves = env.roots.some((root) => {
+      const at = env.resolve(root);
+      return within(dir, root) && (at === null || !within(resolved, at));
+    });
+    return leaves && !globals.some((global) => same(global, resolved)) ? [] : [resolved];
+  });
+}
+
+/**
+ * The planning folder of a root, or null when a linked one is no planning store: it leads somewhere
+ * that holds no planning, or the project tracks the link, so that the repository chose the place.
+ */
 function planningOf(root: string, env: WriteTargetEnv): string | null {
   const { within, real } = comparisons(env);
   const planning = env.resolve(env.pathImpl.join(root, '.planning'));
@@ -144,7 +186,7 @@ function planningOf(root: string, env: WriteTargetEnv): string | null {
   if (within(planning, root)) return planning;
   const holdsHome = real(env.homes).some((home) => within(home, planning));
   return env.hasPlanningMarker(planning) && !env.holdsProject(planning) && !holdsHome && !within(root, planning)
-    ? planning : null;
+    && !env.isTrackedLink(root) ? planning : null;
 }
 
 /** True when a root's linked `.planning` holds `target` and is not a planning store that GSD takes. */
@@ -160,7 +202,10 @@ function isTemp(target: string, env: WriteTargetEnv): boolean {
   const { within, real } = comparisons(env);
   const homes = real(env.homes);
   const inside = (dir: string): boolean => env.pathImpl.dirname(dir) !== dir && within(target, dir);
-  return real(env.systemTempDirs).some(inside) || env.inUserTemp(target)
+  // A home folder below a temp folder of the system keeps its own files out of that temp folder.
+  const ofHome = (below: (home: string) => boolean): boolean => homes.some((home) => within(target, home) && below(home));
+  return real(env.systemTempDirs).some((dir) => inside(dir) && !ofHome((home) => within(home, dir)))
+    || (env.inUserTemp(target) && !ofHome(env.inUserTemp))
     || real(env.tempDirs).some((dir) => inside(dir) && !homes.some((home) => within(home, dir)));
 }
 
@@ -183,12 +228,18 @@ function isInstructionFile(target: string, env: WriteTargetEnv): boolean {
     && env.instructionFiles.some((name) => same(target, env.pathImpl.join(root, ...name.split('/')))));
 }
 
-/** A `.md` file in a project root. A root that is or holds a home folder is no project for this. */
+/**
+ * A `.md` file in a project. A project is a root with a planning folder. A root that is or holds a
+ * home folder, or that is in a global configuration folder, is none.
+ */
 function isProjectMarkdown(target: string, env: WriteTargetEnv): boolean {
   const { within, real } = comparisons(env);
   const homes = real(env.homes);
-  return target.toLowerCase().endsWith('.md')
-    && real(env.roots).some((root) => !homes.some((home) => within(home, root)) && within(target, root));
+  const globals = real(env.globalConfigDirs);
+  return target.toLowerCase().endsWith('.md') && real(env.roots).some((root) => within(target, root)
+    && !homes.some((home) => within(home, root)) && !globals.some((dir) => within(root, dir))
+    && env.isFolder(env.pathImpl.join(root, '.planning')) && planningOf(root, env) !== null
+    && !inConfigFolder(target, root, env));
 }
 
 function isAllowed(kind: WriteKind, target: string, env: WriteTargetEnv): boolean {
@@ -206,14 +257,14 @@ function isAllowed(kind: WriteKind, target: string, env: WriteTargetEnv): boolea
       return isPlanning(target, env) || isInstructionFile(target, env) || isProjectMarkdown(target, env);
     case 'profile':
       return isPlanning(target, env) || isInstructionFile(target, env)
-        || real(env.configDirs).some((dir) => same(target, env.pathImpl.join(dir, ...PROFILE_FILE)));
+        || configFolders(env).some((dir) => same(target, env.pathImpl.join(dir, ...PROFILE_FILE)));
     case 'worktree':
       return real(env.roots).some((root) => {
         const trees = env.resolve(env.pathImpl.join(root, '.claude', 'worktrees'));
         return trees !== null && within(trees, root) && within(target, trees) && !same(target, trees);
       });
     case 'config-dir':
-      return real(env.configDirs).some((dir) => same(target, dir));
+      return configFolders(env).some((dir) => same(target, dir));
     default:
       return false;
   }
@@ -284,6 +335,21 @@ function inUserTemp(resolved: string): boolean {
   }
 }
 
+/** One answer of git for each root of this process. */
+const trackedLinks = new Map<string, boolean>();
+
+/** False without git and outside a repository: the signs of a planning store decide there. */
+function isTrackedLink(root: string): boolean {
+  let tracked = trackedLinks.get(root);
+  if (tracked === undefined) {
+    const result = execGit(['-c', 'core.fsmonitor=false', '-c', 'safe.bareRepository=explicit',
+      'ls-files', '-s', '--', '.planning'], { cwd: root });
+    tracked = result.exitCode === 0 && /^120000 [0-9a-f]+ \d\t\.planning$/m.test(result.stdout);
+    trackedLinks.set(root, tracked);
+  }
+  return tracked;
+}
+
 function processEnv(roots: readonly string[]): WriteTargetEnv {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7875: loaded on the first guarded write only; stays while it is lazy
   const { runtimes } = require('./capability-registry.cjs') as { runtimes: Record<string, unknown> };
@@ -299,6 +365,8 @@ function processEnv(roots: readonly string[]): WriteTargetEnv {
     pathImpl: path,
     resolve: resolveReal,
     hasPlanningMarker: (dir) => ['PROJECT.md', 'STATE.md', 'ROADMAP.md'].some((f) => fs.existsSync(path.join(dir, f))),
+    isFolder: (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false,
+    isTrackedLink,
     holdsProject: (dir) => PROJECT_MANIFESTS.some((f) => fs.existsSync(path.join(dir, f))),
     roots,
     systemTempDirs: process.platform === 'win32'
@@ -354,7 +422,8 @@ const WHY: Record<RefusalReason, string> = {
   not_a_path: 'it is not a path',
   never: 'it writes a git hook or a settings file of the runtime',
   linked_store: '`.planning` is a link out of the project, to a folder that holds no PROJECT.md, STATE.md or '
-    + 'ROADMAP.md, or that holds the manifest of a project',
+    + 'ROADMAP.md, that holds the manifest of a project, or that git tracks as a link (to keep a store of '
+    + 'your own, end the tracking with `git rm --cached .planning`)',
 };
 
 /** `outcome` says what is true where the refusal is made: a handler can have written another file. */
@@ -385,23 +454,41 @@ export function isGuardedSettingsFile(file: string): boolean {
 
 /**
  * A write to a fixed name in a project must not follow a link that the project carries out of it.
- * Writes outside each project root are not this check's business.
+ * Writes outside each project root are not this check's business, unless the writer names the
+ * configuration folder that they must stay in.
  */
-function checkWrittenPath(file: string): void {
+function checkWrittenPath(file: string, place: WritePlace = {}): void {
   if (guard === null) return;
   const env = guardEnv();
-  const { within, real } = comparisons(env);
-  const lexical = path.resolve(file);
-  const roots = real(env.roots);
-  if (![...env.roots, ...roots].some((root) => within(lexical, root))) return;
-  const resolved = resolveReal(lexical);
-  const reason: RefusalReason | null = resolved === null ? 'link'
-    // A path without a link is where the caller asked, and the verb's own check covers that.
-    : within(resolved, lexical) && within(lexical, resolved) ? null
-      : protectedReason(resolved, env) ?? (roots.some((root) => within(resolved, root))
-        || isTemp(resolved, env) || isPlanning(resolved, env) ? null
-        : inRefusedStore(resolved, env) ? 'linked_store' : 'outside');
+  // A rename or a removal changes the folder that holds the entry, and writes through no link.
+  const lexical = place.entry ? path.dirname(path.resolve(file)) : path.resolve(file);
+  const reason = place.below === undefined ? linkOutOfRoots(lexical, env) : linkOutOfFolder(lexical, place.below, env);
   if (reason !== null) throw new Error(message(`write through ${file}`, reason, 'This file was not written.'));
+}
+
+function linkOutOfRoots(lexical: string, env: WriteTargetEnv): RefusalReason | null {
+  const { within, real } = comparisons(env);
+  const roots = real(env.roots);
+  if (![...env.roots, ...roots].some((root) => within(lexical, root))) return null;
+  const resolved = resolveReal(lexical);
+  if (resolved === null) return 'link';
+  // A path without a link is where the caller asked, and the verb's own check covers that.
+  if (within(resolved, lexical) && within(lexical, resolved)) return null;
+  return protectedReason(resolved, env) ?? (roots.some((root) => within(resolved, root))
+    || isTemp(resolved, env) || isPlanning(resolved, env) ? null
+    : inRefusedStore(resolved, env) ? 'linked_store' : 'outside');
+}
+
+/** No link below `folder` leads out of it, and a folder of a project stays in the project. */
+function linkOutOfFolder(lexical: string, folder: string, env: WriteTargetEnv): RefusalReason | null {
+  const { within, same, real } = comparisons(env);
+  const at = path.resolve(folder);
+  const resolvedFolder = resolveReal(at);
+  const resolved = resolveReal(lexical);
+  if (resolvedFolder === null || resolved === null) return 'link';
+  if (!within(resolved, resolvedFolder)) return 'outside';
+  const leaves = env.roots.some((root) => within(at, root) && !real([root]).some((dir) => within(resolvedFolder, dir)));
+  return leaves && !real(env.globalConfigDirs).some((dir) => same(dir, resolvedFolder)) ? 'outside' : null;
 }
 
 /**
@@ -419,8 +506,28 @@ export function setWriteGuard(next: WriteGuard | null): void {
  */
 export function checkWriteTargets(targets: readonly WriteTargetSpec[], args: readonly string[], processCwd: string): void {
   if (guard === null) return;
-  const base = { project: guard.roots.project, cwd: guard.roots.cwd, worktree: guard.roots.worktree, process: processCwd };
-  const before = 'Nothing was written.';
+  for (const { spec, target, base } of namedTargets(targets, args, processCwd)) {
+    refuseTarget(spec.kind, target, base, 'Nothing was written.');
+    // The imported project is a root of this call, as with `--cwd`: its links are checked at each write.
+    if (spec.kind === 'project-root' && target !== '') {
+      guard.env = processEnv([...guardEnv().roots, importRoot(path.resolve(base, target), path)]);
+    }
+  }
+}
+
+/** True when `checkWriteTargets` would refuse nothing. */
+export function writeTargetsAllowed(targets: readonly WriteTargetSpec[], args: readonly string[], processCwd: string): boolean {
+  return guard === null || [...namedTargets(targets, args, processCwd)]
+    .every(({ spec, target, base }) => decideWriteTarget({ kind: spec.kind, target, base }, guardEnv()).ok);
+}
+
+/**
+ * Each target that `args` name, with the base of its handler. A target that no flag and no word names
+ * is the empty one, which only the kind decides.
+ */
+function* namedTargets(targets: readonly WriteTargetSpec[], args: readonly string[], processCwd: string) {
+  const { roots } = guard as WriteGuard;
+  const base = { project: roots.project, cwd: roots.cwd, worktree: roots.worktree, process: processCwd };
   for (const spec of targets) {
     const named: string[] = [];
     if (spec.flag !== undefined) {
@@ -432,17 +539,12 @@ export function checkWriteTargets(targets: readonly WriteTargetSpec[], args: rea
     } else if (spec.word !== undefined) {
       if (args[spec.word] !== undefined) named.push(args[spec.word]);
     } else {
-      refuseTarget(spec.kind, '', base[spec.base], before);
+      yield { spec, target: '', base: base[spec.base] };
     }
     // An empty value reads as "not given" to the handlers, which then take their own fixed place.
     for (const value of named.filter((v) => v !== '')) {
       const target = spec.tilde && /^~($|[\\/])/.test(value) ? os.homedir() + value.slice(1) : value;
-      refuseTarget(spec.kind, target, base[spec.base], before);
-      // The imported project is a root of this call, as with `--cwd`: its links are checked at each write.
-      if (spec.kind === 'project-root') {
-        const imported = importRoot(path.resolve(base[spec.base], target), path);
-        guard.env = processEnv([...guardEnv().roots, imported]);
-      }
+      yield { spec, target, base: base[spec.base] };
     }
   }
 }

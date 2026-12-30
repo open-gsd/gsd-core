@@ -6137,8 +6137,9 @@ function callThrough(launcher, verb, args) {
 
 /**
  * #7875 (ADR-7874 D7): `gsd_run` writes only to the places GSD needs. Starts the guard of this call and
- * checks each target that the caller names, before the handler runs. A call that is not one the verb
- * takes gets its usage error first.
+ * checks each target that the caller names, before the handler runs. A usage error is the handler's own
+ * answer. It comes from here only when the call also names a place that `gsd_run` refuses, because
+ * the handler must not run then.
  */
 function guardWrites(launcher, args, roots) {
   const writeTarget = loadLib('./lib/write-target.cjs');
@@ -6146,8 +6147,9 @@ function guardWrites(launcher, args, roots) {
   writeTarget.setWriteGuard(launcher === 'gsd_run' ? { execCall: callThrough('gsd_exec', verb, args), roots } : null);
   const targets = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb].writeTargets : undefined;
   if (launcher !== 'gsd_run' || targets === undefined) return;
-  parseNamedArgsOrExit(args, specFor(verb), error);
-  writeTarget.checkWriteTargets(targets, args, process.cwd());
+  const parsed = loadLib('./lib/command-arg-projection.cjs').parseNamedArgs(args, specFor(verb));
+  if (parsed.ok) writeTarget.checkWriteTargets(targets, args, process.cwd());
+  else if (!writeTarget.writeTargetsAllowed(targets, args, process.cwd())) error(parsed.reason, parsed.exitReason);
 }
 
 /** Ends the guard of an in-process call, so that the calling process is as it was. */
