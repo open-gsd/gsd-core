@@ -119,7 +119,8 @@ const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&/;
  * A name alone is a use too: `$((NAME))` reads the value by name.
  * 1. Each `"${NAME}"` (with path bytes beside it inside the quotes) is cut out of the text.
  * 2. What remains must hold only the bytes of `ALLOWED_TEXT`, no `<<`, no `&>` and no pipe of its own. So a backslash, a quote, a backtick, `$`,
- *    a parenthesis, a brace and any other byte refuse the text: no form can hand a word to another command or hide one from this check.
+ *    a parenthesis, a brace and any other byte refuse the text: no inline form can hand a word to another command or hide one from this check.
+ *    This stops accidental re-parsing and does not contain a gate author: a command that writes the value to a script and runs it is outside the check.
  *    No name is left in it, and `<` and `>` only start a word (`SHELL_WORD`).
  * 3. Each cut placeholder must sit in an allowed position (`allowedPosition`, the one allow rule below).
  * A text without a placeholder is never refused.
@@ -158,8 +159,11 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
       seen += word.split(CUT).length - 1;
     }
   }
-  return ARITHMETIC.test(text) || (assigned && otherAssigned) ? cuts[0] : undefined;
+  return ARITHMETIC.test(text) || RENAMES_COMMAND.test(text) || (assigned && otherAssigned) ? cuts[0] : undefined;
 }
+
+/** `alias` and `hash -p` make an allowed command name run another program. */
+const RENAMES_COMMAND = /(?<![\w./-])(?:alias|hash)(?![\w./-])/;
 
 /**
  * A word whose `<` or `>` the check reads as bash does: a leading operator with its glued target, or `>&` and `<&` with digits or `-`.
