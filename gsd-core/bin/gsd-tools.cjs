@@ -6149,7 +6149,10 @@ function guardWrites(launcher, args, roots) {
   if (launcher !== 'gsd_run' || targets === undefined) return;
   const parsed = loadLib('./lib/command-arg-projection.cjs').parseNamedArgs(args, specFor(verb));
   if (parsed.ok) writeTarget.checkWriteTargets(targets, args, process.cwd());
-  else if (!writeTarget.writeTargetsAllowed(targets, args, process.cwd())) error(parsed.reason, parsed.exitReason);
+  else if (!writeTarget.writeTargetsAllowed(targets, args, process.cwd())) {
+    // A `worktree` verb answers its usage errors with exit 2 (docs/CLI-TOOLS.md).
+    error(parsed.reason, parsed.exitReason, undefined, verb.startsWith('worktree.') ? 2 : undefined);
+  }
 }
 
 /** Ends the guard of an in-process call, so that the calling process is as it was. */
