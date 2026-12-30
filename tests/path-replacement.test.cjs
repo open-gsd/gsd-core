@@ -1781,6 +1781,7 @@ describe('#5715: --config-dir containing .claude/ and $& on every runtime with a
   const { runNode } = require('./helpers/process-seam.cjs');
   const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { INSTALL_SCRIPT, installerEnv } = require('./helpers/install-shared.cjs');
+  const { inDoubleQuotes } = require('./helpers/launcher-path.cjs');
 
   // Nested under .claude, with `$&`: every earlier pass rescanned or expanded this.
   const REAL = '.claude/$&x/profiles/work';
@@ -1849,7 +1850,12 @@ describe('#5715: --config-dir containing .claude/ and $& on every runtime with a
       assert.deepStrictEqual([...real.keys()].sort(), [...model.keys()].sort(), `${runtime}: file set`);
       const wrong = [];
       for (const [file, text] of real) {
-        if (text !== model.get(file).split(PLACEHOLDER).join(REAL)) wrong.push(file);
+        // #7875: the launcher word is a shell word, so the `$` of the folder is escaped there, and
+        // only there. The model takes the same step before the plain replacement.
+        const expected = model.get(file)
+          .split(`${PLACEHOLDER}/gsd-core/bin/gsd_`).join(`${inDoubleQuotes(REAL)}/gsd-core/bin/gsd_`)
+          .split(PLACEHOLDER).join(REAL);
+        if (text !== expected) wrong.push(file);
       }
       assert.deepStrictEqual(wrong.slice(0, 5), [], `${runtime}: ${wrong.length} files differ from the model`);
       const all = prefixDependent(real, model);
