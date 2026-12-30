@@ -1974,11 +1974,22 @@ describe('#6389: state prune --keep-recent-quick', () => {
     });
   }
 
+  test('a ragged live table under a parent heading that also holds the readable one: refused, nothing written', () => {
+    write(['# Session State', '', '## Quick Tasks Completed', '', HEADER, DELIM, '| 1 | ragged |', '',
+      '### Quick Tasks Completed (v1.0)', '', HEADER, DELIM, ...rows(100, 102), ''].join('\n'));
+    const before = fs.readFileSync(statePath);
+    const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent-quick', '1'], tmpDir);
+    assert.strictEqual(JSON.parse(result.error).reason, 'quick_table_unrecognized');
+    assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+    assert.strictEqual(archiveText(), null, 'no archive');
+  });
+
   // Only a table above the one to prune can be the live one, and only a Quick Tasks header makes it one.
   for (const [label, above, below] of [
     ['a table of an unknown schema above', ['### Quick Tasks Completed (legacy)', '', ...OTHER_TABLE, ''], []],
     ['prose only above', ['### Quick Tasks Completed (notes)', '', 'none yet', ''], []],
     ['a ragged example in fenced code above', ['### Quick Tasks Completed (example)', '', '```', HEADER, DELIM, '| 1 | ragged |', '```', ''], []],
+    ['a heading above that only holds the readable section', ['## Quick Tasks Completed', '', ...OTHER_TABLE, ''], []],
     ['a ragged older table below', [], ['### Quick Tasks Completed (v1.0)', '', HEADER, DELIM, '| 1 | ragged |', '']],
   ]) {
     test(`${label} does not refuse the prune of the readable table`, () => {

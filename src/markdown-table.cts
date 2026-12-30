@@ -798,9 +798,9 @@ function quickTasksSections(stateContent: string): Section[] {
 const isQuickTasksTable = (parsed: Result<MarkdownTable>): boolean =>
   parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks';
 
-/** True when a visible line of the section is a Quick Tasks header, whether or not the table below it parses. */
-const holdsQuickTasksHeader = (section: Section): boolean =>
-  visibleLines(section.body).some((line) => isTableHeaderLine(line) && matchTableSchema(splitTableRow(line))?.id === 'QuickTasks');
+/** True when one of the `visibleLines` is a Quick Tasks header, whether or not the table below it parses. */
+const holdsQuickTasksHeader = (lines: string[]): boolean =>
+  lines.some((line) => isTableHeaderLine(line) && matchTableSchema(splitTableRow(line))?.id === 'QuickTasks');
 
 /**
  * #6389: the rows of every recognized Quick Tasks table, an older milestone's section included: what "this task's row
@@ -1261,9 +1261,12 @@ export function pruneQuickTaskRows(
   if (!section) {
     return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
-  const passedOver = sections.slice(0, sections.indexOf(section)).find(holdsQuickTasksHeader);
+  // Each section above, up to the next one: a parent heading's body also holds the sections nested in it.
+  const passedOver = sections.slice(0, sections.indexOf(section))
+    .map((s, k) => ({ heading: s.heading, lines: visibleLines(stateContent.slice(s.bodyStart, Math.min(s.bodyEnd, sections[k + 1].heading.offset))) }))
+    .find((s) => holdsQuickTasksHeader(s.lines));
   if (passedOver) {
-    const unread = parseMarkdownTable(visibleLines(passedOver.body).join('\n'));
+    const unread = parseMarkdownTable(passedOver.lines.join('\n'));
     return {
       ok: false,
       reason: `quick-tasks table: the one under "${passedOver.heading.text}" cannot be read (${unread.ok ? 'another table stands before it' : unread.reason}), and the next readable one, under "${section.heading.text}", is not the newest`,

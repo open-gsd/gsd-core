@@ -165,7 +165,7 @@ Under the hood this calls the narrower `gsd-tools milestone archive-quick <versi
 2. (Re)write that archive directory's `README.md` — a plain list, one entry per archived task directory, linking to its `<dir>-SUMMARY.md` (or legacy bare `SUMMARY.md`) when one exists, listed unlinked when it doesn't. The index is built by scanning the archive directory itself, never from `STATE.md`'s table — the table is known to drift from disk, so the filesystem is the only source of truth here.
 3. Clear the data rows of `STATE.md`'s `### Quick Tasks Completed` table, preserving its header row and whichever column variant (with or without a Status column) was detected.
 
-Step 3 deletes every row down to the first blank line or other text that splits the table. That includes rows `/gsd-fast` logged without a task directory, whose text is archived nowhere. To keep them, run `gsd-tools state prune --keep-recent-quick 0` first: it moves every row, unchanged, into `STATE-ARCHIVE.md` beside `STATE.md`.
+Step 3 deletes every row down to the first blank line or other text that splits the table. That includes rows `/gsd-fast` logged without a task directory, whose text is archived nowhere. To keep them, run `gsd-tools state prune --keep-recent-quick 0` first: it moves every row, unchanged, into `STATE-ARCHIVE.md` beside `STATE.md`. It refuses a table that a blank line or other text splits, so remove the gap first.
 
 **Bucket-all, not per-milestone.** Quick tasks carry no on-disk record of which milestone they belong to, so every remaining `quick/*` directory lands in the ONE milestone you're archiving into — including tasks that predate an earlier, unarchived milestone. There's no way to split them after the fact; this is a known limit, not a bug.
 
