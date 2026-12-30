@@ -9,25 +9,18 @@ name: Reviewed or Maintainer
 # It checks out the BASE sha only, runs only the policy script and maintainer
 # list from that trusted commit, never executes anything from the PR, and binds
 # every PR-controlled value to an env var. On `pull_request_target` the workflow
-# FILE itself is loaded from the default branch. On `pull_request_review` it is
-# loaded from the PR's merge ref (see BEFORE PROMOTING below).
+# FILE itself is loaded from the default branch.
 # The reviewed-or-maintainer-workflow text contract (scripts/static-checks/text-contracts/) pins the rest.
 #
-# `pull_request_review` is here so a new approval or a dismissal re-evaluates the
-# check. Whether a check run created by that event attaches to the PR head the
-# way a `pull_request_target` one does is UNVERIFIED, which is why this lands
-# advisory.
-#
-# BEFORE PROMOTING THIS TO A REQUIRED CONTEXT: on `pull_request_review` for a fork
-# PR the workflow FILE is loaded from the PR's merge ref, so a fork author can
-# edit it and emit a passing job with this name. Safe while advisory; to require
-# it, evaluate only on `pull_request_target` (re-triggered on review events from
-# a base-branch workflow), not on this event.
+# #7945: there is no `pull_request_review` trigger here. GitHub keeps one check
+# for each run, so a review run added a second check of the same name, and the
+# old result stayed. A new or dismissed review now reaches this workflow this way:
+#   1. reviewed-or-maintainer-review-event.yml records the review event.
+#   2. reviewed-or-maintainer-rerun.yml (`workflow_run`, default branch) reruns
+#      the runs of this workflow for that commit. A rerun replaces its check.
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_review:
-    types: [submitted, dismissed]
   # A merge queue needs every REQUIRED context to report on `merge_group`. This
   # check is not required yet, but is wired so promoting it later does not
   # deadlock the queue. On a merge_group event GitHub loads this workflow file
@@ -37,7 +30,7 @@ on:
     types: [checks_requested]
 
 concurrency:
-  # Per event type, so a late review run cannot cancel the newer run for a push.
+  # Per event type and PR: a newer push replaces the run of the older head.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
