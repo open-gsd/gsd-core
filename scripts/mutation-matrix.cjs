@@ -668,12 +668,13 @@ const COVERED = {
   // #7457 (PR #7466) set 66 from a prediction. #7510: CI run 52140844146, job 161229441276
   // measured 54.18% (1580 detected of 2916, 746 without coverage), because the tests of the
   // section operations were in state.test.cjs, which this shard does not run. Their direct tests
-  // are in state-document.test.cjs; the floor stays.
-  // That job ran its 2170 covered mutants in 127 minutes. With all 2916 covered that is about
-  // 170 minutes at the same pace; 255 is 1.5x that estimate. Re-derive from the next CI run.
+  // are in state-document.test.cjs now. With them, PR #7873's CI run 52641621360, job 162905030379
+  // measured 80.11% (2336 detected of 2916, 61 without coverage); floor(80.11) - 1 = 79.
+  // That job ran 2855 covered mutants in 105 minutes. Job 161229441276 needed 127 for only 2170;
+  // on a runner that slow 2855 take about 167 minutes, and 255 is about 1.5x that.
   'state-document': {
     cjs: 'gsd-core/bin/lib/state-document.cjs',
-    minScore: 66,
+    minScore: 79,
     timeoutMinutes: 255,
   },
   // planning-document.test.cjs requires the module through a MODULE_PATH constant, which
