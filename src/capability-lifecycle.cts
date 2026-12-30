@@ -248,6 +248,25 @@ function capDataDir(runtimeDir: string, id: string): string {
   return path.join(runtimeDir, '.gsd', 'capability-data', id);
 }
 
+/**
+ * Null when the capability store of `runtimeDir` is reached without a link: each of `.gsd`,
+ * `capabilities` and then `names`, as far as it is on disk. Else the first link, or the first part
+ * that cannot be checked.
+ */
+function linkInStore(runtimeDir: string, ...names: string[]): string | null {
+  let at = runtimeDir;
+  for (const part of ['.gsd', 'capabilities', ...names]) {
+    at = path.join(at, part);
+    try {
+      if (fs.lstatSync(at).isSymbolicLink()) return at;
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      return code === 'ENOENT' || code === 'ENOTDIR' ? null : at;
+    }
+  }
+  return null;
+}
+
 /** Errnos from a directory fsync that are tolerated (platforms/filesystems disallowing dir fsync). */
 const DIR_FSYNC_TOLERATED_ERRNOS = new Set(['EISDIR', 'EPERM', 'EINVAL', 'EBADF']);
 
@@ -1704,6 +1723,15 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
     return report; // no lock taken, no directory created, no filesystem mutation (finding 2)
   }
 
+  // Recovery renames and removes entries of the store, so it acts only on the store of this scope.
+  const link = linkInStore(runtimeDir, '.staging');
+  if (link !== null) {
+    report.warnings.push(
+      `Capability recovery did nothing: ${link} is a link or cannot be checked. Nothing was swept or rolled back.`,
+    );
+    return report;
+  }
+
   const lock = acquireLock(runtimeDir);
   if (!lock) return report; // another op is in flight and will reconcile itself.
   try {
@@ -1885,7 +1913,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
       for (const s of fs.readdirSync(stagingRoot)) {
         const p = path.join(stagingRoot, s);
         try {
-          const st = fs.statSync(p);
+          const st = fs.lstatSync(p); // a link is aged and removed as itself
           if (now - st.mtimeMs <= STAGING_ORPHAN_MS) continue; // too fresh — could be live
           fs.rmSync(p, { recursive: true, force: true });
           report.orphansRemoved.push(s);
