@@ -474,7 +474,7 @@ describe('quick-batch workflow: merge-wave.md builds the manifest and merges (#7
 });
 
 // #7474: the CLI reads a relative --file from .planning/, and the documented form is the path from the project root.
-/** The batch-init.md fence that holds `marker`, without the resolver line. */
+/** The batch-init.md fence that holds `marker`. */
 function batchInitFence(marker) {
   const lines = splitLines(readStep('batch-init.md'));
   const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)

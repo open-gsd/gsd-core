@@ -51,7 +51,7 @@ Every entry is one JSON object in `docs/registries/capabilities.json`, `docs/reg
 | `author` | yes | Author name (and, optionally, contact). |
 | `license` | yes | SPDX identifier (or `UNLICENSED` / `Proprietary`). |
 | `enginesGsd` | yes | Declared `engines.gsd` semver range (ADR-1244 D1), e.g. `>=1.6.0`. |
-| `install` | yes | Exact, copy-pasteable install command — the ADR-1244 URL-import flow, e.g. `gsd_exec capability install https://github.com/OWNER/REPO.git#v1.0.0`. |
+| `install` | yes | Exact, copy-pasteable install command — the ADR-1244 URL-import flow, e.g. `gsd_exec capability install https://github.com/OWNER/REPO.git#v1.0.0`. The `gsd_exec` launcher comes with the first release after GSD 1.26.0. With GSD 1.26.0 or earlier, use `gsd capability install` instead. |
 | `uninstall` | yes | Exact, copy-pasteable removal command, e.g. `gsd capability remove <id>`. |
 | `interactions` | yes | Object — see below. |
 | `discussion` | yes | URL of this entry's GitHub Discussion (`https://github.com/<owner>/<repo>/discussions/<n>`). |

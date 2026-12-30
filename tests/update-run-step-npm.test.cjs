@@ -9,10 +9,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, createTempDir } = require('./helpers.cjs');
 const { have } = require('./helpers/bash-probe.cjs');
 const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -58,7 +57,7 @@ printf 'npx-cwd=%s\\n' "$(pwd -P)" >> "$STUB_LOG"
 `;
 
 function runStep(t, { scope = 'GLOBAL', tag = 'latest', npmRc = 0, installerRc = 0 } = {}) {
-  const box = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-update-step-')));
+  const box = fs.realpathSync(createTempDir('gsd-update-step-'));
   t.after(() => cleanup(box));
   const [bin, project] = ['bin', 'project'].map((name) => {
     const dir = path.join(box, name);

@@ -3,7 +3,7 @@
 // #5972: /gsd:pr-branch takes the target verbatim, so `origin/main` reached `gh pr create --base` (the printed next-step
 // hint and the sub-repo companion PR). `gh --base` wants the bare branch name; git operations keep the full ref. The
 // workflow's own fences are RUN here, with `gh` stubbed to record its argv and `gsd_run` stubbed for the default-branch
-// query; the launcher preamble line is dropped because the stub stands in for it.
+// query.
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');

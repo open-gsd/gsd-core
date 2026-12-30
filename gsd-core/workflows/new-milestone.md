@@ -213,6 +213,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 OUTGOING_MILESTONE=$(gsd_run query state.get milestone --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
 printf '%s' "$OUTGOING_MILESTONE" > .planning/.gsd-outgoing-milestone 2>/dev/null || true
 echo "Outgoing milestone (phase history archives under THIS version in step 6): ${OUTGOING_MILESTONE:-<unknown>}"
@@ -277,6 +278,7 @@ Stage the phase archive move + source removal so they land in the same commit as
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 INIT_STAGE=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
 if [[ "$INIT_STAGE" == @file:* ]]; then INIT_STAGE=$(cat "${INIT_STAGE#@file:}"); fi

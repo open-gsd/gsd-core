@@ -290,6 +290,7 @@ Otherwise check the settings:
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 SKIP_DISCUSS=$(gsd_run query config-get workflow.skip_discuss --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 ```
 
@@ -357,6 +358,7 @@ Read and execute: `$HOME/.claude/gsd-core/references/autonomous-ui-design-contra
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
@@ -412,6 +414,7 @@ When execute-phase returns here, apply 3a's execute-phase stop rule: if it stopp
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 

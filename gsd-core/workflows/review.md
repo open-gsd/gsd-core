@@ -328,6 +328,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 RUN_DIR="{run_dir}"   # from gather_context
 REVIEW_HOOKS_JSON=$(gsd_run loop render-hooks review:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEW_HOOKS_JSON=""
 if [[ "$REVIEW_HOOKS_JSON" == @file:* ]]; then REVIEW_HOOKS_JSON=$(cat "${REVIEW_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
@@ -400,6 +401,7 @@ cycles stay sequential either way — only the lanes *within* one pass overlap.
 Set `SELECTED_REVIEWERS` to the slugs reviewer selection chose, comma-separated, in each block that reads it. It and `{explicit_slugs}` hold only slugs of known reviewers, never the typed text.
 
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 # #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
 shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 

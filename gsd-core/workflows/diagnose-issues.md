@@ -122,6 +122,7 @@ the fork base cannot be reliably resolved. The verify-only `<worktree_branch_che
 stays active as a backstop in both cases.
 
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 : "${GSD_WS?}"
 if [ "$ISOLATION" = "harness-worktree" ]; then
   _DIAG_SHOULD_DEGRADE=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)

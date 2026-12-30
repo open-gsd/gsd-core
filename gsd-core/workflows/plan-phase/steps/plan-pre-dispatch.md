@@ -63,8 +63,7 @@ Wait for each result before the next hook. A step is advisory: on error record a
 
 ## Gates
 
-For each remaining active entry where `kind == "gate"`, in array order. ⚠ **Validate `check` before shell use** (third-party manifest input; `loop-hook-dispatch.md` § `gate`): replace every `.` in `check.query` with `-`, check that normalized value against `^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$` in-context, and write the dot-normalized query wherever `${hook.check.query}` appears below. Serialize `check.predicate` to compact one-line JSON and pass it as a **single argv element** through the quoted heredoc below — never re-quote it into a shell string, where an apostrophe would close the literal. A malformed check is routed per `onError` in step 1, never run. `{phase_req_ids}` is the init JSON value (`TBD` when empty). `gsd_run` comes from the launcher line in the phase-value block: run that line first in the same Bash call whenever `gsd_run` is not defined.
-
+For each remaining active entry where `kind == "gate"`, in array order. ⚠ **Validate `check` before shell use** (third-party manifest input; `loop-hook-dispatch.md` § `gate`): replace every `.` in `check.query` with `-`, check that normalized value against `^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$` in-context, and write the dot-normalized query wherever `${hook.check.query}` appears below. Serialize `check.predicate` to compact one-line JSON and pass it as a **single argv element** through the quoted heredoc below — never re-quote it into a shell string, where an apostrophe would close the literal. A malformed check is routed per `onError` in step 1, never run. `{phase_req_ids}` is the init JSON value (`TBD` when empty).
 ```bash
 # named-query gate (the validated query may be several words; splitting it is intended):
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -81,6 +80,7 @@ IFS= read -rd '' PHASE_REQ_IDS <<'GSD_REQ_IDS_END' || true
 {phase_req_ids}
 GSD_REQ_IDS_END
 PHASE_REQ_IDS=${PHASE_REQ_IDS%$'\n'}
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the gate did not run" >&2; exit 1; }
 # shellcheck disable=SC2086
 GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
@@ -108,10 +108,13 @@ IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
 <hook.check.predicate as compact one-line JSON>
 GSD_PREDICATE_END
 PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
+command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
 GATE_RESULT=$(gsd_exec check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
 A gate carrying neither — including an `agentVerdict` check, which has no runner at `plan:pre` — cannot be evaluated here: record a warning naming the `capId` and treat it as a check-command failure in step 1, **never** as a silent pass.
+
+**A gate block that prints `is not defined here` stops the workflow, also with `onError: skip`.**
 
 **Step 1 — did the check command fail?** (malformed check, non-zero `CHECK_EXIT` including `69` UNAVAILABLE, empty output, or unparseable JSON — its `block` is not a verdict):
 - `onError == "halt"` → surface `⚠ plan:pre gate check failed ({hook.capId})` with the error and stop the plan-phase workflow.

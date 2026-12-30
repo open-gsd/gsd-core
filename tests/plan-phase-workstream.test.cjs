@@ -155,7 +155,7 @@ function scan(rel, markdown, used = new Set()) {
   splitLines(markdown).forEach((line, idx) => {
     if (inFence.has(idx)) return;
     for (const span of line.match(/`[^`]*`/g) || []) {
-      for (const text of span.slice(1, -1).split(/(?=\bgsd_run\s)/)) {
+      for (const text of span.slice(1, -1).split(/(?=\bgsd_(?:run|exec)\s)/)) {
         if (ANY_CALL.test(text) && !excused(text) && !text.includes(FLAG)) {
           bad.push(`${rel} line ${idx + 1}: prose call without the flag: ${span}`);
         }
@@ -739,7 +739,7 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
       splitLines(markdown).forEach((line, idx) => {
         if (inFence.has(idx)) return;
         for (const span of line.match(/`[^`]*`/g) || []) {
-          for (const text of span.slice(1, -1).split(/(?=\bgsd_run\s)/)) {
+          for (const text of span.slice(1, -1).split(/(?=\bgsd_(?:run|exec)\s)/)) {
             if (ANY_CALL.test(text)) calls.push({ text, flagged: text.includes(FLAG) });
           }
         }

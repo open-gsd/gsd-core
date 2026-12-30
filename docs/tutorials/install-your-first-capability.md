@@ -13,6 +13,7 @@ So that the lesson is self-contained and reproducible offline, you will first cr
 You need:
 
 - **GSD 1.6.0 or later** (`gsd --version`). Capability install and management is a 1.6.0 feature, and the capability you build below declares `engines.gsd: ">=1.6.0"`. On an older host the install **hard-blocks** with an `engines` error before anything is staged — it does not partially install. If `gsd --version` reports an earlier version, upgrade GSD before continuing.
+- The `gsd_exec` launcher comes with the first release after GSD 1.26.0. With GSD 1.26.0 or earlier, write `gsd capability` in place of `gsd_exec capability`.
 - A throwaway working directory. Create one now:
 
 ```bash
@@ -247,8 +248,10 @@ For a capability installed from a git URL or npm, `outdated` performs a metadata
 Remove the capability completely. Because you installed it with `--scope project`, you must remove it from the same scope — `remove` defaults to `global`, so pass `--scope project` here too:
 
 ```bash
-gsd capability remove acme-greet --scope project
+gsd_exec capability remove acme-greet --scope project
 ```
+
+Use `gsd_exec` here, because `acme-greet` has a hook in a settings file. `gsd_run capability remove` exits with status 2 for such a capability.
 
 (Omitting `--scope` would look in the `global` scope and report `capability "acme-greet" is not installed in global scope`.)
 

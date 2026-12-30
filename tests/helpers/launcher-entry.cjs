@@ -38,4 +38,11 @@ function entryFor(argv) {
   return exec ? EXEC_PATH : TOOLS_PATH;
 }
 
-module.exports = { entryFor, TOOLS_PATH, EXEC_PATH };
+/** The verb of `gsd_exec` that returns a promise, which a synchronous call must not start, else ''. */
+function asyncExecCommand(argv) {
+  const { GLOBAL_FLAGS } = require('../../gsd-core/bin/lib/cli-surface.cjs');
+  const command = (verbWords(argv, GLOBAL_FLAGS)[0] || '').split('.')[0];
+  return command === 'run-with-timeout' || command === 'capability' ? command : '';
+}
+
+module.exports = { asyncExecCommand, entryFor, TOOLS_PATH, EXEC_PATH };

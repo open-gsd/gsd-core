@@ -616,7 +616,7 @@ round-trip.
 `transition.md` marks one section: `workstream-collision-check`
 (`state:workstream-active`) — an internal workflow (it has no user-facing
 slash command of its own) that previously called NO `init.*` command at
-all. It calls `gsd_run` as a plain command, as every workflow does. The section's
+all. It calls `gsd_run` as a plain command. The section's
 body previously re-derived its own gating condition via an inline `gsd_run
 query workstream.list --raw` call wrapped in `if [ -n "$GSD_WORKSTREAM" ]`.
 That condition is identical to the one that now backs the section's own admission (the

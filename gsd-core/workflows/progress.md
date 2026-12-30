@@ -32,19 +32,20 @@ Extract from init JSON: `project_exists`, `roadmap_exists`, `state_exists`, `req
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 DISCUSS_MODE=$(gsd_run query config-get workflow.discuss_mode --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "discuss")
 ```
 
 **If `init_incomplete` is true (#4040 — interrupted bootstrap):**
 
-`.planning/` exists but the core initialization artifacts are missing (one or more of `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md` were never created — a bootstrap that stopped partway, e.g. after PROJECT.md). This is NOT a new project, NOT a missing STATE.md, and NOT a between-milestones state — do not fall through to any of those routes. Route to initialization recovery:
+`.planning/` exists but one or more of `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md` were never created: a bootstrap stopped partway, e.g. after PROJECT.md. It is NOT a new project, a missing STATE.md or a between-milestones state. Route to initialization recovery:
 
 ```
 ---
 
 ## ⚠ Initialization Incomplete
 
-A partial `.planning/` was found: project initialization started but stopped before creating all core artifacts (missing: REQUIREMENTS.md, ROADMAP.md, STATE.md — whichever `requirements_exists` / `roadmap_exists` / `state_exists` report as false).
+A partial `.planning/` was found: project initialization stopped before all core artifacts existed (missing: REQUIREMENTS.md, ROADMAP.md, STATE.md — whichever `requirements_exists` / `roadmap_exists` / `state_exists` report as false).
 
 `/clear` then:
 

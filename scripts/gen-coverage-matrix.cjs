@@ -314,7 +314,10 @@ function buildModel(inputs) {
     rows: inputs.verbs
       .map((v) => {
         const names = [...new Set([v.verb, v.verb.replace(/\./g, ' '), ...(v.aliases || [])])];
-        return rowFor(v.verb, sectionsDocumenting(cliDocs, names, 'invoke'), v.flags.map((f) => '--' + f), (h) => verbScope(h, names));
+        // The launcher section lists verbs; a section about the command is the better link.
+        const aside = (hit) => Number(/launcher/i.test(hit.section.title));
+        const hits = sectionsDocumenting(cliDocs, names, 'invoke').sort((a, b) => aside(a) - aside(b));
+        return rowFor(v.verb, hits, v.flags.map((f) => '--' + f), (h) => verbScope(h, names));
       })
       .sort((a, b) => byName(a.item, b.item)),
   });

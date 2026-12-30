@@ -119,8 +119,8 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `capability.install` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | 4/4 | — |
 | `capability.list` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | 2/2 | — |
 | `capability.outdated` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | 2/2 | — |
-| `capability.remove` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 2/2 | — |
-| `capability.set` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 8/8 | — |
+| `capability.remove` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | 2/2 | — |
+| `capability.set` | [CLI-TOOLS.md#capability-set](../CLI-TOOLS.md#capability-set) | Reference | 8/8 | — |
 | `capability.state` | [CLI-TOOLS.md#capability-state](../CLI-TOOLS.md#capability-state) | Reference | 2/2 | — |
 | `capability.trust` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | n/a | — |
 | `capability.trust.list` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | 2/2 | — |
@@ -151,7 +151,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `claude-orchestration.resolve-wave-dispatch` | [CLI-TOOLS.md#claude-orchestration-commands](../CLI-TOOLS.md#claude-orchestration-commands) | Reference | 8/8 | — |
 | `commit` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 4/4 | — |
 | `commit-docs-guard.disable` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
-| `commit-docs-guard.enable` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | n/a | — |
+| `commit-docs-guard.enable` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
 | `commit-to-subrepo` | [CLI-TOOLS.md#commit-to-subrepo-message---files-path](../CLI-TOOLS.md#commit-to-subrepo-message---files-path) | Reference | 1/1 | — |
 | `config-ensure-section` | [CLI-TOOLS.md#config-commands](../CLI-TOOLS.md#config-commands) | Reference | n/a | — |
 | `config-get` | [CLI-TOOLS.md#config-commands](../CLI-TOOLS.md#config-commands) | Reference | 1/1 | — |
@@ -177,15 +177,15 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `eval.score` | [CLI-TOOLS.md#query-evalscore](../CLI-TOOLS.md#query-evalscore) | Reference | 3/3 | — |
 | `extract-messages` | [CLI-TOOLS.md#session-profiling](../CLI-TOOLS.md#session-profiling) | Reference | 3/3 | — |
 | `find-phase` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
-| `from-gsd2` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 3/3 | — |
+| `from-gsd2` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 3/3 | — |
 | `frontmatter.get` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
 | `frontmatter.merge` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
-| `frontmatter.set` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 2/2 | — |
+| `frontmatter.set` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 2/2 | — |
 | `frontmatter.validate` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
 | `gap-analysis` | [CLI-TOOLS.md#planning-estimates-and-project-checks](../CLI-TOOLS.md#planning-estimates-and-project-checks) | Reference | 2/2 | — |
-| `generate-claude-md` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 3/3 | — |
+| `generate-claude-md` | [CLI-TOOLS.md#session-profiling](../CLI-TOOLS.md#session-profiling) | Reference | 3/3 | — |
 | `generate-claude-profile` | [CLI-TOOLS.md#session-profiling](../CLI-TOOLS.md#session-profiling) | Reference | 3/3 | — |
-| `generate-dev-preferences` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 3/3 | — |
+| `generate-dev-preferences` | [CLI-TOOLS.md#session-profiling](../CLI-TOOLS.md#session-profiling) | Reference | 3/3 | — |
 | `generate-slug` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `git.base-branch` | [CLI-TOOLS.md#planning-estimates-and-project-checks](../CLI-TOOLS.md#planning-estimates-and-project-checks) | Reference | 1/1 | — |
 | `graphify.build` | [CLI-TOOLS.md#graphify](../CLI-TOOLS.md#graphify) | Reference | n/a | — |
@@ -407,14 +407,14 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `workstream.status` | [CLI-TOOLS.md#workstream-status-name](../CLI-TOOLS.md#workstream-status-name) | Reference | n/a | — |
 | `worktree.base-check` | [CLI-TOOLS.md#worktree-commands](../CLI-TOOLS.md#worktree-commands) | Reference | 2/2 | — |
 | `worktree.cleanup-wave` | [CLI-TOOLS.md#worktree-cleanup-and-workers](../CLI-TOOLS.md#worktree-cleanup-and-workers) | Reference | 1/1 | — |
-| `worktree.create` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 8/8 | — |
+| `worktree.create` | [CLI-TOOLS.md#worktree-creation](../CLI-TOOLS.md#worktree-creation) | Reference | 8/8 | — |
 | `worktree.reap-orphans` | [CLI-TOOLS.md#worktree-cleanup-and-workers](../CLI-TOOLS.md#worktree-cleanup-and-workers) | Reference | n/a | — |
 | `worktree.record-agent` | [CLI-TOOLS.md#wave-manifest-recording](../CLI-TOOLS.md#wave-manifest-recording) | Reference | 7/7 | — |
 | `worktree.set-baseref` | [CLI-TOOLS.md#worktree-commands](../CLI-TOOLS.md#worktree-commands) | Reference | n/a | — |
 | `worktree.worker-complete` | [CLI-TOOLS.md#worktree-cleanup-and-workers](../CLI-TOOLS.md#worktree-cleanup-and-workers) | Reference | 3/3 | — |
 | `worktree.worker-record` | [CLI-TOOLS.md#worktree-cleanup-and-workers](../CLI-TOOLS.md#worktree-cleanup-and-workers) | Reference | 6/6 | — |
 | `worktree.worker-status` | [CLI-TOOLS.md#worktree-cleanup-and-workers](../CLI-TOOLS.md#worktree-cleanup-and-workers) | Reference | 2/2 | — |
-| `write-profile` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 3/3 | — |
+| `write-profile` | [CLI-TOOLS.md#session-profiling](../CLI-TOOLS.md#session-profiling) | Reference | 3/3 | — |
 
 ## Config keys
 

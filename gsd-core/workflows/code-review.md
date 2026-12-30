@@ -112,6 +112,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 CODE_REVIEW_ENABLED=$(gsd_run query config-get workflow.code_review --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
@@ -817,12 +818,14 @@ if [ -n "$FALLOW_JSON_PATH" ] && [ -f "$FALLOW_JSON_PATH" ]; then
   if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: fallow-runner.cjs not found in the GSD runtime. Looked in the lib folder beside gsd_run: ${_gsd_dir:-gsd_run is not on PATH}. Continuing without it." >&2; fi
   export GSD_LIB_DIR
   # gsd-resolve-lib end
-  FALLOW_SRC="$FALLOW_JSON_PATH" FALLOW_OUT="$FALLOW_NORMALIZED_PATH" node -e "
+  FALLOW_EMBED_PATH="$FALLOW_JSON_PATH"
+  # With no lib folder, `require` would search node_modules of the project.
+  [ -z "$GSD_LIB_DIR" ] || FALLOW_SRC="$FALLOW_JSON_PATH" FALLOW_OUT="$FALLOW_NORMALIZED_PATH" node -e "
     const fs = require('fs');
     const { normalizeFallowReportFile } = require(require('path').join(process.env.GSD_LIB_DIR, 'fallow-runner.cjs'));
     const n = normalizeFallowReportFile(process.env.FALLOW_SRC);
     fs.writeFileSync(process.env.FALLOW_OUT, JSON.stringify(n, null, 2));
-  " 2>/dev/null && FALLOW_EMBED_PATH="$FALLOW_NORMALIZED_PATH" || FALLOW_EMBED_PATH="$FALLOW_JSON_PATH"
+  " 2>/dev/null && [ -n "$GSD_LIB_DIR" ] && FALLOW_EMBED_PATH="$FALLOW_NORMALIZED_PATH"
   FALLOW_JSON_SIZE=$(wc -c < "$FALLOW_EMBED_PATH" | tr -d '[:space:]')
   if [ "$FALLOW_JSON_SIZE" -le "$MAX_FINDINGS_SIZE" ]; then
     # Escape closing tags, in any case, with blanks or non-ASCII around the slash. LC_ALL=C accepts non-UTF-8 bytes.

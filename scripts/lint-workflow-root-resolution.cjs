@@ -9,10 +9,9 @@
  * spell `git rev-parse --show-toplevel` / `--git-common-dir` itself.
  *
  * Scope: every `*.md` and `*.sh` under `gsd-core/workflows/`.
- * Not reported: comment lines (first non-blank character `#`); the install-root
- * assignments (`_GSD_RUNTIME_ROOT=`, `_gsd_rt=`, `_GSD_RT=`), which locate the library files
- * of an install; and ALLOWED_PROMPT_SITES, text a subagent
- * receives verbatim where `gsd_run` is not guaranteed to exist.
+ * Not reported: comment lines (first non-blank character `#`) and
+ * ALLOWED_PROMPT_SITES, text a subagent receives verbatim where `gsd_run` is
+ * not guaranteed to exist.
  * Known limit: line-oriented and literal. A command assembled at run time is not seen.
  */
 
@@ -22,8 +21,6 @@ const path = require('node:path');
 const WORKFLOWS_DIR = path.join('gsd-core', 'workflows');
 
 const RAW_ROOT_QUERY = /\brev-parse\b[^\n]*--(?:show-toplevel|git-common-dir)\b/;
-const LAUNCHER_ASSIGNMENT = /(?:_GSD_RUNTIME_ROOT|_gsd_rt|_GSD_RT)=/;
-
 /** Subagent-prompt text that names the raw query. Each entry must still match a line. */
 const ALLOWED_PROMPT_SITES = Object.freeze([
   Object.freeze({
@@ -61,7 +58,7 @@ function scanText(text, relPath) {
     if (!RAW_ROOT_QUERY.test(line)) return;
     // A `#` line is a shell comment only in code; in Markdown prose it is a heading.
     const comment = (shellFile || inFence) && isComment(line);
-    if (comment || LAUNCHER_ASSIGNMENT.test(line) || allowedBy(relPath, line)) return;
+    if (comment || allowedBy(relPath, line)) return;
     found.push({ file: relPath, line: index + 1, text: line.trim().slice(0, 140) });
   });
   return found;

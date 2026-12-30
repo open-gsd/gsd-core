@@ -20,6 +20,7 @@ Set `TEXT_MODE=true` if `--text` is present in `$ARGUMENTS` OR `text_mode` from 
 **Detect the situation.**
 
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: no state was read" >&2; exit 1; }
 RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" 2>/dev/null || echo "")
 SNAPSHOT=$(gsd_run smart-entry --json 2>/dev/null)
 ```
@@ -42,6 +43,8 @@ Parse `SNAPSHOT` as JSON. It has the shape:
 ```
 
 `situation` is one of: `no-project`, `paused`, `blocked`, `verify-failed`, `needs-first-phase`, `planning`, `executing`, `verify-pending`, `idle-stranded`, `complete`, `unknown`.
+
+If the block prints `is not defined here`, report that error and stop. The fallback below is not for this case.
 
 **Fallback (never strand the user):** `smart-entry --json` can fail for two reasons, and each has a different recovery. Parse `SNAPSHOT`; if it is empty, not valid JSON, or missing `actions`, apply the first matching recovery below — do NOT error.
 

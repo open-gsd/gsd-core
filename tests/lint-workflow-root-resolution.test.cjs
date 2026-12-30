@@ -35,20 +35,22 @@ describe('scanText: reported', () => {
   });
 });
 
-describe('scanText: not reported', () => {
-  test('N8: comment lines in shell code, indented or not', () => {
-    const text = '# git rev-parse --show-toplevel\n    # git rev-parse --git-common-dir\n';
-    assert.deepEqual(checker.scanText(text, 'gsd-core/workflows/example.sh'), []);
-    assert.deepEqual(checker.scanText('```bash\n' + text + '```\n', WF), []);
-  });
-
-  test('N9: the launcher assignments', () => {
+describe('scanText: an install-root assignment has no exemption', () => {
+  test('N9: each retired launcher assignment is reported', () => {
     const text = [
       '_GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"',
       '_gsd_rt="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"',
       '_GSD_RT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"',
     ].join('\n');
-    assert.deepEqual(checker.scanText(text, WF), []);
+    assert.deepEqual(checker.scanText(text, WF).map((v) => v.line), [1, 2, 3]);
+  });
+});
+
+describe('scanText: not reported', () => {
+  test('N8: comment lines in shell code, indented or not', () => {
+    const text = '# git rev-parse --show-toplevel\n    # git rev-parse --git-common-dir\n';
+    assert.deepEqual(checker.scanText(text, 'gsd-core/workflows/example.sh'), []);
+    assert.deepEqual(checker.scanText('```bash\n' + text + '```\n', WF), []);
   });
 
   test('N10: other rev-parse queries', () => {

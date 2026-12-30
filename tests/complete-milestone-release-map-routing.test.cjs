@@ -437,7 +437,7 @@ describe('documentation and reference rule', () => {
 // ─── workstream forwarding (#7112) ──────────────────────────
 
 describe('the release map fences run in the requested workstream (#7112)', { skip: posixBashSkip() }, () => {
-  // Each fence is its own shell. The shim line is dropped so the test's gsd_run stays in force.
+  // Each fence is its own shell, and the test defines gsd_run for it.
   const stepLines = splitLines(read(RELEASE_MAP_STEP));
   const fences = scanFencedBlocks(stepLines)
     .filter((b) => b.infoString === 'bash')

@@ -13,6 +13,7 @@ We will build a capability called `hello-note`. It registers a `contribution` at
 You need:
 
 - GSD 1.6.0 or later (`gsd --version`).
+- The `gsd_exec` launcher comes with the first release after GSD 1.26.0. With GSD 1.26.0 or earlier, write `gsd capability` in place of `gsd_exec capability`.
 - A throwaway project directory. Create one now:
 
 ```bash

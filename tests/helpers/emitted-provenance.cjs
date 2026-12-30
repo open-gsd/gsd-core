@@ -170,6 +170,9 @@ const AGENT_TRANSFORM_SRCS = [
 // #6921: both Claude manifest families, the global and the local install.
 const isClaudeInstall = (ctx) => ctx?.runtime === 'claude' || ctx?.runtime === 'claude-local';
 
+/** `sources` plus the launcher writer, which every install but a Claude one passes through (#7875). */
+const withLauncherText = (sources, ctx) => (isClaudeInstall(ctx) ? sources : [...sources, LAUNCHER_TEXT_SRC]);
+
 // #3738: antigravity's global skills pass through the antigravity converter
 // (src/runtime-artifact-conversion.cts, mirrored hand-authored in bin/install.js
 // per ADR-1508), whose rewrites — e.g. ~/.claude/skills/ → ~/.gemini/config/skills/
@@ -356,7 +359,7 @@ const PROVENANCE_RULES = [
     pattern: /^(?!gsd\.md$)(?!.*\.agent\.md$)[^/]+\.md$/,
     // #6921: a Claude agent's bytes also come from the references it names, through the stager.
     sources: (m, ctx) => [`agents/${m[0]}`, ...(isClaudeInstall(ctx) ? ['gsd-core/references/'] : [])],
-    transforms: (m, ctx) => [...AGENT_TRANSFORM_SRCS, ...(isClaudeInstall(ctx) ? ['src/install-profiles.cts'] : [])],
+    transforms: (m, ctx) => withLauncherText([...AGENT_TRANSFORM_SRCS, ...(isClaudeInstall(ctx) ? ['src/install-profiles.cts'] : [])], ctx),
   },
   {
     id: 'copilot-agent-rename',
@@ -378,7 +381,7 @@ const PROVENANCE_RULES = [
     sources: (m) => [`agents/${m[1]}.md`],
     // #2757 (issue text, PR #2566): a change to the conversion/effort code can move
     // every emitted .toml without touching any agents/*.md. See AGENT_TRANSFORM_SRCS.
-    transforms: AGENT_TRANSFORM_SRCS,
+    transforms: (_m, ctx) => withLauncherText(AGENT_TRANSFORM_SRCS, ctx),
   },
   {
     id: 'agents-subagent-derived',
@@ -388,6 +391,7 @@ const PROVENANCE_RULES = [
     // install.js:2344 — `yamlPath: agents/subagents/${subagent.name}.yaml`.
     pattern: /^subagents\/([^/]+)\.(md|yaml)$/,
     sources: (m) => [`agents/${m[1]}.md`],
+    transforms: (_m, ctx) => withLauncherText([], ctx),
   },
   {
     id: 'hooks-built',
@@ -557,10 +561,10 @@ const PROVENANCE_RULES = [
     // #4002: zcode's skills flow through the same rewrite pass (see
     // ZCODE_BODY_TRANSFORM_SRCS), so the converter change explains theirs too.
     transforms: (_m, ctx) => {
-      if (ctx.runtime === 'antigravity') return ANTIGRAVITY_SKILL_TRANSFORM_SRCS;
-      if (RUNTIME_NOTE_FILTERED_FAMILIES.has(ctx.runtime)) return RUNTIME_NOTE_FILTER_TRANSFORM_SRCS;
-      if (ctx.runtime === 'zcode') return ZCODE_BODY_TRANSFORM_SRCS;
-      return [];
+      if (ctx.runtime === 'antigravity') return withLauncherText(ANTIGRAVITY_SKILL_TRANSFORM_SRCS, ctx);
+      if (RUNTIME_NOTE_FILTERED_FAMILIES.has(ctx.runtime)) return withLauncherText(RUNTIME_NOTE_FILTER_TRANSFORM_SRCS, ctx);
+      if (ctx.runtime === 'zcode') return withLauncherText(ZCODE_BODY_TRANSFORM_SRCS, ctx);
+      return withLauncherText([], ctx);
     },
   },
   {
@@ -575,9 +579,9 @@ const PROVENANCE_RULES = [
     // #4002: zcode's nested router children pass through the same rewrite pass
     // as its flat skills — see ZCODE_BODY_TRANSFORM_SRCS.
     transforms: (_m, ctx) => {
-      if (RUNTIME_NOTE_FILTERED_FAMILIES.has(ctx.runtime)) return RUNTIME_NOTE_FILTER_TRANSFORM_SRCS;
-      if (ctx.runtime === 'zcode') return ZCODE_BODY_TRANSFORM_SRCS;
-      return [];
+      if (RUNTIME_NOTE_FILTERED_FAMILIES.has(ctx.runtime)) return withLauncherText(RUNTIME_NOTE_FILTER_TRANSFORM_SRCS, ctx);
+      if (ctx.runtime === 'zcode') return withLauncherText(ZCODE_BODY_TRANSFORM_SRCS, ctx);
+      return withLauncherText([], ctx);
     },
   },
   {
@@ -590,9 +594,9 @@ const PROVENANCE_RULES = [
     // #4002: zcode command bodies pass through _applyRuntimeRewrites with
     // converter: null — see ZCODE_BODY_TRANSFORM_SRCS above.
     transforms: (_m, ctx) => {
-      if (RUNTIME_NOTE_FILTERED_FAMILIES.has(ctx.runtime)) return RUNTIME_NOTE_FILTER_TRANSFORM_SRCS;
-      if (ctx.runtime === 'zcode') return ZCODE_BODY_TRANSFORM_SRCS;
-      return [];
+      if (RUNTIME_NOTE_FILTERED_FAMILIES.has(ctx.runtime)) return withLauncherText(RUNTIME_NOTE_FILTER_TRANSFORM_SRCS, ctx);
+      if (ctx.runtime === 'zcode') return withLauncherText(ZCODE_BODY_TRANSFORM_SRCS, ctx);
+      return withLauncherText([], ctx);
     },
   },
 

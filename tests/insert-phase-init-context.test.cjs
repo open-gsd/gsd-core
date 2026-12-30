@@ -2,7 +2,7 @@
 
 // #5961: the insert-phase init_context fence called `init.phase-op` with an unassigned `"${after_phase}"`, so the
 // verb got an empty phase and reported the phase as not found. The fence is RUN here with `gsd_run` stubbed to record
-// the argv it receives; the launcher preamble line is dropped because the stub stands in for it.
+// the argv it receives.
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');

@@ -119,7 +119,7 @@ To update all installed capabilities at once:
 gsd_exec capability update --all
 ```
 
-Updates are **atomic**: GSD fully fetches and validates the new version before swapping it in. The ledger write is the commit point. If GSD stops mid-update (for example, due to a network failure), the next command run will detect the orphaned state via a reconciliation sweep and restore a consistent install — you will never be left with a half-updated capability.
+Updates are **atomic**: GSD fully fetches and validates the new version before swapping it in. The ledger write is the commit point. If GSD stops mid-update (for example, due to a network failure), the next command run will detect the orphaned state via a reconciliation sweep and restore a consistent install — you will never be left with a half-updated capability. In a project, recovery applies hooks and MCP servers only with your consent on this machine. `gsd_run` writes no settings file, so it can leave such a capability as it is and print a warning. See [the troubleshooting steps](remove-a-capability.md#troubleshooting).
 
 ### Consent when the executable surface changes
 
@@ -129,7 +129,7 @@ The CLI is **non-interactive** — it never stops to ask a question. The new ver
 gsd_exec capability update <id> --yes
 ```
 
-This re-consent is required every time the surface changes, scoped to the declared executable surface of a specific version, so a changed surface is always a fresh `--yes`. (A version whose executable surface is unchanged updates without `--yes`.)
+This re-consent is required every time the surface changes, scoped to the declared executable surface of a specific version, so a changed surface is always a fresh `--yes`. In a global install, a version whose executable surface is unchanged updates without `--yes`. In a project, a version with executable parts also needs `--yes` if this machine has no consent record of the installed bundle. It also needs `--yes` if you did not accept the source of the update on this machine.
 
 ### When `engines.gsd` no longer matches
 

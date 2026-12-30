@@ -154,6 +154,20 @@ describe('#7875 gsd_run refuses the verbs of gsd_exec', () => {
     const result = run(TOOLS, ['check', 'prohibition.enforcement', '--json', '{}'], box);
     assert.equal(result.exitCode, 2, result.stderr);
   });
+
+  test('the call that the refusal names keeps quoted arguments in a real shell', async () => {
+    const box = sandbox();
+    const value = 'a b \'c\' "d" $HOME;e';
+    const write = "require('fs').writeFileSync('word', process.argv[1])";
+    const refused = run(TOOLS, ['--json-errors', 'run-with-timeout', '60', '--', process.execPath, '-e', write, value], box);
+    assert.equal(refused.exitCode, 2, refused.stderr);
+    const named = JSON.parse(refused.stderr).message.split('\n').at(-1).trim();
+    const script = `gsd_exec() { "$GSD_TEST_NODE" "$GSD_TEST_EXEC" "$@"; }\n${named}`;
+    const env = { ...box.env, GSD_TEST_NODE: process.execPath, GSD_TEST_EXEC: EXEC };
+    const result = await runSeamAsync('bash', ['-c', script], { cwd: box.cwd, env });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(fs.readFileSync(path.join(box.cwd, 'word'), 'utf8'), value);
+  });
 });
 
 describe('#7875 refusal shape, help and unknown verbs', () => {

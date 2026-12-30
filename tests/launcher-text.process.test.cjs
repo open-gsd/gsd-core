@@ -6,10 +6,9 @@
 const { after, before, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, createTempDir } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -21,7 +20,7 @@ const STUB = '#!/bin/sh\nfor word in "$(basename "$0")" "$@"; do printf \'%s\\n\
 const HOSTILE = 'a b $x `y "z \'q \\w';
 
 let root;
-before(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-launcher-')); });
+before(() => { root = createTempDir('gsd-launcher-'); });
 after(() => cleanup(root));
 
 /** A folder that holds both stubs below `segment`, and the reference of an install there. */

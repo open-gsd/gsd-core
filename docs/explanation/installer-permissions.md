@@ -28,9 +28,12 @@ any others.
 
 **The launcher rule (#7875).** `Bash(gsd_run *)` lets Claude Code call the GSD
 command line without a prompt. No rule names `gsd_exec`. Therefore Claude Code asks
-you before each command that runs a program or changes what GSD installed:
+you before each `gsd_exec` command. The commands that run only there are
 `run-with-timeout`, `check predicate`, `check prohibition-enforcement`,
-`capability install` and `capability update`. No rule names `gsd-tools`, because
+`capability install` and `capability update`. `capability remove` runs through
+`gsd_run`, so Claude Code does not ask for it. `gsd_run` writes no settings file.
+Removal of a capability with hooks in a settings file needs `gsd_exec`, and
+Claude Code asks then. No rule names `gsd-tools`, because
 an install puts no program with that name on `PATH`. `gsd_run` also checks each
 place that it writes to. It is not a sandbox for the programs that it starts,
 such as `git`. See

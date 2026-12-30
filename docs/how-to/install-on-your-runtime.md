@@ -675,12 +675,9 @@ Notes:
   which is most people; the flag exists for those who need it.
 - **Global installs are unaffected.** They keep their `$HOME`-relative form, which
   is already checkout-independent.
-- **The runtime launcher keeps its absolute fallbacks.** The shell snippet that
-  locates `gsd-tools.cjs` probes `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` and one such
-  default per runtime; those are shell word expansions, not includes, and a relative
-  value there would resolve against the current shell's directory rather than the
-  project. The launcher already probes `$(git rev-parse --show-toplevel)/.claude`
-  first, so it finds the current worktree before it ever reaches those defaults.
+- **Launcher calls are not includes.** On Claude Code, the `SessionStart` hook puts
+  `gsd_run` and `gsd_exec` on `PATH`. On other runtimes, the installer writes the
+  path of each launcher into the shipped calls.
 - **`--relative-includes` with `--global` does nothing.** The flag is only consulted
   for local installs.
 

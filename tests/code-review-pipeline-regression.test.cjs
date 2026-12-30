@@ -924,8 +924,7 @@ function extractTier3Fence() {
 // carries markdown-escaped quotes (\") in this fence — an authoring artifact
 // that survived #2994 fragmentization verbatim; the runtime agent normalizes
 // them when transcribing, so the test does the same before executing. Sliced
-// from FALLOW_SCOPE_ARGS=() (skipping the gsd-tools runtime resolver line above
-// it, which exits 1 on machines without an installed gsd-tools and is
+// from FALLOW_SCOPE_ARGS=() (skipping the launcher guard above it, which is
 // orthogonal to the base-derivation under test) to just before the gsd_run
 // invocation (which needs the real binary).
 function extractFallowDerivation() {

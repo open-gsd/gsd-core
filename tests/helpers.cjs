@@ -13,7 +13,7 @@ const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 // time, so requiring it here at the top does not cycle.
 const { homePair } = require('./helpers/isolated-env.cjs');
 
-const { entryFor, EXEC_PATH } = require('./helpers/launcher-entry.cjs');
+const { asyncExecCommand, entryFor, EXEC_PATH } = require('./helpers/launcher-entry.cjs');
 
 const TOOLS_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
@@ -345,6 +345,9 @@ function runCliSyncChecked(helper, args, cwd, env) {
   try {
     const options = inProcessOptions(argv, cwd, env);
     if (entryFor(argv) !== EXEC_PATH) return { argv, result: require(TOOLS_PATH).runCliSync(options) };
+    // gsd_exec has no runCliSync of its own, so an asynchronous verb is refused here, before it starts.
+    const command = asyncExecCommand(argv);
+    if (command) throw Object.assign(new Error('asynchronous verb'), { code: 'in_process_async_command', command });
     const { runInProcessSync } = require('../gsd-core/bin/lib/in-process-cli.cjs');
     return { argv, result: runInProcessSync(asExec(), { ...options, scriptPath: EXEC_PATH }) };
   } catch (err) {

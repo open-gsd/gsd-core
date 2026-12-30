@@ -1000,10 +1000,8 @@ describe('verify codebase-drift — workflow config read from nested shape (#149
 // the initial drift check ran the bare PATH binary `gsd-tools verify codebase-drift`.
 // On a shim-only install (gsd-tools.cjs present, `gsd-tools` not on PATH) that exits
 // 127, `2>/dev/null` hides it, and the `|| echo` fallback marks the gate skipped —
-// so post-execution drift detection silently never runs. The fix resolves gsd-tools
-// through the runtime shim launcher (gsd_run), defining the canonical preamble once in
-// this always-run block so the file stays compliant with the single-preamble parity
-// invariant (the conditional auto-remap block reuses the launcher via shared shell scope).
+// so post-execution drift detection silently never runs. The fix calls the launcher
+// (gsd_run), which the host puts in every shell, in place of the bare binary.
 //
 // This file locks the source contract AND behaviorally proves the shim resolves: it runs
 // the exact shipped drift-check block against a shim-only topology and asserts the shim

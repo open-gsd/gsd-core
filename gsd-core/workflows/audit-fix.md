@@ -124,6 +124,8 @@ Agent(
 
 **b. Run tests:**
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: no test ran" >&2; exit 1; }
+command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: no test ran" >&2; exit 1; }
 : "${GSD_WS?}"
 AUDIT_TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
 if [ -z "$AUDIT_TEST_CMD" ]; then
@@ -154,6 +156,8 @@ if [ "$AUDIT_TEST_EXIT" -eq 124 ]; then
   echo "✗ Audit test gate timed out after ${TEST_GATE_TIMEOUT}s — likely stuck in watch/dev mode (e.g. vitest without 'run'). Run tests one-shot (e.g. 'vitest run') or raise workflow.test_gate_timeout."
 fi
 ```
+
+**If the test block prints `is not defined here`:** no test ran. Do not revert and do not commit. Stop the pipeline and report the error.
 
 **c. If tests pass** — commit atomically:
 ```bash

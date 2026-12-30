@@ -441,7 +441,7 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
   const STEP_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick', 'steps', 'worktree-pre-dispatch-commit.md');
   const OPEN = '```bash\n';
 
-  /** The step's runnable bash, minus the gsd-tools resolver preamble (replaced by a stub). */
+  /** The step's runnable bash from the parent capture on; the caller stubs gsd_run. */
   function stepScript() {
     const md = fs.readFileSync(STEP_PATH, 'utf-8');
     const start = md.indexOf(OPEN) + OPEN.length;
