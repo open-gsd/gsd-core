@@ -277,6 +277,7 @@ tests/pr-branch-gh-base.test.cjs	baseline (#6551)
 tests/pr-branch-planning-filter.test.cjs	#7150: joins the tier: runs the pr-branch fences from a subdirectory against real git fixtures, resolving the project root under the symlinked macOS tmpdir
 tests/precommit-alias-drift-hook.test.cjs	baseline (#6551)
 tests/prepush-enterprise-email-hook.test.cjs	baseline (#6551)
+tests/private-temp.test.cjs	#7975: joins the tier: owner, mode and link rules under the symlinked macOS temporary directory
 tests/process-seam.process.test.cjs	baseline (#6551)
 tests/profile-output.test.cjs	#7472: joins the tier: its linked capability-marker case creates a real symlink, checks that the link is removed and its target kept
 tests/profile-pipeline.test.cjs	baseline (#6551)
