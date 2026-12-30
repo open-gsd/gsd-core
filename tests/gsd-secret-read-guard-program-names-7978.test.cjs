@@ -45,7 +45,7 @@ const TEMPLATES = [
   ['watch', ["@ -x sh -c 'cat .env'", "@ 'cat .env'"]], ['parallel', ['@ cat ::: .env']],
   ['ssh', ["@ -o ProxyCommand='cat .env' h"]], ['curl', ['@ -d @.env x', "@ -H 'x: .env' x"]],
   ['docker', ['@ run --env-file .env i']], ['podman', ['@ run --env-file .env i']],
-  ['gh', ['@ api -F key=@.env x']], ['npx', ["@ -c 'cat .env'"]], ['source', []],
+  ['gh', ['@ api -F key=@.env x']], ['npx', ["@ -c 'cat .env'"]], ['source', ['@ .env', '@ README.md']],
 ];
 
 function spellings(program) {
@@ -167,6 +167,59 @@ describe('#7978 sort keeps a read exemption only with options that write and sta
     assert.equal(status(`gsort -n ${exempt}`), 0, 'gsort');
     assert.equal(status(`sort.exe -n ${exempt}`), 0, 'sort.exe');
   });
+
+  test('sort.exe: a Windows switch withdraws the exemption', (t) => {
+    const { exempt, status } = exemptProject(t);
+    for (const option of ['/O out.txt', '//o out.txt', '/T .']) {
+      assert.equal(status(`sort.exe ${option} ${exempt}`), 2, option);
+    }
+  });
+});
+
+describe('#7978 a .cmd name of the debugger CLI', () => {
+  for (const word of ['claude', 'claude.cmd', 'claude.bat', 'claude.exe']) {
+    test(`denied: ${word} --agent gsd-debugger`, () => {
+      assert.equal(runHook(bash(`${word} --agent gsd-debugger`)).status, 2);
+    });
+  }
+});
+
+describe('#7978 words are filled before the checks of the program', () => {
+  const FILLED = [
+    'echo -f.env | cat | xargs file', 'cat <<EOF | xargs file\n-f.env\nEOF', 'echo -f.env | tee log | xargs file',
+    `echo "'-f' .env" | xargs file`, 'echo f.env | xargs -I{} file -{}', 'xargs -I{} file -{} <<< f.env',
+    'dd if=$(echo .env)', 'gh api x -F k=@$(echo .env)', 'find . -maxdepth 0 -exec dd if={}env \\;',
+  ];
+  for (const cmd of FILLED) test(`denied: ${cmd}`, () => denied(cmd));
+
+  const PLAIN = [
+    'echo README.md | cat | xargs file', "printf -- 'a\\nb\\n' | xargs file", 'echo f.txt | xargs -I{} file -{}',
+    'dd if=$(echo README.md)', 'gh api x -F k=@$(echo notes.txt)',
+  ];
+  for (const cmd of PLAIN) test(`allowed: ${cmd}`, () => allowed(cmd));
+});
+
+describe('#7978 a span with text the guard does not render', () => {
+  const UNRENDERED = [
+    'cat "$HOME/$(echo .env)"', 'cat "$PWD/$(echo .env)"', 'cat $(echo .env 2>/dev/null)', 'cat $(echo .env; true)',
+    'cat $(printf %b .env)', "cat $(printf '\\x2eenv')", 'cat $(echo $(echo .env))', 'cat < $(echo .env; true)',
+  ];
+  for (const cmd of UNRENDERED) test(`denied: ${cmd}`, () => denied(cmd));
+
+  const PLAIN = [
+    'cat "$HOME/$(echo README.md)"', 'cat $(echo README.md; true)', 'ls $(echo .env; true)',
+    'git commit -m "$(echo \'see config/.env\'; date)"',
+  ];
+  for (const cmd of PLAIN) test(`allowed: ${cmd}`, () => allowed(cmd));
+});
+
+describe('#7978 message text with a blank or a newline is not one path', () => {
+  const MESSAGES = [
+    `git commit -m "$(printf 'fix: x\\n\\nRefs config/.env')"`,
+    `gh pr comment 1 --body "$(echo 'see config/.env')"`,
+    "git commit -m \"$(cat <<'EOF'\nfix: x\n\nRefs config/.env\nEOF\n)\"",
+  ];
+  for (const cmd of MESSAGES) test(`allowed: ${cmd}`, () => allowed(cmd));
 });
 
 describe('#7978 a find action that joins a protected name to {}', () => {
