@@ -38,13 +38,18 @@ function fakeNpm(t, { logLines = [] } = {}) {
   fs.mkdirSync(logsDir, { recursive: true });
 
   const script = path.join(binDir, 'fake-npm.js');
-  const newLog = path.join(logsDir, '2026-01-02T00_00_00_000Z-debug-0.log');
+  // As npm does, it writes to npm_config_logs_dir when that is set. It also writes a later-named log
+  // to the shared `_logs`, as a second npm that uses the same cache would.
+  const otherLog = path.join(logsDir, '2026-01-03T00_00_00_000Z-debug-0.log');
   fs.writeFileSync(script, [
     "const fs = require('node:fs');",
+    "const path = require('node:path');",
     `fs.writeFileSync(${JSON.stringify(marker)}, '');`,
+    `const own = process.env.npm_config_logs_dir || ${JSON.stringify(logsDir)};`,
     logLines.length > 0
-      ? `fs.writeFileSync(${JSON.stringify(newLog)}, ${JSON.stringify(logLines.join('\n') + '\n')});`
+      ? `fs.writeFileSync(path.join(own, '2026-01-02T00_00_00_000Z-debug-0.log'), ${JSON.stringify(logLines.join('\n') + '\n')});`
       : '',
+    `fs.writeFileSync(${JSON.stringify(otherLog)}, 'another npm\\n');`,
     'process.exit(1);',
   ].join('\n'));
   fs.writeFileSync(path.join(binDir, 'npm'), `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`, { mode: 0o755 });
