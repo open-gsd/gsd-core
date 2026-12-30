@@ -368,10 +368,23 @@ interface MonitorRequest {
   lookMs: number;
 }
 
-async function monitorProcess(): Promise<void> {
+/**
+ * Reads the one-line request and stops at its newline. The end of the stream is not waited for: `spawnSync` marks
+ * it with a half-close of a socket, which a reader on macOS can miss, and then both processes wait (#7912).
+ */
+export async function readRequest(stream: AsyncIterable<Buffer | string>): Promise<MonitorRequest> {
   const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  const request = JSON.parse(Buffer.concat(chunks).toString('utf8')) as MonitorRequest;
+  for await (const chunk of stream) {
+    const bytes = Buffer.from(chunk);
+    chunks.push(bytes);
+    // JSON.stringify escapes every newline inside a string, and no UTF-8 character contains the byte 0x0a.
+    if (bytes.includes(0x0a)) break;
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as MonitorRequest;
+}
+
+async function monitorProcess(): Promise<void> {
+  const request = await readRequest(process.stdin);
   const answer = await monitorGit(request, {
     // The environment is the monitor's own, which the parent built with gitProcessEnv.
     spawnGit: () => childProcess.spawn(request.program, request.args, {
@@ -443,7 +456,7 @@ export function runWatchedGit(
     };
     const spawnSync = deps.spawnSync ?? childProcess.spawnSync;
     const run = spawnSync(process.execPath, [__filename, '--monitor'], { // allow-unbounded-subprocess: #7318 the monitor ends itself, on git's exit or on a stall
-      input: JSON.stringify(request),
+      input: `${JSON.stringify(request)}\n`,
       env: gitProcessEnv(readOnlyGitEnv(), opts.env),
       encoding: 'utf-8',
       stdio: 'pipe',
