@@ -41,32 +41,46 @@ const optionalTargets = (runtime) => new Set([...OPTIONAL_TARGETS]
   .filter(([, { runtimes }]) => !runtimes || runtimes.includes(runtime))
   .map(([target]) => target));
 
-/** Loads whose path the module text does not fix, each with the reason it needs no check. */
+const VERSION_FALLBACK = 'package.json, read for the version inside try/catch, with a fallback';
+
+/**
+ * Loads whose path the module text does not fix: the number of loads in the file that the
+ * entry covers, and the reason they need no check.
+ */
 const UNRESOLVED_EXCEPTIONS = new Map([
   ['gsd-core/bin/gsd-tools.cjs require(resolved)',
-    'a capability router that the registry names, confined to gsd-core/bin/lib'],
+    { loads: 1, reason: 'a capability router that the registry names, confined to gsd-core/bin/lib' }],
   ['gsd-core/bin/gsd-tools.cjs require(real)',
-    'the router of an installed third-party capability, confined to the root of that capability'],
+    { loads: 1, reason: 'the router of an installed third-party capability, confined to the root of that capability' }],
   ["gsd-core/bin/lib/capability-loader.cjs require(path.join(libDir, '..', '..', '..', 'package.json'))",
-    'package.json, read for the version inside try/catch, with a fallback'],
+    { loads: 1, reason: VERSION_FALLBACK }],
   ["gsd-core/bin/lib/capability-source.cjs require(node_path_1.default.join(libDir, '..', '..', '..', 'package.json'))",
-    'package.json, read for the version inside try/catch, with a fallback'],
+    { loads: 1, reason: VERSION_FALLBACK }],
   ["gsd-core/bin/lib/runtime-artifact-conversion.cjs require(node_path_1.default.join(libDir, '..', '..', '..', 'package.json'))",
-    'package.json, read for the version inside try/catch, with a fallback'],
+    { loads: 1, reason: VERSION_FALLBACK }],
   ['gsd-core/bin/lib/configuration.cjs require(candidate)',
-    'a manifest in gsd-core/bin/shared'],
-  ['gsd-core/bin/lib/installer-migrations.cjs require(source)',
-    'each .cjs file of the migrations directory that the caller gives, by default gsd-core/bin/lib/installer-migrations'],
+    { loads: 1, reason: 'a manifest in gsd-core/bin/shared' }],
+  ['gsd-core/bin/lib/installer-migrations.cjs require(source)', {
+    loads: 1,
+    reason: 'each .cjs file of the migrations directory that the caller gives, by default gsd-core/bin/lib/installer-migrations',
+  }],
   ['gsd-core/bin/lib/model-catalog.cjs require(_p)',
-    'gsd-core/bin/shared/model-catalog.json, or the file that the user names in GSD_MODEL_CATALOG'],
+    { loads: 1, reason: 'gsd-core/bin/shared/model-catalog.json, or the file that the user names in GSD_MODEL_CATALOG' }],
 ]);
 
-/** The unresolved loads with no exception, and the exceptions that no load has. */
-function compareUnresolved(unresolved, exceptions) {
-  const found = new Set(unresolved);
+/** How many times each key occurs. */
+function countByKey(keys) {
+  const counts = new Map();
+  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return counts;
+}
+
+/** The keys with more loads than their exception covers, and the exceptions with fewer. */
+function compareUnresolved(found, exceptions) {
+  const covered = (key) => exceptions.get(key)?.loads ?? 0;
   return {
-    unlisted: [...found].filter((key) => !exceptions.has(key)).sort(),
-    stale: [...exceptions.keys()].filter((key) => !found.has(key)).sort(),
+    unlisted: [...found.keys()].filter((key) => found.get(key) > covered(key)).sort(),
+    stale: [...exceptions.keys()].filter((key) => (found.get(key) ?? 0) < covered(key)).sort(),
   };
 }
 
@@ -193,7 +207,8 @@ describe('#7950 load targets of the installed runtime', () => {
 
     const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
     const missing = [];
-    const unresolved = [];
+    // Each walk reads the same files again, so a load counts once: the most that one walk saw.
+    const unresolved = new Map();
     for (const runtime of Object.keys(runtimes)) {
       const installed = installPlan(t, runtime);
       for (const rel of START_SCRIPTS) {
@@ -201,7 +216,9 @@ describe('#7950 load targets of the installed runtime', () => {
       }
       const found = missingTargets({ start, installed, optional: optionalTargets(runtime), read });
       missing.push(...found.missing.map((entry) => `${runtime}: ${entry}`));
-      unresolved.push(...found.unresolved);
+      for (const [key, loads] of countByKey(found.unresolved)) {
+        unresolved.set(key, Math.max(loads, unresolved.get(key) ?? 0));
+      }
     }
 
     assert.deepEqual(
@@ -295,12 +312,24 @@ describe('#7950 load targets of the installed runtime', () => {
   });
 
   test('an unresolved load with no exception, and an exception with no load, are reported', () => {
-    const result = compareUnresolved(['a require(x)', 'a require(x)', 'b require(y)'], new Map([
-      ['a require(x)', 'listed'],
-      ['c require(z)', 'gone'],
+    const result = compareUnresolved(countByKey(['a require(x)', 'b require(y)']), new Map([
+      ['a require(x)', { loads: 1, reason: 'listed' }],
+      ['c require(z)', { loads: 1, reason: 'gone' }],
     ]));
 
     assert.deepEqual(result, { unlisted: ['b require(y)'], stale: ['c require(z)'] });
+  });
+
+  test('more loads, or fewer, than an exception covers are reported', () => {
+    const exceptions = new Map([['a require(x)', { loads: 1, reason: 'listed' }]]);
+    const { unresolved } = reportFor(['require(x);', 'require(x);']);
+    const twice = countByKey(unresolved.map((key) => key.replace('gsd-core/bin/made-up.cjs', 'a')));
+
+    assert.deepEqual(compareUnresolved(twice, exceptions), { unlisted: ['a require(x)'], stale: [] });
+    assert.deepEqual(
+      compareUnresolved(countByKey(['a require(x)']), new Map([['a require(x)', { loads: 2, reason: 'listed' }]])),
+      { unlisted: [], stale: ['a require(x)'] },
+    );
   });
 
   test('the sentinel is optional only for the runtimes that do not install it', () => {
