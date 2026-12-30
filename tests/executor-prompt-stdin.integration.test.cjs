@@ -16,6 +16,7 @@ const { DISPATCH_STEP_PATH, readBlock, extractFencedBashBlockContaining } = requ
 const { resolveOrchestratorExec } = require('../gsd-core/bin/lib/host-integration.cjs');
 const { validateCapability } = require('../gsd-core/bin/lib/capability-validator.cjs');
 const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
+const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 
 // The largest single argument: MAX_ARG_STRLEN (131072) less the end byte.
 const LIMIT = 131071;
@@ -28,8 +29,7 @@ let worktree;
 let bin;
 
 before(() => {
-  // Canonical, because the command gives back the real path of the prompt file.
-  project = canonicalizePath(createTempGitProject('gsd-7147-'));
+  project = createTempGitProject('gsd-7147-');
   worktree = path.join(project, 'wt');
   bin = path.join(project, 'bin');
   fs.mkdirSync(worktree);
@@ -324,11 +324,16 @@ describe('#7147 an executor prompt above the argument limit', () => {
 describe('#7973 --prompt-file is read only from the working folder or the orchestrator root', () => {
   const VERBS = ['dispatch-isolation', 'inspect-dispatch-isolation'];
   const OUTSIDE = /--prompt-file .* is outside the permitted folders/;
+  // The canonical name of the project, which is how the command names its folders.
+  let root;
   let outside;
   let sibling;
   let sub;
 
+  const sameFile = (a, b) => assert.equal(canonicalizePath(a), canonicalizePath(b));
+
   before(() => {
+    root = canonicalizePath(project);
     outside = createCanonicalTempDir('gsd-7973-');
     // A folder whose name starts with the name of the project.
     sibling = `${project}-other`;
@@ -347,14 +352,17 @@ describe('#7973 --prompt-file is read only from the working folder or the orches
     return file;
   }
 
-  function refused(file, { verb = 'dispatch-isolation', runtime = 'codex', cwd = project, args = [], folders = [project] } = {}) {
-    const r = cli(runtime, [...args, verb, '--json', '--cwd-target', worktree, '--prompt-file', file], cwd);
+  function refused(file, { verb = 'dispatch-isolation', runtime = 'codex', cwd = project, folders = [root] } = {}) {
+    const r = cli(runtime, ['--json-errors', verb, '--json', '--cwd-target', worktree, '--prompt-file', file], cwd);
     const label = `${runtime} ${verb} ${file}: ${r.stderr}`;
     assert.equal(r.outcome, OUTCOME.EXITED, label);
     assert.notEqual(r.exitCode, 0, label);
     assert.equal(r.stdout, '', label);
-    assert.match(r.stderr, OUTSIDE, label);
-    for (const folder of folders) assert.ok(r.stderr.includes(folder), `${label} names ${folder}`);
+    const failure = JSON.parse(r.stderr.trim().split('\n').at(-1));
+    assert.equal(failure.ok, false, label);
+    assert.equal(failure.reason, ERROR_REASON.USAGE, label);
+    assert.match(failure.message, OUTSIDE, label);
+    for (const folder of folders) assert.ok(failure.message.includes(folder), `${label} names ${folder}`);
   }
 
   /** Make a link, or skip the test where the system does not permit one. */
@@ -376,7 +384,7 @@ describe('#7973 --prompt-file is read only from the working folder or the orches
     cleanup(path.join(project, '.gsd'));
     for (const verb of VERBS) {
       refused(file, { verb });
-      refused(file, { verb, cwd: sub, folders: [sub, project] });
+      refused(file, { verb, cwd: sub });
     }
     assert.ok(!fs.existsSync(sentinel), 'no sentinel is written');
   });
@@ -391,8 +399,10 @@ describe('#7973 --prompt-file is read only from the working folder or the orches
   test('a relative path, an absolute path and a path with .. that stays inside are accepted', () => {
     const file = fileIn(project, 'inside');
     for (const given of ['inside', file, path.join('sub', '..', 'inside'), `${sub}${path.sep}..${path.sep}inside`]) {
-      for (const verb of VERBS) samePath(decide('codex', ['--prompt-file', given], verb).exec.stdinFile, file);
+      for (const verb of VERBS) sameFile(decide('codex', ['--prompt-file', given], verb).exec.stdinFile, file);
     }
+    // An absolute path is handed on as given.
+    assert.equal(decide('codex', ['--prompt-file', file]).exec.stdinFile, file);
   });
 
   test('a .. path that leaves the project, and a folder with a longer name, are refused', () => {
@@ -412,19 +422,21 @@ describe('#7973 --prompt-file is read only from the working folder or the orches
     if (at) refused(at);
   });
 
-  test('a link to a file inside is accepted, and stdinFile is the real file', (t) => {
-    const file = fileIn(project, 'link-target');
-    const at = link(t, file, 'link-in');
-    if (at) assert.equal(decide('codex', ['--prompt-file', at]).exec.stdinFile, file);
+  test('a link to a file inside is accepted: stdinFile is the path as given, and holds the text of the target', (t) => {
+    const at = link(t, fileIn(project, 'link-target', 'the target text'), 'link-in');
+    if (!at) return;
+    const { exec } = decide('codex', ['--prompt-file', at]);
+    assert.equal(exec.stdinFile, at);
+    assert.equal(spawnExec(exec).toString(), 'the target text');
   });
 
   test('a command in a subfolder accepts a file in the project', () => {
     const file = fileIn(project, 'from-sub');
     for (const verb of VERBS) {
-      samePath(decide('codex', ['--prompt-file', file], verb, sub).exec.stdinFile, file);
+      assert.equal(decide('codex', ['--prompt-file', file], verb, sub).exec.stdinFile, file);
       const r = cli('codex', ['--cwd', project, verb, '--json', '--cwd-target', worktree, '--prompt-file', file], sub);
       assert.equal(r.exitCode, 0, r.stderr);
-      samePath(JSON.parse(r.stdout).exec.stdinFile, file);
+      assert.equal(JSON.parse(r.stdout).exec.stdinFile, file);
     }
   });
 
@@ -443,9 +455,98 @@ describe('#7973 --prompt-file is read only from the working folder or the orches
     // `.planning` is only in the main checkout.
     cleanup(path.join(linked, '.planning'));
     for (const file of [fileIn(linked, 'in-linked'), fileIn(project, 'in-main')]) {
-      for (const verb of VERBS) samePath(decide('codex', ['--prompt-file', file], verb, linked).exec.stdinFile, file);
+      for (const verb of VERBS) assert.equal(decide('codex', ['--prompt-file', file], verb, linked).exec.stdinFile, file);
     }
-    for (const verb of VERBS) refused(fileIn(outside, 'prompt'), { verb, cwd: linked, folders: [linked, project] });
+    for (const verb of VERBS) refused(fileIn(outside, 'prompt'), { verb, cwd: linked, folders: [linked, root] });
+  });
+
+  /** A git project of its own, so a row can move `.planning` or link a folder. */
+  function ownProject(t) {
+    const repo = canonicalizePath(createTempGitProject('gsd-7973-own-'));
+    t.after(() => cleanup(repo));
+    return repo;
+  }
+
+  /** The plan the step's create block looks up in the plan index by id. */
+  function writePlan(folder) {
+    const phase = path.join(folder, '.planning', 'phases', '07-x');
+    fs.mkdirSync(phase, { recursive: true });
+    fs.writeFileSync(path.join(phase, '07-03-PLAN.md'), '---\nphase: 07-x\nplan: 03\n---\n');
+  }
+
+  /** Run the step's read and spawn blocks from `cwd`, with ORCH_ROOT from `project-context --raw`. */
+  function runStep(cwd, orchRoot) {
+    const content = readFileNormalized(DISPATCH_STEP_PATH);
+    const fill = (text) => text
+      .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', '3').replaceAll('{plan_id}', '07-03');
+    const spawnBlock = fill(extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation'));
+    const prompt = `<required_reading>\nskipped_gitignored\n${HOSTILE}`;
+    const stem = 'gsd-worktree-wave-aBc123';
+    const manifest = path.join(outside, `${path.basename(orchRoot)}-${stem}.json`);
+    const promptStem = `gsd-executor-prompt-${path.basename(manifest, '.json')}-7-3-aaaaaa`;
+    fs.writeFileSync(manifest, '{"worktrees":[]}');
+    fs.writeFileSync(`${manifest}.07-03.deletions`, '[]');
+    fs.mkdirSync(path.join(orchRoot, '.claude'), { recursive: true });
+    fileIn(path.join(orchRoot, '.claude'), promptStem, prompt);
+    const script = path.join(outside, `${path.basename(orchRoot)}-step.sh`);
+    const result = `${script}.result`;
+    fs.writeFileSync(script, [
+      'set -euo pipefail',
+      `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }`,
+      'ORCH_ROOT=$(gsd_run query project-context --raw)',
+      fill(readBlock(content)),
+      spawnBlock,
+      'printf \'%s\' "$EXEC_JSON" > "$RESULT"',
+      'printf \'%s\\n\' "$ORCH_ROOT" "$WT_PATH.worker.prompt" > "$RESULT.paths"',
+    ].join('\n'));
+    const base = runHook('-c', ['git rev-parse HEAD'], { interpreter: 'bash', cwd, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).stdout.trim();
+    const r = runHook(script, [], {
+      interpreter: 'bash', cwd, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+      env: envFor('codex', {
+        EXPECTED_BASE: base, WAVE_WORKTREE_MANIFEST: manifest, PHASE_NUMBER: '7', RESULT: result,
+      }),
+    });
+    assert.equal(r.exitCode, 0, r.stderr);
+    const { exec } = JSON.parse(fs.readFileSync(result, 'utf8'));
+    const [seenRoot, workerPrompt] = fs.readFileSync(`${result}.paths`, 'utf8').split(/\r?\n/);
+    sameFile(seenRoot, orchRoot);
+    samePath(exec.stdinFile, workerPrompt);
+    assert.equal(spawnExec(exec).toString(), prompt);
+  }
+
+  test('the step is accepted where .planning is in a subfolder of the repository', (t) => {
+    const repo = ownProject(t);
+    const app = path.join(repo, 'app');
+    fs.mkdirSync(app);
+    fs.renameSync(path.join(repo, '.planning'), path.join(app, '.planning'));
+    writePlan(app);
+    runStep(app, repo);
+  });
+
+  test('the step is accepted from a subfolder of a linked worktree whose .planning is in the main checkout', (t) => {
+    const repo = ownProject(t);
+    const linked = path.join(outside, 'linked-step');
+    const added = runHook('-c', ['git worktree add -q --detach "$0"', linked], {
+      interpreter: 'bash', cwd: repo, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+    });
+    assert.equal(added.exitCode, 0, added.stderr);
+    cleanup(path.join(linked, '.planning'));
+    writePlan(repo);
+    const inner = path.join(linked, 'sub');
+    fs.mkdirSync(inner);
+    runStep(inner, linked);
+  });
+
+  test('a linked .claude/worktrees folder that leads outside is refused', (t) => {
+    const repo = ownProject(t);
+    const target = path.join(outside, 'worktrees-target');
+    fs.mkdirSync(target);
+    fs.mkdirSync(path.join(repo, '.claude'), { recursive: true });
+    const linkedFolder = path.join(repo, '.claude', 'worktrees');
+    // A junction needs no privilege on Windows; other systems ignore the type.
+    fs.symlinkSync(target, linkedFolder, 'junction');
+    const file = fileIn(linkedFolder, 'agent.worker.prompt');
+    for (const verb of VERBS) refused(file, { verb, cwd: repo, folders: [repo] });
   });
 
   test('a file that does not exist outside gets the same error', () => {
