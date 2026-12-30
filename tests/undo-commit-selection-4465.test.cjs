@@ -161,21 +161,21 @@ describe('#4465: undo commit selection is bounded', () => {
     );
   });
 
-  test('K: selection pipelines tolerate an empty match (assertion now targets the select-revert-commits CLI-subcommand shape, not the retired grep)', () => {
-    // grep used to exit 1 on no match; `select-revert-commits` exits non-zero on ANY refusal
-    // (invalid id, empty --range) or simply selecting nothing. Either way the workflow's own
-    // Empty check, not a crashed substitution, must be what reports "nothing selected" — so
-    // the command substitution must still tolerate that non-zero exit.
+  test('K: a failed selection command is an error, not an empty selection', () => {
+    // `select-revert-commits` exits 0 when no commit matches, so a non-zero exit is a failure
+    // that the workflow must show (#7950).
     const selectionBlocks = extractBashBlocks(content).filter(
       (b) => /COMMITS=\$\(gsd_run query select-revert-commits/.test(b),
     );
     assert.equal(selectionBlocks.length, 2, 'expected one bounded selection pipeline per mode');
     for (const block of selectionBlocks) {
       assert.ok(
-        /--raw \|\| true\)/.test(block),
-        `every selection pipeline must tolerate select-revert-commits' non-zero exit (#4465). Block:\n${block}`,
+        /--raw\)\s*$/m.test(block),
+        `a selection pipeline must keep the exit status of select-revert-commits (#7950). Block:\n${block}`,
       );
     }
+    const stops = content.match(/If the command fails, show its error and stop\./g) || [];
+    assert.equal(stops.length, 2, 'both modes must say what a failed selection does (#7950)');
   });
 
   test('L: both modes stop rather than silently capping a >50 selection', () => {
