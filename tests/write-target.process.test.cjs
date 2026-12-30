@@ -1008,7 +1008,8 @@ describe('#7875 recovery of an interrupted capability operation', () => {
     const result = run(state.box, removeOther, TOOLS);
 
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.ok(result.stderr.includes('gsd_exec'), result.stderr);
+    // Every warning names gsd_exec, so the row names the hold of the protected place.
+    assert.ok(result.stderr.includes('gsd_run does not change'), result.stderr);
     assert.ok(fs.existsSync(capabilities(state.box, BACKUP)), 'nothing is renamed');
     assert.ok(state.pending());
   });
@@ -1023,7 +1024,7 @@ describe('#7875 recovery of an interrupted capability operation', () => {
 
     const left = run(state.box, removeOther, TOOLS);
     assert.equal(left.exitCode, 0, left.stderr);
-    assert.ok(left.stderr.includes('gsd_exec'), left.stderr);
+    assert.ok(left.stderr.includes('gsd_run does not change'), left.stderr);
     assert.ok(fs.existsSync(capabilities(state.box, BACKUP)) && !fs.existsSync(capabilities(state.box, 'x')));
 
     run(state.box, removeOther, EXEC);
