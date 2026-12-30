@@ -553,6 +553,45 @@ describe('#7978 the text that an unquoted heredoc gives to a shell', () => {
   });
 });
 
+// A `)` starts a command where it ends the pattern of a `case`, and after the empty `()` of a function. The `)` of a
+// process substitution, of arithmetic or of a subshell in a `case` arm does not.
+describe('#7978 the parenthesis that starts a command', () => {
+  const E = '$(echo x .env)';
+  const ARGUMENTS = [
+    `cat <(true) A=${E}`, `cat >(cat) A=${E}`, `grep -f <(true) A=${E}`, `cat $(for case in a; do echo b; done) A=${E}`,
+    `cat $(command case) A=${E}`, `cat < <(true) A=${E}`, 'curl -K <(true) A=$(echo x -T .env)', 'diff <(sort a) B=$(echo b .env)',
+    `for x in <(true) A=${E}; do cat $x; done`, `bash -c 'cat <(true) A=${E}'`, `case x in x) cat $((1)) A=${E};; esac`,
+    `case $1 in a) head -n $((n+1)) A=${E};; esac`, `case x in x) cat <(true) A=${E};; esac`,
+    `case x in (x) (cat a) ; cat $((1)) A=${E};; esac`, `cat $((1|2)) A=${E}`, `case x in x) cat $((1<2)) A=${E};; esac`,
+  ];
+  for (const cmd of ARGUMENTS) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+
+  const P = '$(echo update the .env docs)';
+  const ASSIGNMENTS = [
+    `coproc W { NOTE=${P}; }`, `coproc W ( NOTE=${P} )`, `case $((n)) in 1) NOTE=${P};; esac`, `case x in (a) NOTE=${P};; esac`,
+    `case x in a) b;; (c) NOTE=${P};; esac`, `case x in a) f() { NOTE=${P}; };; esac`, `case x in a) (cd b && NOTE=${P});; esac`,
+    `N=$((N+1)) NOTE=${P}`, `for ((i=0;i<1;i++)) { export NOTE=${P}; }`, `if ((n)) then local NOTE=${P}; fi`,
+  ];
+  for (const cmd of ASSIGNMENTS) test(`allowed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
+
+  test('property: an argument with = before a span has the verdict of the typed form, whatever stands before it', () => {
+    const BETWEEN = [
+      '', 'x', '<(true)', '>(cat)', '> out', '< <(true)', '$((1+2))', '$((1|2))', '"a b"', '$(date)', '<(sort a) <(sort b)',
+    ];
+    const PLACES = [
+      (c) => c, (c) => `case x in x) ${c};; esac`, (c) => `case x in (x) ${c};; esac`, (c) => `f() { ${c}; }`,
+      (c) => `( ${c} )`, (c) => `if true; then ${c}; fi`, (c) => `bash -c '${c}'`,
+    ];
+    fc.assert(
+      fc.property(fc.constantFrom(...BETWEEN), fc.constantFrom(...PLACES), (between, place) => {
+        const cmd = place(`cat ${between} A=$(echo x .env)`);
+        assert.equal(verdictOf(cmd), verdictOf(place(`cat ${between} A=x .env`)), cmd);
+      }),
+      { seed: 7978, numRuns: 150 },
+    );
+  });
+});
+
 describe('#7978 a find action that joins a protected name to {}', () => {
   const JOINED = [
     'find . -maxdepth 0 -exec cat {}env \\;', 'find . -exec cat .{} \\;', 'find . -exec cat .e{} \\;',
@@ -737,14 +776,13 @@ describe('#7978 a fill depends on its text and the escape reading alone', () => 
     assert.ok(texts > 0);
   });
 
-  // Each flag of the state that a reading may set has a value here that is not the first one. `stateFlags` names the
-  // flags a second time, so a flag that one list has and the other does not have makes this test fail.
+  // Each flag of the state that a reading may set has a value here that is not the first one. `stateFlags` is the one
+  // list from which the state is read, set and first taken.
   test('a flag that a reading set does not reach a fill, and the fill gives it back', () => {
     delete require.cache[require.resolve(HOOK_PATH)];
-    const { judgeBashCommand, fillAfresh, underFirstState, stateFlags, readingStateSize } = require(HOOK_PATH);
+    const { judgeBashCommand, fillAfresh, underFirstState, stateFlags } = require(HOOK_PATH);
     const names = Object.keys(stateFlags);
-    // firstBraceTexts is kept beside the list, as a set.
-    assert.equal(names.length, readingStateSize + 1);
+    assert.ok(names.includes('probeBudget') && names.includes('firstBraceTexts'));
     const first = Object.fromEntries(names.map((name) => [name, stateFlags[name].get()]));
     const other = (value) => {
       if (typeof value === 'boolean') return !value;
