@@ -738,6 +738,17 @@ export function validatePhaseNumber(phase: unknown): { valid: boolean; normalize
 }
 
 /**
+ * Validate a plan number argument: digits, an optional letter, optional decimal parts, then optional slug
+ * parts (`02-hardening`). The value is not trimmed: it goes into a file name as it is (#7951).
+ */
+export function validatePlanNumber(plan: unknown): { valid: boolean; error?: string } {
+  if (typeof plan === 'string' && plan.length <= 100 && /^\d{1,4}[A-Za-z]?(?:\.\d{1,3})*(?:-[A-Za-z0-9]+)*$/.test(plan)) {
+    return { valid: true };
+  }
+  return { valid: false, error: `Invalid plan number format: ${JSON.stringify(plan)}` };
+}
+
+/**
  * Validate a STATE.md field name to prevent injection into regex patterns.
  */
 export function validateFieldName(field: unknown): { valid: boolean; error?: string } {

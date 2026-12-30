@@ -11,7 +11,8 @@ import path from 'node:path';
 import { realClock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output, error } = ioMod;
+const { output, error, ERROR_REASON } = ioMod;
+import { tryWithinRoot, validatePlanNumber } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsMod = require('./core-utils.cjs');
 const { toPosixPath, generateSlugInternal } = coreUtilsMod;
@@ -111,6 +112,11 @@ function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | unde
   const cwd = ctx.projectRoot;
   if (!templateType) { error('template type required: summary, plan, or verification'); }
   if (!options.phase) { error('--phase required'); }
+  // An absent or empty --plan is the default plan 01.
+  if (options.plan) {
+    const planCheck = validatePlanNumber(options.plan);
+    if (!planCheck.valid) { error(planCheck.error!, ERROR_REASON.USAGE); return; }
+  }
 
   const phaseInfo = findPhaseInternal(ctx, options.phase, undefined, phaseDirectoryOptions(ctx));
   if (!phaseInfo || !phaseInfo.found) { output({ error: 'Phase not found', phase: options.phase }, raw, undefined); return; }
@@ -269,6 +275,11 @@ function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | unde
 
   const fullContent = `---\n${reconstructFrontmatter(frontmatterObj as FrontmatterFields)}\n---\n\n${body}\n`;
   const outPath = path.join(cwd, phaseInfo.directory, fileName);
+
+  if (tryWithinRoot(fileName, path.join(cwd, phaseInfo.directory)) === null) {
+    error(`Template file is not in the phase folder: ${JSON.stringify(fileName)}`, ERROR_REASON.USAGE);
+    return;
+  }
 
   if (fs.existsSync(outPath)) {
     output({ error: 'File already exists', path: toPosixPath(path.relative(cwd, outPath)) }, raw, undefined);
