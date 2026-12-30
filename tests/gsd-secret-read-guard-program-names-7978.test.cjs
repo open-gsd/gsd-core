@@ -378,6 +378,50 @@ describe('#7978 the walk for spans keeps its place', () => {
   }
 });
 
+describe('#7978 a span gets the verdict of its plain form, whatever the quotes before it', () => {
+  const { judgeBashCommand } = require(HOOK_PATH);
+  const L = 'echo "${x/\'/}"';
+  const SPAN = '$(echo .env)';
+  // [the command with `@` for the span, the span, the text it prints as the command would have it typed]
+  const ROWS = [
+    [`${L} '$('; cat @`], [`${L} '\`'; cat @`], [`${L}; echo 'a $( b'; cat @`],
+    [`${L}; cat $(echo '#') @`], [`${L}; cat $(echo 'a;') @`], [`${L}; cat $(echo "'") @`], [`${L}; cat $(echo \\") @`],
+    ['echo "${x/\'/}"; echo $(echo "it\'s"); cat @'],
+    [`${L}; cat @`, "$(echo '# .env')", '\\# .env'],
+    ['echo $[ $(echo 1 "[" | cut -c1) ] # \'\ncat @ # \'] '],
+    ['echo $${x:-"{"} # \'\ncat @ # \'} '],
+    ['echo $${a # it\'s }\ncat @\n# don\'t'],
+    ['cat @', '$(case x in esac; echo .env)'],
+    ['cat @', '$\\\n(echo .env)'], ['cat "@"', '$\\\n(echo .env)'],
+    ['x (#;cat @)'],
+    ['sh -c \'cat @\'', '$(env -S "echo .env")'], ['eval \'cat @\'', '$(env -S "echo .env")'],
+    ['sh -c \'cat @\'', '$(env -S "printf .env")'], ['bash -c \'cat @\'', '$(env --split-string="echo .env")'],
+    ['cat @', '$({echo .env})'],
+    ['exec 3< @; cat <&3', "$(echo './my dir/.env')", "'./my dir/.env'"],
+  ];
+  for (const [template, span = SPAN, plain = '.env'] of ROWS) {
+    const cmd = template.replace('@', () => span);
+    test(`one verdict: ${JSON.stringify(cmd)}`, () => {
+      assert.equal(verdictOf(cmd), verdictOf(template.replace('@', () => plain)), cmd);
+    });
+  }
+
+  // A span in single quotes, in a comment or in the body of a quoted heredoc is data, as its plain form is.
+  const DATA = [
+    "git commit -m 'use $(echo .env)'", "echo 'cat $(echo .env)'", '# cat $(echo .env)\nls',
+    "cat > notes.md <<'EOF'\nrun cat $(echo .env)\nEOF",
+    'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done (see $(echo docs))\nEOF\n)"',
+  ];
+  for (const cmd of DATA) test(`allowed: ${JSON.stringify(cmd)}`, () => allowed(cmd));
+
+  test('an opener with no close does not make the work grow with the square of the command', () => {
+    for (const opener of ['$( ', '` ', "$(#'", '$("', '$((']) {
+      const cmd = `echo $(echo a) '${opener.repeat(100_000)}'`;
+      assert.ok(judgeBashCommand(cmd).fillSteps <= 12 * cmd.length, JSON.stringify(opener));
+    }
+  });
+});
+
 describe('#7978 a find action that joins a protected name to {}', () => {
   const JOINED = [
     'find . -maxdepth 0 -exec cat {}env \\;', 'find . -exec cat .{} \\;', 'find . -exec cat .e{} \\;',
