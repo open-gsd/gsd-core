@@ -20,8 +20,10 @@ The secret-read guard also applies these rules (#7978):
 - A printer span is a `$( )` or backtick span of `echo`, `printf`, `true` and `:`, in order. The guard reads it as the text that it prints.
 - The guard first checks the command as written. It then makes all checks on the text with the spans filled, inside the same work budget.
 - A command with a printer span can thus be `command-too-complex` at a smaller size than a plain command.
-- A printed text stays unfilled as the value of a message option of a `git` or `gh` command that takes a message. An example is `git commit -m`.
-- It also stays unfilled in a name, when each use of that name is such a value.
+- A printed text gets the verdict of the same text typed in its place, also in a message.
+- Thus `git commit -m "$(echo 'see config/.env')"` is blocked, as `git commit -m 'see config/.env'` is.
+- All the fills of one command use one work budget. This budget has the same size as the scan budget and is separate from it.
+- If the fills use all of this budget, the command is `command-too-complex`.
 - Some spans with `echo` or `printf` do not render. The guard reads such a span as the secret name that one of those commands is given.
 - A span that only tests whether a file exists, such as `$([ -f .env ] && echo prod)`, does not read the file.
 - The words that `xargs` gives fill the file options of `file` and `dd`, and the request fields of `gh` and `httpie`.
@@ -34,7 +36,6 @@ The guard does not follow these forms:
 - A function substitution, `${ cmd; }`.
 - A name that only variables or escapes spell in a span that does not render.
 - The debugger start check on a script in single quotes, such as `bash -c 'claude --agent $(echo …)'`.
-- A git alias of a message command, such as `git ci -m`. The guard fills its message.
 - The decompressors that `rg -z` starts under an exemption.
 
 Git configuration and the commands Git and other launchers run get the same bounded shell analysis (#5045, #5492), also behind a shell keyword, a wrapper such as `noglob` or a subscripted assignment (#5779):
