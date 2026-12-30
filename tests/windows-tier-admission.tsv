@@ -37,6 +37,7 @@ tests/check-contract-drift.test.cjs	baseline (#6551)
 tests/check-env.process.test.cjs	baseline (#6551)
 tests/check-env.test.cjs	baseline (#6551)
 tests/check-glossary-refs.test.cjs	baseline (#6551)
+tests/check-latest-version-npm-folder.test.cjs	#7875: joins the tier: it checks that npm starts in a new folder below the temp folder and that the folder is removed, temp-path and removal behavior a real Windows lane proves
 tests/check-predicate.test.cjs	baseline (#6551)
 tests/check-router-gate-boundaries.test.cjs	baseline (#6551)
 tests/check-todos-commit-removal.test.cjs	#7182: joins the tier: runs the workflow's own commit fence through bash, git and the CLI, so the bash and path handling is real Windows signal
@@ -421,6 +422,7 @@ tests/undo-commit-selection.test.cjs	baseline (#6551)
 tests/unreachable-guard-drift.test.cjs	baseline (#6551)
 tests/unreachable-shell-guard.test.cjs	baseline (#6551)
 tests/update-custom-backup.test.cjs	baseline (#6551)
+tests/update-run-step-npm.test.cjs	#7875: joins the tier by classification (temp folder and bash child): its rows skip on Windows, where the POSIX npm stubs do not run, so the Windows lane only loads the file
 tests/user-artifact-staging.test.cjs	baseline (#6551)
 tests/user-home-isolation-5594.test.cjs	baseline (#6551)
 tests/verification-append-audit.test.cjs	baseline (#6551)

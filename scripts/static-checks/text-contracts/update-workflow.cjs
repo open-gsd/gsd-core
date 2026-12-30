@@ -295,6 +295,15 @@ function buildCheck({ loadSectionizer, loadUpdateContext }) {
       }, 'run_update must hold exactly one npm install of the selected tag')
       .has(NEW_FOLDER, 'run_update must make a new folder for npm')
       .has(RUN_INSTALLER, 'run_update must run the installer of the new folder')
+      .satisfies((text) => {
+        const n = countOf(text, RUN_INSTALLER);
+        return n < 2 || `found ${n}`;
+      }, 'run_update must start the installer exactly once')
+      .satisfies((text) => {
+        const lines = text.split('\n').map((line) => line.trim());
+        return lines.every((line) => !line.startsWith('cd ') && (!line.includes(RUN_INSTALLER) || line.startsWith(RUN_INSTALLER)))
+          || 'a change of folder or a command precedes it';
+      }, 'the installer must run in the project')
       .satisfies(ordered(NEW_FOLDER, TAGGED_INSTALL), 'npm must start after the new folder exists')
       .satisfies(ordered(TAGGED_INSTALL, RUN_INSTALLER), 'the installer must run after npm');
     update.satisfies((text) => {

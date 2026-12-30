@@ -4264,7 +4264,7 @@ test('#1463 outdated: npm newer → outdated; npm peek error → unknown, other 
   // #1463: the good peek returns npm's REAL multi-line range output (one line per matching version); the
   // highest version satisfying `^1` is 1.9.0 (a 2.x would be OUT of range and must NOT be chosen).
   const fakeNpm = (args) => {
-    const pkg = args[args.indexOf('view') + 2]; // ['view','--',<pkg>,'version']
+    const pkg = args[args.indexOf('--') + 1]; // the package follows `--`, which ends the options
     if (pkg === '@org/good@^1') {
       const out = ["@org/good@1.4.0 '1.4.0'", "@org/good@1.9.0 '1.9.0'"].join('\n') + '\n';
       return { exitCode: 0, stdout: out, stderr: '', signal: null, error: null };

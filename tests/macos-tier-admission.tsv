@@ -373,6 +373,7 @@ tests/undo-commit-selection-4465.test.cjs	baseline (#6551)
 tests/unreachable-guard-drift.test.cjs	baseline (#6551)
 tests/unreachable-shell-guard.test.cjs	baseline (#6551)
 tests/update-custom-backup.test.cjs	baseline (#6551)
+tests/update-run-step-npm.test.cjs	#7875: joins the tier: it runs the shipped update blocks under the macOS bash, where `mktemp -d` does not use TMPDIR, behavior only a real macOS lane proves
 tests/user-artifact-staging.test.cjs	baseline (#6551)
 tests/verification-append-audit.test.cjs	baseline (#6551)
 tests/verification-status.test.cjs	baseline (#6551)

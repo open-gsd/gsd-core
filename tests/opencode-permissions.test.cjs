@@ -139,6 +139,7 @@ describe('configureOpencodePermissions', () => {
     // the wrong directory (or fail to find/produce opencode.json at all),
     // so this can only pass if the real, per-call configDir reaches
     // configureOpencodePermissions.
+    cleanup(path.join(configDir, 'gsd-core')); // the install lays it; an unrecorded server file stops it (#7875)
     const result = runNode(
       [INSTALL_SCRIPT, '--opencode', '--global', '--config-dir', configDir],
       { env: installerEnv(), timeoutMs: INSTALL_TIMEOUT_MS },
