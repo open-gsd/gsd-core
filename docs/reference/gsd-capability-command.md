@@ -76,14 +76,20 @@ gsd capability update [<id> | --all] [--scope global|project] [--yes] [--shared-
 |---|---|
 | `--all` | Re-resolve and update **every** installed overlay capability in the chosen scope. |
 | `--scope` | Scope root to operate in (`global` default; see [Install layout](#install-layout)). |
-| `--yes` | Grant consent when the new version's executable set differs from the previously consented one. |
+| `--yes` | Grant the consent that the update asks for (see **Behaviour**). |
 | `--shared-file` | As for `install` — where to splice the (re-derived) hook / MCP fragments. |
 
 **Behaviour**
 
-Re-resolves the capability's **recorded source** (the `source` stored in its ledger entry at install time) and, if the resolved version differs, performs an atomic stage-then-swap: the new bundle is fully staged, verified, and validated before the ledger write commits the swap. A crash during staging leaves the previous version intact; a crash after the ledger write leaves the new version intact, and a reconciliation sweep on the next run resolves any orphaned files.
+Re-resolves the capability's **recorded source** (the `source` stored in its ledger entry at install time) and performs an atomic stage-then-swap, also when the version is the same: the new bundle is fully staged, verified, and validated before the ledger write commits the swap. A crash during staging leaves the previous version intact; a crash after the ledger write leaves the new version intact, and a reconciliation sweep on the next run resolves any orphaned files.
 
 This applies to third-party capabilities. The executable set is hooks, command modules, MCP servers, reviewer lanes, gate commands, and task content resolvers. A new version can have a set that differs from the consented set. Then the swap requires `--yes`. Without it, the update is aborted and the old version stays intact.
+
+A project update also requires `--yes` in these cases, with the same set:
+
+- This machine has no consent record for the installed bundle.
+- A reviewer host differs from the consent record.
+- The consent record has no reviewer host.
 
 `--all` iterates every ledger entry in the scope and reports a per-capability outcome (`upgraded` / `not_installed` / `aborted` / `blocked`). Update availability is source-dependent:
 

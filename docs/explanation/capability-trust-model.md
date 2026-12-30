@@ -122,11 +122,12 @@ What is disclosed depends on how the lane is reached:
   the text says that the host is unresolved, and shows the fallback of the
   capability on its own line. A global install does not show a host of one folder,
   because each project sets the host. The text also shows the full URL of the
-  request. A request path must start with one `/`, and the character after it
-  cannot be `/` or `\`. The validator and the run refuse another path.
-  The URL of each request must have the host and port of the configured host.
-  A host that is only a scheme, or has no hostname as a URL, does not. The run
-  refuses that lane, and the consent text says so.
+  request. A request path must start with one `/`, which no `/` or `\` can
+  follow. The path `/` is permitted. The validator and the run refuse another
+  path. The configured host must be an `http` or `https` URL, and the URL of each
+  request must have its host and port. A host that is only a scheme, or has no
+  hostname as a URL, does not. The run refuses that lane, and the consent text
+  says so.
 
 A spawned lane can also have an `http-reachable` probe. That probe sends a
 `GET` request with no plan data to a configured host. The text shows the host key,
@@ -153,10 +154,12 @@ destination is detectable rather than silent.
 
 A run finds the record by the id of the capability, not by the name of the lane.
 An update asks for consent when the host is not the host in the record. If a lane
-had no host at the consent, the record says so. A host that you set later then
-needs a new consent. To give it, run
-`gsd capability update <id> --scope project`. The message of the blocked lane
-names this command. A record from an earlier version, with no host, stays
+had no host at the consent, the record says so. The record also says so if a
+config file exists and GSD cannot read it. A host that you set later then
+needs a new consent. To see the host, run
+`gsd capability update <id> --scope project`. To give the consent, run the
+command again with `--yes`. The message of the blocked lane names the first
+command. A record from an earlier version, with no host, stays
 permitted for a review run. The next project update asks one time, and then the
 record has a host.
 
@@ -234,8 +237,10 @@ consent window is install, not first use.
 GSD presents a pre-install summary that names every executable surface the
 capability declares (hooks, command modules, MCP servers, reviewer lanes, gate
 commands and task content resolvers). For each gate command it shows the loop
-extension point, the `when` key and the full command. For each task content
-resolver it shows the tracker prefix, the binary and the arguments. For
+extension point, the `when` key, the full command, `blocking`, `onError` and the
+timeout. For each task content resolver it shows the tracker prefix, the binary,
+the arguments and `timeoutMs`. For both, it also shows each other declared
+field. For
 each MCP server the summary also shows the `env` of the process (each
 key and its complete value) and the `cwd` of the process. It shows the value of
 each other field of the server, but not a header value. The reason is
@@ -246,9 +251,12 @@ in the user-owned consent store (see "The project-scope trust boundary"), bound
 to the bundle's integrity and a *disclosure signature* over the executable set
 (hooks, command modules, each MCP server's command, argv, env, and cwd, reviewer
 lanes, gate commands, and task content resolvers). The
-signature is a stable, key-order-independent encoding. A later add or change
-to a surface deactivates the capability until the user consents again. This includes
-an env or cwd change. A harmless key reorder does not.
+signature is a stable, key-order-independent encoding. It includes each declared
+field of a gate command and of a task content resolver. An update that adds or
+changes a surface asks for consent again. This includes an env or cwd change.
+A key reorder does not change the signature. A project capability is also bound
+to the hash of its files. Thus each change to an installed file, also a key
+reorder, deactivates it until the user consents again.
 
 One asymmetry the summary now names explicitly
 ([#3515](https://github.com/open-gsd/gsd-core/issues/3515)): hook commands are
@@ -416,7 +424,8 @@ should vendor their dependencies or ship a lockfile.
 
 When auto-update is enabled for a third-party capability, each update is
 checked against the ledger's record of the capability's executable surfaces. If
-the set of hooks, MCP servers, or command modules has changed — even if the
+the set of hooks, command modules, MCP servers, reviewer lanes, gate commands,
+or task content resolvers has changed — even if the
 update is otherwise benign — auto-update halts and re-prompts. The user is
 shown which surfaces were added or removed and must consent before the update
 applies.

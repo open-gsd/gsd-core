@@ -136,7 +136,8 @@ A project update also stops in these cases, with the same surface:
 - The consent record has no reviewer host.
 
 The message gives one sentence for each reason.
-`gsd capability update --all` gives the sentences in `consentReasons` of its JSON result.
+`gsd capability update --all` gives one code for each reason in `consentReasons` of its JSON result.
+The codes are `surface_changed`, `no_consent_record`, `reviewer_host_differs` and `no_recorded_host`.
 For a project update, add the scope:
 
 ```bash

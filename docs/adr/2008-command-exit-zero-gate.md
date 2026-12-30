@@ -119,10 +119,6 @@ secrecy (Kerckhoffs): the command is declared in plain JSON, and safety comes
 from bounded timeout + fail-closed mapping + the opt-in install, not from
 hiding the mechanism.
 
-The install names each gate command and needs consent for it (#7971). The
-consent text shows the loop point, the `when` key and the full command. An
-update that adds or changes a gate command needs consent again.
-
 ## Consequences
 
 - **Positive:** Third-party capability gates now actually fire. The path is
@@ -217,3 +213,10 @@ retired `interpolate` helper or `INTERPOLATION_VAR_NAMES` list.
 Recorded as a dated section because ADRs here are append-only. The Output cap row above reads as superseded on this one point.
 
 The 2000-character cap on the whole `message`, prefix included, is unchanged. What changed is the end that survives: the evaluator now keeps the tail of stderr or stdout. On a timeout with empty or whitespace-only stderr it keeps the head of the command, so the program name survives. Whitespace-only stderr counts as empty, so a non-zero exit then shows stdout.
+
+## Amendment (2026-12-30): a gate command needs consent (#7971)
+
+The install names each gate command and needs consent for it. The consent text
+shows the loop point, the `when` key, the full command, `blocking`, `onError`,
+the timeout and each other declared field. An update that adds or changes a gate
+command needs consent again.
