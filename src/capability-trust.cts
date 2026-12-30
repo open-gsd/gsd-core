@@ -97,7 +97,7 @@ const EGRESS_PAYLOAD_CLASSES = ['plan text', 'requirements', 'research findings'
  * not resolve the declared `hostConfigKey`. Deliberately NOT part of `disclosureSignature`'s input
  * (see the lane signature line) — only the human-facing surface carries it.
  */
-const UNRESOLVED_HOST_MARKER = '(unresolved — no host resolver was supplied at disclosure time)';
+const UNRESOLVED_HOST_MARKER = '(unresolved — GSD has no configured value to show)';
 
 /**
  * Loopback hostnames recognized LITERALLY, never by substring (an evil host must not spoof this,
@@ -198,9 +198,10 @@ interface McpServerSurface {
  * access and calls `discloseExecutableSurfaces`/`signatureForManifest` without one; the lifecycle
  * MAY supply one so the consent prompt shows a real destination instead of `UNRESOLVED_HOST_MARKER`.
  * MUST NOT throw is not required of the caller — `collectReviewerLaneSurfaces` treats any thrown
- * error or non-string/empty return as "could not resolve" and falls back to the marker.
+ * error or non-string/empty host as "could not resolve" and falls back to the marker. The object form
+ * adds a `note` that the consent text shows below the destination (#7971).
  */
-type ReviewerHostResolver = (hostConfigKey: string) => string | undefined;
+type ReviewerHostResolver = (hostConfigKey: string) => string | { host: string; note?: string } | undefined;
 
 /**
  * ADR-2782 D5 (#2796): the reviewer-lane executable surface. A capability manifest carries AT MOST
@@ -234,6 +235,8 @@ interface ReviewerLaneSurface {
    * loader has no resolver and must compute the SAME signature as the lifecycle.
    */
   resolvedHost: string;
+  /** #7971: what the resolver says about the shown destination. Excluded from the signature too. */
+  hostNote?: string;
   /**
    * True when `resolvedHost` is a loopback/local destination. D5: localhost is disclosed like any
    * other destination, never treated as "safe by default" (matrix B4). Always false for a spawn
@@ -847,16 +850,19 @@ function collectReviewerLaneSurfaces(
 
     let resolvedHost = '';
     let isLocalDestination = false;
+    let hostNote = '';
     if (hasHttpShape) {
       resolvedHost = UNRESOLVED_HOST_MARKER;
       if (typeof resolveHost === 'function') {
-        let resolved: string | undefined;
+        let answer: ReturnType<ReviewerHostResolver>;
         try {
-          resolved = resolveHost(hostConfigKey);
+          answer = resolveHost(hostConfigKey);
         } catch {
-          resolved = undefined;
+          answer = undefined;
         }
+        const resolved = typeof answer === 'object' && answer !== null ? answer.host : answer;
         if (typeof resolved === 'string' && resolved) resolvedHost = resolved;
+        hostNote = asString(typeof answer === 'object' && answer !== null ? answer.note : '');
       }
       if (resolvedHost !== UNRESOLVED_HOST_MARKER) {
         isLocalDestination = isLocalHostValue(resolvedHost);
@@ -871,6 +877,7 @@ function collectReviewerLaneSurfaces(
       rawArgs: rawArgsDeclared,
       hostConfigKey,
       resolvedHost,
+      ...(hostNote ? { hostNote } : {}),
       isLocalDestination,
       promptChannel,
       handler,
@@ -1887,6 +1894,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         const localTag = l.isLocalDestination ? ' [local]' : '';
         const hostConfigKey = l.hostConfigKey ? renderValueForPrompt(l.hostConfigKey) : '(hostConfigKey?)';
         lines.push(`    - ${slug} -> [openai-http] ${hostConfigKey} => ${renderExactText(l.resolvedHost)}${localTag}`);
+        if (l.hostNote) lines.push(`        ${renderValueForPrompt(l.hostNote)}`);
         // #2483: the MANIFEST's own fallback host, which `resolveLanePlan` uses whenever the config
         // key resolves to nothing (`configured ?? declaredDefault`). Without this line a lane whose
         // key is unset renders as "(unresolved)" — which reads as "no destination" — while actually

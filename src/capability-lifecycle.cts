@@ -971,6 +971,72 @@ function warnIfConsentSkipped(opts: LifecycleOptions, id: string): void {
  * failure (the bundle is already committed) — it is surfaced as a warning, not a throw.
  */
 /**
+ * The value that `key` has in the configuration of the project at `opts.runtimeDir`, trimmed, or ''.
+ * The one lookup for the consent record and for the consent text (#7971). Throws when the
+ * configuration cannot be read.
+ */
+function readConfiguredHost(opts: LifecycleOptions, key: string): string {
+  if (!key) return '';
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const cfgLoader = require('./config-loader.cjs') as {
+    loadConfigResolved?: (ctx: import('./project-context.cjs').ProjectContext) => { config?: Record<string, unknown> };
+  };
+  const root = projectRootMod.consentProjectRoot(opts.runtimeDir);
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6934 lazy like the config-loader require above: this module keeps its top-level imports to leaf modules
+  const { resolveProjectContext } = require('./project-context.cjs') as typeof import('./project-context.cjs');
+  const cfg = cfgLoader.loadConfigResolved ? (cfgLoader.loadConfigResolved(resolveProjectContext(root, { explicit: root })).config ?? {}) : {};
+  let cur: unknown = cfg;
+  for (const part of key.split('.')) {
+    if (cur === null || typeof cur !== 'object') { cur = undefined; break; }
+    cur = Object.prototype.hasOwnProperty.call(cur, part)
+      ? (cur as Record<string, unknown>)[part]
+      : undefined;
+  }
+  return typeof cur === 'string' ? cur.trim() : '';
+}
+
+/** The normal form of a reviewer host, the same as the invocation path uses. */
+function normalizeReviewerHost(host: string): string {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { normalizeHost } = require('./review-lane-invocation.cjs') as {
+    normalizeHost: (s: string) => string;
+  };
+  return normalizeHost(host);
+}
+
+/**
+ * #7971: a configured URL without its user name and password. `normalizeHost` removes them from a
+ * URL that it can parse, but returns other text as it is, so that text is cut up to its last `@`.
+ */
+function withoutUserInfo(configured: string): { host: string; note?: string } {
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(configured);
+  } catch {
+    parsed = null;
+  }
+  const isUrl = !!parsed?.hostname;
+  const removed = isUrl ? !!(parsed?.username || parsed?.password) : configured.includes('@');
+  if (!removed) return { host: normalizeReviewerHost(configured) };
+  const rest = isUrl ? configured : configured.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[\s\S]*@/i, '$1');
+  return { host: normalizeReviewerHost(rest), note: 'the user name and password in the configured URL are not shown' };
+}
+
+/**
+ * #7971: the reviewer host for the consent text. A project install shows the configured value of its
+ * project; a key with no value shows the marker, and the declared fallback keeps its own line. A
+ * global capability runs in many projects, so no value of one folder is shown.
+ */
+function disclosureHostResolver(opts: LifecycleOptions): (key: string) => { host: string; note?: string } {
+  return (key) => {
+    if (opts.scope === 'global') {
+      return { host: '', note: 'a global install: each project sets this host in its own configuration' };
+    }
+    return withoutUserInfo(readConfiguredHost(opts, key));
+  };
+}
+
+/**
  * Resolve an `openai-http` reviewer lane's declared `hostConfigKey` to the destination it currently
  * names, or `undefined` when this capability is not such a lane.
  *
@@ -996,31 +1062,7 @@ function resolveReviewerEgressHost(
     const key = typeof inv['hostConfigKey'] === 'string' ? inv['hostConfigKey'] : '';
     const fallback = typeof inv['defaultHost'] === 'string' ? inv['defaultHost'] : '';
 
-    let configured = '';
-    if (key) {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const cfgLoader = require('./config-loader.cjs') as {
-        loadConfigResolved?: (ctx: import('./project-context.cjs').ProjectContext) => { config?: Record<string, unknown> };
-      };
-      const root = projectRootMod.consentProjectRoot(opts.runtimeDir);
-      // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6934 lazy like the config-loader require above: this module keeps its top-level imports to leaf modules
-      const { resolveProjectContext } = require('./project-context.cjs') as typeof import('./project-context.cjs');
-      const cfg = cfgLoader.loadConfigResolved ? (cfgLoader.loadConfigResolved(resolveProjectContext(root, { explicit: root })).config ?? {}) : {};
-      let cur: unknown = cfg;
-      for (const part of key.split('.')) {
-        if (cur === null || typeof cur !== 'object') { cur = undefined; break; }
-        cur = Object.prototype.hasOwnProperty.call(cur, part)
-          ? (cur as Record<string, unknown>)[part]
-          : undefined;
-      }
-      if (typeof cur === 'string') configured = cur.trim();
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { normalizeHost } = require('./review-lane-invocation.cjs') as {
-      normalizeHost: (s: string) => string;
-    };
-    const resolved = normalizeHost(configured || fallback);
+    const resolved = normalizeReviewerHost(readConfiguredHost(opts, key) || fallback);
     return resolved || undefined;
   } catch {
     return undefined;
@@ -1163,6 +1205,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
       strictKnownRegistries,
       hostVersion,
       integrityPin: resolveIntegrityPin(opts.integrity, parsedPre),
+      resolveHost: disclosureHostResolver(opts),
     });
 
     if (!verdict.allowed) {
@@ -1372,6 +1415,7 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       strictKnownRegistries,
       hostVersion,
       integrityPin: resolveIntegrityPin(opts.integrity, parsedPre),
+      resolveHost: disclosureHostResolver(opts),
     });
     if (!verdict.allowed) {
       return { status: 'blocked', disclosure: verdict.disclosure, blockReasons: verdict.blockReasons };
