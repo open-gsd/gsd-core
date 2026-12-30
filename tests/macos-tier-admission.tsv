@@ -234,6 +234,7 @@ tests/no-phantom-issue-refs.test.cjs	baseline (#6551)
 tests/no-posix-mode-bit-assert.rule.test.cjs	baseline (#6551)
 tests/no-private-binary-resolution.rule.test.cjs	baseline (#6551)
 tests/no-unguarded-nonportable-exec.rule.test.cjs	baseline (#6551)
+tests/node-chain-parity.test.cjs	#7974: joins the tier: runs the hook node chain and the runner script in zsh, ksh and bash --posix, shells that the macOS lane has
 tests/node-compile-cache.test.cjs	baseline (#6551)
 tests/observability/event.test.cjs	baseline (#6551)
 tests/observability/logger.platform.test.cjs	#7891: the audit trail must not follow a file or folder link, block on a FIFO or write info/exclude through a planted link; these are real file system behaviors

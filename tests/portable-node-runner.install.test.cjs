@@ -10,7 +10,6 @@ const { isolatedEnv, homePair, setEnvForTest } = require('./helpers/isolated-env
 const { BUILD_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runMinimalInstall } = require('./helpers/install-shared.cjs');
 const { ensureHooksDist } = require('./helpers/hooks-dist.cjs');
-const fc = require('./helpers/fast-check-setup.cjs');
 
 const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const { NODE_CHAIN_HEAD, NODE_CHAIN_TAIL } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
@@ -561,129 +560,8 @@ describe('#3662 runtime-resolving managed hook runners', () => {
 /** The tail that releases from PR #3790 up to #7974 wrote after the baked path. */
 const OLDER_CHAIN_TAIL = '" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${n#/}" != "$n" ] || [ "${n#?:}" != "$n" ]; } && printf \'%s\' "$n" && break; done)"';
 
-/** The shells of this host, each as [label, program, ...flags]. */
-function presentShells() {
-  const found = (name) => [`/bin/${name}`, `/usr/bin/${name}`].find((file) => fs.existsSync(file));
-  return [['sh', 'sh'], ['bash', 'bash'], ['bash --posix', 'bash', '--posix'], ['zsh', 'zsh'], ['dash', 'dash'], ['ksh', 'ksh']]
-    .map(([label, name, ...flags]) => [label, found(name), ...flags])
-    .filter((shell) => shell[1] !== undefined);
-}
-
-/** A temporary tree of stand-in Node.js programs. None of them runs: both forms only select one. */
-function nodeTree(t) {
-  const root = createTempDir('gsd7974-tree');
-  t.after(() => cleanup(root));
-  const node = (...parts) => {
-    const file = path.join(root, ...parts);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, '#!/bin/sh\n');
-    fs.chmodSync(file, 0o755);
-    return file;
-  };
-  const cwd = path.join(root, 'cwd');
-  for (const relative of [['node'], ['rel', 'node'], ['a:node'], ['~', 'bin', 'node'], ['-n', 'node']]) node('cwd', ...relative);
-  const abs = node('abs', 'node');
-  const spaced = node('abs dir', 'node');
-  const newline = node('nl\nx', 'node');
-  const quoted = node('q"$x', 'node');
-  const volta = node('home-volta', '.volta', 'bin', 'node');
-  const mise = node('home-mise', '.local', 'share', 'mise', 'shims', 'node');
-  fs.mkdirSync(path.join(root, 'folder', 'node'), { recursive: true });
-  fs.chmodSync(node('noexec', 'node'), 0o644);
-  return {
-    root, cwd, abs, spaced, newline, quoted, volta, mise,
-    homeVolta: path.join(root, 'home-volta'),
-    homeMise: path.join(root, 'home-mise'),
-    none: path.join(root, 'none'),
-  };
-}
-
-/**
- * What the chain of the real builder and the real runner script select in one shell. `searchPath` or `home` of null
- * takes the variable out of the shell.
- */
-function selections(shell, tree, { baked, searchPath, home }) {
-  const [, program, ...flags] = shell;
-  const chain = hooksSurface.buildNodeRunnerChainToken({ execPath: baked });
-  // The shell itself empties or removes a variable.
-  const prelude = [searchPath === null ? 'unset PATH; ' : '', home === null ? 'unset HOME; ' : '', home === '' ? "HOME=''; " : ''].join('');
-  // The runner is sourced last: it prints its answer and ends the shell.
-  const script = `${prelude}printf '%s\\001' ${chain}; set -- --resolve-only "$GSD_T_BAKED" hook.js; . "$GSD_T_RUNNER"`;
-  const env = isolatedEnv({
-    home: home || tree.none,
-    path: searchPath ?? '',
-    override: { GSD_T_BAKED: baked, GSD_T_RUNNER: path.join(REPO_ROOT, 'hooks', RESOLVER_HOOK) },
-  });
-  const result = runHook(flags[0] || '-c', [...(flags[0] ? ['-c'] : []), script], { interpreter: program, cwd: tree.cwd, env });
-  const parts = result.stdout.split('\u0001');
-  assert.equal(parts.length, 2, `${shell[0]}: the chain did not finish: ${result.stderr}`);
-  return { chain: parts[0], runner: parts[1].replace(/\n$/, '') };
-}
-
 describe('#7974 one rule to find Node.js for a hook', () => {
-  test('the chain and the runner select the same program', (t) => {
-    if (skipOnWin32(t, 'POSIX sh execution lane')) return;
-    const tree = nodeTree(t);
-    const { root, abs, none } = tree;
-    const absDir = path.dirname(abs);
-    const shells = presentShells();
-    const labels = shells.map((shell) => shell[0]);
-    t.diagnostic(`shells: ${labels.join(', ')}`);
-    assert.ok(labels.includes('bash') && labels.includes('bash --posix'), `bash is missing: ${labels.join(', ')}`);
-    const absent = path.join(none, 'node');
-    // [case, PATH, HOME, baked path, the selected program; undefined where a system path of the host decides]
-    const rows = [
-      ['a relative entry first', `rel:${absDir}`, none, absent, abs],
-      ['`.` first', `.:${absDir}`, none, absent, abs],
-      ['an empty first entry', `:${absDir}`, none, absent, abs],
-      ['an empty last entry', `${none}:`, tree.homeVolta, absent, undefined],
-      ['only `:`', ':', tree.homeVolta, absent, undefined],
-      ['an entry `-n`', `-n:${absDir}`, none, absent, abs],
-      ['an entry `~/bin`', `~/bin:${absDir}`, none, absent, abs],
-      ['only in volta', none, tree.homeVolta, absent, undefined],
-      ['only in mise', none, tree.homeMise, absent, undefined],
-      ['HOME empty', none, '', absent, undefined],
-      ['HOME absent', none, null, absent, undefined],
-      ['a folder named node', `${path.join(root, 'folder')}:${absDir}`, none, absent, abs],
-      ['a file that is not executable', `${path.join(root, 'noexec')}:${absDir}`, none, absent, abs],
-      ['an entry with a space', path.dirname(tree.spaced), none, absent, tree.spaced],
-      ['an entry with a newline', path.dirname(tree.newline), none, absent, tree.newline],
-      ['an entry with a quote and `$`', path.dirname(tree.quoted), none, absent, tree.quoted],
-      ['an entry with `*`', `${none}/*:${absDir}`, none, absent, abs],
-      ['an entry that ends in `/`', `${absDir}/`, none, absent, `${absDir}//node`],
-      ['PATH absent', null, tree.homeVolta, absent, undefined],
-      ['the baked path is there', absDir, none, tree.spaced, tree.spaced],
-      ['the baked path is relative', absDir, none, './node', abs],
-      ['the baked path is a bare name', absDir, none, 'node', abs],
-      ['the baked path is drive-relative', absDir, none, 'a:node', abs],
-      ['the baked path is a folder', absDir, none, path.join(root, 'folder', 'node'), abs],
-    ];
-    for (const [label, searchPath, home, baked, expected] of rows) {
-      for (const shell of shells) {
-        const got = selections(shell, tree, { baked, searchPath, home });
-        assert.equal(got.chain, got.runner, `${label}, ${shell[0]}`);
-        if (expected !== undefined) assert.equal(got.chain, expected, `${label}, ${shell[0]}`);
-      }
-    }
-  });
-
-  test('property: the chain and the runner select the same program for a generated PATH', (t) => {
-    if (skipOnWin32(t, 'POSIX sh execution lane')) return;
-    const tree = nodeTree(t);
-    const shells = presentShells();
-    const good = new Map([tree.abs, tree.spaced, tree.newline, tree.quoted].map((file) => [path.dirname(file), file]));
-    const entry = fc.constantFrom(...good.keys(), '', '.', 'rel', '-n', '~/bin', tree.none, `${tree.none}/*`,
-      path.join(tree.root, 'folder'), path.join(tree.root, 'noexec'));
-    fc.assert(fc.property(fc.array(entry, { maxLength: 6 }), (entries) => {
-      const first = good.get(entries.find((dir) => good.has(dir)));
-      for (const shell of shells) {
-        const got = selections(shell, tree, { baked: path.join(tree.none, 'node'), searchPath: entries.join(':'), home: tree.homeVolta });
-        assert.equal(got.chain, got.runner, shell[0]);
-        if (first !== undefined) assert.equal(got.chain, first, shell[0]);
-      }
-    }), { numRuns: 30 });
-  });
-
+  // The parity of the chain and the runner is in tests/node-chain-parity.test.cjs.
   describe('an older chain gets the new form', () => {
     before(() => ensureHooksDist());
 
