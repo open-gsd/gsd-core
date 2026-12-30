@@ -144,7 +144,23 @@ const DISPATCH_REFERENCE = 'gsd-core/references/loop-hook-dispatch.md';
 const ANNOTATED_EXECUTE_POST_LINE = /^QUICK_EXECUTE_POST_JSON=""; [^\n]*$/m;
 const ANNOTATED_PLAN_PRE_LINE = /^QUICK_PLAN_PRE_JSON=""; [^\n]*$/m;
 const TASK_JSON_LINE = /^QUICK_TASK_JSON=""; [^\n]*$/m;
-const QUICK_RESUMED_LINE = /^QUICK_RESUMED=[^\n]*$/m;
+/** Drops the last line that matches `re` before the fence's own call line `callRe`: that fence loses it, no other does. */
+const withoutInFence = (re, callRe) => (text) => {
+  const call = text.search(callRe);
+  const at = [...text.slice(0, call).matchAll(new RegExp(re.source, 'gm'))].at(-1);
+  assert.ok(call !== -1 && at && at.index > text.lastIndexOf('```bash', call));
+  return text.slice(0, at.index) + text.slice(at.index + at[0].length + 1);
+};
+/** The shipped quick.md. */
+const shippedQuick = () => fs.readFileSync(path.join(ROOT, QUICK), 'utf8').replace(/\r\n/g, '\n');
+/** The task-file call with the lines above it that read the typed arguments and the description. */
+const taskJsonLines = (text) => {
+  const from = text.lastIndexOf('QUICK_RESUMED=""; case', text.search(TASK_JSON_LINE));
+  const line = lineOf(text, TASK_JSON_LINE);
+  assert.ok(from !== -1);
+  return text.slice(from, text.indexOf(line) + line.length);
+};
+const FENCES = { taskJson: TASK_JSON_LINE, planPre: ANNOTATED_PLAN_PRE_LINE, executePost: ANNOTATED_EXECUTE_POST_LINE };
 const PLANNER_PROMPT_LINE = /^\{If `QUICK_PLAN_PRE_JSON` has an active entry[^\n]*$/m;
 const ARGUMENTS = 'Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`';
 const withLine = (re, edit) => (text) => replaceOnce(lineOf(text, re), edit(lineOf(text, re)))(text);
@@ -156,9 +172,15 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
   ['theBatchCallWithoutContext', {
     [PLANNER_WAVE]: replaceOnce(' --context quick-batch-legacy', ''),
   }, /must name --context quick-batch-legacy \(unnamed: plan:pre\)/],
-  ['resumeReadFromTheSlug', {
-    [QUICK]: withLine(QUICK_RESUMED_LINE, () => 'QUICK_RESUMED="$RESUME_SLUG"'),
-  }, /Step 2 must derive QUICK_RESUMED .* \(no QUICK_RESUMED from the resume key\)/],
+  ...Object.entries(FENCES).flatMap(([name, callRe]) => ['QUICK_RESUMED', 'QUICK_MODES'].map((v) => [`${name}ReadsNo${v}`, {
+    [QUICK]: withoutInFence(new RegExp(`^${v}=""; [^\\n]*$`), callRe),
+  }, new RegExp(`from the typed arguments before the call \\(no ${v} from the arguments: `)])),
+  ['resumeReadFromAnEarlierFence', {
+    [QUICK]: (text) => text.replace(/^QUICK_RESUMED=""; case [^\n]*$/m, 'QUICK_RESUMED="$RESUME_SLUG"'),
+  }, /\(no QUICK_RESUMED from the arguments: QUICK_TASK_JSON/],
+  ['theDescriptionFromAnEarlierFence', {
+    [QUICK]: replaceOnce('[ -n "$QUICK_RESUMED" ] || DESCRIPTION=$(cat "$DESCRIPTION_FILE")\n', ''),
+  }, /with the description on stdin \(the fence does not read DESCRIPTION_FILE\)/],
   ['anUnguardedExecutePost', {
     [QUICK]: withLine(ANNOTATED_EXECUTE_POST_LINE, (l) => l.replace('QUICK_EXECUTE_POST_JSON=""; [ -n "$QUICK_RESUMED" ] || ', '')),
   }, /skipped when \$QUICK_RESUMED is set.* \(not skipped when \$QUICK_RESUMED is set: /],
@@ -169,7 +191,7 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
     [QUICK]: withLine(TASK_JSON_LINE, (l) => l.replace(`printf '%s' "$DESCRIPTION" | gsd_run quick-tasks-task-json`, 'gsd_run quick-tasks-task-json --task "$DESCRIPTION"')),
   }, /with the description on stdin \(the description is not on stdin\)/],
   ['aSecondTaskJsonCall', {
-    [VERIFICATION]: (text) => `${text}\n\`\`\`bash\nQUICK_TASK_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_TASK_JSON=$(printf '%s' "$DESCRIPTION" | gsd_run quick-tasks-task-json --quick-id "\${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo x >&2; exit 1; }\n\`\`\`\n`,
+    [VERIFICATION]: (text) => `${text}\n\`\`\`bash\n${taskJsonLines(shippedQuick())}\n\`\`\`\n`,
   }, /quick-tasks-task-json exactly once \(2 calls\)/],
   ['planPreStepsAfterThePlanner', {
     [QUICK]: replaceOnce('In registry order, before the planner spawns,', 'In registry order, after the planner returns,'),
@@ -213,12 +235,9 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
       return replaceOnce('**Step 6: Spawn executor**\n', `**Step 6: Spawn executor**\n\n${block}`)(text.slice(0, from) + text.slice(to));
     },
   }, /whatever the flags, before Step 6\.25 \(not after the merge-back and summary check, before Step 6\.25\)/],
-  ['noModeSet', {
-    [QUICK]: withLine(/^QUICK_MODES=[^\n]*$/m, () => ''),
-  }, /and QUICK_MODES \(no QUICK_MODES\)/],
   ['theTaskJsonAfterTheDiscussion', {
     [QUICK]: (text) => {
-      const line = lineOf(text, TASK_JSON_LINE);
+      const line = taskJsonLines(text);
       return replaceOnce('**Step 5: Spawn planner (quick mode)**\n', `\`\`\`bash\n${line}\n\`\`\`\n\n**Step 5: Spawn planner (quick mode)**\n`)(replaceOnce(`${line}\n`, '')(text));
     },
   }, /after Step 4 and before the first stage.* \(not between Step 4 and the discussion stage\)/],
@@ -234,7 +253,7 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
   ['planPreWithoutTheGateStop', {
     [QUICK]: replaceOnce(' A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6.', ''),
   }, /a gate stop its stop report \(plan:pre: no gate stop\)/],
-  ...['a failed annotated render', 'names the gate', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'Skip every later step', 'after a stop at `plan:pre`, the rest of Step 5 and Step 6 too'].map((part) => [`theStopReportWithout ${part}`, {
+  ...['a failed annotated render', 'names the gate', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'First remove the description file', 'Skip every later step', 'after a stop at `plan:pre`, the rest of Step 5 and Step 6 too'].map((part) => [`theStopReportWithout ${part}`, {
     [QUICK]: replaceOnce(part, 'something'),
   }, new RegExp(`skip every later step \\(missing: ${escapeRegex(part)}\\)`)]),
   ['theTaskFileNotCommitted', {
@@ -242,7 +261,7 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
   }, /Step 8 must commit <quick_id>-TASK\.json and DESCRIPTION\.md/],
   ['theStopReportOffersResume', {
     [QUICK]: replaceOnce('does not offer `/gsd:quick resume', 'offers `/gsd:quick resume'),
-  }, /offer no resume and skip every later step \(missing: does not offer/],
+  }, /offer no resume, remove the description file and skip every later step \(missing: does not offer/],
   ['theStatusLineWithoutTheHookNote', {
     'commands/gsd/quick.md': withLine(/^\{If `resume\.has_task_file` is true: [^\n]*$/m, () => ''),
   }, /must say that a resumed run does not evaluate annotated hooks and gates again \(the status display has no note\)/],

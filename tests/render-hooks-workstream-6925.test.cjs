@@ -169,7 +169,7 @@ const raw = (point) => [point, '--raw'];
 const TDD = ['execute:post', '--active-cap', 'tdd'];
 const AFTER_FINGERPRINT = ['verify:post', '--after-fingerprint', 'PHASE DIR', '--raw'];
 // #6533: the annotated renders name the quick task; its id and modes are unset in these runs.
-const quick = (point) => [point, '--context', 'quick', '--quick', '', '--quick-modes', '', '--raw'];
+const quick = (point) => [point, '--context', 'quick', '--quick', '', '--quick-modes', 'none', '--raw'];
 const legacy = (point, context) => [point, '--context', context, '--raw'];
 const CALL_ARGUMENTS = {
   'gsd-core/references/autonomous-ui-design-contract.md': [raw('plan:pre')],

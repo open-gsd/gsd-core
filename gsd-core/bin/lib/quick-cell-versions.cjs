@@ -10,16 +10,17 @@
  * a cell the contract lacks or the contract has a cell it does not name.
  *
  * A cell is a host and a shape: { host, point, kind, into (contributions only, else null), mode, since }. Additive
- * only: an increment adds its cells with the version that first ships them, and a cell never changes its `since`.
+ * only: an increment adds its cells with the version that first ships them, and a released cell never changes its
+ * `since`. That version is above the released one: the same test fails for a new cell that names a version already out.
  */
 
 const QUICK_CELL_VERSIONS = Object.freeze([
   // Increment 1 (#6533): /gsd-quick plan:pre and execute:post.
-  Object.freeze({ host: 'quick', point: 'plan:pre', kind: 'step', into: null, mode: 'always', since: '1.26.0' }),
-  Object.freeze({ host: 'quick', point: 'plan:pre', kind: 'gate', into: null, mode: 'always', since: '1.26.0' }),
-  Object.freeze({ host: 'quick', point: 'plan:pre', kind: 'contribution', into: 'planner', mode: 'always', since: '1.26.0' }),
-  Object.freeze({ host: 'quick', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.26.0' }),
-  Object.freeze({ host: 'quick', point: 'execute:post', kind: 'gate', into: null, mode: 'always', since: '1.26.0' }),
+  Object.freeze({ host: 'quick', point: 'plan:pre', kind: 'step', into: null, mode: 'always', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'plan:pre', kind: 'gate', into: null, mode: 'always', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'plan:pre', kind: 'contribution', into: 'planner', mode: 'always', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'execute:post', kind: 'gate', into: null, mode: 'always', since: '1.27.0' }),
 ]);
 
 module.exports = { QUICK_CELL_VERSIONS };

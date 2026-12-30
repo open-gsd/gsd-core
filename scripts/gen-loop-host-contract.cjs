@@ -567,14 +567,46 @@ const CONTEXT_FLAG_RE = /--context(?:=|\s+)(\S+)/;
 // A section end, counted only outside code fences: an ATX heading, a `<step`/`</step>` tag, a gsd:section marker.
 const SECTION_END_RE = /^\s{0,3}#{1,6}(?:\s|$)|^\s*<\/?step\b|<!--\s*\/?gsd:section\b/;
 
+/** What is wrong with a quick host file, one code per rule; each entry of `QuickHostContractError.problems` carries one. */
+const QUICK_HOST_PROBLEM = Object.freeze({
+  UNREADABLE: 'unreadable_file',
+  CONTEXT: 'context_not_literal',
+  NO_CALL: 'region_without_call',
+  CALL_CONTEXT: 'call_not_quick',
+  ATTRIBUTE: 'malformed_attribute',
+  HOST: 'unknown_host',
+  POINT: 'unknown_point',
+  KINDS: 'invalid_kinds',
+  CONTRIBUTION_MIXED: 'contribution_beside_kind',
+  INTO_MISSING: 'contribution_without_target',
+  INTO_UNEXPECTED: 'target_without_contribution',
+  MODE: 'unknown_mode',
+  CALL_POINT: 'call_renders_other_point',
+  NOT_DISPATCHED: 'kind_not_dispatched',
+  NO_VERSION: 'cell_without_version',
+  MODE_MISMATCH: 'mode_differs_from_table',
+  WRONG_FILE: 'cell_in_wrong_file',
+  DUPLICATE: 'cell_declared_twice',
+  OUTSIDE_REGION: 'quick_call_outside_region',
+});
+
+/** A quick host tree that breaks the marker rules: every problem found, as `{ code, message }`. */
+class QuickHostContractError extends Error {
+  constructor(problems) {
+    super('Quick host contract generation failed:\n' + problems.map((p) => '  ' + p.message).join('\n'));
+    this.name = 'QuickHostContractError';
+    this.problems = problems;
+  }
+}
+
 /** Parse one marker's attributes; throws on an unknown key, a repeated key or a malformed pair. */
 function parseQuickMarker(attrs, where) {
   const out = {};
   for (const pair of attrs.trim().split(/\s+/).filter(Boolean)) {
     const m = /^([a-z]+)=([^\s=]+)$/.exec(pair);
-    if (!m) throw new Error(where + ': malformed gsd:quick-cell attribute "' + pair + '"');
-    if (!['host', 'point', 'kinds', 'into', 'mode'].includes(m[1])) throw new Error(where + ': unknown gsd:quick-cell key "' + m[1] + '"');
-    if (Object.prototype.hasOwnProperty.call(out, m[1])) throw new Error(where + ': gsd:quick-cell key "' + m[1] + '" given twice');
+    if (!m) throw new QuickHostContractError([{ code: QUICK_HOST_PROBLEM.ATTRIBUTE, message: where + ': malformed gsd:quick-cell attribute "' + pair + '"' }]);
+    if (!['host', 'point', 'kinds', 'into', 'mode'].includes(m[1])) throw new QuickHostContractError([{ code: QUICK_HOST_PROBLEM.ATTRIBUTE, message: where + ': unknown gsd:quick-cell key "' + m[1] + '"' }]);
+    if (Object.prototype.hasOwnProperty.call(out, m[1])) throw new QuickHostContractError([{ code: QUICK_HOST_PROBLEM.ATTRIBUTE, message: where + ': gsd:quick-cell key "' + m[1] + '" given twice' }]);
     out[m[1]] = m[2];
   }
   return out;
@@ -654,7 +686,7 @@ function scanContextKinds(text, expectedInto, context) {
   const result = new Map();
   sites.forEach((site, i) => {
     if (site.context !== context) return;
-    const end = i + 1 < sites.length ? sites[i + 1].start : Math.min(stripped.length, site.start + 6000);
+    const end = i + 1 < sites.length ? sites[i + 1].start : Math.min(stripped.length, site.start + REGION_CAP);
     if (!result.has(site.point)) result.set(site.point, new Set());
     for (const kind of coveredKindsInRegion(stripped.slice(site.start, end), expectedInto)) result.get(site.point).add(kind);
   });
@@ -669,7 +701,7 @@ const walkMarkdown = (dir) => (fs.existsSync(dir)
 
 /**
  * Build QUICK_HOST_CONTRACT from the quick hosts' markers: `[{ host, cells: [{ point, kind, into, mode, file }] }]`.
- * Throws with every problem found: a malformed marker, a region that does not hold its `--context quick` call and the
+ * Throws a QuickHostContractError with every problem found: a malformed marker, a region that does not hold its `--context quick` call and the
  * dispatch text for each listed kind, a quick call outside every region, a `--context` that is not a literal quick
  * context, a cell the version table lacks or gates on another mode, a marker outside the file its mode names, or a
  * cell declared twice.
@@ -681,6 +713,7 @@ function buildQuickHostContract(workflowsDir, options = {}) {
   const resolvedDir = workflowsDir !== undefined ? workflowsDir : WORKFLOWS_DIR;
   const versions = options.versions || QUICK_CELL_VERSIONS;
   const errors = [];
+  const report = (code, message) => errors.push({ code, message });
   const contract = [];
   for (const hostDef of QUICK_HOSTS) {
     const cells = [];
@@ -692,13 +725,13 @@ function buildQuickHostContract(workflowsDir, options = {}) {
       try {
         text = fs.readFileSync(abs, 'utf8');
       } catch (err) {
-        errors.push('Could not read quick host file ' + rel + ': ' + String(err.message));
+        report(QUICK_HOST_PROBLEM.UNREADABLE, 'Could not read quick host file ' + rel + ': ' + String(err.message));
         continue;
       }
       const { lines, calls, groups } = scanQuickHostFile(text);
       for (const call of calls) {
         if (!QUICK_CONTEXTS.includes(call.context)) {
-          errors.push(rel + ':' + (call.line + 1) + ': a quick host render call must pass a literal --context ' +
+          report(QUICK_HOST_PROBLEM.CONTEXT, rel + ':' + (call.line + 1) + ': a quick host render call must pass a literal --context ' +
             QUICK_CONTEXTS.join(', ') + ' (got ' + (call.context === null ? 'none' : JSON.stringify(call.context)) + ')');
         }
       }
@@ -706,12 +739,12 @@ function buildQuickHostContract(workflowsDir, options = {}) {
       for (const group of groups) {
         const where = rel + ':' + (group.start + 1);
         if (!group.own) {
-          errors.push(where + ': gsd:quick-cell region ends before any dispatch call');
+          report(QUICK_HOST_PROBLEM.NO_CALL, where + ': gsd:quick-cell region ends before any dispatch call');
           continue;
         }
         owned.add(group.own.line);
         if (group.own.context !== 'quick') {
-          errors.push(where + ': the call a gsd:quick-cell region governs must be a `--context quick` call (got ' +
+          report(QUICK_HOST_PROBLEM.CALL_CONTEXT, where + ': the call a gsd:quick-cell region governs must be a `--context quick` call (got ' +
             JSON.stringify(group.own.context) + ' at line ' + (group.own.line + 1) + ')');
           continue;
         }
@@ -722,49 +755,50 @@ function buildQuickHostContract(workflowsDir, options = {}) {
           try {
             attrs = parseQuickMarker(m.attrs, mWhere);
           } catch (err) {
-            errors.push(String(err.message));
+            errors.push(...err.problems);
             continue;
           }
           const kinds = (attrs.kinds || '').split(',').filter(Boolean);
-          const problems = [];
-          if (attrs.host !== hostDef.host) problems.push('host must be "' + hostDef.host + '" (got ' + JSON.stringify(attrs.host) + ')');
-          if (!CANONICAL_POINTS.includes(attrs.point)) problems.push('unknown point ' + JSON.stringify(attrs.point));
-          if (kinds.length === 0 || kinds.some((k) => !QUICK_KINDS.includes(k)) || new Set(kinds).size !== kinds.length) problems.push('kinds must be distinct values of ' + QUICK_KINDS.join(', '));
-          if (kinds.includes('contribution') && kinds.length > 1) problems.push('contribution is listed beside another kind');
-          if (kinds.includes('contribution') && !QUICK_TARGETS.includes(attrs.into)) problems.push('a contribution marker needs into= one of ' + QUICK_TARGETS.join(', '));
-          if (!kinds.includes('contribution') && attrs.into !== undefined) problems.push('a step/gate marker takes no into=');
-          if (!QUICK_CELL_MODES.includes(attrs.mode)) problems.push('mode must be one of ' + QUICK_CELL_MODES.join(', '));
-          if (problems.length > 0) {
-            errors.push(mWhere + ': invalid gsd:quick-cell marker: ' + problems.join('; '));
-            continue;
-          }
+          let valid = true;
+          const problem = (code, message) => {
+            valid = false;
+            report(code, mWhere + ': invalid gsd:quick-cell marker: ' + message);
+          };
+          if (attrs.host !== hostDef.host) problem(QUICK_HOST_PROBLEM.HOST, 'host must be "' + hostDef.host + '" (got ' + JSON.stringify(attrs.host) + ')');
+          if (!CANONICAL_POINTS.includes(attrs.point)) problem(QUICK_HOST_PROBLEM.POINT, 'unknown point ' + JSON.stringify(attrs.point));
+          if (kinds.length === 0 || kinds.some((k) => !QUICK_KINDS.includes(k)) || new Set(kinds).size !== kinds.length) problem(QUICK_HOST_PROBLEM.KINDS, 'kinds must be distinct values of ' + QUICK_KINDS.join(', '));
+          if (kinds.includes('contribution') && kinds.length > 1) problem(QUICK_HOST_PROBLEM.CONTRIBUTION_MIXED, 'contribution is listed beside another kind');
+          if (kinds.includes('contribution') && !QUICK_TARGETS.includes(attrs.into)) problem(QUICK_HOST_PROBLEM.INTO_MISSING, 'a contribution marker needs into= one of ' + QUICK_TARGETS.join(', '));
+          if (!kinds.includes('contribution') && attrs.into !== undefined) problem(QUICK_HOST_PROBLEM.INTO_UNEXPECTED, 'a step/gate marker takes no into=');
+          if (!QUICK_CELL_MODES.includes(attrs.mode)) problem(QUICK_HOST_PROBLEM.MODE, 'mode must be one of ' + QUICK_CELL_MODES.join(', '));
+          if (!valid) continue;
           if (group.own.point !== attrs.point) {
-            errors.push(mWhere + ': the region\'s `--context quick` call renders ' + group.own.point + ', not ' + attrs.point);
+            report(QUICK_HOST_PROBLEM.CALL_POINT, mWhere + ': the region\'s `--context quick` call renders ' + group.own.point + ', not ' + attrs.point);
             continue;
           }
           const into = kinds[0] === 'contribution' ? attrs.into : null;
           const covered = coveredKindsInRegion(dispatch, into || undefined);
           for (const kind of kinds) {
             if (!covered.has(kind)) {
-              errors.push(mWhere + ': the region dispatches no `kind == "' + kind + '"` hooks' + (into ? ' targeted `into == "' + into + '"`' : '') + ' after its call');
+              report(QUICK_HOST_PROBLEM.NOT_DISPATCHED, mWhere + ': the region dispatches no `kind == "' + kind + '"` hooks' + (into ? ' targeted `into == "' + into + '"`' : '') + ' after its call');
               continue;
             }
             const row = versions.find((v) => v.host === hostDef.host && v.point === attrs.point && v.kind === kind && (v.into || null) === into);
             if (!row) {
-              errors.push(mWhere + ': cell ' + attrs.point + ' ' + kind + (into ? ' into ' + into : '') + ' has no row in gsd-core/bin/lib/quick-cell-versions.cjs');
+              report(QUICK_HOST_PROBLEM.NO_VERSION, mWhere + ': cell ' + attrs.point + ' ' + kind + (into ? ' into ' + into : '') + ' has no row in gsd-core/bin/lib/quick-cell-versions.cjs');
               continue;
             }
             if (row.mode !== attrs.mode) {
-              errors.push(mWhere + ': cell ' + attrs.point + ' ' + kind + ' is gated on mode=' + row.mode + ' in the version table, not mode=' + attrs.mode);
+              report(QUICK_HOST_PROBLEM.MODE_MISMATCH, mWhere + ': cell ' + attrs.point + ' ' + kind + ' is gated on mode=' + row.mode + ' in the version table, not mode=' + attrs.mode);
               continue;
             }
             if (hostDef.modeFiles[attrs.mode] !== rel) {
-              errors.push(mWhere + ': a mode=' + attrs.mode + ' cell belongs in ' + hostDef.modeFiles[attrs.mode] + ', not ' + rel);
+              report(QUICK_HOST_PROBLEM.WRONG_FILE, mWhere + ': a mode=' + attrs.mode + ' cell belongs in ' + hostDef.modeFiles[attrs.mode] + ', not ' + rel);
               continue;
             }
             const key = [attrs.point, kind, into || ''].join(' ');
             if (seen.has(key)) {
-              errors.push(mWhere + ': cell ' + attrs.point + ' ' + kind + (into ? ' into ' + into : '') + ' is declared twice');
+              report(QUICK_HOST_PROBLEM.DUPLICATE, mWhere + ': cell ' + attrs.point + ' ' + kind + (into ? ' into ' + into : '') + ' is declared twice');
               continue;
             }
             seen.add(key);
@@ -774,14 +808,14 @@ function buildQuickHostContract(workflowsDir, options = {}) {
       }
       for (const call of calls) {
         if (call.context === 'quick' && !owned.has(call.line)) {
-          errors.push(rel + ':' + (call.line + 1) + ': a `--context quick` call outside every gsd:quick-cell region');
+          report(QUICK_HOST_PROBLEM.OUTSIDE_REGION, rel + ':' + (call.line + 1) + ': a `--context quick` call outside every gsd:quick-cell region');
         }
       }
     }
     contract.push({ host: hostDef.host, cells });
   }
   if (errors.length > 0) {
-    throw new Error('Quick host contract generation failed:\n' + errors.map((e) => '  ' + e).join('\n'));
+    throw new QuickHostContractError(errors);
   }
   return contract;
 }
@@ -917,6 +951,8 @@ function findUndispatchedPoints(declaredPoints, texts) {
  */
 /** The call-site shape both scanners key on — one regex, two consumers (#3606). */
 const CALL_SITE_RE = /loop render-hooks\s+([a-z:]+)/g;
+/** The most text after a call that counts as its dispatch text when no later call ends it. */
+const REGION_CAP = 6000;
 
 function scanWiredPoints(text) {
   const re = CALL_SITE_RE;
@@ -1032,7 +1068,6 @@ function scanWiredKinds(text, expectedInto) {
   const sites = [];
   let m;
   while ((m = siteRe.exec(text)) !== null) sites.push({ point: m[1], start: m.index });
-  const REGION_CAP = 6000;
   for (let i = 0; i < sites.length; i++) {
     const regionEnd = i + 1 < sites.length ? sites[i + 1].start : Math.min(text.length, sites[i].start + REGION_CAP);
     const region = text.slice(sites[i].start, regionEnd);
@@ -1097,6 +1132,7 @@ function getWiredLoopPoints(repoRoot) {
 // ─── Exports (for tests) ─────────────────────────────────────────────────────
 
 module.exports = {
+  QUICK_HOST_PROBLEM,
   parseLoopHostBlock,
   crossCheckRoles,
   crossCheckRoleFamilies,

@@ -4,15 +4,15 @@
 // tests/quick-execution-contexts.test.cjs runs the call lines; this contract holds what only the text decides.
 //  - Every legacy call names its context: `--context quick-legacy` in /gsd-quick, `--context quick-batch-legacy` in
 //    /gsd-quick-batch (D1).
-//  - Step 2 derives `QUICK_RESUMED` from the `resume` key of the init.quick result, and `QUICK_MODES`; every
-//    annotated render and the `quick-tasks-task-json` call is skipped when `QUICK_RESUMED` is set, passes the quick
-//    id and the mode set (never `--phase`), and stops the task when it fails (D2, D3).
+//  - A fence is its own shell, so each one with an annotated render or the `quick-tasks-task-json` call first reads
+//    `QUICK_RESUMED` and `QUICK_MODES` from the typed arguments. Step 2 stops a `resume` run without resume facts, so
+//    both name the same runs. The call is skipped on a resume, passes the quick id and the mode set (never `--phase`),
+//    and stops the task when it fails (D2, D3).
 //  - `quick-tasks-task-json` runs once, after Step 4 and before the first stage, with the description on stdin (D3).
 //  - The annotated `plan:pre` call sits in Step 5 before the legacy one: steps and gates before the planner,
 //    contributions into the planner prompts behind a `<quick_context>` block, the revision planner included.
-//  - The annotated `execute:post` call sits after Step 6's merge-back and summary check and before Step 6.25, under
-//    no flag, and dispatches nothing after a failed executor or merge-back. A gate stop, or a failed annotated
-//    render, has its stop report (D2, D3).
+//  - The annotated `execute:post` call sits between Step 6's summary check and Step 6.25, under no flag, and dispatches
+//    nothing after a failed executor or merge-back. A stop removes the description file, then reports (D2, D3).
 //  - Step 8 commits `<quick_id>-TASK.json` and `DESCRIPTION.md` with the other task artifacts (D3).
 //  - The `gaps_found` re-run is Step 6 again, and the reference states the quick contract (D2, D3).
 
@@ -25,8 +25,6 @@ const QUICK = 'gsd-core/workflows/quick.md';
 const VERIFICATION = 'gsd-core/workflows/quick/steps/quick-verification.md';
 const CHECKER = 'gsd-core/workflows/quick/steps/plan-checker-loop.md';
 const REFERENCE = 'gsd-core/references/loop-hook-dispatch.md';
-const STEP_2 = '**Step 2: Initialize**';
-const STEP_25 = '**Step 2.5: Handle quick-task branching**';
 const STEP_4 = '**Step 4: Create quick task directory**';
 const DISCUSSION = '<!-- gsd:section id="discussion-phase"';
 const STEP_5 = '**Step 5: Spawn planner (quick mode)**';
@@ -34,6 +32,10 @@ const STEP_6 = '**Step 6: Spawn executor**';
 const STEP_625 = '**Step 6.25: Code review (auto)**';
 const STOP = '**Gate stop (ADR-6178 D2):**';
 const STEP_8 = '**Step 8: Final commit and completion**';
+
+const RESUMED_LINE_RE = /^QUICK_RESUMED=""; case "\$GSD_ARGS" in resume\[\[:space:\]\]\*\) QUICK_RESUMED=true;; esac(?:\s|$)/;
+const MODES_LINE_RE = /^QUICK_MODES=""; for _m in discuss research validate; do case " \$GSD_ARGS " in [^\n]*QUICK_MODES="\$\{QUICK_MODES:-none\}"(?:\s|$)/;
+const DESCRIPTION_LINE = '[ -n "$QUICK_RESUMED" ] || DESCRIPTION=$(cat "$DESCRIPTION_FILE")';
 
 const squash = (s) => s.replace(/\s+/g, ' ');
 const lineAt = (text, index) => text.slice(text.lastIndexOf('\n', index) + 1, (text.indexOf('\n', index) + 1 || text.length + 1) - 1);
@@ -75,15 +77,19 @@ module.exports = {
       return (all.length > 0 && bad.length === 0) || `unnamed: ${bad.map((c) => c.point).join(', ') || 'no call'}`;
     }, 'the /gsd-quick-batch legacy render call must name --context quick-batch-legacy');
 
-    ctx.doc(QUICK).satisfies((text) => {
-      const start = text.indexOf(STEP_2);
-      const end = text.indexOf(STEP_25, start);
-      if (start === -1 || end === -1) return 'no Step 2';
-      const step2 = text.slice(start, end);
-      const resumed = step2.split('\n').find((l) => l.startsWith('QUICK_RESUMED='));
-      if (!resumed || !resumed.includes('"$INIT"') || !resumed.includes("'resume' in JSON.parse(")) return 'no QUICK_RESUMED from the resume key';
-      return step2.split('\n').some((l) => l.startsWith('QUICK_MODES=')) || 'no QUICK_MODES';
-    }, 'Step 2 must derive QUICK_RESUMED from the presence of the resume key in the init.quick result, and QUICK_MODES');
+    ctx.docs(quickFiles).satisfies((text) => {
+      const at = [
+        ...calls(text).filter((c) => c.annotated).map((c) => c.index),
+        ...[...text.matchAll(TASK_JSON_RE)].map((m) => m.index),
+      ];
+      for (const index of at) {
+        const before = text.slice(text.lastIndexOf('```bash', index), index).split('\n');
+        const name = lineAt(text, index).trim().slice(0, 80);
+        if (!before.some((l) => RESUMED_LINE_RE.test(l))) return `no QUICK_RESUMED from the arguments: ${name}`;
+        if (!before.some((l) => MODES_LINE_RE.test(l))) return `no QUICK_MODES from the arguments: ${name}`;
+      }
+      return true;
+    }, 'each fence with an annotated call must read QUICK_RESUMED and QUICK_MODES from the typed arguments before the call');
 
     ctx.docs(quickFiles).satisfies((text) => {
       const lines = [
@@ -112,6 +118,7 @@ module.exports = {
       if (!(step4 !== -1 && step4 < m.index && discussion !== -1 && m.index < discussion)) return 'not between Step 4 and the discussion stage';
       const line = lineAt(text, m.index);
       if (!line.includes(`printf '%s' "$DESCRIPTION" | gsd_run quick-tasks-task-json`)) return 'the description is not on stdin';
+      if (!text.slice(text.lastIndexOf('```bash', m.index), m.index).includes(`\n${DESCRIPTION_LINE}\n`)) return 'the fence does not read DESCRIPTION_FILE';
       if (!line.includes('--quick-id "${quick_id}" --quick-modes "$QUICK_MODES"')) return 'no quick id and modes';
       return !/quick-tasks-task-json[^|]*DESCRIPTION/.test(line) || 'the description is on argv';
     }, 'quick-tasks-task-json must run after Step 4 and before the first stage, with the description on stdin');
@@ -166,11 +173,11 @@ module.exports = {
       const at = text.indexOf(`${STOP} A failing`);
       if (at === -1) return 'no stop report';
       const paragraph = squash(text.slice(at, text.indexOf('\n\n', at) === -1 ? text.length : text.indexOf('\n\n', at)));
-      for (const part of ['a failed annotated render', 'names the gate', 'its message', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'does not offer `/gsd:quick resume', 'Skip every later step', 'after a stop at `plan:pre`, the rest of Step 5 and Step 6 too']) {
+      for (const part of ['a failed annotated render', 'names the gate', 'its message', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'does not offer `/gsd:quick resume', 'First remove the description file', '`rm -f -- "$DESCRIPTION_FILE" && rmdir -- "${DESCRIPTION_FILE%/*}"`', 'Skip every later step', 'after a stop at `plan:pre`, the rest of Step 5 and Step 6 too']) {
         if (!paragraph.includes(part)) return `missing: ${part}`;
       }
       return true;
-    }, 'a gate stop or a failed annotated render must report the gate or the render error, the task directory and commits, say the task was not recorded, offer no resume and skip every later step');
+    }, 'a gate stop or a failed annotated render must report the gate or the render error, the task directory and commits, say the task was not recorded, offer no resume, remove the description file and skip every later step');
 
     // D2: resume dispatches no annotated hook, so `status` and Step 4 of a resumed run say so when `<quick_id>-TASK.json` exists.
     const NOT_AGAIN = 'does not evaluate its annotated hooks and gates again';

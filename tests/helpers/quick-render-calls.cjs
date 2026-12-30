@@ -8,8 +8,9 @@
  * CLI, so what a quick path renders is measured, never restated.
  *
  * A call line is a shell line that assigns a variable and invokes `gsd_run loop render-hooks` or
- * `gsd_run quick-tasks-task-json`. The lines run in file order, one script per run, with the variables a quick run
- * sets before them (`quick_id`, `QUICK_MODES`, `QUICK_RESUMED`, `DESCRIPTION`).
+ * `gsd_run quick-tasks-task-json`. A fence is its own shell, so each call runs with its fence from the first line, in
+ * a shell of its own that holds only what the workflow text tells the reader to set in it (`quick_id`, `QUICK_DIR`,
+ * `DESCRIPTION_FILE`, `GSD_WS`). A value that only an earlier fence sets is unset here.
  */
 
 const assert = require('node:assert/strict');
@@ -51,33 +52,57 @@ function quickHookCallLines() {
   return out;
 }
 
+// The one-line runtime launcher that defines gsd_run; the stub takes its place.
+const LAUNCHER_LINE_RE = /^\s*_GSD_SHIM_NAME=/;
+/** What a fence reads from an earlier one if it does not set it itself: never inherited from the test's own shell. */
+const FENCE_LOCALS = ['QUICK_MODES', 'QUICK_RESUMED', 'DESCRIPTION', 'GSD_ARGS', 'RESUME_SLUG'];
+
+/** The typed arguments of a run with the mode set `modes`, resumed or fresh. */
+function argumentsFor({ modes = 'none', resumed = false } = {}) {
+  const flags = modes === 'none' ? [] : modes.split(',').map((m) => `--${m}`);
+  return [resumed ? 'resume demo-task' : 'demo task', ...flags].join(' ');
+}
+
+/** The lines of the shell fence that holds line `call.line`, from its first line to the call, with the arguments in. */
+function fenceUpTo(call, args) {
+  const lines = fs.readFileSync(path.join(ROOT, call.file), 'utf8').split(/\r?\n/);
+  let open = call.line - 1;
+  while (open >= 0 && !/^\s*```/.test(lines[open])) open--;
+  assert.ok(open >= 0 && /^\s*```bash\s*$/.test(lines[open]), `${call.file}:${call.line} stands in a bash fence`);
+  return lines.slice(open + 1, call.line).filter((l) => !LAUNCHER_LINE_RE.test(l)).map((l) => l.split('$ARGUMENTS').join(args));
+}
+
 /**
- * Run the call lines in order under a stub gsd_run and return, per call line, the argument vectors it passed.
+ * Run each call with its own fence under a stub gsd_run and return, per call line, the argument vectors it passed.
  *
  * @param {Array<{file: string, line: number, text: string}>} calls
- * @param {{quickId?: string, modes?: string, resumed?: boolean, description?: string}} vars
+ * @param {{quickId?: string, modes?: string, resumed?: boolean, args?: string, description?: string}} vars
+ *   `args` is the typed text; without it, it is built from `modes` and `resumed`
  * @returns {Map<string, string[][]>} `<file>:<line>` → the argv of each gsd_run call the line made
  */
 function recordInvocations(calls, vars = {}) {
   const dir = createTempDir('gsd-6533-calls-');
   const outFile = posix(path.join(dir, 'calls.txt'));
+  const descriptionFile = path.join(dir, 'description.txt');
   const quote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+  const args = vars.args ?? argumentsFor(vars);
   const script = [
-    // A tab separates the arguments: no shipped call passes one.
-    `gsd_run() { printf 'ARGS' >> "${outFile}"; for a in "$@"; do printf '\\t%s' "$a" >> "${outFile}"; done; printf '\\n' >> "${outFile}"; }`,
-    'unset GSD_WS',
+    // A tab separates the arguments: no shipped call passes one. Only the two verbs under test are recorded.
+    `gsd_run() { case "$1 $2" in 'loop render-hooks'|'quick-tasks-task-json '*) ;; *) return 0;; esac; printf 'ARGS' >> "${outFile}"; for a in "$@"; do printf '\\t%s' "$a" >> "${outFile}"; done; printf '\\n' >> "${outFile}"; }`,
+    `unset ${FENCE_LOCALS.join(' ')}`,
+    'GSD_WS=""',
     `quick_id=${quote(vars.quickId ?? '260101-abc')}`,
-    `QUICK_MODES=${quote(vars.modes ?? 'none')}`,
-    `QUICK_RESUMED=${quote(vars.resumed ? 'true' : '')}`,
-    `DESCRIPTION=${quote(vars.description ?? 'demo task')}`,
-    ...calls.map((c) => `printf 'CALL:${c.file}:${c.line}\\n' >> "${outFile}"; ${c.text}`),
+    `QUICK_DIR=${quote(posix(dir))}`,
+    `DESCRIPTION_FILE=${quote(posix(descriptionFile))}`,
+    ...calls.map((c) => `printf 'CALL:${c.file}:${c.line}\\n' >> "${outFile}"\n(\n${fenceUpTo(c, args).join('\n')}\n) || exit 1`),
   ].join('\n');
   let out;
   try {
-    // A script file, not `sh -c <text>`, as tests/render-hooks-workstream-6925.test.cjs explains for Git Bash.
+    fs.writeFileSync(descriptionFile, `${vars.description ?? 'demo task'}\n`);
+    // A script file, not `bash -c <text>`, as tests/render-hooks-workstream-6925.test.cjs explains for Git Bash.
     const scriptFile = path.join(dir, 'calls.sh');
     fs.writeFileSync(scriptFile, `${script}\n`);
-    const r = runHook(posix(scriptFile), [], { interpreter: 'sh', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
+    const r = runHook(posix(scriptFile), [], { interpreter: 'bash', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
     assertSeamExit(assert, r);
     out = fs.readFileSync(outFile, 'utf8');
   } finally {
@@ -97,9 +122,9 @@ function recordInvocations(calls, vars = {}) {
 }
 
 /**
- * Run the first `quick.md` line that assigns each of `names`, in file order, under a POSIX shell with `vars` set,
- * and return each name's value (`undefined` for a name no line assigns). Step 2 derives the run's resume state and
- * mode set this way, so a test measures the derivation instead of restating it.
+ * Run the first `quick.md` line that assigns each of `names`, in file order, under bash with `vars` set, and
+ * return each name's value (`undefined` for a name no line assigns): a test measures how the workflow reads the typed
+ * arguments instead of restating it.
  *
  * @param {string[]} names
  * @param {Record<string, string>} vars
@@ -126,7 +151,7 @@ function evalAssignments(names, vars = {}) {
   try {
     const scriptFile = path.join(dir, 'assign.sh');
     fs.writeFileSync(scriptFile, `${script}\n`);
-    const r = runHook(posix(scriptFile), [], { interpreter: 'sh', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
+    const r = runHook(posix(scriptFile), [], { interpreter: 'bash', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
     assertSeamExit(assert, r);
     out = fs.readFileSync(outFile, 'utf8');
   } finally {
@@ -140,4 +165,4 @@ function evalAssignments(names, vars = {}) {
   return result;
 }
 
-module.exports = { quickHostFiles, quickHookCallLines, recordInvocations, evalAssignments };
+module.exports = { quickHostFiles, quickHookCallLines, recordInvocations, evalAssignments, fenceUpTo };
