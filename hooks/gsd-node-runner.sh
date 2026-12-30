@@ -61,10 +61,13 @@ found=''
 # check <path> — record <path> if it is an absolute, executable file.
 # Absolute = POSIX root (/*) or a win32 drive-letter path (C:/…), which is
 # what the installer bakes on Windows; anything else (a relative path, a bare
-# name) is rejected so repo-cwd content can never reach the runner slot.
+# name) is rejected so repo-cwd content can never reach the runner slot. On
+# Linux and macOS a drive-letter path is relative to the start folder, so it
+# counts only when ./<path> is not a file, which on Windows it cannot be.
 check() {
   case "$1" in
-    /*|[A-Za-z]:/*) if [ -f "$1" ] && [ -x "$1" ]; then found=$1; fi ;;
+    /*) if [ -f "$1" ] && [ -x "$1" ]; then found=$1; fi ;;
+    [A-Za-z]:/*) if [ ! -f "./$1" ] && [ -f "$1" ] && [ -x "$1" ]; then found=$1; fi ;;
   esac
   [ -n "$found" ]
 }

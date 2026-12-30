@@ -630,13 +630,16 @@ function resolveNodeRunner(opts?: NodeNormOpts): string | null {
  *   1. the baked installer path (keeps the #2979/#3002/#3017/#3022
  *      minimal-PATH guarantee: where the baked path exists it still wins,
  *      under any PATH, GUI launch included);
- *   2. the first `node` in an absolute PATH entry;
+ *   2. the first `node` in an absolute PATH entry (PATH is walked only when the
+ *      baked path fails);
  *   3. the mise and volta shims under `$HOME`, the Homebrew path,
  *      `/usr/local/bin/node` and `/usr/bin/node`.
  *
- * The first candidate that is an absolute, executable regular file wins; if none
- * resolves the substitution yields an empty word and the hook fails exactly as a
- * stale absolute path does — no bare `node` token is ever emitted or depended on.
+ * The first candidate that is an absolute, executable regular file wins (a
+ * drive-letter path only when `./<path>` is not a file, so that on Linux and
+ * macOS it is never read below the start folder); if none resolves the
+ * substitution yields an empty word and the hook fails exactly as a stale
+ * absolute path does — no bare `node` token is ever emitted or depended on.
  *
  * One shape for every platform: emitted hook commands execute via POSIX `sh`
  * (Claude-on-win32 runs Git Bash per #166/#580; `hookCommandNeedsPowerShellCallOperator`

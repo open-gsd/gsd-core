@@ -33,19 +33,22 @@ export interface HookCallOptions {
 // shell parameter expansion, not interpolation. The rule is the one of hooks/gsd-node-runner.sh (#7974). The text has no
 // `case`: bash 3.2 reads the `)` of a pattern as the end of a command substitution.
 export const NODE_CHAIN_HEAD = '"$(for n in "';
-// The first `node` in an absolute PATH entry. The walk splits PATH by parameter expansion, because zsh does not split an
-// unquoted one, and does not ask `command -v`, whose answer can be a relative entry and differs between shells.
-const CHAIN_PATH_WALK = '"$(p="${PATH-}:"; while [ -n "$p" ]; do d="${p%%:*}"; p="${p#*:}"; '
-  + '[ "${d#/}" != "$d" ] && [ -f "$d/node" ] && [ -x "$d/node" ] && printf \'%s\' "$d/node" && break; done)"';
-// The fixed places, in the order of the runner script.
-const CHAIN_FIXED_PLACES = '"${HOME-}/.local/share/mise/shims/node" "${HOME-}/.volta/bin/node" '
+// The candidates after the baked path, in the order of the runner script. The bare word PATH stands for the walk.
+const CHAIN_CANDIDATES = 'PATH "${HOME-}/.local/share/mise/shims/node" "${HOME-}/.volta/bin/node" '
   + '/opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node';
+// The first `node` in an absolute PATH entry, found only when the loop reaches the word PATH, so that a hook with a good
+// baked path does not walk PATH. The walk copies the rest of PATH at each step; this cost is accepted, because it is
+// paid only when the baked path fails. It splits by parameter expansion, because zsh does not split an unquoted one, and
+// does not ask `command -v`, whose answer can be a relative entry and differs between shells.
+const CHAIN_PATH_WALK = '[ "$n" = PATH ] && n="$(p="${PATH-}:"; while [ -n "$p" ]; do d="${p%%:*}"; p="${p#*:}"; '
+  + '[ "${d#/}" != "$d" ] && [ -f "$d/node" ] && [ -x "$d/node" ] && printf \'%s\' "$d/node" && break; done)";';
 // A candidate is a regular file that can run, not a folder.
 const CHAIN_RUNNABLE = '[ -f "$n" ] && [ -x "$n" ]';
-// Absolute: a `/` root, or a drive letter with its `/`. `a:node` is relative.
-const CHAIN_ABSOLUTE = '{ [ "${n#/}" != "$n" ] || [ "${n#[A-Za-z]:/}" != "$n" ]; }';
-export const NODE_CHAIN_TAIL = `" ${CHAIN_PATH_WALK} ${CHAIN_FIXED_PLACES}; `
-  + `do ${CHAIN_RUNNABLE} && ${CHAIN_ABSOLUTE} && printf '%s' "$n" && break; done)"`;
+// Absolute: a `/` root, or a drive letter with its `/`. A drive path counts only when `./` before it names no file: on
+// Linux and macOS `D:/x/node` is a path below the start folder, and on Windows the second path cannot be there.
+const CHAIN_ABSOLUTE = '{ [ "${n#/}" != "$n" ] || { [ "${n#[A-Za-z]:/}" != "$n" ] && [ ! -f "./$n" ]; }; }';
+export const NODE_CHAIN_TAIL = `" ${CHAIN_CANDIDATES}; `
+  + `do ${CHAIN_PATH_WALK} ${CHAIN_RUNNABLE} && ${CHAIN_ABSOLUTE} && printf '%s' "$n" && break; done)"`;
 // The tail that releases wrote from PR #3790 up to #7974. It is read, so that such a command stays GSD's own, and it
 // is not written.
 const OLDER_NODE_CHAIN_TAIL = '" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${n#/}" != "$n" ] || [ "${n#?:}" != "$n" ]; } && printf \'%s\' "$n" && break; done)"';
