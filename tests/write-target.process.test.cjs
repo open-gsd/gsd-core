@@ -879,9 +879,9 @@ describe('#7875 recovery of an interrupted capability operation', () => {
   };
 
   /** A project with an intent of `kind` for `x`, whose new bundle left `stamped` in the settings file. */
-  function interrupted(kind, stamped = true) {
+  function interrupted(kind, stamped = true, shared = '.claude/settings.json') {
     const box = sandbox();
-    const settings = write(path.join(box.cwd, '.claude', 'settings.json'), stamped
+    const settings = write(path.join(box.cwd, shared), stamped
       ? JSON.stringify({ hooks: { PostToolUse: [{ [CAP_MARKER]: 'x', hooks: [{ type: 'command', command: 'new' }] }] } })
       : '{}\n');
     bundle(box, 'x', 'hooks/new.js');
@@ -890,7 +890,7 @@ describe('#7875 recovery of an interrupted capability operation', () => {
     write(path.join(box.cwd, '.gsd-capabilities.json'), JSON.stringify({
       version: '1', updatedAt: '2026-01-01T00:00:00.000Z',
       entries: {
-        x: entry('x', { _pending: { kind, backupName: kind === 'upgrade' ? BACKUP : null, sharedFiles: ['.claude/settings.json'] } }),
+        x: entry('x', { _pending: { kind, backupName: kind === 'upgrade' ? BACKUP : null, sharedFiles: [shared] } }),
         y: entry('y'),
       },
     }));
@@ -970,6 +970,30 @@ describe('#7875 recovery of an interrupted capability operation', () => {
     assert.equal(entryX(box), undefined);
   });
 
+  // The list of files in the ledger is not part of the consent, so each protected place counts.
+  for (const [place, shared] of [
+    ['a hooks folder', '.claude/hooks/s.json'],
+    ['an agents folder', '.claude/agents/s.json'],
+  ]) {
+    test(`gsd_run leaves a recovery that writes a file in ${place}, and gsd_exec does it`, () => {
+      const state = interrupted('upgrade', false, shared);
+      consentTo(state.box, BACKUP);
+      assertLeft(state, TOOLS, 'gsd_exec');
+
+      run(state.box, removeOther, EXEC);
+      assert.ok(read(state.settings).includes('old.js'), read(state.settings));
+    });
+
+    test(`gsd_run refuses a removal that takes a hook out of a file in ${place}`, () => {
+      const { box, settings } = interrupted('upgrade', true, shared);
+      const before = read(settings);
+
+      assertRefused(run(box, removeHeld, TOOLS), 'gsd_run');
+
+      assert.equal(read(settings), before);
+    });
+  }
+
   // The dry run of the hold reads the bundle that recovery would leave in place.
   test('a link below the live folder does not hide the hook that the restored bundle adds', () => {
     const state = interrupted('upgrade', false);
@@ -995,6 +1019,7 @@ describe('#7875 recovery of an interrupted capability operation', () => {
     consentTo(state.box, BACKUP);
     // eslint-disable-next-line local/no-raw-rmsync-in-tests -- #7875: the sandbox is outside the temp roots of cleanup(); goes when cleanup() accepts it
     fs.rmSync(capabilities(state.box, 'x'), { recursive: true });
+    assert.ok(state.pending());
 
     const left = run(state.box, removeOther, TOOLS);
     assert.equal(left.exitCode, 0, left.stderr);

@@ -395,6 +395,95 @@ for (const [name, first] of [
   }
 }
 
+// ── #7875: a shared file that is not written ──
+
+/** Writes `content` at `rel` below `dir`; a null content leaves no file. */
+function shared(dir, rel, content) {
+  const file = path.join(dir, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (content !== null) fs.writeFileSync(file, content, 'utf8');
+  return file;
+}
+
+const notWritten = [
+  ['below a .git folder', '.git/s.json', '{}'],
+  ['below a .git folder in another letter case', '.Git/s.json', '{}'],
+  ['that is a .git entry', '.git', 'gitdir: elsewhere\n'],
+  ['that does not parse', 's.json', 'not json {'],
+  ['that holds no JSON object', 's.json', '[1]'],
+];
+// Controls.
+const written = [['that holds an object', '{}'], ['that is empty', ''], ['that is missing', null]];
+
+for (const [name, rel, content] of notWritten) {
+  for (const [verb, run] of [['install', lifecycle.installCapability], ['upgrade', lifecycle.upgradeCapability]]) {
+    test(`${verb} is blocked by a shared file ${name}, and nothing changes`, async () => {
+      const dir = runtime();
+      const opts = { runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true };
+      // The upgrade starts from a version without a hook, which writes no shared file.
+      if (verb === 'upgrade') {
+        await lifecycle.installCapability('./e', { ...opts, _resolve: fakeResolve(declarativeCap('e')) });
+      }
+      const file = shared(dir, rel, content);
+
+      const result = await run('./e', { ...opts, sharedFiles: [rel], _resolve: fakeResolve(execCap('e', '2.0.0')) });
+
+      assert.strictEqual(result.status, 'blocked');
+      assert.ok(result.blockReasons.join('\n').includes(path.basename(file)), result.blockReasons.join('\n'));
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), content);
+      assert.strictEqual(capManifestVersion(dir, 'e'), verb === 'upgrade' ? '1.0.0' : null);
+      assert.ok(!readLedgerEntry(dir, 'e')?._pending, 'no intent is written');
+    });
+  }
+}
+
+for (const [name, content] of written) {
+  test(`install writes a shared file ${name}`, async () => {
+    const dir = runtime();
+    const file = shared(dir, 's.json', content);
+
+    const result = await lifecycle.installCapability('./e', {
+      runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['s.json'],
+      _resolve: fakeResolve(execCap('e', '1.0.0')),
+    });
+
+    assert.strictEqual(result.status, 'installed');
+    assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).hooks.PostToolUse.length, 1);
+  });
+}
+
+/** An interrupted upgrade of `e` that names `rel`, in the global scope, which needs no consent. */
+function namedByIntent(rel, content) {
+  const dir = runtime();
+  const file = shared(dir, rel, content);
+  for (const [folder, version] of [['e', '2.0.0'], ['e.upgrading-1-1', '1.0.0']]) {
+    materialize(seedCapDir(dir, folder, execCap('e', version)), 'hooks/run.js');
+  }
+  recordPending(dir, 'e', '1.0.0', { backupName: 'e.upgrading-1-1', sharedFiles: [rel] });
+  return { dir, file, report: lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' }) };
+}
+
+for (const [name, rel, content] of notWritten) {
+  test(`recovery leaves an upgrade that names a shared file ${name}`, () => {
+    const { dir, file, report } = namedByIntent(rel, content);
+
+    assert.deepStrictEqual(report.rolledBack, []);
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), content);
+    assert.strictEqual(capManifestVersion(dir, 'e'), '2.0.0');
+    assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent stays');
+    assert.ok(report.warnings.join('\n').includes(path.basename(file)), report.warnings.join('\n'));
+  });
+}
+
+for (const [name, content] of written) {
+  test(`recovery writes a shared file ${name}`, () => {
+    const { file, report } = namedByIntent('s.json', content);
+
+    assert.deepStrictEqual(report.rolledBack, ['e']);
+    assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).hooks.PostToolUse.length, 1);
+  });
+}
+
 // ── #7875: in a project, the bundle on disk is from the repository ──
 
 /** `e` 1.0.0 as a repository can carry it: bundle, ledger and settings, with no consent record. */
