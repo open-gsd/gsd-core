@@ -4,13 +4,12 @@
  * Private temporary folders (#7975).
  *
  * src/private-temp.cts and its hook copy hooks/lib/private-temp.js give every
- * GSD folder below the temporary directory of the system: the large-output
- * files, the session pointers of a workstream and the context files of the
- * statusline. A folder is used when it is a real folder of the current user
- * that not all users can write; its mode is then 0700.
- *
- * Every case runs in a throwaway temporary directory. The cases that depend on
- * owner, mode or a link are POSIX cases.
+ * GSD folder below the temporary directory of the system. A folder is used when
+ * it is a real folder of the current user that not all users can write. A
+ * temporary directory that others can write to, with no sticky bit, is not used.
+ * Both copies have privateTempDir, usePrivateDir, ownFileState and
+ * unusableFolderMessage; contextTempDir and the context file functions are in
+ * the hook copy only. The cases on owner, mode or a link are POSIX cases.
  */
 
 const { describe, test } = require('node:test');
@@ -21,7 +20,8 @@ const crypto = require('node:crypto');
 const fc = require('fast-check');
 
 const { cleanup, createTempDir, createTempProject, runGsdToolsProcess } = require('./helpers.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, runNode } = require('./helpers/process-seam.cjs');
+const { PRELOAD: SPAWN_RECORDER, readSpawns } = require('./helpers/context-monitor-spawn-record-preload.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const STATUSLINE = path.join(ROOT, 'hooks', 'gsd-statusline.js');
@@ -137,8 +137,101 @@ function runCase(impl, tmp, entry, create) {
   });
 }
 
+const USE_TABLE = [
+  { label: 'an absent folder is made', setup: () => {}, create: true, expected: true },
+  { label: 'an absent folder is not made without create', setup: () => {}, create: false, expected: false },
+  { label: 'own folder 0755 is used', setup: (dir) => mkdirMode(dir, 0o755), create: true, expected: true },
+  { label: 'own folder 0777 is not used', setup: (dir) => mkdirMode(dir, 0o777), create: true, expected: false },
+  { label: 'a file is not used', setup: (dir) => fs.writeFileSync(dir, ''), create: true, expected: false },
+  { label: 'a link to a folder is not used', setup: (dir, tmp) => linkToFolder(tmp, dir), create: true, expected: false },
+  { label: 'a folder of another owner is not used', setup: (dir) => mkdirMode(dir, 0o700), otherOwner: true, create: true, expected: false },
+];
+
+const STATE_TABLE = [
+  { label: 'nothing is there', setup: () => {}, expected: 'absent' },
+  { label: 'own regular file', setup: (file) => fs.writeFileSync(file, ''), expected: 'own' },
+  { label: 'a folder', setup: (file) => fs.mkdirSync(file), expected: 'other' },
+  { label: 'a link to a file', setup: (file, tmp) => { fs.writeFileSync(path.join(tmp, 'behind'), ''); fs.symlinkSync(path.join(tmp, 'behind'), file); }, expected: 'other' },
+  { label: 'a file of another owner', setup: (file) => fs.writeFileSync(file, ''), otherOwner: true, expected: 'other' },
+];
+
+/** The temporary directory itself: `refused` when others can write to it and it has no sticky bit. */
+const PARENT_TABLE = [
+  { mode: 0o700, refused: false },
+  { mode: 0o755, refused: false },
+  { mode: 0o1777, refused: false },
+  { mode: 0o777, refused: true },
+];
+
 for (const [implName, load] of IMPLEMENTATIONS) {
+  const hasContextFolder = implName === 'hook copy';
+
   describe(`private temporary folder rule, ${implName}`, () => {
+    for (const entry of USE_TABLE) {
+      test(`usePrivateDir: ${entry.label}`, (t) => {
+        if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+        const impl = load();
+        const tmp = scratch(t);
+        const dir = path.join(tmp, 'folder');
+        entry.setup(dir, tmp);
+        const got = withOtherOwner(entry.otherOwner ? [dir] : [], () => impl.usePrivateDir(dir, { create: entry.create }));
+        assert.equal(got, entry.expected);
+        if (got) assert.equal(modeBits(dir), 0o700);
+      });
+    }
+
+    for (const entry of STATE_TABLE) {
+      test(`ownFileState: ${entry.label}`, (t) => {
+        if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+        const impl = load();
+        const tmp = scratch(t);
+        const file = path.join(tmp, 'file');
+        entry.setup(file, tmp);
+        assert.equal(withOtherOwner(entry.otherOwner ? [file] : [], () => impl.ownFileState(file)), entry.expected);
+      });
+    }
+
+    for (const { mode, refused } of PARENT_TABLE) {
+      for (const linked of [false, true]) {
+        const label = `a temporary directory of mode 0${mode.toString(8)}${linked ? ' behind a link' : ''} is ${refused ? 'not used' : 'used'}`;
+        test(label, (t) => {
+          if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+          const impl = load();
+          const root = scratch(t);
+          const target = mkdirMode(path.join(root, 'target'), 0o700);
+          mkdirMode(path.join(target, 'gsd'), 0o700);
+          fs.chmodSync(target, mode);
+          t.after(() => fs.chmodSync(target, 0o700));
+          let tmp = target;
+          if (linked) {
+            tmp = path.join(root, 'link');
+            fs.symlinkSync(target, tmp);
+          }
+          useTmp(t, tmp);
+          const folder = path.join(tmp, 'gsd');
+          if (refused) {
+            assert.equal(impl.privateTempDir('gsd', { create: false }), null);
+            assert.throws(() => impl.privateTempDir('gsd', { create: true }), (err) => err.message.includes(tmp));
+            if (hasContextFolder) {
+              assert.equal(impl.contextTempDir({ create: false }), null);
+              assert.throws(() => impl.contextTempDir({ create: true }));
+            }
+            return;
+          }
+          assert.equal(impl.privateTempDir('gsd', { create: false }), folder);
+          assert.equal(impl.privateTempDir('gsd', { create: true }), folder);
+          if (hasContextFolder) assert.equal(impl.contextTempDir({ create: true }), mode === 0o700 ? tmp : folder);
+        });
+      }
+    }
+
+    test('the error says that the file system must keep file modes', (t) => {
+      if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+      const impl = load();
+      const message = impl.unusableFolderMessage([path.join(scratch(t), 'gsd')]);
+      assert.match(message, /file system that keeps file modes/);
+    });
+
     for (const entry of TABLE) {
       test(entry.label, (t) => {
         if (POSIX_ONLY) return t.skip(POSIX_ONLY);
@@ -172,21 +265,23 @@ for (const [implName, load] of IMPLEMENTATIONS) {
       assert.equal(impl.privateTempDir('gsd', { create: true }), path.join(tmp, 'gsd'));
     });
 
-    test('context files stay in a private temporary directory', (t) => {
-      const impl = load();
-      const tmp = scratch(t, 0o700);
-      useTmp(t, tmp);
-      assert.equal(impl.contextTempDir({ create: true }), tmp);
-    });
+    if (hasContextFolder) {
+      test('context files stay in a private temporary directory', (t) => {
+        const impl = load();
+        const tmp = scratch(t, 0o700);
+        useTmp(t, tmp);
+        assert.equal(impl.contextTempDir({ create: true }), tmp);
+      });
 
-    test('context files move to the gsd folder in a shared temporary directory', (t) => {
-      if (POSIX_ONLY) return t.skip(POSIX_ONLY);
-      const impl = load();
-      const tmp = sharedTmp(t);
-      useTmp(t, tmp);
-      assert.equal(impl.contextTempDir({ create: false }), null);
-      assert.equal(impl.contextTempDir({ create: true }), path.join(tmp, 'gsd'));
-    });
+      test('context files move to the gsd folder in a shared temporary directory', (t) => {
+        if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+        const impl = load();
+        const tmp = sharedTmp(t);
+        useTmp(t, tmp);
+        assert.equal(impl.contextTempDir({ create: false }), null);
+        assert.equal(impl.contextTempDir({ create: true }), path.join(tmp, 'gsd'));
+      });
+    }
 
     test('Windows keeps the path and checks nothing', (t) => {
       const impl = load();
@@ -202,7 +297,7 @@ for (const [implName, load] of IMPLEMENTATIONS) {
       Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
       process.getuid = undefined;
       assert.equal(impl.privateTempDir('gsd', { create: false }), path.join(tmp, 'gsd'));
-      assert.equal(impl.contextTempDir({ create: false }), tmp);
+      if (hasContextFolder) assert.equal(impl.contextTempDir({ create: false }), tmp);
       assert.equal(impl.privateTempDir('gsd', { create: true }), path.join(tmp, 'gsd'));
       assert.ok(fs.existsSync(path.join(tmp, 'gsd')));
     });
@@ -224,7 +319,7 @@ describe('private temporary folder property', () => {
     const root = scratch(t);
     useTmp(t, root);
     fc.assert(
-      fc.property(state, state, fc.constantFrom(...impls), (plain, own, impl) => {
+      fc.property(state, state, fc.constantFrom(...impls), fc.constantFrom(0o700, 0o755, 0o777, 0o1777), (plain, own, impl, tmpMode) => {
         const tmp = fs.mkdtempSync(path.join(root, 'p-'));
         for (const key of TMP_KEYS) process.env[key] = tmp;
         const n = names(tmp);
@@ -235,9 +330,11 @@ describe('private temporary folder property', () => {
           if (s.type === 'link') linkToFolder(tmp, dir);
           if (s.other && s.type !== 'absent') others.push(dir);
         }
+        fs.chmodSync(tmp, tmpMode);
+        const parentUsable = (tmpMode & 0o002) === 0 || (tmpMode & 0o1000) !== 0;
         const usable = (s) => s.type === 'absent' || (s.type === 'folder' && !s.other && (s.mode & 0o002) === 0);
         withOtherOwner(others, () => {
-          if (!usable(plain) && !usable(own)) {
+          if (!parentUsable || (!usable(plain) && !usable(own))) {
             assert.throws(() => impl.privateTempDir('gsd', { create: true }));
             return;
           }
@@ -427,6 +524,74 @@ describe('session pointers', () => {
   });
 });
 
+// ─── A pointer that cannot be written ────────────────────────────────────────
+
+/** A temporary directory in which neither name of the pointer folder can be used. */
+function noPointerFolder(t) {
+  const tmp = sharedTmp(t);
+  const plain = path.join(tmp, 'gsd-workstream-sessions');
+  fs.writeFileSync(plain, '');
+  fs.writeFileSync(`${plain}-${UID}`, '');
+  return { tmp, plain };
+}
+
+describe('workstream commands when the session pointer cannot be written', () => {
+  test('create changes nothing before the migration of a flat project', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { tmp, plain } = noPointerFolder(t);
+    const { project } = workstreamProject(t);
+    const planning = path.join(project, '.planning');
+    fs.rmdirSync(path.join(planning, 'workstreams', 'alpha'));
+    fs.rmdirSync(path.join(planning, 'workstreams'));
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n');
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '# State\n');
+    const before = fs.readdirSync(planning).sort();
+    const result = workstream(['create', 'beta'], project, tmp);
+    assert.equal(result.success, false);
+    assert.ok(result.error.includes(plain), result.error);
+    assert.deepEqual(fs.readdirSync(planning).sort(), before);
+  });
+
+  test('create makes no workstream folder', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { tmp } = noPointerFolder(t);
+    const { project } = workstreamProject(t);
+    const result = workstream(['create', 'beta'], project, tmp);
+    assert.equal(result.success, false);
+    assert.deepEqual(fs.readdirSync(path.join(project, '.planning', 'workstreams')), ['alpha']);
+  });
+
+  test('complete reports the failed archive and the pointer problem', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { tmp, plain } = noPointerFolder(t);
+    const { project } = workstreamProject(t);
+    const planning = path.join(project, '.planning');
+    fs.writeFileSync(path.join(planning, 'active-workstream'), 'alpha\n');
+    fs.writeFileSync(path.join(planning, 'workstreams', 'alpha', 'ROADMAP.md'), '# Roadmap\n');
+    const preload = path.join(scratch(t), 'fail-rename.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = (from, to) => {',
+      "  if (String(from).endsWith('ROADMAP.md')) throw Object.assign(new Error('forced'), { code: 'EXDEV' });",
+      '  return real(from, to);',
+      '};',
+      '',
+    ].join('\n'));
+    const result = runGsdToolsProcess(['workstream', 'complete', 'alpha'], project, {
+      ...tmpEnv(tmp),
+      GSD_SESSION_KEY: SESSION,
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require "${preload}"`.trim(),
+    });
+    assert.ok(result.success, result.error);
+    const answer = JSON.parse(result.output);
+    assert.equal(answer.completed, false);
+    assert.equal(answer.error, 'archive_failed');
+    assert.ok(answer.pointer_error.includes(plain), answer.pointer_error);
+    assert.ok(fs.existsSync(path.join(planning, 'workstreams', 'alpha', 'ROADMAP.md')));
+  });
+});
+
 // ─── Context files ───────────────────────────────────────────────────────────
 
 function render(tmp, sessionId, project) {
@@ -507,6 +672,28 @@ describe('context files', () => {
     assert.deepEqual(fs.readdirSync(tmp), []);
   });
 
+  test('with no context folder the monitor stays silent and starts nothing', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { tmp, project, session } = contextSetup(t);
+    const n = names(tmp);
+    fs.writeFileSync(n.plain, '');
+    fs.writeFileSync(n.own, '');
+    fs.writeFileSync(path.join(tmp, `claude-ctx-${session}.json`), reading());
+    fs.mkdirSync(path.join(project, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.planning', 'STATE.md'), '# State\n');
+    const record = path.join(project, 'spawns.jsonl');
+    for (let call = 0; call < 2; call++) {
+      const result = runNode(['--require', SPAWN_RECORDER, MONITOR], {
+        input: JSON.stringify({ session_id: session, cwd: project, hook_event_name: 'PostToolUse' }),
+        cwd: project,
+        env: { ...process.env, ...tmpEnv(tmp), GSD_TEST_SPAWN_RECORD: record },
+      });
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(result.stdout, '');
+    }
+    assert.deepEqual(readSpawns(record), []);
+  });
+
   test('a private temporary directory keeps the context files at the documented path', (t) => {
     const { tmp, project, session } = contextSetup(t, 0o700);
     render(tmp, session, project);
@@ -561,4 +748,34 @@ describe('execute-phase handoff without a git repository', () => {
     assert.ok(fs.existsSync(result.stdout));
     assert.deepEqual(fs.readdirSync(tmp), []);
   });
+});
+
+describe('the research plan input file is removed after the call', () => {
+  const AGENTS = [
+    'agents/gsd-phase-researcher.md',
+    'agents/gsd-project-researcher.md',
+    'agents/gsd-project-researcher.compact.md',
+    'pi/package-agents/gsd-phase-researcher.md',
+    'pi/package-agents/gsd-project-researcher.md',
+  ];
+
+  for (const agent of AGENTS) {
+    test(agent, (t) => {
+      if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+      // allow-test-rule: runtime-contract-is-the-product see #7975
+      const lines = fs.readFileSync(path.join(ROOT, agent), 'utf8').split(/\r?\n/);
+      const start = lines.findIndex((l) => l.startsWith('gsd_run query research-plan --input'));
+      const shell = lines.slice(start, lines.indexOf('```', start)).join('\n');
+      const input = /--input "([^"]{1,200})"/.exec(shell)[1];
+      const project = scratch(t);
+      fs.mkdirSync(path.join(project, path.dirname(input)), { recursive: true });
+      fs.writeFileSync(path.join(project, input), '{"questions":[]}\n');
+      // The stub prints the file it was given and fails with a status of its own.
+      const stub = 'gsd_run() { printf \'plan:\'; cat "$4"; return 7; }';
+      const result = runHook('-c', [`${stub}\n${shell}`], { interpreter: 'bash', cwd: project });
+      assert.equal(result.exitCode, 7, result.stderr);
+      assert.equal(result.stdout, 'plan:{"questions":[]}\n');
+      assert.ok(!fs.existsSync(path.join(project, input)));
+    });
+  }
 });
