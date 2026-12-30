@@ -139,7 +139,7 @@ What an annotated gate receives in a quick task depends on the form of its `chec
 | Form | Receives | Result |
 |---|---|---|
 | `query` | `--quick <quick_id> --quick-modes <set>` | No core check answers a gate for a quick task yet: each one exits with an error, so the gate follows its `onError`. Under `"halt"` it stops every quick task; under `"skip"` it blocks none. The shape is valid, with a warning from the capability loader and the registry build. |
-| `predicate` | Nothing about the task | Runs, and may block. It can check the whole checkout, not the task. |
+| `predicate` | Nothing about the task | Runs, and may block, but it cannot check the task. A command predicate sees the whole checkout. An artifact predicate searches only the project root and its `.planning/` directory, and it blocks when it finds no match. |
 | `agentVerdict` | The `quickContext` object | Always advisory. |
 
 A step's `consumes` is checked once per host that runs the step. In a quick task it can name only an artifact that is written whenever the step runs:
