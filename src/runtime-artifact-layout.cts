@@ -803,8 +803,10 @@ function kimiAgentsKind(destSubpath: string, prefix: string, configDir: string, 
         sourceRootFor(sourceContext, 'agents'),
         resolved,
         (content: string) => content,
-        true, // Kimi CLI has only a global install, so its launchers are named by that path (#7875)
+        false,
         agentCtx,
+        undefined,
+        true, // the staged tree gets the runtime rewrites next, which name the launchers (#7875)
       );
       const subagents: Array<{ path: string; content: string }> = [];
       if (installFs().existsSync(stagedAgents)) {

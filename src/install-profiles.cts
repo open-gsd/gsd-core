@@ -1103,6 +1103,7 @@ function stageAgentsForRuntimeWithConverter(
   isGlobal = false,
   agentCtx?: AgentCtx,
   excludeSuffixes?: readonly string[],
+  launchersNamedLater = false,
 ): string {
   if (!installFs().existsSync(srcAgentsDir)) return srcAgentsDir;
 
@@ -1183,7 +1184,9 @@ function stageAgentsForRuntimeWithConverter(
         // the runtime declares hostBehaviors.agentFrontmatterExtensions)
         content = _applyAgentFrontmatterExtensions(content, { runtime: agentCtx.runtime, agentName, targetDir: agentCtx.targetDir });
         // Step 6 (#7875): after every path rule, name the launchers of this install.
-        content = nameInstalledLaunchers(content, agentCtx.runtime, agentCtx.pathPrefix, isGlobal);
+        // A kind that gets a further path rewrite after staging names them there: a path rule would
+        // match inside a launcher path whose folder is escaped.
+        if (!launchersNamedLater) content = nameInstalledLaunchers(content, agentCtx.runtime, agentCtx.pathPrefix, isGlobal);
       } else {
         content = _appendAgentTools(content, grants);
         content = converter(content, isGlobal);
