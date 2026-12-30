@@ -28,10 +28,10 @@ GSD has two launchers. Claude Code can allow each `gsd_run` call without a quest
 
 | Launcher | Verbs |
 | -------- | ----- |
-| `gsd_exec` | `run-with-timeout`, `check predicate`, `check prohibition-enforcement`, `capability install`, `capability update` |
+| `gsd_exec` | each verb. Only it runs `run-with-timeout`, `check predicate`, `check prohibition-enforcement`, `capability install` and `capability update`. |
 | `gsd_run` (and `gsd-tools`) | each other verb |
 
-A launcher refuses a verb of the other launcher. It runs nothing, exits `2`, and prints the call to use. With `--json-errors` the reason is `wrong_launcher`. No flag and no environment variable changes the launcher. The MCP server, the `gsd_invoke` tool and the editor extension use the `gsd_run` side.
+`gsd_run` refuses a verb that only `gsd_exec` runs. It runs nothing, exits `2`, and prints the call to use. With `--json-errors` the reason is `wrong_launcher`. No flag and no environment variable changes the launcher. The MCP server, the `gsd_invoke` tool and the editor extension use the `gsd_run` side.
 
 The build gates, the test gates and `check predicate` run a command, so Claude Code asks for permission for each of them.
 
@@ -39,7 +39,7 @@ The build gates, the test gates and `check predicate` run a command, so Claude C
 
 | Verbs | Places that `gsd_run` accepts |
 | ----- | ----------------------------- |
-| `frontmatter set`, `frontmatter merge`, `intel patch-meta`, `prompt-budget --output-prompt` and `--output-metadata`, `review-lane invoke` and `dispatch-step --run-dir`, the `--manifest` of the worktree verbs | the `.planning` folder or the temporary folder |
+| `frontmatter set`, `frontmatter merge`, `intel patch-meta`, `prompt-budget --output-prompt` and `--output-metadata`, `review-lane invoke` and `dispatch-step --run-dir`, the `--manifest` of `worktree create` and `record-agent`, `uat complete-session` and `verification append-audit` | the `.planning` folder or the temporary folder |
 | `generate-dev-preferences` (`--output`) | the same, or the project instruction file |
 | `generate-claude-md`, `generate-claude-profile` (`--output`, or `claude_md_path`) | the same, or an `.md` file of a project with a `.planning` folder. Inside a runtime configuration folder, only the instruction file. |
 | `write-profile` (`--output`, `--profile-path`) | the same, or the user profile file in a configuration folder |
@@ -2807,7 +2807,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 
 ## Capability, Profiling, Estimation, Ledger and Worker Verbs
 
-Run each as `node gsd-tools.cjs <verb>` or `node gsd-tools.cjs query <verb>`.
+Run each as `node gsd-tools.cjs <verb>` or `node gsd-tools.cjs query <verb>`. `capability install` and `capability update` are an exception: run them as `node gsd-exec.cjs <verb>`, because `gsd-tools.cjs` refuses them with exit `2`.
 
 A value flag of these verbs given without its value is refused with `Missing value for --name`, with these exceptions, which answer in the command's own words: a flag the command requires, the flags of `estimate-check`, `eval score`, `gap-analysis` and `worktree base-check`, `capability set --gate` and `task is-behavior-adding --task-content`. These are not refused when bare: `git base-branch --is-protected`, which warns and reads an empty branch name; and `--files`, `--deletions`, `--log-file`, `--executor-runtime` and `--note` of `worktree` `create`, `record-agent`, `worker-record` and `worker-complete`, which count as not given when they are the last argument. Those five take the next argument whatever it looks like, so a mistyped flag right after one of them is read as its value.
 
@@ -2821,7 +2821,7 @@ No verb writes a `.git` entry or a file below one. No verb replaces a shared fil
 | --- | --- |
 | `capability install <spec> [--integrity <sri>] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Install a capability; `--scope` defaults to `global` and `--integrity` is the expected hash of the source. One with executable surfaces needs `--yes`: without it the disclosure is printed, nothing is installed and the exit status is 1. Prints JSON. |
 | `capability update (<id> \| --all) [--scope global\|project] [--yes] [--shared-file <rel>]…` | Update one installed capability, or with `--all` every one in the scope; exactly one of the two is required, and `--scope` defaults to `global`. Prints JSON. |
-| `capability remove <id> [--purge-data] [--scope global\|project]` | Remove an installed capability; its data is kept unless `--purge-data` is given. A first-party capability with no installed copy is refused. A ledger that names a place outside the folder of the capability is refused. A removal through a linked `.gsd`, `capabilities` or capability folder is refused. `gsd_run` refuses a removal that changes a settings file of the runtime. `--scope` defaults to `global`. Prints JSON. |
+| `capability remove <id> [--purge-data] [--scope global\|project]` | Remove an installed capability; its data is kept unless `--purge-data` is given. A first-party capability with no installed copy is refused. A ledger that names a place outside the folder of the capability is refused. In a project, a removal through a linked `.gsd`, `capabilities` or capability folder is refused. `gsd_run` refuses a removal that changes a settings file of the runtime. `--scope` defaults to `global`. Prints JSON. |
 | `capability list [--scope global\|project] [--json]` | Print a JSON array of the first-party and installed capabilities. `--json` is accepted and unused. |
 | `capability outdated [--scope global\|project] [--json]` | List every installed capability with its status (`outdated`, `current`, `pinned`, `manual` or `unknown`), as a table, or as JSON with `--json` or `--raw`. Without `--scope`, both scopes. |
 | `capability enable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability on in the runtime surface (`.gsd-surface.json`); with `--runtime`, also write its skill files. `--scope` is read only with `--runtime`. |

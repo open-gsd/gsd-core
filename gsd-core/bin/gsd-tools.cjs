@@ -4709,6 +4709,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     MISSING_REFERENCED_COMMAND: 'missing_referenced_command',
     FRONTMATTER_MISSING_FIELD: 'frontmatter_missing_field',
     WRITE_FAILED: 'write_failed',
+    PROTECTED_PLACE: 'protected_place',
   });
 
   // Compatibility scanning reads backed-up files whole. Cap the read so a
@@ -4953,13 +4954,24 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       if (found.unsafe
         || !isInsideDir(resolvedConfigDir, destPath)
         || isSymlinkPath(destPath)
-        || hasSymlinkedAncestor(resolvedConfigDir, destPath)
-        // #7875: gsd_run restores no settings file and no .git file.
-        || loadLib('./lib/write-target.cjs').isRestoreBarred(destPath)) {
+        || hasSymlinkedAncestor(resolvedConfigDir, destPath)) {
         entries.push({
           path: relPath,
           outcome: RESTORE_OUTCOME.SKIPPED_UNSAFE_PATH,
           warnings: [],
+        });
+        continue;
+      }
+
+      // #7875: gsd_run restores no settings file and no .git file.
+      if (loadLib('./lib/write-target.cjs').isRestoreBarred(destPath)) {
+        entries.push({
+          path: relPath,
+          outcome: RESTORE_OUTCOME.SKIPPED_UNSAFE_PATH,
+          warnings: [{
+            code: RESTORE_WARNING.PROTECTED_PLACE,
+            detail: `${loadLib('./lib/io.cjs').printableArg(relPath)} is in a protected place; gsd_exec restore-custom-files can restore it`,
+          }],
         });
         continue;
       }
@@ -6110,7 +6122,8 @@ const EXEC_USAGE = 'Usage: gsd_exec <command> [args]\n' +
   'gsd_exec runs the verbs that run a command of the caller, or that install executable code. ' +
   'Claude Code asks for your permission for a gsd_exec call.\n' +
   `Commands: ${EXEC_VERBS.join(', ')}\n\n` +
-  'Use `gsd_run` for each other command.';
+  'It also runs each command of `gsd_run`, and then writes any path that the call names. ' +
+  'Use `gsd_run` for those commands in usual work.';
 
 /** The registry key of a resolved call: `family.sub` when that verb is declared, else the family. */
 function launcherVerb(command, sub) {
@@ -6125,16 +6138,15 @@ function shellWord(word) {
 }
 
 /**
- * The one refusal of a verb that the launcher of this process does not own. It runs on the resolved
- * verb, so each spelling gets the same answer, and nothing has run yet. `args` are the words after
- * the global flags.
+ * The one refusal of a verb of `gsd_exec` that `gsd_run` got. It runs on the resolved verb, so each
+ * spelling gets the same answer, and nothing has run yet. `args` are the words after the global flags.
+ * `gsd_exec` runs each verb: it asks for permission, and a call that `gsd_run` refused runs there.
  */
 function refuseWrongLauncher(launcher, args) {
   const verb = launcherVerb(args[0], args[1]);
   const spec = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb] : undefined;
   const owner = spec === undefined ? 'gsd_run' : spec.launcher;
-  // A verb with a declared write target also runs through gsd_exec, which takes any path.
-  if (owner === launcher || (launcher === 'gsd_exec' && spec?.writeTargets !== undefined)) return;
+  if (owner === launcher || launcher === 'gsd_exec') return;
   error(
     `\`${launcher}\` does not run \`${verb.split('.').join(' ')}\`. Keep the global flags of the call and use:\n  ${callThrough(owner, verb, args)}`,
     ERROR_REASON.WRONG_LAUNCHER,

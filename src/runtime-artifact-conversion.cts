@@ -4222,20 +4222,17 @@ let shellDefaultMasks = 0;
 /**
  * #4377: shield `${VAR:-default}` shell defaults from a RELATIVE path prefix.
  *
- * The runtime launcher snippet probes for gsd-tools through a chain of shell
- * defaults -- `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/...`, one per
- * runtime. Those are shell word expansions, not markdown `@` includes, and
- * they are the one place where substituting a project-relative prefix makes
+ * A shipped shell line can name a configuration folder through a shell default,
+ * `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/...`. Such a default is a shell word
+ * expansion, not a markdown `@` include, and
+ * it is the one place where substituting a project-relative prefix makes
  * things WORSE rather than better: `$HOME/.claude` resolves the same from
  * anywhere, while a bare `.claude` resolves against whatever directory the
  * shell happens to be sitting in. Trading an include that points at the wrong
  * checkout for a path that points at nothing is not a fix.
  *
  * The issue asked for project-relative INCLUDES, and this keeps the change to
- * exactly that. The launcher already handles the multi-worktree case on its
- * own, and better -- it probes `$(git rev-parse --show-toplevel)/.claude/...`
- * first, so it finds the current worktree's copy long before it reaches these
- * defaults.
+ * exactly that.
  *
  * The mask token is `@@GSD4377:<n>@@`. It has to survive every substitution in
  * the rewrite body untouched, so it deliberately contains no `.claude`, no
@@ -4909,7 +4906,7 @@ function applyAgentPathRewrites(content: string, runtime: string, pathPrefix: st
   // prefix (skills/commands via _applyRuntimeRewrites, the gsd-core spec tree
   // via copyWithPathReplacement, and here). All three carry the same guard:
   // with a project-relative prefix, `${VAR:-default}` shell defaults are
-  // masked out so the runtime launcher keeps its absolute fallbacks. A no-op
+  // masked out so that a shell fallback keeps its absolute path. A no-op
   // for the absolute prefix. See withShellDefaultsPreserved for why.
   if (isRelativePathPrefix(pathPrefix)) {
     return withShellDefaultsPreserved(

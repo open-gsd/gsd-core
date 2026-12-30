@@ -1085,7 +1085,7 @@ describe('#7875 the call that a refusal prints runs', { skip: POSIX_ONLY }, () =
 const HANDLER_WRITES = {
   // The handler takes a file of the planning folder only.
   'audit-open.acknowledge dir': ['audit-open', 'acknowledge', '--category', 'quick_tasks', '--milestone', 'v1', '--dir', '../..'],
-  'audit-open.acknowledge file': ['audit-open', 'acknowledge', '--category', 'seeds', '--milestone', 'v1', '--file', '../../notes.md'],
+  'audit-open.acknowledge file': ['audit-open', 'acknowledge', '--category', 'seeds', '--milestone', 'v1', '--seed-id', '1', '--file', '../../notes.md'],
   'audit-open.acknowledge filename': ['audit-open', 'acknowledge', '--category', 'todos', '--milestone', 'v1', '--filename', '../../../notes.md'],
   // git reads these; the verbs write the index and the history.
   'commit files': null,
@@ -1096,7 +1096,7 @@ const HANDLER_WRITES = {
   'lane-evidence-read #1': null,
   'lane-evidence-clear #1': null,
   'review-scope.append reviews-file': ['review-scope', 'append', '--reviews-file', 'notes.md', '--block-file', 'in.md', '--phase-dir', '.planning'],
-  'review.open-findings carried-out': ['review', 'open-findings', '--phase-dir', '.planning', '--carried-out', 'notes.md'],
+  'review.open-findings carried-out': ['review', 'open-findings', '--phase-dir', '.planning/phases/01-a', '--format', 'carried', '--carried-out', 'notes.md'],
   'review.archive-pass phase-dir': ['review', 'archive-pass', '--phase-dir', '.'],
   'stamp-codebase-map files': ['stamp-codebase-map', '--files', 'notes.md'],
   'template.fill plan': ['template', 'fill', 'plan', '--phase', '1', '--plan', '../../notes'],
@@ -1117,10 +1117,12 @@ describe('#7875 a path that a handler writes has a guard', () => {
     test(`${row}: gsd_run leaves a file that the verb must not write`, () => {
       const box = sandbox();
       const victim = write(path.join(box.cwd, 'notes.md'), '# notes\n');
+      fs.mkdirSync(path.join(box.cwd, '.planning', 'phases', '01-a'), { recursive: true });
 
       const result = run(box, call);
 
-      assert.notEqual(result.exitCode, 0, result.stdout);
+      // Some verbs answer a refusal with exit 0 and say in the answer that nothing was done.
+      assert.ok(result.exitCode !== 0 || /"ok": false|"skipped": true/.test(result.stdout), result.stdout);
       assert.equal(read(victim), '# notes\n');
     });
   }

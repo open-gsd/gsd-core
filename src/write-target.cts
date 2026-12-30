@@ -15,8 +15,8 @@ import os from 'node:os';
 import path from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7875: io.cjs is an export= module; goes when it has named exports
 import io = require('./io.cjs');
-const { error, ERROR_REASON } = io;
-import { validatePath, isContainedIn } from './security.cjs';
+const { error, ERROR_REASON, printableArg } = io;
+import { validatePath, isContainedIn, realPathOf } from './security.cjs';
 import { setWriteLinkGuard, execGit, type WritePlace } from './shell-command-projection.cjs';
 import { getGlobalConfigDir, getDefaultGlobalConfigDir } from './runtime-homes.cjs';
 import { getDirName, getProjectInstructionFile } from './runtime-name-policy.cjs';
@@ -49,6 +49,8 @@ export interface WriteTargetSpec {
   readonly word?: number;
   /** The handler expands a leading `~`. */
   readonly tilde?: boolean;
+  /** The place that the handler takes when no flag names one. It is checked as a named one is. */
+  readonly fallback?: string;
 }
 
 export type RefusalReason =
@@ -94,6 +96,7 @@ export interface WriteTargetEnv {
 }
 
 const STANDARD_STREAMS = new Set(['/dev/stdout', '/dev/stderr', '/dev/null']);
+const WINDOWS_NUL = /^(\\\\\.\\)?nul$/i;
 const SETTINGS_NAMES = new Set(['settings.json', 'settings.local.json', 'managed-settings.json']);
 const RUNTIME_FOLDERS = new Set(['hooks', 'agents', 'commands', 'skills']);
 const PROFILE_FILE = ['gsd-core', 'USER-PROFILE.md'];
@@ -125,6 +128,40 @@ function partsOf(resolved: string, pathImpl: PathImpl): string[] {
 const importRoot = (dir: string, pathImpl: PathImpl): string =>
   (pathImpl.basename(dir) === '.gsd' ? pathImpl.dirname(dir) : dir);
 
+interface SettingsNames {
+  /** The names that are a settings file inside a configuration folder. */
+  readonly inFolder: ReadonlySet<string>;
+  /** The names that are one directly in a project root too. */
+  readonly inRoot: ReadonlySet<string>;
+}
+
+let settingsNames: SettingsNames | null = null;
+
+/** The settings files of each runtime, derived from the surfaces that the registry declares. */
+function runtimeSettingsNames(): SettingsNames {
+  if (settingsNames !== null) return settingsNames;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7875: loaded on the first guarded write only; stays while it is lazy
+  const { runtimes } = require('./capability-registry.cjs') as {
+    runtimes: Record<string, { runtime?: { hooksSurface?: string; installSurface?: string; permissionWriter?: string | null } }>;
+  };
+  const inFolder = new Set(SETTINGS_NAMES);
+  // `.mcp.json` is the MCP server file of a project.
+  const inRoot = new Set(['.mcp.json']);
+  for (const { runtime = {} } of Object.values(runtimes)) {
+    const surfaces = [runtime.hooksSurface ?? '', runtime.installSurface ?? ''];
+    if (surfaces.some((s) => s.endsWith('-hooks-json'))) inFolder.add('hooks.json');
+    if (surfaces.some((s) => s.endsWith('-toml'))) inFolder.add('config.toml');
+    if (runtime.permissionWriter) {
+      for (const name of [`${runtime.permissionWriter}.json`, `${runtime.permissionWriter}.jsonc`]) {
+        inFolder.add(name);
+        inRoot.add(name);
+      }
+    }
+  }
+  settingsNames = { inFolder, inRoot };
+  return settingsNames;
+}
+
 /** A place that no kind opens: a `.git` folder, a runtime settings file, or a runtime's program folders. */
 function protectedReason(resolved: string, env: WriteTargetEnv): RefusalReason | null {
   const parts = partsOf(resolved, env.pathImpl);
@@ -132,7 +169,10 @@ function protectedReason(resolved: string, env: WriteTargetEnv): RefusalReason |
   if (env.pathImpl.sep === '\\' && parts.some((part) => part.includes(':'))) return 'stream_name';
   const base = parts[parts.length - 1] ?? '';
   if (base === '.claude.json') return 'settings_file';
-  const { real } = comparisons(env);
+  const { real, same } = comparisons(env);
+  const settings = runtimeSettingsNames();
+  const parent = env.pathImpl.dirname(resolved);
+  if (settings.inRoot.has(base) && real(env.roots).some((root) => same(parent, root))) return 'settings_file';
   const globals = real(env.globalConfigDirs).map((d) => partsOf(d, env.pathImpl));
   const names = new Set(env.configDirNames.map((n) => n.toLowerCase()).filter((n) => n.startsWith('.')));
   // The index of each part that follows a configuration folder.
@@ -140,7 +180,7 @@ function protectedReason(resolved: string, env: WriteTargetEnv): RefusalReason |
   for (const dir of globals) {
     if (dir.length < parts.length && dir.every((part, i) => part === parts[i])) inside.push(dir.length);
   }
-  if (inside.length > 0 && SETTINGS_NAMES.has(base)) return 'settings_file';
+  if (inside.length > 0 && settings.inFolder.has(base)) return 'settings_file';
   if (inside.some((i) => RUNTIME_FOLDERS.has(parts[i] ?? ''))) return 'runtime_folder';
   return null;
 }
@@ -331,7 +371,7 @@ export function decideWriteTarget(
     return /^[A-Za-z0-9._-]+$/.test(target) && target !== '.' && target !== '..' ? ALLOWED : REFUSED('not_a_name');
   }
   if (target === '' || target.includes('\0')) return REFUSED('not_a_path');
-  if (STANDARD_STREAMS.has(target)) return ALLOWED;
+  if (STANDARD_STREAMS.has(target) || (p.sep === '\\' && WINDOWS_NUL.test(target))) return ALLOWED;
   // The file system follows a link before it applies `..`, and a lexical collapse does not.
   if (target.split(p.sep === '\\' ? /[\\/]/ : '/').includes('..')) return REFUSED('dot_dot');
   const resolved = env.resolve(p.resolve(base, target));
@@ -345,7 +385,7 @@ export function decideWriteTarget(
 // ─── The file system of this process ─────────────────────────────────────────
 
 function resolveReal(file: string): string | null {
-  const resolved = validatePath(file, path.parse(file).root, { allowAbsolute: true }).resolved;
+  const resolved = validatePath(file, path.parse(file).root, { allowAbsolute: true, realpath: realPathOf }).resolved;
   if (!resolved) return null;
   // A dangling link on the way stays in the answer of validatePath.
   for (let at = resolved; path.dirname(at) !== at; at = path.dirname(at)) {
@@ -486,14 +526,14 @@ const WHY: Record<RefusalReason, string> = {
 /** `outcome` says what is true where the refusal is made: a handler can have written another file. */
 function message(what: string, reason: RefusalReason, outcome: string): string {
   return `\`gsd_run\` does not ${what}: ${WHY[reason]}. ${outcome} `
-    + `To do this on purpose, keep the global flags of the call and use:\n  ${(guard as WriteGuard).execCall}`;
+    + `To do this on purpose, keep the global flags of the call and use:\n  ${printableArg((guard as WriteGuard).execCall)}`;
 }
 
 function refuseTarget(kind: WriteKind, target: string, base: string, outcome: string): void {
   const decision = decideWriteTarget({ kind, target, base }, guardEnv());
   if (decision.ok) return;
-  const full = decision.resolved === undefined || decision.resolved === target ? '' : ` (full path ${decision.resolved})`;
-  const what = kind === 'never' ? 'run this verb' : `write ${target}${full}`;
+  const full = decision.resolved === undefined || decision.resolved === target ? '' : ` (full path ${printableArg(decision.resolved)})`;
+  const what = kind === 'never' ? 'run this verb' : `write ${printableArg(target)}${full}`;
   error(message(what, decision.reason, outcome), ERROR_REASON.WRONG_LAUNCHER, undefined, 2);
 }
 
@@ -542,13 +582,25 @@ function checkWrittenPath(file: string, place: WritePlace = {}): void {
   const lexical = place.entry ? path.dirname(path.resolve(file)) : path.resolve(file);
   const reason = (place.below === undefined ? linkOutOfRoots(lexical, env) : linkOutOfFolder(lexical, place.below, env))
     ?? (place.entry ? protectedEntry(path.resolve(file), place.below, env) : null);
-  if (reason !== null) throw new Error(message(`write through ${file}`, reason, 'This file was not written.'));
+  if (reason !== null) throw new Error(message(`write through ${printableArg(file)}`, reason, 'This file was not written.'));
+}
+
+/** `roots` are the resolved roots. On Windows one folder has a short and a long name. */
+function belowARoot(lexical: string, roots: readonly string[], env: WriteTargetEnv): boolean {
+  const { within, same } = comparisons(env);
+  if ([...env.roots, ...roots].some((root) => within(lexical, root))) return true;
+  if (env.pathImpl.sep !== '\\') return false;
+  for (let at = lexical; path.dirname(at) !== at; at = path.dirname(at)) {
+    const resolved = resolveReal(at);
+    if (resolved !== null && roots.some((root) => same(resolved, root))) return true;
+  }
+  return false;
 }
 
 function linkOutOfRoots(lexical: string, env: WriteTargetEnv): RefusalReason | null {
   const { within, real } = comparisons(env);
   const roots = real(env.roots);
-  if (![...env.roots, ...roots].some((root) => within(lexical, root))) return null;
+  if (!belowARoot(lexical, roots, env)) return null;
   const resolved = resolveReal(lexical);
   if (resolved === null) return 'link';
   // A path without a link is where the caller asked, and the verb's own check covers that.
@@ -598,9 +650,9 @@ function linkOutOfFolder(lexical: string, folder: string, env: WriteTargetEnv): 
  * entry in a folder that passes the check of the folder.
  */
 function protectedEntry(file: string, below: string | undefined, env: WriteTargetEnv): RefusalReason | null {
-  const { within, same, real } = comparisons(env);
+  const { same, real } = comparisons(env);
   const parent = path.dirname(file);
-  if (below === undefined && ![...env.roots, ...real(env.roots)].some((root) => within(parent, root))) return null;
+  if (below === undefined && !belowARoot(parent, real(env.roots), env)) return null;
   const resolved = resolveReal(parent);
   if (resolved === null) return 'link';
   if (below === undefined ? same(resolved, parent) : !movedBelow(resolved, parent, below, env)) return null;
@@ -658,7 +710,9 @@ function* namedTargets(targets: readonly WriteTargetSpec[], args: readonly strin
       yield { spec, target: '', base: base[spec.base] };
     }
     // An empty value reads as "not given" to the handlers, which then take their own fixed place.
-    for (const value of named.filter((v) => v !== '')) {
+    const given = named.filter((v) => v !== '');
+    if (given.length === 0 && spec.fallback !== undefined) given.push(spec.fallback);
+    for (const value of given) {
       const target = spec.tilde && /^~($|[\\/])/.test(value) ? os.homedir() + value.slice(1) : value;
       yield { spec, target, base: base[spec.base] };
     }

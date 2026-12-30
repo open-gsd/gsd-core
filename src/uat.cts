@@ -49,6 +49,7 @@ const { gitExec } = pristineBaseline;
 import { sanitizeForDisplay, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { platformWriteInPlaceSync } from './shell-command-projection.cjs';
+import { assertWriteAllowed } from './write-target.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
@@ -796,6 +797,8 @@ function readBaselineAtHead(absPath: string): string | null {
  * byte-exact restore to the committed baseline — but never commits: this is
  * still a no-op from git's perspective (see `completeUatSession`'s own doc).
  */
+const UAT_FILE_NAME = /(?:^|-)UAT(?:-[^/\\]*)?\.md$/i;
+
 function cmdUatCompleteSession(
   ctx: ProjectContext,
   uatPathArg: string | undefined,
@@ -809,6 +812,12 @@ function cmdUatCompleteSession(
     return;
   }
   const resolvedPath = requirePlanningArtifactPath(ctx, uatPathArg, 'UAT file', PathAcceptance.AbsoluteInsideRoot).resolved;
+  // #7875: the verb writes the file, so it takes a UAT report only, and `gsd_run` only a planning file.
+  if (!UAT_FILE_NAME.test(path.basename(resolvedPath))) {
+    error('uat.complete-session target must be a UAT.md or *-UAT.md file');
+    return;
+  }
+  assertWriteAllowed('scratch', resolvedPath, cwd);
   if (!fs.existsSync(resolvedPath)) {
     error(`UAT file not found: ${uatPathArg}`);
     return;

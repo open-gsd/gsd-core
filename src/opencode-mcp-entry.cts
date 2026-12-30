@@ -22,7 +22,8 @@ export interface McpServersEntry {
 }
 
 // The installer writes the absolute path of node; a bare or relative `node` is an entry of the user.
-const NODE_RUNNER_RE = /^(?:\/|[A-Za-z]:\/)(?:.*\/)?node(?:js)?(?:\.exe)?$/i;
+// A version manager or a distribution can put the version in the name: node22, node-22, node-v22.1.0.
+const NODE_RUNNER_RE = /^(?:\/|[A-Za-z]:\/)(?:.*\/)?node(?:js|(?:-v?)?\d+(?:\.\d+)*)?(?:\.exe)?$/i;
 const INSTALLED_SERVER_RE = /^(?:\/|[A-Za-z]:\/).*\/gsd-core\/bin\/gsd-mcp-server\.cjs$/;
 const slashed = (value: unknown): string => (typeof value === 'string' ? value.replace(/\\/g, '/') : '');
 

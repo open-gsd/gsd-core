@@ -321,7 +321,26 @@ function acceptedSource(opts: Pick<LifecycleOptions, 'runtimeDir' | 'consentStor
 function ledgerSharedFiles(entry: LedgerEntry): string[] {
   const recorded: unknown[] = Array.isArray(entry.sharedEdits) ? entry.sharedEdits.map((e) => e?.file) : [];
   const pending: unknown[] = Array.isArray(entry._pending?.sharedFiles) ? entry._pending.sharedFiles : [];
-  return [...new Set([...recorded, ...pending].filter((f): f is string => typeof f === 'string' && f !== ''))];
+  return [...new Set([...recorded, ...pending].filter((f): f is string => typeof f === 'string' && f !== '').map(slashed))];
+}
+
+/**
+ * The name of the backup that recovery keeps for `entry`, or null. It holds the last accepted bundle,
+ * so a later install or upgrade keeps it as its own backup and does not make a new one (#7875).
+ */
+function heldBackupOf(entry: LedgerEntry | null | undefined, id: string, finalDir: string): string | null {
+  const pending = entry?._pending;
+  if (pending?.kind !== 'upgrade' || typeof pending.backupName !== 'string') return null;
+  if (!backupNameMatchesId(pending.backupName, id)) return null;
+  return fs.existsSync(path.join(path.dirname(finalDir), pending.backupName)) ? pending.backupName : null;
+}
+
+/**
+ * The stored form of a path of the ledger. An earlier release stored `\` on Windows, and the ledger of
+ * a project goes to other systems, so `\` reads as `/` everywhere (#7875).
+ */
+function slashed(file: string): string {
+  return file.replace(/\\/g, '/');
 }
 
 /**
@@ -612,7 +631,7 @@ function safeRmUnder(runtimeDir: string, rel: string): boolean {
   if (path.isAbsolute(rel) || rel.split(/[/\\]/).includes('..')) return false;
   let realRoot: string;
   try { realRoot = fs.realpathSync(runtimeDir); } catch { return false; }
-  const target = path.resolve(realRoot, rel);
+  const target = path.resolve(realRoot, slashed(rel));
   let realParent: string;
   try { realParent = fs.realpathSync(path.dirname(target)); } catch { return false; }
   // Containment decision is the canonical LEXICAL predicate (ADR-4650 decision 6); lexical because
@@ -644,7 +663,7 @@ function confinedSharedFile(runtimeDir: string, relFile: unknown): string | null
   }
   let realRoot: string;
   try { realRoot = fs.realpathSync(runtimeDir); } catch { return null; }
-  const place = placeOf(path.resolve(realRoot, relFile));
+  const place = placeOf(path.resolve(realRoot, slashed(relFile)));
   if (place === null || tryWithinRootLexical(path.dirname(place), realRoot) === null) return null;
   return place;
 }
@@ -794,9 +813,26 @@ function promoteStagingToFinal(
   stagingDir: string,
   finalDir: string,
   backupName?: string,
+  held = false,
 ): { backupDir: string | null } {
   // Both finalDir and the backup share this parent; fsyncing it makes each rename durable (DUR-3).
   const parent = path.dirname(finalDir);
+  // #7875: `held` names a backup that recovery keeps. It holds the last accepted bundle and stays as
+  // it is until the commit, so the live bundle moves to a discard name, which recovery sweeps.
+  if (held && backupName) {
+    const discard = `${finalDir}.discard-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const live = fs.existsSync(finalDir);
+    if (live) retryRenameSync(finalDir, discard);
+    try {
+      retryRenameSync(stagingDir, finalDir);
+    } catch (err) {
+      if (live) { try { retryRenameSync(discard, finalDir); } catch { /* best-effort restore */ } }
+      throw err;
+    }
+    fsyncDir(parent);
+    if (live) { try { fs.rmSync(discard, { recursive: true, force: true }); } catch { /* the next recovery sweeps it */ } }
+    return { backupDir: path.join(parent, backupName) };
+  }
   if (fs.existsSync(finalDir)) {
     const backupDir = backupName
       ? path.join(parent, backupName)
@@ -1205,7 +1241,8 @@ function resolveReviewerEgressHost(
   }
 }
 
-function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: string, manifest: Record<string, unknown>, source: string): void {
+/** `sourceId` is the identity of the source that the user accepted, or undefined when there is none. */
+function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: string, manifest: Record<string, unknown>, sourceId: string | undefined): void {
   // #1459 IC-07: a project-scope op WITHOUT a consent store cannot bind — warn (then nothing to do).
   if (!shouldBindConsent(opts)) {
     warnIfConsentSkipped(opts, id);
@@ -1227,7 +1264,7 @@ function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: strin
       // without this the user consents to "wherever that key points" — a promise the bundle hash
       // cannot keep. Phase 5b re-resolves and compares at invocation (rule 4).
       reviewerHost: resolveReviewerEgressHost(opts, manifest),
-      source: sourceMod.sourceIdentity(source),
+      source: sourceId,
     });
   } catch (err) {
     // #1459 IC-05/WIN-2: a consent-store write failure (read-only/UNC/NFS store) must NOT turn an
@@ -1365,8 +1402,8 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
     }
 
     const finalDir = capDir(runtimeDir, resolved.id);
-    const relCapDir = path.relative(runtimeDir, finalDir);
-    const files = sharedFiles ?? [];
+    const relCapDir = slashed(path.relative(runtimeDir, finalDir));
+    const files = (sharedFiles ?? []).map(slashed);
 
     // A reinstall over an existing bundle behaves like an upgrade (preserve the old on rollback).
     // readLedgerStrict: returns null when MISSING (fresh first install), throws CorruptLedgerError
@@ -1391,8 +1428,10 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
     if (symlinkRefusal) return symlinkBlocked(resolved.id, symlinkRefusal);
     const unwritable = writtenFilesRefusal(runtimeDir, resolved.id, priorSharedFiles, wouldWriteFiles);
     if (unwritable !== null) return { status: 'blocked', id: resolved.id, blockReasons: [unwritable] };
+    // #7875: a backup that recovery keeps stays the backup of this intent too, or the sweep deletes it.
+    const held = heldBackupOf(prior, resolved.id, finalDir);
     // CONC-3: nonce'd backup name prevents same-ms cross-process collision.
-    const backupName = hadDir ? newBackupName(resolved.id) : null;
+    const backupName = held ?? (hadDir ? newBackupName(resolved.id) : null);
 
     // INTENT: record BEFORE any filesystem mutation so a crash is recoverable (Codex R2 H1).
     // Kind 'upgrade' is used ONLY when BOTH a prior ledger entry AND the on-disk bundle exist (a
@@ -1400,7 +1439,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
     // rollback restores the old files AND their matching ledger entry (Codex R3 H2/M6). Otherwise
     // it is a fresh install (kind 'install', no usable old state) whose rollback removes the
     // half-installed entry entirely.
-    const isUpgradeLike = !!prior && hadDir;
+    const isUpgradeLike = !!prior && (hadDir || held !== null);
     const pendingBase: LedgerEntry = isUpgradeLike
       ? { ...prior }
       : {
@@ -1427,7 +1466,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
     let committed = false;
     let backupDir: string | null = null;
     try {
-      ({ backupDir } = promoteStagingToFinal(stagedDir, finalDir, backupName ?? undefined));
+      ({ backupDir } = promoteStagingToFinal(stagedDir, finalDir, backupName ?? undefined, held !== null));
       const sharedEdits = reapplyCapabilitySharedEdits({ runtimeDir, capId: resolved.id, stripFiles: candidateFiles, applyFiles: files, manifest });
       // COMMIT: rewrite WITHOUT _pending. Clearing the intent IS the commit.
       ledgerMod.recordInstall(runtimeDir, {
@@ -1443,7 +1482,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
       // executable) records a user consent in the user-owned consent store AFTER the ledger commit,
       // bound to integrity + disclosure signature. Without this record the loader leaves the project
       // overlay inactive — closing the repo-plantable-ledger bypass. Global scope records nothing.
-      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', manifest, resolved.source);
+      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', manifest, sourceMod.sourceIdentity(resolved.source));
     } catch (err) {
       // Swap/commit failed; the intent remains for reconcile to roll back.
       return { status: 'blocked', id: resolved.id, blockReasons: [(err as Error).message] };
@@ -1592,23 +1631,27 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     // the consent of this machine to that bundle from this source. A version without an executable
     // surface asks nothing, as at install.
     const finalDir = capDir(runtimeDir, resolved.id);
-    const oldManifest = readManifest(finalDir) ?? {};
+    // With a held backup the live folder has a bundle that no one accepted: the backup is the old one.
+    const held = heldBackupOf(prior, resolved.id, finalDir);
+    const acceptedDir = held === null ? finalDir : path.join(path.dirname(finalDir), held);
+    const oldManifest = readManifest(acceptedDir) ?? {};
     const oldDisclosure = trustMod.discloseExecutableSurfaces(oldManifest);
     const changed = trustMod.executableSetChanged(oldDisclosure, verdict.disclosure);
     const source = sourceMod.sourceIdentity(resolved.source);
+    const kept = acceptedSource(opts, resolved.id, acceptedDir);
     const asks = isProjectScope(opts.scope)
-      ? verdict.requiresConsent && (changed || acceptedSource(opts, resolved.id, finalDir) !== source)
+      ? verdict.requiresConsent && (changed || kept !== source)
       : changed;
     if (asks && !consentGranted) {
       return {
         status: 'aborted', disclosure: verdict.disclosure, requiresConsent: true,
         ...(isProjectScope(opts.scope)
-          ? { source, sourceAccepted: acceptedSource(opts, resolved.id, finalDir) === source }
+          ? { source, sourceAccepted: kept === source }
           : {}),
       };
     }
 
-    const files = sharedFiles ?? [];
+    const files = (sharedFiles ?? []).map(slashed);
     // Every shared file that EITHER the old or the new version touches must be cleaned on a
     // rollback, so a crash mid-swap can never strand the new version's executable config.
     const priorFiles = ledgerSharedFiles(prior);
@@ -1625,7 +1668,7 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     // version comparison — is the commit signal reconcile uses (Codex R1 H3).
     // Wrap in try/catch so a disk failure (EPERM, ENOSPC, …) at the intent-write stage
     // returns a blocked result rather than a raw stack trace (finding 4).
-    const backupName = newBackupName(resolved.id); // CONC-3: nonce'd, collision-resistant.
+    const backupName = held ?? newBackupName(resolved.id); // CONC-3: nonce'd, collision-resistant.
     try {
       ledgerMod.recordInstall(runtimeDir, { ...prior, _pending: { kind: 'upgrade', backupName, sharedFiles: candidateFiles } });
     } catch (err) {
@@ -1635,13 +1678,13 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     let backupDir: string | null = null;
     try {
       // Atomic swap: old -> backup(backupName), new -> live.
-      ({ backupDir } = promoteStagingToFinal(stagedDir, finalDir, backupName));
+      ({ backupDir } = promoteStagingToFinal(stagedDir, finalDir, backupName, held !== null));
 
       // Re-derive shared edits across ALL candidate files: strip old marker entries, apply new.
       const sharedEdits = reapplyCapabilitySharedEdits({ runtimeDir, capId: resolved.id, stripFiles: candidateFiles, applyFiles: files, manifest: newManifest });
 
       // COMMIT: rewrite the entry WITHOUT _pendingUpgrade. Clearing the intent IS the commit.
-      const relCapDir = path.relative(runtimeDir, finalDir);
+      const relCapDir = slashed(path.relative(runtimeDir, finalDir));
       ledgerMod.recordInstall(runtimeDir, {
         id: resolved.id,
         version: resolved.version,
@@ -1653,7 +1696,8 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       committed = true;
       // #1459: re-record the project consent for the UPGRADED bundle (new integrity + signature) so
       // the loader re-activates exactly the new version on THIS machine. Global scope records nothing.
-      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', newManifest, resolved.source);
+      // #7875: an update that asked nothing records no new source. The accepted one, if any, stays.
+      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', newManifest, consentGranted ? source : kept);
     } catch (err) {
       // Swap/commit failed mid-flight; the intent remains in the ledger so reconcile can recover.
       return { status: 'blocked', id: resolved.id, blockReasons: [(err as Error).message] };
@@ -1717,7 +1761,7 @@ function removalRefusal(id: string, files: unknown, opts: LifecycleOptions): str
   const { runtimeDir, removeData, scope } = opts;
   const own = path.resolve(capDir(runtimeDir, id));
   const foreign = (Array.isArray(files) ? files : [])
-    .filter((f) => typeof f === 'string' && tryWithinRootLexical(path.resolve(runtimeDir, f), own) === null);
+    .filter((f) => typeof f === 'string' && tryWithinRootLexical(path.resolve(runtimeDir, slashed(f)), own) === null);
   if (path.dirname(own) !== path.resolve(capabilitiesRoot(runtimeDir)) || foreign.length > 0) {
     return `the ledger entry names a place outside ${printableArg(own)}: ${printableArg(foreign.join(', ') || id)}. Nothing was removed.`;
   }
@@ -1726,7 +1770,7 @@ function removalRefusal(id: string, files: unknown, opts: LifecycleOptions): str
   // part of a recorded path may be a link, which the removal unlinks.
   const parents = (Array.isArray(files) ? files : [])
     .filter((f): f is string => typeof f === 'string')
-    .map((f) => path.relative(own, path.resolve(runtimeDir, f)).split(path.sep).slice(0, -1));
+    .map((f) => path.relative(own, path.resolve(runtimeDir, slashed(f))).split(path.sep).slice(0, -1));
   const link = [[], ...parents].map((parts) => linkInStore(runtimeDir, id, ...parts)).find((found) => found !== null)
     ?? (removeData ? linkInData(runtimeDir, id) : null);
   return link === null ? null : linkRefusal(link, 'Nothing was removed.');

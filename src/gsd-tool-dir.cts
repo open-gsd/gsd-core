@@ -149,6 +149,10 @@ function mergeExistingIgnore(ignorePath: string, options: ToolOwnedGsdDirOptions
  */
 export function ensureToolOwnedGsdDir(cwd: string, options: ToolOwnedGsdDirOptions): string {
   const dir = path.join(cwd, '.gsd');
+  // Asked first: mkdir fails on a link that does not resolve, and that is the same refusal (#7875).
+  if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw codedError('.gsd directory is a symlink or resolves outside the project', GSD_DIR_UNSAFE);
+  }
   platformEnsureDir(dir);
   if (fs.lstatSync(dir).isSymbolicLink() ||
       path.relative(fs.realpathSync(cwd), fs.realpathSync(dir)) !== '.gsd') {

@@ -775,7 +775,9 @@ function withDirLock<T>(dir: string, cwd: string, fn: () => T, clock?: Clock): T
   // path (dir already present) is unaffected; only real creation failures propagate.
   const cannotCreate = (err: unknown): LockUnavailableError => {
     const code = (err as NodeJS.ErrnoException).code;
-    return new LockUnavailableError(`Could not create the lock ${printablePath(lockPath)} (${code ?? 'unknown error'})`, code);
+    // An error without a code is a refusal of the write guard: its message names the call to use (#7875).
+    const why = code ?? (err as Error).message ?? 'unknown error';
+    return new LockUnavailableError(`Could not create the lock ${printablePath(lockPath)} (${why})`, code);
   };
   try {
     platformEnsureDir(dir);

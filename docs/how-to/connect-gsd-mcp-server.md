@@ -194,12 +194,10 @@ rather than a real marker.
 
 ### The catalog of the installed server
 
-The server reads the commands from `commands/gsd` next to `gsd-core/`. An
-install has no commands there, because its copies are in
-`gsd-core/commands/gsd`. Thus the installed server lists no
-`gsd://commands/*` resources and no prompts. Workflow resources, reference
-resources and the three tools are available. To get the commands over MCP too,
-use the package form.
+The server reads the commands from `commands/gsd` next to `gsd-core/`. When
+that folder is absent, it reads the copies of the install in
+`gsd-core/commands/gsd`. Thus the installed server lists the same command names
+as the package server, as `gsd://commands/*` resources and as prompts.
 
 ## If something does not work
 

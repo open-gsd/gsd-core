@@ -403,6 +403,7 @@ type. The MCP entry of a `--local` install still uses `npx` in the project.
 GSD has two launchers. `gsd_run` reads and writes GSD's own files. `gsd_exec`
 runs the verbs that start a program or change what GSD installed, such as
 `run-with-timeout` and `capability install`. `gsd_run` refuses those verbs.
+`gsd_exec` also runs each `gsd_run` verb, and it then writes to any place.
 
 For Claude Code, the installer adds `Bash(gsd_run *)` to `permissions.allow`.
 It adds no rule for `gsd_exec`, so Claude Code asks you before each `gsd_exec`
@@ -425,7 +426,8 @@ it writes. These places are permitted:
   `generate-claude-profile`.
 - `.claude/worktrees` in the project, for the worktree verbs.
 - a runtime configuration folder that the installer computes, for `--config-dir`.
-  One in the project must not be a link that leads out of the project.
+  One in the project must not be a link that leads out of the project. A global
+  configuration folder is an exception: it can be such a link.
 - the user profile file in that folder, for `write-profile`.
 - the fixed graph snapshot file beside the configured graph.
 
@@ -506,8 +508,9 @@ The link checks do not apply to the global scope, so your own links there work.
 planning store, as it does for `--cwd`.
 
 For a place that the caller names, `gsd_run` refuses a `.git` folder, a settings
-file of the runtime. It also refuses the `hooks`, `agents`, `commands` and `skills`
-folders of the runtime. It follows each link before the decision, and it refuses a link
+file of the runtime. The settings files are those of each runtime that GSD
+supports, and the `.mcp.json` file at the root of the project. It also refuses
+the `hooks`, `agents`, `commands` and `skills` folders of the runtime. It follows each link before the decision, and it refuses a link
 that does not resolve and a path with `..`. It also refuses
 `commit-docs-guard enable` and `disable` and `worktree set-baseref`, because they
 write a git hook or a settings file. The refusal names the full path that was

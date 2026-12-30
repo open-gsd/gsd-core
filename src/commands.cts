@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeEol } from './text-lines.cjs';
-import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync } from './shell-command-projection.cjs';
+import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable } from './shell-command-projection.cjs';
 import { withGitConfig } from './read-only-git-env.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { advisorHostModifiers } from './session-advisor.cjs';
@@ -992,6 +992,8 @@ function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: bool
     output({ synced: 0, skipped: 0, changes: [], dry_run: dryRun, agents_dir: agentsDir, reason: 'agents directory not found' }, raw, '');
     return;
   }
+  // An agents folder that is a link out is refused as each other write of `gsd_run` is (#7875).
+  if (!dryRun) platformAssertWritable(agentsDir, path.dirname(agentsDir));
 
   // Skip symlinks — only write regular files to avoid clobbering symlink targets.
   const files = fs.readdirSync(agentsDir).filter(f => {
@@ -1248,6 +1250,7 @@ function cmdEffortSyncCodex(raw: boolean, dryRun: boolean, configDir?: string): 
     output({ synced: 0, skipped: 0, changes: [], dry_run: dryRun, agents_dir: agentsDir, reason: 'agents directory not found' }, raw, '');
     return;
   }
+  if (!dryRun) platformAssertWritable(agentsDir, path.dirname(agentsDir));
 
   // Skip symlinks — matches the claude branch's existing guard above (only
   // write regular files, never follow a symlink into clobbering its target).
@@ -1399,6 +1402,7 @@ function cmdEffortSyncOpencode(ctx: ProjectContext, raw: boolean, dryRun: boolea
     output({ synced: 0, skipped: 0, changes: [], dry_run: dryRun, agents_dir: agentsDir, reason: 'agents directory not found' }, raw, '');
     return;
   }
+  if (!dryRun) platformAssertWritable(agentsDir, path.dirname(agentsDir));
 
   // Skip symlinks — matches the claude branch's existing guard (only write
   // regular files, never follow a symlink into clobbering its target).
@@ -4539,8 +4543,17 @@ function cmdCommitDocsGuardEnable(ctx: ProjectContext, raw: boolean): void {
         ERROR_REASON.COMMIT_DOCS_GUARD_FOREIGN_HOOK,
       );
     }
-    // Already ours — idempotent no-op (row 3). Leave any user edits intact;
-    // just make sure the executable bit survived.
+    // Already ours. The launcher line names the install that enabled the hook: after a move of the
+    // install only that line changes, and every other user edit stays (#7875).
+    const launcherLine = /^GSD_RUN='.*'$/m;
+    const current = launcherLine.exec(buildCommitDocsGuardHookScript())?.[0];
+    const found = launcherLine.exec(existing)?.[0];
+    if (current !== undefined && found !== undefined && found.trimEnd() !== current) {
+      platformWriteSync(hookPath, existing.replace(launcherLine, () => current));
+      fs.chmodSync(hookPath, 0o755);
+      output({ enabled: true, action: 'updated', path: hookPath }, raw, 'updated');
+      return;
+    }
     try { fs.chmodSync(hookPath, 0o755); } catch { /* best-effort */ }
     output({ enabled: true, action: 'already_enabled', path: hookPath }, raw, 'already_enabled');
     return;

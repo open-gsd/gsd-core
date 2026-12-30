@@ -8908,17 +8908,12 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
 
       if (!dispatch.mdSkipGenericRewrite) {
         // #4377: with a project-relative prefix, mask `${VAR:-default}` shell
-        // defaults out of the substitutions below and restore them after. The
-        // runtime launcher snippet probes gsd-tools through a chain of those
-        // (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/...`, one per
-        // runtime); they are shell word expansions, not markdown @ includes,
-        // and a relative value there resolves against the shell's cwd instead
-        // of the project. Swapping an include that points at the wrong
-        // checkout for a path that points at nothing is not a fix, and the
-        // launcher already probes `$(git rev-parse --show-toplevel)/.claude`
-        // first, so the multi-worktree case is handled before these defaults
-        // are ever reached. The shared helper is the single owner of the
-        // balanced masking grammar used by this path and the rewrite engine.
+        // defaults out of the substitutions below and restore them after. A
+        // default such as `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` is a shell word
+        // expansion, not a markdown @ include, and a relative value there
+        // resolves against the shell's cwd instead of the project. The shared
+        // helper is the single owner of the balanced masking grammar used by
+        // this path and the rewrite engine.
         const rewriteGenericPaths = (body) => {
           content = body;
           // #5715: every generic source form in ONE pass (no rescan of the emitted prefix).

@@ -162,8 +162,8 @@ function parseRequires(content: string): string[] {
  *
  * The caller is responsible for filtering by which agents actually exist —
  * this function returns all syntactically valid `gsd-*` matches, except the
- * package and CLI names: the `gsd_run` resolver snippet carries both, and a
- * skill that only holds that snippet spawns no agent (#7417).
+ * package and CLI names: a text that names a GSD launcher or package by these
+ * names spawns no agent (#7417).
  */
 const NOT_AGENT_NAMES = new Set(['gsd-core', 'gsd-tools']);
 function parseCallsAgents(content: string): string[] {

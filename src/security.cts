@@ -50,14 +50,25 @@ export function isContainedIn(
   pathImpl: { sep: string } = path,
 ): boolean {
   if (resolvedTarget === resolvedRoot) return true;
-  return (resolvedTarget + pathImpl.sep).startsWith(resolvedRoot + pathImpl.sep); // allow-handrolled-containment: this IS the canonical comparison every other site routes through
+  // A file system root ends in a separator already (`/`, `C:\`).
+  const prefix = resolvedRoot.endsWith(pathImpl.sep) ? resolvedRoot : resolvedRoot + pathImpl.sep;
+  return (resolvedTarget + pathImpl.sep).startsWith(prefix); // allow-handrolled-containment: this IS the canonical comparison every other site routes through
+}
+
+/**
+ * `realpathSync`, in the native form on Windows: only that one gives the long name of a short name
+ * such as `CLAUDE~1` (#7875).
+ */
+export function realPathOf(file: string, platform: NodeJS.Platform = process.platform, fsImpl: Pick<typeof fs, 'realpathSync'> = fs): string {
+  return platform === 'win32' ? fsImpl.realpathSync.native(file) : fsImpl.realpathSync(file);
 }
 
 /**
  * Validate that a file path resolves within an allowed base directory.
  * Prevents path traversal attacks via ../ sequences, symlinks, or absolute paths.
  */
-export function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute?: boolean } = {}): { safe: boolean; resolved: string; error?: string } {
+export function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute?: boolean; realpath?: (file: string) => string } = {}): { safe: boolean; resolved: string; error?: string } {
+  const realpath = opts.realpath ?? ((file: string): string => fs.realpathSync(file));
   if (!filePath || typeof filePath !== 'string') {
     return { safe: false, resolved: '', error: 'Empty or invalid file path' };
   }
@@ -69,7 +80,7 @@ export function validatePath(filePath: unknown, baseDir: unknown, opts: { allowA
   }
   let resolvedBase: string;
   try {
-    resolvedBase = fs.realpathSync(path.resolve(baseDir));
+    resolvedBase = realpath(path.resolve(baseDir));
   } catch {
     resolvedBase = path.resolve(baseDir);
   }
@@ -83,7 +94,7 @@ export function validatePath(filePath: unknown, baseDir: unknown, opts: { allowA
     resolvedPath = path.resolve(baseDir, filePath);
   }
   try {
-    resolvedPath = fs.realpathSync(resolvedPath);
+    resolvedPath = realpath(resolvedPath);
   } catch {
     // realpathSync failed — either resolvedPath doesn't exist at all, or it's
     // a dangling symlink (the link itself exists but its target doesn't).
@@ -116,7 +127,7 @@ export function validatePath(filePath: unknown, baseDir: unknown, opts: { allowA
     const remainder: string[] = [path.basename(resolvedPath)];
     for (;;) {
       try {
-        const realAncestor = fs.realpathSync(ancestor);
+        const realAncestor = realpath(ancestor);
         resolvedPath = path.join(realAncestor, ...remainder);
         break;
       } catch {

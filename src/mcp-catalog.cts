@@ -395,14 +395,15 @@ function indexPromptSegment(
   out: Map<string, CatalogPromptEntryInternal>,
   resourcesOut: Map<string, CatalogResourceEntryInternal>
 ): void {
-  const commandsAbs = path.join(root, 'commands');
-  const commandsEntries = tryReadDir(readDir, commandsAbs);
-  if (commandsEntries === null) return;
-  for (const entry of commandsEntries) {
-    if (!entry.isDirectory() || entry.name !== 'gsd') continue;
+  // The package has its commands in `commands/gsd`. An install has its copies in
+  // `gsd-core/commands/gsd`, and they are read only when the first folder is absent (#7875).
+  for (const commandsDir of ['commands', 'gsd-core/commands']) {
+    const commandsAbs = path.join(root, ...commandsDir.split('/'));
+    const found = tryReadDir(readDir, commandsAbs)?.some((entry) => entry.isDirectory() && entry.name === 'gsd');
+    if (!found) continue;
     const gsdAbs = path.join(commandsAbs, 'gsd');
     walkMarkdownFilesFatal(gsdAbs, readDir, (withinRelPath, absPath) => {
-      const relPath = `commands/gsd/${withinRelPath}`;
+      const relPath = `${commandsDir}/gsd/${withinRelPath}`;
       // Bare command name — never a path (design row 8 / test-matrix row 31).
       const name = posixBaseName(withinRelPath).replace(/\.md$/, '');
       out.set(name, {
@@ -427,6 +428,7 @@ function indexPromptSegment(
         absPath,
       });
     });
+    return;
   }
 }
 

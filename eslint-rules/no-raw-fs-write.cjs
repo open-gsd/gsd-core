@@ -7,6 +7,8 @@
  * link that leads out of the project. A call that stays raw stands in the allowlist, by file and `fs`
  * function (not by the function that holds the call), with its count and a reason.
  *
+ * A second name of fs counts: `const io = fs`, `const io = deps.fs ?? fs`, a default `io = fs`.
+ *
  * Not seen: a call through a value that was passed in under another name, such as `deps.write(...)`,
  * and a call whose key is in a variable, such as `fs[name](...)`.
  */
@@ -64,6 +66,16 @@ module.exports = {
     const fsObjects = new Set(FS_NAMES);
     const imported = new Map();
     const calls = [];
+    const bindings = [];
+
+    /** True for an expression that can give an fs object: `fs`, `deps.fs ?? fs`, `x ? y : fs`. */
+    function isFsValue(node) {
+      const value = bare(node);
+      if (value.type === 'Identifier') return fsObjects.has(value.name);
+      if (value.type === 'LogicalExpression') return isFsValue(value.left) || isFsValue(value.right);
+      if (value.type === 'ConditionalExpression') return isFsValue(value.consequent) || isFsValue(value.alternate);
+      return isFsRequire(value);
+    }
 
     /** The property that a member expression names, as `.a`, `['a']` or a template without expressions, or null. */
     const keyOf = (member) => {
@@ -104,7 +116,11 @@ module.exports = {
         const source = node.moduleReference.expression?.value;
         if (typeof source === 'string' && FS_MODULE.test(source)) fsObjects.add(node.id.name);
       },
+      AssignmentPattern(node) {
+        if (node.left.type === 'Identifier') bindings.push([node.left.name, node.right]);
+      },
       VariableDeclarator(node) {
+        if (node.id.type === 'Identifier' && node.init) bindings.push([node.id.name, node.init]);
         if (!isFsRequire(bare(node.init))) return;
         if (node.id.type === 'Identifier') fsObjects.add(node.id.name);
         else if (node.id.type === 'ObjectPattern') {
@@ -117,6 +133,11 @@ module.exports = {
         calls.push(node);
       },
       'Program:exit'(program) {
+        // A second name of an fs object is one too. Repeat until no name is added: an alias of an alias.
+        for (let size = -1; size !== fsObjects.size;) {
+          size = fsObjects.size;
+          for (const [name, value] of bindings) if (isFsValue(value)) fsObjects.add(name);
+        }
         const found = new Map();
         for (const node of calls) {
           const name = nameOf(node.callee);
