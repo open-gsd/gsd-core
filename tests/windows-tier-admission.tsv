@@ -405,6 +405,7 @@ tests/subject-first-line.platform.test.cjs	baseline (#6551)
 tests/tdd-gate-split-dispatch.test.cjs	#4696: runs the shipped execute-phase split-decision block under a real `bash` (runHook interpreter)
 tests/tdd-mode.platform.test.cjs	baseline (#6551)
 tests/tdd-review-checkpoint-cross-plan.test.cjs	baseline (#6551)
+tests/template.test.cjs	#7951: joins the tier: the tests put a linked file at the plan path and check that the link target is not written
 tests/test-gate-watch-mode.test.cjs	baseline (#6551)
 tests/text-contracts.test.cjs	baseline (#6551)
 tests/timeout-evidence-from-ci.test.cjs	baseline (#6551)

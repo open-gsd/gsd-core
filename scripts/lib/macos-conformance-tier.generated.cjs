@@ -360,6 +360,7 @@ module.exports = {
   "tests/structural-pre-pass-fence.test.cjs",
   "tests/sub-repos-evaluation-scope-5867.test.cjs",
   "tests/tdd-gate-model-overrides.test.cjs",
+  "tests/template.test.cjs",
   "tests/text-contracts.test.cjs",
   "tests/timeout-evidence-from-ci.test.cjs",
   "tests/timeout-evidence.test.cjs",
