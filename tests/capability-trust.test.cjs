@@ -890,22 +890,22 @@ test('#7971: the consent text shows blocking, onError, both timeouts and each ot
   const gate = commandGate('npm run check', {
     note: 'n',
     pointFrom: 'workflow.demo_point',
-    check: { predicate: { kind: 'command-exit-zero', command: 'npm run check', timeout: 3600, cwd: 'sub' }, extra: 'e' },
+    check: { predicate: { kind: 'command-exit-zero', command: 'npm run check', timeout: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS, cwd: 'sub' }, extra: 'e' },
   });
-  const taskContentResolver = { ...resolverBody({ timeoutMs: 30000, note: 'i' }), label: 'l' };
+  const taskContentResolver = { ...resolverBody({ timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS, note: 'i' }), label: 'l' };
   assert.deepStrictEqual(trust.summarizeDisclosure(disclose({ id: 'x', gates: [gate], taskContentResolver })).slice(1), [
     '  gate commands (1): run in a shell at a loop point',
     '    - verify:pre [when: workflow.demo_gate] -> npm run check',
     '        blocking: true',
     '        onError: halt',
-    '        timeout: 3600',
+    `        timeout: ${HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS}`,
     '        other field cwd: sub',
     '        other field note: n',
     '        other field pointFrom: workflow.demo_point',
     '        other field check.extra: e',
     '  task content resolver (1): started once for each task that names its tracker',
     '    - demo -> demo-cli show {{id}}',
-    '        timeoutMs: 30000',
+    `        timeoutMs: ${HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS}`,
     '        other field note: i',
     '        other field label: l',
   ]);
