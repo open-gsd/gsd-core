@@ -74,6 +74,8 @@ export interface WriteTargetEnv {
   readonly planningIndex: (root: string) => string | null;
   /** True when a `.git` entry is at the root or above it. */
   readonly hasGitEntry: (root: string) => boolean;
+  /** The nearest folder at or above `dir` that holds a `.git` entry, or `dir` itself. */
+  readonly checkoutOf: (dir: string) => string;
   /** The project roots of the call. */
   readonly roots: readonly string[];
   /** The temp folders that the system defines. A home folder strictly below one keeps its files out. */
@@ -155,6 +157,17 @@ function inConfigFolder(target: string, root: string, env: WriteTargetEnv): bool
   const names = configNames(env);
   return partsOf(target, env.pathImpl).slice(partsOf(root, env.pathImpl).length, -1).some((part) => names.has(part))
     || real(env.globalConfigDirs).some((dir) => within(target, dir));
+}
+
+/**
+ * True for a root that is, or is below, a configuration folder of a runtime in its checkout. A
+ * worktree below `.claude/worktrees` is none.
+ */
+function isConfigRoot(root: string, env: WriteTargetEnv): boolean {
+  const names = configNames(env);
+  let below = partsOf(root, env.pathImpl).slice(partsOf(env.checkoutOf(root), env.pathImpl).length);
+  while (below.length > 2 && below[0] === '.claude' && below[1] === 'worktrees') below = below.slice(3);
+  return below.some((part) => names.has(part));
 }
 
 /** The configuration folders, resolved. One of a project counts only when it stays in that project. */
@@ -251,7 +264,7 @@ function isInstructionFile(target: string, env: WriteTargetEnv): boolean {
 
 /**
  * A `.md` file in a project. A project is a root with a planning folder. A root that is or holds a
- * home folder, or that is in a global configuration folder, is none.
+ * home folder, or that is in a configuration folder, is none.
  */
 function isProjectMarkdown(target: string, env: WriteTargetEnv): boolean {
   const { within, real } = comparisons(env);
@@ -259,6 +272,7 @@ function isProjectMarkdown(target: string, env: WriteTargetEnv): boolean {
   const globals = real(env.globalConfigDirs);
   return target.toLowerCase().endsWith('.md') && real(env.roots).some((root) => within(target, root)
     && !homes.some((home) => within(home, root)) && !globals.some((dir) => within(root, dir))
+    && !isConfigRoot(root, env)
     && env.isFolder(env.pathImpl.join(root, '.planning')) && planningOf(root, env) !== null
     && !inConfigFolder(target, root, env));
 }
@@ -393,6 +407,7 @@ function processEnv(roots: readonly string[]): WriteTargetEnv {
     isFolder: (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false,
     planningIndex,
     hasGitEntry: (dir) => gitEntryRoot(dir) !== null,
+    checkoutOf: checkoutRoot,
     holdsProject: (dir) => PROJECT_MANIFESTS.some((f) => fs.existsSync(path.join(dir, f))),
     roots,
     systemTempDirs: process.platform === 'win32'
