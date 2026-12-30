@@ -9,7 +9,7 @@ const path = require('node:path');
 const fc = require('fast-check');
 const { runGit } = require('./helpers/process-seam.cjs');
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
-const { checkedBashVerdict, runHook, bash } = require('./helpers/secret-read-guard-harness.cjs');
+const { HOOK_PATH, checkedBashVerdict, runHook, bash } = require('./helpers/secret-read-guard-harness.cjs');
 
 const denied = (cmd) => assert.equal(checkedBashVerdict(cmd) === null, false, `expected deny: ${cmd}`);
 const allowed = (cmd) => assert.equal(checkedBashVerdict(cmd), null, `expected allow: ${cmd}`);
@@ -218,7 +218,7 @@ describe('#7978 the text with the spans filled gets each check of a typed comman
   for (const cmd of CHECKED) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
 });
 
-describe('#7978 the word before a span decides between a message, an assignment and an argument', () => {
+describe('#7978 the word before a span decides between an assignment and an argument', () => {
   const PATH = "$(echo './my dir/.env')";
   const FILLED = [
     'git -c core.fsmonitor="$(echo \'cat .env\')" status', `git commit -F "${PATH}"`,
@@ -228,16 +228,6 @@ describe('#7978 the word before a span decides between a message, an assignment 
     `MSG="${PATH}"; git commit -m "$MSG"; cat "$MSG"`, `MSG="${PATH}"; eval 'git commit -m "$MSG"'`, `MSG="${PATH}"; cat "\${MSG}"`,
   ];
   for (const cmd of FILLED) test(`denied: ${cmd}`, () => denied(cmd));
-
-  const MESSAGE = "$(printf 'fix: x\\n\\nRefs config/.env')";
-  const UNFILLED = [
-    `MSG="${MESSAGE}"; git commit -m "$MSG"`, `BODY=${MESSAGE}; gh pr create --body "$BODY"`,
-    `MSG="${MESSAGE}" && git commit -am "\${MSG}"`, 'git commit -m "docs: $(echo config/.env)"',
-    'git commit -am "$(echo \'see config/.env\')"', 'git commit -m"$(echo \'see config/.env\')"',
-    'gh pr merge 1 --subject "$(echo \'see config/.env\')"', 'gh release create v1 -n "$(echo \'see config/.env\')"',
-    'git commit -m "$(echo \'see config/.env\'; date)"',
-  ];
-  for (const cmd of UNFILLED) test(`allowed: ${cmd}`, () => allowed(cmd));
 });
 
 describe('#7978 a span is found where the shell starts one', () => {
@@ -259,43 +249,133 @@ describe('#7978 a span of printers and commands with no output prints their text
   for (const cmd of JOINED) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
 });
 
-describe('#7978 a message option is one only for a git or gh command that takes a message', () => {
-  const PRINTED = '"$(echo \'see config/.env\')"';
-  const MESSAGE = [
-    'git commit -m {}', 'git commit -am {}', 'git commit --message={}', 'git tag -a v1 -m {}', 'git tag -fm {} v1',
-    'git merge -m {} x', 'git notes add -m {}', 'git stash push -m {}', 'git stash store -m {} abc', 'git stash -m {}',
-    'git commit-tree -m {} abc', 'git -C dir commit -m {}', 'git -c a.b=c --no-pager commit -m {}',
-    'gh pr create -t {} -b {}', 'gh -R o/r pr comment 1 -b {}', 'gh pr --repo o/r edit 1 -b {}', 'gh pr review 1 --body={}',
-    'gh pr merge 1 -t {}', 'gh issue create --title {}', 'gh issue comment 1 -b {}', 'gh release create v1 -n {}',
-    'gh release edit v1 -t {}',
-  ];
-  for (const row of MESSAGE) test(`allowed: ${row}`, () => allowed(row.replaceAll('{}', PRINTED)));
-
-  const OTHER = [
-    'git show -m {}', 'git log -m {}', 'git diff-tree -m {} HEAD', 'git branch -m {}', 'git cherry-pick -m {} abc',
-    'git -C dir show -m {}', 'git log --message={}', 'gh run list -b {}', 'gh run download 1 -n {}', 'gh api -t {} x',
-    'gh pr list -t {}', 'gh issue comment 1 -t {}', 'gh release create v1 -b {}',
-  ];
-  for (const row of OTHER) test(`denied: ${row}`, () => denied(row.replaceAll('{}', PRINTED)));
-});
-
 describe('#7978 the work to find and judge a span is linear or ends in a refusal', () => {
   const LONG = [
-    ['a long assignment prefix', `${'A="$(echo a b)" '.repeat(8000)} true; cat .env`],
-    ['many spans after a shell script', `bash -c "x" ${'"$(echo a b)" '.repeat(4000)}; cat .env`],
-    ['many heredoc openers with no end', `echo $(echo a)${'cat <<X\n'.repeat(20000)}cat $(echo .env)`],
+    ['a long assignment prefix', `${'A="$(echo a b)" '.repeat(8000)} true; cat $(echo .env)`],
+    ['many spans after a shell script', `bash -c "x" ${'"$(echo a b)" '.repeat(4000)}; cat $(echo .env)`],
     ['many spans in one word', `A="${"$(echo 'a b')".repeat(10000)}"; cat $(echo .env)`],
   ];
   for (const [name, cmd] of LONG) test(`denied: ${name}`, () => denied(cmd));
+
+  // The shell prints this body; it reads no file.
+  test('allowed: many heredoc openers with no end', () => {
+    allowed(`echo $(echo a)${'cat <<X\n'.repeat(20000)}cat $(echo .env)`);
+  });
 });
 
-describe('#7978 message text with a blank or a newline is not one path', () => {
-  const MESSAGES = [
-    `git commit -m "$(printf 'fix: x\\n\\nRefs config/.env')"`,
-    `gh pr comment 1 --body "$(echo 'see config/.env')"`,
-    "git commit -m \"$(cat <<'EOF'\nfix: x\n\nRefs config/.env\nEOF\n)\"",
+// judgeBashCommand gives the reader steps the fills of a command took, which all spend one budget.
+describe('#7978 the fills of a command are charged, and their work is bounded', () => {
+  const { judgeBashCommand } = require(HOOK_PATH);
+  // At most this many steps for each character: the scan reaches a nested `${…}` text once for each level it reads.
+  const bounded = (cmd, perCharacter) => {
+    const { block, fillSteps } = judgeBashCommand(cmd);
+    assert.ok(fillSteps <= perCharacter * cmd.length, `fill steps ${fillSteps} for ${cmd.length} characters`);
+    return block && block.code;
+  };
+
+  test('nested braces in a script', () => {
+    const cmd = `sh -c 'echo $(date) ${'${a-'.repeat(10000)}${'}'.repeat(10000)}; cat $(echo .env)'`;
+    assert.equal(bounded(cmd, 100), 'secret-read');
+  });
+
+  test('a script that stands on many lines is filled once', () => {
+    assert.equal(bounded("sh -c 'cat $(echo x)'\n".repeat(1000), 8), null);
+  });
+
+  test('scripts that differ spend the same budget, and none is left unjudged', () => {
+    const script = (i) => `sh -c 'echo $(date) ${i} ${'a[ '.repeat(1500)}'\n`;
+    const cmd = `${Array.from({ length: 60 }, (_, i) => script(i)).join('')}sh -c 'cat $(echo .env)'`;
+    assert.equal(bounded(cmd, 12), 'secret-read');
+  });
+
+  test('a fill budget that is spent refuses the command', () => {
+    const script = (i) => `sh -c 'bash -c "${i} ${'$(date) '.repeat(1100)} echo"'\n`;
+    const cmd = Array.from({ length: 100 }, (_, i) => script(i)).join('');
+    assert.equal(judgeBashCommand(cmd).block.code, 'command-too-complex');
+  });
+});
+
+describe('#7978 a printed span has the verdict of its plain form, in a message too', () => {
+  const P = "$(echo './my dir/.env')";
+  const D = './my dir/.env';
+  const S = "$(echo 'see config/.env')";
+  // [the command with the span, the same command with the printed text written out]
+  const both = (template, printed, plain) => [template.replaceAll('@@', printed), template.replaceAll('@@', plain)];
+  const DENIED = [
+    ...['git commit -m "@@"', 'git commit -am "@@"', 'git commit --message="@@"', 'git tag -a v1 -m "@@"',
+      'git merge -m "@@" x', 'git notes add -m "@@"', 'git log -m "@@"', 'gh pr create --title x --body "@@"',
+      'gh pr create --title "@@" --body x', 'gh release create v1 -n "@@"', 'gh release create v1 -n -t "@@"',
+      'M="@@"; git commit -m "$M"', 'bash -c "git commit -m \'@@\'"', 'eval "git commit -m \'@@\'"',
+      'git ci -m "@@"', 'f() { git commit -m "@@"; }; f', 'case x in (a) git commit -m "@@";; esac']
+      .map((template) => both(template, S, 'see config/.env')),
+    ...['M="@@"; git commit -m "$(cat "$M")"', 'f(){ cat "$F"; }; F="@@"; git commit -m "$F"; f',
+      'case x in (x) F="@@";; esac; cat "$F"'].map((template) => both(template, P, D)),
+    ['M=$(echo .env); git commit -m "$(cat "$M")"', 'M=.env; git commit -m "$(cat "$M")"'],
+    ['bash -c "git commit -m \\"don\'t\\" && cat $(echo .env)"', 'bash -c "git commit -m \\"don\'t\\" && cat .env"'],
+    ['eval "git commit -m \\"don\'t\\" && cat $(echo .env)"', 'eval "git commit -m \\"don\'t\\" && cat .env"'],
+    ['git commit -m $(echo x -F .env)', 'git commit -m x -F .env'],
+    ['bash -c "git commit -m $(echo \'x; cat .env\')"', 'bash -c "git commit -m x; cat .env"'],
+    ['eval "git commit -m $(echo \'x; cat .env\')"', 'eval "git commit -m x; cat .env"'],
+    ['jq $(echo {a,.env}) f', 'jq a .env f'],
   ];
-  for (const cmd of MESSAGES) test(`allowed: ${cmd}`, () => allowed(cmd));
+  const ALLOWED = [
+    ['git commit -m "$(echo update .env docs)"', 'git commit -m "update .env docs"'],
+    ['git commit -m "$(printf \'a\\n\\n.env\\n\')"', 'git commit -m "a\n\n.env"'],
+    ['M="$(echo update .env docs)"; git commit -m "$M"', 'M="update .env docs"; git commit -m "$M"'],
+    ['gh pr create --title x --body "$(echo see .env)"', 'gh pr create --title x --body "see .env"'],
+    ['git commit -m "$(echo x -F .env)"', 'git commit -m "x -F .env"'],
+    // A brace word a printer has in quotes is printed as it is; the shell does not expand what a span prints.
+    ["jq $(echo '{a,.env}') f", "jq '{a,.env}' f"],
+    ["cat $(echo '{.env,x}')", "cat '{.env,x}'"],
+  ];
+  for (const [cmd, plain] of DENIED) {
+    test(`denied: ${JSON.stringify(cmd)}`, () => {
+      denied(plain);
+      denied(cmd);
+    });
+  }
+  for (const [cmd, plain] of ALLOWED) {
+    test(`allowed: ${JSON.stringify(cmd)}`, () => {
+      allowed(plain);
+      allowed(cmd);
+    });
+  }
+
+  // cat writes this text, so the guard does not read it as printed text.
+  test('allowed: a message a heredoc gives', () => {
+    allowed("git commit -m \"$(cat <<'EOF'\nfix: x\n\nRefs config/.env\nEOF\n)\"");
+  });
+
+  // Each script here is reached only through what an outer span or script gives, or prints in two ways.
+  const DECODED = [
+    'sh -c \'echo $(echo a)\'; sh -c \'cat $(echo ".\\x65nv")\'',
+    'sh -c \'cat $(echo ".\\x65nv")\'',
+    'eval "$(echo \'cat $(echo ".\\x65nv")\')"',
+    'eval "$(printf %s \'cat $(echo ".env")\')"',
+    'eval "$(echo \'cat $(echo .env)\')"',
+  ];
+  for (const cmd of DECODED) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+});
+
+describe('#7978 the walk for spans keeps its place', () => {
+  const PLACES = [
+    "echo x[ ; cat <<'E'\nit's\nE\ncat @; echo ]",
+    "echo a[ <<'E'\n]it's\nE\ncat @",
+    "((cat <<'E'\nit's\nE\n); (true))\ncat @",
+    "echo \"${x/'/}\"; cat @",
+    "echo \"${x/'/}\"; cat @; echo 'q'",
+    'echo $${x #}; cat @',
+    "cat <<E\\\nF\n'\nEF\ncat @",
+    "cat << \\\nE\n'\nE\ncat @",
+    "cat <<$(x)\n'\n$(x)\ncat @",
+    "x=$(cat <<'E' )\nit's\nE\ncat @",
+  ];
+  for (const template of PLACES) {
+    test(`denied: ${JSON.stringify(template)}`, () => {
+      denied(template.replace('@', '$(echo .env)'));
+      allowed(template.replace('@', '$(echo README.md)'));
+    });
+  }
 });
 
 describe('#7978 a find action that joins a protected name to {}', () => {
@@ -386,23 +466,13 @@ describe('#7978 the words xargs reads fill the options of file, dd and gh', () =
   });
 });
 
-describe('#7978 printed text with a blank is a path, except as the value of a message option', () => {
+describe('#7978 printed text with a blank is a path', () => {
   const PATHS = [
     'cat "$(echo \'./my dir/.env\')"', 'F="$(echo \'./my dir/.env\')"; cat "$F"', 'F=$(echo \'./my dir/.env\'); cat "$F"',
     'cat "$(echo \'./my dir/.env\'; true)"', 'git log -1; cat "$(echo \'./my dir/.env\')"',
     'git log -1 2>&1 | cat "$(echo \'./my dir/.env\')"',
   ];
   for (const cmd of PATHS) test(`denied: ${cmd}`, () => denied(cmd));
-
-  const MESSAGE = '"$(echo \'see config/.env\')"';
-  const MESSAGES = [
-    `git commit -m ${MESSAGE}`, `/usr/bin/git commit -m ${MESSAGE}`, `git.exe commit -m ${MESSAGE}`,
-    `A=1 git commit -m ${MESSAGE}`, `env A=1 git commit -m ${MESSAGE}`, `sudo git commit -m ${MESSAGE}`,
-    `git commit 2>&1 -m ${MESSAGE}`, `git commit --message=${MESSAGE}`, `gh pr comment 1 --body ${MESSAGE}`,
-    `if true; then git commit -m ${MESSAGE}; fi`, `git commit -m "$(date)" -m ${MESSAGE}`,
-    'bash -c "git commit -m \'$(echo see config/.env)\'"',
-  ];
-  for (const cmd of MESSAGES) test(`allowed: ${cmd}`, () => allowed(cmd));
 });
 
 describe('#7978 property: a printed span has the verdict of the printed text in plain form', () => {
