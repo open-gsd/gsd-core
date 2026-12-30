@@ -758,7 +758,8 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
     });
     const errors = (cap, ...others) => validator.validateConsumesGlobal(new Map([cap, ...others].map((c) => [c.id, c])));
     // [point, artifact, in a quick task, in the phase loop]: the quick host writes CONTEXT.md only under --discuss and
-    // RESEARCH.md only under --research, always writes the plan and the summary, and never writes UAT.md.
+    // RESEARCH.md only under --research, always writes the plan and the summary, writes VERIFICATION.md only under
+    // --validate, and never writes UAT.md.
     const rows = [
       ['plan:pre', 'CONTEXT.md', false, true],
       ['plan:pre', 'RESEARCH.md', false, false],
@@ -769,6 +770,8 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
       ['execute:post', 'PLAN.md', true, true],
       ['execute:post', 'SUMMARY.md', true, true],
       ['execute:post', 'UAT.md', false, false],
+      ['plan:pre', 'VERIFICATION.md', false, false],
+      ['execute:post', 'VERIFICATION.md', false, false],
     ];
     for (const [point, artifact, quick, phase] of rows) {
       assert.equal(errors(consumer(point, ['quick'], artifact)).length === 0, quick, `quick ${point} ${artifact}`);
@@ -783,15 +786,18 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
     assert.deepEqual(errors(consumer('execute:post', ['quick'], 'CONTEXT.md'), producer), []);
   });
 
-  test('a host artifact one mode writes satisfies a consumer gated on that mode only (cells passed in)', () => {
-    const cells = [['discuss:post', 'discuss'], ['verify:pre', 'validate']]
-      .map(([point, mode]) => ({ host: 'quick', point, kind: 'step', into: null, mode, since: '1.26.0' }));
-    const errors = (point) => {
-      const cap = manifest('mode-consumer', { steps: [step(point, 'consume', ['quick'], { consumes: ['CONTEXT.md'] })] });
-      return validator.validateConsumesGlobal(new Map([[cap.id, cap]]), cells);
+  test('a host artifact one mode writes satisfies a consumer gated on that mode only, from its point on (cells passed in)', () => {
+    const errors = (artifact, point, mode) => {
+      const cap = manifest('mode-consumer', { steps: [step(point, 'consume', ['quick'], { consumes: [artifact] })] });
+      return validator.validateConsumesGlobal(new Map([[cap.id, cap]]), [{ host: 'quick', point, kind: 'step', into: null, mode, since: HOST_VERSION }]);
     };
-    assert.deepEqual(errors('discuss:post'), []);
-    assert.equal(errors('verify:pre').length, 1);
+    for (const [artifact, point, mode, satisfied] of [
+      ['CONTEXT.md', 'discuss:post', 'discuss', true],
+      ['CONTEXT.md', 'verify:pre', 'validate', false],
+      ['VERIFICATION.md', 'verify:post', 'validate', true],
+      ['VERIFICATION.md', 'verify:pre', 'validate', false],
+      ['VERIFICATION.md', 'verify:post', 'always', false],
+    ]) assert.equal(errors(artifact, point, mode).length, satisfied ? 0 : 1, `${artifact} at ${point} under ${mode}`);
   });
 
   test('parity: every host of the generated quick contract declares the artifacts it writes', () => {

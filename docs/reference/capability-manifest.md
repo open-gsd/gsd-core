@@ -150,8 +150,9 @@ A step's `consumes` is checked once per host that runs the step. In a quick task
 | `RESEARCH.md` | Only with `--research`, so no `plan:pre` or `execute:post` step may consume it |
 | `PLAN.md` | Always, after `plan:pre` |
 | `SUMMARY.md` | Always, by `execute:post` |
+| `VERIFICATION.md` | Only with `--validate`, after `execute:post`, so no `plan:pre` or `execute:post` step may consume it |
 
-An artifact that an annotated step of another capability `produces` counts too. A step can need `CONTEXT.md` in the phase loop but do without it in a quick task. Declare such a step twice: once with `["phase"]` and the `consumes` entry, once with `["quick"]` and without it.
+An artifact that an annotated step of another capability `produces` counts too. That step leaves no file when it is not active, when it finds nothing to do, or when it errors. The consumer must then degrade gracefully. A step can need `CONTEXT.md` in the phase loop but do without it in a quick task. Declare such a step twice: once with `["phase"]` and the `consumes` entry, once with `["quick"]` and without it.
 
 ### `taskContentResolver`
 

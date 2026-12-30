@@ -3072,7 +3072,7 @@ function quickCells() {
 /**
  * The artifacts each quick host writes itself (ADR-6178 D5): the point from which each is there, and the mode it needs.
  * LOOP_HOST_CONTRACT's core artifacts describe the phase loop: a quick task has a CONTEXT.md only under `--discuss`
- * and never a UAT.md. An increment that adds a host, or a host's later cells, adds its artifacts here.
+ * and never a UAT.md. Its VERIFICATION.md is there only under `--validate`. An increment that adds a host, or a host's later cells, adds its artifacts here.
  */
 const QUICK_HOST_ARTIFACTS = Object.freeze({
   quick: Object.freeze([
@@ -3080,6 +3080,7 @@ const QUICK_HOST_ARTIFACTS = Object.freeze({
     Object.freeze({ artifact: 'RESEARCH.md', point: 'plan:pre', mode: 'research' }),
     Object.freeze({ artifact: 'PLAN.md', point: 'plan:post', mode: 'always' }),
     Object.freeze({ artifact: 'SUMMARY.md', point: 'execute:post', mode: 'always' }),
+    Object.freeze({ artifact: 'VERIFICATION.md', point: 'verify:post', mode: 'validate' }),
   ]),
 });
 
