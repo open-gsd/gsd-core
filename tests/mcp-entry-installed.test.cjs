@@ -179,6 +179,16 @@ test('the two ownership checks accept both forms that GSD writes and nothing els
   }
 });
 
+test('a node binary with a version in its name is node, and another program is not', () => {
+  const server = 'C:/Users/a/.augment/gsd-core/bin/gsd-mcp-server.cjs';
+  for (const name of ['node22', 'node-22', 'node-v22.1.0', 'node22.exe', 'node-22.exe', 'node-v22.1.0.exe']) {
+    assert.equal(isGsdMcpServerEntry({ command: `/opt/bin/${name}`, args: [server] }), true, name);
+  }
+  for (const name of ['node-foo', 'nodemon', 'node-', 'node-v', 'node22x']) {
+    assert.equal(isGsdMcpServerEntry({ command: `/opt/bin/${name}`, args: [server] }), false, name);
+  }
+});
+
 // OpenCode 2.x reads `mcp.servers.gsd` too, and the user may keep a file with comments.
 describe('the opencode entry at mcp.servers.gsd', () => {
   function install(t, text) {

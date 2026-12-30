@@ -4438,3 +4438,75 @@ test('#3514: a git #sha:<hex-commit> source renders commit-pinned; a #sha:<mutab
   assert.strictEqual(mutable.disclosure.integrityStatus, 'unverified',
     'a #sha:<non-hex> ref is a moving ref and must not render as pinned');
 });
+
+// ── #7875: a held entry keeps the backup of the last committed version ──
+
+const bundleVersion = (dir, name) => JSON.parse(
+  fs.readFileSync(path.join(dir, '.gsd', 'capabilities', name, 'capability.json'), 'utf8')).version;
+const leftovers = (dir) => fs.readdirSync(path.join(dir, '.gsd', 'capabilities'))
+  .filter((n) => /\.(upgrading|discard)-/.test(n));
+
+for (const [verb, run] of [['install', lifecycle.installCapability], ['upgrade', lifecycle.upgradeCapability]]) {
+  test(`an ${verb} that fails on a held upgrade keeps the backup of the committed version`, async (t) => {
+    const dir = await heldWithHook(t, { sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '1.0.0')) }, true);
+    const backup = readLedgerEntry(dir, 'e')._pending.backupName;
+    assert.strictEqual(bundleVersion(dir, backup), '1.0.0');
+
+    await stoppedAtCommit(t, () => run('./e', { ...nextCap(), runtimeDir: dir }));
+
+    assert.strictEqual(readLedgerEntry(dir, 'e')._pending.backupName, backup);
+    assert.strictEqual(readLedgerEntry(dir, 'e').version, '1.0.0');
+    assert.strictEqual(bundleVersion(dir, backup), '1.0.0');
+  });
+
+  test(`an ${verb} that commits on a held upgrade leaves no backup`, async (t) => {
+    const dir = await heldWithHook(t, { sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '1.0.0')) }, true);
+
+    const result = await run('./e', { ...nextCap(), runtimeDir: dir });
+
+    assert.ok(['installed', 'upgraded'].includes(result.status), JSON.stringify(result));
+    assert.strictEqual(capManifestVersion(dir, 'e'), '3.0.0');
+    assert.deepStrictEqual(leftovers(dir), []);
+  });
+}
+
+// ── #7875: a ledger path of a Windows ledger names the same place ──
+
+const respell = (dir, change) => {
+  const file = path.join(dir, '.gsd-capabilities.json');
+  const ledger = JSON.parse(fs.readFileSync(file, 'utf8'));
+  ledger.entries.e.files = ledger.entries.e.files.map(change);
+  fs.writeFileSync(file, JSON.stringify(ledger));
+};
+
+for (const [name, change, removed] of [
+  ['with a backslash', (f) => f.replaceAll('/', '\\'), true],
+  ['outside, with a slash', () => '../outside', false],
+  ['outside, with a backslash', () => '..\\outside', false],
+]) {
+  test(`remove of a ledger path ${name}: ${removed ? 'removed' : 'refused'}`, async () => {
+    const dir = runtime();
+    assert.strictEqual((await lifecycle.installCapability('./e', {
+      runtimeDir: dir, hostVersion: '1.6.0', _resolve: fakeResolve(declarativeCap('e')),
+    })).status, 'installed');
+    respell(dir, change);
+
+    const result = await lifecycle.removeCapability('e', { runtimeDir: dir });
+
+    assert.strictEqual(result.status === 'removed', removed, JSON.stringify(result));
+    assert.strictEqual(fs.existsSync(path.join(dir, '.gsd', 'capabilities', 'e')), !removed);
+  });
+}
+
+// ── #7875: an update that asks nothing accepts no new source ──
+
+test('upgrade, project scope: an update that asks nothing keeps the accepted source', async () => {
+  const { dir, home } = await accepted();
+
+  const res = await updateFrom('./other', {
+    runtimeDir: dir, scope: 'project', consentStoreDir: home, _resolve: fakeResolve(declarativeCap('e', '2.0.0')),
+  });
+
+  assert.strictEqual(res.status, 'upgraded', JSON.stringify(res));
+  assert.strictEqual(recordOf(home, dir).source, path.resolve('./e'));
+});

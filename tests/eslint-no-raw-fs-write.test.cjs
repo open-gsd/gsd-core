@@ -56,4 +56,16 @@ describe('#7875 local/no-raw-fs-write', () => {
     assert.deepEqual(lint(two, [entry('rmSync', 3)]), ['stale']);
     assert.deepEqual(lint(two, [entry('rmSync', 2, ' ')]), ['reason']);
   });
+
+  test('a second name of fs is fs', () => {
+    for (const code of [
+      "const fs = require('node:fs'); const io = fs; io.rmSync('a');",
+      "const fs = require('node:fs'); const io = deps.fs ?? fs; io.writeFileSync('a', '');",
+      "const fs = require('node:fs'); const io = deps.fs || fs; io.renameSync('a', 'b');",
+      "const fs = require('node:fs'); const io = deps ? deps.fs : fs; io.mkdirSync('a');",
+      "const fs = require('node:fs'); function f(io = fs) { io.unlinkSync('a'); }",
+      "const fs = require('node:fs'); const io = fs; const again = io; again.copyFileSync('a', 'b');",
+    ]) assert.deepEqual(lint(code), ['raw'], code);
+    assert.deepEqual(lint("const io = deps.store ?? table; io.rename('a');"), []);
+  });
 });

@@ -1649,3 +1649,46 @@ describe('#3587 per-phase commit_docs override', () => {
     });
   });
 }
+
+describe('#7875 commit-docs-guard enable on a hook whose launcher moved', () => {
+  const fs = require('node:fs');
+  const { createTempDir, cleanup } = require('./helpers.cjs');
+  const { runNode, runGit, assertSeamExit } = require('./helpers/process-seam.cjs');
+  const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+  const EXEC = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-exec.cjs');
+  const LINE = /^GSD_RUN='.*'$/m;
+
+  function enabled(t) {
+    const cwd = createTempDir('commit-docs-guard-moved-');
+    t.after(() => cleanup(cwd));
+    assertSeamExit(runGit(['init', '-q'], { cwd }), 0);
+    const env = isolatedEnv({ home: cwd });
+    const enable = () => {
+      const result = runNode([EXEC, 'commit-docs-guard', 'enable'], { cwd, env });
+      assertSeamExit(result, 0);
+      return JSON.parse(result.stdout);
+    };
+    enable();
+    return { enable, hook: path.join(cwd, '.git', 'hooks', 'pre-commit') };
+  }
+
+  test('only the launcher line is replaced, and the answer is updated', (t) => {
+    const { enable, hook } = enabled(t);
+    const written = fs.readFileSync(hook, 'utf8');
+    const edited = `${written.replace(LINE, () => "GSD_RUN='/gone/gsd_run'")}echo mine\n`;
+    fs.writeFileSync(hook, edited);
+
+    assert.equal(enable().action, 'updated');
+    assert.equal(fs.readFileSync(hook, 'utf8'), `${written}echo mine\n`);
+    assert.equal(enable().action, 'already_enabled');
+  });
+
+  test('a hook of ours without a launcher line is left as it is', (t) => {
+    const { enable, hook } = enabled(t);
+    const older = '#!/bin/sh\n# gsd-core:commit-docs-guard\nexit 0\n';
+    fs.writeFileSync(hook, older);
+
+    assert.equal(enable().action, 'already_enabled');
+    assert.equal(fs.readFileSync(hook, 'utf8'), older);
+  });
+});

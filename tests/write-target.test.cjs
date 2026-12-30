@@ -311,3 +311,54 @@ describe('#7875 decideWriteTarget', () => {
     }));
   });
 });
+
+describe('#7875 settings files of each runtime, long names on Windows and NUL', () => {
+  test('a settings file of another runtime is refused inside its configuration folder', () => {
+    check(envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', {
+      configDirNames: ['.claude', '.codex', '.cursor', '.opencode', '.kilo', '.kimi-code'],
+    }), [
+      ['scratch', '/var/tmp/s/r/.codex/config.toml', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.codex/hooks.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.cursor/hooks.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.kimi-code/config.toml', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.opencode/opencode.jsonc', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.kilo/kilo.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/config.toml', 'ok'],
+      ['scratch', '/var/tmp/s/r/hooks.json', 'ok'],
+    ]);
+  });
+
+  test('.mcp.json of a project root is a settings file, and one below a folder is not', () => {
+    check(envOf(path.posix, '/var/tmp/s/proj', '/home/u', '/var/tmp/s'), [
+      ['scratch', '.mcp.json', 'settings_file'],
+      ['scratch', 'sub/.mcp.json', 'ok'],
+    ]);
+  });
+
+  test('NUL is a permitted output on Windows and only there', () => {
+    check(WIN, [
+      ['scratch', 'NUL', 'ok'],
+      ['scratch', 'nul', 'ok'],
+      ['scratch', '\\\\.\\NUL', 'ok'],
+      ['scratch', 'NULL', 'outside'],
+    ]);
+    check(POSIX, [['scratch', 'NUL', 'outside']]);
+  });
+
+  test('win32 resolves a short name to the long name on the target and on the root', () => {
+    const { realPathOf } = require('../gsd-core/bin/lib/security.cjs');
+    const long = (p) => p.replace('RUNNER~1', 'runneradmin').replace('CLAUDE~1', '.claude');
+    // As on Windows: the plain form keeps the short name, the native form gives the long one.
+    const fsImpl = { realpathSync: Object.assign((p) => p, { native: long }) };
+    assert.equal(realPathOf('C:\\RUNNER~1', 'win32', fsImpl), 'C:\\runneradmin');
+    assert.equal(realPathOf('/RUNNER~1', 'linux', fsImpl), '/RUNNER~1');
+    const env = envOf(path.win32, 'C:\\Users\\RUNNER~1\\proj', 'C:\\Users\\u', 'C:\\Users\\u\\T', {
+      resolve: (file) => realPathOf(path.win32.resolve(file), 'win32', fsImpl),
+    });
+    check(env, [
+      ['scratch', 'C:\\Users\\runneradmin\\proj\\.planning\\a.md', 'ok'],
+      ['scratch', 'C:\\Users\\RUNNER~1\\proj\\.planning\\a.md', 'ok'],
+      ['scratch', 'C:\\Users\\RUNNER~1\\proj\\.planning\\CLAUDE~1\\commands\\x.md', 'runtime_folder'],
+    ]);
+  });
+});

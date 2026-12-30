@@ -1685,3 +1685,32 @@ describe('assertWithinRoot / tryWithinRoot — narrowed export (#4653)', () => {
     );
   });
 });
+
+describe('#7875 isContainedIn with a root that ends in a separator', () => {
+  const { isContainedIn } = require('../gsd-core/bin/lib/security.cjs');
+
+  test('a file system root contains its children and itself, and a sibling is not a child', () => {
+    for (const [impl, target, root, expected] of [
+      [path.posix, '/a/b', '/', true],
+      [path.posix, '/', '/', true],
+      [path.win32, 'C:\\w\\a', 'C:\\', true],
+      [path.win32, 'C:\\', 'C:\\', true],
+      [path.win32, 'D:\\w', 'C:\\', false],
+      [path.posix, '/a/b', '/a/', true],
+      [path.posix, '/ab', '/a', false],
+      [path.posix, '/ab', '/a/', false],
+      [path.posix, '/a', '/a', true],
+    ]) assert.strictEqual(isContainedIn(target, root, impl), expected, `${target} in ${root}`);
+  });
+
+  test('property: a child of a root is contained, with or without a separator at the end of the root', () => {
+    const name = fc.constantFrom('a', 'ab', 'b', 'w');
+    fc.assert(fc.property(fc.array(name, { maxLength: 4 }), fc.array(name, { minLength: 1, maxLength: 4 }), (top, below) => {
+      const root = `/${top.join('/')}`;
+      const child = path.posix.join(root, ...below);
+      assert.ok(isContainedIn(child, root, path.posix), `${child} in ${root}`);
+      assert.ok(isContainedIn(child, path.posix.join(root, '/'), path.posix), `${child} in ${root}/`);
+      assert.ok(!isContainedIn(root, child, path.posix), `${root} in ${child}`);
+    }));
+  });
+});

@@ -1047,3 +1047,162 @@ describe('#7875 recovery of an interrupted capability operation', () => {
     assert.equal(state.pending(), undefined);
   });
 });
+
+describe('#7875 the call that a refusal prints runs', { skip: POSIX_ONLY }, () => {
+  /** A project whose `.planning` is a tracked link to a store beside it. */
+  function trackedStore() {
+    const box = sandbox();
+    const store = box.at('store');
+    fs.renameSync(path.join(box.cwd, '.planning'), store);
+    write(path.join(store, 'STATE.md'), '# State\n\nStatus: Planning\n');
+    write(path.join(store, 'ROADMAP.md'), '# Roadmap\n\n## Milestone v1.0\n\n### Phase 1: A\n');
+    fs.symlinkSync(store, path.join(box.cwd, '.planning'), 'junction');
+    git(box.checkout, ['add', 'proj/.planning']);
+    return box;
+  }
+
+  for (const call of [
+    ['config-ensure-section'],
+    ['config-set', 'workflow.research', 'true'],
+    ['state', 'update', 'Status', 'Ready'],
+    ['phase', 'add', 'demo'],
+  ]) {
+    test(`${call.join(' ')}: gsd_run refuses it and gsd_exec runs the printed call`, () => {
+      const box = trackedStore();
+
+      const refused = run(box, ['--json-errors', ...call], TOOLS);
+      assert.notEqual(refused.exitCode, 0, refused.stdout);
+      const { message } = JSON.parse(refused.stderr.trim().split('\n').pop());
+      const printed = message.split('\n  gsd_exec ')[1];
+      assert.ok(printed, message);
+
+      assertRan(box, printed.split(' '), EXEC);
+    });
+  }
+});
+
+/** One call of each handler path that is written, which `gsd_run` refuses; `null`: it writes no named file. */
+const HANDLER_WRITES = {
+  // The handler takes a file of the planning folder only.
+  'audit-open.acknowledge dir': ['audit-open', 'acknowledge', '--category', 'quick_tasks', '--milestone', 'v1', '--dir', '../..'],
+  'audit-open.acknowledge file': ['audit-open', 'acknowledge', '--category', 'seeds', '--milestone', 'v1', '--file', '../../notes.md'],
+  'audit-open.acknowledge filename': ['audit-open', 'acknowledge', '--category', 'todos', '--milestone', 'v1', '--filename', '../../../notes.md'],
+  // git reads these; the verbs write the index and the history.
+  'commit files': null,
+  'commit files-removed': null,
+  'commit-to-subrepo files': null,
+  'pr-subrepo repo': null,
+  // The path is a key of the evidence, which is kept in the temp folder.
+  'lane-evidence-read #1': null,
+  'lane-evidence-clear #1': null,
+  'review-scope.append reviews-file': ['review-scope', 'append', '--reviews-file', 'notes.md', '--block-file', 'in.md', '--phase-dir', '.planning'],
+  'review.open-findings carried-out': ['review', 'open-findings', '--phase-dir', '.planning', '--carried-out', 'notes.md'],
+  'review.archive-pass phase-dir': ['review', 'archive-pass', '--phase-dir', '.'],
+  'stamp-codebase-map files': ['stamp-codebase-map', '--files', 'notes.md'],
+  'template.fill plan': ['template', 'fill', 'plan', '--phase', '1', '--plan', '../../notes'],
+  'todo.complete #2': ['todo', 'complete', '../../../notes.md'],
+  'uat.complete-session #2': ['uat', 'complete-session', 'notes.md'],
+  'verification.append-audit #2': ['verification', 'append-audit', 'notes.md', '--heading', 'Audit', '--rows', '{}'],
+};
+
+describe('#7875 a path that a handler writes has a guard', () => {
+  test('each handler path of the registry has a row', () => {
+    const declared = Object.entries(CLI_SURFACE)
+      .flatMap(([verb, spec]) => (spec.handlerPaths ?? []).map((input) => `${verb} ${input}`));
+    assert.deepEqual(Object.keys(HANDLER_WRITES).sort(), declared.sort());
+  });
+
+  for (const [row, call] of Object.entries(HANDLER_WRITES)) {
+    if (call === null) continue;
+    test(`${row}: gsd_run leaves a file that the verb must not write`, () => {
+      const box = sandbox();
+      const victim = write(path.join(box.cwd, 'notes.md'), '# notes\n');
+
+      const result = run(box, call);
+
+      assert.notEqual(result.exitCode, 0, result.stdout);
+      assert.equal(read(victim), '# notes\n');
+    });
+  }
+
+  for (const [verb, call] of [
+    ['uat complete-session', (file) => ['uat', 'complete-session', file]],
+    ['verification append-audit', (file) => ['verification', 'append-audit', file, '--heading', 'Audit', '--rows', '{}']],
+  ]) {
+    const name = verb.startsWith('uat') ? '01-UAT.md' : '01-SECURITY.md';
+    test(`${verb}: gsd_run refuses a ${name} outside the planning folder and names gsd_exec`, () => {
+      const box = sandbox();
+      const file = write(path.join(box.cwd, 'docs', name), '---\nstatus: testing\n---\n\n# Doc\n');
+
+      assertRefused(run(box, call(path.join('docs', name)), TOOLS), verb);
+
+      assert.equal(read(file), '---\nstatus: testing\n---\n\n# Doc\n');
+    });
+  }
+
+  for (const [launcher, entry] of [['gsd_run', TOOLS], ['gsd_exec', EXEC]]) {
+    test(`uat complete-session: ${launcher} takes a file with a UAT file name only`, () => {
+      const box = sandbox();
+      const file = write(path.join(box.cwd, '.planning', 'notes.md'), '---\nstatus: testing\n---\n\n# Doc\n');
+
+      const result = run(box, ['uat', 'complete-session', '.planning/notes.md'], entry);
+
+      assert.notEqual(result.exitCode, 0, result.stdout);
+      assert.equal(read(file), '---\nstatus: testing\n---\n\n# Doc\n');
+    });
+  }
+});
+
+describe('#7875 the default run folder, a linked agents folder and the text of a refusal', () => {
+  for (const [name, call] of [
+    ['review-lane invoke', ['review-lane', 'invoke', '--slug', 'codex']],
+    ['review-lane dispatch-step', ['review-lane', 'dispatch-step', '--cap-id', 'code-review', '--point', 'execute:wave:post']],
+  ]) {
+    test(`${name} without --run-dir: gsd_run refuses the current folder`, () => {
+      const box = sandbox();
+
+      assertRefused(run(box, call, TOOLS), name);
+      assertRefused(run(box, [...call, '--run-dir='], TOOLS), `${name} with an empty flag`);
+      // Control: a run folder in the temp folder is not refused.
+      const inTemp = run(box, [...call, '--run-dir', box.tmp], TOOLS);
+      assert.ok(!inTemp.stderr.includes('gsd_exec'), inTemp.stderr);
+    });
+  }
+
+  test('effort sync with a linked agents folder: gsd_run writes no agent file', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    const agent = write(path.join(box.outside, 'gsd-planner.md'), '---\nname: gsd-planner\neffort: none\n---\n\nbody\n');
+    fs.mkdirSync(path.join(box.cwd, '.claude'), { recursive: true });
+    fs.symlinkSync(box.outside, path.join(box.cwd, '.claude', 'agents'), 'junction');
+    const before = read(agent);
+
+    const result = run(box, ['effort', 'sync', '--apply', '--config-dir', '.claude'], TOOLS);
+
+    assert.notEqual(result.exitCode, 0, result.stdout);
+    assert.ok(result.stderr.includes('gsd_exec'), result.stderr);
+    assert.equal(read(agent), before);
+  });
+
+  test('restore-custom-files names a protected file that it skips', () => {
+    const box = sandbox();
+    write(path.join(box.cwd, '.claude', 'gsd-user-files-backup', 'settings.json'), '{}\n');
+
+    const result = run(box, ['restore-custom-files', '--config-dir', '.claude', '--apply'], TOOLS);
+
+    assert.equal(result.exitCode, 0, result.stderr);
+    const [entry] = JSON.parse(result.stdout).entries;
+    assert.equal(entry.outcome, 'skipped_unsafe_path');
+    assert.deepEqual(entry.warnings.map((w) => w.code), ['protected_place']);
+    assert.ok(entry.warnings[0].detail.includes('settings.json'), entry.warnings[0].detail);
+    assert.equal(fs.existsSync(path.join(box.cwd, '.claude', 'settings.json')), false);
+  });
+
+  test('a refusal shows a control character of the path as text', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+
+    const result = run(box, budget(box.at('outside', 'a\u001b[2Jb')), TOOLS);
+
+    assertRefused(result, 'control character');
+    assert.ok(!result.stderr.includes('\u001b'), JSON.stringify(result.stderr));
+  });
+});
