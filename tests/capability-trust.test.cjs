@@ -1350,3 +1350,90 @@ test('#7971: a gate point or when key that could read as other text is quoted', 
   assert.strictEqual(line({ when: 'workflow.a] -> b' }), '    - verify:pre [when: "workflow.a] -> b"] -> true');
   assert.strictEqual(line({ point: 'verify:pre -> b', when: undefined }), '    - "verify:pre -> b" -> true');
 });
+
+const { resolveLoopHooks } = require('../gsd-core/bin/lib/loop-resolver.cjs');
+const configEntry = (def) => ({ type: 'string', default: def, description: 'Demo key.' });
+
+// The lists of fields and keys come from the loop resolver: the test records what it reads.
+test('#7971: each gate field and each config key that the loop resolver reads is signed', () => {
+  const config = { 'x.when': configEntry('on'), 'x.point': configEntry('verify:pre') };
+  const gate = commandGate('true', { when: 'x.when', pointFrom: 'x.point' });
+  const readFields = new Set();
+  const readKeys = new Set();
+  const record = (target, names) => new Proxy(target, {
+    get: (t, k) => { names.add(k); return t[k]; },
+    getOwnPropertyDescriptor: (t, k) => { names.add(k); return Reflect.getOwnPropertyDescriptor(t, k); },
+  });
+  const resolved = resolveLoopHooks({
+    point: 'verify:pre',
+    config: {},
+    registry: {
+      byLoopPoint: { 'verify:pre': { gates: [record({ capId: 'x', ...gate }, readFields)] } },
+      configSchema: record(config, readKeys),
+    },
+  });
+  assert.strictEqual(resolved.activeHooks.length, 1);
+  assert.deepStrictEqual([...readKeys].sort(), ['x.point', 'x.when']);
+  // The registry generator adds `capId`: it is not a field of the manifest.
+  readFields.delete('capId');
+  assert.ok(readFields.has('when') && readFields.has('pointFrom'), [...readFields].join());
+
+  const base = { id: 'x', config, gates: [gate] };
+  for (const field of readFields) {
+    const value = field === 'check' ? { predicate: { kind: 'command-exit-zero', command: 'false' } } : 'other';
+    assert.strictEqual(changed(base, { ...base, gates: [{ ...gate, [field]: value }] }), true, field);
+  }
+  for (const key of readKeys) {
+    for (const entry of [configEntry('off'), { ...config[key], description: 'Other text.' }]) {
+      assert.strictEqual(changed(base, { ...base, config: { ...config, [key]: entry } }), true, key);
+    }
+  }
+});
+
+test('#7971: the consent text shows when a gate runs, with each declared default', () => {
+  const config = {
+    'my_cap.enabled': configEntry(true),
+    'my_cap.check': configEntry(false),
+    'my_cap.point': configEntry('verify:pre'),
+    'my_cap.other': configEntry(true),
+  };
+  const manifest = {
+    id: 'x',
+    activationKey: 'my_cap.enabled',
+    config,
+    gates: [commandGate('true', { when: 'my_cap.check', pointFrom: 'my_cap.point' })],
+    taskContentResolver: resolverBody(),
+  };
+  assert.deepStrictEqual(renderLines(manifest).slice(1), [
+    '  gate commands (1): run in a shell at a loop point',
+    '    - verify:pre [when: my_cap.check] -> true',
+    '        blocking: true',
+    '        onError: halt',
+    '        runs when: my_cap.enabled (default: true)',
+    '        runs when: my_cap.check (default: false)',
+    '        runs when: my_cap.point is verify:pre (default: verify:pre)',
+    '        other field pointFrom: my_cap.point',
+    '  task content resolver (1): started once for each task that names its tracker',
+    '    - demo -> demo-cli show {{id}}',
+    '        activationKey: my_cap.enabled (default: true)',
+  ]);
+  const escaped = renderLines({
+    id: 'x', activationKey: 'a\nb', config: { 'a\nb': configEntry('c\nd') }, gates: [commandGate('true', { when: undefined })],
+  });
+  assert.ok(escaped.some((line) => line.includes('\\u000a')), escaped.join('|'));
+  assert.ok(escaped.every((line) => !line.includes('\n')), escaped.join('|'));
+});
+
+test('#7971: the signature gets the activation part only when there is something to sign', () => {
+  const activation = { activationKey: 'my_cap.enabled', config: { 'my_cap.enabled': configEntry(true) } };
+  assert.strictEqual(
+    trust.signatureForManifest({ ...SIGNED_BASE_7971, ...activation }),
+    trust.signatureForManifest(SIGNED_BASE_7971),
+  );
+  const plain = { id: 'x', config: activation.config, gates: [commandGate('true', { when: undefined })] };
+  assert.deepStrictEqual(Object.keys(JSON.parse(trust.signatureForManifest(plain))[3]), ['gates', 'resolvers']);
+  // A resolver-only manifest signs its activation key and the entry of that key.
+  const resolver = { id: 'x', ...activation, taskContentResolver: resolverBody() };
+  const off = { ...resolver, config: { 'my_cap.enabled': configEntry(false) } };
+  assert.strictEqual(changed(resolver, off), true);
+});

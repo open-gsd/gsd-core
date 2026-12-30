@@ -3137,6 +3137,52 @@ test('#7971: an update that changes only blocking, onError or another gate field
   assert.strictEqual(capManifestVersion(dir, 'gate-fields'), '1.0.0');
 });
 
+test('#7971: an update that changes only when a gate runs asks for consent', async () => {
+  const flag = (def) => ({ type: 'boolean', default: def, description: 'Demo switch.' });
+  const gated = (version, { activationKey = 'gate_when.enabled', config = {} } = {}) => {
+    const cap = declarativeCap('gate-when', version);
+    cap.activationKey = activationKey;
+    cap.config = {
+      'gate_when.enabled': flag(true), 'gate_when.other': flag(true), 'gate_when.check': flag(true), ...config,
+    };
+    cap.gates = [{
+      point: 'verify:pre', when: 'gate_when.check',
+      check: { predicate: { kind: 'command-exit-zero', command: 'true' } }, blocking: true, onError: 'halt',
+    }];
+    return cap;
+  };
+  const dir = hostProject('{}');
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: consentHome() };
+  const installed = await lifecycle.installCapability('./gate-when', { ...opts, consentGranted: true, _resolve: fakeResolve(gated('1.0.0')) });
+  assert.strictEqual(installed.status, 'installed');
+  const update = (cap) => lifecycle.upgradeCapability('./gate-when', { ...opts, _resolve: fakeResolve(cap) });
+
+  for (const change of [
+    { config: { 'gate_when.check': flag(false) } },
+    { activationKey: 'gate_when.other' },
+    { config: { 'gate_when.enabled': flag(false) } },
+  ]) {
+    const res = await update(gated('2.0.0', change));
+    assert.strictEqual(res.status, 'aborted', JSON.stringify(change));
+    assert.deepStrictEqual(res.consentReasons, [lifecycle.CONSENT_REASON.SURFACE_CHANGED], JSON.stringify(change));
+  }
+  assert.strictEqual(capManifestVersion(dir, 'gate-when'), '1.0.0');
+
+  // A value that the user sets is not part of the consent, and neither is a setting that no surface names.
+  fs.writeFileSync(
+    path.join(dir, '.planning', 'config.json'),
+    JSON.stringify({ gate_when: { enabled: false, check: false } }),
+  );
+  const unrelated = { 'gate_when.unrelated': flag(false) };
+  assert.strictEqual((await update(gated('2.0.0', { config: unrelated }))).status, 'upgraded');
+
+  const reordered = gated('3.0.0', { config: unrelated });
+  reordered.config = Object.fromEntries(Object.entries(reordered.config).reverse().map(
+    ([key, entry]) => [key, Object.fromEntries(Object.entries(entry).reverse())],
+  ));
+  assert.strictEqual((await update(reordered)).status, 'upgraded');
+});
+
 // #7971: a `review.*_host` key that only the new capability declares. The loader skips the capability
 // until it has consent for its content, so the lookup reads the staged manifest.
 const ACME_ID = 'acme-reviewer';
