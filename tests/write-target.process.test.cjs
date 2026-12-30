@@ -52,6 +52,7 @@ const CACHE = path.join(__dirname, '..', 'node_modules', '.cache');
 function removeOutsideDir(dir) {
   assert.equal(path.dirname(dir), fs.realpathSync.native(CACHE), dir);
   assert.ok(path.basename(dir).startsWith('gsd-write-target-'), dir);
+  // eslint-disable-next-line local/no-raw-rmsync-in-tests -- #7875: `cleanup` takes only temp folders, and these sandboxes must be in none
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
@@ -598,7 +599,7 @@ describe('#7875 a markdown file is written in a project alone', () => {
       assert.equal(read(path.join(box.cwd, ...file.split('/'))), null);
     }
     assertRan(box, markdown('.claude/CLAUDE.md'));
-    assertRan(box, markdown('docs/notes.md'));
+    assertRan(box, markdown('guide/notes.md'));
   });
 
   test('a worktree below .claude/worktrees that is the root of the call takes a .md file', () => {
@@ -648,8 +649,7 @@ describe('#7875 a linked planning folder that git tracks', () => {
   function linked() {
     const box = sandbox();
     const store = path.join(box.outside, 'store');
-    fs.cpSync(path.join(box.cwd, '.planning'), store, { recursive: true });
-    fs.rmSync(path.join(box.cwd, '.planning'), { recursive: true });
+    fs.renameSync(path.join(box.cwd, '.planning'), store);
     fs.symlinkSync(store, path.join(box.cwd, '.planning'));
     return { box, store };
   }
@@ -676,7 +676,7 @@ describe('#7875 a home folder below a temp folder of the system', () => {
     const box = sandbox();
     const home = fs.realpathSync.native(createTempDir('gsd-write-target-home-'));
     tempHomes.push(home);
-    box.env = { ...box.env, HOME: home, USERPROFILE: home };
+    box.env = isolatedEnv({ home, override: { GSD_HOME: box.home, TMPDIR: box.tmp, TMP: box.tmp, TEMP: box.tmp } });
     const write_ = (out) => ['write-profile', '--input', 'analysis.json', '--output', out];
     for (const file of ['.zshenv', '.claude/notes.txt']) {
       const target = path.join(home, ...file.split('/'));
