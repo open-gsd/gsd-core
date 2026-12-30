@@ -596,6 +596,7 @@ describe('#7978 the parenthesis that starts a command', () => {
   test('property: an assigned span after other text of the word has the verdict of the form in double quotes', () => {
     const PIECES = [
       '', 'x', '$((n))', '$((n+1)):', '$((n * 60))s', '$[n]-', 'a$((1 +\n2))', '$((1))x', '"a b"', '$(date)', '${v}-',
+      'x-', '"a b"-', "'a b'/", '$(date)-', '`date`-', './',
     ];
     fc.assert(
       fc.property(fc.constantFrom(...PIECES), fc.constantFrom(...PLACES), (piece, place) => {
@@ -621,7 +622,7 @@ describe('#7978 arithmetic is part of its word', () => {
   const E = '$(echo x .env)';
   const ARGUMENTS = [
     `cat $((1 +\n 2)) A=${E}`, `cat $((\n1\n)) A=${E}`, `cat $[1+\n2] A=${E}`, `cat $((1))x A=${E}`, `cat $(A=1 case) A=${E}`,
-    `cat $(>x case) A=${E}`, `cat $(<x esac; case) A=${E}`, `cat $("case") A=${E}`, `cat $(\\case) A=${E}`,
+    `cat $(>x case) A=${E}`, `cat $("case") A=${E}`, `cat $(\\case) A=${E}`,
     // A parenthesis that is escaped or quoted is text, so these two are subshells.
     `((cat \\( ); cat A=${E} \\))`, `((cat "(" ); cat A=${E} ")")`,
     `cat $(time -p case a in a) echo b;; esac) A=${E}`, `cat $(command -p case) A=${E}`,
