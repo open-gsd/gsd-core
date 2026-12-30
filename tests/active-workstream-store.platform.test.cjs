@@ -206,4 +206,66 @@ describe('session pointer in the temporary directory (#7975)', () => {
     stubError(t);
     assert.throws(() => assertSessionPointerWritable(context()), { message: problem });
   });
+
+  // A pointer file that is reached through a link, or through a folder of another user, is no
+  // pointer of this session.
+  /** fs.lstatSync reports another owner for `dir` until the test ends. */
+  const otherOwner = (t, dir) => {
+    const real = fs.lstatSync;
+    t.mock.method(fs, 'lstatSync', (target, ...rest) => {
+      const st = real.call(fs, target, ...rest);
+      if (st && String(target) === dir) st.uid = process.getuid() + 1;
+      return st;
+    });
+  };
+  /** A pointer of session `k1` in the project folder `dir`, made without the adapter. */
+  const plantPointer = (dir) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'k1'), 'elsewhere\n');
+  };
+  const assertNoPointer = (t) => {
+    const error = stubError(t);
+    assert.equal(adapterFor('k1').read(), null);
+    adapterFor('k1').clear();
+    assert.equal(error.mock.callCount(), 0);
+  };
+
+  test('a link for the project folder, in an open base folder, is no pointer', noOwnerChecks, (t) => {
+    const elsewhere = path.join(tmp, 'elsewhere');
+    plantPointer(elsewhere);
+    fs.mkdirSync(baseDir());
+    fs.chmodSync(baseDir(), 0o777);
+    fs.symlinkSync(elsewhere, projectDir());
+    assertNoPointer(t);
+    assert.equal(fs.readFileSync(path.join(elsewhere, 'k1'), 'utf8'), 'elsewhere\n');
+  });
+
+  test('<name> as a link to a <name>-<uid> folder of another user is no pointer', noOwnerChecks, (t) => {
+    plantPointer(path.join(ownDir(), path.basename(projectDir())));
+    fs.symlinkSync(ownDir(), baseDir());
+    otherOwner(t, ownDir());
+    assertNoPointer(t);
+  });
+
+  test('a pointer of this user in a base folder of another user is no pointer', noOwnerChecks, (t) => {
+    plantPointer(projectDir());
+    fs.chmodSync(baseDir(), 0o777);
+    otherOwner(t, baseDir());
+    assertNoPointer(t);
+  });
+
+  test('a pointer of this user in a project folder of another user is no pointer', noOwnerChecks, (t) => {
+    plantPointer(projectDir());
+    fs.chmodSync(baseDir(), 0o777);
+    otherOwner(t, projectDir());
+    assertNoPointer(t);
+  });
+
+  test('<name> as a link to an open <name>-<uid> folder of this user keeps the refusal', noOwnerChecks, (t) => {
+    plantPointer(path.join(ownDir(), path.basename(projectDir())));
+    fs.chmodSync(ownDir(), 0o777);
+    fs.symlinkSync(ownDir(), baseDir());
+    stubError(t);
+    assert.throws(() => adapterFor('k1').read(), refusal(ownDir()));
+  });
 });

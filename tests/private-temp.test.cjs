@@ -680,6 +680,85 @@ describe('workstream commands when the session pointer is refused', () => {
     assert.ok(result.stdout.includes('no active workstream'), result.stdout);
     assert.ok(result.stderr.includes(`GSD cannot use ${folder}:`), result.stderr);
   });
+
+  const cli = (args, project, tmp) =>
+    runGsdToolsProcess(args, project, { ...tmpEnv(tmp), GSD_SESSION_KEY: SESSION, GSD_WORKSTREAM: '' });
+
+  test('help and the runtime identity work, since they read no session pointer', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { tmp, project } = twoPointers(t, 0o777);
+    for (const args of [['--help'], ['-h'], ['workstream', 'get', '--help'], ['runtime-identity', '--raw'], ['query', 'runtime-identity']]) {
+      const result = cli(args, project, tmp);
+      assert.ok(result.success, `${args.join(' ')}: ${result.error}`);
+    }
+  });
+
+  test('a version flag and a call with no command get their usage error', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { tmp, project } = twoPointers(t, 0o777);
+    for (const args of [['--version'], ['-v'], []]) {
+      const result = cli(['--json-errors', ...args], project, tmp);
+      assert.equal(result.success, false);
+      assert.equal(JSON.parse(result.error).reason, args.length ? 'usage' : 'unknown', result.error);
+    }
+  });
+
+  test('a help flag that is the value of --default does not skip the session pointer', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { tmp, project } = twoPointers(t, 0o777);
+    assert.equal(cli(['config-get', 'mode', '--default', '-h'], project, tmp).success, false);
+  });
+
+  /** Run the context monitor at a critical reading in a project whose pointer folder has `mode`. */
+  const criticalMonitor = (t, mode) => {
+    const { tmp, project, planning, folder } = twoPointers(t, mode);
+    const session = 'ctx-7975-refused';
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '# State\n');
+    fs.writeFileSync(path.join(tmp, `claude-ctx-${session}.json`), reading());
+    const record = path.join(scratch(t), 'spawns.jsonl');
+    const result = runNode(['--require', SPAWN_RECORDER, MONITOR], {
+      input: JSON.stringify({ session_id: session, cwd: project, hook_event_name: 'PostToolUse' }),
+      cwd: project,
+      env: { ...process.env, ...tmpEnv(tmp), GSD_SESSION_KEY: SESSION, GSD_WORKSTREAM: '', GSD_TEST_SPAWN_RECORD: record },
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    const warned = JSON.parse(fs.readFileSync(path.join(tmp, 'gsd', `claude-ctx-${session}-warned.json`), 'utf8'));
+    const recorded = readSpawns(record).filter((spawn) => spawn.args.includes('record-session'));
+    return { result, folder, warned, recorded };
+  };
+
+  test('the context monitor warns on stderr and does not mark the session state as recorded', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { result, folder, warned, recorded } = criticalMonitor(t, 0o777);
+    assert.deepEqual(recorded, []);
+    assert.equal(warned.criticalRecorded, undefined);
+    assert.ok(result.stderr.includes(`GSD cannot use ${folder}:`), result.stderr);
+    assert.notEqual(result.stdout, '');
+  });
+
+  test('with a 0755 folder the context monitor records the session state', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { result, warned, recorded } = criticalMonitor(t, 0o755);
+    assert.equal(recorded.length, 1);
+    assert.equal(warned.criticalRecorded, true);
+    assert.equal(result.stderr, '');
+  });
+});
+
+describe('a pointer that is reached through a link is no pointer', () => {
+  for (const { linked, refused } of [{ linked: true, refused: false }, { linked: false, refused: true }]) {
+    test(`ownFileRefusal with ${linked ? 'a link' : 'a folder'} at the project folder of an open base folder`, (t) => {
+      if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+      const tmp = scratch(t);
+      useTmp(t, tmp);
+      const base = mkdirMode(path.join(tmp, 'gsd-7975-pointers'), 0o777);
+      const folder = linked ? mkdirMode(path.join(tmp, 'elsewhere'), 0o700) : mkdirMode(path.join(base, 'p'), 0o700);
+      if (linked) fs.symlinkSync(folder, path.join(base, 'p'));
+      fs.writeFileSync(path.join(folder, 'k'), 'alpha\n');
+      const impl = require('../gsd-core/bin/lib/private-temp.cjs');
+      assert.equal(impl.ownFileRefusal('gsd-7975-pointers', 'p', 'k') !== null, refused);
+    });
+  }
 });
 
 // ─── Context files ───────────────────────────────────────────────────────────
@@ -856,16 +935,16 @@ describe('the research plan input file is removed after the call', () => {
       const lines = fs.readFileSync(path.join(ROOT, agent), 'utf8').split(/\r?\n/);
       const start = lines.findIndex((l) => l.startsWith('gsd_run query research-plan --input'));
       const shell = lines.slice(start, lines.indexOf('```', start)).join('\n');
-      const template = /--input "([^"]{1,200})"/.exec(shell)[1];
-      // The path starts with a folder that init gives as an absolute path.
-      assert.match(template, /^<(phase_dir|research_dir)>\//);
-      const folder = scratch(t);
+      const template = /--input '([^']{1,200})'/.exec(shell)[1];
+      // The path starts with an absolute folder: the one of the output of the agent.
+      assert.match(template, /^<(output_dir|research_dir)>\//);
+      const folder = mkdirMode(path.join(scratch(t), "o'brien $HOME"), 0o700);
       const elsewhere = scratch(t);
-      const input = template.replace(/^<[a-z_]{1,20}>/, folder);
+      const input = template.replace(/^<[a-z_]{1,20}>/, () => folder);
       fs.writeFileSync(input, '{"questions":[]}\n');
       // The stub prints the file it was given and fails with a status of its own.
       const stub = 'gsd_run() { printf \'plan:\'; cat "$4"; return 7; }';
-      const command = shell.replaceAll(template, input);
+      const command = shell.replaceAll(template, () => input.replaceAll("'", "'\\''"));
       const result = runHook('-c', [`${stub}\n${command}`], { interpreter: 'bash', cwd: elsewhere });
       assert.equal(result.exitCode, 7, result.stderr);
       assert.equal(result.stdout, 'plan:{"questions":[]}\n');
@@ -912,15 +991,17 @@ describe('the release map folder is below the project root', () => {
     if (POSIX_ONLY) return t.skip(POSIX_ONLY);
     const step = workflow('complete-milestone', 'steps', 'release-map.md');
     const spine = workflow('complete-milestone.md');
-    const project = scratch(t);
+    // A folder name that only a single-quoted shell word keeps as it is.
+    const project = mkdirMode(path.join(scratch(t), "o'brien $HOME"), 0o700);
     const sub = path.join(project, 'api');
     fs.mkdirSync(path.join(sub, '.git'), { recursive: true });
     fs.mkdirSync(path.join(project, '.planning'));
     fs.writeFileSync(path.join(project, '.planning', 'config.json'), '{"sub_repos":["api"]}\n');
-    const fill = (text) => text.replaceAll('[project_root]', project).replaceAll('v[X.Y]', 'v1.0');
-    const assignment = fill(/`(RELEASE_MAP_DIR="[^"]{1,200}")`/.exec(step)[1]);
-    const mapFile = fill(/--release-map "([^"]{1,200}gsd-release-map[^"]{1,100})"/.exec(spine)[1]);
-    const removal = fill(/`(rm -rf "[^"]{1,200}gsd-release-map[^"]{0,50}")`/.exec(spine)[1]);
+    const quoted = project.replaceAll("'", "'\\''");
+    const fill = (text) => text.replaceAll('[project_root]', () => quoted).replaceAll('v[X.Y]', 'v1.0');
+    const assignment = fill(/`(RELEASE_MAP_DIR='[^']{1,200}')`/.exec(step)[1]);
+    const mapFile = fill(/--release-map ('[^']{1,200}gsd-release-map[^']{1,100}')/.exec(spine)[1]);
+    const removal = fill(/`(rm -rf '[^']{1,200}gsd-release-map[^']{0,50}')`/.exec(spine)[1]);
     const folder = path.join(project, '.planning', 'tmp', 'gsd-release-map-v1.0');
     const run = (command) => {
       const result = runHook('-c', [command], { interpreter: 'bash', cwd: sub });
@@ -929,7 +1010,8 @@ describe('the release map folder is below the project root', () => {
 
     run(`${assignment}\nmkdir -p "$RELEASE_MAP_DIR"`);
     assert.ok(fs.existsSync(folder));
-    assert.equal(mapFile, `${folder}/release-map.json`);
+    const word = runHook('-c', [`printf '%s' ${mapFile}`], { interpreter: 'bash', cwd: sub });
+    assert.equal(word.stdout, `${folder}/release-map.json`);
     assert.deepEqual(fs.readdirSync(sub), ['.git']);
     const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
     assert.equal(resolveProjectContext(sub).projectRoot, project);
