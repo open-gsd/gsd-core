@@ -1291,3 +1291,34 @@ describe('#3912 B1/B4/E1: projectOutcome-backed checks over the real registry', 
     );
   });
 });
+
+// ─── #7875: a message that holds the text of another program or of a file ─────
+
+describe('printableMessage', () => {
+  test('a two-line git error stays two lines, the second indented', () => {
+    const message = 'git clone failed: fatal: one\nError: two';
+    assert.strictEqual(io.printableMessage(message), 'git clone failed: fatal: one\n  Error: two');
+    assert.strictEqual(io.printableMessage(message.replace('\n', '\r\n')), 'git clone failed: fatal: one\n  Error: two');
+  });
+
+  test('ESC, a lone carriage return, a C1 control and a bidirectional override are escaped', () => {
+    assert.strictEqual(io.printableMessage('a\u001b[31mb\rc\u009bd\u202ee'), 'a\\u001b[31mb\\rc\\u009bd\\u202ee');
+  });
+
+  test('quotes and backslashes are not changed, so a Windows path is not doubled', () => {
+    const message = 'cannot read "C:\\Users\\x\\cap"';
+    assert.strictEqual(io.printableMessage(message), message);
+  });
+
+  test('fast-check: the answer holds no control character but the line break, and each later line is indented', () => {
+    const char = fc.oneof(
+      fc.constantFrom('\n', '\r', '\u001b', '\u202e', '\u2028', '"', '\\'),
+      fc.integer({ min: 0, max: 0xffff }).map((n) => String.fromCharCode(n)),
+    );
+    fc.assert(fc.property(fc.array(char), (chars) => {
+      const lines = io.printableMessage(chars.join('')).split('\n');
+      for (const line of lines) assert.doesNotMatch(line, /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u);
+      for (const line of lines.slice(1)) assert.ok(line.startsWith('  '), JSON.stringify(line));
+    }));
+  });
+});

@@ -970,6 +970,7 @@ describe('capability consent store (#1459)', () => {
       assert.equal(r.success, false);
       assert.ok(String(r.error).includes('[31m'), String(r.error));
       assert.ok(!String(r.error).includes('\u001b'), JSON.stringify(r.error));
+      assert.ok(!String(r.error).includes('\\"'), `a quote of the message is not escaped: ${r.error}`);
     });
   }
 
