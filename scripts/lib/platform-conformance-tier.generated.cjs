@@ -390,6 +390,7 @@ module.exports = {
   "tests/shell-tool-guard-coverage.test.cjs",
   "tests/ship-note-no-skip-token.test.cjs",
   "tests/shipped-find-replacements.test.cjs",
+  "tests/shipped-launcher-missing.process.test.cjs",
   "tests/shipped-lib-beside-launcher.process.test.cjs",
   "tests/shipped-reference-cites.test.cjs",
   "tests/skill-manifest.test.cjs",
