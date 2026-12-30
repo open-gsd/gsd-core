@@ -81,6 +81,12 @@ See [Installer flags](installer-flags.md) for the flags.
 | `GSD_MODEL_CATALOG` | none | Adds a path to the candidates tried for `model-catalog.json`, after the co-located catalog. |
 | `GSD_SECTION_MANIFEST` | none | Replaces the path of the shipped `section-manifest.json`. |
 
+## Companion MCP server
+
+| Variable | Read by | Effect |
+|----------|---------|--------|
+| `GSD_MCP_PLANNING_STORE` | `gsd-mcp-server` | Full path of the planning store outside the project that `.planning` links to. The two state tools apply it to `<cwd>/.planning`. `gsd_invoke_command` applies it to the `.planning` of the project folder that the call names with `--project-dir`, or else of the one that it finds. A `run-with-timeout` call that names a folder gets the check for both. Without the variable, the MCP tools refuse such a link. Set it in the server configuration. See [How to connect a host to the GSD companion MCP server](../how-to/connect-gsd-mcp-server.md#a-planning-store-outside-the-project). |
+
 ## Hook safety switches
 
 | Variable | Hook | Effect |

@@ -25,7 +25,7 @@ host.
 {
   "gsd": {
     "command": "npx",
-    "args": ["-y", "@opengsd/gsd-core", "gsd-mcp-server"],
+    "args": ["-y", "-p", "@opengsd/gsd-core", "gsd-mcp-server"],
     "cwd": "/abs/path/to/your/project"
   }
 }
@@ -55,6 +55,47 @@ host.
 Set `cwd` to the project whose `.planning/` you want GSD to manage — the server
 resolves state paths against it.
 
+### A planning store outside the project
+
+`.planning` can be a link to a folder outside the project, for example a
+planning repository of its own. The three tools use that folder only when the
+server configuration names it in `GSD_MCP_PLANNING_STORE`:
+
+```json
+{
+  "gsd": {
+    "command": "npx",
+    "args": ["-y", "-p", "@opengsd/gsd-core", "gsd-mcp-server"],
+    "cwd": "/abs/path/to/your/project",
+    "env": { "GSD_MCP_PLANNING_STORE": "/abs/path/to/your/planning-store" }
+  }
+}
+```
+
+The value must be the full path of the folder that `.planning` links to. A
+relative path, a parent folder and a folder in the store do not count. Put the
+setting in the server configuration, and then start the server again. OpenCode
+and Kilo name the key `environment`, not `env`, as
+[OpenCode / Kilo entry shape](#opencode--kilo-entry-shape) shows. If your host
+uses a different key for environment variables, use that key.
+
+The two state tools check `<cwd>/.planning`. `gsd_invoke_command` checks the
+project folder that the command line finds. That folder can be above `cwd`, or
+it can be the main checkout of a linked worktree.
+
+A `gsd_invoke_command` call can name the project folder with `--project-dir` in
+`args`. Then the tool checks the `.planning` folder of that project, and the
+command uses that folder. Give the flag one time, before a bare `--`. A
+relative path starts at `cwd`. A command that `run-with-timeout` starts gets the
+same rules, so a call with a wrapped `--cwd` is refused. That command starts in
+`cwd`. Thus, for such a call, the tool also checks the project folder of the
+server.
+
+Without the setting, each of the three tools returns a tool error that names
+the variable. The `gsd-tools` command line does not read the variable. A
+`.planning` folder in the project, or a link to a folder in the project, needs
+no setting.
+
 ### OpenCode / Kilo entry shape
 
 OpenCode (and Kilo, which shares OpenCode's config schema) use a
@@ -66,11 +107,18 @@ OpenCode (and Kilo, which shares OpenCode's config schema) use a
   "mcp": {
     "gsd": {
       "type": "local",
-      "command": ["npx", "-y", "@opengsd/gsd-core", "gsd-mcp-server"],
+      "command": ["npx", "-y", "-p", "@opengsd/gsd-core", "gsd-mcp-server"],
       "timeout": 10000
     }
   }
 }
+```
+
+For [a planning store outside the project](#a-planning-store-outside-the-project),
+add this key to the `gsd` entry:
+
+```jsonc
+"environment": { "GSD_MCP_PLANNING_STORE": "/abs/path/to/your/planning-store" }
 ```
 
 ## 2. Restart the host
@@ -162,17 +210,38 @@ rather than a real marker.
 
 ## If something does not work
 
+- **`gsd_invoke_command` says that the project folder of the MCP server is not
+  known** — git did not answer or it gave an error. This occurs only when the
+  server is in a linked worktree, or when a `.git` entry there is not clear. A
+  submodule and a `--separate-git-dir` checkout are not affected. Make sure that
+  git is installed and that the server can find it on `PATH`. Also run
+  `git status` in that folder, which must succeed. Then try again.
+- **`gsd_invoke_command` says that a call must not give `--cwd`** — remove the
+  flag from the call. To name a project folder, use `--project-dir`.
+- **`gsd_invoke_command` gives a message about `--project-dir`** — give the flag
+  in `args`, not as `family` or `subcommand`. Give it one time, with a value,
+  and before a bare `--`.
 - **`command not found: gsd-mcp-server`** — invoke via `npx` as shown above, or
   install the package globally first (`npm i -g @opengsd/gsd-core`).
-- **`gsd_read_state` / `gsd_write_state` fail with a "state path validation
-  failed" error** — the tools only reach files under `<cwd>/.planning`, where
+- **`gsd_read_state` / `gsd_write_state` fail with a "state path must be inside
+  .planning/" error** — the tools only reach files under `<cwd>/.planning`, where
   `cwd` is the server's working directory. Pass an absolute path under it, or a
   path relative to `cwd` such as `.planning/STATE.md`. Absolute paths elsewhere,
   `..` segments and symlinks that leave `.planning/` are rejected. An ENOENT means
   the file inside `.planning/` does not exist yet.
-- **The host lists no GSD tools** — confirm the server starts in isolation:
-  `npx @opengsd/gsd-core gsd-mcp-server` then send an `initialize` request on
-  stdin; it writes a `protocolVersion` response and exits on EOF.
+- **A tool says that `.planning` is a link to a folder outside the
+  project** — set `GSD_MCP_PLANNING_STORE` as
+  [A planning store outside the project](#a-planning-store-outside-the-project)
+  shows. If the variable is set, examine its value. It must be the full path of
+  the folder that `.planning` links to, and that folder must be there. Then start
+  the server again.
+- **A tool says that "The .planning entry of this project does not resolve to a
+  folder"** — `.planning` is a link that the server cannot follow. Make sure
+  that the folder is there and that the server can read it.
+- **The host lists no GSD tools** — confirm that the server starts alone. Run
+  `npx -y -p @opengsd/gsd-core gsd-mcp-server`. Then send an `initialize`
+  request on stdin. The server writes a `protocolVersion` response and exits on
+  EOF.
 - **You manage multiple projects** — register one `gsd` entry per project with a
   distinct name and `cwd`; the server is stateless across projects.
 

@@ -50,7 +50,34 @@ export function isContainedIn(
   pathImpl: { sep: string } = path,
 ): boolean {
   if (resolvedTarget === resolvedRoot) return true;
-  return (resolvedTarget + pathImpl.sep).startsWith(resolvedRoot + pathImpl.sep); // allow-handrolled-containment: this IS the canonical comparison every other site routes through
+  // A filesystem root (`/`, `C:\`) already ends in the separator.
+  const prefix = resolvedRoot.endsWith(pathImpl.sep) ? resolvedRoot : resolvedRoot + pathImpl.sep;
+  return (resolvedTarget + pathImpl.sep).startsWith(prefix); // allow-handrolled-containment: this IS the canonical comparison every other site routes through
+}
+
+/**
+ * A resolved path named through the real path of its nearest ancestor that exists, with the segments below that
+ * ancestor re-appended. The last segment is never followed. Two paths named this way cannot differ because of a
+ * link above a missing folder (macOS `/var` -> `/private/var`), however many leading folders are missing.
+ * `realpath` selects the form: `fs.realpathSync.native` also gives the letter case and long names the disk holds.
+ */
+export function resolveThroughAncestor(
+  missingPath: string,
+  realpath: (p: string) => string = fs.realpathSync,
+): string {
+  let ancestor = path.dirname(missingPath);
+  const remainder: string[] = [path.basename(missingPath)];
+  for (;;) {
+    try {
+      return path.join(realpath(ancestor), ...remainder);
+    } catch {
+      const parent = path.dirname(ancestor);
+      // No ancestor exists, not even the filesystem root: keep the path as it is.
+      if (parent === ancestor) return missingPath;
+      remainder.unshift(path.basename(ancestor));
+      ancestor = parent;
+    }
+  }
 }
 
 /**
@@ -71,7 +98,7 @@ function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute
   try {
     resolvedBase = fs.realpathSync(path.resolve(baseDir));
   } catch {
-    resolvedBase = path.resolve(baseDir);
+    resolvedBase = resolveThroughAncestor(path.resolve(baseDir));
   }
   let resolvedPath: string;
   if (path.isAbsolute(filePath)) {
@@ -104,32 +131,7 @@ function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute
       // lstat also threw — resolvedPath (and its would-be link) genuinely
       // doesn't exist. Fall through to ancestor resolution below.
     }
-    // Walk up to the nearest ancestor that exists and realpath THAT, then
-    // re-append the remaining (not-yet-created) segments. This canonicalizes
-    // resolvedPath the same way resolvedBase was canonicalized above,
-    // regardless of how many leading directories are missing — a single
-    // parent-only check would leave resolvedPath un-canonicalized whenever
-    // the parent is also missing, which breaks the startsWith comparison
-    // below on any non-canonical cwd (e.g. macOS /var/... vs
-    // /private/var/...).
-    let ancestor = path.dirname(resolvedPath);
-    const remainder: string[] = [path.basename(resolvedPath)];
-    for (;;) {
-      try {
-        const realAncestor = fs.realpathSync(ancestor);
-        resolvedPath = path.join(realAncestor, ...remainder);
-        break;
-      } catch {
-        const parent = path.dirname(ancestor);
-        if (parent === ancestor) {
-          // Reached filesystem root without finding an existing ancestor —
-          // keep resolvedPath as-is.
-          break;
-        }
-        remainder.unshift(path.basename(ancestor));
-        ancestor = parent;
-      }
-    }
+    resolvedPath = resolveThroughAncestor(resolvedPath);
   }
   if (!isContainedIn(resolvedPath, resolvedBase)) {
     return {
