@@ -63,7 +63,7 @@ describe('#7875 decideWriteTarget', () => {
       ['document', '.zshenv', 'outside'],
       ['document', 'src/CLAUDE.md', 'outside'],
       ['profile', '/home/u/.claude/gsd-core/USER-PROFILE.md', 'ok'],
-      ['profile', '/home/u/.claude/gsd-core/VERSION', 'outside'],
+      ['profile', '/home/u/.claude/gsd-core/VERSION', 'runtime_folder'],
       ['worktree', '.claude/worktrees/agent-1', 'ok'],
       ['worktree', '.claude/worktrees', 'outside'],
       ['worktree', '.claude/elsewhere/agent-1', 'outside'],
