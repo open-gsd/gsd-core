@@ -64,7 +64,7 @@ re-consent prompt before the update applies. Updating a non-executable
 capability (documentation, agents, skills) does not require re-consent. In a
 project, an executable capability also asks in two other cases. This machine has
 no consent record of the installed bundle, or did not accept the source of the
-update.
+update. For a local source, GSD compares the absolute path.
 
 VS Code also has no signature check on VSIX packages. GSD requires an
 `integrity` SHA-512 pin in the ledger, verified before extraction.
@@ -397,7 +397,8 @@ applies.
 In a project, the ledger and the bundle can come from the repository. Thus an
 update there skips the question only with a consent record of this machine. The
 record must match the installed bundle and the source of the update. The
-question names that source. In the global scope, only a change of the set asks.
+question names that source. For a local source, that is the absolute path. In
+the global scope, only a change of the set asks.
 
 This directly addresses the VS Code stolen-PAT scenario: even if an attacker
 publishes a new version of a capability you have auto-update enabled on, the

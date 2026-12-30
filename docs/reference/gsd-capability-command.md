@@ -76,7 +76,7 @@ Re-resolves the capability's **recorded source** (the `source` stored in its led
 
 For third-party capabilities, a version whose executable set (hooks, command modules, MCP servers) differs from the previously consented version requires `--yes` to re-consent before the swap completes; without it the update is aborted and the old version is left fully intact.
 
-In a project, a version with executable parts also needs `--yes` in two more cases. The first case is that this machine has no consent record of the installed bundle. The second case is that you did not accept the source of the update on this machine. A record without a source asks once. The question names the source.
+In a project, a version with executable parts also needs `--yes` in two more cases. The first case is that this machine has no consent record of the installed bundle. The second case is that you did not accept the source of the update on this machine. A record without a source asks once. The question names the source. For a local source, GSD compares the absolute path, not the text that you gave.
 
 `--all` iterates every ledger entry in the scope and reports a per-capability outcome (`upgraded` / `not_installed` / `aborted` / `blocked`). Update availability is source-dependent:
 

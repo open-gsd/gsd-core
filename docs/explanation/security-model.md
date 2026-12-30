@@ -467,7 +467,8 @@ A removal in a project refuses a linked store also for an unknown id.
 
 In a project, `capability update` asks for consent when the capability has
 executable parts and this machine has no record of the installed bundle. It
-also asks when you did not accept the source of the update on this machine.
+also asks when you did not accept the source of the update on this machine. For
+a local source, GSD compares the absolute path.
 
 The `capability` commands never write a `.git` entry or a file below one. They
 do not replace a shared file that has content but holds no JSON object. Such a

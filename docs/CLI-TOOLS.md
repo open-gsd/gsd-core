@@ -2815,7 +2815,7 @@ A value flag of these verbs given without its value is refused with `Missing val
 
 Installing, updating and consenting to capabilities. `<spec>` is a capability source; `--shared-file` may be repeated.
 
-No verb writes a `.git` entry or a file below one. No verb replaces a shared file that has content but holds no JSON object. In a project, `capability update` also needs `--yes` for a capability with executable parts when this machine has no consent record of the installed bundle, or you did not accept the source of the update. A shared file that names `_gsdCapability` but holds no JSON object stops a removal.
+No verb writes a `.git` entry or a file below one. No verb replaces a shared file that has content but holds no JSON object. In a project, `capability update` also needs `--yes` for a capability with executable parts when this machine has no consent record of the installed bundle, or you did not accept the source of the update. For a local source, GSD compares the absolute path. A shared file that names `_gsdCapability` but holds no JSON object stops a removal.
 
 | Verb | What it does |
 | --- | --- |

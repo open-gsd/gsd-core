@@ -207,5 +207,6 @@ The ledger and the bundle of a project can come from the repository. Thus `capab
 
 - A version with executable parts asks unless this machine has a consent record of the installed bundle.
 - The record holds the source that the user accepted. An update from a different source asks, and the question names the source.
+- For a local source, the record holds the absolute path. The ledger keeps the text as given.
 
 A record without a source stays valid at load. The next update asks once. The global scope works as before.
