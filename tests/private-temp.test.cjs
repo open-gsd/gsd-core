@@ -875,6 +875,33 @@ describe('the research plan input file is removed after the call', () => {
   }
 });
 
+describe('the update preview with no temporary file', () => {
+  test('there is no download, no extract run, and the preview says that there is none', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    // allow-test-rule: runtime-contract-is-the-product see #7975
+    const lines = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'update.md'), 'utf8').split(/\r?\n/);
+    const start = lines.findIndex((l) => l.startsWith('CHANGELOG_TMP='));
+    const shell = lines.slice(start, lines.indexOf('```', start)).join('\n');
+    const home = scratch(t);
+    fs.mkdirSync(path.join(home, 'scripts', 'changeset'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'scripts', 'changeset', 'cli.cjs'), '');
+    const stubs = [
+      'mktemp() { return 1; }',
+      'curl() { echo curl >> "$GSD_DIR/calls"; }',
+      'wget() { echo wget >> "$GSD_DIR/calls"; }',
+      'node() { echo node >> "$GSD_DIR/calls"; }',
+      `GSD_DIR='${home}'`,
+    ].join('\n');
+    const result = runHook('-c', [`${stubs}\n${shell}\nprintf '%s' "$CHANGELOG_PREVIEW"`], {
+      interpreter: 'bash',
+      cwd: home,
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.ok(result.stdout.startsWith('(No changelog preview'), result.stdout);
+    assert.ok(!fs.existsSync(path.join(home, 'calls')));
+  });
+});
+
 describe('the release map folder is below the project root', () => {
   const workflow = (...parts) => {
     // allow-test-rule: runtime-contract-is-the-product see #7975
