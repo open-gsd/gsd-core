@@ -1703,7 +1703,7 @@ example `@…/references/tdd.md/extra` or a directory. Write the file's exact pa
 - A file that the text itself writes is no finding: by a redirect, or as in "write it to
   continuation-prompt.md" and "Save the prompt in foo-prompt.md", verb and name on one line. After `as` or
   `in` the name has to end its clause: in "write it as `x.md` shows" the file is a model the text reads. A verb
-  directly after "never", "not", "don't" or "cannot" writes nothing, and a pointer of an execution context is
+  directly after "never", "not", `don't` or "cannot" writes nothing, and a pointer of an execution context is
   judged anyway.
 
 The only exemption is `# gsd-scan-ignore: #NNN` (a number from 1 up, or a URL with a host) on the
