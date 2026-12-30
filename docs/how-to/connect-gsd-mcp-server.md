@@ -87,7 +87,9 @@ A `gsd_invoke_command` call can name the project folder with `--project-dir` in
 `args`. Then the tool checks the `.planning` folder of that project, and the
 command uses that folder. Give the flag one time, before a bare `--`. A
 relative path starts at `cwd`. A command that `run-with-timeout` starts gets the
-same rules, so a call with a wrapped `--cwd` is refused.
+same rules, so a call with a wrapped `--cwd` is refused. That command starts in
+`cwd`. Thus, for such a call, the tool also checks the project folder of the
+server.
 
 Without the setting, each of the three tools returns a tool error that names
 the variable. The `gsd-tools` command line does not read the variable. A
