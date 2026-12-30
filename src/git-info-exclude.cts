@@ -9,11 +9,9 @@
  * Best-effort by contract: never throws. Ignoring is optional, so no failure
  * here (no git, read-only `.git`, odd path) may perturb the caller.
  *
- * #7891: git is never read through a bare repository found from the folder. A clone
- * can plant one (`.planning/HEAD`, `objects/`, `refs/`) and link its `info/exclude`
- * to any file, and the append would write there. An `info/exclude` that the user
- * links in a normal repository stays in use: a clone cannot carry `.git/` contents,
- * and refusing it would leave every file of the callers in `git status`.
+ * #7891: git is never read through a bare repository found from the folder: a clone
+ * can plant one and link its `info/exclude` to any file. A link the user makes in a
+ * normal repository stays in use (a clone cannot carry `.git/` contents).
  */
 
 import fs from 'node:fs';
