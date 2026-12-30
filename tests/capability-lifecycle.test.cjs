@@ -3224,14 +3224,78 @@ test('#7971: an update asks for consent when the host is not the recorded one', 
   assert.strictEqual(record().reviewerHost, 'http://first.test:1');
   assert.strictEqual((await update('2.0.0', { consentGranted: true })).status, 'upgraded');
   assert.strictEqual(record().reviewerHost, 'http://second.test:2');
+});
 
-  // A record from before the host was stored does not ask for this reason.
-  consentMod.recordProjectConsent({
-    gsdHome: home, projectRoot: dir, id: 'moved-lane', integrity: 'sha512-2.0.0',
-    disclosureSignature: 'x', contentHash: installedContentHash(dir, 'moved-lane'),
+// #7971: an update does not activate a bundle that this machine has no consent for.
+const projectUpdate = (dir, home, cap, extra) => lifecycle.upgradeCapability(`./${cap.id}`, {
+  runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home,
+  _resolve: fakeResolve(cap, { integrity: `sha512-${cap.version}` }), ...extra,
+});
+const consentRecords = (home) => consentMod.readConsentStore(home).records;
+
+/** A project that got its installed bundle with its files: a ledger entry, and no consent record. */
+async function clonedProject(cap) {
+  const dir = fs.realpathSync(runtime());
+  await lifecycle.installCapability(`./${cap.id}`, {
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, _resolve: fakeResolve(cap),
   });
-  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://third.test:3'));
-  assert.strictEqual((await update('3.0.0')).status, 'upgraded');
+  return dir;
+}
+
+test('#7971: a project update with no consent record for the installed bundle asks and changes nothing', async () => {
+  const dir = await clonedProject(execCap('clone', '1.0.0'));
+  const home = consentHome();
+  const ledger = JSON.stringify(readLedgerEntry(dir, 'clone'));
+  const asked = await projectUpdate(dir, home, execCap('clone', '1.0.0'));
+  assert.strictEqual(asked.status, 'aborted');
+  assert.strictEqual(asked.requiresConsent, true);
+  assert.strictEqual(capManifestVersion(dir, 'clone'), '1.0.0');
+  assert.strictEqual(JSON.stringify(readLedgerEntry(dir, 'clone')), ledger);
+  assert.deepStrictEqual(consentRecords(home), {});
+
+  assert.strictEqual((await projectUpdate(dir, home, execCap('clone', '2.0.0'), { consentGranted: true })).status, 'upgraded');
+  assert.strictEqual(
+    consentMod.hasProjectConsent({ gsdHome: home, projectRoot: dir, id: 'clone', contentHash: installedContentHash(dir, 'clone') }),
+    true,
+  );
+  // A valid record and the same manifest ask nothing.
+  assert.strictEqual((await projectUpdate(dir, home, execCap('clone', '2.0.0'))).status, 'upgraded');
+});
+
+test('#7971: a record for other bundle content, or a store that cannot be read, is no record', async () => {
+  const dir = await clonedProject(execCap('other', '1.0.0'));
+  const home = consentHome();
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'other', integrity: 'x', disclosureSignature: 'x', contentHash: 'f'.repeat(64),
+  });
+  assert.strictEqual((await projectUpdate(dir, home, execCap('other', '1.0.0'))).status, 'aborted');
+  fs.writeFileSync(consentMod.consentStorePath(home), '{ not json');
+  assert.strictEqual((await projectUpdate(dir, home, execCap('other', '1.0.0'))).status, 'aborted');
+});
+
+test('#7971: no record does not make an update ask with nothing executable, or in global scope', async () => {
+  const plain = await clonedProject(declarativeCap('plain'));
+  assert.strictEqual((await projectUpdate(plain, consentHome(), declarativeCap('plain', '2.0.0'))).status, 'upgraded');
+
+  const dir = await clonedProject(execCap('wide', '1.0.0'));
+  const home = consentHome();
+  assert.strictEqual((await projectUpdate(dir, home, execCap('wide', '2.0.0'), { scope: 'global' })).status, 'upgraded');
+  assert.deepStrictEqual(consentRecords(home), {});
+});
+
+test('#7971: a lane record with no host makes the update ask one time', async () => {
+  const dir = hostProject(hostConfig('http://first.test:1'));
+  const home = consentHome();
+  const cap = (version) => ({ ...hostLaneCap('old-lane'), version });
+  await hostInstall(dir, 'old-lane', { consentStoreDir: home, consentGranted: true });
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'old-lane', integrity: 'sha512-1.0.0',
+    disclosureSignature: 'x', contentHash: installedContentHash(dir, 'old-lane'),
+  });
+  assert.strictEqual((await projectUpdate(dir, home, cap('2.0.0'))).status, 'aborted');
+  assert.strictEqual((await projectUpdate(dir, home, cap('2.0.0'), { consentGranted: true })).status, 'upgraded');
+  assert.strictEqual(consentRecords(home)[`${dir}\0old-lane`].reviewerHost, 'http://first.test:1');
+  assert.strictEqual((await projectUpdate(dir, home, cap('3.0.0'))).status, 'upgraded');
 });
 
 test('#7971: a lane with no host at the consent stores a marker, and a later host asks again', async () => {
