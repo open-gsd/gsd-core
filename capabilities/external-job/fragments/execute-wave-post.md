@@ -25,9 +25,9 @@ half-state:
    SLURM_ADAPTER=""
    if [ -n "$_gsd_gr" ]; then
      _gsd_bin="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")"
-     [ -f "$_gsd_bin/../../scripts/slurm-adapter.cjs" ] && SLURM_ADAPTER="$_gsd_bin/../../scripts/slurm-adapter.cjs"
+     [ -f "$_gsd_bin/slurm-adapter.cjs" ] && SLURM_ADAPTER="$_gsd_bin/slurm-adapter.cjs"
    fi
-   [ -n "$SLURM_ADAPTER" ] || { echo "ERROR: slurm-adapter.cjs not found in the scripts folder of the install that holds gsd_run: the job was not submitted" >&2; exit 1; }
+   [ -n "$SLURM_ADAPTER" ] || { echo "ERROR: slurm-adapter.cjs not found beside gsd_run: the job was not submitted" >&2; exit 1; }
    # gsd-resolve-lib end
    node "$SLURM_ADAPTER" submit \
      --plan <plan_id> --phase <phase> \
