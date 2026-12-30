@@ -88,7 +88,7 @@ The lint reads blocks, not lines. A block is a paragraph, a list item or a headi
 
 ### Code and excluded paths
 
-The lint does not read code as prose. Code is a fenced block, also a fence in a list item or a blockquote. Code is also an indented block that follows a blank line or the start of the document, outside a list. `pi/package-agents/` is excluded, as the other generated mirrors are.
+The lint does not read code as prose. Code is a fenced block, and a line that is indented 4 columns or more beyond the content column of its container while no paragraph is open. The column is 0 outside a list. A fence in a list item also ends at the first line that is not blank and is indented less than the content column of that item. `pi/package-agents/` is excluded, as the other generated mirrors are.
 
 ### Word count
 
