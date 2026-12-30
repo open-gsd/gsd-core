@@ -108,9 +108,6 @@ function cliVerbs() {
  * Returns [] for every legitimate form. Pure — no filesystem access.
  */
 function findShimInvocations(line) {
-  // The canonical launcher's own single source of truth assigns the filename.
-  if (line.includes('_GSD_SHIM_NAME=')) return [];
-
   const found = [];
   let m;
   SHIM_RE.lastIndex = 0;
@@ -213,7 +210,6 @@ describe('#3809 — what counts as a bare shim invocation', () => {
   // Negative space: every legitimate way the filename appears in the tree today.
   // Each row is a real line; flagging any of them would be an over-broad fix.
   const LEGITIMATE = [
-    ['the launcher resolver assignment', `_GSD_SHIM_NAME="${SHIM}"; _GSD_RUNTIME_ROOT="\${RUNTIME_DIR:-$(pwd)}"`],
     ['a node-prefixed invocation', `  node <config-dir>/gsd-core/bin/${SHIM} restore-custom-files \\`],
     ['a quoted node-prefixed invocation', `node "$GSD_DIR/gsd-core/bin/${SHIM}" query commit`],
     ['a qualified path with no subcommand', `  "$PREFERRED_CONFIG_DIR/gsd-core/bin/${SHIM}" \\`],
