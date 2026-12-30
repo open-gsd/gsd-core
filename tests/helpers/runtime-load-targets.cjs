@@ -66,7 +66,8 @@ function isReference(parent, field, grandparent) {
 /**
  * @param {string} text - the module's source.
  * @param {string} file - the absolute path the module has.
- * @returns {{targets: {target: string, line: number}[], unresolved: {expression: string, line: number}[]}}
+ * @returns {{targets: {target: string, line: number, guarded: boolean}[], unresolved: {expression: string, line: number}[]}}
+ * `guarded` is true for a call inside a `try` block that has a `catch`, in the same function.
  */
 function collectLoadTargets(text, file) {
   const tree = parseModule(text);
@@ -105,6 +106,16 @@ function collectLoadTargets(text, file) {
       if (index !== -1) return { fn: node, index };
     }
     return null;
+  }
+
+  /** True inside a `try` block with a `catch`, with no function between the two. */
+  function isGuarded(call) {
+    for (let node = call; node; node = places.get(node).parent) {
+      if (isFunction(node)) return false;
+      const { parent, field } = places.get(node);
+      if (parent && parent.type === 'TryStatement' && field === 'block' && parent.handler) return true;
+    }
+    return false;
   }
 
   /** Wrapper name to the position of the parameter it loads. */
@@ -162,9 +173,9 @@ function collectLoadTargets(text, file) {
     if (value === null) {
       unresolved.push({ expression: argument ? text.slice(...argument.range) : '', line });
     } else if (path.isAbsolute(value)) {
-      targets.push({ target: value, line });
+      targets.push({ target: value, line, guarded: isGuarded(call) });
     } else if (value.startsWith('.')) {
-      targets.push({ target: path.resolve(dir, value), line });
+      targets.push({ target: path.resolve(dir, value), line, guarded: isGuarded(call) });
     }
   }
 

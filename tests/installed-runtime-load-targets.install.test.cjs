@@ -2,8 +2,16 @@
 
 /**
  * #7950: the installed runtime loads only what the installer installs.
- * `select-revert-commits` is run from a real local and global install, and each
- * load target of the runtime is compared with the install plan.
+ * `select-revert-commits` is run from a real local and global install.
+ *
+ * The load check reads each `.cjs` file below `gsd-core/bin` of this checkout,
+ * `scripts/changeset/cli.cjs`, and each installed `scripts/` module that those reach.
+ * A load is a `require`, or a wrapper of it in the same file. Each load whose path
+ * the text fixes as relative or absolute, targets below `gsd-core/` included, must
+ * be in the global install plan of each runtime, at the same path below the config
+ * directory as below the checkout. A load with a path that the text does not fix
+ * needs an exception. Not checked: local install plans, package names, file content,
+ * and the installed hooks, which are not walked (#7967).
  */
 
 const { describe, test } = require('node:test');
@@ -13,33 +21,40 @@ const path = require('node:path');
 const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { createTempDir, createTempGitProject, createCanonicalTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, createTempGitProject, cleanup } = require('./helpers.cjs');
 const { installFixtureTree } = require('./helpers/install-shared.cjs');
 const { ensureHooksDist } = require('./helpers/hooks-dist.cjs');
 const { collectLoadTargets, loadCandidates } = require('./helpers/runtime-load-targets.cjs');
+const { cellContext } = require('../scripts/gen-install-manifest.cjs');
 
 const ROOT = path.join(__dirname, '..');
 
 /** Scripts that a workflow runs (gsd-core/workflows/update.md), so no runtime module loads them. */
 const START_SCRIPTS = ['scripts/changeset/cli.cjs'];
 
+const PACKAGE_REASON = 'read for the version inside try/catch, with a fallback';
+const SENTINEL_LOADS = 'gsd-core/bin/gsd-tools.cjs -> hooks/lib/isolation-sentinel.js';
+
 /**
- * Targets outside `gsd-core/` that an install plan does not have to hold. An entry with
- * `runtimes` applies to those runtimes only: for each other runtime the file is necessary.
+ * Loads of a file that an install plan does not have to hold, keyed by the module
+ * and the file. An entry covers that number of loads, each inside `try` with a
+ * `catch`. An entry with `runtimes` applies to those runtimes only: for each other
+ * runtime the file is necessary.
  */
 const OPTIONAL_TARGETS = new Map([
-  ['package.json', { reason: 'read for the version inside try/catch, with a fallback' }],
-  ['hooks/lib/isolation-sentinel.js', {
-    reason: 'each load is inside try/catch; without the file no executor identity record is written, '
-      + 'and the legacy record has no executor types',
-    runtimes: ['cline', 'codex', 'copilot', 'kimi', 'kimi-code', 'pi', 'trae', 'windsurf', 'zcode'],
+  ['gsd-core/bin/lib/capability-command-router.cjs -> package.json', { loads: 1, reason: PACKAGE_REASON }],
+  ['gsd-core/bin/lib/mcp-server.cjs -> package.json', { loads: 1, reason: PACKAGE_REASON }],
+  [SENTINEL_LOADS, {
+    loads: 5,
+    reason: 'each load is inside try/catch; the file is not at the path that the module uses, '
+      + 'and for Codex and Kimi see #7969',
+    runtimes: ['cline', 'codex', 'copilot', 'kimi', 'pi', 'trae', 'windsurf', 'zcode'],
   }],
 ]);
 
-/** The optional targets of one runtime. */
-const optionalTargets = (runtime) => new Set([...OPTIONAL_TARGETS]
-  .filter(([, { runtimes }]) => !runtimes || runtimes.includes(runtime))
-  .map(([target]) => target));
+/** The exceptions of one runtime. */
+const optionalTargets = (runtime) => new Map([...OPTIONAL_TARGETS]
+  .filter(([, { runtimes }]) => !runtimes || runtimes.includes(runtime)));
 
 const VERSION_FALLBACK = 'package.json, read for the version inside try/catch, with a fallback';
 
@@ -144,52 +159,52 @@ function cjsFiles(dir) {
   });
 }
 
+const readCheckout = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const posix = (file) => file.split(path.sep).join('/');
+
 /**
- * Targets outside `gsd-core/` that are not in `installed`, for the modules in `start` and
- * each installed `scripts/` module that they reach.
+ * Load targets that are not in `installed` and that no exception covers, for the
+ * modules in `start` and each installed `scripts/` module that they reach.
+ * `stale` holds each exception with fewer such loads than it covers.
  *
- * @param {{start: string[], installed: Set<string>, optional: Set<string>, read: (rel: string) => string}} options
+ * @param {{start: string[], installed: Set<string>, optional: Map<string, {loads: number}>,
+ *   read: (rel: string) => string}} options
  */
 function missingTargets({ start, installed, optional, read }) {
   const missing = [];
   const unresolved = [];
+  const covered = new Map();
   // A set also visits what is added to it during the walk.
   const reached = new Set(start);
   for (const rel of reached) {
     const found = collectLoadTargets(read(rel), path.join(ROOT, rel));
-    for (const { target, line } of found.targets) {
-      const relative = loadCandidates(target).map((c) => path.relative(ROOT, c).split(path.sep).join('/'));
-      if (relative[0].startsWith('gsd-core/')) continue;
+    for (const { target, line, guarded } of found.targets) {
+      const relative = loadCandidates(target).map((c) => posix(path.relative(ROOT, c)));
       const hit = relative.find((c) => installed.has(c));
       if (hit) {
         if (/^scripts\/.*\.c?js$/.test(hit)) reached.add(hit);
-      } else if (!relative.some((c) => optional.has(c))) {
-        missing.push(`${rel}:${line} -> ${relative[0]}`);
+        continue;
       }
+      const key = `${rel} -> ${relative[0]}`;
+      const loads = (covered.get(key) ?? 0) + 1;
+      if (guarded && loads <= (optional.get(key)?.loads ?? 0)) covered.set(key, loads);
+      else missing.push(`${rel}:${line} -> ${relative[0]}`);
     }
     // Without the line number, so that an exception survives an edit above the load.
     for (const { expression } of found.unresolved) unresolved.push(`${rel} require(${expression})`);
   }
-  return { missing, unresolved };
+  const stale = [...optional.keys()].filter((key) => (covered.get(key) ?? 0) < optional.get(key).loads).sort();
+  return { missing, stale, unresolved };
 }
 
-/** The global install plan of a runtime, as paths below its config directory. */
+/** The global install plan that the manifest generator makes, as paths below the config directory. */
 function installPlan(t, runtime) {
-  const home = createCanonicalTempDir('gsd-7950-plan-');
-  t.after(() => cleanup(home));
-  const configDir = path.join(home, '.config-dir');
+  const { context } = cellContext(runtime, 'global');
   const { createInstallPlan } = require('../gsd-core/bin/lib/install-file-plan.cjs');
-  const { files, cleanupDirs } = createInstallPlan({
-    runtime,
-    scope: 'global',
-    configDir,
-    projectDir: home,
-    homeDir: home,
-    hooksHomeDir: path.join(home, '.hooks-home'),
-    packageRoot: ROOT,
-  });
+  const { files, cleanupDirs } = createInstallPlan(context);
   t.after(() => cleanupDirs.forEach((dir) => cleanup(dir)));
-  return new Set(files.map((file) => path.relative(configDir, file.dest).split(path.sep).join('/')));
+  const configDir = path.resolve(context.configDir);
+  return new Set(files.map((file) => posix(path.relative(configDir, file.dest))));
 }
 
 describe('#7950 load targets of the installed runtime', () => {
@@ -198,15 +213,19 @@ describe('#7950 load targets of the installed runtime', () => {
     ensureHooksDist();
     const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
     const start = [
-      ...cjsFiles(path.join(ROOT, 'gsd-core', 'bin')).map((file) => path.relative(ROOT, file).split(path.sep).join('/')),
+      ...cjsFiles(path.join(ROOT, 'gsd-core', 'bin')).map((file) => posix(path.relative(ROOT, file))),
       ...START_SCRIPTS,
     ];
     // A registry or a walk that yields nothing must fail here, not pass below.
     assert.ok(Object.keys(runtimes).includes('claude'));
     assert.ok(start.includes('gsd-core/bin/lib/undo-commit-selection.cjs'));
 
-    const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
     const missing = [];
+    const staleOptional = [];
+    // A runtime that the registry does not have is walked by nothing.
+    for (const [key, { runtimes: listed = [] }] of OPTIONAL_TARGETS) {
+      staleOptional.push(...listed.filter((id) => !Object.hasOwn(runtimes, id)).map((id) => `${id}: ${key}`));
+    }
     // Each walk reads the same files again, so a load counts once: the most that one walk saw.
     const unresolved = new Map();
     for (const runtime of Object.keys(runtimes)) {
@@ -214,16 +233,17 @@ describe('#7950 load targets of the installed runtime', () => {
       for (const rel of START_SCRIPTS) {
         if (!installed.has(rel)) missing.push(`${runtime}: ${rel} is not installed`);
       }
-      const found = missingTargets({ start, installed, optional: optionalTargets(runtime), read });
+      const found = missingTargets({ start, installed, optional: optionalTargets(runtime), read: readCheckout });
       missing.push(...found.missing.map((entry) => `${runtime}: ${entry}`));
+      staleOptional.push(...found.stale.map((key) => `${runtime}: ${key}`));
       for (const [key, loads] of countByKey(found.unresolved)) {
         unresolved.set(key, Math.max(loads, unresolved.get(key) ?? 0));
       }
     }
 
     assert.deepEqual(
-      { missing, ...compareUnresolved(unresolved, UNRESOLVED_EXCEPTIONS) },
-      { missing: [], unlisted: [], stale: [] },
+      { missing, staleOptional, ...compareUnresolved(unresolved, UNRESOLVED_EXCEPTIONS) },
+      { missing: [], staleOptional: [], unlisted: [], stale: [] },
     );
   });
 
@@ -243,7 +263,7 @@ describe('#7950 load targets of the installed runtime', () => {
     const result = missingTargets({
       start: ['gsd-core/bin/lib/made-up.cjs'],
       installed: new Set(['scripts/present.cjs']),
-      optional: optionalTargets('claude'),
+      optional: new Map(),
       read: (rel) => (rel === 'scripts/present.cjs' ? '' : text),
     });
 
@@ -252,7 +272,10 @@ describe('#7950 load targets of the installed runtime', () => {
         'gsd-core/bin/lib/made-up.cjs:3 -> scripts/absent/literal.cjs',
         'gsd-core/bin/lib/made-up.cjs:4 -> scripts/absent/joined.cjs',
         'gsd-core/bin/lib/made-up.cjs:5 -> scripts/absent/through-local.cjs',
+        'gsd-core/bin/lib/made-up.cjs:7 -> gsd-core/bin/lib/sibling.cjs',
+        'gsd-core/bin/lib/made-up.cjs:8 -> package.json',
       ],
+      stale: [],
       unresolved: ['gsd-core/bin/lib/made-up.cjs require(process.env.SOMEWHERE)'],
     });
   });
@@ -261,7 +284,7 @@ describe('#7950 load targets of the installed runtime', () => {
   const reportFor = (lines) => missingTargets({
     start: ['gsd-core/bin/made-up.cjs'],
     installed: new Set(),
-    optional: new Set(),
+    optional: new Map(),
     read: () => lines.join('\n'),
   });
 
@@ -281,6 +304,7 @@ describe('#7950 load targets of the installed runtime', () => {
         'gsd-core/bin/made-up.cjs:3 -> scripts/absent/wrapped.cjs',
         'gsd-core/bin/made-up.cjs:4 -> scripts/absent/twice-wrapped.cjs',
       ],
+      stale: [],
       unresolved: [
         'gsd-core/bin/made-up.cjs require(process.env.SOMEWHERE)',
         'gsd-core/bin/made-up.cjs require(passed)',
@@ -304,7 +328,7 @@ describe('#7950 load targets of the installed runtime', () => {
     const { missing } = missingTargets({
       start: ['gsd-core/bin/made-up.cjs'],
       installed: new Set(['scripts/present.cjs']),
-      optional: new Set(),
+      optional: new Map(),
       read: () => "require('../../scripts/present');",
     });
 
@@ -333,8 +357,57 @@ describe('#7950 load targets of the installed runtime', () => {
   });
 
   test('the sentinel is optional only for the runtimes that do not install it', () => {
-    assert.ok(optionalTargets('codex').has('hooks/lib/isolation-sentinel.js'));
-    assert.ok(!optionalTargets('claude').has('hooks/lib/isolation-sentinel.js'));
+    assert.ok(optionalTargets('codex').has(SENTINEL_LOADS));
+    assert.ok(!optionalTargets('claude').has(SENTINEL_LOADS));
+    assert.ok(!optionalTargets('kimi-code').has(SENTINEL_LOADS));
+  });
+
+  const KEY = 'gsd-core/bin/made-up.cjs -> hooks/lib/absent.js';
+  const walkMadeUp = (lines, installed = []) => missingTargets({
+    start: ['gsd-core/bin/made-up.cjs'],
+    installed: new Set(installed),
+    optional: new Map([[KEY, { loads: 1 }]]),
+    read: () => lines.join('\n'),
+  });
+
+  test('an exception covers its number of loads, each inside try with a catch', () => {
+    const load = "require('../../hooks/lib/absent.js')";
+    const { missing, stale } = walkMadeUp([
+      `${load};`,
+      `try { ${load}; } catch {}`,
+      `try { ${load}; } catch {}`,
+      `try { ${load}; } finally {}`,
+      `try {} catch { ${load}; }`,
+      `try { later(() => ${load}); } catch {}`,
+    ]);
+
+    assert.deepEqual(missing, [1, 3, 4, 5, 6].map((line) => `gsd-core/bin/made-up.cjs:${line} -> hooks/lib/absent.js`));
+    assert.deepEqual(stale, []);
+  });
+
+  test('an exception that the walk does not use is reported', () => {
+    const lines = ["try { require('../../hooks/lib/absent.js'); } catch {}"];
+
+    assert.deepEqual(walkMadeUp(lines, ['hooks/lib/absent.js']).stale, [KEY]);
+    assert.deepEqual(walkMadeUp([]).stale, [KEY]);
+  });
+
+  test('a kimi-code plan without the sentinel is reported', (t) => {
+    ensureHooksDist();
+    const installed = installPlan(t, 'kimi-code');
+    assert.ok(installed.delete('hooks/lib/isolation-sentinel.js'), 'the plan holds the sentinel');
+
+    const { missing } = missingTargets({
+      start: ['gsd-core/bin/gsd-tools.cjs'],
+      installed,
+      optional: optionalTargets('kimi-code'),
+      read: readCheckout,
+    });
+
+    assert.deepEqual(
+      missing.map((entry) => entry.replace(/:\d+ /, ' ')),
+      Array(5).fill(SENTINEL_LOADS),
+    );
   });
 
   test('a target that only a second module reaches is reported', () => {
@@ -347,7 +420,7 @@ describe('#7950 load targets of the installed runtime', () => {
     const { missing } = missingTargets({
       start: ['gsd-core/bin/made-up.cjs'],
       installed: new Set(['scripts/first.cjs', 'scripts/unreached.cjs']),
-      optional: new Set(),
+      optional: new Map(),
       read: (rel) => modules[rel],
     });
 
