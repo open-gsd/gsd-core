@@ -229,6 +229,31 @@ function criticalStoppedAt(usedPct) {
 }
 
 /**
+ * Whether `state record-session` would end on a refused session pointer (#7975). Nobody reads the output of that
+ * detached command, so the same read runs here first: it writes its error to stderr, then throws. A library that
+ * cannot be loaded refuses nothing.
+ */
+function sessionPointerRefused(cwd) {
+  if (process.env.GSD_WORKSTREAM) return false;
+  let store;
+  let projects;
+  try {
+    const { ensureRuntimeBuild } = require('../gsd-core/bin/ensure-runtime-build.cjs');
+    ensureRuntimeBuild();
+    store = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+    projects = require('../gsd-core/bin/lib/project-context.cjs');
+  } catch {
+    return false;
+  }
+  try {
+    store.peekActiveWorkstream(projects.resolveProjectContext(cwd));
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * The autopause view the message needs, `{ enabled, threshold_used_pct }`, or null when autopause is off, unreadable or
  * unavailable (#4846 Phase 4). Read only when a message is about to be emitted, and never allowed to break the hook.
  */
@@ -568,7 +593,7 @@ const handleStdinEnd = () => {
     // doesn't block the hook or the agent. Fires ONCE per CRITICAL session,
     // guarded by warnData.criticalRecorded to prevent repeated overwrites
     // of the "crash moment" record on every debounce cycle.
-    if (isCritical && isGsdActive && !warnData.criticalRecorded) {
+    if (isCritical && isGsdActive && !warnData.criticalRecorded && !sessionPointerRefused(cwd)) {
       try {
         // Runtime-agnostic path: this hook lives at <runtime-config>/hooks/
         // and gsd-tools.cjs lives at <runtime-config>/gsd-core/bin/.
