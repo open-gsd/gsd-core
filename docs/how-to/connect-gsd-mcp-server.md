@@ -197,12 +197,12 @@ rather than a real marker.
   path relative to `cwd` such as `.planning/STATE.md`. Absolute paths elsewhere,
   `..` segments and symlinks that leave `.planning/` are rejected. An ENOENT means
   the file inside `.planning/` does not exist yet.
-- **A tool says that the `.planning` folder is a link to a folder outside the
+- **A tool says that `.planning` is a link to a folder outside the
   project** — set `GSD_MCP_PLANNING_STORE` as
   [A planning store outside the project](#a-planning-store-outside-the-project)
-  shows. If the variable is set, make sure that it is the full path of the folder
-  that `.planning` links to, and that the folder is there. Then start the server
-  again.
+  shows. If the variable is set, examine its value. It must be the full path of
+  the folder that `.planning` links to, and that folder must be there. Then start
+  the server again.
 - **The host lists no GSD tools** — confirm the server starts in isolation:
   `npx @opengsd/gsd-core gsd-mcp-server` then send an `initialize` request on
   stdin; it writes a `protocolVersion` response and exits on EOF.
