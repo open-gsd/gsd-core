@@ -695,7 +695,7 @@ describe('lint-ste #7903: diff text and default mode', () => {
     git('add', '-A');
     git('commit', '-q', '-m', 'base');
     git('checkout', '-q', '-b', 'work');
-    fs.rmSync(path.join(root, 't.md'));
+    fs.unlinkSync(path.join(root, 't.md'));
     fs.writeFileSync(path.join(root, 't.md'), 'We utilize it.\n');
     git('add', '-A');
     git('commit', '-q', '-m', 'change');
