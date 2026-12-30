@@ -227,7 +227,7 @@ A reviewer lane is an **executable-surface disclosure class**. The other classes
 
 Be clear-eyed about what that buys, because your users are trusting your judgment as much as the mechanism. ADR-2782 D5 says it plainly: disclosure and host pinning make the channel *"visible, pinned, and revocable — it does not make it safe"*, and consent-at-install is a **weaker gate for a standing egress channel than for a hook**. A user consents once; your lane thereafter receives review data each time it runs. A per-run prompt was considered and rejected as consent fatigue. Design your lane as if that single consent is the only one you will ever get, because it is.
 
-Three consequences you should design for:
+Consequences you should design for:
 
 - **Your `args` are signature-bound, not just your binary.** Changing `binary`, `args`, `hostConfigKey`, `promptChannel`, or `handler` in a new version re-triggers consent on update. Changing `reviewsSection` or `timeoutFloorMs` does not — a cosmetic prompt is how users learn to click through.
 - **Do not assume an `openai-http` lane's host is pinned.** GSD blocks a request to a different host only if it finds the host recorded at consent. A global install does not create that record. Set `defaultHost` to the endpoint you intend to use. An update asks for consent when the host is not the host in the record. `path` must start with one `/`, and the character after it cannot be `/` or `\`.
