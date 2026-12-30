@@ -147,7 +147,6 @@ Read package.json, configs, build files. Write `stack.json`. Then patch its time
 ```bash
 gsd_run intel patch-meta .planning/intel/stack.json
 ```
-(This bootstrap runs once per fresh shell; later `gsd_run intel patch-meta ...` calls in Steps 3-6 reuse the same block — repeat it verbatim if invoking in a new Bash call.)
 
 ### Step 3: File Graph
 Glob source files (`**/*.ts`, `**/*.js`, `**/*.py`, etc., excluding node_modules/dist/build). Read key files (entry points, configs, core modules) for imports/exports. Write `file-roles.json`. Then patch timestamp: `gsd_run intel patch-meta .planning/intel/file-roles.json`.

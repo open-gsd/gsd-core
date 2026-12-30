@@ -185,7 +185,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `gap-analysis` | [CLI-TOOLS.md#planning-estimates-and-project-checks](../CLI-TOOLS.md#planning-estimates-and-project-checks) | Reference | 2/2 | — |
 | `generate-claude-md` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 3/3 | — |
 | `generate-claude-profile` | [CLI-TOOLS.md#session-profiling](../CLI-TOOLS.md#session-profiling) | Reference | 3/3 | — |
-| `generate-dev-preferences` | [CLI-TOOLS.md#session-profiling](../CLI-TOOLS.md#session-profiling) | Reference | 3/3 | — |
+| `generate-dev-preferences` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 3/3 | — |
 | `generate-slug` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `git.base-branch` | [CLI-TOOLS.md#planning-estimates-and-project-checks](../CLI-TOOLS.md#planning-estimates-and-project-checks) | Reference | 1/1 | — |
 | `graphify.build` | [CLI-TOOLS.md#graphify](../CLI-TOOLS.md#graphify) | Reference | n/a | — |

@@ -4,7 +4,7 @@ title: Capability Management Command
 group: v1.43.0 Features
 ---
 
-**Command:** `gsd_exec capability install | update` and `gsd capability remove | list | outdated | disable | enable`
+**Command:** `gsd_exec capability install | update` and `gsd_run capability remove | list | outdated | disable | enable`
 
 **Purpose:** The user-facing CLI for the ADR-1244 capability ecosystem — install, upgrade, remove, list, check for updates, and toggle GSD capabilities (first-party and third-party overlays) from a registry / git / npm / tarball / local source. Wires the Phase-3/4 lifecycle library (source resolver, install ledger, trust gate) to a command users actually run.
 

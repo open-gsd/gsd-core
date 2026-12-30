@@ -3030,6 +3030,7 @@ With `features.global_learnings: true`, phase completion runs the extraction for
 - REQ-CMDPATH-01: `claude_md_path` defaults to `./.claude/CLAUDE.md` (a valid project-scoped memory location; changed from `./CLAUDE.md` in v1.5 per [#1098](https://github.com/open-gsd/gsd-core/issues/1098) so generated content does not pollute a hand-crafted repo-root `CLAUDE.md`)
 - REQ-CMDPATH-02: Profile generation commands read the path from config and write to the specified location
 - REQ-CMDPATH-03: Relative paths are resolved from the project root
+- REQ-CMDPATH-06: `gsd_run` accepts any `.md` file in the project; a different place needs `gsd_exec`
 - REQ-CMDPATH-04: `generate-claude-md` never overwrites an existing instruction file that lacks GSD section markers (a hand-crafted file) unless `--force` is passed
 - REQ-CMDPATH-05: The generated file states that the text between its `GSD:` start and end marker comments is generated and gets replaced, so project text goes outside them
 
@@ -3824,7 +3825,7 @@ A `test`-tier prohibition may carry an optional, fail-closed `check` descriptor 
 
 ### 147. Capability Management Command
 
-**Command:** `gsd_exec capability install | update` and `gsd capability remove | list | outdated | disable | enable`
+**Command:** `gsd_exec capability install | update` and `gsd_run capability remove | list | outdated | disable | enable`
 
 **Purpose:** The user-facing CLI for the ADR-1244 capability ecosystem — install, upgrade, remove, list, check for updates, and toggle GSD capabilities (first-party and third-party overlays) from a registry / git / npm / tarball / local source. Wires the Phase-3/4 lifecycle library (source resolver, install ledger, trust gate) to a command users actually run.
 

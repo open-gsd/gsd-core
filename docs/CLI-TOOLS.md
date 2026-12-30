@@ -35,16 +35,17 @@ A launcher refuses a verb of the other launcher. It runs nothing, exits `2`, and
 
 The build gates, the test gates and `check predicate` run a command, so Claude Code asks for permission for each of them.
 
-`gsd_run` and `gsd-tools` also write only where GSD writes. A call that names a different place runs nothing, exits `2` with the reason `wrong_launcher`, and prints the `gsd_exec` call. `gsd_exec` accepts each of these verbs with each path. The list of permitted places is in [Where `gsd_run` writes](explanation/security-model.md#where-gsd_run-writes).
+`gsd_run` and `gsd-tools` also write only where GSD writes. A call that names a different place exits `2` with the reason `wrong_launcher`, and prints the `gsd_exec` call. It writes nothing at that place. `gsd_exec` accepts each of these verbs with each path. The list of permitted places is in [Where `gsd_run` writes](explanation/security-model.md#where-gsd_run-writes).
 
 | Verbs | Places that `gsd_run` accepts |
 | ----- | ----------------------------- |
 | `frontmatter set`, `frontmatter merge`, `intel patch-meta`, `prompt-budget --output-prompt` and `--output-metadata`, `review-lane invoke` and `dispatch-step --run-dir`, the `--manifest` of the worktree verbs | the `.planning` folder or the temporary folder |
-| `generate-claude-md`, `generate-claude-profile`, `generate-dev-preferences` (`--output`) | the same, or the project instruction file |
+| `generate-dev-preferences` (`--output`) | the same, or the project instruction file |
+| `generate-claude-md`, `generate-claude-profile` (`--output`, or `claude_md_path`) | the same, or any `.md` file in the project |
 | `write-profile` (`--output`, `--profile-path`) | the same, or the user profile file in a configuration folder |
 | `worktree create --path`, `worktree worker-record` and `worker-complete --path` | below `.claude/worktrees` of the project, or the temporary folder |
 | `capability set`, `enable`, `disable`, `effort sync`, `restore-custom-files` (`--config-dir`) | a configuration folder that the installer computes, or the temporary folder. `restore-custom-files` does not restore a settings file. |
-| `from-gsd2 --path` | a root whose `.planning` folder is in that root |
+| `from-gsd2 --path` | a root whose `.planning` folder is in that root or is a planning store, as for `--cwd`. The command writes fixed names below `<folder>/.planning`. |
 | `commit-docs-guard enable` and `disable`, `worktree set-baseref` | none: use `gsd_exec` |
 
 **Global flags (CJS):**

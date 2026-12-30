@@ -404,20 +404,49 @@ command line or from `.planning/config.json`. `gsd_run` checks that place before
 it writes. These places are permitted:
 
 - the `.planning` folder of the project;
-- the temporary folder;
+- the temporary folders;
 - the project instruction file, such as `CLAUDE.md`, for the verbs that write it;
+- each `.md` file in the project, for `generate-claude-md` and
+  `generate-claude-profile`;
 - `.claude/worktrees` in the project, for the worktree verbs;
 - a runtime configuration folder that the installer computes, for `--config-dir`;
 - the user profile file in that folder, for `write-profile`;
 - the fixed graph snapshot file beside the configured graph.
+
+The temporary folders are the folders that the system defines: `/tmp` and
+`/var/tmp`, on macOS the temporary folder of the user below `/var/folders`, and
+on Windows `AppData\Local\Temp` in the user profile. A folder that only
+`TMPDIR`, `TEMP` or `TMP` names counts too, but not when it holds a home folder.
+
+A home folder, or a folder that holds one, is not a project for the `.md` rule.
+The exact name of the instruction file is permitted there too, because
+`generate-claude-md --global` writes that file.
+
+`.planning` can be a link to a planning store outside the project. `gsd_run`
+accepts the store only when it holds `PROJECT.md`, `STATE.md` or `ROADMAP.md`.
+It refuses a store that also holds a project manifest, such as `package.json`,
+and a store that holds a home folder or the project. A new store that is empty
+has none of these files, so `gsd_run` refuses it. Make the first file in the
+store with `gsd_exec`, or write it yourself. A folder that is not a planning
+store, but holds one of the three files and no manifest, passes this check.
+
+`from-gsd2 --path <folder>` writes fixed names below `<folder>/.planning`.
+`gsd_run` accepts each folder whose `.planning` is in that folder or is a
+planning store, as it does for `--cwd`.
 
 For a place that the caller names, `gsd_run` refuses a `.git` folder, a settings
 file of the runtime, and the `hooks`, `agents`, `commands` and `skills` folders
 of the runtime. It follows each link before the decision, and it refuses a link
 that does not resolve and a path with `..`. It also refuses
 `commit-docs-guard enable` and `disable` and `worktree set-baseref`, because they
-write a git hook or a settings file. The refusal writes nothing and names the
-`gsd_exec` command. `gsd_exec` accepts the same command with each path.
+write a git hook or a settings file. The refusal names the full path that was
+checked and the `gsd_exec` command. `gsd_exec` accepts the same command with
+each path.
+
+The check of the named places runs before the command does its work. A command
+also checks each file that it writes, makes or renames, so that a link in the
+project does not take a write outside the permitted places. That check can stop
+a command after it wrote other files.
 
 Verbs with their own fixed files keep them. For example, `effort sync` writes
 the agent files of GSD in the configuration folder.
@@ -426,7 +455,11 @@ the agent files of GSD in the configuration folder.
 
 - `git`, which runs the hooks and reads the configuration of your repository.
   `gsd_run` sets `safe.bareRepository=explicit`, so a folder of ordinary files
-  that looks like a bare repository is not used as one.
+  that looks like a bare repository is not used as one. Git before 2.38 does not
+  read that setting. `gsd_run` also sets `core.fsmonitor=false`, which those
+  versions obey, so such a folder cannot start a file system monitor. With those
+  versions, a command that commits or merges there can still run the hooks of
+  that folder.
 - the reviewer command-line tools of the review lanes.
 - `graphify` and `python3`.
 - the resolver program of a capability that you installed.

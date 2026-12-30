@@ -31,8 +31,9 @@ command line without a prompt. No rule names `gsd_exec`, so Claude Code asks you
 before each command that runs a program or changes what GSD installed:
 `run-with-timeout`, `check predicate`, `check prohibition-enforcement`,
 `capability install` and `capability update`. No rule names `gsd-tools`, because
-an install puts no program with that name on `PATH`. `gsd_run` also writes only
-where GSD writes. See
+an install puts no program with that name on `PATH`. `gsd_run` also checks each
+place that it writes to. It is not a sandbox for the programs that it starts,
+such as `git`. See
 [Where `gsd_run` writes](security-model.md#where-gsd_run-writes). The installer
 does not change your `deny` and `ask` rules, and a `deny` rule wins.
 
