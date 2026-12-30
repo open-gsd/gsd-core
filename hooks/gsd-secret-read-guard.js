@@ -228,6 +228,15 @@
 //   re-reading the template after each edit, the flow the issue asks for.
 //   (3) A file inside a git submodule cannot be exempted: the submodule's
 //   `.git` is a file the reader does not follow.)
+//   Program names and options (#7978): every check reads one name per program
+//   (canonicalName: the last path segment, any case, `.exe`; `.cmd` / `.bat`
+//   for package runners and container runtimes; the `g` names of GNU tools;
+//   `bfs` for find). The value of `file -f`, `-m` or `-M` is a read operand.
+//   A `sort` exemption holds only with options that write and start nothing.
+//   A find action word that joins a protected name's start or end to `{}` is
+//   a read. A second xargs takes the piped words as a shell does. An operand
+//   or input redirect with an echo or printf `$( )` or backtick span is
+//   judged with what the span prints.
 //   Git (#5045, #5492): scanGitInvocation scans what a git command line runs
 //   — the command-valued `-c` keys, the alias it invokes (with the words
 //   after it, through other aliases, bounded by alias hops rather than
