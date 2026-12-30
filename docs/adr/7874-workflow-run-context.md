@@ -49,7 +49,7 @@ One store stays where it is: `src/quick-batch.cts` owns `BATCH.json` ([ADR-1239]
 | `run end --run <id>` | Ends the run and removes its files (D5). |
 
 1. **Arguments are data.** The module splits them itself, and no shell expands them. The characters of the text decide how a workflow passes it:
-   - A text of only letters, digits, spaces and the characters `. _ = / : -` stands after `--`. The shell gives these no special meaning. `3 --wave 2` is an example. This is one plain command.
+   - A text of only letters, digits, spaces and the characters `. _ = / : -` stands after `--`. No word starts with `=`, because zsh replaces such a word. With this rule, no shell changes the text. `3 --wave 2` is an example. This is one plain command.
    - Each other text goes through a quoted heredoc. Its end line has a part that the model chooses new for each call and that does not occur in the text. A fixed end line, as `quick-batch parse-args --stdin` has today, lets a text that contains it run commands.
 2. **The grammar is a typed table with one entry for each workflow.** Each flag declares its type, its default, its conflicts, and `onResume: 'keep' | 'drop'`. The type makes `onResume` mandatory, so a new flag without it does not compile.
 3. **A wrong argument stops the run before a record exists.** This applies to an unknown flag, a flag without a value, and a conflict. A workflow that takes free text declares it, and the text is kept as it is.
