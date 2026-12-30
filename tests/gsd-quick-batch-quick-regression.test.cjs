@@ -133,6 +133,15 @@ function isQuickIdOwnerLine(file, sign, body) {
   return file === 'src/quick-batch.cts' && (sign === '+' ? QUICK_ID_OWNER_ADDED_6533 : QUICK_ID_OWNER_REMOVED_6533).has(body);
 }
 
+// #6533: the shell block in planner-wave.md starts at column 0, because its heredoc lines do. Inside the list item those
+// lines ended the fence, so Markdown read the rest of the block as prose. Moving the two fence markers is not quick-batch
+// phase work: a marker counts only in that file, and only when the diff has the same marker on both sides.
+const PLANNER_WAVE_6533 = 'gsd-core/workflows/quick-batch/steps/planner-wave.md';
+function isPlannerWaveFenceMoveLine(file, body, addedBodies, removedBodies) {
+  return file === PLANNER_WAVE_6533 && (body === '```bash' || body === '```')
+    && addedBodies.has(body) && removedBodies.has(body);
+}
+
 // #5861: the scoped-planning-path sweep replaces every root `.planning/` literal in a shell
 // fence or prose line with the scope-resolved root (`PLANNING_ROOT` from `planning.inspect`,
 // `{planning_root}` in prose, `${STATE_PATH}`/`init` placeholders), so a project or workstream
@@ -452,6 +461,7 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (isRenderContextSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isScopedPlanningSweepLine(line[0], body, addedBodies)) return false;
     if (isQuickIdOwnerLine(file, line[0], body)) return false;
+    if (isPlannerWaveFenceMoveLine(file, body, addedBodies, removedBodies)) return false;
     if (isRunKeyedRecordSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
     if (isReadFirstReportSweepLine(file, line[0], body)) return false;
     if (isShellBindingSweepLine(file, line[0], body)) return false;
@@ -639,6 +649,19 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
         assert.equal(isQuickIdOwnerLine('src/quick-batch-dispatch.cts', sign, body), false, `other file: ${body}`);
       }
     }
+  });
+
+  test('the #6533 fence carve-out accepts only a fence marker moved within planner-wave.md', () => {
+    const both = new Set(['```bash', '```', 'Run the planner once.']);
+    for (const marker of ['```bash', '```']) {
+      assert.equal(isPlannerWaveFenceMoveLine(PLANNER_WAVE_6533, marker, both, both), true, marker);
+      // A marker on one side only is a new or a removed block, not a move.
+      assert.equal(isPlannerWaveFenceMoveLine(PLANNER_WAVE_6533, marker, both, new Set()), false, `added: ${marker}`);
+      assert.equal(isPlannerWaveFenceMoveLine(PLANNER_WAVE_6533, marker, new Set(), both), false, `removed: ${marker}`);
+      assert.equal(isPlannerWaveFenceMoveLine('gsd-core/workflows/quick-batch.md', marker, both, both), false, `other file: ${marker}`);
+    }
+    // Any other moved line is still quick-batch work.
+    assert.equal(isPlannerWaveFenceMoveLine(PLANNER_WAVE_6533, 'Run the planner once.', both, both), false);
   });
 
   test('positive control: the #5830 TASK_TITLE carve-out exempts only its own lines', () => {
