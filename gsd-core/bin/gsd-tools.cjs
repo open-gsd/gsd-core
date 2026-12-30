@@ -6395,6 +6395,13 @@ function main(commandStartedAt = Date.now()) {
   // Optional workstream override for parallel milestone work.
   // Priority: --ws flag > GSD_WORKSTREAM env var > session/shared pointer > null.
   let workstreamContext = null;
+  // #7975: help, usage, a version flag and runtime-identity read no project, so they read no session
+  // pointer. The value of --default is not a flag.
+  const noProjectFlags = [...GLOBAL_FLAGS.helpTokens, ...GLOBAL_FLAGS.rejectedTokens];
+  const readsNoProject = args.length === 0
+    || args[args[0] === 'query' ? 1 : 0] === 'runtime-identity'
+    // eslint-disable-next-line local/named-args-spec-from-registry -- only skips the value of a global flag declared in GLOBAL_FLAGS
+    || args.some((arg, i) => noProjectFlags.includes(arg) && args[i - 1] !== '--default');
   try {
     // #3579 root-cause fix: this bootstrap resolution only decides whether to
     // populate GSD_WORKSTREAM env for downstream routing — it is a check, not
@@ -6410,12 +6417,6 @@ function main(commandStartedAt = Date.now()) {
     // calling adapter.clear(); self-heal still happens, exactly once, at
     // whichever call site actually consumes the workstream for real.
     // #6898: the workstream store takes the resolved context, so the pointer is read from the project root from any subdirectory.
-    // #7975: help, usage, a version flag and runtime-identity read no project, so they read no session
-    // pointer. The value of --default is not a flag.
-    const noProjectFlags = [...GLOBAL_FLAGS.helpTokens, ...GLOBAL_FLAGS.rejectedTokens];
-    const readsNoProject = args.length === 0
-      || args[args[0] === 'query' ? 1 : 0] === 'runtime-identity'
-      || args.some((arg, i) => noProjectFlags.includes(arg) && args[i - 1] !== '--default');
     workstreamContext = resolveActiveWorkstream(ctx, args, process.env, {
       getStored: readsNoProject ? () => null : peekActiveWorkstream,
     });
