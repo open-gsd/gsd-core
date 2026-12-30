@@ -1053,7 +1053,7 @@ describe('the batch 11 contracts hold on the real files, and fail when a contrac
     const SPIES_LIST = [
       ['version check', 'check-latest-version.cjs'],
       ['custom-file detection', 'detect-custom-files --config-dir'],
-      ['resolved installer', 'npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core "$RUNTIME_FLAG"'],
+      ['resolved installer', 'node "$PKG_DIR/node_modules/@opengsd/gsd-core/bin/install.js" "$RUNTIME_FLAG"'],
       ['update-cache removal', 'rm -f "$HOME/.cache/gsd/gsd-update-check"'],
       ['restore apply', 'restore-custom-files --config-dir "$GSD_DIR" --apply'],
       ['patch check', 'check_local_patches'],
@@ -1078,7 +1078,7 @@ describe('the batch 11 contracts hold on the real files, and fail when a contrac
     // Controls.
     passes('a ~/.claude/ path with a trailing slash is not bare', UPDATE, append('see ~/.claude/gsd and $HOME/.claude/x'), 'update-workflow');
     passes('npx -y @opengsd/gsd-core@ followed by a blank is not the stale form', UPDATE, append('npx -y @opengsd/gsd-core@ x'), 'update-workflow');
-    passes('a tag-parameterized install outside run_update does not change its count', UPDATE, append('npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core'), 'update-workflow');
+    passes('a tag-parameterized install outside run_update does not change its count', UPDATE, append('npm install --workspaces=false --ignore-scripts --no-audit --no-fund "@opengsd/gsd-core@$TAG"'), 'update-workflow');
     passes('an unguarded sketch probe in a text fence is not scanned', PLAN_PHASE, append('```text\nX=$(ls ./.claude/skills/sketch-findings-*/SKILL.md)\n```'), 'plan-phase-ui-redirect');
     passes('an unguarded probe in a bash block that never closes is not scanned', 'gsd-core/workflows/new-project.md', append('```bash\nX=$(ls ./.claude/skills/sketch-findings-*/SKILL.md)'), 'plan-phase-ui-redirect');
     passes('a probe line of another skill path is not a findings probe', 'gsd-core/workflows/new-project.md', append('```bash\nX=$(ls ./.claude/skills/other/SKILL.md)\n```'), 'plan-phase-ui-redirect');
@@ -1247,12 +1247,9 @@ describe('the batch 11 contracts hold on the real files, and fail when a contrac
           (s) => [update.bareClaudePaths(s), s.match(/(?:~|\$HOME)\/\.claude(?!\/)/g) || []]);
         agrees('stale npx forms', fc.oneof(strings(['npx -y @opengsd/gsd-core@', 'latest', '1.0', ' ', '\n', '\r', '\t', 'x'], 8), chain(['npx -y @opengsd/gsd-core@', 'latest'], blanks)),
           (s) => [update.staleNpxForms(s), s.match(/npx -y @opengsd\/gsd-core@\S+[^\r\n]*/g) || []]);
-        agrees('resolved installs', fc.oneof(strings(['npx -y --package=@opengsd/gsd-core@', ' -- gsd-core', 'latest', '@"$TAG"', ' ', '\n', '\t', 'x', '  --'], 8),
-          chain(['npx -y --package=@opengsd/gsd-core@', 'latest', ' -- gsd-core'], ['', ' ', '\t'])),
-        (s) => [update.robustInstalls(s), (s.match(/npx -y --package=@opengsd\/gsd-core@\S+ -- gsd-core/g) || []).length]);
-        const tagged = 'npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core';
-        agrees('tagged installs', strings([tagged, 'npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-cor', ' ', 'x', '\n'], 6),
-          (s) => [update.countOf(s, tagged), (s.match(/npx -y --package=@opengsd\/gsd-core@"\$TAG" -- gsd-core/g) || []).length]);
+        const tagged = 'npm install "@opengsd/gsd-core@$TAG"';
+        agrees('tagged installs', strings([tagged, 'npm install "@opengsd/gsd-core@$TA', ' ', 'x', '\n'], 6),
+          (s) => [update.countOf(s, tagged), (s.match(/npm install "@opengsd\/gsd-core@\$TAG"/g) || []).length]);
       });
 
       test('property: the update-workflow clause walks agree with the patterns they replaced', () => {
