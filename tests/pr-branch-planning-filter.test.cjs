@@ -226,6 +226,15 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       assert.deepStrictEqual(forbiddenPaths(files, strictOpts), ['.planning/phases.md']);
     });
 
+    test('#7975: a .planning/tmp/ path does not reach the PR branch in either mode', () => {
+      const files = ['.planning/tmp/gsd-release-map-v1.0/release-map.json'];
+      for (const strict of [false, true]) {
+        const opts = { ...readWorkflow(), strict };
+        assert.deepStrictEqual(forbiddenPaths(files, opts), files);
+        assert.strictEqual(classifyCommit(files, opts), 'exclude');
+      }
+    });
+
     test('13: BOUNDARY [.planning/phases/x.md] forbidden in both modes', () => {
       const files = ['.planning/phases/x.md'];
       assert.deepStrictEqual(forbiddenPaths(files, defaultOpts), ['.planning/phases/x.md']);
