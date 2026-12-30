@@ -684,7 +684,7 @@ const updateSame = (dir, extra) => lifecycle.upgradeCapability('./e', {
 });
 
 /** A consent record for the bundle of `e` that is on disk now, from `source`. */
-function recordConsentFor(dir, home, source = './e') {
+function recordConsentFor(dir, home, source = path.resolve('./e')) {
   require('../gsd-core/bin/lib/capability-consent.cjs').recordProjectConsent({
     gsdHome: home, projectRoot: fs.realpathSync(dir), id: 'e', integrity: '', disclosureSignature: 's',
     contentHash: installedContentHash(dir, 'e'), source,
@@ -716,8 +716,24 @@ const updateFrom = (spec, extra) => lifecycle.upgradeCapability(spec, {
 test('install, project scope: the consent record holds the source', async () => {
   const { dir, home } = await accepted();
 
-  assert.strictEqual(recordOf(home, dir).source, './e');
+  assert.strictEqual(recordOf(home, dir).source, path.resolve('./e'));
+  assert.strictEqual(readLedgerEntry(dir, 'e').source, './e', 'the ledger keeps the text as given');
 });
+
+// The same text names another folder when the call is made elsewhere. The same folder is a control.
+for (const [from, moved, status] of [['another folder', true, 'aborted'], ['the same folder', false, 'upgraded']]) {
+  test(`upgrade, project scope: the accepted relative source, from ${from}: ${status}`, async (t) => {
+    const { dir, home } = await accepted();
+    const cwd = process.cwd();
+    t.after(() => process.chdir(cwd));
+    if (moved) process.chdir(runtime());
+
+    const res = await updateFrom('./e', { runtimeDir: dir, scope: 'project', consentStoreDir: home });
+
+    assert.strictEqual(res.status, status);
+    if (moved) assert.strictEqual(res.source, path.resolve('./e'));
+  });
+}
 
 test('upgrade, project scope: a source other than the accepted one asks, and nothing changes', async () => {
   const { dir, home } = await accepted();
@@ -726,7 +742,7 @@ test('upgrade, project scope: a source other than the accepted one asks, and not
   const res = await updateFrom('./other', { runtimeDir: dir, scope: 'project', consentStoreDir: home });
 
   assert.strictEqual(res.status, 'aborted');
-  assert.strictEqual(res.source, './other');
+  assert.strictEqual(res.source, path.resolve('./other'));
   assert.strictEqual(res.sourceAccepted, false);
   assert.deepStrictEqual([treeOf(dir), treeOf(home)], before);
 });
@@ -738,7 +754,7 @@ test('upgrade, project scope: the accepted source is updated without a question'
   const res = await updateFrom('./e', { runtimeDir: dir, scope: 'project', consentStoreDir: home });
 
   assert.strictEqual(res.status, 'upgraded');
-  assert.strictEqual(recordOf(home, dir).source, './e');
+  assert.strictEqual(recordOf(home, dir).source, path.resolve('./e'));
 });
 
 test('upgrade, project scope: a record without a source asks once, and the next record holds it', async () => {
@@ -749,7 +765,7 @@ test('upgrade, project scope: a record without a source asks once, and the next 
 
   assert.strictEqual((await updateFrom('./e', opts)).status, 'aborted');
   assert.strictEqual((await updateFrom('./e', { ...opts, consentGranted: true })).status, 'upgraded');
-  assert.strictEqual(recordOf(home, dir).source, './e');
+  assert.strictEqual(recordOf(home, dir).source, path.resolve('./e'));
 });
 
 // Control.
