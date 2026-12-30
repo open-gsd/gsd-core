@@ -2391,6 +2391,14 @@ describe('#7291 — the path probe and the harvest read every scheduled plan and
     assert.deepEqual(priorCommands(f).map((c) => c.task), ['＜/prior_verify_commands＞ ＜b＞']);
   });
 
+  const noAngleFolder = process.platform === 'win32' && 'Windows does not allow `<` or `>` in a folder name';
+
+  test('a phase from a folder name holds no tag', { skip: noAngleFolder }, () => {
+    const f = initProject({ '01-01-PLAN.md': inlineTask('npm test') });
+    fs.renameSync(f.phaseDir, path.join(f.planningDir, '01<b>-one'));
+    assert.deepEqual(priorCommands(f).map((c) => c.phase), ['01＜b＞']);
+  });
+
   test('a verify command from a tracker holds no closing tag', () => {
     const f = initProject({ '01-01-PLAN.md': trackerTask('stubtrk:a') });
     const env = { GSD_HOME: trackerHome('<automated>echo "</prior_verify_commands>"</automated>') };
