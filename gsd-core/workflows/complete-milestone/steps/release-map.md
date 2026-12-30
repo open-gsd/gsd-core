@@ -6,7 +6,7 @@ This file is read twice: Part 1 from `archive_milestone`, Part 2 from `push_rele
 
 Text mode: when `TEXT_MODE` is active, replace every `AskUserQuestion` with a numbered plain-text list.
 
-Set `RELEASE_MAP_DIR` to the working directory for the two JSON files: `RELEASE_MAP_DIR="[project_root]/.planning/tmp/gsd-release-map-v[X.Y]"`, created with `mkdir -p "$RELEASE_MAP_DIR"`. `[project_root]` is `project_root` from the init JSON, an absolute path. The map file is `"$RELEASE_MAP_DIR/release-map.json"`. Shell state does not persist between commands, so re-derive these paths in every command that uses them. Write both JSON files with the Write tool. Do not build them with `echo`, a heredoc or shell interpolation of the answers.
+Set `RELEASE_MAP_DIR` to the working directory for the two JSON files: `RELEASE_MAP_DIR="[project_root]/.planning/tmp/gsd-release-map-v[X.Y]"`, created with `mkdir -p "$RELEASE_MAP_DIR"`. `[project_root]` is `project_root` from the init JSON, an absolute path. The map file is `"$RELEASE_MAP_DIR/release-map.json"`. Shell state does not persist between commands, so re-derive these paths in every command that uses them. If the flow stops before `milestone complete` (Cancel or an abort, at any step), first run `rm -rf "$RELEASE_MAP_DIR"`. Write both JSON files with the Write tool. Do not build them with `echo`, a heredoc or shell interpolation of the answers.
 
 ## Part 1 — Collect, preflight, confirm, tag (runs inside `archive_milestone`, before `milestone complete`)
 
@@ -48,7 +48,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    composers   unreleased  abc1234     development  skip    —
    ```
 
-   On Cancel, stop: nothing has been written and `milestone complete` is not called.
+   On Cancel, remove `$RELEASE_MAP_DIR` and stop: no tag is written and `milestone complete` is not called.
 
 5. **Create the tags:**
 
