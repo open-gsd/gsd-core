@@ -587,6 +587,8 @@ function makeGitProject(t) {
   fs.mkdirSync(store);
   fs.mkdirSync(sub, { recursive: true });
   fs.writeFileSync(path.join(store, 'config.json'), STORE_CONFIG);
+  // `gsd_run` takes a linked folder for a planning store only when it holds a planning file (#7875).
+  fs.writeFileSync(path.join(store, 'STATE.md'), '# State\n');
   return { base, repo, store, sub };
 }
 

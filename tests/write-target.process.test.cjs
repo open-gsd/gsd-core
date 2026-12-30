@@ -337,7 +337,10 @@ describe('#7875 a target outside the allowed places', () => {
     const plan = path.join(phase, '01-01-PLAN.md');
     fs.symlinkSync(path.join(box.outside, 'missing.md'), plan);
     const call = ['template', 'fill', 'plan', '--phase', '1'];
-    assertRefused(run(box, call), 'template fill');
+    // The verb has no declared target, so the write itself is refused, and that is no usage error.
+    const refused = run(box, call);
+    assert.equal(refused.exitCode, 1, refused.stdout);
+    assert.ok(refused.stderr.includes('gsd_exec template fill plan --phase 1'), refused.stderr);
     assert.equal(fs.lstatSync(plan).isSymbolicLink(), true);
     assertRan(box, call, EXEC);
     assert.equal(fs.lstatSync(plan).isFile(), true);
