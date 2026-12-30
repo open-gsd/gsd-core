@@ -320,6 +320,22 @@ function isInlineCallSweepLine(sign, body, addedBodies, removedBodies) {
     : [...addedBodies].some((added) => swept(body, added));
 }
 
+// #7875: an install writes the launcher path for the launcher names only, so every shipped text
+// runs `gsd_run`, not the bare `gsd-tools` name. That is the repository-wide call-site contract,
+// not #3676 quick-batch phase work. A line counts only when the diff pairs it with its twin that
+// differs in the name and nothing else, so any OTHER edit still trips row 48.
+const BARE_CALL_7875 = 'gsd-tools query ';
+const LAUNCHER_CALL_7875 = 'gsd_run query ';
+function isLauncherNameSweepLine(sign, body, addedBodies, removedBodies) {
+  if (sign === '+' && body.includes(LAUNCHER_CALL_7875)) {
+    return removedBodies.has(body.split(LAUNCHER_CALL_7875).join(BARE_CALL_7875));
+  }
+  if (sign === '-' && body.includes(BARE_CALL_7875)) {
+    return addedBodies.has(body.split(BARE_CALL_7875).join(LAUNCHER_CALL_7875));
+  }
+  return false;
+}
+
 /**
  * Does this path's diff say anything beyond the shared response-language
  * directive (#2529)?
@@ -406,6 +422,7 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
+    if (isLauncherNameSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (body === '' || body === INLINE_RESPONSE_LANGUAGE_DIRECTIVE) return false;
     if (looksLikeLauncherPreambleLine(body)) return false;
     // #4780 fourth mechanical-sweep carve-out: the labeled-arguments sweep adds
@@ -554,6 +571,18 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     assert.equal(isRenewHeldSweepLine('+', edited, new Set([edited]), removed), false);
     // An ordinary quick line is untouched by this carve-out.
     assert.equal(isRenewHeldSweepLine('+', 'Run the planner once.', new Set(['Run the planner once.']), removed), false);
+  });
+
+  test('positive control: the #7875 launcher-name carve-out accepts the renamed call and nothing else', () => {
+    const before = 'INIT=$(gsd-tools query init.quick)';
+    const after = 'INIT=$(gsd_run query init.quick)';
+    const added = new Set([after]);
+    const removed = new Set([before]);
+    assert.equal(isLauncherNameSweepLine('+', after, added, removed), true);
+    assert.equal(isLauncherNameSweepLine('-', before, added, removed), true);
+    assert.equal(isLauncherNameSweepLine('+', after, added, new Set()), false);
+    const edited = after.replace('init.quick', 'init.phase-op');
+    assert.equal(isLauncherNameSweepLine('+', edited, new Set([edited]), removed), false);
   });
 
   test('positive control: the #5830 TASK_TITLE carve-out exempts only its own lines', () => {
