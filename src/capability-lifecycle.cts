@@ -469,11 +469,9 @@ function symlinkBlocked(
  * final component (a symlinked target is unlinked as a link, never followed into a recursive rm).
  *
  * Residual: a parent-chain symlink swapped in the window between the realpath check and the rm is a
- * classic TOCTOU. It is out of threat model here — both the ledger and runtimeDir are the user's own
- * trusted config tree, so an attacker who can tamper the ledger and win that race already has write
- * access to delete these files directly (no privilege boundary is crossed). The mutation lock also
- * serializes GSD's own operations, and the realpath check defeats the realistic persistent-symlink
- * vector.
+ * classic TOCTOU. The mutation lock serializes GSD's own operations. This function bounds a path to
+ * runtimeDir and no narrower: the ledger of a project is a file of the repository, so a caller that
+ * takes paths from it also bounds them to the folder of the capability, reached without a link.
  */
 function safeRmUnder(runtimeDir: string, rel: string): boolean {
   if (typeof rel !== 'string' || !rel) return false;
@@ -1500,6 +1498,35 @@ interface RemoveResult {
   consentRevokeWarning?: string;
 }
 
+/** The answer of `linkInStore`, for the data folder of a capability. */
+function linkInData(runtimeDir: string, id: string): string | null {
+  const gsd = path.join(runtimeDir, '.gsd');
+  return [gsd, path.join(gsd, 'capability-data'), capDataDir(runtimeDir, id)].find((at) => {
+    try {
+      return fs.lstatSync(at).isSymbolicLink();
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      return code !== 'ENOENT' && code !== 'ENOTDIR';
+    }
+  }) ?? null;
+}
+
+/**
+ * Why a removal of `id` must not run, or null. The ledger of a project is a file of the repository.
+ * A removal deletes only what is below the folder of the capability itself, which is what an install
+ * records, and it reaches that folder without a link.
+ */
+function removalRefusal(runtimeDir: string, id: string, files: unknown, removeData: boolean | undefined): string | null {
+  const own = path.resolve(capDir(runtimeDir, id));
+  const foreign = (Array.isArray(files) ? files : [])
+    .filter((f) => typeof f === 'string' && tryWithinRootLexical(path.resolve(runtimeDir, f), own) === null);
+  if (path.dirname(own) !== path.resolve(capabilitiesRoot(runtimeDir)) || foreign.length > 0) {
+    return `the ledger entry names a place outside ${own}: ${foreign.join(', ') || id}. Nothing was removed.`;
+  }
+  const link = linkInStore(runtimeDir, id) ?? (removeData ? linkInData(runtimeDir, id) : null);
+  return link === null ? null : `${link} is a link or cannot be checked. Nothing was removed.`;
+}
+
 /**
  * Remove an installed capability: strip exactly its marker-owned shared-config entries, delete
  * exactly the ledger-recorded files, then drop the ledger entry (commit point). Idempotent.
@@ -1517,23 +1544,11 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
   } catch (err) {
     return { status: 'blocked', id, blockReasons: [(err as Error).message] };
   }
-  // #7875: both refusals come before the lock, so that a refused call changes nothing.
+  // #7875: each refusal comes before the lock, so that a refused call changes nothing.
   if (recorded && Object.prototype.hasOwnProperty.call(recorded.entries, id)) {
     const { files, sharedEdits } = recorded.entries[id];
-    // The ledger of a project is a file of the repository. A removal deletes only what is below the
-    // folder of the capability itself, which is what an install records.
-    const own = path.resolve(capDir(runtimeDir, id));
-    const foreign = (Array.isArray(files) ? files : [])
-      .filter((f) => typeof f === 'string' && tryWithinRootLexical(path.resolve(runtimeDir, f), own) === null);
-    if (path.dirname(own) !== path.resolve(capabilitiesRoot(runtimeDir)) || foreign.length > 0) {
-      return {
-        status: 'blocked',
-        id,
-        blockReasons: [
-          `the ledger entry names a place outside ${own}: ${foreign.join(', ') || id}. Nothing was removed.`,
-        ],
-      };
-    }
+    const refusal = removalRefusal(runtimeDir, id, files, removeData);
+    if (refusal !== null) return { status: 'blocked', id, blockReasons: [refusal] };
     // Under `gsd_run`, a removal that would change a runtime settings file ends here.
     stripCapabilitySharedEdits({ runtimeDir, capId: id, sharedEdits: Array.isArray(sharedEdits) ? sharedEdits : [], probe: true });
   }
@@ -1551,6 +1566,10 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
     }
     const entry = ledger && Object.prototype.hasOwnProperty.call(ledger.entries, id) ? ledger.entries[id] : null;
     if (!entry) return { status: 'not_installed', id };
+
+    // The ledger can have changed since the preflight: the entry that is acted on is checked.
+    const refusal = removalRefusal(runtimeDir, id, entry.files, removeData);
+    if (refusal !== null) return { status: 'blocked', id, blockReasons: [refusal] };
 
     // #5315: refuse a symlinked shared file before stripping or deleting anything.
     const symlinkRefusal = sharedFileSymlinkRefusal(
@@ -1782,6 +1801,8 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
           const entry = workingLedger.entries[id];
           const pending = entry._pending;
           if (!pending) continue;
+          const linked = linkInStore(runtimeDir, id);
+          if (linked !== null) throw new Error(`${linked} is a link or cannot be checked.`); // the intent stays
           // Candidate shared files: the intent's list UNION the entry's recorded files, so a
           // tampered/missing `sharedFiles` still cleans the genuinely-touched files (Codex R2 M5).
           const candidateFiles = Array.from(new Set([
