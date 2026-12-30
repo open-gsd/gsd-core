@@ -3603,10 +3603,7 @@ function findDataRowLine(sectionText: string, dataRowIndex: number): string | nu
 /** The lines of the FIRST GFM table in `sectionText` (header through its last pipe row), the table `findDataRowLine` addresses. */
 function firstTableLines(sectionText: string): string[] {
   const lines = sectionText.split(/\r?\n/);
-  const start = lines.findIndex((line) => {
-    const trimmed = line.trim();
-    return trimmed.startsWith('|') && trimmed.indexOf('|', 1) !== -1;
-  });
+  const start = lines.findIndex(isTableHeaderLine);
   if (start === -1) return [];
   let end = start;
   while (end < lines.length && lines[end].trim().startsWith('|')) end += 1;

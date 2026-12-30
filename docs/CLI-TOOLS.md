@@ -333,7 +333,7 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   `cutoff_phase` is then the interrupted run's and `keep_recent` the value given); with any other options it appends its whole prune, so
   rows may then appear twice but none is lost.
 - **Refusals (exit 1, nothing written).** `--keep-recent-quick` refuses while any
-  `.planning/quick-batches/*/BATCH.json` has a `pending` item, or whose manifest cannot be read (a FIFO, device or
+  `.planning/quick-batches/*/BATCH.json` has a `pending` item or cannot be read (a FIFO, device or
   directory there counts as unreadable and is never waited on) (`quick_batch_unfinished`), because a resumed batch
   treats a missing row as "not yet run". A `failed` or `blocked` item blocks it only while its row is already in
   STATE.md (a completion that wrote the row but not the item's `complete` status); `quick-batch resume --batch <id>`
@@ -343,7 +343,9 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   of losing a row) until the batch is finished, resumed or removed. It refuses as well when the Quick Tasks section is
   not a table GSD can address, or when a blank line or other text splits the table's rows, since the rows after the
   gap would not be counted (`quick_table_unrecognized`; `gsd-tools quick-tasks-migrate` converts a legacy table, and
-  removing the gap repairs a split one). `quick-tasks-append` still accepts a split table and adds its row below the
+  removing the gap repairs a split one). The same reason refuses the prune when a Quick Tasks table above the first
+  readable one cannot be read, for example because of a ragged row. The newest table stands on top, so the readable
+  one is an older milestone's. `quick-tasks-append` still accepts a split table and adds its row below the
   last one, so after the repair the rows stand in append order. A real run checks the batches and moves the rows while holding the planning
   lock that `quick-batch` holds when it writes a row or a manifest, so no batch starts or records a row in between; a
   `quick-batch` command waits for the prune.

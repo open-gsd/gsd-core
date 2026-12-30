@@ -1676,6 +1676,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
    * first mock back instead of the real function.
    */
   let beforeWrite = null;
+  const REAL_SEAMS = { localToday: realClock.localToday, platformWriteSync: scp.platformWriteSync };
   function captureAllArchiveWrites() {
     const realPws = scp.platformWriteSync;
     mock.method(scp, 'platformWriteSync', (target, content, ...rest) => {
@@ -1691,7 +1692,8 @@ describe('#6389: state prune --keep-recent-quick', () => {
     tmpDir = fs.realpathSync(createTempProject());
     statePath = path.join(tmpDir, '.planning', 'STATE.md');
     archivePath = path.join(tmpDir, '.planning', 'STATE-ARCHIVE.md');
-    mock.method(realClock, 'localToday', () => DAY);
+    today = DAY;
+    pinDay();
     archiveWrites = [];
     beforeWrite = null;
     captureAllArchiveWrites();
@@ -1740,8 +1742,13 @@ describe('#6389: state prune --keep-recent-quick', () => {
     stateLib._resetStateLockTestHooks();
     stateLib._resetStatePruneTestHooks();
     cleanup(tmpDir);
+    // A second mock of one method would put the first back here, for every later test of the file.
+    assert.strictEqual(realClock.localToday, REAL_SEAMS.localToday, 'the clock is the real one again');
+    assert.strictEqual(scp.platformWriteSync, REAL_SEAMS.platformWriteSync, 'the write seam is the real one again');
   });
-  function pinDay() { mock.method(realClock, 'localToday', () => DAY); }
+  /** The clock's day, read by its one mock: a test that needs another day sets this and never mocks the clock again. */
+  let today = DAY;
+  function pinDay() { mock.method(realClock, 'localToday', () => today); }
   /** Make writes to `target` fail with `code`; with `when`, only the writes whose content it accepts. */
   function failWritesTo(target, code, when = () => true) {
     beforeWrite = (p, content) => {
@@ -1941,6 +1948,47 @@ describe('#6389: state prune --keep-recent-quick', () => {
     ].join('\n'));
     assertLastArchiveWrite(QUICK_ONLY(1), [qs(rows(1, 2))]);
   });
+
+  // The live table on top cannot be read, so the first readable one is an older milestone's: its rows are not the oldest.
+  const OTHER_TABLE = ['| Area | Note |', '|---|---|', '| a | b |'];
+  for (const [label, live] of [
+    ['a ragged row', [HEADER, DELIM, row(1), '| 2 | new b | ragged |', row(3)]],
+    ['a row with an unescaped pipe', [HEADER, DELIM, row(1), '| 2 | a | b | 2026-12-02 | x | — |']],
+    ['no delimiter row', [HEADER, ...rows(1, 3)]],
+    ['a delimiter of another width', [HEADER, '|---|---|', ...rows(1, 3)]],
+    ['another table before it', [...OTHER_TABLE, '', HEADER, DELIM, ...rows(1, 3)]],
+  ]) {
+    test(`a live Quick Tasks table with ${label} above a readable (v1.0) one: refused, nothing written`, () => {
+      for (const eol of ['\n', '\r\n']) {
+        write(['# Session State', '', 'Phase: 8 of 10', '', '### Quick Tasks Completed (v1.1+)', '', ...live, '',
+          '### Quick Tasks Completed (v1.0)', '', HEADER, DELIM, ...rows(100, 102), ''].join(eol));
+        const before = fs.readFileSync(statePath);
+        for (const args of [['--keep-recent-quick', '1'], ['--keep-recent', '3', '--keep-recent-quick', '1'], ['--keep-recent-quick', '1', '--dry-run']]) {
+          const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
+          assert.strictEqual(result.exitCode, 1, `${args.join(' ')} must fail`);
+          assert.strictEqual(JSON.parse(result.error).reason, 'quick_table_unrecognized');
+          assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+          assert.strictEqual(archiveText(), null, 'no archive');
+        }
+      }
+    });
+  }
+
+  // Only a table above the one to prune can be the live one, and only a Quick Tasks header makes it one.
+  for (const [label, above, below] of [
+    ['a table of an unknown schema above', ['### Quick Tasks Completed (legacy)', '', ...OTHER_TABLE, ''], []],
+    ['prose only above', ['### Quick Tasks Completed (notes)', '', 'none yet', ''], []],
+    ['a ragged example in fenced code above', ['### Quick Tasks Completed (example)', '', '```', HEADER, DELIM, '| 1 | ragged |', '```', ''], []],
+    ['a ragged older table below', [], ['### Quick Tasks Completed (v1.0)', '', HEADER, DELIM, '| 1 | ragged |', '']],
+  ]) {
+    test(`${label} does not refuse the prune of the readable table`, () => {
+      const doc = (table) => ['# Session State', '', ...above, '### Quick Tasks Completed (v1.1+)', '', HEADER, DELIM, ...table, '', ...below].join('\n');
+      write(doc(rows(1, 3)));
+      run({ keepRecentQuick: 1 });
+      assert.strictEqual(body(), doc([row(3)]));
+      assertLastArchiveWrite(QUICK_ONLY(1), [qs(rows(1, 2))]);
+    });
+  }
 
   test('the with-status variant and quick-id rows move verbatim', () => {
     const h6 = '| # | Description | Date | Commit | Status | Directory |';
@@ -2296,9 +2344,9 @@ describe('#6389: state prune --keep-recent-quick', () => {
   test('a retry on a later day that extends the pending block keeps the block\'s date and records the wider cutoff', () => {
     const KILLED_ON = '2026-11-01';
     write(stateDoc({ table: rows(1, 30) }));
-    mock.method(realClock, 'localToday', () => KILLED_ON);
+    today = KILLED_ON;
     killedAfterArchive({ keepRecent: '3', keepRecentQuick: 20 }); // phase 8: cutoff 5, written on KILLED_ON
-    pinDay();
+    today = DAY;
     write(stateDoc({ phase: 11, decisions: [D1, D4, D7], table: rows(1, 30) }));
     const out = run({ keepRecent: '3', keepRecentQuick: 20 }); // DAY, phase 11: cutoff 8 adds D7 to the block
     assert.strictEqual(out.cutoff_phase, 8);

@@ -135,12 +135,12 @@ export function isDelimiterRow(cells: string[]): boolean {
 
 /**
  * True when `line` can be a table's header row: it starts with `|` and has a second `|` (whitespace around it
- * ignored). The ONE header test: `parseMarkdownTable` takes the first such line as the header, and every reader and
- * writer that locates a table (the Quick Tasks writers `appendQuickTaskRow`, `resetQuickTaskRows`,
- * `migrateQuickTasksTable` and `pruneQuickTaskRows`, the cell and row editors, phase.cts's row lookup) finds the
- * header with it too, so a one-pipe prose line before the table (`| note`, a lone `|`) is prose to all of them
- * (review of #6561). The Quick Tasks readers and writers ask it of the lines that are not hidden (`visibleLines`). Data rows are a different test: any line starting with `|` continues the table, so a one-pipe
- * line after the header is a ragged row, not the end of the table.
+ * ignored). The one header test of this module and of phase.cts: `parseMarkdownTable` takes the first such line as
+ * the header, and the Quick Tasks writers, the cell and row editors, the table scan (`scanTables`) and phase.cts's row
+ * lookup find a header with it too, so a one-pipe prose line before the table (`| note`, a lone `|`) is prose to all
+ * of them. The Quick Tasks readers and writers ask it of the lines that are not hidden (`visibleLines`). Data rows are
+ * a different test: any line starting with `|` continues the table, so a one-pipe line after the header is a ragged
+ * row, not the end of the table.
  */
 export function isTableHeaderLine(line: string): boolean {
   const trimmed = line.trim();
@@ -774,8 +774,7 @@ function visibleLines(sectionText: string): string[] {
  * suffixed sections all carry recognized schemas, this layer has no signal
  * for which milestone is active, so document order is the pinned tie-break.
  */
-function selectQuickTasksSection(stateContent: string): Section | null {
-  const sections = quickTasksSections(stateContent);
+function selectQuickTasksSection(stateContent: string, sections: Section[] = quickTasksSections(stateContent)): Section | null {
   return sections.find((section) => isQuickTasksTable(parseMarkdownTable(visibleLines(section.body).join('\n')))) ?? sections[0] ?? null;
 }
 
@@ -798,6 +797,10 @@ function quickTasksSections(stateContent: string): Section[] {
 
 const isQuickTasksTable = (parsed: Result<MarkdownTable>): boolean =>
   parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks';
+
+/** True when a visible line of the section is a Quick Tasks header, whether or not the table below it parses. */
+const holdsQuickTasksHeader = (section: Section): boolean =>
+  visibleLines(section.body).some((line) => isTableHeaderLine(line) && matchTableSchema(splitTableRow(line))?.id === 'QuickTasks');
 
 /**
  * #6389: the rows of every recognized Quick Tasks table, an older milestone's section included: what "this task's row
@@ -1227,15 +1230,15 @@ export function resetQuickTaskRows(
  * #6389 (`state prune --keep-recent-quick N`): keep the last `keepRecent` data rows of the Quick Tasks table (table
  * order = append order) and remove the older ones; `resetQuickTaskRows` keeps its clear-all contract. The table is
  * `appendQuickTaskRow`'s (`selectQuickTasksSection`), with its fail-loud posture and nothing modified on failure:
- * no section, which includes a document that is empty or only whitespace -> `QUICK_TASKS_SECTION_ABSENT` (the one
- * reason `pruneCore` treats as nothing to prune, so the empty case needs no second sentinel there); not a table, a
- * ragged row, or rows below a gap (`parseSplitTable`) -> `quick-tasks table: ...`; an unknown
- * header -> `unrecognized Quick Tasks schema (...)`; also non-string input or a `keepRecent` that is not a whole
- * number >= 0. Only the removed row lines leave the document: a row is its text plus its own `\r` (CRLF), and its
- * `\n` goes with it, except that an unterminated last line of the document goes alone so the line before keeps its
- * terminator. Header, delimiter, kept rows, EOLs and prose are untouched. Returns the new content (the same string
- * when nothing moves), the moved rows (`archived`), the header and delimiter lines (all split on `\n` only, `\r`
- * kept), the variant label and the number of rows kept.
+ * no section, also in an empty or whitespace-only document -> `QUICK_TASKS_SECTION_ABSENT` (`pruneCore` reads it as
+ * nothing to prune); not a table, a ragged row, or rows below a gap (`parseSplitTable`) -> `quick-tasks table: ...`,
+ * and so is an unreadable Quick Tasks table above the selected one, which is then an older milestone's (the newest
+ * stands on top) and does not hold the oldest live rows; an unknown header -> `unrecognized Quick Tasks schema (...)`;
+ * also non-string input or a `keepRecent` that is not a whole number >= 0. Only the removed row lines leave the
+ * document: a row is its text plus its own `\r` (CRLF), and its `\n` goes with it, except that an unterminated last
+ * line of the document goes alone so the line before keeps its terminator. Header, delimiter, kept rows, EOLs and prose
+ * are untouched. Returns the new content (the same string when nothing moves), the moved rows (`archived`), the header
+ * and delimiter lines (all split on `\n` only, `\r` kept), the variant label and the number of rows kept.
  */
 export function pruneQuickTaskRows(
   stateContent: string,
@@ -1253,9 +1256,18 @@ export function pruneQuickTaskRows(
     return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
 
-  const section = selectQuickTasksSection(stateContent);
+  const sections = quickTasksSections(stateContent);
+  const section = selectQuickTasksSection(stateContent, sections);
   if (!section) {
     return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
+  }
+  const passedOver = sections.slice(0, sections.indexOf(section)).find(holdsQuickTasksHeader);
+  if (passedOver) {
+    const unread = parseMarkdownTable(visibleLines(passedOver.body).join('\n'));
+    return {
+      ok: false,
+      reason: `quick-tasks table: the one under "${passedOver.heading.text}" cannot be read (${unread.ok ? 'another table stands before it' : unread.reason}), and the next readable one, under "${section.heading.text}", is not the newest`,
+    };
   }
   const parsed = parseSplitTable(section.body);
   if (!parsed.ok) {
@@ -1637,8 +1649,7 @@ function scanTables(text: string): TableScan {
   const tables: ScannedTable[] = [];
   for (let i = 0; i < lines.length; i++) {
     if (fenced[i]) continue;
-    const trimmed = lines[i].line.trim();
-    if (!trimmed.startsWith('|') || trimmed.indexOf('|', 1) === -1) continue;
+    if (!isTableHeaderLine(lines[i].line)) continue;
     const next = lines[i + 1];
     if (next === undefined || fenced[i + 1] || !next.line.trim().startsWith('|')) continue;
     const columns = splitTableRowRanges(lines[i].line, lines[i].start).map((r) => unescapeCellText(text.slice(r.start, r.end)));
