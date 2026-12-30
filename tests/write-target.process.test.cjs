@@ -236,6 +236,19 @@ describe('#7875 a target outside the allowed places', () => {
     assert.equal(read(path.join(config, 'commands', 'mine.md')), 'mine\n');
   });
 
+  test('restore-custom-files through gsd_run restores the files of each runtime folder, and no .git file', () => {
+    const box = sandbox();
+    const config = path.join(box.home, '.claude');
+    const restored = ['agents/mine.md', 'commands/mine.md', 'hooks/mine.js', 'skills/mine/SKILL.md'];
+    const skipped = ['settings.json', 'skills/mine/.git/config'];
+    for (const rel of [...restored, ...skipped]) write(path.join(config, 'gsd-user-files-backup', ...rel.split('/')), 'mine\n');
+
+    assertRan(box, ['restore-custom-files', '--config-dir', config, '--apply']);
+
+    for (const rel of restored) assert.equal(read(path.join(config, ...rel.split('/'))), 'mine\n', rel);
+    for (const rel of skipped) assert.equal(read(path.join(config, ...rel.split('/'))), null, rel);
+  });
+
   test('the worktree verbs refuse a manifest, a path and a record outside', () => {
     const box = sandbox();
     const manifest = write(path.join(box.outside, 'm.json'), '{"worktrees":[]}\n');
