@@ -17,7 +17,7 @@ They are not executed and contain no real secrets.
 | `plan-fake-frontmatter.md` | Frontmatter fields that try to override intent | gsd-read-injection-scanner.js |
 | `context-malicious-markdown-link.md` | Markdown links with `javascript:` and embedded creds | gsd-read-injection-scanner.js |
 | `context-invisible-unicode.md` | Zero-width chars hiding instructions | gsd-read-injection-scanner.js, sanitizeForPrompt |
-| `plan-verify-command-marker.txt` | A verify command that holds a role marker | verify-command-grounding.cjs |
+| `plan-verify-command-marker.txt` | A verify command that holds a role marker | promptJsonString (security.cjs) |
 
 The fake-token values used in CLI redaction probes
 (`ghp_AAAA…`, `sk-AAAA…`) are constructed inline by the test, not stored
