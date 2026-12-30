@@ -305,8 +305,10 @@ Apply these ASD-STE100 rules to all English Markdown prose:
 - Avoid Latin abbreviations such as `e.g.`, `i.e.`, `etc.`, and `vs.` in prose.
 - Replace prose arrow shorthand with explicit words.
 - Use approved STE vocabulary without slang, idioms, or colloquial phrases.
-- Limit descriptive sentences to 25 words (ASD-STE100 Rule 6.1) and target 20 words for procedural steps (Rule 5.1).
-- Use `<!-- ste-ignore: <reason> -->` only when a pinned contract requires an exact literal string.
+- Limit a sentence to 25 words (ASD-STE100 Rule 6.3). The maximum for a procedural step is 20 words (Rule 5.1). The lint reports this limit as a warning.
+- Do not use semicolons (Rule 8.1).
+- Count words as section 8 does: a code span, a quote, a number with its unit or a parenthesis group is one word ([ADR-7849](docs/adr/7849-asd-ste100-simplified-technical-english.md)).
+- Use `<!-- ste-ignore: <reason> -->` only when a pinned contract requires an exact literal string. At the end of a line, it covers each sentence with text on that line. On its own line, it covers the next block.
 
 CI validates STE compliance on every run through `scripts/lint-ste.cjs` (`npm run lint:ste`, included in `npm run lint:ci:checks`).
 

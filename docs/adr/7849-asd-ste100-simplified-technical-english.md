@@ -77,3 +77,49 @@ npm run lint:ste
 node --test tests/lint-ste.test.cjs
 node scripts/gen-adr-index.cjs --check
 ```
+
+## Amendment (2026-12-29): the lint follows section 8 of Issue 9 (#7903)
+
+This amendment replaces the rule list in section 4 and the statement about the approved word count.
+
+### Block reading
+
+The lint reads blocks, not lines. A block is a paragraph, a list item or a heading. A sentence that continues on the next line is one sentence. A blank line, a new list item, a heading, a table row, a fence, a tag line, an `@` include line, a thematic break and a hard line break end a block. In diff mode, a finding counts when one source line of its sentence changed.
+
+### Word count
+
+The count follows section 8 of Issue 9:
+
+- A vertical list: the introduction and each item are separate sentences (rule 8.4).
+- Text in parentheses is one word in its sentence. Its content is a separate sentence (rule 8.5). A group that is attached to a word, as in `test(s)`, adds no word.
+- A number, a number with a unit, an abbreviation, an identifier, quoted text and a code span are one word each (rule 8.6).
+- A hyphenated group is one word (rule 8.7).
+
+Titles, proper names and formulas count word by word, because a script cannot recognize them.
+
+### Rules
+
+| Rule | Severity | Basis |
+|---|---|---|
+| `ste/no-semicolon` | error | Rule 8.1 |
+| `ste/sentence-length` (25 words) | error | Rule 6.3 |
+| `ste/sentence-length-procedural` (20 words) | warning | Rule 5.1 |
+| `ste/no-contraction` | error | Rule 4.2 |
+| `ste/unapproved-word` | error | Rules 1.1 and 1.10 |
+| `ste/no-latin-abbrev` | error | Project rule. GR-6 is a recommendation, not a rule. |
+| `ste/no-prose-arrow` | error | Project rule. Issue 9 has no rule for arrows. |
+| `ste/untracked-ignore` | error | Project rule |
+
+The 20-word limit is a warning, because the script guesses the text type: it looks only at list items that start with a command verb. Quoted text has no contraction or semicolon findings. A warning does not change the exit code, and `--json` gives the severity of each finding.
+
+### Exit codes
+
+Exit 0 means no error. Exit 1 means one error or more. Exit 2 means a usage error, or a base ref that cannot be read, or a `git diff` that fails.
+
+### Scope of `ste-ignore`
+
+A comment with a reason at the end of a line covers each sentence that has text on that line, in full. A comment with a reason on its own line covers the next block.
+
+### Dictionary
+
+Issue 9 states 875 approved words, not 850. The project does not commit or ship STE dictionary data, or a word list that comes from it, without written permission from ASD.
