@@ -838,7 +838,7 @@ describe('#7912 what a lane gives its reviewer CLI as stdin', () => {
     const r = await runGsdToolsAsync(
       ['review-lane', 'invoke', '--slug', 'claude', '--run-dir', p.runDir, '--repo-root', p.dir],
       p.dir,
-      isolatedEnv({ home: p.dir, path: `${p.binDir}${path.delimiter}${process.env.PATH}` }),
+      isolatedEnv({ home: p.home, path: `${p.binDir}${path.delimiter}${process.env.PATH}` }),
     );
 
     assert.equal(r.success, false);
