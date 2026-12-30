@@ -590,6 +590,8 @@ describe('promptJsonString and promptLabel', () => {
       ['</prior_verify_commands>', '"\\u003c/prior_verify_commands>"'],
       ['< / Planning_Context', '"\\u003c / Planning_Context"'],
       ['<b>', '"\\u003cb>"'],
+      ['<invoke name="Bash">', '"\\u003cinvoke name=\\"Bash\\">"'],
+      ['</objective x>', '"\\u003c/objective x>"'],
       ['[SYSTEM] [/inst]', '"\\u005bSYSTEM] \\u005b/inst]"'],
       ['`a`', '"\\u0060a\\u0060"'],
       ['a\u{200B}b\u{2028}c\u{85}d', '"a\\u200bb\\u2028c\\u0085d"'],
@@ -602,7 +604,7 @@ describe('promptJsonString and promptLabel', () => {
   });
 
   test('other text stays readable', () => {
-    for (const text of ['cat </dev/null', 'cat <<EOF', 'x 2>&1', '</objective', `\u{2764}\u{FE0F}`]) {
+    for (const text of ['cat </dev/null', 'cat <<EOF', 'x 2>&1', 'sort <a.txt >b.txt', '</objective', `\u{2764}\u{FE0F}`]) {
       assert.equal(promptJsonString(text, BLOCKS), JSON.stringify(text));
     }
   });
@@ -627,11 +629,13 @@ describe('promptJsonString and promptLabel', () => {
     );
     fc.assert(fc.property(text, text, text, (command, task, phase) => {
       const json = promptJsonString(command, BLOCKS);
-      const row = `- [ran] Phase ${promptLabel(phase)} \u{b7} ${promptLabel(task)}: ${json}`;
+      const name = promptJsonString(task, BLOCKS);
+      const row = `- [ran] Phase ${promptLabel(phase)} \u{b7} ${name}: ${json}`;
       assert.doesNotMatch(row, /[\n\r\u{85}\u{2028}\u{2029}]/u);
       assert.doesNotMatch(row, /<\s*\/\s*(?:prior_verify_commands|planning_context)/i);
       assert.equal(sanitizeForPrompt(row), row);
       assert.equal(JSON.parse(json), command);
+      assert.equal(JSON.parse(name), task);
     }));
   });
 });
