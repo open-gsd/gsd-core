@@ -21,7 +21,7 @@ const { CLI_SURFACE, withoutIgnoredFlags } = require('../gsd-core/bin/lib/cli-su
 const { isFlagToken, parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
 const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
 const { fencedBlocks, shellFences, logicalLines, readFence } = require('./lib/shipped-markdown.cjs');
-const { tokenize, verbOfArgv } =require('./lib/shipped-command-scan.cjs');
+const { tokenize, verbOfArgv } = require('./lib/shipped-command-scan.cjs');
 const { BINDING_FORMS, MAX_PROSE_LINE, WORKSTREAM_SENTENCE } = require('./lib/shipped-bindings.cjs');
 
 const LAUNCHERS = new Set(['gsd_run', 'gsd-tools', 'gsd-tools.cjs']);
