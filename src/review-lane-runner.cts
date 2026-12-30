@@ -56,8 +56,9 @@ export interface RunnerDeps {
    * Bounded synchronous spawn. Production wires `child_process.spawnSync`.
    * `env` pairs are merged OVER the inherited environment for this one child (#2483) — an absent
    * `env` inherits unchanged, and the parent process environment is never mutated either way.
+   * `stdinPath` is the file the child reads as stdin; absent means an empty stdin (#7912).
    */
-  spawn: (binary: string, argv: string[], opts: { input?: string; timeoutMs: number; env?: Readonly<Record<string, string>> }) => SpawnOutcome;
+  spawn: (binary: string, argv: string[], opts: { stdinPath?: string; timeoutMs: number; env?: Readonly<Record<string, string>> }) => SpawnOutcome;
   /** Bounded HTTP POST/GET returning the RAW body — never pre-parsed, so errors stay diagnosable. */
   httpJson: (url: string, opts: { method: 'GET' | 'POST'; body?: string; timeoutMs: number; probe?: true /* no redirects; body '' unless readBody */; readBody?: true /* with probe: a 2xx body, size-capped */ }) =>
     Promise<{ ok: boolean; status: number; body: string; error?: string }>;
@@ -1625,7 +1626,7 @@ export async function runLane(
 }
 
 function runSpawnLane(plan: SpawnPlan, deps: RunnerDeps, repoRoot: string): LaneRunResult {
-  const input = plan.stdin && deps.exists(plan.stdin) ? deps.readFile(plan.stdin) : undefined;
+  const stdinPath = plan.stdin && deps.exists(plan.stdin) ? plan.stdin : undefined;
 
   const mark =
     plan.handler === 'antigravity'
@@ -1638,7 +1639,7 @@ function runSpawnLane(plan: SpawnPlan, deps: RunnerDeps, repoRoot: string): Lane
       : plan.argv;
 
   const out = deps.spawn(plan.binary, argv, {
-    input,
+    stdinPath,
     timeoutMs: plan.timeoutMs,
     ...(plan.env ? { env: plan.env } : {}),
   });

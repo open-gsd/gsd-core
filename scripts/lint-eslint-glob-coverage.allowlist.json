@@ -54,5 +54,21 @@
   {
     "path": "tests/fixtures/gate-evidence-typing/ok-unreadable-arm.cts",
     "reason": "Positive-control counterpart to the gate-evidence-typing bad-* must-not-compile fixtures (#5170): tsc compiles it clean; kept in the same exemption so the pair stays together."
+  },
+  {
+    "path": "tests/fixtures/router-cwd-typing/bad-cjs-router-without-cwd.cts",
+    "reason": "Deliberate MUST-NOT-COMPILE type-error fixture (#7891): a router or the audit logger called without the project folder is a compile error, and tests/cjs-command-router-adapter.test.cjs asserts tsc rejects it; type-aware linting would fail by design."
+  },
+  {
+    "path": "tests/fixtures/router-cwd-typing/bad-hub-router-without-cwd.cts",
+    "reason": "Deliberate MUST-NOT-COMPILE type-error fixture (#7891): a router or the audit logger called without the project folder is a compile error, and tests/cjs-command-router-adapter.test.cjs asserts tsc rejects it; type-aware linting would fail by design."
+  },
+  {
+    "path": "tests/fixtures/router-cwd-typing/bad-logger-without-cwd.cts",
+    "reason": "Deliberate MUST-NOT-COMPILE type-error fixture (#7891): a router or the audit logger called without the project folder is a compile error, and tests/cjs-command-router-adapter.test.cjs asserts tsc rejects it; type-aware linting would fail by design."
+  },
+  {
+    "path": "tests/fixtures/router-cwd-typing/ok-router-with-cwd.cts",
+    "reason": "Positive-control counterpart to the router-cwd-typing bad-* must-not-compile fixtures (#7891): tests/cjs-command-router-adapter.test.cjs asserts tsc compiles it clean; kept in the same exemption so the set stays together."
   }
 ]

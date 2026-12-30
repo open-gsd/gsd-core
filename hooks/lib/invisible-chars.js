@@ -11,7 +11,7 @@
 // tests/invisible-char-parity.test.cjs holds the two copies to string-equal patterns and to
 // identical output at the boundary of every range in either pattern.
 //
-// Staging: GSD_HOOK_LIB_FILES (bin/install.js) lists this file for the shared-bundle
+// Staging: GSD_HOOK_LIB_FILES (src/install-file-plan.cts) lists this file for the shared-bundle
 // runtimes; the Cursor stager discovers require('./lib/...') and the plugin path ships
 // hooks/lib/ wholesale. Keep this file free of the literal gsd-colon marker; the stager
 // rewrites it in staged hook content.

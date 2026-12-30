@@ -16,8 +16,7 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 
 <objective>
 Conduct a retroactive evaluation coverage audit of a completed AI phase.
-Checks whether the evaluation strategy from AI-SPEC.md was implemented.
-Produces EVAL-REVIEW.md with score, verdict, gaps, and remediation plan.
+This command checks whether the evaluation strategy from `AI-SPEC.md` was implemented and produces `EVAL-REVIEW.md` with a score, verdict, gaps, and remediation plan.
 </objective>
 
 <execution_context>
@@ -26,10 +25,9 @@ Produces EVAL-REVIEW.md with score, verdict, gaps, and remediation plan.
 </execution_context>
 
 <context>
-Phase: the `<arguments>` block — optional, defaults to last completed phase.
+Phase: see the `<arguments>` block (optional, defaults to the last completed phase).
 </context>
 
 <process>
-Execute end-to-end.
-Preserve all workflow gates.
+Execute the workflow end-to-end and preserve all workflow gates.
 </process>

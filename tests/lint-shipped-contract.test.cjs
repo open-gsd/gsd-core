@@ -949,6 +949,21 @@ describe('#6055 R4: what a child script and the block hand each other (matrix 2-
     assert.deepEqual(read('X=$2 gsd_run state'), []);
   });
 
+  test('#7825: env named by path gives its command the assignments, as env by name does', () => {
+    assert.deepEqual(read('/usr/bin/env X=1 bash -c \'echo "$X"\''), []);
+    assert.deepEqual(read('/usr/bin/env PHASE_ARG=$2 gsd_run state'), ['noncanonical_binding']);
+  });
+
+  test('#7825: a name taken from the caller and exported has a value in the child, as in the block', () => {
+    const part = 'gsd-core/workflows/a/steps/p.md';
+    const taken = (body) => ({ [part]: `From the caller: \`X\`.\n\n${fence(body)}` });
+    const loader = { 'gsd-core/workflows/a.md': `${fence('X=1')}Read and execute \`${part}\`.\n` };
+    const child = 'bash -c \'echo "$X"\'';
+    assert.deepEqual(r4({ ...taken(`export X\n${child}`), ...loader }), []);
+    assert.deepEqual(r4({ ...taken(child), ...loader }), [`${part}:4 X`], 'not exported');
+    assert.deepEqual(r4(taken(`export X\n${child}`)), [`${part}:5 X`], 'no loader');
+  });
+
   test('row 3: an export that ends, or stands in another child, gives the child nothing', () => {
     const child = "bash -c 'echo \"$X\"'";
     for (const body of [`export X=1\nexport -n X\n${child}`, `export X=1\ndeclare +x X\n${child}`,

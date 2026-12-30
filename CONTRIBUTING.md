@@ -290,7 +290,31 @@ If your PR adds, changes, deprecates, or removes user-visible behavior, you **mu
 
 ### Language policy
 
-All content in `docs/` and the root `README.md` **must be written in English**. English is the canonical source. The translated READMEs (`README.pt-BR.md`, `README.zh-CN.md`, `README.ja-JP.md`, `README.ko-KR.md`) are community-maintained translations and do not need to be updated by every PR.
+All English Markdown files in this repository must adhere to Simplified Technical English (STE). This includes documentation under `docs/`, root Markdown guides, workflows, agents, and skill or command definitions.
+
+**Normative standard:**
+
+- **Author:** Aerospace, Security and Defence Industries Association of Europe (ASD) / Simplified Technical English Maintenance Group (STEMG)
+- **Title:** *ASD-STE100 Simplified Technical English: Standard for Technical Documentation*
+- **Edition:** Issue 9, 15 January 2025, Brussels, Belgium
+- **Registration:** European Union Trade Mark No. 017966390 (https://www.asd-ste100.org/)
+
+Apply these ASD-STE100 rules to all English Markdown prose:
+
+- Use formal spellings and avoid contractions.
+- Avoid Latin abbreviations such as `e.g.`, `i.e.`, `etc.`, and `vs.` in prose.
+- Replace prose arrow shorthand with explicit words.
+- Use approved STE vocabulary without slang, idioms, or colloquial phrases.
+- Limit a sentence to 25 words (ASD-STE100 Rule 6.3). The maximum for a procedural step is 20 words (Rule 5.1). The lint reports this limit as a warning.
+- Do not use semicolons (Rule 8.1).
+- Count words as section 8 does: a code span, a quote, a number with its unit or a parenthesis group is one word ([ADR-7849](docs/adr/7849-asd-ste100-simplified-technical-english.md)).
+- Use `<!-- ste-ignore: <reason> -->` only when a pinned contract requires an exact literal string. At the end of a line, it covers each sentence with text on that line. On its own line, it covers the next block.
+
+CI validates STE compliance on every run through `scripts/lint-ste.cjs` (`npm run lint:ste`, included in `npm run lint:ci:checks`).
+
+**AI agent skill requirement:** All AI agents must submit skill file updates in ASD-STE100 Simplified Technical English. Edit the canonical sources under `commands/gsd/*.md` and regenerate derived skills (`npm run gen:plugin-skills` and `npm run gen:pi-package-skills`). Verify all changes with `npm run lint:ste` before opening a pull request.
+
+The translated READMEs (`README.pt-BR.md`, `README.zh-CN.md`, `README.ja-JP.md`, `README.ko-KR.md`) are community-maintained translations and do not need to be updated by every PR.
 
 ### CI enforcement
 
@@ -1493,13 +1517,20 @@ printed as `file:line: rule reason: detail`.
 
 **R1 to R3b, `gsd-tools` calls in shell fences.** Each call is compared with
 [`docs/CLI-SURFACE-MANIFEST.json`](docs/CLI-SURFACE-MANIFEST.json), which is generated from
-`src/cli-surface.cts`.
+`src/cli-surface.cts`, and its words are given to the parser that `gsd-tools` itself uses. A quoted word is
+one word. An unquoted variable counts as each value the file assigns to it, split into words as bash
+does; zsh passes it as one word, and that call is not judged. An unquoted word whose value the lint
+cannot read may pass any number of words, so such a call is judged for its flags only. The verb name
+after `gsd_run query` is judged in every fence and code span, comments and strings included; in plain
+prose only a name with a dot is judged.
 
 | Reason | Fix |
 |---|---|
 | `unknown_verb` | Use a verb the manifest lists. |
-| `unknown_flag` | Use a flag of that verb, or declare it ([how to](docs/how-to/declare-a-gsd-tools-flag.md)). Before the verb only the global flags exist. |
-| `missing_required_input` | Pass the flag or the positional words the message names. |
+| `unknown_flag` | Use a flag of that verb, or declare it ([how to](docs/how-to/declare-a-gsd-tools-flag.md)). A flag the verb does not declare is reported also where the CLI ignores it. Before the verb only the global flags exist. Write `--flag value` where the verb does not take `--flag=value`. |
+| `surplus_word` | Remove the word: the verb takes no further one. An optional argument goes into the sentence beside the fence, not in `[…]` into the command. |
+| `refused_call` | Pass a flag once that the verb takes once. |
+| `missing_required_input` | Pass the flag, its value or the positional words the message names. |
 | `missing_workstream_forward` | The file holds a workstream and the verb depends on it: pass it as shown below. |
 | `unbound_workstream_forward` | The fence expands `GSD_WS`, or another name it does not take from it, without the variable being set: add the guard below before the first use, or set it from a value at the top level of this block (for a condition: `GSD_WS="${N:+--ws $N}"`). `GSD_WS=""`, `GSD_WS="${GSD_WS:-}"` and `${GSD_WS:=}` set nothing, and the last assignment before the call decides. |
 | `unstripped_workstream_forward` | `GSD_WS` holds `--ws <name>`, and the form passes all of it as the name, so the call always fails: strip it as shown below. |
@@ -1672,9 +1703,10 @@ example `@…/references/tdd.md/extra` or a directory. Write the file's exact pa
   `tdd.md(x)`) is not whole.
   `@a.md, then`, `(@a.md)` and `@a.md,@b.md` are fine.
 - A file that the text itself writes is no finding: by a redirect, or as in "write it to
-  continuation-prompt.md" and "Save the prompt in foo-prompt.md", verb and name on one line. A verb directly
-  after "never", "not", "don't" or "cannot" writes nothing, and a pointer of an execution context is judged
-  anyway.
+  continuation-prompt.md" and "Save the prompt in foo-prompt.md", verb and name on one line. After `as` or
+  `in` the name has to end its clause: in "write it as `x.md` shows" the file is a model the text reads. A verb
+  directly after "never", "not", `don't` or "cannot" writes nothing, and a pointer of an execution context is
+  judged anyway.
 
 The only exemption is `# gsd-scan-ignore: #NNN` (a number from 1 up, or a URL with a host) on the
 finding's own line, for a deliberate counter-example. A marker without that reference is a finding on

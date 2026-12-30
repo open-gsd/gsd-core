@@ -7984,6 +7984,21 @@ describe('#3184: scripts/lib/ and scripts/changeset/ install/uninstall parity', 
       `GSD_CHANGESET_FILES in bin/install.js — add ${unenumerated.length === 1 ? 'it' : 'them'} to that ` +
       'array so uninstall() removes it (otherwise it ships to every install and orphans on uninstall).');
   });
+
+  // The other direction. Neither an update nor an uninstall removes a file that left the list and
+  // the package: only an installer migration does.
+  for (const [name, folder, listed] of [
+    ['GSD_SCRIPTS_LIB_FILES', 'scripts/lib', GSD_SCRIPTS_LIB_FILES],
+    ['GSD_CHANGESET_FILES', 'scripts/changeset', GSD_CHANGESET_FILES],
+  ]) {
+    test(`every entry of ${name} (bin/install.js) is a file of ${folder}/`, () => {
+      const stale = findUnenumeratedFiles(listed, realFilesIn(folder));
+      assert.deepEqual(stale, [],
+        `${name} in bin/install.js names ${stale.join(', ')}, which ${folder}/ no longer has. Remove the entry, ` +
+        'and add an installer migration (src/installer-migrations/) with a `remove-managed` action for each such ' +
+        'file: an update and an uninstall both leave it in the installs of earlier versions.');
+    });
+  }
 });
 
 // ────────────────────────────────────────────────────────────────────────

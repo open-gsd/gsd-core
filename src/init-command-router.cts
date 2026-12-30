@@ -64,8 +64,8 @@ interface RouteInitCommandOptions {
   cwd: string;
   raw: boolean;
   error: (message: string, reason?: string) => void;
-  /** The resolved ProjectContext (ADR-4908); typed `unknown` here because lint forbids importing project-context in a router, and the verbs check it. */
-  ctx?: unknown;
+  /** The resolved ProjectContext (ADR-4908). Only `projectRoot` is typed here: lint forbids importing project-context in a router, and the verbs check the rest. */
+  ctx: { readonly projectRoot: string };
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -93,6 +93,7 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
 
   routeCjsCommandFamily({
     args,
+    cwd: ctx.projectRoot,
     subcommands: INIT_SUBCOMMANDS,
     unsupported: {},
     error,

@@ -1287,14 +1287,14 @@ minimal < low < medium < high < xhigh < max
 
 ## 可观测性
 
-命令路由中心在每次调度后发出结构化的 `DispatchEvent`。默认行为是**成功时静默**，**错误时向 stderr 输出一行结构化 JSON**。
+命令路由中心在每次调度后发出结构化的 `DispatchEvent`。默认情况下，可观测性层不写入任何内容。启用审计（`GSD_AUDIT=1` 或 `audit.enabled`）后，每次调度都会记录到审计文件，**出错时向 stderr 输出一行结构化 JSON**。
 
 ### Stderr 错误格式
 
-当调度失败时，向 stderr 输出一行 JSON：
+启用审计且调度失败时，向 stderr 输出一行 JSON：
 
 ```json
-{ "kind": "HandlerFailure", "traceId": "...", "command": "plan", "timestamp": "...", "message": "..." }
+{ "traceId": "...", "command": "phases bogus", "timestamp": "...", "kind": "UnknownCommand", "ok": false }
 ```
 
 `kind` 字段匹配中心的错误变体之一：`UnknownCommand`、`InvalidArgs`、`HandlerRefusal` 或 `HandlerFailure`。参数默认省略（隐私）；参见下方 `GSD_AUDIT_ARGS`。
@@ -1305,7 +1305,7 @@ minimal < low < medium < high < xhigh < max
 
 **通过环境变量：**
 ```bash
-GSD_AUDIT=1 gsd plan
+GSD_AUDIT=1 gsd-tools phases list
 ```
 
 **通过配置（`config.audit.enabled`）：**
@@ -1317,7 +1317,11 @@ GSD_AUDIT=1 gsd plan
 }
 ```
 
-**审计文件位置：** `.planning/.gsd-trace.jsonl`（已 gitignore）
+**审计文件位置：** `.planning/.gsd-trace.jsonl`
+
+GSD 每次写入记录时都会确保该文件已添加到仓库的 `info/exclude`，因此提交不会包含它。git 已经跟踪的副本仍会被跟踪；请用 `git rm --cached .planning/.gsd-trace.jsonl` 将其移除。
+
+限制：如果 GSD 无法写入 `info/exclude`，命令会继续执行，但该文件不会被排除。如果审计文件是符号链接或不是普通文件，GSD 不会写入它，并输出一条警告。以自身错误报告终止的命令不会写入记录，也不会输出 JSON 行。在 git 仓库中，只有当 git 忽略该文件时，审计文件才会记录 `args`；否则（`!.planning/**` 规则、文件已被跟踪或 git 出错），记录中不含 `args`，并输出一条警告。不含 `args` 的记录仍可能在 `message`、`arg`、`reason` 或 `command` 中引用输入的词。如果有 `!.planning/**` 规则，或者在 `git init` 之后、下一条被记录的命令之前提交，提交可能会包含该文件。
 
 每行都是一个完整的 `DispatchEvent` JSON 对象，包含 `traceId`（每次调度的唯一 UUID v4）和 `parentTraceId`（当调用者将 `req.parentTraceId` 传入 `Hub.dispatch` 时存在）。未来的初始化编排器（第 2 阶段）将自动连接 `parentTraceId`，使单个顶层调用的所有子调度共享一个公共父级；在此之前，叶子调度发出 `parentTraceId: undefined`。您可以通过在审计文件上过滤 `parentTraceId === <rootTraceId>` 来将子事件关联到父级。文件为仅追加，从不截断；需要时手动轮换或删除。`parentTraceId` 必须是规范的 UUID v4（RFC 4122，格式 `xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`）；不匹配此格式的值会从发出的事件中静默删除，不会出现在审计输出中。
 
@@ -1326,8 +1330,10 @@ GSD_AUDIT=1 gsd plan
 默认情况下，命令参数从所有发出的事件（stderr 错误和审计文件）中**省略**。要逐字包含参数：
 
 ```bash
-GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd plan --tdd
+GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd-tools phases list --type plans
 ```
+
+参数按输入原样存储。如果某个参数是密码、令牌或其他机密，记录中就会包含该机密。
 
 `GSD_AUDIT_ARGS` 同时适用于 stderr 错误行和审计文件。
 

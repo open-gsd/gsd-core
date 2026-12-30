@@ -544,7 +544,7 @@ describe('#6053 exemption, mentions and robustness (rows 16, 17, 25)', () => {
   });
 
   test('row 17: mentions and names built at run time are not judged', (t) => {
-    const text = `Run \`gsd_run query nope\` when asked.\n\n${fence(
+    const text = `Run \`gsd_run query phase\` when asked.\n\n${fence(
       'gsd_run {placeholder} 2',
       'gsd_run "$@"',
       'VERB=json',
@@ -668,6 +668,22 @@ describe('#6053 R5 and R6: an installed text names only installed files', () => 
     assert.deepEqual(dangling(t, [`cat <<EOF > ${named(1)}`, `sort <in.txt > ${named(2)}`, `Read ${named(1)}.`,
       `Read ${named(2)}.`].join('\n')), []);
     assert.deepEqual(dangling(t, `<step name="x"> ${named(3)}`), [`dangling_file 1 ${named(3)}`]);
+  });
+
+  test('#7826: after "as" or "in" a name that does not end its clause is a model the text reads', (t) => {
+    const gone = 'templates/gone.md';
+    for (const text of [`Write the summary as \`${gone}\` shows.`, `Save it in the shape of \`${gone}\`.`,
+      `Save it in \`${gone}\` format.`]) {
+      assert.deepEqual(dangling(t, text), [`dangling_file 1 ${gone}`], text);
+    }
+  });
+
+  test('#7826: a name that ends its clause, or follows "to" or the verb, is written', (t) => {
+    for (const text of ['Save it as `templates/gone.md`.', 'Save it as templates/gone.md',
+      'Write the summary in `templates/gone.md`, then commit.', 'Write the plan to `templates/gone.md` and commit it.',
+      'Save the prompt in foo-prompt.md']) {
+      assert.deepEqual(dangling(t, text), [], text);
+    }
   });
 
   test('inline code in three backticks at the start of a line opens no fence', (t) => {
@@ -883,7 +899,7 @@ describe('#6055 the call rules read call-site values and inline code (matrix 10-
   });
 
   test('row 11: an empty call-site value is not passed, another verb may take one', (t) => {
-    for (const empty of ['--phase-dir ""', "--phase-dir ''", '--phase-dir=""']) {
+    for (const empty of ['--phase-dir ""', "--phase-dir ''"]) {
       assert.deepEqual(lint(t, gate(`${passed('phase-dir')} ${empty}`)), ['R3 missing_required_input 2'], empty);
     }
     assert.deepEqual(lint(t, 'gsd_run query config-get x --default ""'), []);
@@ -904,9 +920,10 @@ describe('#6055 the call rules read call-site values and inline code (matrix 10-
       ['R1 unknown_verb 3', 'R2 unknown_flag 4', 'R3 missing_required_input 5']);
   });
 
-  test('row 16: a mention in inline code is not judged', (t) => {
+  test('row 16: a mention in inline code is not judged, apart from its name', (t) => {
+    assert.deepEqual(short(findings(t, span('gsd_run query state.jsonn'))), ['R1 unknown_verb 1']);
     for (const command of [
-      'gsd_run query state.jsonn', 'gsd_run query find-phase', 'gsd_run state', 'gsd_run query check ...',
+      'gsd_run query find-phase', 'gsd_run state', 'gsd_run query check ...',
       'gsd_run query graphify …', 'gsd_run query state.json --nope x ...', 'gsd_run query init.<workflow> 2',
       'gsd_run query\nfind-phase', 'gsd_run query find-phase <phase>',
     ]) assert.deepEqual(findings(t, span(command)), [], command);
@@ -935,10 +952,12 @@ describe('#6055 a call-site value, an ellipsis and a call outside code (matrix 1
       assert.deepEqual(lint(t, `${call} ${bad}`), R3, bad);
     }
     assert.deepEqual(lint(t, `gsd_run query check predicate --predicate p --phase-dir ${IDS}`), R3);
-    for (const ok of ['--phase-dir "${PHASE_DIR}"', '--phase-dir="$PHASE_DIR"', '--phase-dir "{phase_dir}"',
+    for (const ok of ['--phase-dir "${PHASE_DIR}"', '--phase-dir "{phase_dir}"',
       '--phase-dir {phase_dir}', '--phase-dir "<phase_dir>"', '--phase-dir "$(ls -d x)"']) {
       assert.deepEqual(lint(t, `${call} ${ok}`), [], ok);
     }
+    // The CLI takes no `=` form of this flag.
+    assert.deepEqual(lint(t, `${call} --phase-dir="$PHASE_DIR"`), ['R2 unknown_flag 2']);
   });
 
   test('row 16: only a whole word that is an ellipsis counts, and after a flag it is that flag\'s value', (t) => {
@@ -963,10 +982,10 @@ describe('#6055 a call-site value, an ellipsis and a call outside code (matrix 1
     for (const [place, [text, line]] of Object.entries(places)) {
       assert.deepEqual(short(findings(t, text)), [`R3 missing_required_input ${line}`], place);
     }
-    for (const text of [`<code>${full}</code> and more\n`, `\`${full}\`\n`, 'Then gsd_run check predicate\n',
-      'Run gsd_run query no.such-verb now\n']) {
+    for (const text of [`<code>${full}</code> and more\n`, `\`${full}\`\n`, 'Then gsd_run check predicate\n']) {
       assert.deepEqual(findings(t, text), [], text);
     }
+    assert.deepEqual(short(findings(t, 'Run gsd_run query no.such-verb now\n')), ['R1 unknown_verb 1']);
   });
 });
 
@@ -993,7 +1012,7 @@ describe('#6055 a sentence is no call, and a quoted value is what the shell pass
       '"$(echo \')\')$(x)"']) {
       assert.deepEqual(found(t, gate(bad)), R3, bad);
     }
-    assert.deepEqual(found(t, fence(`${call} --phase-dir='$PHASE_DIR'`)), R3);
+    assert.deepEqual(found(t, fence(`${call} --phase-dir='$PHASE_DIR'`)), [...R3, 'R2 unknown_flag']);
     for (const ok of ['"${PHASE_DIR}"', '"$PHASE_DIR"', '"$(pwd)"', '"$(echo \')\')"', '"$(echo ")")"']) {
       assert.deepEqual(found(t, gate(ok)), [], ok);
     }
@@ -1046,5 +1065,220 @@ describe('#6055 the deleted scans are gone from lint:ci', () => {
       return nested ? reached(nested) : [part.trim()];
     });
     assert.equal(reached('lint:ci').filter((part) => part === 'node scripts/lint-shipped-contract.cjs').length, 1);
+  });
+});
+
+describe('#7854 the CLI\'s parser judges a shipped call (matrix 1-12)', () => {
+  const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+  const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
+
+  const rows = [
+    ['row 1: a flag that a substitution echoes', 'r2-flag-from-substitution.md', 'R2 unknown_flag 4'],
+    ['row 2: a flag that a variable holds', 'r2-flag-from-variable.md', 'R2 unknown_flag 5'],
+    ['row 3: a surplus word', 'r2-surplus-word.md', 'R2 surplus_word 4'],
+    ['row 4: a flag without its value', 'r3-flag-without-value.md', 'R3 missing_required_input 4'],
+  ];
+  for (const [label, name, finding] of rows) {
+    test(label, (t) => assert.deepEqual(short(findings(t, fixture(name))), [finding]));
+  }
+
+  test('rows 5 and 6 (#7824): the lint and the parser refuse the same words', (t) => {
+    // The words as a shell text and as the argv the shell makes of them.
+    const cases = [
+      ['', []],
+      ['--phase 1', ['--phase', '1']],
+      ['--phase=1', ['--phase=1']],
+      ['--phase "a b"', ['--phase', 'a b']],
+      ['--phase "--x"', ['--phase', '--x']],
+      ["--rationale '--force is gone'", ['--rationale', '--force is gone']],
+      ['--nope', ['--nope']],
+      ['--nope=v', ['--nope=v']],
+      ['"--nope is gone"', ['--nope is gone']],
+      ['word', ['word']],
+    ];
+    const base = ['state', 'add-decision', '--summary', 's'];
+    const found = findings(t, fence(...cases.map(([text]) => `gsd_run query state.add-decision --summary s ${text}`)));
+    cases.forEach(([text, words], i) => {
+      const refused = !parseNamedArgs([...base, ...words], CLI_SURFACE['state.add-decision']).ok;
+      assert.equal(found.some((f) => f.line === i + 2), refused, `state.add-decision ${text}`);
+    });
+  });
+
+  test('row 7: words the CLI takes are no finding', (t) => {
+    assert.deepEqual(lint(t,
+      'gsd_run query config-set k "--auto"',
+      'gsd_run query state patch --a 1 b 2',
+      'gsd_run run-with-timeout 5 x --y',
+      'gsd_run run-with-timeout 5 -- x --y'), []);
+  });
+
+  test('row 8: an unquoted variable passes each literal the file gives it', (t) => {
+    const clear = (value) => lint(t, `K=""; K="${value}"`, 'gsd_run lane-evidence-clear "$R" $K');
+    assert.deepEqual(clear('--keep-auto'), []);
+    assert.deepEqual(clear('--nope'), ['R2 unknown_flag 3']);
+  });
+
+  test('rows 9 and 10: an unknown value is one word, a bundle or an ellipsis leaves the count unjudged', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query find-phase $X'), []);
+    assert.deepEqual(lint(t,
+      'gsd_run lane-evidence-clear "$@"',
+      'gsd_run query phase-plan-index $ARGS',
+      'gsd_run query roadmap.analyze ...'), []);
+  });
+
+  test('row 11: one unknown flag is one finding', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query roadmap.analyze --nope v'), ['R2 unknown_flag 2']);
+  });
+
+  test('row 12: a refused line with a scan-ignore marker is no finding', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query roadmap.analyze --nope # gsd-scan-ignore: #7854'), []);
+  });
+
+  test('each echo of a substitution is one of the words it may pass', (t) => {
+    for (const [a, b] of [['--nope', '--raw'], ['--raw', '--nope']]) {
+      assert.deepEqual(lint(t, `gsd_run query roadmap.analyze $([ 1 ] && echo ${a} || echo ${b})`), ['R2 unknown_flag 2'], a);
+    }
+  });
+
+  test('progress takes its format as the second word', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run progress json', 'gsd_run progress --json', 'gsd_run --raw progress --raw json',
+      'gsd_run progress bar', 'gsd_run progress'), []);
+    assert.deepEqual(lint(t, 'gsd_run progress json --nope'), ['R2 unknown_flag 2']);
+  });
+
+  test('a surplus word is shown as the text writes it', (t) => {
+    const [finding] = findings(t, fence('gsd_run query roadmap.analyze "$X"'));
+    assert.match(finding.detail, /takes no further word: "\$X"$/);
+  });
+
+  const R2 = (reason, line = 2) => [`R2 ${reason} ${line}`];
+
+  test('a quoted word is one word, and an assigned value splits where the text shows it', (t) => {
+    const wave = (flag) => lint(t, `WAVE_PARAM="${flag} \${BASH_REMATCH[2]}"`, 'gsd_run query init.execute-phase 1 $WAVE_PARAM');
+    assert.deepEqual(wave('--wave'), []);
+    assert.deepEqual(wave('--wvae'), R2('unknown_flag', 3));
+    assert.deepEqual(lint(t, 'gsd_run query phases.list $(echo --type plans)',
+      'gsd_run query phases.list ${X:+--include-archived}'), []);
+    assert.deepEqual(lint(t, 'gsd_run query phases.list "$(echo --type plans)"'), R2('surplus_word'));
+    assert.deepEqual(lint(t, 'gsd_run query phases.list "${X:+--include-archived}"'), R2('surplus_word'));
+    assert.deepEqual(lint(t, 'T=""; T=$(cmd)', 'gsd_run query phases.list --type $T'), []);
+    // Unquoted, a value the lint cannot read may also be empty.
+    assert.deepEqual(lint(t, 'X=""; X=$(cmd)', 'gsd_run query roadmap.analyze $X'), []);
+  });
+
+  test('an echo is read only when it is all that the substitution puts out', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query state.add-decision --summary "$(cat x; echo \'--- done ---\')"',
+      'gsd_run query state.add-decision --summary "$(echo "--x 5" | cut -d\' \' -f2)"',
+      'gsd_run query phases.list $([ 1 ] && echo --nope >&2; true)'), []);
+    assert.deepEqual(lint(t, 'gsd_run query phases.list $(cat x; echo --nope)'), R2('unknown_flag'));
+    assert.deepEqual(lint(t, 'gsd_run query phases.list $(echo --nope | cut -c1)'), []);
+    assert.deepEqual(lint(t, 'gsd_run query current-timestamp $(echo --nope)'), R2('unknown_flag'));
+  });
+
+  test('a word the lint cannot read may pass any number of words', (t) => {
+    for (const call of ['phases.list $(grep -q x f && echo --include-archived)',
+      'init.execute-phase 1 $(command -v jq >/dev/null && echo --tdd)', 'init.execute-phase 1 $(! [ 1 ] && echo --tdd)',
+      'init.execute-phase 1 $(if [ 1 ]; then echo --tdd; fi)', 'init.execute-phase 1 `[ 1 ] && echo --tdd`']) {
+      assert.deepEqual(lint(t, `gsd_run query ${call}`), [], call);
+    }
+    assert.deepEqual(lint(t, 'A=""; A="$A --phase 3"', 'gsd_run query phases.list $A'), []);
+    assert.deepEqual(lint(t, 'A="--phase $(cmd)"', 'gsd_run query phases.list $A'), []);
+    for (const call of ['find-phase $(grep -q a f && echo --nope)', 'phases.list $(if [ 1 ]; then echo --nope; fi)']) {
+      assert.deepEqual(lint(t, `gsd_run query ${call}`), R2('unknown_flag'), call);
+    }
+    assert.deepEqual(lint(t, 'A="$A --nope"', 'gsd_run query phases.list $A'), R2('unknown_flag', 3));
+  });
+
+  test('R1 reads a written command name wherever it stands', (t) => {
+    const block = (tag, line) => `\`\`\`${tag}\n${line}\n\`\`\`\n`;
+    const name = 'gsd_run query no.such';
+    for (const [text, line] of [
+      [`Run \`${name}\`.\n`, 1], [fence(`echo "run ${name}"`), 2], [fence(`# ${name}`), 2],
+      [block('', name), 2], [block('text', name), 2], [block('markdown', name), 2],
+      [`\`\`\`\`markdown\n${block('bash', `# ${name}`)}\`\`\`\`\n`, 3], [`Agent(prompt="${name} 1")\n`, 1],
+    ]) {
+      assert.deepEqual(short(findings(t, text)), [`R1 unknown_verb ${line}`], text);
+    }
+    assert.deepEqual(findings(t, ['<verb>', '$VERB', '{verb}', '…', 'init.<workflow>', 'init.*', 'check ...']
+      .map((placeholder) => `Run \`gsd_run query ${placeholder}\`.`).join('\n')), []);
+  });
+
+  test('R1 leaves a call that a command reader read, and what is no name', (t) => {
+    const text = [
+      fence('gsd_run query phase "$SUB"'), fence('gsd_run query phase \\', '  add x'),
+      fence('gsd_run query verify "artifacts" x'), fence('gsd_run query check auto-mode>out'),
+      '**gsd_run query check auto-mode**', '[gsd_run query check auto-mode]', fence('echo "gsd_run query check auto-mode\\n"'),
+      '`gsd_run query check auto-mode—x`', '`gsd_run query phase`', '`gsd_run query phase --help`', '`gsd_run query phase "$X"`',
+      'Format the JSON output from gsd-tools query into a human-readable display.', 'Use gsd_run query to read the state.',
+      'The gsd-tools query interface.',
+    ].join('\n\n');
+    assert.deepEqual(findings(t, text), []);
+    for (const line of ['Agent(prompt="gsd_run query no.such 1")', '`gsd_run query phase nope`', '<code>gsd_run query nope</code>']) {
+      assert.deepEqual(short(findings(t, `${line}\n`)), ['R1 unknown_verb 1'], line);
+    }
+    assert.deepEqual(short(findings(t, fence('gsd_run query state.json # gsd_run query nope'))), ['R1 unknown_verb 2']);
+  });
+
+  test('a read call answers for a site only when both words agree', (t) => {
+    const nope = '`gsd_run query verify nope`';
+    const good = '`gsd_run query verify artifacts "$P"`';
+    for (const text of [`Use ${nope}, then ${good}.\n`, `Use ${good}, then ${nope}.\n`,
+      fence('echo "gsd_run query phase nope"; gsd_run query phase add x'),
+      fence('gsd_run query phase add x; echo "gsd_run query phase nope"'),
+      '<code>gsd_run query phase nope</code> then `gsd_run query phase add x`.\n']) {
+      assert.deepEqual(findings(t, text).map((f) => `${f.rule} ${f.reason}`), ['R1 unknown_verb'], text);
+    }
+    assert.deepEqual(findings(t, ['Run `gsd_run query phase add x` and `gsd_run query phase add y`.',
+      fence('gsd_run query phase "$SUB"; gsd_run query phase add x')].join('\n\n')), []);
+    // A second word that goes on in a quote, a brace list or a backtick is not the word as written.
+    const unknown = (line) => findings(t, fence(line)).filter((f) => f.reason === 'unknown_verb');
+    for (const line of ['gsd_run query check auto-"$M"', 'gsd_run query check auto-"mode"', 'gsd_run query phase next-"$S"',
+      'gsd_run query phase ad{d,x} y', 'gsd_run query phase a"dd" x', 'gsd_run query phase ad`echo d` x']) {
+      assert.deepEqual(unknown(line), [], line);
+    }
+    assert.equal(unknown('gsd_run query phase nope"x" x').length, 1);
+  });
+
+  test('R1 judges in plain prose only a name with a dot', (t) => {
+    assert.deepEqual(findings(t, ['gsd_run query re-reads the file.', 'The gsd-tools query built-in verbs.',
+      'gsd_run query commit-docs-guard is a check.'].join('\n\n')), []);
+    assert.deepEqual(short(findings(t, 'Agent(prompt="gsd_run query no.such 1")\n')), ['R1 unknown_verb 1']);
+  });
+
+  test('a substitution with a case or a redirected echo may pass any number of words', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query phases.list --phase $(echo 5 >&1)',
+      'gsd_run query phases.list --phase $(echo 5 >f)', 'gsd_run query phases.list $(echo --nope >&2)',
+      'gsd_run query phases.list $(case $x in a) echo --nope;; esac)'), []);
+    assert.deepEqual(lint(t, 'gsd_run query phases.list $(case $x in (a) echo --nope;; esac)'), R2('unknown_flag'));
+  });
+
+  test('a flag that the verb does not declare is reported also where the CLI ignores it', (t) => {
+    for (const call of ['config-get mode --defualt ""', 'find-phase "$P" --raww', 'current-timestamp --nope',
+      'find-phase 1 --nope --nope=v', 'find-phase 1 --exit-contract']) {
+      assert.deepEqual(lint(t, `gsd_run query ${call}`), R2('unknown_flag'), call);
+    }
+    assert.deepEqual(lint(t, 'gsd_run query config-get mode --default ""', 'gsd_run query state.patch --Status done',
+      'gsd_run query config-set k --auto', 'gsd_run --exit-contract=v2 query state.json',
+      'gsd_run query find-phase 1 --exit-contract=v2'), []);
+  });
+
+  test('a single-use flag given twice is a refused call', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query state.begin-phase --phase 1 --name n --plans 1 --plans 2'), R2('refused_call'));
+  });
+
+  test('a finding is one printed line, whatever its word holds', (t) => {
+    const [finding] = findings(t, fence('gsd_run query roadmap.analyze "a\u00010"'));
+    assert.equal(finding.reason, 'surplus_word');
+    const root = createTempDir('gsd-printed-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'agents', 'a.md'), fence('gsd_run query roadmap.analyze "a\n::error::x"'));
+    const run = requireExited(runNode([LINT, '--root', root]), 'lint-shipped-contract');
+    assert.match(run.stderr, /a\\u000a::error::x/);
+    assert.ok(!run.stderr.split('\n').some((line) => line.startsWith('::error')), run.stderr);
+    fs.writeFileSync(path.join(root, 'agents', 'a.md'), fence('gsd_run query roadmap.analyze "\u202Eabc"'));
+    assert.match(requireExited(runNode([LINT, '--root', root]), 'lint-shipped-contract').stderr, /: \\u202eabc/i);
+    fs.writeFileSync(path.join(root, 'agents', 'a.md'), fence('gsd_run query roadmap.analyze "\u{E0041}abc"'));
+    assert.match(requireExited(runNode([LINT, '--root', root]), 'lint-shipped-contract').stderr, /: \\u\{e0041\}abc/);
   });
 });

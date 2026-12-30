@@ -8,16 +8,41 @@
  *
  * Best-effort by contract: never throws. Ignoring is optional, so no failure
  * here (no git, read-only `.git`, odd path) may perturb the caller.
+ *
+ * #7891: nothing is written through a bare repository found from the folder: a clone
+ * can plant one and link its `info/exclude` to any file. A link the user makes in a
+ * normal repository stays in use (a clone cannot carry `.git/` contents).
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { isContainedIn } from './security.cjs';
 import { execGit } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
+
+/** Refuse a bare repository that git finds from the folder. git 2.38 and later read this. */
+const NO_PLANTED_REPOSITORY = ['-c', 'safe.bareRepository=explicit'];
 
 /** Escape gitignore metacharacters so a directory or file name matches literally. */
 function escapeGitignore(s: string): string {
   return s.replace(/[\\*?[]/g, '\\$&');
+}
+
+export type GitIgnoreState = 'ignored' | 'not-ignored' | 'no-answer';
+
+/**
+ * git's answer on `<dir>/<filename>`, by every rule it reads. A tracked file is
+ * `not-ignored`. `no-answer` covers no repository, a git failure and no git.
+ * git 2.38 and later only: an older git answers from a planted bare `dir`.
+ */
+export function gitIgnoreState(dir: string, filename: string): GitIgnoreState {
+  try {
+    const { exitCode } = execGit([...NO_PLANTED_REPOSITORY, 'check-ignore', '-q', '--', filename], { cwd: dir });
+    if (exitCode === 0) return 'ignored';
+    return exitCode === 1 ? 'not-ignored' : 'no-answer';
+  } catch {
+    return 'no-answer';
+  }
 }
 
 /**
@@ -26,10 +51,26 @@ function escapeGitignore(s: string): string {
  * False when git cannot answer.
  */
 export function isIgnoredByGit(dir: string, filename: string): boolean {
+  return gitIgnoreState(dir, filename) === 'ignored';
+}
+
+/**
+ * Whether a `.git` entry is in `dir` or above its real folder. It reads the file
+ * system only, so a git that fails does not look like a folder with no repository
+ * (git gives exit 128 for both, and its message depends on the locale).
+ */
+export function isInRepository(dir: string): boolean {
+  let current: string;
   try {
-    return execGit(['check-ignore', '-q', '--', filename], { cwd: dir }).exitCode === 0;
+    current = fs.realpathSync(dir);
   } catch {
-    return false;
+    return true; // unknown: the caller must not treat the folder as free of git
+  }
+  for (;;) {
+    if (fs.existsSync(path.join(current, '.git'))) return true;
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
   }
 }
 
@@ -42,12 +83,22 @@ export function excludeFromGit(dir: string, filename: string): boolean {
     // gitignore cannot express a line break in a pattern (what follows it would be a second pattern),
     // and git's line output could not be split.
     if (/[\r\n]/.test(dir) || /[\r\n]/.test(filename)) return false;
+    // #7891: git answers relative to the real folder. Through a linked `dir`, a `../` in that
+    // answer would resolve against the link's parent, which is another folder.
+    const realDir = fs.realpathSync(dir);
     // The prefix goes last: stdout is trimmed, and a non-empty prefix ends in `/`, so only an
     // empty prefix (dir is the git root) loses its line; a leading space survives.
-    const revParse = execGit(['rev-parse', '--git-path', 'info/exclude', '--show-prefix'], { cwd: dir });
-    const [excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
-    if (revParse.exitCode !== 0 || !excludeRel) return false;
-    const exclude = path.resolve(dir, excludeRel);
+    const revParse = execGit(
+      [...NO_PLANTED_REPOSITORY, 'rev-parse', '--is-bare-repository', '--git-dir', '--git-path', 'info/exclude', '--show-prefix'],
+      { cwd: dir },
+    );
+    const [bare, gitDir, excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
+    // Three checks on a planted repository: the option above refuses any bare one found from `dir`
+    // (git 2.38 and later); the bare answer covers `core.bare=true` on an older git; a git folder
+    // that is `dir` or a folder above it covers `core.bare=false` there.
+    if (revParse.exitCode !== 0 || bare !== 'false' || !gitDir || !excludeRel) return false;
+    if (isContainedIn(realDir, fs.realpathSync(path.resolve(realDir, gitDir)))) return false;
+    const exclude = path.resolve(realDir, excludeRel);
     // git drops a trailing space unless it is escaped.
     const name = escapeGitignore(filename).replace(/ +$/, (spaces) => '\\ '.repeat(spaces.length));
     const entry = `/${escapeGitignore(prefix)}${name}`;
