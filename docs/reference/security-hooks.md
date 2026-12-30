@@ -21,7 +21,7 @@ The secret-read guard also applies these rules (#7978):
 - The guard first checks the command as written. It then makes all checks on the text with the spans filled, inside the same work budget.
 - The guard fills the spans two times. The first fill follows the quotes, comments and heredocs of the command.
 - The second fill does not read the text before a span. It also fills a span in single quotes, in a comment or in a heredoc. Thus `cat '$(echo .env)'` is blocked, as `cat '.env'` is.
-- The second fill writes a printed text as an unquoted word. Thus the guard blocks some assignments, such as `export NOTE=$(echo update the .env docs)`.
+- The second fill writes a printed text as an unquoted word. Where the span is the value of an assignment, it writes the text as one word.
 - The guard checks the second text when it is different from the first.
 - A command with a printer span can thus be `command-too-complex` at a smaller size than a plain command.
 - A printed text gets the verdict of the same text typed in its place, also in a message.
