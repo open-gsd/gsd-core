@@ -272,3 +272,12 @@ The sixth review changed these limits.
 - A root in a configuration folder is no project for free Markdown. Without a `.git` entry, the check reads the whole path.
 - A `.claude/worktrees/<name>` part of a path does not count, at each depth.
 - A removal in a project refuses a linked store, also for an unknown id.
+
+## Amendment (2026-12-30): the seventh review (D7 point 6)
+
+The seventh review changed these limits.
+
+- `gsd_exec` runs each `gsd_run` verb, with any path.
+- The settings files and MCP server files of each runtime are protected places.
+- `uat complete-session` takes only a UAT file.
+- Under `gsd_run`, `review-lane invoke` and `review-lane dispatch-step` need `--run-dir`.
