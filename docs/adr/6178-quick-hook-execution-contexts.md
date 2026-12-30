@@ -1020,8 +1020,9 @@ because the contract allows it and a later core check can answer it, and it warn
 `check predicate` can take a phase context: it hands `--phase-dir` to a command predicate as
 environment data and searches that directory for an artifact predicate
 ([ADR-2008](2008-command-exit-zero-gate.md)). The quick host passes it no context for the task. The gate
-runs and may block, but it can check only the whole checkout, not the task. An `agentVerdict` gate
-gets the object as D3 says.
+runs and may block, but it cannot check the task. A command predicate sees the whole checkout. An
+artifact predicate searches only the project root and its `.planning/` directory, and it blocks when
+it finds no match. An `agentVerdict` gate gets the object as D3 says.
 
 **6. A quick host's own artifacts count by the mode that writes them.** D5 checks `produces` and
 `consumes` against the points a host schedules and the modes that gate them. That covers the
@@ -1030,5 +1031,6 @@ artifacts the host writes itself: `/gsd-quick` writes `CONTEXT.md` only with `--
 `UAT.md`. An artifact, from the host or from a capability, satisfies a consumer only when its mode
 is `always` or the consumer's own. So a step at an `always` cell that consumes `CONTEXT.md` is a
 validation error in quick, unless an `always` step before it produces it. This replaces D5's sentence
-that a consumer whose producer only runs under an optional mode must degrade gracefully. That duty
-remains only for a producer whose own `when` is false.
+that a consumer whose producer only runs under an optional mode must degrade gracefully. A
+consumer must still degrade gracefully when a producer that satisfies it leaves no artifact: its own
+`when` is false, it self-gates ([ADR-894](894-capability-declaration-format.md)), or it errors.
