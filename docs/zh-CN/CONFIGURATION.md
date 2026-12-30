@@ -1319,7 +1319,7 @@ GSD_AUDIT=1 gsd-tools phases list
 
 **审计文件位置：** `.planning/.gsd-trace.jsonl`
 
-GSD 在创建该文件时会将其添加到仓库的 `info/exclude`，因此提交不会包含它。git 已经跟踪的副本仍会被跟踪；请用 `git rm --cached .planning/.gsd-trace.jsonl` 将其移除。
+GSD 每次写入记录时都会确保该文件已添加到仓库的 `info/exclude`，因此提交不会包含它。git 已经跟踪的副本仍会被跟踪；请用 `git rm --cached .planning/.gsd-trace.jsonl` 将其移除。
 
 限制：如果 GSD 无法写入 `info/exclude`，命令会继续执行，但该文件不会被排除。如果审计文件是符号链接或不是普通文件，GSD 不会写入它，并输出一条警告。以自身错误报告终止的命令不会写入记录，也不会输出 JSON 行。在 git 仓库中，只有当 git 忽略该文件时，审计文件才会记录 `args`；否则（`!.planning/**` 规则、文件已被跟踪或 git 出错），记录中不含 `args`，并输出一条警告。
 

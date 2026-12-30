@@ -2261,7 +2261,7 @@ Or set it with `gsd config-set audit.enabled true` — the value must be a boole
 
 **Audit file location:** `.planning/.gsd-trace.jsonl`
 
-**The audit file and git.** When GSD makes the audit file, it adds the file to the `info/exclude` file of the repository. It does this again for each record that holds arguments. A copy that git already tracks stays tracked. To remove it from git, run `git rm --cached .planning/.gsd-trace.jsonl`. A `.gitignore` rule such as `!.planning/**` ranks above `info/exclude`, and then a commit can pick up the file. If GSD cannot write `info/exclude`, the command continues and the file is not excluded. For what this means for arguments, see [Args redaction](#args-redaction).
+**The audit file and git.** At each record, GSD adds the audit file to the `info/exclude` file of the repository, if the entry is not there. A copy that git already tracks stays tracked. To remove it from git, run `git rm --cached .planning/.gsd-trace.jsonl`. One gap stays: after `git init`, a commit before the next recorded command can pick up an older audit file. A `.gitignore` rule such as `!.planning/**` ranks above `info/exclude`, and then a commit can pick up the file. If GSD cannot write `info/exclude`, the command continues and the file is not excluded. For what this means for arguments, see [Args redaction](#args-redaction).
 
 If the audit file is a symbolic link, or is not a regular file, GSD does not write it. It writes a warning to stderr, and the command continues. The `.planning/` folder can be a symbolic link.
 
@@ -2281,7 +2281,7 @@ Without the variable, a record of an error can still quote a typed word in its `
 
 The words are stored as typed. If a word is a password, a token or another secret, the record holds that secret. Set the variable only when the audit file and stderr can safely hold these words.
 
-**When the audit file gets no arguments.** In a git repository, GSD writes `args` to the audit file only if git ignores the file. If git does not ignore it (a `.gitignore` rule takes it back, or git tracks it), or git cannot answer, GSD writes the record without `args` and prints one warning on stderr. The stderr error line keeps its `args`, because git does not store it. Outside a git repository the audit file keeps `args`.
+**When the audit file gets no arguments.** In a git repository, GSD writes `args` to the audit file only if git ignores the file. If git does not ignore it (a `.gitignore` rule takes it back, or git tracks it), or git cannot answer, GSD writes the record without `args` and prints one warning on stderr. The stderr error line keeps its `args`, because git does not store it. Outside a git repository the audit file keeps `args`. A record without `args` can still quote a typed word in `message`, `arg`, `reason` or `command`.
 
 `GSD_AUDIT_ARGS` applies to both the stderr error line and the audit file, with the limit above for the audit file.
 

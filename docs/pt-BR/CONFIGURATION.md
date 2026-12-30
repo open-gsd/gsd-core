@@ -1351,7 +1351,7 @@ GSD_AUDIT=1 gsd-tools phases list
 
 **Localização do arquivo de auditoria:** `.planning/.gsd-trace.jsonl`
 
-Ao criar o arquivo, o GSD o adiciona ao `info/exclude` do repositório, para que um commit não o inclua. Uma cópia que o git já rastreia continua rastreada; remova-a com `git rm --cached .planning/.gsd-trace.jsonl`.
+A cada registro, o GSD adiciona o arquivo ao `info/exclude` do repositório, para que um commit não o inclua. Uma cópia que o git já rastreia continua rastreada; remova-a com `git rm --cached .planning/.gsd-trace.jsonl`.
 
 Limites: se o GSD não conseguir escrever em `info/exclude`, o comando continua e o arquivo não é excluído. Se o arquivo de auditoria for um link simbólico ou não for um arquivo comum, o GSD não o grava e mostra um aviso. Um comando que para com seu próprio relatório de erro não gera registro nem linha JSON. Em um repositório git, o arquivo de auditoria só recebe `args` se o git ignorar o arquivo; caso contrário (regra `!.planning/**`, arquivo rastreado ou falha do git), o registro é gravado sem `args`, com um aviso.
 
