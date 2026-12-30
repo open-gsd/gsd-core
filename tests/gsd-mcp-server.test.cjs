@@ -521,6 +521,22 @@ test('a project reached through a link and with no .planning reports a missing f
   assert.strictEqual(fs.readFileSync(path.join(project, '.planning', 'notes.md'), 'utf-8'), 'noted\n');
 });
 
+test('a project reached through a link and with no .planning names no absolute path for STATE.md (#7949)', (t) => {
+  const { base, project } = makeLinkedStore(t, { link: false });
+  const viaLink = path.join(base, 'via-link');
+  fs.symlinkSync(project, viaLink, 'junction');
+  const calls = [
+    toolCall('gsd_read_state', { path: '.planning/STATE.md' }, { cwd: viaLink }),
+    toolCall('gsd_write_state', { path: '.planning/STATE.md', content: 'x\n' }, { cwd: viaLink }),
+  ];
+  for (const res of calls) {
+    const text = res.content[0].text;
+    assert.strictEqual(res.isError, true, text);
+    assert.match(text, /ENOENT/);
+    assert.ok(!text.includes(base) && !text.includes(fs.realpathSync(base)), text);
+  }
+});
+
 test('no .planning folder is reported as a missing file, and a link that leads nowhere is refused (#7949)', (t) => {
   const { base, project } = makeLinkedStore(t, { link: false });
   const missing = readStored({ cwd: project });

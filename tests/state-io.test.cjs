@@ -545,3 +545,24 @@ test('filesystem stateIO: a hard-linked STATE.md is refused and both names keep 
   assert.equal(fs.lstatSync(file).nlink, 2, 'the two names are still one file');
   assert.equal(fs.existsSync(`${file}.lock`), false, 'the lock is released');
 });
+
+test('filesystem stateIO: a missing root below a linked folder is named by no absolute path (#7949)', (t) => {
+  const dir = createTempDir('state-io-7949-');
+  t.after(() => cleanup(dir));
+  const real = path.join(dir, 'real');
+  const link = path.join(dir, 'link');
+  fs.mkdirSync(real);
+  fs.symlinkSync(real, link, 'junction');
+  const root = path.join(link, '.planning');
+  const io = createStateIO({ io: 'filesystem' }, { root });
+  const file = path.join(root, 'STATE.md');
+
+  for (const call of [() => io.read(file), () => io.write(file, 'x\n')]) {
+    assert.throws(call, (err) => {
+      assert.equal(err.code, 'ENOENT');
+      assert.ok(!err.message.includes(dir) && !err.message.includes(fs.realpathSync(dir)), err.message);
+      return true;
+    });
+  }
+  assert.deepEqual(fs.readdirSync(real), []);
+});
