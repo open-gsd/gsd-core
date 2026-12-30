@@ -507,11 +507,22 @@ The link checks do not apply to the global scope, so your own links there work.
 `gsd_run` accepts each folder whose `.planning` is in that folder or is a
 planning store, as it does for `--cwd`.
 
-For a place that the caller names, `gsd_run` refuses a `.git` folder, a settings
-file of the runtime. The settings files are those of each runtime that GSD
-supports, and the `.mcp.json` file at the root of the project. It also refuses
-the `hooks`, `agents`, `commands` and `skills` folders of the runtime. It follows each link before the decision, and it refuses a link
-that does not resolve and a path with `..`. It also refuses
+For a place that the caller names, `gsd_run` refuses a `.git` folder and a
+settings file. It also refuses the `hooks`, `agents`, `commands` and `skills`
+folders in a configuration folder of a runtime. These are settings files:
+
+- `.claude.json`, in each folder.
+- In a configuration folder of a runtime: `settings.json`, `settings.local.json`
+  and `managed-settings.json`.
+- In such a folder also the MCP server files `mcp.json`, `mcp_config.json` and
+  `mcp-config.json`.
+- In such a folder also `hooks.json`, `config.toml` and the permission files of
+  the runtimes that use them.
+- At the root of the project: `.mcp.json` and the permission files, for example
+  `opencode.json`.
+
+`gsd_run` follows each link before the decision. It refuses a link that does not
+resolve and a path with `..`. It also refuses
 `commit-docs-guard enable` and `disable` and `worktree set-baseref`, because they
 write a git hook or a settings file. The refusal names the full path that was
 checked and the `gsd_exec` command. `gsd_exec` accepts the same command with

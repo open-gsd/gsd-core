@@ -99,6 +99,8 @@ const STANDARD_STREAMS = new Set(['/dev/stdout', '/dev/stderr', '/dev/null']);
 const WINDOWS_NUL = /^(\\\\\.\\)?nul$/i;
 const SETTINGS_NAMES = new Set(['settings.json', 'settings.local.json', 'managed-settings.json']);
 const RUNTIME_FOLDERS = new Set(['hooks', 'agents', 'commands', 'skills']);
+// The registry declares no MCP server file, and a runtime starts the programs that one in its folder names.
+const MCP_NAMES = ['mcp.json', 'mcp_config.json', 'mcp-config.json'];
 const PROFILE_FILE = ['gsd-core', 'USER-PROFILE.md'];
 const SNAPSHOT_FILE = '.last-build-snapshot.json';
 const PROJECT_MANIFESTS = [
@@ -144,7 +146,7 @@ function runtimeSettingsNames(): SettingsNames {
   const { runtimes } = require('./capability-registry.cjs') as {
     runtimes: Record<string, { runtime?: { hooksSurface?: string; installSurface?: string; permissionWriter?: string | null } }>;
   };
-  const inFolder = new Set(SETTINGS_NAMES);
+  const inFolder = new Set([...SETTINGS_NAMES, ...MCP_NAMES]);
   // `.mcp.json` is the MCP server file of a project.
   const inRoot = new Set(['.mcp.json']);
   for (const { runtime = {} } of Object.values(runtimes)) {
