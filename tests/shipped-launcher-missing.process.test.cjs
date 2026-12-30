@@ -217,11 +217,15 @@ describe('#7875 a block stops before it reads the result of a missing launcher',
     const bodies = blocksOf(step('code-review-disposition.md'), 'gsd_run', 'COMMIT_DOCS=$(gsd_run');
     for (const body of bodies) {
       const box = sandbox(t);
-      const before = snapshot(box.project);
-      const result = run(box, body);
+      const review = ['---', 'status: issues_found', 'findings:', '  critical: 1', '  total: 1', '---', '', '### CR-01: One finding', ''];
+      fs.writeFileSync(path.join(box.project, '.planning', '01-REVIEW.md'), review.join('\n'));
+      const repository = path.join(box.project, '.git');
+      const before = snapshot(repository);
+      const result = run(box, `PHASE_DIR=.planning\nPHASE_NUMBER=1\n${body}`);
       assert.equal(result.exitCode, 0, result.stderr);
       assert.match(result.stderr, /ERROR: gsd_run is not defined here: the record was not committed/);
-      assert.deepEqual(snapshot(box.project), before);
+      assert.equal(fs.existsSync(path.join(box.project, '.planning', '01-REVIEW-DISPOSITION.md')), true, 'the record is written');
+      assert.deepEqual(snapshot(repository), before);
     }
   });
 

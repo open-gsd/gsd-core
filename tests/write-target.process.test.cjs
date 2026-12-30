@@ -330,6 +330,20 @@ describe('#7875 a target outside the allowed places', () => {
     assert.equal(read(path.join(box.outside, 'missing.md')), null);
   });
 
+  test('template fill puts a file in the place of a dangling link through gsd_exec only', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    const phase = path.join(box.cwd, '.planning', 'phases', '01-setup');
+    fs.mkdirSync(phase, { recursive: true });
+    const plan = path.join(phase, '01-01-PLAN.md');
+    fs.symlinkSync(path.join(box.outside, 'missing.md'), plan);
+    const call = ['template', 'fill', 'plan', '--phase', '1'];
+    assertRefused(run(box, call), 'template fill');
+    assert.equal(fs.lstatSync(plan).isSymbolicLink(), true);
+    assertRan(box, call, EXEC);
+    assert.equal(fs.lstatSync(plan).isFile(), true);
+    assert.equal(read(path.join(box.outside, 'missing.md')), null);
+  });
+
   test('a planning folder that is a link to a folder without planning files opens nothing', { skip: POSIX_ONLY }, () => {
     const box = sandbox();
     const planted = path.join(box.base, 'planted');

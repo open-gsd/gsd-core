@@ -285,13 +285,14 @@ describe('template fill --plan value', () => {
     assert.equal(fs.readFileSync(target, 'utf-8'), '# Outside');
   });
 
-  test('a link to a missing file outside the phase folder becomes a file of the phase folder', (t) => {
+  test('gsd_run does not write through a link to a missing file', (t) => {
     const target = path.join(tmpDir, 'missing.md');
     const planPath = path.join(phaseDir, '01-01-PLAN.md');
     if (!symlinkOrSkip(t, target, planPath)) return;
     const result = fill('plan');
-    assert.equal(result.exitCode, 0, result.error);
-    assert.equal(fs.lstatSync(planPath).isFile(), true);
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(JSON.parse(result.error).message, /gsd_exec template fill plan --phase 1/);
+    assert.equal(fs.lstatSync(planPath).isSymbolicLink(), true);
     assert.equal(fs.existsSync(target), false);
   });
 });
