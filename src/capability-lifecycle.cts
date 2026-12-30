@@ -35,6 +35,7 @@ const sourceMod = require('./capability-source.cjs') as {
     opts?: Record<string, unknown>,
   ) => Promise<{ id: string; version: string; stagedDir: string; integrity: string | null; source: string }>;
   parseSpec: (spec: string) => { kind: string; raw: string; target: string; ref?: string };
+  sourceIdentity: (source: string) => string;
   // #1463 D6 "Update available?" per-source latest-version peek. NEVER throws — returns a status the
   // `outdated` aggregation maps onto a record. The exec seam mirrors the resolver's execOverrides.
   peekLatestVersion: (
@@ -1226,7 +1227,7 @@ function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: strin
       // without this the user consents to "wherever that key points" — a promise the bundle hash
       // cannot keep. Phase 5b re-resolves and compares at invocation (rule 4).
       reviewerHost: resolveReviewerEgressHost(opts, manifest),
-      source,
+      source: sourceMod.sourceIdentity(source),
     });
   } catch (err) {
     // #1459 IC-05/WIN-2: a consent-store write failure (read-only/UNC/NFS store) must NOT turn an
@@ -1584,14 +1585,15 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     const oldManifest = readManifest(finalDir) ?? {};
     const oldDisclosure = trustMod.discloseExecutableSurfaces(oldManifest);
     const changed = trustMod.executableSetChanged(oldDisclosure, verdict.disclosure);
+    const source = sourceMod.sourceIdentity(resolved.source);
     const asks = isProjectScope(opts.scope)
-      ? verdict.requiresConsent && (changed || acceptedSource(opts, resolved.id, finalDir) !== resolved.source)
+      ? verdict.requiresConsent && (changed || acceptedSource(opts, resolved.id, finalDir) !== source)
       : changed;
     if (asks && !consentGranted) {
       return {
         status: 'aborted', disclosure: verdict.disclosure, requiresConsent: true,
         ...(isProjectScope(opts.scope)
-          ? { source: resolved.source, sourceAccepted: acceptedSource(opts, resolved.id, finalDir) === resolved.source }
+          ? { source, sourceAccepted: acceptedSource(opts, resolved.id, finalDir) === source }
           : {}),
       };
     }
@@ -1979,7 +1981,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
     ledgerMod.readLedgerStrict(runtimeDir);
   } catch (err) {
     report.warnings.push(
-      `Capability ledger file exists but could not be read: ${(err as Error).message}`,
+      `Capability ledger file exists but could not be read: ${printableArg((err as Error).message)}`,
     );
     return report; // no lock taken, no directory created, no filesystem mutation (finding 2)
   }

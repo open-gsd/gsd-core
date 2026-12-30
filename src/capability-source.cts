@@ -1729,6 +1729,19 @@ function peekLatestVersion(
   }
 }
 
+/**
+ * The identity of a source, as a consent record holds it. A relative local path names another folder
+ * from another place, so it is made absolute. The ledger keeps the text as given.
+ */
+function sourceIdentity(source: string): string {
+  try {
+    const parsed = parseSpec(source);
+    return parsed.kind === 'local' ? path.resolve(parsed.target) : source;
+  } catch {
+    return source; // a text that is no spec is compared as it is
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
@@ -1736,6 +1749,7 @@ function peekLatestVersion(
 export = {
   resolveCapabilitySource,
   parseSpec,
+  sourceIdentity,
   _setCapabilitySourceHttpGet,
   _setHttpsGetImpl,
   // #1461 finding 3 test seam: the exact bounded reader stageValidated uses on the COPIED manifest, so
