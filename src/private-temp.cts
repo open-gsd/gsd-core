@@ -11,7 +11,7 @@
  * hooks/lib/private-temp.js is the copy for hooks. Both copies have
  * privateTempDir, usePrivateDir, ownFileState and unusableFolderMessage, held
  * to one table by tests/private-temp.test.cjs. contextTempDir and the context
- * file functions are in the hook copy only.
+ * file functions are in the hook copy only; ownFileRefusal is in this copy only.
  */
 
 import fs from 'node:fs';
@@ -132,9 +132,29 @@ function ownFileState(file: string): 'absent' | 'own' | 'other' {
   return st.isFile() && st.uid === uid ? 'own' : 'other';
 }
 
+/**
+ * Why a file of the current user at `<name>-<uid>/<sub>/<file>` or
+ * `<name>/<sub>/<file>` below the temporary directory is refused, or null. With
+ * no such file there is nothing to refuse: what another user made gives null.
+ */
+function ownFileRefusal(name: string, sub: string, file: string): string | null {
+  const uid = currentUid();
+  if (uid === null) return null;
+  const tmp = os.tmpdir();
+  for (const base of [path.join(tmp, `${name}-${uid}`), path.join(tmp, name)]) {
+    const dir = path.join(base, sub);
+    if (ownFileState(path.join(dir, file)) !== 'own') continue;
+    if (entriesCanBeReplaced(tmp)) return unusableTmpMessage(tmp);
+    const refused = [base, dir].find((folder) => !isPrivate(folder, uid));
+    if (refused !== undefined) return unusableFolderMessage([refused]);
+  }
+  return null;
+}
+
 export = {
   usePrivateDir,
   privateTempDir,
   ownFileState,
+  ownFileRefusal,
   unusableFolderMessage,
 };

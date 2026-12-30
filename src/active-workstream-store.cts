@@ -154,14 +154,34 @@ function sessionPointerDir(projectId: string, create: boolean): string | null {
   return null;
 }
 
+function notAPointerMessage(filePath: string): string {
+  return `GSD cannot use ${filePath}: a session pointer must be a regular file of the current user. ` +
+    'Remove what is there.';
+}
+
 /** The pointer file of one session, its folder made ready. Throws when the pointer cannot be written. */
 function writableSessionPointer({ sessionKey, projectId }: SessionScopedWorkstreamFile): string {
   const filePath = path.join(sessionPointerDir(projectId, true) as string, sessionKey);
-  if (privateTemp.ownFileState(filePath) === 'other') {
-    throw new Error(`GSD cannot use ${filePath}: a session pointer must be a regular file of the current user. ` +
-      'Remove what is there.');
-  }
+  if (privateTemp.ownFileState(filePath) === 'other') throw new Error(notAPointerMessage(filePath));
   return filePath;
+}
+
+/**
+ * The pointer file to read, or null when the session has no pointer. A pointer
+ * that is there and is refused ends the command: it is never taken as absent,
+ * so the shared marker does not stand in for it. Makes nothing.
+ */
+function readableSessionPointer({ sessionKey, projectId }: SessionScopedWorkstreamFile): string | null {
+  const dirPath = sessionPointerDir(projectId, false);
+  if (dirPath !== null) {
+    const filePath = path.join(dirPath, sessionKey);
+    const state = privateTemp.ownFileState(filePath);
+    if (state === 'own') return filePath;
+    if (state === 'other') ioModule.error(notAPointerMessage(filePath));
+  }
+  const refusal = privateTemp.ownFileRefusal('gsd-workstream-sessions', projectId, sessionKey);
+  if (refusal !== null) ioModule.error(refusal);
+  return null;
 }
 
 /** Why the session pointer cannot be written, or null. With no session key there is no session pointer. */
@@ -216,10 +236,8 @@ function createSessionScopedPointerAdapter(ctx: ProjectContext, fixedSessionKey?
 
   return {
     read(): string | null {
-      const dirPath = sessionPointerDir(projectId, false);
-      if (dirPath === null) return null;
-      const filePath = path.join(dirPath, sessionKey);
-      if (privateTemp.ownFileState(filePath) !== 'own') return null;
+      const filePath = readableSessionPointer(scoped);
+      if (filePath === null) return null;
       const raw = platformReadSync(filePath);
       return raw ? raw.trim() || null : null;
     },
@@ -233,6 +251,8 @@ function createSessionScopedPointerAdapter(ctx: ProjectContext, fixedSessionKey?
       platformWriteSync(filePath, name + '\n');
     },
     clear(): void {
+      // A refused pointer ends the command here, with nothing removed.
+      readableSessionPointer(scoped);
       try {
         const dirPath = sessionPointerDir(projectId, false);
         if (dirPath === null) return;
@@ -242,6 +262,8 @@ function createSessionScopedPointerAdapter(ctx: ProjectContext, fixedSessionKey?
           fs.rmdirSync(dirPath);
         }
       } catch {}
+      // A refused pointer in the other folder is still there: the session is not cleared.
+      readableSessionPointer(scoped);
     },
   };
 }
@@ -306,8 +328,10 @@ function pickActiveWorkstreamAdapter(ctx: ProjectContext, opts: ActiveWorkstream
  * returned — resolveFromChain() self-heals only chain[0], never a fallback,
  * so one session's read can never delete another scope's marker. Fallbacks
  * are consulted ONLY when chain[0].read() comes back absent/empty; a session
- * with its own (even stale/invalid) pointer never falls through — that is
- * the isolation guarantee and it must not be weakened by inheritance.
+ * with its own (even stale/invalid) pointer never falls through, and a
+ * session pointer that is there and is refused ends the read with an error
+ * (#7975) — that is the isolation guarantee and it must not be weakened by
+ * inheritance.
  */
 function pickActiveWorkstreamAdapterChain(ctx: ProjectContext, opts: ActiveWorkstreamOpts = {}): WorkstreamPointerAdapter[] {
   requireProjectContext(ctx, 'pickActiveWorkstreamAdapterChain');

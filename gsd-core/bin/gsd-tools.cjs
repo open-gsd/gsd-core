@@ -6417,6 +6417,7 @@ function main(commandStartedAt = Date.now()) {
     // Set env var so all modules (planningDir, planningPaths) auto-resolve workstream paths.
     applyResolvedWorkstreamEnv(workstreamContext, process.env);
   } catch (err) {
+    if (err instanceof ExitError) throw err; // a refused session pointer has its message on stderr
     error(err.message || String(err));
   }
 
