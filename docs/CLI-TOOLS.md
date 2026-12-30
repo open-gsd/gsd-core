@@ -2815,6 +2815,8 @@ A value flag of these verbs given without its value is refused with `Missing val
 
 Installing, updating and consenting to capabilities. `<spec>` is a capability source; `--shared-file` may be repeated.
 
+No verb writes a `.git` entry or a file below one. No verb replaces a shared file that has content but holds no JSON object. In a project, `capability update` also needs `--yes` for a capability with executable parts when this machine has no consent record of the installed bundle.
+
 | Verb | What it does |
 | --- | --- |
 | `capability install <spec> [--integrity <sri>] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Install a capability; `--scope` defaults to `global` and `--integrity` is the expected hash of the source. One with executable surfaces needs `--yes`: without it the disclosure is printed, nothing is installed and the exit status is 1. Prints JSON. |

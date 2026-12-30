@@ -427,11 +427,12 @@ The `.md` rule applies only to a project that has a `.planning` folder. A home
 folder, or a folder that holds one, is not such a project. A global runtime
 configuration folder is not one also. Inside a runtime configuration folder, such
 as `.claude`, only the exact name of the instruction file is permitted. A root
-in a configuration folder of its checkout is not such a project. A folder above
-the checkout does not count as a configuration folder. A worktree below
-`.claude/worktrees` is a project when the call starts in it. The
-exact name of the instruction file is permitted in each root, because
-`generate-claude-profile --global` writes that file.
+in a configuration folder is not such a project. With a `.git` entry, the check
+starts at the checkout folder, and a checkout with the name `.github` is a normal
+repository. Thus a `.github` submodule is also accepted. Without a `.git` entry,
+the check reads each folder of the path. A `.claude/worktrees/<name>` part of
+the path does not count. The exact name of the instruction file is permitted in
+each root, because `generate-claude-profile --global` writes that file.
 
 `.planning` can be a link to a planning store outside the project. `gsd_run`
 accepts the store only when it holds `PROJECT.md`, `STATE.md` or `ROADMAP.md`.
@@ -462,14 +463,22 @@ folder of the capability is a link. A link on the way to a recorded file also
 counts. With `--purge-data`, a link on the way to the data folder counts too.
 `capability install` and `update` also refuse a link at `.gsd`, `capabilities`,
 `.staging` or the folder of the capability. Replace such a link by a real folder.
+A removal in a project refuses a linked store also for an unknown id.
+
+In a project, `capability update` asks for consent when the capability has
+executable parts and this machine has no record of the installed bundle.
+
+The `capability` commands never write a `.git` entry or a file below one. They
+do not replace a shared file that has content but holds no JSON object.
+`gsd_run` also writes no shared file in a protected place.
 
 The recovery step of the `capability` commands does nothing in a project when
 `.gsd`, `capabilities` or `.staging` is a link, and it gives a warning. A linked
 folder of one capability stops only the rollback of that capability. In a
 project, recovery applies the hooks and MCP servers of a bundle only with your
 consent on this machine. Without that consent, the interrupted upgrade stays.
-`gsd_run` also leaves an upgrade that would change a settings file of the
-runtime. The warning names the next command.
+Recovery also leaves an upgrade that would write a shared file that GSD does not
+write. The warning gives the whole commands to run next.
 
 The link checks do not apply to the global scope, so your own links there work.
 

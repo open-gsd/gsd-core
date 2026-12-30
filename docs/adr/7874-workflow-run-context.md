@@ -260,3 +260,15 @@ The fifth review changed these limits.
 - In a project, the recovery step applies the hooks and MCP servers of a bundle only with the consent of this machine.
 - The recovery step under `gsd_run` changes no settings file of a runtime.
 - A root in a configuration folder of its checkout is no project for free Markdown. A worktree below `.claude/worktrees` is an exception.
+
+## Amendment (2026-12-30): the sixth review (D7 point 6)
+
+The sixth review changed these limits.
+
+- In a project, `capability update` asks for consent when this machine has no record of the installed bundle.
+- Each `capability` operation reads all shared files that a ledger entry names, also those of an uncommitted operation.
+- No operation writes a `.git` entry or a file below one. No operation replaces a shared file that holds no JSON object.
+- `gsd_run` writes no shared file in a protected place.
+- A root in a configuration folder is no project for free Markdown. Without a `.git` entry, the check reads the whole path.
+- A `.claude/worktrees/<name>` part of a path does not count, at each depth.
+- A removal in a project refuses a linked store, also for an unknown id.
