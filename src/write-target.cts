@@ -66,6 +66,11 @@ export interface WriteTargetEnv {
   readonly pathImpl: PathImpl;
   /** The absolute path with each link followed; null when a part of it is a link that does not resolve. */
   readonly resolve: (file: string) => string | null;
+  /**
+   * As `resolve`, but the short names of Windows stay. It differs from the path as given only where
+   * a link is on the path, so it answers that question and no other: a place is judged by `resolve`.
+   */
+  readonly follow: (file: string) => string | null;
   /** True when the folder holds a planning file of GSD. */
   readonly hasPlanningMarker: (dir: string) => boolean;
   /** True when the folder holds the manifest of a project, so it is more than a planning store. */
@@ -407,8 +412,8 @@ export function decideWriteTarget(
 
 // ─── The file system of this process ─────────────────────────────────────────
 
-function resolveReal(file: string): string | null {
-  const resolved = validatePath(file, path.parse(file).root, { allowAbsolute: true, realpath: realPathOf }).resolved;
+function resolveReal(file: string, realpath: (file: string) => string = realPathOf): string | null {
+  const resolved = validatePath(file, path.parse(file).root, { allowAbsolute: true, realpath }).resolved;
   if (!resolved) return null;
   // A dangling link on the way stays in the answer of validatePath.
   for (let at = resolved; path.dirname(at) !== at; at = path.dirname(at)) {
@@ -479,7 +484,9 @@ function processEnv(roots: readonly string[]): WriteTargetEnv {
   const installDir = path.resolve(__dirname, '..', '..', '..');
   return {
     pathImpl: path,
-    resolve: resolveReal,
+    resolve: (file) => resolveReal(file),
+    // The JavaScript realpath follows links and junctions and keeps short names; `.native` does not.
+    follow: (file) => resolveReal(file, (at) => fs.realpathSync(at)),
     hasPlanningMarker: (dir) => ['PROJECT.md', 'STATE.md', 'ROADMAP.md'].some((f) => fs.existsSync(path.join(dir, f))),
     isFolder: (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false,
     planningIndex,
@@ -611,34 +618,41 @@ export function namesGitEntry(file: string): boolean {
  */
 function checkWrittenPath(file: string, place: WritePlace = {}): void {
   if (guard === null) return;
-  const env = guardEnv();
-  // A rename or a removal changes the folder that holds the entry, and writes through no link.
-  const lexical = place.entry ? path.dirname(path.resolve(file)) : path.resolve(file);
-  const reason = (place.below === undefined ? linkOutOfRoots(lexical, env) : linkOutOfFolder(lexical, place.below, env))
-    ?? (place.entry ? protectedEntry(path.resolve(file), place.below, env) : null);
+  const reason = decideWrittenPath(file, place, guardEnv());
   if (reason !== null) throw new Error(message(`write through ${printableArg(file)}`, reason, 'This file was not written.'));
+}
+
+/** Why a write through the links of `file` is refused, or null. */
+export function decideWrittenPath(file: string, place: WritePlace, env: WriteTargetEnv): RefusalReason | null {
+  const p = env.pathImpl;
+  // A rename or a removal changes the folder that holds the entry, and writes through no link.
+  const lexical = place.entry ? p.dirname(p.resolve(file)) : p.resolve(file);
+  return (place.below === undefined ? linkOutOfRoots(lexical, env) : linkOutOfFolder(lexical, place.below, env))
+    ?? (place.entry ? protectedEntry(p.resolve(file), place.below, env) : null);
 }
 
 /** `roots` are the resolved roots. On Windows one folder has a short and a long name. */
 function belowARoot(lexical: string, roots: readonly string[], env: WriteTargetEnv): boolean {
   const { within, same } = comparisons(env);
   if ([...env.roots, ...roots].some((root) => within(lexical, root))) return true;
-  if (env.pathImpl.sep !== '\\') return false;
-  for (let at = lexical; path.dirname(at) !== at; at = path.dirname(at)) {
-    const resolved = resolveReal(at);
+  const p = env.pathImpl;
+  if (p.sep !== '\\') return false;
+  for (let at = lexical; p.dirname(at) !== at; at = p.dirname(at)) {
+    const resolved = env.resolve(at);
     if (resolved !== null && roots.some((root) => same(resolved, root))) return true;
   }
   return false;
 }
 
 function linkOutOfRoots(lexical: string, env: WriteTargetEnv): RefusalReason | null {
-  const { within, real } = comparisons(env);
+  const { within, same, real } = comparisons(env);
   const roots = real(env.roots);
   if (!belowARoot(lexical, roots, env)) return null;
-  const resolved = resolveReal(lexical);
-  if (resolved === null) return 'link';
+  const followed = env.follow(lexical);
+  const resolved = env.resolve(lexical);
+  if (followed === null || resolved === null) return 'link';
   // A path without a link is where the caller asked, and the verb's own check covers that.
-  if (within(resolved, lexical) && within(lexical, resolved)) return null;
+  if (same(followed, lexical)) return null;
   return protectedReason(resolved, env) ?? (roots.some((root) => within(resolved, root))
     || isTemp(resolved, env) || isPlanning(resolved, env) ? null
     : storeRefusal(resolved, env) ?? 'outside');
@@ -654,12 +668,14 @@ function isFileLink(file: string): boolean {
 }
 
 /** True when a link below `folder` moves `lexical`. A link of `folder` itself, or above it, does not. */
-function movedBelow(resolved: string, lexical: string, folder: string, env: WriteTargetEnv): boolean {
+function movedBelow(lexical: string, folder: string, env: WriteTargetEnv): boolean {
   const { same } = comparisons(env);
-  const at = path.resolve(folder);
-  const resolvedFolder = resolveReal(at);
-  return !same(resolved, lexical)
-    && (resolvedFolder === null || !same(resolved, path.join(resolvedFolder, path.relative(at, lexical))));
+  const p = env.pathImpl;
+  const followed = env.follow(lexical);
+  if (followed !== null && same(followed, lexical)) return false;
+  const at = p.resolve(folder);
+  const followedFolder = env.follow(at);
+  return followed === null || followedFolder === null || !same(followed, p.join(followedFolder, p.relative(at, lexical)));
 }
 
 /**
@@ -668,14 +684,17 @@ function movedBelow(resolved: string, lexical: string, folder: string, env: Writ
  */
 function linkOutOfFolder(lexical: string, folder: string, env: WriteTargetEnv): RefusalReason | null {
   const { within, same, real } = comparisons(env);
-  const at = path.resolve(folder);
-  const resolvedFolder = resolveReal(at);
-  const resolved = resolveReal(lexical);
+  const at = env.pathImpl.resolve(folder);
+  const resolvedFolder = env.resolve(at);
+  const resolved = env.resolve(lexical);
   if (resolvedFolder === null || resolved === null) return 'link';
   if (!within(resolved, resolvedFolder)) return 'outside';
-  const leaves = env.roots.some((root) => within(at, root) && !real([root]).some((dir) => within(resolvedFolder, dir)));
+  // On Windows `belowARoot` finds the folder below a root also when another form of the name is used.
+  const isBelow = (root: string): boolean => within(at, root)
+    || (env.pathImpl.sep === '\\' && belowARoot(at, real([root]), { ...env, roots: [root] }));
+  const leaves = env.roots.some((root) => isBelow(root) && !real([root]).some((dir) => within(resolvedFolder, dir)));
   if (leaves && !real(env.globalConfigDirs).some((dir) => same(dir, resolvedFolder))) return 'outside';
-  const barred = movedBelow(resolved, lexical, at, env) ? protectedReason(resolved, env) : null;
+  const barred = movedBelow(lexical, at, env) ? protectedReason(resolved, env) : null;
   return barred ?? (isFileLink(lexical) ? 'linked_file' : null);
 }
 
@@ -685,12 +704,17 @@ function linkOutOfFolder(lexical: string, folder: string, env: WriteTargetEnv): 
  */
 function protectedEntry(file: string, below: string | undefined, env: WriteTargetEnv): RefusalReason | null {
   const { same, real } = comparisons(env);
-  const parent = path.dirname(file);
+  const p = env.pathImpl;
+  const parent = p.dirname(file);
   if (below === undefined && !belowARoot(parent, real(env.roots), env)) return null;
-  const resolved = resolveReal(parent);
-  if (resolved === null) return 'link';
-  if (below === undefined ? same(resolved, parent) : !movedBelow(resolved, parent, below, env)) return null;
-  return protectedReason(path.join(resolved, path.basename(file)), env);
+  const followed = env.follow(parent);
+  const resolved = env.resolve(parent);
+  if (followed === null || resolved === null) return 'link';
+  if (below === undefined ? same(followed, parent) : !movedBelow(parent, below, env)) return null;
+  // The long name of the entry, unless it is a link: the call changes the link, not what it leads to.
+  const entry = p.join(resolved, p.basename(file));
+  const to = env.follow(entry);
+  return protectedReason(to !== null && same(to, entry) ? env.resolve(entry) ?? entry : entry, env);
 }
 
 /**
