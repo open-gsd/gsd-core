@@ -80,7 +80,6 @@ const SUGGESTION_EXEMPT = [
 
 const ANY_CALL = /\bgsd_(?:run|exec)(?=\s+[^\s)(])/;
 const SET_RE = /^\s*GSD_WS=/;
-const SHIM_RE = /^\s*_GSD_SHIM_NAME=/;
 
 const exemption = (command) => EXEMPT.findIndex(([re]) => re.test(command));
 const commandOf = (text) => text.slice(text.search(ANY_CALL)).replace(ANY_CALL, '').trimStart();
@@ -113,9 +112,9 @@ function fences(markdown) {
 
 const joined = (lines) => lines.join('\n').replace(/\\\n[ \t]*/g, ' ').split('\n');
 
-/** The `gsd_run` calls of a fence's lines, one per call, without the CLI bootstrap line. */
+/** The `gsd_run` calls of a fence's lines, one per call. */
 function fenceCalls(lines) {
-  const numbered = joined(lines).map((text, i) => ({ text: SHIM_RE.test(text) ? '' : text, no: i }));
+  const numbered = joined(lines).map((text, i) => ({ text, no: i }));
   return gsdRunCalls([{ lines: numbered }], ANY_CALL, { perCall: true });
 }
 
@@ -190,7 +189,7 @@ function scopedFences(rel) {
     .map((f) => ({
       rel,
       sites: scopedCalls(f.lines).length,
-      source: f.lines.filter((l) => !SHIM_RE.test(l)).join('\n'),
+      source: f.lines.join('\n'),
     }));
 }
 
@@ -851,7 +850,7 @@ describe('#7474: the phase number is the first word that is not a flag or a flag
     const fence = fences(rel).find((body) => body.some((line) => assigns.test(line))
       && body.some((line) => /<<'\w+'/.test(line)));
     assert.ok(fence, `${rel}: a fence reads the arguments into ${name}`);
-    const lines = fence.filter((line) => !SHIM_RE.test(line));
+    const lines = fence;
     const open = lines.findIndex((line) => /<<'\w+'/.test(line));
     const end = lines.indexOf(/<<'(\w+)'/.exec(lines[open])[1], open + 1);
     const bound = lines.findIndex((line, i) => i > end && assigns.test(line));
@@ -927,7 +926,7 @@ describe('#7474: the phase number is the first word that is not a flag or a flag
     test(`ui-phase.md step 1 passes the typed number to init under ${interpreter}`, { skip }, () => {
       const hit = fences('ui-phase.md').filter((body) => body.some((line) => line.includes('init.plan-phase')));
       assert.equal(hit.length, 1, 'one fence initializes the phase');
-      const source = hit[0].filter((line) => !SHIM_RE.test(line)).join('\n');
+      const source = hit[0].join('\n');
       for (const [args, phase, ws] of [['16.1 --ws foo', '16.1', ['--ws=foo']], ['', '', []]]) {
         const { res, calls } = run(source, args, { interpreter });
         assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);

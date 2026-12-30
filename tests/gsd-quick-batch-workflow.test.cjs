@@ -481,7 +481,7 @@ function batchInitFence(marker) {
     .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx))
     .filter((body) => body.some((line) => line.includes(marker)));
   assert.equal(hit.length, 1, `one batch-init fence holds ${marker}`);
-  return hit[0].filter((line) => !/^\s*_GSD_SHIM_NAME=/.test(line)).join('\n');
+  return hit[0].join('\n');
 }
 
 /**

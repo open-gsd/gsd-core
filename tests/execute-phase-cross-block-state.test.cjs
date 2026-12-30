@@ -175,7 +175,7 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
     const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
       && lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n').includes('PRIOR_VERIFICATIONS='));
     assert.ok(hit, 'regression-gate.md must still assign PRIOR_VERIFICATIONS in a fence');
-    const body = lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME='));
+    const body = lines.slice(hit.openLineIdx + 1, hit.closeLineIdx);
     if (!substitute) return body.join('\n');
     return body.map((l) => (l === '$ARGUMENTS' ? args : l)).join('\n').replaceAll('{phase_number}', phase);
   }

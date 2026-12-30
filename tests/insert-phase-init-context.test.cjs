@@ -25,7 +25,7 @@ function stepFence(step, nth = 0) {
   const lines = splitLines(text.slice(open, close));
   const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)[nth];
   assert.ok(hit, 'the step carries a bash fence');
-  return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).join('\n');
 }
 
 /**

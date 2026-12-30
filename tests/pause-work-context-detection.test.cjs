@@ -90,8 +90,7 @@ function extractBashBlockAfterHeading(markdown, heading) {
 const GSD_RUN_STUB = 'gsd_run() { printf \'%s\' "$PWD/.planning"; }\n';
 
 function stubLauncher(block) {
-  const kept = splitLines(block).filter((line) => !line.startsWith('_GSD_SHIM_NAME='));
-  return `${GSD_RUN_STUB}${kept.join('\n')}`;
+  return `${GSD_RUN_STUB}${splitLines(block).join('\n')}`;
 }
 
 const KNOWN_AMBIGUOUS_ARITHMETIC_SNIPPET =

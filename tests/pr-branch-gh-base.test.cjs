@@ -23,7 +23,7 @@ function fenceContaining(marker) {
   const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
     && lines.slice(b.openLineIdx + 1, b.closeLineIdx).some((l) => l.includes(marker)));
   assert.ok(hit, `a bash fence contains ${marker}`);
-  return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).join('\n');
 }
 
 const TARGET_FENCE = fenceContaining('TARGET=${1:-');

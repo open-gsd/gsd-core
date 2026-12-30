@@ -14,11 +14,11 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const STEP = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review', 'steps', 'structural-pre-pass.md');
 
-/** The shipped fence holding `marker`, without the launcher line: the test supplies gsd_run itself. */
+/** The shipped fence holding `marker`; the test supplies gsd_run itself. */
 function fence(marker) {
   const found = shellFences(fs.readFileSync(STEP, 'utf8')).find((f) => f.body.includes(marker));
   assert.ok(found, `structural-pre-pass.md must have a shell fence holding ${marker}`);
-  return found.body.split('\n').filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return found.body;
 }
 
 const GSD_RUN = [
