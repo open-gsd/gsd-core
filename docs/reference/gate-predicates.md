@@ -88,28 +88,28 @@ available to the shell as usual.
 
 **Breaking migration.** For each reserved name (`PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`), the guard rejects bare `$NAME`, braced `${NAME}`, other braced parameter expansions, length `${#NAME}` and indirect `${!NAME}` spellings, including quoted and manifest-owned references. Every rejection names the corresponding `"$GSD_GATE_PHASE_NUMBER"`, `"$GSD_GATE_PHASE_DIR"` or `"$GSD_GATE_PHASE_REQ_IDS"` replacement.
 
-The guard checks literal spellings; it does not parse arithmetic expansions such as `$((PHASE_NUMBER + 1))` or join shell backslash-newline continuations. Move those references too, into a script that takes the `GSD_GATE_PHASE_*` variable as its argument (the check below refuses arithmetic that reads the variable, because bash runs code from its value): otherwise they can read inherited or manifest-defined reserved values instead of the injected phase context.
+The guard checks literal spellings. It does not parse arithmetic expansions such as `$((PHASE_NUMBER + 1))` or join shell backslash-newline continuations. Move those references too, into a script that takes the `GSD_GATE_PHASE_*` variable as its argument. The check below refuses arithmetic that reads the variable, because bash runs code from its value. If you do not move them, they can read inherited or manifest-defined reserved values instead of the injected phase context.
 
 The replacement is ordinary shell expansion of environment data, not a GSD
 placeholder syntax. GSD does not provide a command-text substitution language.
 The evaluator throws (`unevaluable`) unless every use of a phase variable is in plain
 double quotes and in an allowed position (next section).
 
-**Allowed positions.** A used phase variable whose value starts with `-` is refused, because the command would read it as an option. The check accepts a double-quoted variable only here; every other
+**Allowed positions.** A used phase variable whose value starts with `-` is refused, because the command would read it as an option. The check accepts a double-quoted variable only here. Every other
 position is refused, so a command that the list does not name is refused. A text of more than 4096
-characters after the variables are cut out, a path run of more than 200 bytes beside a variable, more than 200 variables in one
-quoted word and a variable name of more than 128 characters are refused too:
+characters after the variables are cut out is refused. So is a path run of more than 200 bytes beside a variable. So are more than 200 variables in one
+quoted word, and a variable name of more than 128 characters:
 
 - Assignment value or redirection target: `d="${GSD_GATE_PHASE_DIR}"`. The assignment stands
-  alone (`d="${GSD_GATE_PHASE_DIR}" cmd` is refused: Windows reads `path=` as `PATH`) and its name is
-  lowercase letters and digits (`d`, `data`): bash and its children read the value of `PS4`, `BASH_ENV`,
+  alone (`d="${GSD_GATE_PHASE_DIR}" cmd` is refused: Windows reads `path=` as `PATH`). Its name is
+  lowercase letters and digits (`d`, `data`). Bash and its children read the value of `PS4`, `BASH_ENV`,
   `PROMPT_COMMAND`, `IFS`, `PATH` and the like, so `PS4="${GSD_GATE_PHASE_DIR}"` is refused. Redirection
   target: `cat < "${GSD_GATE_PHASE_DIR}"`, `echo x > "${GSD_GATE_PHASE_DIR}"`. A copy (`$d`) is refused
   wherever it stands, so every later use of the value is the double-quoted placeholder itself.
 - Data commands: `test`, `[`, `echo`, `printf`, `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`.
-  The variable is any argument. `test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`, as a
-  word of its own or glued to the variable (`printf -v"${GSD_GATE_PHASE_DIR}"`,
-  `printf "-v${GSD_GATE_PHASE_DIR}"`): bash reads that word as a name with a subscript.
+  The variable is any argument. `test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`. The refusal covers a
+  word of its own and a word glued to the variable. Examples are `printf -v"${GSD_GATE_PHASE_DIR}"`
+  and `printf "-v${GSD_GATE_PHASE_DIR}"`. Bash reads that word as a name with a subscript.
 - Path operand of `find`: `find "${GSD_GATE_PHASE_DIR}" -maxdepth 0`. Only `-H`, `-L` or `-P` may stand before it (`-exec` runs a command).
 - Script runners: `sh`, `bash`, `dash`, `ksh`, `zsh`, `node`, `python`, `python3`, `perl`, `ruby`, `php`, `Rscript`. The variable is an argument after the script
   word: `node checks/pre-ship.js "${GSD_GATE_PHASE_DIR}"`, `sh check.sh "${GSD_GATE_PHASE_DIR}"`.
@@ -124,15 +124,27 @@ its path operand, above), an interpreter option (`node -e`, `node -r m -e`, `rub
 -e`, `php -r`) and the
 command word itself take no variable.
 
-The check cuts each `"${GSD_GATE_PHASE_DIR}"` out of the command (a path may stand beside the variable
-inside its quotes: `"${GSD_GATE_PHASE_DIR}/ok"`) and judges what remains by one list of bytes: letters,
-digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. A backslash, a
-quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<`, `&>` or any other byte refuses the whole
-text, wherever it stands. The check reads no quote and no escape. So a variable that is unquoted,
-single-quoted, escaped, in a comment or inside `${...}`, a pipe (`echo "${GSD_GATE_PHASE_DIR}" | sh`), a
-group (`(echo "${GSD_GATE_PHASE_DIR}") | sh`), `source <(echo "${GSD_GATE_PHASE_DIR}")`, `$(`, a backtick,
-`<<` and `$'` are all refused, whatever reads the variable. The name alone is a use too: `$((GSD_GATE_PHASE_NUMBER))` and `echo GSD_GATE_PHASE_NUMBER` are refused. `<` and `>` must start their word (`2>&1`, `>out`), and `>&` and `<&` take only digits or `-`, so `eval>f` and `>& f` are refused. A text with a variable that also holds `[[`, `let`, `declare`, `typeset`, `local`, `printf -v`, a subscript (`a[d]`) or the name of a bash integer variable (`BASHPID`, `EPOCHSECONDS`, `HISTCMD`, `LINENO`, `MAILCHECK`, `OPTIND`, `RANDOM`, `SECONDS`, `SRANDOM`) is refused. So is a text that assigns a phase variable and also assigns an uppercase or underscore name (`PS4=x`). `;`, `&&`, `||`, `&`, a newline and a
-redirection (`>`, `2>&1`) stay allowed: they hand no word to another command. A text without a
+The check cuts each `"${GSD_GATE_PHASE_DIR}"` out of the command and judges what remains by one list of bytes. A path may stand beside the variable
+inside its quotes (`"${GSD_GATE_PHASE_DIR}/ok"`). The list holds letters,
+digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. Any other byte refuses the whole
+text, wherever it stands. That includes a backslash, a
+quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` and `&>`. The check reads no quote and no escape. So it refuses these forms, whatever reads the variable:
+
+- a variable that is unquoted, single-quoted, escaped, in a comment or inside `${...}`
+- a pipe (`echo "${GSD_GATE_PHASE_DIR}" | sh`) or a group (`(echo "${GSD_GATE_PHASE_DIR}") | sh`)
+- `source <(echo "${GSD_GATE_PHASE_DIR}")`, `$(`, a backtick, `<<` and `$'`
+
+The name alone is a use too: `$((GSD_GATE_PHASE_NUMBER))` and `echo GSD_GATE_PHASE_NUMBER` are refused. `<` and `>` must start their word (`2>&1`, `>out`), and `>&` and `<&` take only digits or `-`, so `eval>f` and `>& f` are refused.
+
+A text with a variable is also refused when it holds one of these:
+
+- `[[`, `let`, `declare`, `typeset`, `local`, `printf -v`, `alias` or `hash`
+- a subscript (`a[d]`)
+- the name of a bash integer variable (`BASHPID`, `EPOCHSECONDS`, `HISTCMD`, `LINENO`, `MAILCHECK`, `OPTIND`, `RANDOM`, `SECONDS`, `SRANDOM`)
+
+So is a text that assigns a phase variable and also assigns an uppercase or underscore name (`PS4=x`).
+
+`;`, `&&`, `||`, `&`, a newline and a redirection (`>`, `2>&1`) stay allowed. The check stops accidental re-parsing of a value. It does not contain a gate author. A command that writes the value to a script and then runs that script is outside the check. A text without a
 variable is never refused.
 
 The check is conservative, so it also refuses some correct commands. Move the refused part into a

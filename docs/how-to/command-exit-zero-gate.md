@@ -57,9 +57,8 @@ also rejected, even for a manifest's own variables with those reserved names. Th
 must migrate to the corresponding quoted shell expansions above. The old
 spellings are rejected before the command runs, with the replacement named in
 the diagnostic. See the [ADR-2008 amendment](../adr/2008-command-exit-zero-gate.md#amendment--2026-10-14-phase-context-is-environment-data).
-Migrate manifests before upgrading: a blocking gate that keeps a retired spelling,
-or that holds a placeholder or other text the "Allowed positions" rule refuses,
-and declares `onError: "skip"` degrades to a warning, so it temporarily stops
+Migrate manifests before upgrading. Look for a retired spelling, and for a placeholder or other text that the "Allowed positions" rule refuses.
+With `onError: "skip"`, a blocking gate that keeps one only warns. So it temporarily stops
 enforcing its block until the command uses `"${GSD_GATE_PHASE_*}"` in an allowed
 position.
 
@@ -147,16 +146,16 @@ gsd_run loop render-hooks ship:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw
 
 A blocking `ship:pre` predicate gate (except `security` and `broken-windows`,
 which `ship.md` enforces itself) also guards the milestone close:
-`milestone complete --confirm` re-checks it once per milestone phase when the
-phases are readable (with `$GSD_GATE_PHASE_NUMBER`/`$GSD_GATE_PHASE_DIR` set to
-that phase) and refuses while it blocks; when they cannot be read, only an
-`onError: halt` gate refuses (one block) and the others warn. A capability that
+`milestone complete --confirm` re-checks it once per milestone phase and refuses
+while it blocks. Each run gets the phase variables of that phase. When the phases
+cannot be read, or no phase directory exists, only an `onError: halt` gate refuses
+(one block). The others warn. A capability that
 fails to load does
 [not refuse the close](../adr/2008-command-exit-zero-gate.md#a-capability-that-fails-to-load-does-not-refuse-the-close).
 `--force` does
-not bypass it, and `--dry-run --check-gates` runs it too (plain `--dry-run`
-runs no gate command): `would_refuse` lists every gate the close would refuse
-on, and `gate_warnings` lists gates skipped without refusing, so an empty
+not bypass it. `--dry-run --check-gates` runs it too. (Plain `--dry-run`
+runs no gate command.) `would_refuse` lists every gate the close would refuse
+on. `gate_warnings` lists gates skipped without refusing, so an empty
 `would_refuse` with a non-empty `gate_warnings` is not "no open work". Your command therefore
 runs again at close, once per phase, so keep it read-only and idempotent.
 
