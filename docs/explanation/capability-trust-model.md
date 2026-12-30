@@ -114,7 +114,7 @@ What is disclosed depends on how the lane is reached:
   **destination host** and the config key that names it. Disclosing `curl` would
   be technically true and practically meaningless; the destination is the
   disclosure that matters. A `localhost` destination is still disclosed, and is
-  distinguished from a remote one — a lane pointed at a local port is an egress
+  distinguished from a remote one. A lane pointed at a local port is an egress
   channel too, and the port may not be what the user assumes. A project install
   and its updates show the host that the project configuration gives, without a
   user name and password. If GSD finds no value, the text says that the host is
