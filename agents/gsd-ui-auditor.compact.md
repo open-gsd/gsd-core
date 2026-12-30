@@ -223,7 +223,7 @@ If shadcn initialized: parse UI-SPEC.md Registry Safety table for third-party en
 npx shadcn diff {block} 2>/dev/null
 ```
 
-**Suspicious pattern flags:** `fetch(`, `XMLHttpRequest`, `navigator.sendBeacon` (network access from a UI component) · `process.env` (env var exfiltration vector) · `eval(`, `Function(`, `new Function` (dynamic code execution) · `import(` with `http:`/`https:` (external dynamic imports) · single-character variable names in non-minified source (obfuscation indicator).
+**Suspicious pattern flags:** `fetch(`, `XMLHttpRequest`, `navigator.sendBeacon` (network access from a UI component) · `process.env` (env var exfiltration vector) · `eval(`, `Function(`, `new Function` (dynamic code execution) · `import(` with `http:`/`https:` (external dynamic imports) · single-character variable names (not loop counters) in non-minified source (obfuscation indicator).
 
 **If ANY flags found:**
 - Add a **Registry Safety** section to UI-REVIEW.md BEFORE "Files Audited"
@@ -231,7 +231,7 @@ npx shadcn diff {block} 2>/dev/null
 - Deduct 1 point from Experience Design pillar per flagged block (floor at 1)
 - Mark in review: `⚠️ REGISTRY FLAG: {block} from {registry} — {flag category}`
 
-**If `VIEW_FAILED`:** list the block as not checked. Do not deduct a point, and do not count it as clean.
+**If `VIEW_FAILED` is the only match:** list the block as not checked. Deduct no point, and do not count it as clean.
 
 **If diff shows changes since install:** note `{block} has local modifications — diff output attached` — informational, not a flag.
 

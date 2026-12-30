@@ -389,7 +389,7 @@ npx shadcn diff {block} 2>/dev/null
 - `process.env` — env var exfiltration vector
 - `eval(`, `Function(`, `new Function` — dynamic code execution
 - `import(` with `http:` or `https:` — external dynamic imports
-- Single-character variable names in non-minified source — obfuscation indicator
+- Single-character variable names (not loop counters) in non-minified source — obfuscation
 
 **If ANY flags found:**
 - Add a **Registry Safety** section to UI-REVIEW.md BEFORE the "Files Audited" section
@@ -397,7 +397,7 @@ npx shadcn diff {block} 2>/dev/null
 - Score impact: deduct 1 point from Experience Design pillar per flagged block (floor at 1)
 - Mark in review: `⚠️ REGISTRY FLAG: {block} from {registry} — {flag category}`
 
-**If `VIEW_FAILED`:** list the block as not checked. Do not deduct a point, and do not count it as clean.
+**If `VIEW_FAILED` is the only match:** list the block as not checked. Deduct no point, and do not count it as clean.
 
 **If diff shows changes since install:**
 - Note in Registry Safety section: `{block} has local modifications — diff output attached`
