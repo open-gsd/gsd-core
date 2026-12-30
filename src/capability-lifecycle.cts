@@ -183,7 +183,7 @@ interface LifecycleOptions {
   removeData?: boolean;
   /**
    * When set, the resolved capability id MUST equal this or the operation is refused with NO writes.
-   * `gsd capability update <id>` passes the requested id so a source that has been retargeted or
+   * `gsd_exec capability update <id>` passes the requested id so a source that has been retargeted or
    * hand-edited to a different manifest id cannot silently act on (and overwrite) another capability.
    */
   expectedId?: string;
