@@ -328,6 +328,12 @@ const BARE_CALL_7875 = 'gsd-tools query ';
 const LAUNCHER_CALL_7875 = 'gsd_run query ';
 const LAUNCHER_STOP_7875 =
   'command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }';
+const LAUNCHER_STOP_7875_FILES = new Set([
+  'gsd-core/workflows/quick.md',
+  'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
+]);
+const isLauncherStopSweepLine = (file, sign, body) =>
+  sign === '+' && LAUNCHER_STOP_7875_FILES.has(file) && body === LAUNCHER_STOP_7875;
 function isLauncherNameSweepLine(sign, body, addedBodies, removedBodies) {
   if (sign === '+' && body.includes(LAUNCHER_CALL_7875)) {
     return removedBodies.has(body.split(LAUNCHER_CALL_7875).join(BARE_CALL_7875));
@@ -426,9 +432,8 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
     if (isLauncherNameSweepLine(line[0], body, addedBodies, removedBodies)) return false;
-    // #7875: the launcher stop that each block with a write now holds, added only.
-    if (file === 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md'
-      && line[0] === '+' && body === LAUNCHER_STOP_7875) return false;
+    // #7875: the launcher stop of a block that reads or writes with gsd_run, added only.
+    if (isLauncherStopSweepLine(file, line[0], body)) return false;
     if (body === '' || body === INLINE_RESPONSE_LANGUAGE_DIRECTIVE) return false;
     if (looksLikeLauncherPreambleLine(body)) return false;
     // #4780 fourth mechanical-sweep carve-out: the labeled-arguments sweep adds
@@ -589,6 +594,15 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     assert.equal(isLauncherNameSweepLine('+', after, added, new Set()), false);
     const edited = after.replace('init.quick', 'init.phase-op');
     assert.equal(isLauncherNameSweepLine('+', edited, new Set([edited]), removed), false);
+  });
+
+  test('positive control: the #7875 launcher-stop carve-out accepts the added stop line and nothing else', () => {
+    const file = 'gsd-core/workflows/quick.md';
+    assert.equal(isLauncherStopSweepLine(file, '+', LAUNCHER_STOP_7875), true);
+    assert.equal(isLauncherStopSweepLine(file, '-', LAUNCHER_STOP_7875), false);
+    assert.equal(isLauncherStopSweepLine(file, '+', LAUNCHER_STOP_7875.replace('exit 1', 'exit 0')), false);
+    assert.equal(isLauncherStopSweepLine(file, '+', `${LAUNCHER_STOP_7875} ; rm -rf x`), false);
+    assert.equal(isLauncherStopSweepLine('commands/gsd/quick.md', '+', LAUNCHER_STOP_7875), false);
   });
 
   test('positive control: the #5830 TASK_TITLE carve-out exempts only its own lines', () => {

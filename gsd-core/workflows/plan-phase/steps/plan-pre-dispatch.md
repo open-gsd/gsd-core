@@ -63,7 +63,8 @@ Wait for each result before the next hook. A step is advisory: on error record a
 
 ## Gates
 
-For each remaining active entry where `kind == "gate"`, in array order. ⚠ **Validate `check` before shell use** (third-party manifest input, see `loop-hook-dispatch.md` § `gate`). Replace every `.` in `check.query` with `-`. Check that normalized value against `^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$` in-context. Write the dot-normalized query wherever `${hook.check.query}` appears below. Serialize `check.predicate` to compact one-line JSON. Pass it as a **single argv element** through the quoted heredoc below. Never re-quote it into a shell string, where an apostrophe would close the literal. A malformed check is routed per `onError` in step 1, never run. `{phase_req_ids}` is the init JSON value (`TBD` when empty).
+For each remaining active entry where `kind == "gate"`, in array order. ⚠ **Validate `check` before shell use** (third-party manifest input, see `loop-hook-dispatch.md` § `gate`). Replace every `.` in `check.query` with `-`. Check that normalized value against `^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$` in-context. Then write the dot-normalized query wherever `${hook.check.query}` appears below. Serialize `check.predicate` to compact one-line JSON. Pass it as a **single argv element** through the quoted heredoc below. Never re-quote it into a shell string, where an apostrophe would close the literal. A malformed check is routed per `onError` in step 1, never run. `{phase_req_ids}` is the init JSON value (`TBD` when empty).
+
 ```bash
 # named-query gate (the validated query may be several words; splitting it is intended):
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
