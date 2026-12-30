@@ -254,6 +254,7 @@ tests/no-posix-mode-bit-assert.rule.test.cjs	baseline (#6551)
 tests/no-private-binary-resolution.rule.test.cjs	baseline (#6551)
 tests/no-unbounded-spawn.test.cjs	baseline (#6551)
 tests/no-unguarded-nonportable-exec.rule.test.cjs	baseline (#6551)
+tests/node-chain-parity.process.test.cjs	#7974: joins the tier: one test runs on win32 (a good drive-letter baked path wins in the chain and the runner under Git Bash); the other shell tests skip there
 tests/node-compile-cache.test.cjs	baseline (#6551)
 tests/npm-audit-baseline-safe-directory-5659.test.cjs	baseline (#6551)
 tests/npm-audit-baseline.test.cjs	baseline (#6551)
