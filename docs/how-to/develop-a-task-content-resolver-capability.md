@@ -83,10 +83,12 @@ stdout when the lookup succeeds:
 | Field | Type | Required | Maps to |
 |---|---|---|---|
 | `description` | string | Yes | The task's `<action>` |
-| `verify` | string | No | The task's `<verify>` |
+| `verify` | string | No | The task's `<verify>`: `<automated>` and, where the direction is checked, `<fails_when>`, as in a plan |
 | `acceptance_criteria` | string[] | No | The task's `<acceptance_criteria>` |
 | `read_first` | string[] | No | The task's `<read_first>` |
 | `done` | string | No | The task's `<done>` |
+
+The verify-command checks (`check verify-command-paths`, `check verify-failure-directions` and `init plan-phase`) read commands only from `<automated>` blocks. A `verify` that is not blank and holds no such block, for example a bare `npm test`, is reported as unread. A blank or absent `verify` is fine, and so is one of only `<human-check>` blocks.
 
 An absent or empty-string `description` is treated as "nothing resolved" — `execute-plan.md`
 falls back to the task's inline `PLAN.md` content, the one legitimate pre-migration boundary case

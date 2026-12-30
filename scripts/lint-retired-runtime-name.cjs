@@ -180,26 +180,11 @@ const ALLOWLIST_OCCURRENCES = new Map([
   ]],
   // --- The inherited hook dialect, where the line ALSO names a runtime -----
   // Tier 1(a) requires no runtime word on the line, because the tight
-  // "immediately after the name" veto let real laundering through. These ten
+  // "immediately after the name" veto let real laundering through. These five
   // lines legitimately pair a dialect compound with a runtime word (usually
   // `~/.gemini/antigravity-cli` in a table cell, or "runtime files" in the
   // same sentence), so each is pinned explicitly instead of loosening the
   // veto for everyone.
-  ['docs/reference/runtime-install-contracts.md', [
-    { snippet: 'Gemini-style `settings.json` hook entries', reason: 'hook dialect Antigravity inherits' },
-  ]],
-  ['docs/ja-JP/ARCHITECTURE.md', [
-    { snippet: 'Gemini スタイル `settings.json` フックエントリ', reason: 'hook dialect Antigravity inherits' },
-  ]],
-  ['docs/ko-KR/ARCHITECTURE.md', [
-    { snippet: 'Gemini 스타일 `settings.json` 훅 항목', reason: 'hook dialect Antigravity inherits' },
-  ]],
-  ['docs/pt-BR/ARCHITECTURE.md', [
-    { snippet: 'no estilo Gemini quando instalado', reason: 'hook dialect Antigravity inherits' },
-  ]],
-  ['docs/zh-CN/ARCHITECTURE.md', [
-    { snippet: 'Gemini 风格 `settings.json` hook 条目', reason: 'hook dialect Antigravity inherits' },
-  ]],
   ['docs/how-to/install-on-your-runtime.md', [
     { snippet: 'Uses Gemini-compatible settings policy', reason: 'settings dialect Antigravity inherits' },
   ]],
@@ -292,9 +277,9 @@ function isBinary(fullPath) {
   }
 }
 
-// --- TIER 1(a): the hook dialect Antigravity genuinely inherits -------------
-// Antigravity reads Gemini-shaped `settings.json` hook entries, and every
-// locale names that dialect. Marker POSITION is language-dependent and was
+// --- TIER 1(a): the dialect Antigravity genuinely inherits ------------------
+// Antigravity uses a Gemini-compatible settings dialect, and every locale
+// names that dialect. Marker POSITION is language-dependent and was
 // measured: en `Gemini-style` / `Gemini-compatible`, ja `Gemini スタイル`,
 // ko `Gemini 스타일` / `호환`, zh `Gemini 风格` / `与 Gemini 兼容的`, and pt
 // `no estilo Gemini` / `compatível com Gemini`, where it PRECEDES the name.

@@ -22,9 +22,12 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runGsdTools, runGsdToolsCaptured, createTempProject, cleanup } = require('./helpers.cjs');
 const { splitTableRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { parseRoadmapStatusCell, WIRE_STATUS } = require('../gsd-core/bin/lib/phase-status.cjs');
+const { scanPhasePlans } = require('../gsd-core/bin/lib/plan-scan.cjs');
+const { writeMethodFailurePreload } = require('./helpers/fs-failure.cjs');
+const { runToolsKeepingStderr: runTools } = require('./helpers/gsd-tools-cli.cjs');
 
 function normalizePhaseToken(token) {
   return String(token).replace(/\d+/g, (digits) => String(Number(digits)));
@@ -3859,6 +3862,392 @@ Plans:
     }
   });
 
+  // #6643: every writable Progress `Phase` cell spelling of phase N is the row `phase remove` deletes and renumbers,
+  // each later row keeping its own spelling. A word-prefixed cell (`Phase 4: D`) is left as written.
+  function removeFromProgressTable(rows, headings, removed) {
+    const lines = ['# Roadmap', '', '## Progress', '', '| Phase | Plans | Status | Notes |', '|---|---:|---|---|', ...rows, ''];
+    for (const h of headings) lines.push(`### Phase ${h}: Name ${h}`, '**Goal:** g', '');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), lines.join('\n'));
+    const result = runGsdTools(`phase remove ${removed} --force`, tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+    return { roadmap, table: splitLines(roadmap).filter((l) => l.startsWith('|')).slice(2) };
+  }
+
+  const REMOVE_SPELLINGS = [
+    ['N.', (id, name) => `${id}. ${name}`],
+    ['N:', (id, name) => `${id}: ${name}`],
+    ['N', (id) => `${id}`],
+  ];
+
+  for (const [label, spell] of REMOVE_SPELLINGS) {
+    test(`#6643: phase remove deletes the ${label} Progress row and renumbers later ${label} rows in their own spelling`, () => {
+      const rows = [1, 2, 3, 4].map((n) => `| ${spell(n, `Name${n}`)} | 0/1 | Planned | - |`);
+      const { table } = removeFromProgressTable(rows, [1, 2, 3, 4], 2);
+      // the removed phase's row is gone; old 3 -> 2 and old 4 -> 3 with their names untouched
+      assert.deepEqual(table.map((l) => l.split('|')[1].trim()), [spell(1, 'Name1'), spell(2, 'Name3'), spell(3, 'Name4')]);
+    });
+  }
+
+  test('#6643: phase remove renumbers a mixed-spelling Progress table and a decimal row in each row\'s own spelling', () => {
+    const rows = [
+      '| 1. A | 1/1 | Complete | - |',
+      '| 2: B | 1/1 | Complete | - |',
+      '| 3 | 0/1 | Planned | - |',
+      '| 4. D | 0/1 | Planned | - |',
+      '| 5: E | 0/1 | Planned | - |',
+      '| 5.1 | 0/1 | Planned | - |',
+      '| 5.2. F | 0/1 | Planned | - |',
+      '| 6.1: H | 0/1 | Planned | - |',
+    ];
+    const { table } = removeFromProgressTable(rows, [1, 2, 3, 4, 5, '5.1', '5.2', '6.1'], 3);
+    assert.deepEqual(table.map((l) => l.split('|')[1].trim()), [
+      '1. A', '2: B', '3. D', '4: E', '4.1', '4.2. F', '5.1: H',
+    ]);
+  });
+
+  for (const [label, spell] of [
+    ['Phase N:', (id) => `Phase ${id}: N`], ['Phase N.', (id) => `Phase ${id}. N`], ['Phase N', (id) => `Phase ${id}`],
+    ['**Phase** N', (id) => `**Phase** ${id}`], ['Phase **N**', (id) => `Phase **${id}**`],
+  ]) {
+    test(`#6643: phase remove neither deletes nor renumbers a word-prefixed ${label} Progress row`, () => {
+      const rows = [1, 2, 10].map((n) => `| ${spell(n)} | 0/1 | Planned | - |`);
+      const { table } = removeFromProgressTable(rows, [1, 2, 10], 2);
+      assert.deepEqual(table, rows);
+    });
+  }
+
+  // #6643: a Progress cell holding only the phase number is renumbered like `4 N4`, so it matches the renumbered heading.
+  for (const [label, rows, expected] of [
+    ['padded `| N |`', [1, 2, 3, 4].map((n) => `| ${n} | 0/1 | Planned | - |`), ['1', '2', '3']],
+    ['compact `|N|`', [1, 2, 3, 4].map((n) => `|${n}|0/1|Planned|-|`), ['1', '2', '3']],
+    ['zero-padded `| 0N |` (named rows drop the padding too)', [1, 2, 3, 4].map((n) => `| 0${n} | 0/1 | Planned | - |`), ['01', '2', '3']],
+    ['decimal `| N.M |`', ['| 1 | 0/1 | Planned | - |', '| 2 | 0/1 | Planned | - |', '| 3 | 0/1 | Planned | - |', '| 3.1 | 0/1 | Planned | - |', '| 4 | 0/1 | Planned | - |'], ['1', '2', '2.1', '3']],
+    ['two digits `| 10 |`', ['| 1 | 0/1 | Planned | - |', '| 2 | 0/1 | Planned | - |', '| 3 | 0/1 | Planned | - |', '| 10 | 0/1 | Planned | - |', '| 11 | 0/1 | Planned | - |'], ['1', '2', '9', '10']],
+  ]) {
+    test(`#6643: phase remove 2 renumbers a bare ${label} Progress cell, leaving the phase below the removed one unchanged`, () => {
+      const { table } = removeFromProgressTable(rows, [1, 2, 3, 4, 5].slice(0, rows.length), 2);
+      // the removed phase's row is gone, the row below it (phase 1) is untouched, and each later row follows its heading
+      assert.deepEqual(table.map((l) => l.split('|')[1].trim()), expected);
+    });
+  }
+
+  // #6643 r22: a table that is not column-aligned keeps each cell's own trailing pad, so `10` -> `9` does not grow the cell.
+  for (const [label, rows, expected] of [
+    ['unaligned `| N. Name |`', ['| 1. One | 0/1 | Planned | - |', '| 2. Two | 0/1 | Planned | - |', '| 3. Three | 0/1 | Planned | - |', '| 10. Ten | 0/1 | Planned | - |'],
+      ['| 1. One | 0/1 | Planned | - |', '| 2. Three | 0/1 | Planned | - |', '| 9. Ten | 0/1 | Planned | - |']],
+    ['compact `|N|`', ['|1|0/1|Planned|-|', '|2|0/1|Planned|-|', '|3|0/1|Planned|-|', '|10|0/1|Planned|-|'],
+      ['|1|0/1|Planned|-|', '|2|0/1|Planned|-|', '|9|0/1|Planned|-|']],
+  ]) {
+    test(`#6643: phase remove 2 on a ${label} Progress table writes the renumbered 10 as 9 without growing its trailing pad`, () => {
+      const { table } = removeFromProgressTable(rows, [1, 2, 3, 10], 2);
+      assert.deepEqual(table, expected);
+    });
+  }
+
+  // #6643 r22: the cell grammar reads emphasis around the id, so phase remove renumbers those cells too.
+  test('#6643: phase remove 2 renumbers `**10.**` and `~~11~~` Progress cells, keeping the decoration around the renumbered id', () => {
+    const rows = ['| 1. A | 0/1 | Planned | - |', '| 2. B | 0/1 | Planned | - |', '| **10.** J | 0/1 | Planned | - |', '| ~~11~~ | 0/1 | Planned | - |'];
+    const { table } = removeFromProgressTable(rows, [1, 2, 10, 11], 2);
+    assert.deepEqual(table, ['| 1. A | 0/1 | Planned | - |', '| **9.** J | 0/1 | Planned | - |', '| ~~10~~ | 0/1 | Planned | - |']);
+  });
+
+  // #6643 r21: a renumbered id is never wider (`10` -> `9`), so the cell keeps its raw width in a column-aligned table.
+  for (const [label, cell] of [
+    ['bare', (n) => String(n).padEnd(6)],
+    ['named', (n) => `${n}. J`.padEnd(6)],
+  ]) {
+    test(`#6643: phase remove 9 on a column-aligned table keeps every ${label} Progress row as wide as the header when 10 narrows to 9`, () => {
+      const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+      const lines = ['# Roadmap', '', '## Progress', '', '| Phase  | Plans |', '|--------|-------|',
+        ...ids.map((n) => `| ${cell(n)} | 0/1   |`), ''];
+      for (const n of ids) lines.push(`### Phase ${n}: Name ${n}`, '**Goal:** g', '');
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), lines.join('\n'));
+      const result = runGsdTools('phase remove 9 --force', tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+      const table = splitLines(roadmap).filter((l) => l.startsWith('|'));
+      assert.deepEqual(table.map((l) => l.length), table.map(() => table[0].length));
+      assert.deepEqual(table.slice(2).map((l) => l.split('|')[1].trim().split('.')[0]), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+    });
+  }
+
+  test('#6643: parity — after phase remove the Progress table, the readers and the headings name the same phase set', () => {
+    const { parseProgressPhaseCell } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
+    const { deriveProgressFromRoadmap } = require('../gsd-core/bin/lib/phase-lifecycle.cjs');
+    const rows = [
+      '| 1. A | 1/1 | Complete | - |',
+      '| 2: B | 1/1 | Complete | - |',
+      '| 3. C | 0/1 | Planned | - |',
+      '| 4 | 0/1 | Planned | - |',
+      '| 5. E | 0/1 | Planned | - |',
+      '| 6: F | 0/1 | Planned | - |',
+    ];
+    const { roadmap, table } = removeFromProgressTable(rows, [1, 2, 3, 4, 5, 6], 4);
+    const tableIds = table.map((l) => parseProgressPhaseCell(l.split('|')[1]).id);
+    const headingIds = [...roadmap.matchAll(/^### Phase (\d+):/gm)].map((m) => m[1]);
+    assert.deepEqual(tableIds, ['1', '2', '3', '4', '5']);
+    assert.deepEqual(tableIds, headingIds);
+    // The progress reader locates the canonical `Plans Complete` table; the helper's header names that column `Plans`.
+    const canonical = roadmap.replace('| Phase | Plans | Status | Notes |', '| Phase | Plans Complete | Status | Completed |');
+    assert.equal(deriveProgressFromRoadmap(canonical).totalPhases, tableIds.length);
+  });
+
+  test('#6643: phase remove under milestone-prefixed ids reads the Progress rows under that convention and never deletes or renumbers another phase\'s row', () => {
+    // The base read the removed `03-02` as integer 3 and deleted phase `3-01`'s row. `3-0N` is one id under the convention.
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+    for (const id of ['03-01', '03-02', '03-03']) {
+      fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', `${id}-x`), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', `${id}-x`, `${id}-01-PLAN.md`), '# Plan');
+    }
+    const rows = ['| 3-01. A | 0/1 | Planned | - |', '| 3-02. B | 0/1 | Planned | - |', '| 3-03. C | 0/1 | Planned | - |'];
+    const { table } = removeFromProgressTable(rows, ['3-01', '3-02', '3-03'], '03-02');
+    const cellsOf = table.map((l) => l.split('|')[1].trim());
+    assert.ok(cellsOf.includes('3-01. A'), `phase 3-01's row survives: ${JSON.stringify(cellsOf)}`);
+    assert.ok(cellsOf.includes('3-03. C'), `phase 3-03's row survives unrenumbered: ${JSON.stringify(cellsOf)}`);
+    assert.ok(!cellsOf.includes('3-02. B'), `the removed phase's own row is gone: ${JSON.stringify(cellsOf)}`);
+    assert.deepEqual(cellsOf, ['3-01. A', '3-03. C']);
+    assert.equal(fs.existsSync(path.join(tmpDir, '.planning', 'phases', '03-02-x')), false, 'the removed phase directory is gone');
+  });
+
+  // limit-1 / limit / limit+1: the first, a middle and the last row of the milestone, the middle one spelled padded and unpadded.
+  for (const [removed, arg] of [['3-01', '3-01'], ['3-02', '03-02'], ['3-02', '3-02'], ['3-03', '3-03']]) {
+    test(`#6643: phase remove ${arg} under milestone-prefixed ids deletes exactly phase ${removed}'s own Progress row and heading and renumbers no other`, () => {
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+      const ids = ['3-01', '3-02', '3-03'];
+      for (const id of ids) {
+        fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', `0${id}-x`), { recursive: true });
+        fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', `0${id}-x`, `0${id}-01-PLAN.md`), '# Plan');
+      }
+      const rows = ids.map((id) => `| ${id}. N${id} | 0/1 | Planned | - |`);
+      const { roadmap, table } = removeFromProgressTable(rows, ids, arg);
+      const survivors = ids.filter((id) => id !== removed);
+      assert.deepEqual(table.map((l) => l.split('|')[1].trim()), survivors.map((id) => `${id}. N${id}`));
+      assert.deepEqual([...roadmap.matchAll(/^### Phase (\S+):/gm)].map((m) => m[1]), survivors);
+    });
+  }
+
+  test('#6643: phase remove under the default convention deletes exactly the removed phase\'s own Progress row for the first, a middle and the last phase', () => {
+    for (const removed of [1, 2, 3]) {
+      cleanup(path.join(tmpDir, '.planning', 'phases'));
+      for (const n of [1, 2, 3]) {
+        fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', `0${n}-x${n}`), { recursive: true });
+      }
+      const { table } = removeFromProgressTable([1, 2, 3].map((n) => `| ${n}. N${n} | 0/1 | Planned | - |`), [1, 2, 3], removed);
+      // every later row steps down one, keeping its own name; the removed phase's name is gone
+      assert.deepEqual(table.map((l) => l.split('|')[1].trim()), [1, 2, 3].filter((n) => n !== removed).map((n, i) => `${i + 1}. N${n}`), `removing ${removed}`);
+    }
+  });
+
+  test('#6643: phase remove under custom phase naming deletes exactly the removed phase\'s own Progress row (digit-led `2FA`, `P3`, first, middle, last)', () => {
+    const ids = ['SETUP', '2FA', 'P3'];
+    for (const removed of ids) {
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_naming: 'custom' }));
+      cleanup(path.join(tmpDir, '.planning', 'phases'));
+      for (const id of ids) {
+        const dir = path.join(tmpDir, '.planning', 'phases', `${id}-x`);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, '.phase-id'), id);
+      }
+      const { table } = removeFromProgressTable(ids.map((id) => `| ${id}. N${id} | 0/1 | Planned | - |`), ids, removed);
+      assert.deepEqual(table.map((l) => l.split('|')[1].trim()), ids.filter((id) => id !== removed).map((id) => `${id}. N${id}`), `removing ${removed}`);
+    }
+  });
+
+  // #6643 review r7: a milestone-prefixed `M-NN` removal renumbers nothing, so the directories, the ROADMAP headings and rows and
+  // the `NN-MM` tokens in prose all keep their ids; a numeric removal plans every directory rename before it deletes anything.
+  const phasesPath = (...p) => path.join(tmpDir, '.planning', 'phases', ...p);
+  const roadmapPath = () => path.join(tmpDir, '.planning', 'ROADMAP.md');
+  const writeRemoveRoadmap = (ids, prose = '') => {
+    const lines = ['# Roadmap', '', '## Phases', '', ...ids.map((id) => `- [ ] **Phase ${id}: N${id}**`), '', '## Phase Details', ''];
+    for (const id of ids) lines.push(`### Phase ${id}: N${id}`, `**Goal**: g${id}`, '');
+    if (prose) lines.push(prose, '');
+    lines.push('## Progress', '', '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', ...ids.map((id) => `| ${id}. N${id} | 0/1 | Planned | - |`), '');
+    fs.writeFileSync(roadmapPath(), lines.join('\n'));
+  };
+  const makeRemoveDirs = (dirs) => {
+    for (const dir of dirs) {
+      fs.mkdirSync(phasesPath(dir), { recursive: true });
+      fs.writeFileSync(phasesPath(dir, `${dir.split('-')[0]}-01-PLAN.md`), '# Plan');
+    }
+  };
+  const headingIds = (text) => [...text.matchAll(/^### Phase (\S+):/gm)].map((m) => m[1]);
+  const rowIds = (text) => text.split('\n').filter((l) => /^\|\s*\d/.test(l)).map((l) => l.split('|')[1].trim().split('.')[0]);
+
+  for (const [arg, removedDir, removedId] of [['3-01', '03-01-a', '3-01'], ['3-02', '03-02-b', '3-02'], ['03-02', '03-02-b', '3-02']]) {
+    test(`#6643: phase remove ${arg} under milestone-prefixed ids keeps the later directories, headings, rows and NN-MM prose on their own ids`, () => {
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+      const ids = ['3-01', '3-02', '3-03', '4-01'];
+      const dirs = ['03-01-a', '03-02-b', '03-03-c', '04-01-d'];
+      makeRemoveDirs(dirs);
+      writeRemoveRoadmap(ids, 'Requirements map: AUTH-1 -> 04-01, AUTH-2 -> 03-03, plan 04-01-01-PLAN.md.');
+      const result = runGsdTools(`phase remove ${arg} --force`, tmpDir);
+      assert.ok(result.success, result.error);
+      const out = JSON.parse(result.output);
+      assert.equal(out.directory_deleted, removedDir);
+      assert.deepEqual(out.renamed_directories, [], 'no directory is renumbered');
+      const survivors = ids.filter((id) => id !== removedId);
+      assert.deepEqual(fs.readdirSync(phasesPath()).sort(), dirs.filter((d) => d !== removedDir));
+      const roadmap = fs.readFileSync(roadmapPath(), 'utf8');
+      assert.deepEqual(headingIds(roadmap), survivors);
+      assert.deepEqual(rowIds(roadmap), survivors);
+      assert.ok(roadmap.includes('AUTH-1 -> 04-01, AUTH-2 -> 03-03, plan 04-01-01-PLAN.md.'), 'the NN-MM prose tokens keep the ids the headings and directories keep');
+    });
+  }
+
+  test('#6643: phase remove of a milestone-prefixed phase does not shift a later `Depends on` by the removed id\'s leading integer', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+    makeRemoveDirs(['03-01-a', '04-01-d', '04-02-e']);
+    writeRemoveRoadmap(['3-01', '4-01', '4-02']);
+    fs.writeFileSync(roadmapPath(), fs.readFileSync(roadmapPath(), 'utf8').replace('**Goal**: g4-02', '**Goal**: g4-02\n**Depends on**: Phase 4-01'));
+    const result = runGsdTools('phase remove 3-01 --force', tmpDir);
+    assert.ok(result.success, result.error);
+    assert.match(fs.readFileSync(roadmapPath(), 'utf8'), /\*\*Depends on\*\*: Phase 4-01\b/);
+  });
+
+  test('#6643: phase remove 1 with identical slugs (01-x, 02-x, 03-x) renames in an order that cannot collide', () => {
+    makeRemoveDirs(['01-x', '02-x', '03-x']);
+    writeRemoveRoadmap(['1', '2', '3']);
+    const result = runGsdTools('phase remove 1 --force', tmpDir);
+    assert.ok(result.success, result.error);
+    assert.deepEqual(JSON.parse(result.output).renamed_directories, [{ from: '02-x', to: '01-x' }, { from: '03-x', to: '02-x' }]);
+    assert.deepEqual(fs.readdirSync(phasesPath()).sort(), ['01-x', '02-x']);
+    assert.deepEqual(fs.readdirSync(phasesPath('01-x')), ['01-01-PLAN.md'], 'the former phase 2 artifact followed its directory');
+    assert.deepEqual(fs.readdirSync(phasesPath('02-x')), ['02-01-PLAN.md']);
+    assert.deepEqual(headingIds(fs.readFileSync(roadmapPath(), 'utf8')), ['1', '2']);
+  });
+
+  test('#6643: phase remove 5.1 with identical slugs (05.1-x, 05.2-x, 05.3-x) renames the decimals in an order that cannot collide', () => {
+    makeRemoveDirs(['05-x', '05.1-x', '05.2-x', '05.3-x']);
+    writeRemoveRoadmap(['5', '5.1', '5.2', '5.3']);
+    const result = runGsdTools('phase remove 5.1 --force', tmpDir);
+    assert.ok(result.success, result.error);
+    assert.deepEqual(fs.readdirSync(phasesPath()).sort(), ['05-x', '05.1-x', '05.2-x']);
+    assert.deepEqual(headingIds(fs.readFileSync(roadmapPath(), 'utf8')), ['5', '5.1', '5.2']);
+  });
+
+  test('#6643: a renumbering destination that is already taken refuses with the removed directory and ROADMAP.md untouched', () => {
+    makeRemoveDirs(['01-a', '02-x', '03-x']);
+    fs.writeFileSync(phasesPath('01-x'), 'a stray file where the renumbering must put 02-x');
+    writeRemoveRoadmap(['1', '2', '3']);
+    const roadmapBefore = fs.readFileSync(roadmapPath(), 'utf8');
+    const result = runGsdTools('phase remove 1 --force', tmpDir);
+    assert.equal(result.success, false);
+    assert.match(result.error, /01-x already exists/);
+    assert.deepEqual(fs.readdirSync(phasesPath()).sort(), ['01-a', '01-x', '02-x', '03-x'], 'nothing was deleted or moved');
+    assert.equal(fs.readdirSync(phasesPath('01-a')).length, 1, 'the removed phase\'s directory keeps its contents');
+    assert.equal(fs.readFileSync(roadmapPath(), 'utf8'), roadmapBefore);
+  });
+
+  test('#6643: two directories that renumber onto one name refuse before anything is deleted', () => {
+    makeRemoveDirs(['01-a', '02-x', '2-x']);
+    writeRemoveRoadmap(['1', '2']);
+    const roadmapBefore = fs.readFileSync(roadmapPath(), 'utf8');
+    const result = runGsdTools('phase remove 1 --force', tmpDir);
+    assert.equal(result.success, false);
+    assert.deepEqual(fs.readdirSync(phasesPath()).sort(), ['01-a', '02-x', '2-x']);
+    assert.equal(fs.readFileSync(roadmapPath(), 'utf8'), roadmapBefore);
+  });
+
+  test('#6643: phase remove 5.1 moves a stray file at a renumbered decimal artifact\'s destination aside and reports it, never overwriting it', () => {
+    makeRemoveDirs(['05-x', '05.1-w', '05.2-y']);
+    fs.writeFileSync(phasesPath('05.2-y', '05.2-01-PLAN.md'), 'plan of phase 5.2');
+    fs.writeFileSync(phasesPath('05.2-y', '05.1-01-PLAN.md'), 'stray');
+    writeRemoveRoadmap(['5', '5.1', '5.2']);
+    const result = runGsdTools('phase remove 5.1 --force', tmpDir);
+    assert.ok(result.success, result.error);
+    const out = JSON.parse(result.output);
+    assert.deepEqual(out.renamed_file_collisions, [{ from: '05.2-01-PLAN.md', to: '05.1-01-PLAN.md', displaced_to: '05.1-01-PLAN.md.orphaned' }]);
+    assert.deepEqual(fs.readdirSync(phasesPath('05.1-y')).sort(), ['05.1-01-PLAN.md', '05.1-01-PLAN.md.orphaned']);
+    assert.equal(fs.readFileSync(phasesPath('05.1-y', '05.1-01-PLAN.md'), 'utf8'), 'plan of phase 5.2', 'the phase\'s own artifact takes the canonical name');
+    assert.equal(fs.readFileSync(phasesPath('05.1-y', '05.1-01-PLAN.md.orphaned'), 'utf8'), 'stray', 'the stray file is kept, not destroyed');
+  });
+
+  // #6643 r9: a bullet-only ROADMAP records an inserted phase in its Progress table through the owner the heading style uses.
+  const BULLET_PROGRESS_ROWS = ['| 1. One | 1/1 | Complete | 2026-03-01 |', '| 2. Two | 0/1 | Planned | - |'];
+  const bulletRoadmap = (rows) => ['# Roadmap', '', '## Phases', '', '- [x] **Phase 1: One**', '- [ ] **Phase 2: Two**', '',
+    ...(rows ? ['## Progress', '', '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', ...rows, ''] : [])].join('\n');
+  const insertAfterOne = () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\ngsd_state_version: 1.0\nstatus: executing\n---\n# Project State\n\n**Current Phase:** 1\n');
+    makeRemoveDirs(['01-one', '02-two']);
+    const result = runGsdTools('phase insert 1 Hotfix', tmpDir);
+    assert.ok(result.success, result.error);
+    return JSON.parse(result.output);
+  };
+
+  test('#6643: phase insert on a bullet-only ROADMAP with a Progress table adds the row in phase order, reports it and lists the phase in state.json', () => {
+    fs.writeFileSync(roadmapPath(), bulletRoadmap(BULLET_PROGRESS_ROWS));
+    const out = insertAfterOne();
+    assert.equal(out.roadmap_entry, 'checklist');
+    assert.equal(out.progress_table, 'updated');
+    assert.equal(out.execution_order, 'not updated', 'the ROADMAP has no execution-order line to edit');
+    const roadmap = fs.readFileSync(roadmapPath(), 'utf8');
+    assert.match(roadmap, /^- \[ \] \*\*Phase 01\.1: Hotfix\*\*$/m);
+    const rows = splitLines(roadmap).filter((l) => /^\|\s*\d/.test(l)).map((l) => l.split('|')[1].trim());
+    assert.deepEqual(rows, ['1. One', '1.1. Hotfix', '2. Two']);
+    const state = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'state.json'), 'utf8'));
+    assert.deepEqual(state.phases.map((p) => p.number), ['1', '1.1', '2']);
+  });
+
+  test('#6643: phase insert of a non-bold bullet entry on a ROADMAP with a Progress table still adds the row and lists the phase in state.json', () => {
+    fs.writeFileSync(roadmapPath(), bulletRoadmap(BULLET_PROGRESS_ROWS).replace('- [x] **Phase 1: One**', '- [x] Phase 1: One').replace('- [ ] **Phase 2: Two**', '- [ ] Phase 2: Two'));
+    const out = insertAfterOne();
+    assert.equal(out.progress_table, 'updated');
+    const roadmap = fs.readFileSync(roadmapPath(), 'utf8');
+    const rows = splitLines(roadmap).filter((l) => /^\|\s*\d/.test(l)).map((l) => l.split('|')[1].trim());
+    assert.deepEqual(rows, ['1. One', '1.1. Hotfix', '2. Two']);
+    const state = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'state.json'), 'utf8'));
+    assert.deepEqual(state.phases.map((p) => p.number), ['1', '1.1', '2']);
+  });
+
+  test('#6643: phase insert on a bullet-only ROADMAP without a Progress table invents no table and reports the row as not updated', () => {
+    fs.writeFileSync(roadmapPath(), bulletRoadmap(null));
+    const out = insertAfterOne();
+    assert.equal(out.roadmap_entry, 'checklist');
+    assert.equal(out.progress_table, 'not updated');
+    assert.equal(out.execution_order, 'not updated');
+    const roadmap = fs.readFileSync(roadmapPath(), 'utf8');
+    assert.match(roadmap, /^- \[ \] \*\*Phase 01\.1: Hotfix\*\*$/m);
+    assert.doesNotMatch(roadmap, /^\|/m, 'no table was written');
+  });
+
+  // #6643 F4: heading, checklist entry and Progress row of a phase are renumbered together, decimals included.
+  function removeFromFullRoadmap(ids, removed) {
+    const lines = ['# Roadmap', '', '## Phases', '', ...ids.map((id) => `- [ ] **Phase ${id}: P${id}**`), '', '## Phase Details', ''];
+    for (const id of ids) lines.push(`### Phase ${id}: P${id}`, '**Goal**: g', '');
+    lines.push('## Progress', '', '| Phase | Plans | Status | Notes |', '|---|---:|---|---|', ...ids.map((id) => `| ${id}. P${id} | 0/1 | Planned | - |`), '');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), lines.join('\n'));
+    const result = runGsdTools(`phase remove ${removed} --force`, tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+    return {
+      checklist: [...roadmap.matchAll(/^- \[ \] \*\*Phase (\d{1,3}(?:\.\d{1,3})?):/gm)].map((m) => m[1]),
+      headings: [...roadmap.matchAll(/^### Phase (\d{1,3}(?:\.\d{1,3})?):/gm)].map((m) => m[1]),
+      rows: splitLines(roadmap).filter((l) => l.startsWith('|')).slice(2).map((l) => /^(\d+(?:\.\d+)*)\./.exec(l.split('|')[1].trim())[1]),
+    };
+  }
+
+  test('#6643: removing integer phase 3 renumbers the decimal checklist entries with their headings and rows (5.1 -> 4.1)', () => {
+    const { checklist, headings, rows } = removeFromFullRoadmap(['1', '2', '3', '4', '5', '5.1', '5.2', '6'], 3);
+    assert.deepEqual(headings, ['1', '2', '3', '4', '4.1', '4.2', '5']);
+    assert.deepEqual(checklist, headings);
+    assert.deepEqual(rows, headings);
+  });
+
+  test('#6643: removing decimal phase 5.1 renumbers the later sibling decimals in headings, checklist and rows (5.2 -> 5.1, 5.3 -> 5.2)', () => {
+    const { checklist, headings, rows } = removeFromFullRoadmap(['4', '5', '5.1', '5.2', '5.3', '6', '6.2'], '5.1');
+    assert.deepEqual(headings, ['4', '5', '5.1', '5.2', '6', '6.2']);
+    assert.deepEqual(checklist, headings);
+    assert.deepEqual(rows, headings);
+  });
+
+  test('#6643: removing the last decimal sibling leaves the others untouched', () => {
+    const { checklist, headings, rows } = removeFromFullRoadmap(['5', '5.1', '5.2', '6'], '5.2');
+    assert.deepEqual(headings, ['5', '5.1', '6']);
+    assert.deepEqual(checklist, headings);
+    assert.deepEqual(rows, headings);
+  });
+
   test('#5007: Depends-on field decrement preserves absent field, non-numeric value, and trailing annotation (PlanningDoc seam migration)', () => {
     const roadmap = [
       '# Roadmap',
@@ -4129,8 +4518,8 @@ Plans:
     );
     assert.ok(roadmap.includes('|1|0/1|Planned|-|'), "phase 1's compact progress row must survive");
     assert.ok(
-      roadmap.includes('|3|0/1|Planned|-|'),
-      "phase 3's compact progress row must survive (its own bare-digit renumbering is a separate, out-of-scope cross-phase-renumber concern)",
+      roadmap.includes('|2|0/1|Planned|-|') && !roadmap.includes('|3|0/1|Planned|-|'),
+      "phase 3's compact progress row survives as `|2|` — a bare cell is renumbered with its heading and directory (#6643)",
     );
   });
 
@@ -16171,7 +16560,7 @@ describe('phase complete — Status/Current Plan/Stopped at follow the next phas
 
   test('a partly executed next phase points Current Plan at the first unexecuted plan', () => {
     const state = setup({ plans: 3, summaries: 1 });
-    assert.strictEqual(field(state, 'Status'), 'Ready to execute');
+    assert.strictEqual(field(state, 'Status'), 'In progress');
     assert.strictEqual(field(state, 'Current Plan'), '2');
     assert.match(field(state, 'Stopped at'), /ready to execute Phase 1/);
   });
@@ -17054,8 +17443,8 @@ describe('#4972: phase complete warns when an active verify:post audit is missin
     return tmpDir;
   }
   const phase2 = (tmpDir) => path.join(tmpDir, '.planning', 'phases', '02-clean');
-  const complete = (tmpDir) => {
-    const result = runVerifiedPhaseComplete(['phase', 'complete', '2'], tmpDir);
+  const complete = (tmpDir, env) => {
+    const result = runVerifiedPhaseComplete(['phase', 'complete', '2'], tmpDir, env);
     assert.ok(result.success, `phase complete failed: ${result.error}`);
     return JSON.parse(result.output);
   };
@@ -17108,6 +17497,22 @@ describe('#4972: phase complete warns when an active verify:post audit is missin
       cleanup(tmpDir);
     }
   });
+
+  // #6054: the audit command in the message is the one the runtime registers.
+  for (const [runtime, command] of [['claude', '/gsd-secure-phase'], ['codex', '$gsd-secure-phase'], ['pi', '/skill:gsd-secure-phase']]) {
+    test(`#6054: ${runtime} names ${command}`, () => {
+      const tmpDir = build({ workflow: { security_enforcement: true } });
+      try {
+        // In the env argument: the test helper does not hand the caller's GSD_RUNTIME on.
+        const found = auditWarnings(complete(tmpDir, { GSD_RUNTIME: runtime }))
+          .find((x) => x.startsWith('SECURITY.md: missing'));
+        assert.ok(found, 'the security audit is named');
+        assert.ok(found.includes(`(${command})`), found);
+      } finally {
+        cleanup(tmpDir);
+      }
+    });
+  }
 });
 
 // #5186: custom IDs written by phase.add must resolve through every reader.
@@ -19002,5 +19407,3068 @@ describe('#5726 closed-marker vocabulary is one source', () => {
     test(`status mark U+${mark.codePointAt(0).toString(16)} closes a heading`, () => {
       assert.equal(isClosedMilestoneHeading(`${mark} v1.0 MVP`), true);
     });
+  }
+});
+
+// #6643: `phase complete` dropped its three Progress-row cell updates when the phase had no row (a phase inserted
+// before #6506, hand-added, or recorded by a checklist only). The row stayed missing, so the #4129 completed count and
+// state.json phases[] never saw the phase. It now appends the row, in phase order, in the table's own id spelling.
+// Matrix rows 1-11 of the fix run through the real CLI; the order rule also gets a fast-check property.
+// Acceptance criteria: (1) insert row [row 9, #7125], (2) complete appends the row [rows 1,4], (3) stale recompute
+// counts it [row 5], (4) no-table roadmaps unchanged [row 7].
+describe('phase complete appends a missing Progress row (#6643)', () => {
+  const HEADER = '| Phase | Plans Complete | Status | Completed |\n|-------|----------------|--------|-----------|';
+  // The subprocess clock seam (src/clock.cts: GSD_TEST_MODE + GSD_NOW_MS): noon UTC, so the stamped day is exact.
+  const NOW = { GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.UTC(2026, 2, 15, 12, 0, 0)), TZ: 'UTC' };
+  const TODAY = '2026-03-15';
+
+  const roadmap = ({ checklist, rows, extra = '' }) => `# Roadmap
+
+## Phases
+
+${checklist.join('\n')}
+
+## Phase Details
+
+### Phase 3: C
+**Goal**: c
+**Plans**: 1 plans
+${extra}
+## Progress
+
+**Execution Order:**
+Phases execute in numeric order: 1 → 2 → 3
+
+${HEADER}
+${rows.join('\n')}
+`;
+
+  const BASE_ROWS = ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 2. B | 1/1 | Complete | 2026-01-02 |', '| 4. D | 0/0 | Not started | - |'];
+  const BASE_LIST = ['- [x] **Phase 1: A**', '- [x] **Phase 2: B**', '- [ ] **Phase 3: C**'];
+
+  let dir;
+  const planning = (...p) => path.join(dir, '.planning', ...p);
+  const write = (text) => fs.writeFileSync(planning('ROADMAP.md'), text);
+  const read = () => fs.readFileSync(planning('ROADMAP.md'), 'utf8');
+  const phaseDir = (name, id) => {
+    fs.mkdirSync(planning('phases', name), { recursive: true });
+    fs.writeFileSync(planning('phases', name, `${id}-01-PLAN.md`), '---\nplan: 01\n---\n# Plan\n');
+    fs.writeFileSync(planning('phases', name, `${id}-01-SUMMARY.md`), '---\nplan: 01\n---\n# Summary\n');
+    fs.writeFileSync(planning('phases', name, `${id}-VERIFICATION.md`), '---\nstatus: passed\n---\n# V\n');
+  };
+  const complete = (id) => {
+    const r = runGsdTools(`phase complete ${id}`, dir, NOW);
+    assert.ok(r.success, r.error);
+    return { result: JSON.parse(r.output) };
+  };
+  const rowLines = (text = read()) => text.split('\n').filter((l) => /^\|\s*\d/.test(l));
+  const cells = (line) => line.split('|').slice(1, -1).map((c) => c.trim());
+  const ids = (text) => rowLines(text).map((l) => /^\d+(?:\.\d+)*/.exec(cells(l)[0])[0]);
+
+  beforeEach(() => {
+    dir = createTempProject('gsd-6643-');
+    fs.writeFileSync(planning('STATE.md'), '# State\n\n**Current Phase:** 03\n**Status:** Executing\nProgress: [----------] 0%\n');
+    phaseDir('01-a', '01');
+    phaseDir('02-b', '02');
+    phaseDir('03-c', '03');
+    write(roadmap({ checklist: BASE_LIST, rows: BASE_ROWS }));
+  });
+  afterEach(() => cleanup(dir));
+
+  test('[row 1] a checklist-only phase gets a Complete row with counts and today, in order, and the result says so', () => {
+    const { result } = complete('3');
+    assert.equal(result.progress_table, 'updated');
+    assert.deepEqual(ids(read()), ['1', '2', '3', '4']);
+    assert.deepEqual(cells(rowLines().find((l) => /^\|\s*3\./.test(l))), ['3. C', '1/1', 'Complete', TODAY]);
+    assert.match(read(), new RegExp(`- \\[x\\] \\*\\*Phase 3: C\\*\\* \\(completed ${TODAY}\\)`));
+  });
+
+  test('[row 1b] prose that mentions the phase before the checklist does not name the row', () => {
+    write(roadmap({ checklist: ['Defer the rewrite until after Phase 3', 'is risky.', '', ...BASE_LIST], rows: BASE_ROWS }));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.equal(cells(rowLines().find((l) => /^\|\s*3\./.test(l)))[0], '3. C');
+  });
+
+  test('[row 1c] a checked entry that carries its own completed stamp names the row without the stamp', () => {
+    write(roadmap({ checklist: ['- [x] **Phase 1: A**', '- [x] **Phase 2: B**', '- [x] **Phase 3: C** (completed 2026-02-01)'], rows: BASE_ROWS }));
+    complete('3');
+    assert.equal(cells(rowLines().find((l) => /^\|\s*3\./.test(l)))[0], '3. C');
+  });
+
+  test('[row 2] a phase that has its row is updated in place: no second row, no progress_table field', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 2. B | 1/1 | Complete | 2026-01-02 |', '| 3. C | 0/1 | In Progress | - |', '| 4. D | 0/0 | Not started | - |'] }));
+    const { result } = complete('3');
+    assert.ok(!('progress_table' in result));
+    assert.deepEqual(ids(read()), ['1', '2', '3', '4']);
+    assert.equal(cells(rowLines().find((l) => /^\|\s*3\./.test(l)))[2], 'Complete');
+  });
+
+  test('[row 3] an unpadded row for a padded phase dir is found: updated, not duplicated; a padded table spells the new row padded', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 3. C | 0/1 | In Progress | - |'] }));
+    assert.ok(!('progress_table' in complete('3').result));
+    assert.equal(rowLines().length, 1);
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 01. A | 1/1 | Complete | 2026-01-01 |', '| 02. B | 1/1 | Complete | 2026-01-02 |', '| 04. D | 0/0 | Not started | - |'] }));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.deepEqual(rowLines().map((l) => cells(l)[0]), ['01. A', '02. B', '03. C', '04. D']);
+  });
+
+  test('[row 3b] a lettered phase gets its row in the zero-padded spelling the table already uses (`03A`, not `3A`)', () => {
+    phaseDir('03A-q', '03A');
+    write(roadmap({ checklist: [...BASE_LIST, '- [ ] **Phase 3A: Q**'], rows: ['| 01. A | 1/1 | Complete | 2026-01-01 |', '| 02. B | 1/1 | Complete | 2026-01-02 |', '| 03. C | 1/1 | Complete | 2026-01-03 |', '| 04. D | 0/0 | Not started | - |'] }));
+    assert.equal(complete('3A').result.progress_table, 'updated');
+    assert.deepEqual(rowLines().map((l) => cells(l)[0]), ['01. A', '02. B', '03. C', '03A. Q', '04. D']);
+  });
+
+  test('[row 4] a decimal phase is placed after its parent and before the next integer phase', () => {
+    phaseDir('03.1-x', '03.1');
+    write(roadmap({ checklist: [...BASE_LIST, '- [ ] **Phase 3.1: X**'], rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 2. B | 1/1 | Complete | 2026-01-02 |', '| 3. C | 1/1 | Complete | 2026-01-03 |', '| 4. D | 0/0 | Not started | - |'] }));
+    assert.equal(complete('3.1').result.progress_table, 'updated');
+    assert.deepEqual(rowLines().map((l) => cells(l)[0]), ['1. A', '2. B', '3. C', '3.1. X', '4. D']);
+  });
+
+  // r11 item 1: with no checklist entry the row is named from the phase's own `### Phase N:` heading, then the slug.
+  test('[row 21] a heading-only phase is named from its heading with the (INSERTED) tag stripped, not from the directory slug', () => {
+    write(roadmap({ checklist: ['- [x] **Phase 1: A**', '- [x] **Phase 2: B**'], rows: BASE_ROWS }).replace('### Phase 3: C', '### Phase 3: Hotfix (INSERTED)'));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.equal(cells(rowLines().find((l) => /^\|\s*3\./.test(l)))[0], '3. Hotfix');
+  });
+
+  test('[row 21b] a heading-only phase with a pre-colon tag is named from the heading; a phase with no heading falls back to the slug', () => {
+    write(roadmap({ checklist: ['- [x] **Phase 1: A**', '- [x] **Phase 2: B**'], rows: BASE_ROWS }).replace('### Phase 3: C', '### Phase 3 (INSERTED): Patch'));
+    complete('3');
+    assert.equal(cells(rowLines().find((l) => /^\|\s*3\./.test(l)))[0], '3. Patch');
+    write(roadmap({ checklist: ['- [x] **Phase 1: A**', '- [x] **Phase 2: B**'], rows: BASE_ROWS }).replace('### Phase 3: C', '### Details'));
+    complete('3');
+    assert.equal(cells(rowLines().find((l) => /^\|\s*3\./.test(l)))[0], '3. c');
+  });
+
+  test('[row 21c] a checklist entry still outranks the heading', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: BASE_ROWS }).replace('### Phase 3: C', '### Phase 3: Other (INSERTED)'));
+    complete('3');
+    assert.equal(cells(rowLines().find((l) => /^\|\s*3\./.test(l)))[0], '3. C');
+  });
+
+  // r11 item 2: the plan count lands under `Plans` as well as `Plans Complete`.
+  test('[row 22] a table headed `Plans` takes the plan count in that column, not a dash', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 4. D | 0/0 | Not started | - |'] })
+      .replace(HEADER, '| Phase | Plans | Status | Completed |\n|-------|-------|--------|-----------|'));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.deepEqual(cells(rowLines().find((l) => /^\|\s*3\./.test(l))), ['3. C', '1/1', 'Complete', TODAY]);
+  });
+
+  // r11 item 3: a column-aligned table keeps its alignment; an unaligned one is not padded.
+  test('[row 23] a column-aligned table gets the new row padded to its cell widths; an unaligned table gets none', () => {
+    const aligned = '| Phase      | Plans Complete | Status      | Completed  |\n|:-----------|:--------------:|-------------|-----------:|';
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A       | 1/1            | Complete    | 2026-01-01 |', '| 4. D       | 0/0            | Not started | -          |'] }).replace(HEADER, aligned));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    const tableLines = read().split('\n').filter((l) => l.startsWith('|'));
+    assert.equal(tableLines.length, 5);
+    assert.ok(tableLines.every((l) => l.length === tableLines[0].length), tableLines.join('\n'));
+    assert.deepEqual(cells(tableLines[3]), ['3. C', '1/1', 'Complete', TODAY]);
+    write(roadmap({ checklist: BASE_LIST, rows: BASE_ROWS }));
+    complete('3');
+    assert.ok(read().includes(`\n| 3. C | 1/1 | Complete | ${TODAY} |\n`), read());
+  });
+
+  test('[row 24] an indented column-aligned table keeps its indentation on the padded row', () => {
+    const aligned = '| Phase      | Plans Complete | Status      | Completed  |\n|:-----------|:--------------:|-------------|-----------:|';
+    const rows = ['| 1. A       | 1/1            | Complete    | 2026-01-01 |', '| 4. D       | 0/0            | Not started | -          |'];
+    write(roadmap({ checklist: BASE_LIST, rows }).replace(HEADER, aligned).replace(/^\|/gm, '  |'));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    const tableLines = read().split('\n').filter((l) => l.trim().startsWith('|'));
+    assert.equal(tableLines.length, 5);
+    assert.ok(tableLines.every((l) => l.startsWith('  |')), tableLines.join('\n'));
+    assert.ok(tableLines.every((l) => l.length === tableLines[0].length), tableLines.join('\n'));
+  });
+
+  test('[row 25] with both a `Plans` and a `Plans Complete` column the count goes under `Plans Complete` only', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1 | 1/1 | Complete | 2026-01-01 |'] })
+      .replace(HEADER, '| Phase | Plans | Plans Complete | Status | Completed |\n|---|---|---|---|---|'));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.deepEqual(cells(rowLines().find((l) => /^\|\s*3\./.test(l))), ['3. C', '-', '1/1', 'Complete', TODAY]);
+  });
+
+  // r13 item 3: `insertTableRow` keys on the exact header text, so `Plans` + `Plans complete` (not the exact key) puts the count under `Plans`.
+  test('[row 26] a `Plans` column beside a differently-cased `Plans complete` column takes the count under `Plans`', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1 | 1/1 | Complete | 2026-01-01 |'] })
+      .replace(HEADER, '| Phase | Plans | Plans complete | Status | Completed |\n|---|---|---|---|---|'));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.deepEqual(cells(rowLines().find((l) => /^\|\s*3\./.test(l))), ['3. C', '1/1', '-', 'Complete', TODAY]);
+  });
+
+  // r13 item 1: the new row takes the indentation of the row it follows, padded or not.
+  test('[row 27] an indented unaligned table keeps its indentation on the appended row', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: BASE_ROWS }).replace(/^\|/gm, '  |'));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    const tableLines = read().split('\n').filter((l) => l.trim().startsWith('|'));
+    assert.equal(tableLines.length, 6);
+    assert.ok(tableLines.every((l) => l.startsWith('  |')), tableLines.join('\n'));
+    assert.deepEqual(tableLines.map((l) => cells(l)[0]).slice(2), ['1. A', '2. B', '3. C', '4. D']);
+  });
+
+  test('[row 28] a table whose rows are not indented like its header gets the row indented like the row above it', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: BASE_ROWS }).replace(/^\| Phase/m, '  | Phase'));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    const added = read().split('\n').find((l) => /^\s*\|\s*3\./.test(l));
+    assert.ok(added.startsWith('|'), JSON.stringify(added));
+    assert.deepEqual(cells(added), ['3. C', '1/1', 'Complete', TODAY]);
+  });
+
+  // r14: the indent comes from the row directly above the row's final position, not the row above the append point.
+  test('[row 29] a row moved before a later phase takes the indent of the row now above it, not of the last row', () => {
+    const aligned = '| Phase      | Plans Complete | Status      | Completed  |\n|:-----------|:--------------:|-------------|-----------:|';
+    write(roadmap({ checklist: BASE_LIST, rows: ['  | 1. A       | 1/1            | Complete    | 2026-01-01 |', '    | 4. D       | 0/0            | Not started | -          |'] })
+      .replace(HEADER, aligned.replace(/^\|/gm, '  |')));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    const tableLines = read().split('\n').filter((l) => l.trim().startsWith('|'));
+    assert.deepEqual(tableLines.map((l) => cells(l)[0]).slice(2), ['1. A', '3. C', '4. D']);
+    assert.deepEqual(tableLines.map((l) => /^[ \t]*/.exec(l)[0]), ['  ', '  ', '  ', '  ', '    ']);
+  });
+
+  describe('phase add and phase insert pad and indent the new row of an indented column-aligned table', () => {
+    const aligned = '| Phase      | Plans Complete | Status      | Completed  |\n|:-----------|:--------------:|-------------|-----------:|';
+    const alignedRows = ['| 1. A       | 1/1            | Complete    | 2026-01-01 |', '| 2. B       | 1/1            | Complete    | 2026-01-02 |'];
+    // `phase insert 1` needs phase 1's own detail section. A name wider than the aligned column widens it (see the limit tests below).
+    const PHASE_ONE_DETAIL = '\n### Phase 1: A\n**Goal**: a\n**Plans**: 1 plans\n';
+    const indented = () => roadmap({ checklist: BASE_LIST, rows: alignedRows, extra: PHASE_ONE_DETAIL }).replace(HEADER, aligned).replace(/^\|/gm, '  |');
+    const tableLines = () => read().split('\n').filter((l) => l.trim().startsWith('|'));
+    const run = (args) => {
+      const r = runGsdTools(args, dir, NOW);
+      assert.ok(r.success, r.error);
+      return JSON.parse(r.output);
+    };
+
+    test('[row 23a] phase add', () => {
+      write(indented());
+      assert.equal(run(['query', 'phase.add', 'Docs sweep']).progress_table, 'updated');
+      assert.equal(tableLines().length, 5);
+      assert.ok(tableLines().every((l) => l.startsWith('  |')), tableLines().join('\n'));
+      assert.ok(tableLines().every((l) => l.length === tableLines()[0].length), tableLines().join('\n'));
+      assert.equal(cells(tableLines()[4])[0], '4. Docs sweep');
+    });
+
+    // The `Phase` column is 12 wide (` Phase      `): a row cell `4. <name>` fits while `4. <name>`.length + 2 <= 12, so the name
+    // limit is 7. limit-1 and limit pad the new row; limit+1 widens the column and re-pads the header, the delimiter and every row.
+    for (const [label, length] of [['limit-1', 6], ['limit', 7], ['limit+1', 8]]) {
+      test(`[row 23b] phase add with a ${length}-character name (${label}) leaves the table one aligned block, then a second phase add stays aligned`, () => {
+        write(indented());
+        const name = 'n'.repeat(length);
+        assert.equal(run(['query', 'phase.add', name]).progress_table, 'updated');
+        assert.equal(tableLines().length, 5);
+        assert.ok(tableLines().every((l) => l.startsWith('  |')), tableLines().join('\n'));
+        assert.ok(tableLines().every((l) => l.length === tableLines()[0].length), tableLines().join('\n'));
+        assert.equal(cells(tableLines()[4])[0], `4. ${name}`);
+        // widened: the Phase column is exactly as wide as its longest cell + 2; not widened: the original 12 + the 2-space indent
+        assert.equal(tableLines()[0].split('|')[1].length, Math.max(12, `4. ${name}`.length + 2), tableLines()[0]);
+        assert.match(tableLines()[1], /^ {2}\|:-+\|:-+:\|-+\|-+:\|$/, 'the delimiter row keeps its alignment marks');
+        assert.deepEqual(tableLines().slice(0, 4).map((l) => cells(l).slice(1)), [['Plans Complete', 'Status', 'Completed'], [':--------------:', '-------------', '-----------:'], ['1/1', 'Complete', '2026-01-01'], ['1/1', 'Complete', '2026-01-02']], 'the other columns keep their text');
+        assert.equal(run(['query', 'phase.add', 'x']).progress_table, 'updated');
+        assert.equal(tableLines().length, 6);
+        assert.ok(tableLines().every((l) => l.length === tableLines()[0].length), tableLines().join('\n'));
+        assert.equal(cells(tableLines()[5])[0], '5. x');
+      });
+    }
+
+    test('[row 24a] phase insert', () => {
+      write(indented());
+      assert.equal(run(['query', 'phase.insert', '1', 'Hotfix pass']).progress_table, 'updated');
+      assert.equal(tableLines().length, 5);
+      assert.ok(tableLines().every((l) => l.startsWith('  |')), tableLines().join('\n'));
+      assert.ok(tableLines().every((l) => l.length === tableLines()[0].length), tableLines().join('\n'));
+      assert.equal(cells(tableLines()[3])[0], '1.1. Hotfix pass');
+    });
+
+    test('[row 24b] phase insert between rows indented differently takes the indent of the row above it', () => {
+      write(roadmap({ checklist: BASE_LIST, rows: ['  | 1. A       | 1/1            | Complete    | 2026-01-01 |', '    | 2. B       | 1/1            | Complete    | 2026-01-02 |'], extra: PHASE_ONE_DETAIL })
+        .replace(HEADER, aligned.replace(/^\|/gm, '  |')));
+      assert.equal(run(['query', 'phase.insert', '1', 'Hotfix pass']).progress_table, 'updated');
+      assert.deepEqual(tableLines().map((l) => cells(l)[0]).slice(2), ['1. A', '1.1. Hotfix pass', '2. B']);
+      assert.deepEqual(tableLines().map((l) => /^[ \t]*/.exec(l)[0]), ['  ', '  ', '  ', '  ', '    ']);
+    });
+  });
+
+  test('[row 5] with the report stale afterwards, the progress recompute still counts the completed phase', () => {
+    complete('3');
+    const summary = planning('phases', '03-c', '03-01-SUMMARY.md');
+    fs.utimesSync(planning('phases', '03-c', '03-VERIFICATION.md'), new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z'));
+    // A fixed instant one day after the report's, so the report reads stale without consulting the wall clock.
+    fs.utimesSync(summary, new Date('2026-01-02T00:00:00Z'), new Date('2026-01-02T00:00:00Z'));
+    const status = runGsdTools(`verification status ${planning('phases', '03-c')}`, dir);
+    assert.equal(JSON.parse(status.output).status, 'stale', 'precondition: the report is stale');
+    const after = runGsdTools('state update-progress', dir);
+    assert.ok(after.success, after.error);
+    const parsed = JSON.parse(after.output);
+    assert.equal(parsed.completed, 3);
+    assert.equal(parsed.percent, 100, 'three Complete rows of three phases (67 while the row was missing)');
+  });
+
+  test('[row 6] state.json phases[] lists the completed phase', () => {
+    complete('3');
+    const state = JSON.parse(fs.readFileSync(planning('state.json'), 'utf8'));
+    assert.deepEqual(state.phases.map((p) => [p.number, p.status]), [['1', 'complete'], ['2', 'complete'], ['3', 'complete'], ['4', 'pending']]);
+  });
+
+  test('[row 7] a roadmap with no Progress table keeps its behavior: checkbox flip only, no table, no progress_table field', () => {
+    write(`# Roadmap\n\n## Phases\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n`);
+    const { result } = complete('3');
+    assert.ok(!('progress_table' in result));
+    const text = read();
+    assert.ok(!text.includes('|'), 'no table was invented');
+    assert.ok(text.includes(`- [x] **Phase 3: C** (completed ${TODAY})`));
+    assert.match(text, /\*\*Plans\*\*: 1\/1 plans complete/);
+  });
+
+  test('[row 8] the row goes into the active milestone table only, never a shipped milestone table above it', () => {
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v1.1\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\nProgress: [----------] 0%\n');
+    write(`# Roadmap
+
+## Milestones
+
+- ✅ **v1.0 Alpha** - Phases 1-2 (shipped 2026-01-02)
+- 🚧 **v1.1 Beta** - Phases 3-4 (in progress)
+
+<details>
+<summary>✅ v1.0 Alpha (Phases 1-2) - SHIPPED 2026-01-02</summary>
+
+- [x] **Phase 1: A**
+- [x] **Phase 2: B**
+
+### Progress
+
+${HEADER}
+| 1. A | 1/1 | Complete | 2026-01-01 |
+| 2. B | 1/1 | Complete | 2026-01-02 |
+
+</details>
+
+### 🚧 v1.1 Beta (In Progress)
+
+- [ ] **Phase 3: C**
+- [ ] **Phase 4: D**
+
+### Phase 3: C
+**Goal**: c
+**Plans**: 1 plans
+
+## Progress
+
+${HEADER}
+| 4. D | 0/0 | Not started | - |
+`);
+    const shippedBefore = read().split('</details>')[0];
+    assert.equal(complete('3').result.progress_table, 'updated');
+    const [shipped, active] = read().split('</details>');
+    assert.equal(shipped, shippedBefore, 'shipped milestone untouched');
+    assert.deepEqual(rowLines(active).map((l) => cells(l)[0]), ['3. C', '4. D']);
+  });
+
+  test('[row 9] phase insert on a checklist plus table adds the row (acceptance criterion 1, #7125)', () => {
+    const r = runGsdTools(['query', 'phase.insert', '3', 'Hotfix'], dir);
+    assert.ok(r.success, r.error);
+    assert.equal(JSON.parse(r.output).progress_table, 'updated');
+    assert.ok(rowLines().some((l) => /^\|\s*3\.1\./.test(l)));
+  });
+
+  test('[row 10] completing twice leaves one row and keeps its date', () => {
+    complete('3');
+    const first = rowLines().find((l) => /^\|\s*3\./.test(l));
+    const again = runGsdTools('phase complete 3', dir, NOW);
+    assert.ok(again.success, again.error);
+    assert.ok(!('progress_table' in JSON.parse(again.output)));
+    assert.equal(rowLines().filter((l) => /^\|\s*3\./.test(l)).length, 1);
+    assert.equal(rowLines().find((l) => /^\|\s*3\./.test(l)), first);
+  });
+
+  test('[row 11] a ragged sibling row is left as written while the row is appended', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 2. B | 1/1 |', '| 4. D | 0/0 | Not started | - |'] }));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.ok(read().includes('\n| 2. B | 1/1 |\n'));
+    assert.deepEqual(ids(read()), ['1', '2', '3', '4']);
+  });
+
+  test('[independence] a ragged row of the phase itself counts as its row: nothing is appended', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 3. C | 0/1 |', '| 4. D | 0/0 | Not started | - |'] }));
+    assert.equal(complete('3').result.progress_table, 'not updated');
+    assert.equal(rowLines().filter((l) => /^\|\s*3\./.test(l)).length, 1);
+  });
+
+  // Every table row, whatever its Phase-cell spelling (`rowLines` above lists only the digit-led ones).
+  const allRows = (text = read()) => text.split('\n').filter((l) => /^\|\s*(?:Phase\s+)?\d/i.test(l));
+  const stateJsonPhases = () => JSON.parse(fs.readFileSync(planning('state.json'), 'utf8')).phases.map((p) => [p.number, p.status]);
+
+  test('[row 12] a word-prefixed `Phase 3: C` row is left as written and reported, and no second row is appended', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| Phase 3: C | 0/1 | In Progress | - |', '| 4. D | 0/0 | Not started | - |'] }));
+    const { result } = complete('3');
+    assert.equal(result.progress_table, 'not updated');
+    assert.deepEqual(allRows().map((l) => cells(l)), [['1. A', '1/1', 'Complete', '2026-01-01'], ['Phase 3: C', '0/1', 'In Progress', '-'], ['4. D', '0/0', 'Not started', '-']]);
+    assert.ok(result.warnings.some((w) => w.includes('Phase 3: C') && /not updated/.test(w)), JSON.stringify(result.warnings));
+    assert.deepEqual(stateJsonPhases().map(([n]) => n), ['1', '3', '4'], 'the readers list phase 3 once');
+  });
+
+  test('[row 13] the row name is what the checklist entry bolds: the template shape `**Phase N: Name** - description` does not leak the description', () => {
+    for (const [entry, name] of [
+      ['- [ ] **Phase 3: C** - Build the thing', '3. C'],
+      ['- [ ] **Phase 3: C**', '3. C'],
+      ['- [ ] Phase 3: C - Build the thing', '3. C'],
+      ['- [ ] **Phase 3: A - B** - Build the thing', '3. A - B'],
+      ['- [ ] **Phase 3: C-D** - Build the thing', '3. C-D'],
+    ]) {
+      write(roadmap({ checklist: ['- [x] **Phase 1: A**', '- [x] **Phase 2: B**', entry], rows: BASE_ROWS }));
+      assert.equal(complete('3').result.progress_table, 'updated', entry);
+      assert.equal(cells(rowLines().find((l) => /^\|\s*3\./.test(l)))[0], name, entry);
+    }
+  });
+
+  test('[row 14] the order scan reads every Phase-cell spelling: `Phase 3:` is placed before `Phase 3.1:` and `Phase 31:`', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| Phase 3.1: X | 0/1 | In Progress | - |', '| Phase 30: Z | 0/1 | In Progress | - |', '| Phase 31: Y | 0/1 | In Progress | - |'] }));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.deepEqual(allRows().map((l) => cells(l)[0]), ['1. A', '3. C', 'Phase 3.1: X', 'Phase 30: Z', 'Phase 31: Y']);
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| Phase 31: Y | 0/1 | In Progress | - |'] }));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.deepEqual(allRows().map((l) => cells(l)[0]), ['1. A', '3. C', 'Phase 31: Y']);
+  });
+
+  test('[row 15] #5165 side effect: a `3: C` row already Complete counts as the completed phase, so STATE keeps its later position', () => {
+    // Before #6643 the `3:` spelling was not the phase's row, so the phase was not "already complete" and
+    // `phase complete 3` rewound STATE.md to phase 3. The row is recognized now, like `3. C`, and STATE stays on phase 4.
+    const later = '# State\n\n**Current Phase:** 04\n**Current Phase Name:** D\n**Status:** Ready to plan\nProgress: [######----] 60%\n';
+    for (const cell of ['3: C', '3. C']) {
+      fs.mkdirSync(planning('phases', '04-d'), { recursive: true });
+      fs.writeFileSync(planning('STATE.md'), later);
+      write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 2. B | 1/1 | Complete | 2026-01-02 |', `| ${cell} | 1/1 | Complete | 2026-01-03 |`, '| 4. D | 0/0 | Not started | - |'] }));
+      assert.ok(!('progress_table' in complete('3').result), cell);
+      const state = fs.readFileSync(planning('STATE.md'), 'utf8');
+      assert.match(state, /\*\*Current Phase:\*\* 04\b/, cell);
+      assert.match(state, /\*\*Status:\*\* Ready to plan/, cell);
+    }
+  });
+
+  const resetState = () => fs.writeFileSync(planning('STATE.md'), '# State\n\n**Current Phase:** 03\n**Status:** Executing\nProgress: [----------] 0%\n');
+  const tableRows = (text = read()) => text.split('\n').filter((l) => l.startsWith('|')).slice(2);
+  const statePhases = () => JSON.parse(fs.readFileSync(planning('state.json'), 'utf8')).phases.map((p) => `${p.number}:${p.status}`);
+
+  test('[row 16] a hand-decorated row is the phase\'s row: updated in place and decoration kept, never a duplicate `3. C` row', () => {
+    for (const cell of ['**3.** C', '~~3. C~~', '[3. C](#p3)', '*3.* C']) {
+      resetState();
+      write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', `| ${cell} | 0/1 | In Progress | - |`] }));
+      assert.ok(!('progress_table' in complete('3').result), cell);
+      const rows = tableRows();
+      assert.equal(rows.length, 2, `${cell}: no appended duplicate row`);
+      assert.deepEqual(cells(rows[1]), [cell, '1/1', 'Complete', TODAY], cell);
+      assert.deepEqual(statePhases(), ['1:complete', '3:complete'], cell);
+    }
+  });
+
+  test('[row 17] a `3) C` or `3—C` row is read as phase 3: nothing is appended and the row is reported as not updated', () => {
+    for (const cell of ['3) C', '3—C']) {
+      resetState();
+      write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', `| ${cell} | 0/1 | In Progress | - |`] }));
+      assert.equal(complete('3').result.progress_table, 'not updated', cell);
+      assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['1. A', cell], cell);
+      assert.deepEqual(statePhases(), ['1:complete', '3:in_progress'], `${cell}: phase 3 is listed once`);
+    }
+  });
+
+  test('[row 17b] a `3A. Q` row is its own phase 3A, not phase 3: `3. C` is appended and state.json lists both', () => {
+    resetState();
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 3A. Q | 0/1 | In Progress | - |'] }));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['1. A', '3. C', '3A. Q'], '3 orders before 3A');
+    assert.deepEqual(statePhases(), ['1:complete', '3:complete', '3A:in_progress'], 'the letter-suffixed row is a phase the readers list');
+  });
+
+  test('[row 19] the new row is ordered by the phase-id owner: after the letter-free phase, before its letter-suffixed sibling and before a digit-led custom id', () => {
+    const rows = (...ids) => ids.map((id) => `| ${id} | 1/1 | Complete | 2026-01-01 |`);
+    // `3` goes before `3A` and `3A` before `4`; `2` goes before `2FA` (a digit-led id with letters), which is not a number.
+    write(roadmap({ checklist: BASE_LIST, rows: rows('1. A', '2. B', '3A. Q', '4. D') }));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['1. A', '2. B', '3. C', '3A. Q', '4. D']);
+    // The heading declares `2FA` a custom id; without it the readers take that row's leading number, 2.
+    write(`${roadmap({ checklist: ['- [x] **Phase 1: A**', '- [ ] **Phase 2: B**'], rows: rows('1. A', '2FA. Sec', '4. D') })}\n### Phase 2FA: Sec\n`);
+    assert.equal(complete('2').result.progress_table, 'updated');
+    assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['1. A', '2. B', '2FA. Sec', '4. D']);
+  });
+
+  test('[row 20] under milestone-prefixed ids the new row lands between `3-01` and `4-01`, whether the phase is named `3-02` or `03-02`', () => {
+    fs.writeFileSync(planning('config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+    for (const arg of ['3-02', '03-02']) {
+      cleanup(planning('phases'));
+      fs.mkdirSync(planning('phases'));
+      phaseDir('03-01-a', '3-01');
+      phaseDir('03-02-b', '3-02');
+      phaseDir('04-01-d', '4-01');
+      resetState();
+      write(`# Roadmap\n\n## Phases\n\n- [x] **Phase 3-01: A**\n- [ ] **Phase 3-02: B**\n- [ ] **Phase 4-01: D**\n\n## Phase Details\n\n### Phase 3-02: B\n**Goal**: b\n**Plans**: 1 plans\n\n## Progress\n\n${HEADER}\n| 3-01. A | 1/1 | Complete | 2026-01-01 |\n| 4-01. D | 0/0 | Not started | - |\n`);
+      assert.equal(complete(arg).result.progress_table, 'updated', arg);
+      assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['3-01. A', '3-02. B', '4-01. D'], arg);
+    }
+  });
+
+  test('[row 17c] `phase complete 3A` updates the `3A. Q` row and state.json lists phase 3A as complete', () => {
+    resetState();
+    phaseDir('03A-q', '03A');
+    write(roadmap({
+      checklist: [...BASE_LIST, '- [ ] **Phase 3A: Q**'],
+      rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 3A. Q | 0/1 | In Progress | - |'],
+      extra: '\n### Phase 3A: Q\n**Goal**: q\n**Plans**: 1 plans\n',
+    }));
+    assert.ok(!('progress_table' in complete('3A').result), 'the existing row is updated in place, nothing appended');
+    assert.deepEqual(cells(tableRows()[1]), ['3A. Q', '1/1', 'Complete', TODAY]);
+    assert.equal(tableRows().length, 2, 'no second row appended beside it');
+    assert.ok(statePhases().includes('3A:complete'), `state.json lists 3A: ${JSON.stringify(statePhases())}`);
+  });
+
+  // One grammar, three consumers: the writers find a row by the spelling the readers count, except a word-prefixed one
+  // (roadmap-progress.cts owns the cell grammar; roadmap-progress-owner.test.cjs pins the parser, this the CLI).
+  const ACCEPTED_CELLS = ['3', '3.', '3:', 'Phase 3', 'Phase 3.', 'Phase 3:', '3. C', '3: C', 'Phase 3. C', 'Phase 3: C', 'phase 3: C'];
+  const OTHER_PHASE_CELLS = [['30. Z', '30'], ['3.1. X', '3.1'], ['Phase 30: Z', '30'], ['Phase 3.1: X', '3.1']];
+
+  test('[parity] `phase complete`, `roadmap update-plan-progress` and the state.json reader classify each Phase-cell spelling the same way', () => {
+    for (const [cell, otherId] of [...ACCEPTED_CELLS.map((c) => [c, null]), ...OTHER_PHASE_CELLS]) {
+      const text = roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', `| ${cell} | 0/1 | In Progress | - |`] });
+      const rowOf = () => allRows().find((l) => cells(l)[0] === cell);
+      // Each spelling starts from the same project state: the previous run advanced STATE.md.
+      fs.writeFileSync(planning('STATE.md'), '# State\n\n**Current Phase:** 03\n**Status:** Executing\nProgress: [----------] 0%\n');
+
+      write(text);
+      const plan = runGsdTools('roadmap update-plan-progress 3', dir);
+      assert.ok(plan.success, `${cell}: ${plan.error}`);
+      const writable = otherId === null && !/^phase /i.test(cell);
+      assert.equal(cells(rowOf())[1] === '1/1', writable, `update-plan-progress writes the row for ${JSON.stringify(cell)}`);
+
+      write(text);
+      const { result } = complete('3');
+      const expected = writable ? undefined : otherId === null ? 'not updated' : 'updated';
+      assert.equal(result.progress_table, expected, `phase complete on the row for ${JSON.stringify(cell)}`);
+      assert.equal(tableRows().length, otherId === null ? 2 : 3, `a second row is appended only beside another phase's (${JSON.stringify(cell)})`);
+      assert.deepEqual(stateJsonPhases().map(([n]) => n), otherId === null ? ['1', '3'] : ['1', '3', otherId], `state.json lists ${JSON.stringify(cell)}`);
+    }
+  });
+
+  test('[row 18] under milestone-prefixed ids `phase complete` writes the #4129 post-completion counter from the `3-01` rows', () => {
+    // The completing transaction derives completed_phases from the ROADMAP it just mutated, under the project's convention.
+    // Phase 3-01's report is stale (older than its SUMMARY), so the disk count alone reads 1 of 2; the Complete rows read 2.
+    fs.writeFileSync(planning('config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+    cleanup(planning('phases'));
+    fs.mkdirSync(planning('phases'));
+    phaseDir('03-01-a', '3-01');
+    phaseDir('03-02-b', '3-02');
+    fs.utimesSync(planning('phases', '03-01-a', '3-01-VERIFICATION.md'), new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z'));
+    fs.utimesSync(planning('phases', '03-01-a', '3-01-01-SUMMARY.md'), new Date('2026-01-02T00:00:00Z'), new Date('2026-01-02T00:00:00Z'));
+    fs.writeFileSync(planning('STATE.md'), '# State\n\n**Current Phase:** 3-02\n**Status:** Executing\nCompleted Phases: 0\nTotal Phases: 2\nProgress: [----------] 0%\n');
+    write(`# Roadmap\n\n## Phases\n\n- [x] **Phase 3-01: A**\n- [ ] **Phase 3-02: B**\n\n## Phase Details\n\n### Phase 3-01: A\n**Goal**: a\n**Plans**: 1 plans\n\n### Phase 3-02: B\n**Goal**: b\n**Plans**: 1 plans\n\n## Progress\n\n${HEADER}\n| 3-01. A | 1/1 | Complete | 2026-01-01 |\n| 3-02. B | 0/1 | In Progress | - |\n`);
+    complete('03-02');
+    const state = fs.readFileSync(planning('STATE.md'), 'utf8');
+    assert.match(state, /^ {2}completed_phases: 2$/m, 'the frontmatter counter counts both Complete rows');
+    assert.match(state, /^ {2}percent: 100$/m);
+  });
+
+  test('[negative] a milestone-grouped table is left as written; the skipped row is reported, naming the phase', () => {
+    const grouped = ['| Milestone | Phase | Plans Complete | Status | Completed |', '|-----------|-------|----------------|--------|-----------|', '| v1.0 | 1. A | 1/1 | Complete | 2026-01-01 |'];
+    write(roadmap({ checklist: BASE_LIST, rows: [] }).replace(`${HEADER}\n`, `${grouped.join('\n')}\n`));
+    const progressSection = (text) => text.slice(text.indexOf('## Progress'));
+    const progressBefore = progressSection(read());
+    const { result } = complete('3');
+    assert.equal(result.progress_table, 'not updated');
+    // `phase complete` writes ROADMAP.md with one newline at the end, so the fixture's extra blank line is trimmed.
+    assert.equal(progressSection(read()).trimEnd(), progressBefore.trimEnd(), 'the Progress section is unchanged apart from trailing blank lines');
+    // The grouped rows lead with their milestone (`| v1.0 | 1. A |`), so `rowLines` (phase-led rows) does not see them.
+    assert.equal(read().split('\n').filter((l) => /^\|\s*v1\.0\s*\|/.test(l)).length, 1);
+    assert.ok(result.warnings.some((w) => /no row for phase 3\b/.test(w) && /skipped/.test(w)), JSON.stringify(result.warnings));
+    assert.equal(result.has_warnings, true);
+  });
+
+  // The milestone-grouped layout: the `## Progress` section sits outside every milestone window.
+  const OLD_ROWS = [['1. A', 'v4.0'], ['9. Nine', 'v5.0']];
+  const groupedRoadmap = (withColumn, rows) => {
+    write(`# Roadmap\n\n## v4.0 Current (In Progress)\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n\n`
+      + '## v5.0 Later (Planned)\n\n- [ ] **Phase 9: Nine**\n\n### Phase 9: Nine\n\n## Progress\n\n'
+      + `| Phase |${withColumn ? ' Milestone |' : ''} Plans Complete | Status | Completed |\n|---|${withColumn ? '---|' : ''}---|---|---|\n`
+      + `${rows.map(([p, m]) => `| ${p} |${withColumn ? ` ${m} |` : ''} 1/1 | Complete | 2026-01-01 |`).join('\n')}\n`);
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\nProgress: [----------] 0%\n');
+  };
+  const phaseColumn = () => tableRows().map((l) => cells(l)[0]);
+  const run = (command) => {
+    const r = runGsdTools(command, dir);
+    assert.ok(r.success, r.error);
+    return JSON.parse(r.output);
+  };
+
+  for (const withColumn of [true, false]) {
+    const layout = withColumn ? 'with a Milestone column' : 'without a Milestone column';
+    const newRow = (name, ...rest) => [name, ...(withColumn ? ['v4.0'] : []), ...rest];
+
+    test(`[grouped] complete, table ${layout}: the missing row is appended and the old rows are unchanged`, () => {
+      groupedRoadmap(withColumn, OLD_ROWS);
+      const oldRows = tableRows();
+      assert.equal(complete('3').result.progress_table, 'updated');
+      assert.deepEqual(phaseColumn(), ['1. A', '3. C', '9. Nine']);
+      assert.deepEqual(cells(tableRows()[1]), newRow('3. C', '1/1', 'Complete', TODAY));
+      assert.deepEqual([tableRows()[0], tableRows()[2]], oldRows);
+    });
+
+    test(`[grouped] insert and add, table ${layout}: each new phase gets a row`, () => {
+      groupedRoadmap(withColumn, OLD_ROWS);
+      assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+      assert.equal(run('phase add Extra').progress_table, 'updated');
+      assert.deepEqual(phaseColumn(), ['1. A', '3.1. Gate', '4. Extra', '9. Nine']);
+      assert.deepEqual(cells(tableRows()[1]), newRow('3.1. Gate', '0/0', 'Not started', '-'));
+    });
+  }
+
+  test('[grouped] an older milestone\'s row with the same number is not the phase\'s row and is not rewritten', () => {
+    groupedRoadmap(true, [['3. Old', 'v3.0'], ...OLD_ROWS]);
+    const older = tableRows()[0];
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.equal(tableRows()[0], older);
+    assert.deepEqual(phaseColumn(), ['3. Old', '1. A', '3. C', '9. Nine']);
+  });
+
+  // The issue's own path: `phase insert` writes `3.1 | Not started` outside the sections; completing it updates that row.
+  test('[grouped] insert then complete: the row naming the current milestone is updated in place, once', () => {
+    groupedRoadmap(true, [['3. Old', 'v3.0'], ...OLD_ROWS]);
+    const older = tableRows()[0];
+    run('phase insert 3 Gate');
+    phaseDir('03.1-gate', '03.1');
+    assert.ok(!('progress_table' in complete('3.1').result));
+    assert.equal(tableRows()[0], older, 'the v3.0 row is byte-identical');
+    assert.deepEqual(cells(tableRows().find((l) => l.includes('3.1. Gate'))), ['3.1. Gate', 'v4.0', '1/1', 'Complete', TODAY]);
+    const after = read();
+    complete('3.1');
+    assert.equal(read(), after, 'a second complete changes nothing');
+  });
+
+  const unrecorded = () => write(read().replaceAll('| 1/1 | Complete | 2026-01-01 |', '| 0/1 | In Progress | - |'));
+  const BY_HAND = /set its Plans Complete, Status and Completed cells by hand/;
+  const ADD_ROW = /add or label a row for the current milestone.*do not overwrite the row found/;
+  for (const [label, withColumn, rows, advice] of [
+    ['a `-` Milestone cell', true, [['3. C', '-']], ADD_ROW],
+    ['a shipped-or-current suffix', true, [['3. C', 'v4.0-beta']], ADD_ROW],
+    ['two rows naming the current milestone', true, [['3. C', 'v4'], ['3. C', 'v4.0']], BY_HAND],
+    ['no Milestone column', false, [['3. C']], BY_HAND],
+  ]) {
+    test(`[grouped] complete with ${label} outside the milestone sections leaves the table and warns`, () => {
+      groupedRoadmap(withColumn, rows);
+      unrecorded();
+      const before = tableRows();
+      const { result } = complete('3');
+      assert.deepEqual(tableRows(), before);
+      assert.equal(result.progress_table, 'not updated');
+      assert.ok(result.warnings.some((w) => /row for phase 3\b/.test(w) && /not updated/.test(w) && advice.test(w)), JSON.stringify(result.warnings));
+    });
+  }
+
+  test('[grouped] a recorded row in a table without a `Completed` column reports nothing', () => {
+    groupedRoadmap(true, [['3. C', '-']]);
+    write(read().replace('| Status | Completed |', '| Status |').replace('|---|---|---|---|---|', '|---|---|---|---|').replace(' 2026-01-01 |\n', '\n'));
+    const before = tableRows();
+    const { result } = complete('3');
+    assert.deepEqual(tableRows(), before);
+    assert.ok(!('progress_table' in result), JSON.stringify(result));
+    assert.ok(!(result.warnings ?? []).some((w) => /Progress table/.test(w)), JSON.stringify(result.warnings));
+  });
+
+  for (const [neighbor, spelled] of [['v4', 'v4.0'], ['4', 'v4.0'], ['**v4.0**', '**v4.0**'], ['V4.0', 'V4.0']]) {
+    test(`[grouped] beside a "${neighbor}" row the new row's Milestone cell is "${spelled}", which the percent reader matches`, () => {
+      groupedRoadmap(true, [['1. A', neighbor]]);
+      assert.equal(complete('3').result.progress_table, 'updated');
+      assert.equal(cells(tableRows().find((l) => l.includes('3. C')))[1], spelled);
+    });
+  }
+
+  test('[grouped] a current-milestone row too short to take every cell, beside a `-` row, is reported', () => {
+    inWindow('-');
+    write(`${read().trimEnd()}\n| 3. C | v4.0 |\n`);
+    const before = tableRows();
+    const { result } = complete('3');
+    assert.deepEqual(tableRows(), before);
+    assert.equal(result.progress_table, 'not updated');
+    assert.ok(result.warnings.some((w) => /row for phase 3 has fewer cells than the header/.test(w)), JSON.stringify(result.warnings));
+  });
+
+  test('[grouped] a word-prefixed row that names no milestone asks for a current-milestone row, not an overwrite', () => {
+    groupedRoadmap(true, [['Phase 3: C', '-']]);
+    unrecorded();
+    const before = tableRows();
+    const { result } = complete('3');
+    assert.deepEqual(tableRows(), before);
+    assert.equal(result.progress_table, 'not updated');
+    assert.ok(result.warnings.some((w) => w.includes('Phase 3: C') && ADD_ROW.test(w)), JSON.stringify(result.warnings));
+  });
+
+  // A shipped section with its own `## Progress` table ahead of the current one; `rows` null writes no later table.
+  const SHIPPED = '## v3.0 Old (Shipped)\n\n- [x] **Phase 3: Old**\n\n## Progress\n\n'
+    + '| Phase | Milestone | Plans Complete | Status | Completed |\n|---|---|---|---|---|\n| 3. Old | v3.0 | 1/1 | Complete | 2025-01-01 |\n\n';
+  const twoTables = (rows) => {
+    groupedRoadmap(true, rows ?? []);
+    const text = read().replace('## v4.0 Current', `${SHIPPED}## v4.0 Current`);
+    write(rows ? text : text.slice(0, text.lastIndexOf('## Progress')));
+  };
+  const shippedPart = () => read().split('## v4.0 Current')[0];
+
+  for (const [label, rows] of [
+    ['has its row', [['1. A', 'v4.0'], ['3. C', 'v4.0']]],
+    ['lacks its row', [['1. A', 'v4.0']]],
+  ]) {
+    test(`[grouped] a shipped section's table is left alone when the shared table ${label}`, () => {
+      twoTables(rows);
+      write(read().replace('| 3. C | v4.0 | 1/1 | Complete | 2026-01-01 |', '| 3. C | v4.0 | 0/1 | In Progress | - |'));
+      const shipped = shippedPart();
+      complete('3');
+      assert.equal(shippedPart(), shipped, 'the shipped section is byte-identical');
+      const own = tableRows().slice(1).map((l) => cells(l)).filter((c) => c[0] === '3. C');
+      assert.deepEqual(own, [['3. C', 'v4.0', '1/1', 'Complete', TODAY]]);
+    });
+  }
+
+  // Two Progress tables, each another milestone's own: the shipped one, and a planned milestone's closing one.
+  const FOREIGN = 'Progress table row for phase 3 was not written: no Progress table in ROADMAP.md names the current milestone or can be taken for the shared one, so add the row by hand to the table of the current milestone, or give it its own `## Progress` table';
+  const foreignTables = () => {
+    groupedRoadmap(true, [['9. Nine', 'v5.0']]);
+    write(read().replace('## v4.0 Current', `${SHIPPED}## v4.0 Current`));
+  };
+  const progressWarnings = (result) => (result.warnings ?? []).filter((w) => /Progress table/.test(w));
+
+  test('[grouped] with every table another milestone\'s own, complete writes no row and says which table to add it to', () => {
+    foreignTables();
+    const before = tableRows();
+    const { result } = complete('3');
+    assert.deepEqual(tableRows(), before);
+    assert.equal(result.progress_table, 'not updated');
+    assert.deepEqual(progressWarnings(result), [FOREIGN]);
+  });
+
+  test('[grouped] insert and add leave a planned milestone\'s own closing table and the shipped table as they are', () => {
+    foreignTables();
+    const before = tableRows();
+    assert.equal(run('phase insert 3 Gate').progress_table, 'not updated');
+    assert.equal(run('phase add Extra').progress_table, 'not updated');
+    assert.deepEqual(tableRows(), before);
+  });
+
+  test('[grouped] insert and add write the shared table, never a shipped section\'s', () => {
+    twoTables([['1. A', 'v4.0']]);
+    const shipped = shippedPart();
+    assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+    assert.equal(run('phase add Extra').progress_table, 'updated');
+    assert.equal(shippedPart(), shipped);
+    // `tableRows` drops only the first table's header and separator, so the second table's are filtered here.
+    assert.deepEqual(phaseColumn().filter((c) => c !== 'Phase' && !/^-+$/.test(c)), ['3. Old', '1. A', '3.1. Gate', '4. Extra']);
+  });
+
+  test('[grouped] the new id is spelled as the table that is written spells it, not as an earlier shipped table does', () => {
+    twoTables([['1. A', 'v4.0']]);
+    write(read().replace('| 3. Old |', '| 03. Old |'));
+    run('phase insert 3 Gate');
+    assert.ok(tableRows().some((l) => cells(l)[0] === '3.1. Gate'), read());
+  });
+
+  // #6643: one Progress section is the shared table wherever it stands, here ahead of the milestone added after it.
+  for (const [label, wrap] of [
+    ['a shipped section', (s) => s],
+    ['a shipped section inside <details>', (s) => `<details>\n<summary>v3.0 Old (Shipped)</summary>\n\n${s}\n</details>\n\n`],
+    ['two planned milestones', (s) => s.replace('v3.0 Old (Shipped)', 'v5.0 Later (Planned)')],
+  ]) {
+    for (const withColumn of [true, false]) {
+      const layout = `${label}, ${withColumn ? 'with' : 'without'} a Milestone column`;
+      const cell = (v) => (withColumn ? [v] : []);
+      const oneTable = () => {
+        const table = `## Progress\n\n| Phase |${withColumn ? ' Milestone |' : ''} Plans Complete | Status | Completed |\n|---|${withColumn ? '---|' : ''}---|---|---|\n`
+          + `| 1. Old |${withColumn ? ' v3.0 |' : ''} 1/1 | Complete | 2025-01-01 |\n\n`;
+        const next = label === 'two planned milestones' ? '## v6.0 Far (Planned)\n\n- [ ] **Phase 30: Far**\n\n' : '';
+        // Only the milestone section is wrapped: the table stays outside the <details>.
+        write(`# Roadmap\n\n${wrap('## v3.0 Old (Shipped)\n\n- [x] **Phase 1: Old**\n\n')}${table}`
+          + `## v4.0 Current (In Progress)\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n\n${next}`);
+        fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n');
+      };
+      const rowOf = (name) => {
+        const line = read().split('\n').find((l) => l.startsWith(`| ${name} |`));
+        return line === undefined ? null : cells(line);
+      };
+
+      test(`[one table] complete writes it: ${layout}`, () => {
+        oneTable();
+        assert.equal(complete('3').result.progress_table, 'updated');
+        assert.deepEqual(rowOf('3. C'), ['3. C', ...cell('v4.0'), '1/1', 'Complete', TODAY]);
+      });
+
+      test(`[one table] insert and add write it: ${layout}`, () => {
+        oneTable();
+        assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+        assert.equal(run('phase add Extra').progress_table, 'updated');
+        assert.notEqual(rowOf('3.1. Gate'), null, read());
+        assert.ok(/^\| \d+\. Extra \|/m.test(read()), read());
+      });
+    }
+  }
+
+  test('[grouped] state.json lists the phases of every Progress table, in document order', () => {
+    twoTables([['1. A', 'v4.0']]);
+    complete('3');
+    assert.deepEqual(stateJsonPhases().map(([n]) => n), ['3', '1', '3']);
+  });
+
+  // #6643: ROADMAPs with `v4.0` current; `progress` is one Progress section, with or without a `Milestone` column.
+  const progress = (withColumn, rows) => `## Progress\n\n| Phase |${withColumn ? ' Milestone |' : ''} Plans Complete | Status | Completed |\n|---|${withColumn ? '---|' : ''}---|---|---|\n`
+    + rows.map(([name, version]) => `| ${name} |${withColumn ? ` ${version} |` : ''} 1/1 | Complete | 2025-01-01 |\n`).join('') + '\n';
+  const V3 = '## v3.0 Old (Shipped)\n\n- [x] **Phase 1: A**\n\n';
+  const V4 = `## v4.0 Current (In Progress)\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n\n`;
+  const V5 = '## v5.0 Later (Planned)\n\n- [ ] **Phase 20: T**\n\n';
+  const ARCHIVED = (withColumn) => '<details>\n<summary>v2.0 Older (Shipped)</summary>\n\n## v2.0 Older (Shipped)\n\n- [x] **Phase 0.5: Zero**\n\n'
+    + `${progress(withColumn, [['0.5. Zero', 'v2.0']])}</details>\n\n`;
+  const current = (body) => {
+    write(`# Roadmap\n\n${body}`);
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n');
+  };
+
+  test('[two tables without a Milestone column] state.json lists the phases of both', () => {
+    current(V3 + progress(false, [['1. A']]) + V4 + V5 + progress(false, [['4. D']]));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.deepEqual(stateJsonPhases().map(([n]) => n), ['1', '3', '4']);
+  });
+
+  for (const [label, body, written] of [
+    ['an archived table and one visible shared table, grouped', ARCHIVED(true) + V3 + progress(true, [['1. A', 'v3.0'], ['20. T', 'v5.0']]) + V4 + V5,
+      ['0.5. Zero', '1. A', '20. T', '3. C']],
+    ['an archived table and one visible shared table, plain', ARCHIVED(false) + V3 + progress(false, [['1. A']]) + V4, ['0.5. Zero', '1. A', '3. C']],
+  ]) {
+    test(`[shared table] ${label}: the row is written and nothing is warned`, () => {
+      current(body);
+      const { result } = complete('3');
+      assert.equal(result.progress_table, 'updated');
+      assert.deepEqual(progressWarnings(result), []);
+      assert.deepEqual(rowLines().map((l) => cells(l)[0]), written);
+    });
+  }
+
+  test('[two tables] a table of mixed rows ahead of a later milestone is not taken for the shared one: complete writes no row and warns once', () => {
+    current(V3 + progress(true, [['1. A', 'v3.0'], ['20. T', 'v5.0']]) + V4 + V5 + progress(true, [['21. U', 'v5.0']]));
+    const before = rowLines();
+    const { result } = complete('3');
+    assert.equal(result.progress_table, 'not updated');
+    assert.deepEqual(rowLines(), before);
+    assert.deepEqual(progressWarnings(result), [FOREIGN]);
+  });
+
+  // #6643: only the table with a row of the current milestone, else the closing one, is written.
+  for (const [label, shipped, closing] of [
+    ['Q: shipped "v3", the closing table spells the current milestone "v4"', [['1. A', 'v3']], [['3. C', 'v4'], ['20. T', 'v5']]],
+    ['Q2: shipped "v2.0" and "v3.0", the closing table spells the current milestone "v4"', [['0.5. Zero', 'v2.0'], ['1. A', 'v3.0']], [['3. C', 'v4'], ['20. T', 'v5']]],
+    ['K: shipped "v2.0" and "v3.0", the closing table has no current row', [['0.5. Zero', 'v2.0'], ['1. A', 'v3.0']], [['1. A', 'v3.0'], ['20. T', 'v5.0']]],
+    ['J: the shipped rows name only an earlier milestone', [['0.5. Zero', 'v2.0']], [['1. A', 'v3.0'], ['20. T', 'v5.0']]],
+  ]) {
+    for (const [command, act, row] of [
+      ['phase complete', () => complete('3'), /^\| 3\. C \| v4(?:\.0)? \| 1\/1 \| Complete /m],
+      ['phase insert', () => run('phase insert 3 Gate'), /^\| 3\.1\. Gate \|/m],
+      ['phase add', () => run('phase add Extra'), /^\| \d+\. Extra \|/m],
+    ]) {
+      test(`[two tables] ${command} writes the closing table only, ${label}`, () => {
+        current(V3 + progress(true, shipped) + V4 + V5 + progress(true, closing).replace(/(\| 3\. C \| v4 \|).*\n/, '$1 0/1 | In Progress | - |\n'));
+        const before = read().split('## v4.0 Current')[0];
+        act();
+        assert.equal(read().split('## v4.0 Current')[0], before, 'the shipped table is byte-identical');
+        assert.match(read().split('## v5.0 Later')[1], row);
+      });
+    }
+  }
+
+  test('[commented table] state.json does not list the rows of a Progress section inside an HTML comment', () => {
+    current(progress(true, [['1. A', 'v4.0']]) + V4 + `<!--\n${progress(true, [['99. Example', 'v9.0']])}-->\n`);
+    run('phase insert 3 Gate');
+    assert.deepEqual(stateJsonPhases().map(([n]) => n), ['1', '3.1']);
+  });
+
+  // #6643: an example table, commented out or inside a code fence, is never written.
+  for (const [kind, open, close] of [['commented', '<!--\n', '-->\n'], ['fenced', '```md\n', '```\n']]) {
+    for (const [command, act, row] of [
+      ['phase complete', () => complete('3').result, /^\| 3\. C \| v4\.0 \| 1\/1 \| Complete /],
+      ['phase insert', () => run('phase insert 3 Gate'), /^\| 3\.1\. Gate \|/],
+      ['phase add', () => run('phase add Extra'), /^\| \d+\. Extra \|/],
+    ]) {
+      test(`[${kind} table] ${command} writes one row, in the real table, and leaves the example`, () => {
+        const example = `${open}${progress(true, [['99. Example', 'v9.0']])}${close}`;
+        current(progress(true, [['1. A', 'v4.0']]) + V4 + example);
+        assert.equal(act().progress_table, 'updated');
+        const at = read().indexOf(open);
+        assert.equal(read().slice(at, at + example.length), example);
+        const written = read().split('\n').filter((l) => row.test(l));
+        assert.equal(written.length, 1, read());
+        assert.ok(read().indexOf(written[0]) < read().indexOf('## v4.0 Current'), read());
+      });
+
+      for (const withColumn of [true, false]) {
+        test(`[${kind} table] ${command} writes no row when the only table is an example ${withColumn ? 'with' : 'without'} a Milestone column`, () => {
+          const example = `${open}${progress(withColumn, [['99. Example', 'v9.0']])}${close}`;
+          current(V4 + example);
+          const tableText = () => read().split('\n').filter((l) => l.startsWith('|'));
+          const before = tableText();
+          // `phase complete` omits `progress_table` when no table takes or refuses a row.
+          assert.equal(act().progress_table, command === 'phase complete' ? undefined : 'not updated');
+          assert.deepEqual(tableText(), before);
+          const at = read().indexOf(open);
+          assert.equal(read().slice(at, at + example.length), example);
+        });
+      }
+    }
+  }
+
+  test('[property] progressWriteRange takes the current milestone\'s table, never one whose rows all name its own other milestone', () => {
+    const { progressWriteRange } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
+    const { progressSections, locateRoadmapProgress } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
+    const row = fc.record({ of: fc.nat(3), spelled: fc.constantFrom('vN', 'vN.0', '-') });
+    const table = fc.record({ kind: fc.constantFrom('none', 'grouped', 'plain'), rows: fc.array(row, { maxLength: 3 }) });
+    const layout = fc.record({ top: table, owns: fc.array(table, { minLength: 2, maxLength: 4 }), at: fc.nat(3), closing: table });
+    fc.assert(fc.property(layout, ({ top, owns, at, closing }) => {
+      const cur = at % owns.length;
+      const render = ({ kind, rows }) => (kind === 'none' ? '' : progress(kind === 'grouped',
+        rows.map((r, i) => [`${i + 1}. X`, r.spelled.replace('N', String((r.of % owns.length) + 1))])));
+      const raw = `# Roadmap\n\n${render(top)}${owns.map((own, i) => `## v${i + 1}.0 M${i + 1}\n\n- [ ] **Phase ${i + 1}: P**\n\n${render(own)}`).join('')}${render(closing)}`;
+      fs.writeFileSync(planning('STATE.md'), `---\nmilestone: v${cur + 1}.0\n---\n# State\n`);
+      const range = progressWriteRange(raw, { visible: raw, restore: (text) => text }, stubProjectContext(dir), `v${cur + 1}.0`);
+      const sections = progressSections(raw).map((s) => {
+        const { table: found, rows } = locateRoadmapProgress(s.text);
+        const named = found?.columns.includes('Milestone') ? rows.map((r) => r['Milestone']).filter((c) => c !== '-') : [];
+        // The index of the milestone heading above the section, -1 for none.
+        return { at: s.at, owner: raw.slice(0, s.at).split('\n## v').length - 2, named: named.map((c) => Number(c.slice(1)) - 1) };
+      });
+      if (sections.length <= 1) return assert.equal(range, undefined, raw);
+      // A table inside the current milestone's section comes before one that only names it.
+      const wanted = sections.find((s) => s.owner === cur) ?? sections.find((s) => s.named.includes(cur));
+      if (wanted) assert.equal(range?.start, wanted.at, raw);
+      if (range === null) return;
+      const chosen = sections.find((s) => s.at === range.start);
+      assert.ok(chosen, raw);
+      if (chosen.owner >= 0 && chosen.owner !== cur && chosen.named.length > 0) assert.ok(!chosen.named.every((m) => m === chosen.owner), raw);
+    }));
+  });
+
+  test('[restarted numbers] a shipped milestone\'s own row of the same number is not the completion: warned, no table changed', () => {
+    current(V3 + progress(false, [['1. A'], ['3. OldThree']]) + V4 + V5 + progress(false, [['20. T']]) + '## v6.0 Far (Planned)\n\n- [ ] **Phase 30: F**\n\n');
+    const before = rowLines();
+    const { result } = complete('3');
+    assert.deepEqual(rowLines(), before);
+    assert.equal(result.progress_table, 'not updated');
+    assert.deepEqual(progressWarnings(result), [FOREIGN]);
+  });
+
+  // A `# v4.0` window that holds the Progress table itself.
+  const inWindow = (cell, extra = '') => {
+    write(`# Roadmap\n\n# v4.0 Current\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n${extra}**Plans**: 1 plans\n\n`
+      + `## Progress\n\n| Phase | Milestone | Plans Complete | Status | Completed |\n|---|---|---|---|---|\n| 3. C | ${cell} | 0/1 | In Progress | - |\n`);
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n');
+  };
+
+  for (const [label, withColumn, rows] of [
+    ['a `-` Milestone cell', true, [['3. C', '-']]],
+    ['two rows naming no milestone', true, [['3. C', '-'], ['3. C', 'Core']]],
+    ['no Milestone column', false, [['3. C']]],
+  ]) {
+    test(`[grouped] complete with ${label} already recording the completion reports nothing`, () => {
+      groupedRoadmap(withColumn, rows);
+      const before = tableRows();
+      const { result } = complete('3');
+      assert.deepEqual(tableRows(), before);
+      assert.ok(!('progress_table' in result), JSON.stringify(result));
+      assert.ok(!(result.warnings ?? []).some((w) => /Progress table/.test(w)), JSON.stringify(result.warnings));
+    });
+  }
+
+  for (const [label, cell] of [['the plan count', '| 0/1 | Complete | 2026-01-01 |'], ['the status', '| 1/1 | In Progress | 2026-01-01 |'], ['the date', '| 1/1 | Complete | - |']]) {
+    test(`[grouped] a row that differs only in ${label} is still reported`, () => {
+      groupedRoadmap(true, [['3. C', '-']]);
+      write(read().replace('| 1/1 | Complete | 2026-01-01 |', cell));
+      assert.equal(complete('3').result.progress_table, 'not updated');
+    });
+  }
+
+  // A row naming the current milestone is the phase's row, ahead of one that names none.
+  for (const unnamed of ['-', 'Core']) {
+    test(`[grouped] outside the sections, the row naming the current milestone is updated beside a "${unnamed}" row`, () => {
+      groupedRoadmap(true, [['3. C', unnamed], ['3. C', 'v4.0']]);
+      unrecorded();
+      const other = tableRows()[0];
+      assert.ok(!('progress_table' in complete('3').result));
+      assert.equal(tableRows()[0], other);
+      assert.deepEqual(cells(tableRows()[1]), ['3. C', 'v4.0', '1/1', 'Complete', TODAY]);
+    });
+
+    test(`[grouped] inside the window, the row naming the current milestone is updated beside a "${unnamed}" row`, () => {
+      inWindow(unnamed);
+      write(`${read().trimEnd()}\n| 3. C | v4.0 | 0/1 | In Progress | - |\n`);
+      const other = tableRows()[0];
+      assert.ok(!('progress_table' in complete('3').result));
+      assert.equal(tableRows()[0], other);
+      assert.deepEqual(cells(tableRows()[1]), ['3. C', 'v4.0', '1/1', 'Complete', TODAY]);
+    });
+  }
+
+  // Sibling milestones that differ only by a suffix, with the table outside the sections and inside the current one.
+  const siblings = (inside) => {
+    write('# Roadmap\n\n## v8.0-A Old (Shipped)\n\n- [x] **Phase 3: Old**\n\n## v8.0-B Current (In Progress)\n\n'
+      + `${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n\n`
+      + (inside ? '' : '## v5.0 Later (Planned)\n\n- [ ] **Phase 9: Nine**\n\n')
+      + '## Progress\n\n| Phase | Milestone | Plans Complete | Status | Completed |\n|---|---|---|---|---|\n| 3. Old | v8.0-A | 5/5 | Complete | 2025-01-01 |\n');
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v8.0-B\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n');
+  };
+  for (const inside of [false, true]) {
+    const where = inside ? 'inside the current section' : 'outside the sections';
+
+    test(`[grouped] ${where}, a sibling milestone's row is left and the current milestone gets its own`, () => {
+      siblings(inside);
+      const older = tableRows()[0];
+      assert.equal(complete('3').result.progress_table, 'updated');
+      assert.ok(tableRows().includes(older));
+      assert.deepEqual(cells(tableRows().find((l) => l !== older)), ['3. C', 'v8.0-B', '1/1', 'Complete', TODAY]);
+    });
+
+    test(`[grouped] ${where}, phase insert labels the new row with the current milestone, not its sibling`, () => {
+      siblings(inside);
+      assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+      assert.equal(cells(tableRows().find((l) => l.includes('3.1. Gate')))[1], 'v8.0-B');
+    });
+  }
+
+  for (const cell of ['Core', 'M4', '-', '', 'v4', '4.0', 'v4.0 Core', '[v4.0](#v40)', '**v4.0**', '`v4.0`', 'v3.0-v4.0', 'v3.0-4.0',
+    '4.5 weeks', '12.5%', 'Q1 2026.1', '3.0 Core', '<a href="v3.0">Core</a>', 'v4.0-beta', 'v4.0rc1']) {
+    test(`[grouped] a row with Milestone cell "${cell}" is the phase's row, updated in place`, () => {
+      inWindow(cell);
+      assert.ok(!('progress_table' in complete('3').result));
+      assert.deepEqual(tableRows().map((l) => cells(l)), [['3. C', cell, '1/1', 'Complete', TODAY]]);
+    });
+  }
+
+  // Whole tokens: the number and its suffix are compared together, and `v4` equals `v4.0` only without a suffix.
+  for (const [current, expected, cellsUnderTest] of [
+    ['v4.0', 'this', ['v4', 'V4.0', 'v4.0.0', '4.0', '4', '**4.0**', '[v4.0](ms/v3.0.md)', 'v3.0 / v4.0']],
+    // A range holds two versions: a suffix ends before another one.
+    ['v4.0', 'this', ['v3.0-v4.0', 'v3-v4', 'v3.0-4.0', 'v3.0_v4.0', 'v3.0–v4.0', 'v4.0-v5.0', '**v3.0-4.0**', 'v2.0-3.0-4.0']],
+    ['v3.0', 'this', ['v3.0-4.0', 'v3.0-v4.0']],
+    ['v5.0', 'other', ['v3.0-v4.0', 'v3.0-4.0']],
+    ['v4.0', 'unnamed', ['v4.0-beta', 'v4.0rc1', 'v4.0-A', 'v4.x', '3', '2026', '4.5 weeks', '12.5%', 'Q1 2026.1', '3.0 Core', '<a href="v3.0">Core</a>']],
+    ['v4.0', 'other', ['v4.0.1', 'v4.1b', 'v3.0x', 'v10.0', '3.0', '__v3.0__', 'v3.0.', 'Core v3.0']],
+    ['v1.0', 'other', ['v10.0']],
+    ['v1.1', 'other', ['v1.10']],
+    ['v8.0-B', 'this', ['v8.0-B', 'V8.0-b']],
+    ['v8.0-B', 'other', ['v8.0-A']],
+    ['v8.0-B', 'unnamed', ['v8.0', '8.0']],
+    ['v8.0', 'unnamed', ['v8.0-B']],
+    // A range covers the milestones between its ends; a numbered suffix is part of its version.
+    ['v4.0', 'this', ['v3.0-v5.0', 'v3-5', 'v3.0 - 5.0']],
+    ['v1.0-2024.2', 'other', ['v1.0-2024.1']],
+    ['v1.0-rc.1.3', 'other', ['v1.0-rc.1.2']],
+    ['Core', 'this', ['Core', '**Core**']],
+    ['Core', 'unnamed', ['v3.0', '-', '']],
+  ]) {
+    test(`[grouped] seen from "${current}", these Milestone cells are "${expected}"`, () => {
+      const { milestoneCellRelation } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
+      for (const cell of cellsUnderTest) assert.equal(milestoneCellRelation(cell, current), expected, cell);
+    });
+  }
+
+  // A quadratic pattern takes billions of steps at this size.
+  test('[grouped] an 80000-character Milestone cell is read in linear time', () => {
+    const { milestoneCellRelation } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
+    const n = 80000;
+    for (const [cell, expected] of [[']('.repeat(n / 2), 'unnamed'], [`v1${'.0'.repeat(n / 2)}.1`, 'other'], [`v4${'.0'.repeat(n / 2)}`, 'this']]) {
+      assert.equal(milestoneCellRelation(cell, 'v4.0'), expected, `${cell.slice(0, 8)}...`);
+    }
+  });
+
+  test('[property] a whole version token equals itself in every decoration and a different one is never `this`', () => {
+    const { milestoneCellRelation } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
+    const token = fc.record({
+      numbers: fc.array(fc.integer({ min: 0, max: 20 }), { minLength: 1, maxLength: 3 }),
+      suffix: fc.constantFrom('', '-A', '-B', '-beta', '-beta.1', 'rc1', 'b'),
+    });
+    const spell = ({ numbers, suffix }) => `v${numbers.join('.')}${suffix}`;
+    // `v4` and `v4.0` are one token when neither has a suffix.
+    const identity = ({ numbers, suffix }) => (suffix === '' ? numbers.join('.').replace(/(\.0)+$/, '') : `${numbers.join('.')}${suffix.toLowerCase()}`);
+    const decoration = fc.constantFrom(
+      (t) => t, (t) => `**${t}**`, (t) => `__${t}__`, (t) => `\`${t}\``, (t) => `[${t}](ms/v99.md)`,
+      (t) => `<b>${t}</b>`, (t) => `${t} (current)`, (t) => `Core ${t}`, (t) => `${t}.`,
+    );
+    fc.assert(fc.property(token, token, decoration, (a, b, decorate) => {
+      assert.equal(milestoneCellRelation(decorate(spell(a)), spell(a)), 'this');
+      if (identity(a) !== identity(b)) assert.notEqual(milestoneCellRelation(decorate(spell(a)), spell(b)), 'this');
+    }));
+  });
+
+  for (const cell of ['v3.0', '3.0', 'v3', '**v3.0**', '[v3.0](#v30)', 'v3.0 Legacy', 'v4.0.1', 'v10.0']) {
+    test(`[grouped] a row with Milestone cell "${cell}" is another milestone's and stays byte-identical`, () => {
+      inWindow(cell);
+      const other = tableRows()[0];
+      assert.equal(complete('3').result.progress_table, 'updated');
+      assert.ok(tableRows().includes(other));
+      assert.equal(tableRows().length, 2);
+    });
+  }
+
+  test('[grouped] a `Depends on` mention does not claim another phase for the current milestone', () => {
+    inWindow('v4.0', '**Depends on**: Phase 2 (B)\n');
+    write(read().replace('- [x] **Phase 2: B**\n', '') + '| 2. B | v3.0 | 0/1 | In Progress | - |\n');
+    assert.ok(!('progress_table' in complete('2').result));
+    assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['3. C', '2. B']);
+    assert.equal(cells(tableRows()[1])[3], 'Complete');
+  });
+
+  // The readers count `3-01. C` as phase 3 under the default convention (`leadingInteger`); the writers' row finder does not
+  // find it. The phase has its row, so none is appended: a second row would list phase 3 twice.
+  test('[negative] a row the readers count as the phase but the writers cannot find is not duplicated; the row is reported as not updated', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 2. B | 1/1 | Complete | 2026-01-02 |', '| 3-01. C | 0/1 | Planned | - |'] }));
+    const { result } = complete('3');
+    assert.equal(result.progress_table, 'not updated');
+    assert.deepEqual(rowLines().map((l) => cells(l)[0]), ['1. A', '2. B', '3-01. C'], 'no row was appended');
+    assert.deepEqual(cells(rowLines()[2]), ['3-01. C', '0/1', 'Planned', '-'], 'the unfindable row was not rewritten');
+    const state = JSON.parse(fs.readFileSync(planning('state.json'), 'utf8'));
+    assert.deepEqual(state.phases.map((p) => p.number), ['1', '2', '3'], 'state.json lists phase 3 once');
+    assert.ok(result.warnings.some((w) => w.includes('3-01. C') && /phase 3\b/.test(w) && /not updated/.test(w)), JSON.stringify(result.warnings));
+    assert.equal(result.has_warnings, true);
+  });
+
+  // The reader scan covers the phase table's own lines: a second table under the same heading is not the phase's row.
+  test('[negative] a second table under Progress holding a `3. ...` line is not the phase\'s row: the row is appended and reported updated', () => {
+    const second = '\n| Item | Estimate |\n|------|----------|\n| 3. Three (old estimate) | 4 |\n';
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 2. B | 1/1 | Complete | 2026-01-02 |'] }) + second);
+    const { result } = complete('3');
+    assert.equal(result.progress_table, 'updated');
+    assert.ok(!(result.warnings ?? []).some((w) => /not updated/.test(w)), JSON.stringify(result.warnings));
+    assert.deepEqual(rowLines().map((l) => cells(l)[0]).slice(0, 3), ['1. A', '2. B', '3. C']);
+    assert.ok(read().endsWith(second), 'the second table is untouched');
+  });
+
+  test('[property] the appended row lands in phase order for any set of other phase ids', () => {
+    fc.assert(fc.property(
+      fc.uniqueArray(fc.integer({ min: 1, max: 60 }), { minLength: 1, maxLength: 6 }),
+      fc.integer({ min: 10, max: 60 }),
+      (others, target) => {
+        fc.pre(!others.includes(target));
+        const pad = (n) => String(n).padStart(2, '0');
+        const sorted = [...others].sort((a, b) => a - b);
+        phaseDir(`${pad(target)}-t`, pad(target));
+        write(`# Roadmap\n\n## Phases\n\n- [ ] **Phase ${target}: T**\n\n## Progress\n\n${HEADER}\n${sorted.map((n) => `| ${n}. P | 1/1 | Complete | 2026-01-01 |`).join('\n')}\n`);
+        const r = runGsdTools(`phase complete ${target}`, dir);
+        assert.ok(r.success, r.error);
+        const order = rowLines().map((l) => Number(cells(l)[0].split('.')[0]));
+        assert.deepEqual(order, [...others, target].sort((a, b) => a - b));
+        cleanup(planning('phases', `${pad(target)}-t`));
+      },
+    ), { numRuns: 12 });
+  });
+
+  test('[property] under milestone-prefixed ids the appended row lands in `M-NN` order for any set of other phase ids', () => {
+    fs.writeFileSync(planning('config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+    cleanup(planning('phases'));
+    fs.mkdirSync(planning('phases'));
+    const pad = (n) => String(n).padStart(2, '0');
+    const idArb = fc.tuple(fc.integer({ min: 1, max: 9 }), fc.integer({ min: 1, max: 30 }));
+    const key = ([m, n]) => m * 100 + n;
+    fc.assert(fc.property(
+      fc.uniqueArray(idArb, { minLength: 1, maxLength: 6, selector: key }),
+      idArb,
+      (others, target) => {
+        fc.pre(!others.some((o) => key(o) === key(target)));
+        const spell = ([m, n]) => `${m}-${pad(n)}`;
+        const sorted = [...others].sort((a, b) => key(a) - key(b));
+        const name = `${pad(target[0])}-${pad(target[1])}-t`;
+        phaseDir(name, spell(target));
+        write(`# Roadmap\n\n## Phases\n\n- [ ] **Phase ${spell(target)}: T**\n\n## Progress\n\n${HEADER}\n${sorted.map((id) => `| ${spell(id)}. P | 1/1 | Complete | 2026-01-01 |`).join('\n')}\n`);
+        resetState();
+        const r = runGsdTools(`phase complete ${pad(target[0])}-${pad(target[1])}`, dir);
+        assert.ok(r.success, r.error);
+        assert.deepEqual(tableRows().map((l) => cells(l)[0].split('.')[0]), [...others, target].sort((a, b) => key(a) - key(b)).map(spell));
+        cleanup(planning('phases', name));
+      },
+    ), { numRuns: 12 });
+  });
+
+  const EFFORT = '## Effort\n\n| Phase | Plans | Owner |\n|---|---|---|\n| 1 | 4 | Ann |\n';
+  const HEAD_ONLY = `# Roadmap\n\n## Phases\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n`;
+
+  test('[row 30] a table that is not the Progress table (no Progress heading, no Status column) takes no row', () => {
+    write(`${HEAD_ONLY}\n${EFFORT}`);
+    const { result } = complete('3');
+    assert.ok(!('progress_table' in result), JSON.stringify(result));
+    assert.ok(read().endsWith(EFFORT), read());
+  });
+
+  test('[row 30b] with an Effort table and a Progress table, the row is added to the Progress table only', () => {
+    write(`${HEAD_ONLY}\n${EFFORT}\n## Progress\n\n${HEADER}\n| 1. A | 1/1 | Complete | 2026-01-01 |\n`);
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.ok(read().includes(EFFORT), 'the Effort table is unchanged');
+    assert.deepEqual(rowLines(read().split('## Progress')[1]).map((l) => cells(l)[0]), ['1. A', '3. C']);
+  });
+
+  const SETUP_ROWS = ['| 01-setup | 1/1 | Complete | 2026-01-01 |', '| 03-ui | 0/1 | Planned | - |'];
+
+  test('[row 31] under default naming a `03-ui` row is phase 3: complete appends no second row and state.json lists 3 once', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: SETUP_ROWS }));
+    assert.equal(complete('3').result.progress_table, 'not updated');
+    assert.equal(read().split('\n').filter((l) => /^\|\s*0?3\b/.test(l)).length, 1, read());
+    const state = JSON.parse(fs.readFileSync(planning('state.json'), 'utf8'));
+    assert.equal(state.phases.filter((p) => Number(p.number) === 3).length, 1, JSON.stringify(state.phases));
+  });
+
+  test('[row 31b] under default naming `phase remove 3` deletes a `3-setup` row', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 3-setup | 0/1 | Planned | - |'] }));
+    const r = runGsdTools('phase remove 3 --force', dir, NOW);
+    assert.ok(r.success, r.error);
+    assert.ok(!read().includes('3-setup'), read());
+  });
+
+  const GROUPED = '| Phase | Milestone | Plans Complete | Status | Completed |\n|---|---|---|---|---|';
+  const OLD_ROW = '| 3. Old | v3.0 | 5/6 | Deferred | - |';
+  const NEW_ROW = '| 3. C | v4.0 | 0/1 | Planned | - |';
+  const grouped = () => write(`${HEAD_ONLY}\n## Progress\n\n${GROUPED}\n${OLD_ROW}\n${NEW_ROW}\n`);
+  const inMilestone = () => fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n\n# State\n');
+
+  test('[row 32] with no milestone section in ROADMAP.md, STATE.md names the milestone: the other milestone\'s row is untouched', () => {
+    inMilestone();
+    grouped();
+    complete('3');
+    assert.ok(read().includes(OLD_ROW), read());
+    assert.ok(!read().includes(NEW_ROW), read());
+  });
+
+  test('[row 32b] with the milestone unknown and two rows of the phase, neither is written and a warning says so', () => {
+    grouped();
+    const { result } = complete('3');
+    assert.equal(result.progress_table, 'not updated');
+    assert.ok(read().includes(OLD_ROW) && read().includes(NEW_ROW), read());
+    assert.ok(result.warnings.some((w) => /two rows/.test(w)), JSON.stringify(result.warnings));
+  });
+
+  for (const command of ['phase remove 3 --force', 'roadmap update-plan-progress 3']) {
+    test(`[row 33] \`${command}\` leaves another milestone's row of the phase as written`, () => {
+      inMilestone();
+      grouped();
+      const r = runGsdTools(command, dir, NOW);
+      assert.ok(r.success, r.error);
+      assert.ok(read().includes(OLD_ROW), read());
+      assert.ok(!read().includes(NEW_ROW), read());
+    });
+  }
+});
+
+describe('phase remove renumbers a Progress row together with its phase (#6643)', () => {
+  let dir;
+  beforeEach(() => { dir = createTempProject(); });
+  afterEach(() => { cleanup(dir); });
+
+  const planning = (...parts) => path.join(dir, '.planning', ...parts);
+  const roadmap = () => fs.readFileSync(planning('ROADMAP.md'), 'utf8');
+  const section = (title, ids) => `## ${title}\n\n${ids.map((i) => `- [ ] **Phase ${i}: P${i}**`).join('\n')}\n\n`
+    + ids.map((i) => `### Phase ${i}: P${i}\n**Goal**: g\n**Plans**: 1 plans\n\n`).join('');
+  const project = (body, ids, rows) => {
+    for (const id of ids) {
+      const [int, sub] = id.split('.');
+      const prefix = `${int.padStart(2, '0')}${sub ? `.${sub}` : ''}`;
+      const phase = planning('phases', `${prefix}-p${id.replace('.', '-')}`);
+      fs.mkdirSync(phase, { recursive: true });
+      fs.writeFileSync(path.join(phase, `${prefix}-01-PLAN.md`), '# plan\n');
+    }
+    fs.writeFileSync(planning('ROADMAP.md'), `# Roadmap\n\n${body}## Progress\n\n`
+      + '| Phase | Milestone | Plans Complete | Status | Completed |\n|---|---|---|---|---|\n'
+      + `${rows.map(([p, m]) => `| ${p} | ${m} | 0/1 | Not started | - |`).join('\n')}\n`);
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 02\n**Status:** Executing\n');
+  };
+  const run = (command) => {
+    const r = runGsdTools(command, dir);
+    assert.ok(r.success, r.error);
+    return JSON.parse(r.output);
+  };
+  const seen = () => ({
+    rows: roadmap().slice(roadmap().indexOf('## Progress')).split('\n').filter((l) => /^\|\s*\d/.test(l))
+      .map((l) => splitTableRow(l).slice(0, 2).map((c) => c.trim()).join(' ')),
+    headings: [...roadmap().matchAll(/^### Phase ([\d.]+): (\S+)/gm)].map((m) => `${m[1]} ${m[2]}`),
+    directories: fs.readdirSync(planning('phases')).sort(),
+    statePhases: JSON.parse(fs.readFileSync(planning('state.json'), 'utf8')).phases.map((p) => p.number),
+  });
+
+  const IDS = ['2', '3', '4', '5', '6'];
+  const ROWS = [['2. P2', 'v4.0'], ['3. P3', 'v4.0'], ['4. P4', 'v4.0'], ['5. P5', 'v5.0'], ['6. P6', 'v5.0']];
+  const TWO = section('v4.0 Current (In Progress)', ['2', '3', '4']) + section('v5.0 Later (Planned)', ['5', '6']);
+  const AFTER_3 = {
+    rows: ['2. P2 v4.0', '3. P4 v4.0', '4. P5 v5.0', '5. P6 v5.0'],
+    headings: ['2 P2', '3 P4', '4 P5', '5 P6'],
+    directories: ['02-p2', '03-p4', '04-p5', '05-p6'],
+    statePhases: ['2', '3', '4', '5'],
+  };
+
+  for (const [label, body, ids, rows, target, expected] of [
+    ['continuous numbering across two milestones', TWO, IDS, ROWS, '3', AFTER_3],
+    ['only STATE.md names the current milestone', section('Phases', IDS), IDS, ROWS, '3', AFTER_3],
+    ['a future milestone\'s phase', TWO, IDS, ROWS, '5', {
+      rows: ['2. P2 v4.0', '3. P3 v4.0', '4. P4 v4.0', '5. P6 v5.0'],
+      headings: ['2 P2', '3 P3', '4 P4', '5 P6'],
+      directories: ['02-p2', '03-p3', '04-p4', '05-p6'],
+      statePhases: ['2', '3', '4', '5'],
+    }],
+    ['a future milestone\'s decimal phase',
+      section('v4.0 Current (In Progress)', ['2', '3']) + section('v5.0 Later (Planned)', ['5', '5.1', '5.2']),
+      ['2', '3', '5', '5.1', '5.2'],
+      [['2. P2', 'v4.0'], ['3. P3', 'v4.0'], ['5. P5', 'v5.0'], ['5.1. P5.1', 'v5.0'], ['5.2. P5.2', 'v5.0']],
+      '5.1', {
+        rows: ['2. P2 v4.0', '3. P3 v4.0', '5. P5 v5.0', '5.1. P5.2 v5.0'],
+        headings: ['2 P2', '3 P3', '5 P5', '5.1 P5.2'],
+        directories: ['02-p2', '03-p3', '05-p5', '05.1-p5-2'],
+        statePhases: ['2', '3', '5', '5.1'],
+      }],
+    ['an older milestone\'s row numbered like a moved phase',
+      `<details>\n<summary>v3.0 Shipped</summary>\n\nArchived.\n\n</details>\n\n${section('v4.0 Current (In Progress)', ['2', '3', '4'])}`,
+      ['2', '3', '4'], [['3: Old3', 'v3.0'], ['4: Old4', 'v3.0'], ...ROWS.slice(0, 3)], '3', {
+        rows: ['3: Old3 v3.0', '4: Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
+        headings: ['2 P2', '3 P4'],
+        directories: ['02-p2', '03-p4'],
+        statePhases: ['3', '4', '2', '3'],
+      }],
+    ['the same phase listed twice',
+      `${section('v4.0 Current (In Progress)', ['2', '3', '4'])}## Overview\n\n${['2', '3', '4'].map((i) => `- [ ] **Phase ${i}: P${i}**`).join('\n')}\n\n`,
+      ['2', '3', '4'], [...['2', '3', '4'].map((i) => [`${i}. Old${i}`, 'v3.0']), ...ROWS.slice(0, 3)], '3', {
+        rows: ['2. Old2 v3.0', '3. Old3 v3.0', '4. Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
+        headings: ['2 P2', '3 P4'],
+        directories: ['02-p2', '03-p4'],
+        statePhases: ['2', '3', '4', '2', '3'],
+      }],
+  ]) {
+    test(`phase remove ${target}, ${label}: rows, headings, directories and state.json agree`, () => {
+      project(body, ids, rows);
+      run(`phase remove ${target} --force`);
+      assert.deepEqual(seen(), expected);
+      const numbered = seen().rows.map((r) => r.replace(/^(\d+(?:\.\d+)?)\D.*\s(\S+)$/, '$2 $1'));
+      assert.equal(new Set(numbered).size, numbered.length, `two rows of one number in one milestone: ${numbered.join(', ')}`);
+    });
+  }
+
+  const checklist = () => [...roadmap().matchAll(/^- \[.\] \*\*Phase ([\d.]+): ([^*]+)\*\*/gm)].map((m) => `${m[1]} ${m[2]}`);
+  const after3 = () => {
+    const { rows, headings, directories } = seen();
+    return { rows, headings, checklist: checklist(), directories };
+  };
+  const phasesOf = (ids) => section('x', ids).slice('## x\n\n'.length);
+  const current = section('v4.0 Current (In Progress)', ['2', '3', '4']);
+  const later = (above, below = '') => `${current}${above}\n\n${phasesOf(['5', '6'])}${below}`;
+  const rowsOf = (five, six = five) => [...ROWS.slice(0, 3), ['5. P5', five], ['6. P6', six]];
+  const numbered = ['2 P2', '3 P4', '4 P5', '5 P6'];
+  const expectedRows = (five, six = five) => ['2. P2 v4.0', '3. P4 v4.0', `4. P5 ${five}`, `5. P6 ${six}`];
+
+  // Every case here also holds on next: they keep the exception below from stopping a later milestone's rows.
+  for (const [label, body, five, six = five] of [
+    ['a suffixed version heading', later('## v4.1b Later'), 'v4.1b'],
+    ['a suffixed version in a summary', later('<details>\n<summary>v5.0-rc.1 Later</summary>', '</details>\n\n'), 'v5.0-rc.1'],
+    ['a single-number version at level 3', later('### v5 Later'), 'v5'],
+    ['an unversioned level 3 heading', later('### Backlog'), 'v5.0'],
+    ['a bold milestone label', later('**v5.0 Later**'), 'v5.0'],
+    ['a summary over several lines', later('<details>\n<summary>\nv5.0 Later\n</summary>', '</details>\n\n'), 'v5.0'],
+    ['a version range heading', later('## v5.0-v6.0 Later'), 'v5.0', 'v6.0'],
+    ['a Milestone cell that differs from its section', later('## v5.0 Later'), 'v5.0', 'v6.0'],
+  ]) {
+    test(`phase remove 3 moves a later milestone's rows under ${label}`, () => {
+      project(body, IDS, rowsOf(five, six));
+      run('phase remove 3 --force');
+      assert.deepEqual(after3(), {
+        rows: expectedRows(five, six),
+        headings: numbered,
+        checklist: numbered,
+        directories: AFTER_3.directories,
+      });
+    });
+  }
+
+  // Also holds on next.
+  test('phase remove 3 moves a later milestone\'s row that has no heading, entry or directory', () => {
+    project(`${current}${section('v5.0 Later', ['5'])}`, ['2', '3', '4', '5'], rowsOf('v5.0'));
+    run('phase remove 3 --force');
+    assert.deepEqual(after3(), {
+      rows: expectedRows('v5.0'),
+      headings: numbered.slice(0, 3),
+      checklist: numbered.slice(0, 3),
+      directories: AFTER_3.directories.slice(0, 3),
+    });
+  });
+
+  // The exception, which next does not have: a milestone with its own phase of the removed number keeps its rows.
+  test('phase remove 3 keeps the numbers of a milestone with its own phase 3', () => {
+    const rows = ['v3.0', 'v4.0'].flatMap((m) => ['2', '3', '4'].map((i) => [`${i}. ${m === 'v3.0' ? 'Old' : 'P'}${i}`, m]));
+    project(current, ['2', '3', '4'], rows);
+    run('phase remove 3 --force');
+    assert.deepEqual(after3(), {
+      rows: ['2. Old2 v3.0', '3. Old3 v3.0', '4. Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
+      headings: ['2 P2', '3 P4'],
+      checklist: ['2 P2', '3 P4'],
+      directories: ['02-p2', '03-p4'],
+    });
+  });
+
+  const rowsBy = (m, ids) => ids.map((i) => [`${i}. ${m === 'v4.0' ? 'P' : 'Old'}${i}`, m]);
+  const shown = (m, ids) => rowsBy(m, ids).map((r) => r.join(' '));
+  const headingsOf = (ids) => ids.map((i) => `### Phase ${i}: P${i}\n**Goal**: g\n**Plans**: 1 plans\n\n`).join('');
+
+  test('phase remove 3 keeps every row of a milestone that has its own phase 3 and more phases than the current one', () => {
+    project(current, ['2', '3', '4'], [...rowsBy('v3.0', ['2', '3', '4', '5', '6']), ...rowsBy('v4.0', ['2', '3', '4'])]);
+    run('phase remove 3 --force');
+    assert.deepEqual(seen().rows, [...shown('v3.0', ['2', '3', '4', '5', '6']), '2. P2 v4.0', '3. P4 v4.0']);
+  });
+
+  test('phase remove 3 keeps a later milestone\'s rows when each number is carried once by headings and once by entries', () => {
+    const entries = ['1', '2', '3', '4', '5'].map((i) => `- [ ] **Phase ${i}: P${i}**`).join('\n');
+    project(`## v4.0 Current (In Progress)\n\n${headingsOf(['2', '3', '4'])}## v5.0 Later\n\n${entries}\n\n`,
+      ['2', '3', '4'], [...rowsBy('v4.0', ['2', '3', '4']), ...rowsBy('v5.0', ['1', '2', '3', '4', '5'])]);
+    run('phase remove 3 --force');
+    assert.deepEqual(seen().rows, ['2. P2 v4.0', '3. P4 v4.0', ...shown('v5.0', ['1', '2', '3', '4', '5'])]);
+  });
+
+  // The other milestone's rows stay although its headings carry the numbers too. next deletes only the other
+  // milestone's row of the removed number and leaves the current milestone's.
+  test('phase remove 3 keeps the rows of a milestone with its own phase 3 when both milestones have headings', () => {
+    const older = `## v3.0 Shipped\n\n- [x] **Phase 3: Old3**\n- [x] **Phase 4: Old4**\n\n${['3', '4'].map((i) => `### Phase ${i}: Old${i}\n**Goal**: g\n\n`).join('')}`;
+    project(`${current}${older}`, ['2', '3', '4'], [...rowsBy('v3.0', ['3', '4']), ...ROWS.slice(0, 3)]);
+    run('phase remove 3 --force');
+    assert.deepEqual(after3(), {
+      rows: ['3. Old3 v3.0', '4. Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
+      headings: ['2 P2', '3 P4', '3 Old3', '3 Old4'],
+      checklist: ['2 P2', '3 P4', '3 Old4'],
+      directories: ['02-p2', '03-p4'],
+    });
+  });
+
+  const UNCHANGED = /^Progress table: more than one row has phase \S+ and it is not known .*so no row was deleted or renumbered; remove that row by hand/;
+  const RENUMBER_BY_HAND = 'remove that row by hand and renumber the later ones';
+
+  test('phase remove 5 deletes and renumbers no Progress row when two other milestones have a row 5', () => {
+    const rows = [...rowsBy('v3.0', ['1', '2', '3', '4', '5', '6']), ...rowsBy('v4.0', ['2', '3', '4']), ...rowsBy('v5.0', ['5', '6'])];
+    project(`${current}${section('v5.0 Later', ['5', '6'])}`, ['2', '3', '4', '5', '6'], rows);
+    const result = run('phase remove 5 --force');
+    assert.deepEqual(seen().rows, rows.map((r) => r.join(' ')));
+    assert.ok(result.warnings.some((w) => UNCHANGED.test(w) && w.endsWith(RENUMBER_BY_HAND)), JSON.stringify(result.warnings));
+  });
+
+  test('phase remove 3 deletes and renumbers no Progress row when no milestone is known and two rows have number 3', () => {
+    const ids = ['2', '3', '4'];
+    const rows = [...rowsBy('v3.0', ids), ...rowsBy('v4.0', ids)];
+    project(section('Phases', ids), ids, rows);
+    fs.writeFileSync(planning('STATE.md'), '---\nstatus: x\n---\n# State\n\n**Current Phase:** 02\n**Status:** Executing\n');
+    const result = run('phase remove 3 --force');
+    assert.deepEqual(seen().rows, rows.map((r) => r.join(' ')));
+    assert.ok(result.warnings.some((w) => UNCHANGED.test(w) && w.endsWith(RENUMBER_BY_HAND)), JSON.stringify(result.warnings));
+  });
+
+  test('phase remove 3-02 under milestone-prefixed ids asks for no renumbering when two rows match', () => {
+    const ids = ['3-01', '3-02', '3-03'];
+    const rows = [...rowsBy('v3.0', ids), ...rowsBy('v4.0', ['3-02'])];
+    project(section('Phases', ids), ids.map((i) => `0${i}`), rows);
+    fs.writeFileSync(planning('config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+    fs.writeFileSync(planning('STATE.md'), '---\nstatus: x\n---\n# State\n\n**Current Phase:** 02\n**Status:** Executing\n');
+    const result = run('phase remove 3-02 --force');
+    assert.deepEqual(seen().rows, rows.map((r) => r.join(' ')));
+    assert.ok(result.warnings.some((w) => UNCHANGED.test(w) && w.endsWith('remove that row by hand')), JSON.stringify(result.warnings));
+  });
+
+  test('update-plan-progress warns when the only row of the phase names another milestone', () => {
+    project(section('v4.0 Current (In Progress)', ['2', '3']), ['2', '3'], [['3. Old', 'v3.0']]);
+    const result = run('roadmap update-plan-progress 3');
+    assert.ok(roadmap().includes('| 3. Old | v3.0 | 0/1 | Not started | - |'), roadmap());
+    assert.ok(result.warnings.some((w) => /was not updated: its Milestone cell names another milestone/.test(w)), JSON.stringify(result.warnings));
+  });
+});
+
+// #6643: a line of inline code such as ```npm test``` is not a code fence, and an unclosed fence does not stop a write
+// to a table that has no Progress heading.
+describe('#6643 inline code and unclosed fences do not hide the Progress table', () => {
+  const INLINE = '```npm test``` runs the suite.\n\n';
+  const COMMENT = '<!-- edited by hand -->\n\n';
+  const DETAILS = '- [x] **Phase 1: A**\n- [ ] **Phase 3: C**\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n\n';
+  const LAYOUTS = {
+    flat: { heading: '## Phases', milestone: '' },
+    milestone: { heading: '## v4.0 Current (In Progress)', milestone: 'v4.0' },
+  };
+
+  let dir;
+  const planning = (...p) => path.join(dir, '.planning', ...p);
+
+  const table = ({ milestone }) => {
+    const cell = milestone ? ` ${milestone} |` : '';
+    return `| Phase |${milestone ? ' Milestone |' : ''} Plans Complete | Status | Completed |\n|---|${milestone ? '---|' : ''}---|---|---|\n`
+      + `| 1. A |${cell} 1/1 | Complete | 2026-01-01 |\n| 3. C |${cell} 0/1 | Planned | - |\n`;
+  };
+
+  function project(layout, { before = '', tableHeading = '## Progress' } = {}) {
+    const { heading, milestone } = LAYOUTS[layout];
+    fs.writeFileSync(planning('ROADMAP.md'), `# Roadmap\n\n${heading}\n\n${DETAILS}${before}${tableHeading}\n\n${table(LAYOUTS[layout])}`);
+    fs.writeFileSync(planning('STATE.md'), `---\n${milestone ? `milestone: ${milestone}\n` : ''}status: executing\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n`);
+  }
+
+  const run = (args) => {
+    const r = runGsdTools(args, dir);
+    assert.ok(r.success, r.error);
+    return JSON.parse(r.output);
+  };
+  const rows = () => splitLines(fs.readFileSync(planning('ROADMAP.md'), 'utf8')).filter((l) => /^\| \d/.test(l))
+    .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
+  const phaseCells = () => rows().map((r) => r[0]);
+  const statusOfPhase3 = () => rows().find((r) => r[0] === '3. C').at(-2);
+
+  beforeEach(() => {
+    dir = createTempProject('gsd-6643-fence-');
+    fs.mkdirSync(planning('phases', '03-c'), { recursive: true });
+    for (const [name, text] of [['03-01-PLAN.md', '# P\n'], ['03-01-SUMMARY.md', '# S\n'], ['03-VERIFICATION.md', '---\nstatus: passed\n---\n# V\n']]) {
+      fs.writeFileSync(planning('phases', '03-c', name), text);
+    }
+  });
+  afterEach(() => cleanup(dir));
+
+  for (const layout of Object.keys(LAYOUTS)) {
+    const before = COMMENT + INLINE;
+
+    test(`${layout}: inline code above ## Progress: complete marks the row Complete`, () => {
+      project(layout, { before });
+      run('phase complete 3');
+      assert.equal(statusOfPhase3(), 'Complete');
+    });
+
+    test(`${layout}: inline code above ## Progress: insert adds the row and says updated`, () => {
+      project(layout, { before });
+      assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+      assert.deepEqual(phaseCells(), ['1. A', '3. C', '3.1. Gate']);
+    });
+
+    test(`${layout}: inline code above ## Progress: remove deletes the row`, () => {
+      project(layout, { before });
+      run('phase remove 3 --force');
+      assert.deepEqual(phaseCells(), ['1. A']);
+    });
+  }
+
+  // A fence delimiter inside a comment opens and closes nothing, so it cannot pair with the fence that follows it.
+  const FENCE = '```sh\nnpm test\n```\n\n';
+  const COMMENTS = [
+    ['a comment holding a fence whose closer ends the comment', '<!--\n```md\nold notes\n``` -->\n\n'],
+    ['a comment holding a lone fence line', '<!--\nremoved:\n```\n-->\n\n'],
+    ['a comment that is never closed', '<!-- never closed\n\n'],
+    ['a second comment that is never closed', '<!-- a\n--> <!-- b\n\n'],
+  ];
+  const WRITES = [
+    ['complete marks the row Complete', () => {
+      run('phase complete 3');
+      assert.equal(statusOfPhase3(), 'Complete');
+    }],
+    ['insert adds the row and says updated', () => {
+      assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+      assert.deepEqual(phaseCells(), ['1. A', '3. C', '3.1. Gate']);
+    }],
+    ['remove deletes the row', () => {
+      run('phase remove 3 --force');
+      assert.deepEqual(phaseCells(), ['1. A']);
+    }],
+  ];
+  for (const [label, comment] of COMMENTS) {
+    for (const layout of Object.keys(LAYOUTS)) {
+      for (const [outcome, check] of WRITES) {
+        test(`${layout}: ${label}, then a closed fence, above ## Progress: ${outcome}`, () => {
+          project(layout, { before: comment + FENCE });
+          check();
+        });
+      }
+    }
+  }
+
+  for (const layout of Object.keys(LAYOUTS)) {
+    for (const command of ['phase complete 3', 'phase insert 3 Gate']) {
+      test(`${layout}: ${command} leaves a closed example table below a comment that is never closed alone`, () => {
+        const before = `<!-- never closed\n\n\`\`\`md\n${table(LAYOUTS[layout])}\`\`\`\n\n`;
+        project(layout, { before, tableHeading: '### Table' });
+        run(command);
+        const after = fs.readFileSync(planning('ROADMAP.md'), 'utf8');
+        assert.ok(after.includes(before), after);
+      });
+    }
+  }
+
+  for (const [label, before] of [
+    ['a line of inline code', INLINE],
+    ['an unclosed fence', '```md\nexample\n\n'],
+    ['an unclosed fence over an unclosed comment', '```sh\nnpm test\n<!-- todo\n\n'],
+  ]) {
+    test(`${label} above a table without a Progress heading: complete writes it`, () => {
+      project('flat', { before, tableHeading: '### Table' });
+      run('phase complete 3');
+      assert.equal(statusOfPhase3(), 'Complete');
+    });
+
+    test(`${label} above a table without a Progress heading: insert writes it`, () => {
+      project('flat', { before, tableHeading: '### Table' });
+      assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+      assert.deepEqual(phaseCells(), ['1. A', '3. C', '3.1. Gate']);
+    });
+  }
+});
+
+// #7521: the delete guard counted only the summaries that pair with plans, so a summary with a
+// root-style name inside plans/ did not stop `phase remove` from deleting the folder.
+describe('phase remove: summary files stop the delete (#7521)', () => {
+  const REFUSAL = (n) => `Phase 2 has ${n} executed plan(s). Use --force to remove anyway.`;
+  // A file with "summary" in its name that pairs with no plan is not called an executed plan.
+  const OTHERS = 'Files with "summary" in their name may record finished work: ';
+  const ONLY = 'Phase 2: files with "summary" in their name may record finished work: ';
+  function assertNamedOnly(error, ...rels) {
+    assert.ok(error.includes(ONLY), error);
+    assert.ok(!error.includes('executed plan'), error);
+    for (const rel of rels) assert.ok(error.includes(`"${rel}"`), `the refusal names the file: ${error}`);
+  }
+  let tmpDir;
+  let phaseDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n### Phase 1: Alpha\n**Goal:** a\n### Phase 2: Beta\n**Goal:** b\n'
+    );
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n\nPhase: 1 of 2\n');
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-alpha'), { recursive: true });
+    phaseDir = path.join(tmpDir, '.planning', 'phases', '02-beta');
+    fs.mkdirSync(phaseDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function write(rel, body = 'done\n') {
+    const file = path.join(phaseDir, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+  }
+
+  /** Every entry under .planning, with the bytes of each file. */
+  function snapshot(dir = path.join(tmpDir, '.planning'), prefix = '') {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .flatMap((entry) => (entry.isDirectory()
+        ? [[`${prefix}${entry.name}/`, ''], ...snapshot(path.join(dir, entry.name), `${prefix}${entry.name}/`)]
+        : [[`${prefix}${entry.name}`, fs.readFileSync(path.join(dir, entry.name), 'base64')]]));
+  }
+
+  function assertRefused(run) {
+    const before = snapshot();
+    const result = run();
+    assert.ok(!result.success, `should refuse, got: ${result.output}`);
+    assert.deepStrictEqual(snapshot(), before, 'a refusal must write nothing');
+    return result.error.trim();
+  }
+
+  function assertRemoved(result) {
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    assert.strictEqual(JSON.parse(result.output).directory_deleted, '02-beta');
+    assert.ok(!fs.existsSync(phaseDir), 'phase folder should be gone');
+  }
+
+  for (const rel of ['plans/02-01-SUMMARY.md', 'plans/SUMMARY.md', 'plans/02-SUMMARY.md']) {
+    test(`refuses on ${rel} and deletes it with --force`, () => {
+      write(rel);
+      const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+      assertNamedOnly(error, rel);
+      assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
+    });
+  }
+
+  for (const [label, rel] of [['a root summary', '02-01-SUMMARY.md'], ['plans/SUMMARY-01-x.md', 'plans/SUMMARY-01-x.md']]) {
+    test(`keeps today's sentence for ${label}`, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      write(rel);
+      const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+      assert.ok(error.endsWith(REFUSAL(1)), error);
+    });
+  }
+
+  test('counts each summary file once and names only the uncounted ones', () => {
+    write('02-01-SUMMARY.md');
+    write('plans/02-02-SUMMARY.md');
+    const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+    assert.ok(error.includes(`${REFUSAL(1)} ${OTHERS}`), error);
+    assert.ok(error.includes('"plans/02-02-SUMMARY.md"'), error);
+    assert.ok(!error.includes('"02-01-SUMMARY.md"'), error);
+  });
+
+  test('removes a phase that has plans but no summary', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    write('plans/PLAN-02-x.md', '# Plan\n');
+    assertRemoved(runGsdTools('phase remove 2', tmpDir));
+  });
+
+  test('is not stopped by files that are not summaries', () => {
+    write('plans/SUMMARIZE.txt');
+    write('plans/SUMMARY.txt');
+    write('plans/notes.md', 'SUMMARY\n');
+    assertRemoved(runGsdTools('phase remove 2', tmpDir));
+  });
+
+  test('leaves the scanPhasePlans counts unchanged', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    write('plans/02-01-SUMMARY.md');
+    write('plans/SUMMARY.md');
+    const scan = scanPhasePlans(phaseDir);
+    assert.strictEqual(scan.planCount, 1);
+    assert.strictEqual(scan.summaryCount, 0);
+    assert.deepStrictEqual(scan.summaryFiles, []);
+  });
+
+  // Whether a folder may be deleted takes "summary" in any case; what a finished plan is stays as it was.
+  for (const rel of ['02-01-summary-page-PLAN.md', 'plans/PLAN-01-summary-page.md', '02-PLAN-01-Summary-final.md']) {
+    test(`refuses on ${rel} without --force`, () => {
+      write(rel, '# Text\n');
+      const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+      assertNamedOnly(error, rel);
+      assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
+    });
+  }
+
+  for (const rel of ['plans/PLAN-01-SUMMARY.md', '02-01-SUMMARY-notes.md', 'summary.md']) {
+    test(`refuses on ${rel} and deletes it with --force`, () => {
+      write(rel, '# Text\n');
+      const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+      assertNamedOnly(error, rel);
+      assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
+    });
+  }
+
+  for (const count of [4, 5, 6]) {
+    test(`names at most 5 files (${count} found)`, () => {
+      for (let i = 1; i <= count; i++) write(`plans/SUMMARY-note${i}.md`);
+      const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+      assert.ok(error.includes(ONLY) && !error.includes('executed plan'), error);
+      assert.strictEqual(error.match(/"plans\/SUMMARY-note\d\.md"/g).length, Math.min(count, 5), error);
+      assert.strictEqual(error.includes(' and 1 more.'), count === 6, error);
+    });
+  }
+
+  const PHASES = '.planning/phases';
+  const BETA = `${PHASES}/02-beta`;
+
+  /** Run with and without --force; both must refuse with the same text and write nothing. */
+  function assertRefusedEvenForced(args, options) {
+    const messages = [[], ['--force']].map((force) => {
+      const before = snapshot();
+      const result = runTools([...args, ...force], tmpDir, options);
+      assert.notStrictEqual(result.exitCode, 0, result.stdout);
+      assert.deepStrictEqual(snapshot(), before, 'a refusal must write nothing');
+      return result.stderr.trim();
+    });
+    assert.strictEqual(messages[1], messages[0]);
+    assert.ok(!messages[0].includes('--force'), `must not offer --force: ${messages[0]}`);
+    return messages[0];
+  }
+
+  // The listing failure is injected: chmod binds neither root nor Windows.
+  for (const code of ['EACCES', 'EPERM', 'EIO', 'EBUSY', 'ELOOP']) {
+    for (const [label, rel] of [['the phase folder', BETA], ['plans/', `${BETA}/plans`], ['.planning/phases', PHASES]]) {
+      test(`refuses with and without --force when ${label} cannot be listed (${code})`, () => {
+        write('plans/notes.md');
+        const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', path.join(...rel.split('/')), code);
+        const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+        assert.ok(error.includes(`"${rel}" could not be listed (${code})`), error);
+        assert.ok(error.includes('Restore access to it, then retry.'), error);
+      });
+    }
+  }
+
+  // A forced delete fails half way on such a folder, wherever it is under the phase.
+  for (const rel of [`${BETA}/research`, `${BETA}/research/deep`, `${BETA}/plans/drafts`]) {
+    test(`refuses with and without --force when ${rel} cannot be listed`, () => {
+      write(`${rel.slice(BETA.length + 1)}/notes.md`);
+      const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', path.join(...rel.split('/')), 'EACCES');
+      const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+      assert.ok(error.includes(`"${rel}" could not be listed (EACCES)`), error);
+      assert.ok(error.includes('Restore access to it, then retry.'), error);
+    });
+  }
+
+  test('a folder that vanishes while the phase folder is walked does not stop the removal', () => {
+    write('research/notes.md');
+    const vanished = path.join('.planning', 'phases', '02-beta', 'research');
+    const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', vanished, 'ENOENT');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(!fs.existsSync(phaseDir));
+  });
+
+  // Everything the removal later writes, renames or deletes is asked about before the first delete.
+  // The denial is injected: mode bits bind neither root nor Windows.
+  for (const [label, method, rel, verb] of [
+    ['a nested folder cannot be changed', 'accessSync', `${BETA}/research/deep`, 'changed'],
+    ['the phase folder cannot be changed', 'accessSync', BETA, 'changed'],
+    ['plans/ cannot be changed', 'accessSync', `${BETA}/plans`, 'changed'],
+    ['.planning/phases cannot be changed', 'accessSync', PHASES, 'changed'],
+    ['.planning cannot be changed', 'accessSync', '.planning', 'changed'],
+    ['a later phase folder cannot be changed', 'accessSync', `${PHASES}/03-gamma`, 'changed'],
+    ['a later phase folder cannot be listed', 'readdirSync', `${PHASES}/03-gamma`, 'listed'],
+    ['ROADMAP.md cannot be read', 'accessSync', '.planning/ROADMAP.md', 'read'],
+    ['STATE.md cannot be read', 'accessSync', '.planning/STATE.md', 'read'],
+  ]) {
+    test(`refuses with and without --force when ${label}`, () => {
+      write('research/deep/notes.md');
+      write('plans/notes.md');
+      const later = path.join(tmpDir, '.planning', 'phases', '03-gamma');
+      fs.mkdirSync(later);
+      fs.writeFileSync(path.join(later, '03-01-PLAN.md'), '# Plan\n');
+      const preload = writeMethodFailurePreload(tmpDir, method, path.join(...rel.split('/')), 'EACCES');
+      const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+      const said = verb === 'listed' ? 'could not be listed' : `cannot be ${verb}`;
+      assert.ok(error.includes(`"${rel}" ${said} (EACCES)`), error);
+      assert.ok(error.includes('Restore access to it, then retry.'), error);
+    });
+  }
+
+  test('an empty folder that cannot be changed does not stop the removal', () => {
+    fs.mkdirSync(path.join(phaseDir, 'empty'));
+    const empty = path.join('.planning', 'phases', '02-beta', 'empty');
+    const preload = writeMethodFailurePreload(tmpDir, 'accessSync', empty, 'EACCES');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(!fs.existsSync(phaseDir));
+  });
+
+  test('refuses with and without --force when .planning/phases is a file', () => {
+    const phases = path.join(tmpDir, '.planning', 'phases');
+    cleanup(phases);
+    fs.writeFileSync(phases, 'not a directory\n');
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes(`"${PHASES}" could not be listed (ENOTDIR)`), error);
+  });
+
+  test('a missing .planning/phases does not stop the removal', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    const result = runGsdTools('phase remove 2', tmpDir);
+    assert.ok(result.success, result.error);
+    assert.strictEqual(JSON.parse(result.output).directory_deleted, null);
+  });
+
+  test('refuses when plans is a file, offers --force, and --force removes', () => {
+    write('plans', 'not a directory\n');
+    const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+    assert.ok(error.includes(`"${BETA}/plans" is not a folder`), error);
+    assert.ok(error.includes('use --force'), error);
+    assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
+  });
+
+  const ASIDE = '.planning/.removing-02-beta';
+  const FINISHED = '.removed-02-beta-';
+  const native = (rel) => path.join(...rel.split('/'));
+  const finished = () => fs.readdirSync(path.join(tmpDir, '.planning'))
+    .filter((name) => name.startsWith(FINISHED)).map((name) => `.planning/${name}`);
+
+  /** A preload with virtual time, so a lock's wait budget passes without waiting. */
+  function fakeClock() {
+    const preload = path.join(tmpDir, 'fake-clock-preload.cjs');
+    const clock = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'clock.cjs');
+    fs.writeFileSync(preload, [
+      `const { realClock } = require(${JSON.stringify(clock)});`,
+      'let now = Date.now();',
+      'realClock.now = () => now;',
+      'realClock.sleep = (ms) => { now += ms; };',
+      '',
+    ].join('\n'));
+    return preload;
+  }
+
+  /** A preload in which the named fs methods throw `code` wherever `when`, an expression over the first two arguments, holds. */
+  function failWhen(methods, when, code = 'EACCES') {
+    const preload = path.join(tmpDir, 'fail-when-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      `for (const method of ${JSON.stringify(methods)}) {`,
+      '  const real = fs[method];',
+      '  fs[method] = function (a, b, ...rest) {',
+      `    if (typeof a === 'string' && (${when})) throw Object.assign(new Error('${code}: simulated failure'), { code: '${code}' });`,
+      '    return real.call(fs, a, b, ...rest);',
+      '  };',
+      '}',
+      '',
+    ].join('\n'));
+    return preload;
+  }
+
+  /** Every way of writing `rel`: a temporary file renamed onto it, or the file opened in place. */
+  const failWritesTo = (rel) => failWhen(
+    ['renameSync', 'writeFileSync', 'openSync'],
+    `(method === 'renameSync' ? String(b) : a).endsWith(${JSON.stringify(native(rel))}) && (method !== 'openSync' || b !== 'r')`,
+  );
+
+  function addLaterPhases(...dirs) {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      `# Roadmap\n${[1, 2, ...dirs.map((_, i) => i + 3)].map((n) => `### Phase ${n}: N${n}\n**Goal:** g\n`).join('')}`);
+    for (const dir of dirs) {
+      const folder = path.join(tmpDir, '.planning', 'phases', dir);
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, `${dir.slice(0, 2)}-01-PLAN.md`), '# Plan\n');
+    }
+  }
+
+  test('a phase folder that cannot be renamed aside stops the removal with nothing changed', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const preload = failWhen(['renameSync'], `a.endsWith(${JSON.stringify(native(BETA))})`);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+    assert.ok(error.includes(`"${BETA}" could not be renamed (EACCES). Nothing was changed.`), error);
+  });
+
+  test('the folder is set aside beside its siblings when .planning will not take it', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const preload = failWhen(['renameSync'], `String(b).endsWith(${JSON.stringify(native(ASIDE))})`, 'EXDEV');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'phases')), ['01-alpha']);
+  });
+
+  test('a delete that fails leaves the phase removed and names the leftover', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const preload = failWhen(['rmSync'], `a.includes('${FINISHED}')`, 'EPERM');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    const out = JSON.parse(result.stdout);
+    assert.strictEqual(out.directory_deleted, '02-beta');
+    const [left] = finished();
+    assert.deepStrictEqual(out.directory_left_behind, { path: left, code: 'EPERM', git_ignored: false });
+    assert.ok(result.stderr.includes('git does not ignore that folder'), result.stderr);
+    assert.ok(result.stderr.includes(`"${left}" could not be deleted (EPERM). Delete it by hand.`), result.stderr);
+    assert.ok(fs.existsSync(path.join(tmpDir, ...left.split('/'), '02-01-PLAN.md')));
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).sort(), ['01-alpha', '02-gamma']);
+  });
+
+  for (const [label, gitignore, ignored] of [
+    ['git does not offer the leftover for a commit', '', true],
+    ['a .gitignore that takes .planning back is reported', '!.planning/**\n', false],
+  ]) {
+    test(label, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      gitOrThrow(['init'], { cwd: tmpDir });
+      fs.writeFileSync(path.join(tmpDir, '.gitignore'), gitignore);
+      const preload = failWhen(['rmSync'], `a.includes('${FINISHED}')`, 'EPERM');
+      const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+      assert.strictEqual(JSON.parse(result.stdout).directory_left_behind.git_ignored, ignored);
+      assert.strictEqual(result.stderr.includes('git does not ignore'), !ignored, result.stderr);
+      gitOrThrow(['add', '.planning'], { cwd: tmpDir });
+      const staged = splitLines(gitOrThrow(['ls-files', '--cached'], { cwd: tmpDir }));
+      assert.ok(staged.includes('.planning/ROADMAP.md'), staged.join('\n'));
+      assert.strictEqual(staged.some((file) => file.startsWith(finished()[0])), !ignored, staged.join('\n'));
+    });
+  }
+
+  test('a finished leftover disturbs neither numbering nor a second removal', () => {
+    const old = path.join(tmpDir, '.planning', '.removed-02-beta-00000000');
+    fs.mkdirSync(old);
+    fs.writeFileSync(path.join(old, '02-09-SUMMARY.md'), 'old\n');
+    write('02-01-PLAN.md', '# Plan\n');
+    const result = runGsdTools('phase remove 2', tmpDir);
+    assertRemoved(result);
+    assert.strictEqual(JSON.parse(result.output).directory_left_behind, undefined);
+    assert.deepStrictEqual(fs.readdirSync(old), ['02-09-SUMMARY.md']);
+    const added = runGsdTools('phase add Delta', tmpDir);
+    assert.ok(added.success, added.error);
+    assert.strictEqual(JSON.parse(added.output).phase_number, 2);
+  });
+
+  for (const rel of [ASIDE, `${PHASES}/.removing-02-beta`, '.planning/.removing-ROADMAP.md', '.planning/.removing-record.json']) {
+    test(`refuses with and without --force while ${rel} is there`, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      const marker = path.join(tmpDir, ...rel.split('/'));
+      if (/\.(md|json)$/.test(rel)) fs.writeFileSync(marker, '# Roadmap\n');
+      else fs.mkdirSync(marker);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.ok(error.includes(`"${rel}"`), error);
+      assert.ok(error.includes('did not finish'), error);
+      assert.ok(error.includes('may already carry new numbers'), error);
+    });
+  }
+
+  test('a busy STATE.md lock refuses before anything is renamed', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma', '04-delta');
+    const lock = path.join(tmpDir, '.planning', 'STATE.md.lock');
+    fs.writeFileSync(lock, String(process.pid));
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload: fakeClock() });
+    assert.ok(error.includes('".planning/STATE.md.lock" is held by another process. Nothing was changed.'), error);
+    fs.unlinkSync(lock);
+    assertRetryRemovesBeta();
+  });
+
+  test('a removal that cannot be marked finished is still complete', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma', '04-delta');
+    const preload = failWhen(['renameSync'], `String(b).includes('${FINISHED}')`, 'EPERM');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.strictEqual(JSON.parse(result.stdout).directory_left_behind, undefined);
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning')).filter((name) => name.startsWith('.remov')), []);
+  });
+
+  /** Ends the process, as a kill does, right after its `step`th change under .planning. */
+  function dieAfter(step) {
+    const preload = path.join(tmpDir, 'die-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'let changes = 0;',
+      "for (const method of ['renameSync', 'mkdirSync', 'writeFileSync', 'unlinkSync']) {",
+      '  const real = fs[method];',
+      '  fs[method] = function (a, b, ...rest) {',
+      "    const target = String(method === 'renameSync' ? b : a);",
+      '    const result = real.call(fs, a, b, ...rest);',
+      // Locks, their stale names and temporary files are not changes to the planning tree.
+      "    if (typeof a === 'string' && target.includes('.planning') && !/\\.lock|\\.tmp/.test(target)",
+      `      && ++changes === ${step}) process.reallyExit(137);`,
+      '    return result;',
+      '  };',
+      '}',
+      '',
+    ].join('\n'));
+    return preload;
+  }
+
+  /** Every fact a refusal over an unfinished removal states is true of the tree it was said about. */
+  function assertFactsTrue(message, roadmapBefore) {
+    const planning = path.join(tmpDir, '.planning');
+    const roadmap = fs.readFileSync(path.join(planning, 'ROADMAP.md'), 'utf8');
+    assert.ok(message.includes('make them agree.'), message);
+    if (message.includes('ROADMAP.md is the text from before that removal.')) assert.strictEqual(roadmap, roadmapBefore, message);
+    if (message.includes('ROADMAP.md is the text that removal wrote.')) assert.notStrictEqual(roadmap, roadmapBefore, message);
+    for (const [, now, was] of message.matchAll(/"([^"]+)" \(was "([^"]+)"\)/g)) {
+      assert.ok(fs.existsSync(path.join(planning, 'phases', now)), `${now}: ${message}`);
+      assert.ok(!fs.existsSync(path.join(planning, 'phases', was)), `${was}: ${message}`);
+    }
+    const aside = /set-aside folder is "([^"]+)"/.exec(message);
+    if (aside) assert.ok(fs.existsSync(path.join(tmpDir, ...aside[1].split('/'))), message);
+  }
+
+  for (const [label, hasFolder, listed] of [['with a folder', true, true], ['that has no folder', false, true], ['with no ROADMAP.md entry', true, false]]) {
+    test(`a kill after any change never lets the same command remove another phase (a phase ${label})`, () => {
+      const planning = path.join(tmpDir, '.planning');
+      const pristine = path.join(tmpDir, 'pristine');
+      if (hasFolder) write('02-01-PLAN.md', 'beta\n');
+      else cleanup(phaseDir);
+      addLaterPhases('03-gamma', '04-delta');
+      if (!listed) {
+        const roadmap = path.join(planning, 'ROADMAP.md');
+        fs.writeFileSync(roadmap, fs.readFileSync(roadmap, 'utf8').replace('### Phase 2: N2\n**Goal:** g\n', ''));
+      }
+      fs.cpSync(planning, pristine, { recursive: true });
+      const roadmapBefore = fs.readFileSync(path.join(planning, 'ROADMAP.md'), 'utf8');
+      const later = () => snapshot().filter(([name]) => /^phases\/.*0[234]-01-PLAN\.md$/.test(name)).length;
+      const all = later();
+      let step = 0;
+      let exitCode;
+      do {
+        step += 1;
+        cleanup(planning);
+        fs.cpSync(pristine, planning, { recursive: true });
+        ({ exitCode } = runTools(['phase', 'remove', '2'], tmpDir, { preload: dieAfter(step) }));
+        if (exitCode === 0) break;
+        // A killed process leaves its lock files; the next run takes them over.
+        const tree = () => snapshot().filter(([name]) => !name.endsWith('.lock'));
+        const killed = tree();
+        const unfinished = killed.some(([name]) => /(^|\/)\.removing-/.test(name));
+        // With no unfinished name, a renumbered tree is a finished removal: the next run is a new request.
+        const complete = !unfinished && !killed.some(([name]) => name.startsWith('phases/04-delta/'));
+        if (complete) continue;
+        const again = runGsdTools('phase remove 2', tmpDir);
+        if (unfinished) {
+          assert.ok(!again.success, `step ${step}: ${again.output}`);
+          assert.deepStrictEqual(tree(), killed, `step ${step}`);
+          assertFactsTrue(again.error, roadmapBefore);
+        } else {
+          assert.ok(again.success, `step ${step}: ${again.error}`);
+          assert.strictEqual(later(), all - (hasFolder ? 1 : 0), `step ${step}`);
+        }
+      } while (step < 40);
+      assert.strictEqual(exitCode, 0, 'the command finishes once no step is cut');
+      assert.ok(step > 4, `only ${step} steps were cut`);
+    });
+  }
+
+  test('ROADMAP.md is restored without a write that could truncate it', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma', '04-delta');
+    const preload = path.join(tmpDir, 'full-disk-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const { renameSync, writeFileSync } = fs;',
+      'fs.renameSync = function (a, b) {',
+      `  if (String(b).endsWith(${JSON.stringify(native('.planning/STATE.md'))})) throw Object.assign(new Error('EIO'), { code: 'EIO' });`,
+      '  return renameSync.call(fs, a, b);',
+      '};',
+      'fs.writeFileSync = function (a, data, options) {',
+      `  if (typeof a === 'string' && a.endsWith(${JSON.stringify(native('.planning/ROADMAP.md'))})) {`,
+      "    fs.truncateSync(a);",
+      "    throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });",
+      '  }',
+      '  return writeFileSync.call(fs, a, data, options);',
+      '};',
+      '',
+    ].join('\n'));
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+    assert.ok(error.includes('Nothing was changed.'), error);
+  });
+
+  test('a ROADMAP.md another writer changed is left alone', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const preload = path.join(tmpDir, 'other-writer-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      `  if (String(b).endsWith(${JSON.stringify(native('.planning/ROADMAP.md'))})) {`,
+      "    fs.writeFileSync(b, 'theirs\\n');",
+      // A reader holding the target: the write gives up without a direct fallback.
+      "    throw Object.assign(new Error('EPERM'), { code: 'EPERM' });",
+      '  }',
+      '  return real.call(fs, a, b);',
+      '};',
+      '',
+    ].join('\n'));
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.strictEqual(fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8'), 'theirs\n');
+    assert.ok(result.stderr.includes('".planning/ROADMAP.md" was not restored'), result.stderr);
+  });
+
+  test('a rename that took effect and then failed is taken back too', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma', '04-delta');
+    const preload = path.join(tmpDir, 'late-error-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      '  real.call(fs, a, b);',
+      `  if (a.endsWith(${JSON.stringify(native(`${PHASES}/04-delta`))})) throw Object.assign(new Error('EIO'), { code: 'EIO' });`,
+      '};',
+      '',
+    ].join('\n'));
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+    assert.ok(error.includes('Nothing was changed.'), error);
+  });
+
+  test('a first write that fails puts the folder back', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const preload = failWhen(['renameSync'], `a.endsWith(${JSON.stringify(native(`${PHASES}/03-gamma`))})`, 'EIO');
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+    assert.ok(error.includes('Failed to renumber phase directories after removing phase 2'), error);
+    assert.ok(error.includes('Nothing was changed.'), error);
+  });
+
+  test('a ROADMAP.md that cannot be written puts the folder back', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload: failWritesTo('.planning/ROADMAP.md') });
+    assert.ok(error.includes('Nothing was changed.'), error);
+  });
+
+  /** The same command, run again with nothing in its way, removes Beta and renumbers the two after it. */
+  function assertRetryRemovesBeta() {
+    const retry = runGsdTools('phase remove 2', tmpDir);
+    assertRemoved(retry);
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).sort(), ['01-alpha', '02-gamma', '03-delta']);
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', '02-gamma', '02-01-PLAN.md')));
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', '03-delta', '03-01-PLAN.md')));
+  }
+
+  const failRenameOf = (rel) => failWhen(['renameSync'], `a.endsWith(${JSON.stringify(native(rel))})`, 'EIO');
+
+  for (const [label, preloadFor] of [
+    ['a second renumbering fails after the first', () => failRenameOf(`${PHASES}/04-delta`)],
+    ['ROADMAP.md cannot be written after the renumbering', () => failWritesTo('.planning/ROADMAP.md')],
+    ['STATE.md cannot be written after ROADMAP.md was', () => failWritesTo('.planning/STATE.md')],
+  ]) {
+    test(`everything is as before, and a retry removes the right phase, when ${label}`, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      addLaterPhases('03-gamma', '04-delta');
+      const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload: preloadFor() });
+      assert.ok(error.includes('Nothing was changed.'), error);
+      assertRetryRemovesBeta();
+    });
+  }
+
+  test('an undo that fails names what is where and says not to run the command again', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma', '04-delta');
+    // The second renumbering fails, then so does the rename that would take the first one back.
+    const preload = failWhen(['renameSync'], [`${PHASES}/04-delta`, `${PHASES}/02-gamma`]
+      .map((rel) => `a.endsWith(${JSON.stringify(native(rel))})`).join(' || '), 'EIO');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(!result.stderr.includes('Nothing was changed.'), result.stderr);
+    assert.ok(result.stderr.includes(`"${PHASES}/02-gamma" is still renamed from "${PHASES}/03-gamma"`), result.stderr);
+    assert.ok(result.stderr.includes(`folder is at "${ASIDE}"`), result.stderr);
+    assert.ok(result.stderr.includes('Do not run this command again'), result.stderr);
+    assert.ok(fs.existsSync(path.join(tmpDir, ...ASIDE.split('/'), '02-01-PLAN.md')));
+  });
+
+  test('a planning lock that stays busy refuses with nothing changed, and the freed command removes the right phase', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma', '04-delta');
+    const lock = path.join(tmpDir, '.planning', '.lock');
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid }));
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload: fakeClock() });
+    assert.ok(error.includes('Another running process holds the lock'), error);
+    fs.unlinkSync(lock);
+    assertRetryRemovesBeta();
+  });
+
+  test('a summary written after the check stops the delete', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const preload = path.join(tmpDir, 'late-summary-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      '  real.call(fs, a, b);',
+      `  if (String(b).endsWith(${JSON.stringify(native(ASIDE))})) fs.writeFileSync(path.join(b, '02-01-SUMMARY.md'), 'late\\n');`,
+      '};',
+      '',
+    ].join('\n'));
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    const [left] = finished();
+    assert.deepStrictEqual(JSON.parse(result.stdout).directory_left_behind,
+      { path: left, reason: 'summary_written_after_check', git_ignored: false });
+    assert.ok(result.stderr.includes('a summary was written into it after the check'), result.stderr);
+    assert.ok(fs.existsSync(path.join(tmpDir, ...left.split('/'), '02-01-SUMMARY.md')));
+  });
+
+  test('a summary rewritten after the check stops the delete', () => {
+    write('02-01-SUMMARY.md', 'checked\n');
+    const preload = path.join(tmpDir, 'rewritten-summary-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      '  real.call(fs, a, b);',
+      `  if (String(b).endsWith(${JSON.stringify(native(ASIDE))})) fs.writeFileSync(path.join(b, '02-01-SUMMARY.md'), 'rewritten after the check\\n');`,
+      '};',
+      '',
+    ].join('\n'));
+    const result = runTools(['phase', 'remove', '2', '--force'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    const [left] = finished();
+    assert.strictEqual(JSON.parse(result.stdout).directory_left_behind.reason, 'summary_written_after_check');
+    assert.strictEqual(fs.readFileSync(path.join(tmpDir, ...left.split('/'), '02-01-SUMMARY.md'), 'utf8'), 'rewritten after the check\n');
+  });
+
+  test('a late summary is not hidden from git', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    gitOrThrow(['init'], { cwd: tmpDir });
+    const preload = path.join(tmpDir, 'late-summary-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      '  real.call(fs, a, b);',
+      `  if (String(b).endsWith(${JSON.stringify(native(ASIDE))})) fs.writeFileSync(path.join(b, '02-01-SUMMARY.md'), 'late\\n');`,
+      '};',
+      '',
+    ].join('\n'));
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    gitOrThrow(['add', '.planning'], { cwd: tmpDir });
+    const staged = splitLines(gitOrThrow(['ls-files', '--cached'], { cwd: tmpDir }));
+    assert.ok(staged.includes(`${finished()[0]}/02-01-SUMMARY.md`), staged.join('\n'));
+  });
+
+  test('a line break writes no exclude pattern', () => {
+    gitOrThrow(['init'], { cwd: tmpDir });
+    const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
+    const exclude = path.join(tmpDir, '.git', 'info', 'exclude');
+    const read = () => (fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '');
+    const before = read();
+    for (const name of ['a\nkept', 'a\rkept']) assert.strictEqual(excludeFromGit(tmpDir, name), false);
+    assert.strictEqual(read(), before);
+    assert.strictEqual(excludeFromGit(tmpDir, 'leftover'), true);
+    assert.strictEqual(excludeFromGit(tmpDir, 'leftover'), true);
+    assert.strictEqual(splitLines(read()).filter((line) => line === '/leftover').length, 1);
+  });
+
+  const bracketLater = () => {
+    // The legacy `02-beta` every test here starts with is refused before anything a bracket test is about.
+    cleanup(phaseDir);
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ project_code: 'CK', phase_id_convention: 'bracket' }));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n\n# State\n');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n\n## [CK.02] v2.0 — Current\n\n### [CK.02] 01: One\n**Goal:** a\n\n### [CK.02] 02: Two\n**Goal:** b\n\n### [CK.02] 03: Three\n**Goal:** c\n');
+  };
+  const decimalLater = () => fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
+    '# Roadmap\n### Phase 5: Five\n**Goal:** a\n### Phase 5.1: Beta\n**Goal:** b\n### Phase 5.2: Gamma\n**Goal:** c\n');
+
+  for (const [convention, setup, target, later, renamed, arg] of [
+    ['decimal', decimalLater, '05.1-beta', '05.2-gamma', '05.2-01-PLAN.md', '5.1'],
+    ['bracket', bracketLater, 'CK.02-02-two', 'CK.02-03-three', '03-01-PLAN.md', '2'],
+  ]) {
+    for (const [label, name, stopped] of [['no file it renames', 'notes.md', false], ['a file it renames', renamed, true]]) {
+      test(`a later ${convention} folder with ${label} ${stopped ? 'needs' : 'does not need'} to be changeable`, () => {
+        setup();
+        const folder = (dir) => path.join(tmpDir, '.planning', 'phases', dir);
+        for (const dir of [target, later]) fs.mkdirSync(folder(dir), { recursive: true });
+        fs.writeFileSync(path.join(folder(later), name), '# x\n');
+        const preload = writeMethodFailurePreload(tmpDir, 'accessSync', native(`${PHASES}/${later}`), 'EACCES');
+        const result = runTools(['phase', 'remove', arg], tmpDir, { preload });
+        assert.strictEqual(result.exitCode === 0, !stopped, result.stderr);
+        assert.strictEqual(fs.existsSync(folder(target)), stopped);
+        if (stopped) assert.ok(result.stderr.includes(`"${PHASES}/${later}" cannot be changed (EACCES)`), result.stderr);
+      });
+    }
+  }
+
+  for (const rel of [
+    '02-PLAN-01-SUMMARY-final.md', 'plans/02-PLAN-01-summary.md', 'plans/PLAN-01-summary.md',
+    'SUMMARY-PLAN-01.md', 'plans/SUMMARY-PLAN-01.md',
+    'plans/sub/02-01-SUMMARY.md', 'research/x-SUMMARY.md', 'research/deep/er/SUMMARY.md',
+  ]) {
+    test(`refuses on ${rel} and deletes it with --force`, () => {
+      write(rel, '# Text\n');
+      const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+      assertNamedOnly(error, rel);
+      assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
+    });
+  }
+
+  test('takes "summary" in any case as a summary at any depth', () => {
+    write('research/PLAN-01-summary-page.md', '# Plan\n');
+    write('plans/sub/02-01-Summary-page-PLAN.md', '# Plan\n');
+    write('plans/02-01-summary-page-PLAN.md', '# Plan\n');
+    const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+    assertNamedOnly(error, 'research/PLAN-01-summary-page.md', 'plans/sub/02-01-Summary-page-PLAN.md', 'plans/02-01-summary-page-PLAN.md');
+    assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
+  });
+
+  test('a ROADMAP.md edited right after the command wrote it is not taken for its own', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const preload = path.join(tmpDir, 'edit-after-write-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      `  if (String(b).endsWith(${JSON.stringify(native('.planning/STATE.md'))})) throw Object.assign(new Error('EIO'), { code: 'EIO' });`,
+      '  real.call(fs, a, b);',
+      `  if (String(a).includes('.tmp') && String(b).endsWith(${JSON.stringify(native('.planning/ROADMAP.md'))})) fs.appendFileSync(b, 'theirs\\n');`,
+      '};',
+      '',
+    ].join('\n'));
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8').endsWith('theirs\n'), result.stderr);
+    assert.ok(result.stderr.includes('".planning/ROADMAP.md" was not restored'), result.stderr);
+  });
+
+  for (const [line, after] of [
+    ['Phase: 1 of 3', 'Phase: 1 of 2'],
+    ['Phase: 1 of 13', 'Phase: 1 of 12'],
+    ['Phase: 1 of 3 — Alpha', 'Phase: 1 of 2 — Alpha'],
+    ['Phase: 1 of 3 (Alpha)', 'Phase: 1 of 2 (Alpha)'],
+    ['Phase: 1 of 3 phases', 'Phase: 1 of 2 phases'],
+    ['**Phase:** 1 of 3', '**Phase:** 1 of 2'],
+    ['Current Phase: 1 of 3', 'Current Phase: 1 of 2'],
+  ]) {
+    test(`counts "${line}" in STATE.md down once`, () => {
+      addLaterPhases('03-gamma');
+      const state = path.join(tmpDir, '.planning', 'STATE.md');
+      fs.writeFileSync(state, `# State\n\n## Current Position\n\n${line}\n`);
+      assertRemoved(runGsdTools('phase remove 2', tmpDir));
+      const lines = splitLines(fs.readFileSync(state, 'utf8'));
+      assert.ok(lines.includes(after), lines.join('\n'));
+    });
+  }
+
+  test('an error inside a step is one message and one envelope', () => {
+    bracketLater();
+    const phases = path.join(tmpDir, '.planning', 'phases');
+    cleanup(phases);
+    for (const dir of ['CK.02-01-one', 'CK.02-02-two', 'CK.02-03-three']) {
+      fs.mkdirSync(path.join(phases, dir), { recursive: true });
+    }
+    // The destination of the renumbering appears after the checks, right after the folder is set aside.
+    const preload = path.join(tmpDir, 'collision-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      '  real.call(fs, a, b);',
+      "  if (a.endsWith('CK.02-02-two') && String(b).includes('.removing-')) {",
+      "    fs.mkdirSync(a.replace('CK.02-02-two', 'CK.02-02-three'), { recursive: true });",
+      '  }',
+      '};',
+      '',
+    ].join('\n'));
+    const plain = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.notStrictEqual(plain.exitCode, 0, plain.stdout);
+    assert.strictEqual(splitLines(plain.stderr.trim()).length, 1, plain.stderr);
+    assert.ok(plain.stderr.includes('the destination already exists. Nothing was changed.'), plain.stderr);
+    cleanup(path.join(phases, 'CK.02-02-three'));
+    const json = runTools(['--json-errors', 'phase', 'remove', '2'], tmpDir, { preload });
+    const envelope = JSON.parse(json.stderr);
+    assert.ok(envelope.message.includes('the destination already exists. Nothing was changed.'), json.stderr);
+  });
+
+  for (const file of ['STATE.md', 'ROADMAP.md']) {
+    test(`refuses with and without --force when ${file} is a folder`, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      const target = path.join(tmpDir, '.planning', file);
+      cleanup(target);
+      fs.mkdirSync(target);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.ok(error.includes(`".planning/${file}" is a folder, not a file. Nothing was changed.`), error);
+    });
+  }
+
+  for (const [label, name, stopped] of [['no file it renames', 'notes.md', false], ['a file it renames', '03-01-PLAN.md', true]]) {
+    test(`a later folder with ${label} ${stopped ? 'needs' : 'does not need'} to be changeable`, () => {
+      addLaterPhases('03-gamma');
+      const later = path.join(tmpDir, '.planning', 'phases', '03-gamma');
+      fs.renameSync(path.join(later, '03-01-PLAN.md'), path.join(later, name));
+      const preload = writeMethodFailurePreload(tmpDir, 'accessSync', native(`${PHASES}/03-gamma`), 'EACCES');
+      const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+      assert.strictEqual(result.exitCode === 0, !stopped, result.stderr);
+      assert.strictEqual(fs.existsSync(phaseDir), stopped);
+    });
+  }
+
+  const COPY = '.planning/.removing-ROADMAP.md';
+  const RECORD = '.planning/.removing-record.json';
+  const roadmapOf = (...titles) => `# Roadmap\n${titles.map((title, i) => `### Phase ${i + 1}: ${title}\n**Goal:** g\n`).join('')}`;
+  const BEFORE = roadmapOf('Alpha', 'Beta', 'Gamma');
+  const AFTER = roadmapOf('Alpha', 'Gamma');
+  const sha = (text) => require('node:crypto').createHash('sha256').update(text).digest('hex');
+  const record = (over) => JSON.stringify({
+    version: 1, phase: '2', title: 'Beta', renames: [['03-gamma', '02-gamma']],
+    before: sha(BEFORE), after: sha(AFTER), ...over,
+  });
+  const COMPARE = 'Do not run `phase remove` again yet: a number may name another phase now. Compare the folders in phases/ '
+    + 'and the count in STATE.md with ROADMAP.md and make them agree.';
+  const CLOSING = `${COMPARE} Look into any set-aside folder and move out what you need before you delete it. `
+    + 'Then delete the `.removing-` entries in ".planning/" and ".planning/phases/", and nothing else.';
+  const WHO = 'The unfinished removal was of phase "2" "Beta".';
+  const OLD = 'ROADMAP.md is the text from before that removal.';
+  const NEW = 'ROADMAP.md is the text that removal wrote.';
+  const NEITHER = 'ROADMAP.md is neither the text from before that removal nor the text it wrote.';
+  const UNTOLD = 'It cannot be told whether that removal rewrote ROADMAP.md';
+  const NOW = 'Folders that carry new numbers now, as now (was old): "02-gamma" (was "03-gamma").';
+  const NONE = 'No folder carries a new number.';
+  const UNKNOWN = [`${UNTOLD}, because its record cannot be read.`];
+  // The refusal itself says "may already carry new numbers"; only the names are not to be listed.
+  const NO_RECORD = ['The unfinished removal was of', 'carry new numbers now', 'No folder carries'];
+  const WAITING = ['.removing-02-beta', 'phases/03-gamma'];
+  const RENAMED = ['.removing-02-beta', 'phases/02-gamma'];
+
+  function leave(recordText, roadmap, folders) {
+    for (const rel of folders) fs.mkdirSync(path.join(tmpDir, '.planning', ...rel.split('/')), { recursive: true });
+    if (recordText !== null) fs.writeFileSync(path.join(tmpDir, ...RECORD.split('/')), recordText);
+    fs.writeFileSync(path.join(tmpDir, ...COPY.split('/')), BEFORE);
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmap);
+  }
+
+  /** The facts each state gives: [state, record, ROADMAP.md, folders, says, does not say]. */
+  const STATES = [
+    ['ROADMAP.md is as before and nothing is renamed', record(), BEFORE, WAITING, [WHO, OLD, NONE], []],
+    ['ROADMAP.md is as before and a folder is renamed', record(), BEFORE, RENAMED, [WHO, OLD, NOW], []],
+    ['ROADMAP.md is the text the removal wrote', record(), AFTER, RENAMED, [WHO, NEW, NOW], []],
+    ['ROADMAP.md is neither', record(), `${BEFORE}theirs\n`, RENAMED, [WHO, NEITHER, NOW], []],
+    ['ROADMAP.md is neither and the record says written', record({ stage: 'written' }), `${BEFORE}theirs\n`, WAITING,
+      [WHO, NEITHER, NONE], []],
+    ['a phase with no ROADMAP.md entry', record({ after: sha(BEFORE) }), BEFORE, RENAMED, [WHO, OLD, NOW], []],
+    ['there is no record', null, AFTER, RENAMED, UNKNOWN, NO_RECORD],
+    ['a folder in the record has a control character', record({ renames: [['03-gamma', '02-\u0007x']] }), AFTER, RENAMED,
+      UNKNOWN, NO_RECORD],
+    ['a phase with no ROADMAP.md entry and the record says written', record({ after: sha(BEFORE), stage: 'written' }), BEFORE,
+      RENAMED, [WHO, 'That removal does not change ROADMAP.md.', NOW], [UNTOLD]],
+    ['the record is broken', '{"version":1,', AFTER, RENAMED, UNKNOWN, NO_RECORD],
+    ['the record is from another version', record({ version: 2 }), AFTER, RENAMED, UNKNOWN, NO_RECORD],
+    ['the record has another shape', record({ renames: [['03-gamma']] }), AFTER, RENAMED, UNKNOWN, NO_RECORD],
+    ['the record is too large', record({ title: 'x'.repeat(2 ** 20) }), AFTER, RENAMED, UNKNOWN, NO_RECORD],
+    ['a rename in the record is a path', record({ renames: [['../../.git/hooks', '02-gamma']] }), AFTER, RENAMED,
+      UNKNOWN, [...NO_RECORD, '.git/hooks']],
+    ['the record says written and ROADMAP.md is the text from before', record({ stage: 'written' }), BEFORE, RENAMED,
+      [WHO, `${UNTOLD}: its record says it was written, and it is the text from before.`, NOW], [OLD]],
+  ];
+
+  for (const [state, recordText, roadmap, folders, says, silent] of STATES) {
+    test(`a refusal over an unfinished removal gives the facts and the closing text: ${state}`, () => {
+      leave(recordText, roadmap, folders);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      // With no record there is nothing to compare the copy with.
+      const copy = says === UNKNOWN ? `"${COPY}" is the copy that removal made of ROADMAP.md.` : `"${COPY}" holds the ROADMAP.md from before.`;
+      const always = [copy,
+        'The set-aside folder is ".planning/.removing-02-beta"; it may hold the only copy of that phase\'s files.', CLOSING];
+      for (const text of [...says, ...always]) assert.ok(error.includes(text), `${text}: ${error}`);
+      for (const text of [...silent, 'then retry', 'is done', 'rename back', '" back as ', 'delete what is named']) {
+        assert.ok(!error.includes(text), `${text}: ${error}`);
+      }
+    });
+  }
+
+  test('a removal cut while it wrote its record gets the same text', () => {
+    const temp = `${RECORD}.restore.1.0a1b2c3d`;
+    fs.writeFileSync(path.join(tmpDir, ...temp.split('/')), '{');
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    for (const text of [UNTOLD, CLOSING, 'Nothing was changed. Do not commit what is named.']) assert.ok(error.includes(text), `${text}: ${error}`);
+    assert.ok(!error.includes('set-aside folder is'), error);
+  });
+
+  test('the closing speaks of a set-aside folder where phases/ cannot be listed', () => {
+    leave(record(), BEFORE, []);
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases'), 'not a folder\n');
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes(CLOSING), error);
+  });
+
+  // The record's ROADMAP.md and its copy are read only up to 16 MiB.
+  for (const [bytes, said] of [
+    [16 * 1024 * 1024, 'is a changed copy of ROADMAP.md.'],
+    [16 * 1024 * 1024 + 1, 'is the copy that removal made of ROADMAP.md, and it cannot be read.'],
+  ]) {
+    test(`a copy of ${bytes} bytes ${said}`, () => {
+      leave(record(), BEFORE, WAITING);
+      fs.truncateSync(path.join(tmpDir, ...COPY.split('/')), bytes);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.ok(error.includes(`"${COPY}" ${said}`), error);
+    });
+  }
+
+  for (const [where, args, folder] of [
+    ['the main planning folder', [], '.planning'],
+    ['a workstream', ['--ws', 'foo'], '.planning/workstreams/foo'],
+  ]) {
+    test(`the closing names the planning folder of the removal, in both commands: ${where}`, () => {
+      const dir = path.join(tmpDir, ...folder.split('/'));
+      fs.mkdirSync(path.join(dir, 'phases', '.removing-02-beta'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'ROADMAP.md'), BEFORE);
+      fs.writeFileSync(path.join(dir, 'STATE.md'), '# State\n');
+      const text = `Then delete the \`.removing-\` entries in "${folder}/" and "${folder}/phases/", and nothing else.`;
+      const error = assertRefusedEvenForced(['phase', 'remove', '2', ...args]);
+      assert.ok(error.includes(text), error);
+      const health = runGsdTools(['validate', 'health', ...args], tmpDir);
+      assert.ok(health.success, health.error);
+      assert.ok(health.output.includes(JSON.stringify(text).slice(1, -1)), health.output);
+    });
+  }
+
+  test('every set-aside folder is named', () => {
+    leave(record(), BEFORE, ['.removing-00-old', '.removing-02-beta', 'phases/03-gamma']);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes('The set-aside folders are ".planning/.removing-00-old", ".planning/.removing-02-beta"; '
+      + 'they may hold the only copies of removed phases\' files.'), error);
+  });
+
+  test('a copy that was changed since is not said to hold the text from before', () => {
+    leave(record(), BEFORE, WAITING);
+    fs.writeFileSync(path.join(tmpDir, ...COPY.split('/')), `${BEFORE}theirs\n`);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes(`"${COPY}" is a changed copy of ROADMAP.md.`), error);
+    assert.ok(!error.includes('holds the ROADMAP.md from before'), error);
+  });
+
+  test('a renumbered folder that is not there now is not named', () => {
+    // 02-gamma was removed by hand after the two renames.
+    leave(record({ renames: [['03-gamma', '02-gamma'], ['04-delta', '03-delta']] }), BEFORE, ['phases/03-delta']);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes('as now (was old): "03-delta" (was "04-delta").'), error);
+    assert.ok(!error.includes('"02-gamma"'), error);
+  });
+
+  for (const [field, over] of [['title', { title: 'y'.repeat(900000) }], ['phase', { phase: 'p'.repeat(900000) }]]) {
+    test(`a record with a very long ${field} does not make a very long message`, () => {
+      leave(record(over), BEFORE, WAITING);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.ok(error.length < 5000, String(error.length));
+    });
+  }
+
+  for (const count of [4, 5, 6]) {
+    test(`at most 5 folders with new numbers are named, then a count (${count})`, () => {
+      const renames = Array.from({ length: count }, (_, i) => [`${i + 3}-x${i}`, `${i + 2}-x${i}`]);
+      leave(record({ renames }), BEFORE, renames.map(([, now]) => `phases/${now}`));
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.strictEqual(error.match(/" \(was "/g).length, Math.min(count, 5), error);
+      assert.ok(error.includes(`: "${count + 1}-x${count - 1}" (was "${count + 2}-x${count - 1}")`), error);
+      assert.strictEqual(error.includes(' and 1 more.'), count === 6, error);
+    });
+  }
+
+  for (const length of [59, 60, 61]) {
+    test(`the title of the removed phase is printed up to 60 characters (${length})`, () => {
+      leave(record({ title: `\u202e${'x'.repeat(length - 1)}` }), BEFORE, WAITING);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.ok(!error.includes('\u202e'), error);
+      // The invisible character prints as six, so every one of these is over the cap.
+      assert.ok(error.includes(`${'x'.repeat(54)}..."`), error);
+      assert.ok(!error.includes('x'.repeat(55)), error);
+    });
+  }
+
+  test('the record of a bracket removal holds the phase as it was resolved', () => {
+    bracketLater();
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', 'CK.02-02-two'));
+    const preload = path.join(tmpDir, 'die-after-record-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      '  real.call(fs, a, b);',
+      `  if (String(b).endsWith(${JSON.stringify(native(RECORD))})) process.exit(99);`,
+      '};',
+      '',
+    ].join('\n'));
+    const killed = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(killed.exitCode, 99, killed.stderr);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    for (const text of ['The unfinished removal was of phase "[CK.02] 02" "Two".', OLD]) assert.ok(error.includes(text), `${text}: ${error}`);
+  });
+
+  test('a phase with no folder is marked, and its record holds the number and the title', () => {
+    cleanup(phaseDir);
+    addLaterPhases('03-gamma');
+    const preload = path.join(tmpDir, 'die-after-marker-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.mkdirSync;',
+      'fs.mkdirSync = function (a, b) {',
+      '  const out = real.call(fs, a, b);',
+      "  if (String(a).includes('.removing-phase-')) process.exit(99);",
+      '  return out;',
+      '};',
+      '',
+    ].join('\n'));
+    const killed = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(killed.exitCode, 99, killed.stderr);
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', '.removing-phase-02')));
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    for (const text of ['The unfinished removal was of phase "2" "N2".', OLD]) assert.ok(error.includes(text), `${text}: ${error}`);
+  });
+
+  test('a refusal names at most five leftovers and prints no invisible character', () => {
+    for (let i = 1; i <= 6; i += 1) fs.mkdirSync(path.join(tmpDir, '.planning', `.removing-0${i}-x\u202ey`));
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(!error.includes('\u202e'), error);
+    assert.ok(error.includes('u202e'), error);
+    assert.ok(error.includes(' and 1 more'), error);
+    assert.ok(!error.includes('.removing-06-'), error);
+  });
+
+  /** The ROADMAP.md copy cannot be deleted. */
+  const keepCopy = `method === 'rmSync' && a.endsWith(${JSON.stringify(native(COPY))})`;
+
+  /** Phase 2 has a folder and no ROADMAP.md entry, so removing it leaves ROADMAP.md as it was. */
+  function unlistedPhase() {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n### Phase 1: Alpha\n**Goal:** a\n');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n\nTotal Phases: 3\n');
+    write('02-01-PLAN.md', '# Plan\n');
+  }
+
+  for (const [when, afterWrite] of [['before', false], ['after', true]]) {
+    test(`a kill ${when} STATE.md is written, for a phase with no ROADMAP.md entry, gives the facts`, () => {
+      unlistedPhase();
+      const preload = path.join(tmpDir, 'die-at-state-preload.cjs');
+      fs.writeFileSync(preload, [
+        "const fs = require('node:fs');",
+        'const real = fs.renameSync;',
+        'fs.renameSync = function (a, b) {',
+        `  const state = String(b).endsWith(${JSON.stringify(native('.planning/STATE.md'))});`,
+        `  if (state && !${afterWrite}) process.exit(99);`,
+        '  real.call(fs, a, b);',
+        '  if (state) process.exit(99);',
+        '};',
+        '',
+      ].join('\n'));
+      const killed = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+      assert.strictEqual(killed.exitCode, 99, killed.stderr);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      for (const text of ['The unfinished removal was of phase "2".', OLD, CLOSING]) assert.ok(error.includes(text), `${text}: ${error}`);
+    });
+  }
+
+  /** The planning tree without the copy and the record a removal could not delete. */
+  const withoutRemovalFiles = () => snapshot().filter(([name]) => !/^\.removing-(ROADMAP\.md|record\.json)$/.test(name));
+
+  for (const [label, git] of [['outside a git repository', false], ['inside one', true]]) {
+    test(`a ROADMAP.md copy that cannot be deleted after a removal is reported and ${git ? 'hidden from git' : 'named'} (${label})`, () => {
+      if (git) gitOrThrow(['init'], { cwd: tmpDir });
+      write('02-01-PLAN.md', '# Plan\n');
+      const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failWhen(['rmSync'], keepCopy) });
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+      assert.deepStrictEqual(JSON.parse(result.stdout).roadmap_copy_left_behind,
+        { path: COPY, code: 'EACCES', git_ignored: git, record: RECORD });
+      assert.ok(result.stderr.includes(`"${COPY}" could not be deleted (EACCES)`), result.stderr);
+      assert.ok(result.stderr.includes(`"${RECORD}" stays with it`), result.stderr);
+      if (!git) return;
+      gitOrThrow(['add', '.planning'], { cwd: tmpDir });
+      const staged = splitLines(gitOrThrow(['ls-files', '--cached'], { cwd: tmpDir }));
+      assert.ok(!staged.includes(COPY) && !staged.includes(RECORD), staged.join('\n'));
+    });
+  }
+
+  test('the record stays with a copy that cannot be deleted, so the next run gives the facts', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failWhen(['rmSync'], keepCopy) });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    for (const text of [WHO, NEW, CLOSING]) assert.ok(error.includes(text), `${text}: ${error}`);
+    assert.ok(!error.includes('set-aside folder is'), error);
+  });
+
+  for (const [label, lateSummary] of [['cannot be deleted', false], ['holds a summary written after the check', true]]) {
+    test(`a set-aside folder that stays under its unfinished name, because it ${label}, is reported with the record and the copy`, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      const preload = path.join(tmpDir, 'keep-aside-preload.cjs');
+      fs.writeFileSync(preload, [
+        "const fs = require('node:fs');",
+        "const refuse = () => { throw Object.assign(new Error('refused'), { code: 'EACCES' }); };",
+        'const { renameSync, rmSync } = fs;',
+        'fs.renameSync = function (a, b) {',
+        "  if (!String(b).includes('.removed-')) return renameSync.call(fs, a, b);",
+        `  if (${lateSummary}) fs.writeFileSync(require('node:path').join(a, '02-02-SUMMARY.md'), 'late');`,
+        '  return refuse();',
+        '};',
+        "fs.rmSync = function (a, o) { if (String(a).endsWith('.removing-02-beta')) refuse(); return rmSync.call(fs, a, o); };",
+        '',
+      ].join('\n'));
+      const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+      const left = JSON.parse(result.stdout).directory_left_behind;
+      assert.deepStrictEqual(left.kept, [COPY, RECORD]);
+      assert.ok(result.stderr.includes(`"${COPY}" and "${RECORD}" stay with it`), result.stderr);
+      for (const rel of left.kept) assert.ok(fs.existsSync(path.join(tmpDir, ...rel.split('/'))), rel);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      for (const text of [WHO, NEW, CLOSING]) assert.ok(error.includes(text), `${text}: ${error}`);
+    });
+  }
+
+  for (const [label, roadmap] of [
+    ['a checklist entry', '# Roadmap\n\n- [ ] **Phase 2: Beta**\n'],
+    ['a Progress row', '# Roadmap\n\n## Progress\n\n| Phase | Plans | Status |\n|---|---|---|\n| 2. Beta | 0/1 | Planned |\n'],
+    ['a heading', '# Roadmap\n### Phase 2: Beta\n**Goal:** b\n'],
+  ]) {
+    test(`a phase with no folder and only ${label} in ROADMAP.md is removed`, () => {
+      cleanup(phaseDir);
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmap);
+      const result = runGsdTools('phase remove 2', tmpDir);
+      assert.ok(result.success, result.error);
+      assert.ok(!fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8').includes('Beta'));
+    });
+  }
+
+  /**
+   * The command's clock is pinned, so its process started at `START`, which is not a whole second. It is in
+   * 2033: a file system without 64-bit times keeps no time after 2038.
+   */
+  const START = 1999999990500;
+  const NOW_PINNED = START + 10000;
+  function pinnedClock() {
+    const preload = path.join(tmpDir, 'pinned-clock-preload.cjs');
+    fs.writeFileSync(preload, `Date.now = () => ${NOW_PINNED};\nprocess.uptime = () => 10;\n`);
+    return preload;
+  }
+  const CHANGED = 'another command changed the phases after this one was started. Nothing was changed. '
+    + 'Check ROADMAP.md, then run it again if the phase is still to be removed.';
+  const modify = (name, ms) => fs.utimesSync(path.join(tmpDir, '.planning', name), ms / 1000, ms / 1000);
+  const removes = () => {
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: pinnedClock() });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(!fs.existsSync(phaseDir));
+  };
+  const refusedOver = (text) => {
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload: pinnedClock() });
+    assert.ok(error.includes(text), error);
+    return error;
+  };
+
+  for (const [target, name] of [['ROADMAP.md', 'ROADMAP.md'], ['the phases folder', 'phases']]) {
+    // A clock can lag the time a file gets by 16 ms, so only a change later than that counts.
+    for (const [label, time, refused] of [
+      ['1 ms before the command starts', START - 1, false],
+      ['15 ms after the command starts', START + 15, false],
+      ['16 ms after the command starts', START + 16, false],
+      ['17 ms after the command starts', START + 17, true],
+      // A whole second may be a file system that keeps no finer time.
+      ['in the whole second the command starts', START - 500, true],
+      ['in the whole second before the command starts', START - 1500, false],
+      ['at the moment of the check', NOW_PINNED, true],
+      ['15 ms after the moment of the check', NOW_PINNED + 15, true],
+      ['16 ms after the moment of the check', NOW_PINNED + 16, true],
+    ]) {
+      test(`${target} modified ${label} ${refused ? 'refuses' : 'does not refuse'} the removal`, () => {
+        write('02-01-PLAN.md', '# Plan\n');
+        modify(name, time);
+        if (refused) refusedOver(CHANGED);
+        else removes();
+      });
+    }
+
+    test(`${target} with a time in the future refuses and says which file and time`, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      modify(name, NOW_PINNED + 17);
+      const error = refusedOver(`".planning/${name}" was modified at ${new Date(NOW_PINNED + 17).toISOString()}, which is in the future`);
+      assert.ok(error.includes('A clock may differ'), error);
+      assert.ok(error.includes('check that no other command is running'), error);
+      assert.ok(!error.includes('run it again'), error);
+    });
+  }
+
+  test('a removal leaves the time of the phases folder at its end', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    removes();
+    assert.ok(Math.abs(fs.statSync(path.join(tmpDir, '.planning', 'phases')).mtimeMs - NOW_PINNED) < 1);
+  });
+
+  test('a removal with no phases folder leaves the time of ROADMAP.md at its end', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    removes();
+    assert.ok(Math.abs(fs.statSync(path.join(tmpDir, '.planning', 'ROADMAP.md')).mtimeMs - NOW_PINNED) < 1);
+  });
+
+  test('a removal whose closing time cannot be set succeeds all the same', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const preload = path.join(tmpDir, 'no-utimes-preload.cjs');
+    fs.writeFileSync(preload, "require('node:fs').utimesSync = () => { throw Object.assign(new Error('refused'), { code: 'EPERM' }); };\n");
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(!fs.existsSync(phaseDir));
+  });
+
+  test('where the time of phases/ cannot be set, ROADMAP.md gets it and a command started before the end is refused', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const moment = path.join(tmpDir, 'second-started');
+    const first = path.join(tmpDir, 'first-preload.cjs');
+    fs.writeFileSync(first, [
+      "const fs = require('node:fs');",
+      'const real = fs.utimesSync;',
+      'fs.utimesSync = function (p, a, m) {',
+      "  if (!String(p).endsWith('phases')) return real.call(fs, p, a, m);",
+      `  fs.writeFileSync(${JSON.stringify(moment)}, String(Date.now()));`,
+      '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);',
+      "  throw Object.assign(new Error('refused'), { code: 'EPERM' });",
+      '};',
+      '',
+    ].join('\n'));
+    const done = runTools(['phase', 'remove', '2'], tmpDir, { preload: first });
+    assert.strictEqual(done.exitCode, 0, done.stderr);
+    const second = path.join(tmpDir, 'second-preload.cjs');
+    fs.writeFileSync(second, `process.uptime = () => (Date.now() - ${fs.readFileSync(moment, 'utf8')}) / 1000;\n`);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload: second });
+    assert.ok(error.includes(CHANGED), error);
+  });
+
+  // The second command is given the start it would have had: the moment the first one is at that step.
+  for (const [step, at] of [
+    ['writes STATE.md', `String(b).endsWith(${JSON.stringify(native('.planning/STATE.md'))})`],
+    ['gives its folder the finished name', "String(b).includes('.removed-')"],
+  ]) {
+    test(`a second removal started while the first ${step} refuses and changes nothing`, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      addLaterPhases('03-gamma');
+      const moment = path.join(tmpDir, 'second-started');
+      const first = path.join(tmpDir, 'first-preload.cjs');
+      fs.writeFileSync(first, [
+        "const fs = require('node:fs');",
+        'const real = fs.renameSync;',
+        'fs.renameSync = function (a, b) {',
+        `  if (${at}) {`,
+        `    fs.writeFileSync(${JSON.stringify(moment)}, String(Date.now()));`,
+        // Longer than the 16 ms a file time may lie after the start and still count as before it.
+        '    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);',
+        '  }',
+        '  return real.call(fs, a, b);',
+        '};',
+        '',
+      ].join('\n'));
+      const done = runTools(['phase', 'remove', '2'], tmpDir, { preload: first });
+      assert.strictEqual(done.exitCode, 0, done.stderr);
+      const second = path.join(tmpDir, 'second-preload.cjs');
+      fs.writeFileSync(second, `process.uptime = () => (Date.now() - ${fs.readFileSync(moment, 'utf8')}) / 1000;\n`);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload: second });
+      assert.ok(error.includes(CHANGED), error);
+    });
+  }
+
+  test('an in-process removal of files written just before it is not refused', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const { runCliSync } = require('../gsd-core/bin/gsd-tools.cjs');
+    for (const name of ['ROADMAP.md', 'STATE.md']) {
+      const file = path.join(tmpDir, '.planning', name);
+      fs.writeFileSync(file, fs.readFileSync(file));
+    }
+    const result = runCliSync({ argv: ['phase', 'remove', '2'], cwd: tmpDir });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(!fs.existsSync(phaseDir));
+  });
+
+  test('a caller of cmdPhaseRemove that gives no start gets the moment of the call', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const { runInProcessSync } = require('../gsd-core/bin/lib/in-process-cli.cjs');
+    const { cmdPhaseRemove } = require('../gsd-core/bin/lib/phase.cjs');
+    const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+    // A fixed past time: one taken from the clock is a whole second about once in 1000 runs.
+    modify('ROADMAP.md', Date.UTC(2020, 0, 1) + 500);
+    const result = runInProcessSync(() => cmdPhaseRemove(resolveProjectContext(tmpDir), '2', { force: false }, false), { cwd: tmpDir });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(!fs.existsSync(phaseDir));
+  });
+
+  test('a planning lock that cannot be read is reported as itself', () => {
+    fs.mkdirSync(path.join(tmpDir, '.planning', '.lock'));
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes('cannot be read'), error);
+    assert.ok(!error.includes('Restore access'), error);
+    assert.ok(!error.includes('held by another process'), error);
+  });
+
+  test('an undo that restores everything but cannot delete the copy says nothing was changed', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const before = snapshot();
+    const preload = failWhen(['renameSync', 'rmSync'],
+      `(${keepCopy}) || (method === 'renameSync' && a.endsWith(${JSON.stringify(native(`${PHASES}/03-gamma`))}))`);
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(result.stderr.includes('Nothing was changed.'), result.stderr);
+    assert.ok(result.stderr.includes(`"${COPY}" could not be deleted`), result.stderr);
+    assert.ok(!result.stderr.includes('could not be undone'), result.stderr);
+    assert.deepStrictEqual(withoutRemovalFiles(), before);
+  });
+
+});
+
+// #7521: the shell blocks that read `phases/` with dot names included, or recursively, leave the leftovers out.
+describe('documented shell blocks do not take a removal leftover for a phase (#7521)', () => {
+  const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+  const LEFTOVERS = ['.removing-02-beta', '.removed-02-beta-0a1b2c3d'];
+  const FILES = ['01-CONTEXT.md', '01-LEARNINGS.md', '01-UAT.md', '01-VERIFICATION.md'];
+
+  function fixture(t) {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const planning = path.join(tmpDir, '.planning');
+    for (const dir of ['01-alpha', ...LEFTOVERS]) {
+      fs.mkdirSync(path.join(planning, 'phases', dir), { recursive: true });
+      for (const file of FILES) fs.writeFileSync(path.join(planning, 'phases', dir, file), 'future phase\n');
+    }
+    return { tmpDir, root: planning.split(path.sep).join('/') };
+  }
+
+  const loop = ['(shopt -s nullglob dotglob', 'for f in'];
+  const BLOCKS = [
+    ['gsd-core/references/autonomous-smart-discuss.md', ...loop],
+    ['gsd-core/workflows/discuss-phase-assumptions.md', ...loop],
+    ['gsd-core/workflows/graduation.md', ...loop],
+    ['gsd-core/workflows/import.md', ...loop],
+    ['gsd-core/workflows/verify-work.md', ...loop],
+    ['gsd-core/workflows/discuss-phase.md', '(shopt -s dotglob||', '(shopt -s dotglob||'],
+    ['gsd-core/workflows/execute-phase/steps/regression-gate.md', 'PRIOR_VERIFICATIONS=$(shopt', 'PRIOR_VERIFICATIONS=$(shopt'],
+    ['gsd-core/workflows/progress/steps/forensic-audit.md', 'grep -rl ', 'grep -rl '],
+  ];
+
+  for (const [file, from, through] of BLOCKS) {
+    test(`${file} lists no file from a leftover`, (t) => {
+      const { root } = fixture(t);
+      const result = runBash(span(file, from, through), { stdout: '', rc: 0 }, {
+        setE: false,
+        preamble: [`PLANNING_ROOT='${root}'`, 'PHASE_DIR=/nonexistent', 'GRADUATION_WINDOW=99'],
+        probe: 'printf \'%s\\n\' "${PRIOR_VERIFICATIONS:-}"',
+      });
+      assert.ok(result.stdout.includes('01-alpha/'), result.stdout + result.stderr);
+      assert.ok(!result.stdout.includes('.remov'), result.stdout);
+    });
+  }
+
+  test('gsd-core/workflows/discuss-phase.md still lists a folder that only starts like a leftover', (t) => {
+    const { tmpDir, root } = fixture(t);
+    const other = path.join(tmpDir, '.planning', 'phases', '.remove-x');
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, '01-CONTEXT.md'), 'kept\n');
+    const result = runBash(span('gsd-core/workflows/discuss-phase.md', '(shopt -s dotglob||', '(shopt -s dotglob||'),
+      { stdout: '', rc: 0 }, { setE: false, preamble: [`PLANNING_ROOT='${root}'`] });
+    assert.ok(result.stdout.includes('.remove-x/01-CONTEXT.md'), result.stdout + result.stderr);
+    for (const leftover of LEFTOVERS) assert.ok(!result.stdout.includes(leftover), result.stdout);
+  });
+
+  test('the phase reset before a new milestone does not archive a leftover', (t) => {
+    const { tmpDir, root } = fixture(t);
+    const lines = span('gsd-core/workflows/new-milestone/steps/reset-phase-safety.md', 'mkdir -p "${phase_archive_path}"', 'fi');
+    const result = runBash(lines, { stdout: '', rc: 0 }, {
+      preamble: [`phases_dir='${root}/phases'`, `phase_archive_path='${root}/archive'`],
+    });
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'archive')), ['01-alpha']);
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).sort(), [...LEFTOVERS].sort());
+  });
+});
+
+// #7521: what `phase remove` sets aside or keeps under `phases/` is not a phase to anything that reads it.
+describe('a removal leftover under phases/ is not a phase (#7521)', () => {
+  const LEFTOVER_NOTE = 'LEFTOVERMARK';
+  const conventions = [
+    {
+      name: 'legacy',
+      config: {},
+      roadmap: '# Roadmap\n\n## v1.0 Current\n\n### Phase 1: Alpha\n**Goal:** a\n\n### Phase 2: Gamma\n**Goal:** c\n',
+      dirs: ['01-alpha', '02-gamma'],
+      leftovers: ['.removed-02-beta-0a1b2c3d', '.removing-03-delta'],
+    },
+    {
+      name: 'bracket',
+      config: { project_code: 'CK', phase_id_convention: 'bracket' },
+      roadmap: '# Roadmap\n\n## [CK.02] v2.0 — Current\n\n### [CK.02] 01: Alpha\n**Goal:** a\n\n### [CK.02] 02: Gamma\n**Goal:** c\n',
+      dirs: ['CK.02-01-alpha', 'CK.02-02-gamma'],
+      leftovers: ['.removed-CK.02-02-beta-0a1b2c3d', '.removing-CK.02-03-delta'],
+    },
+  ];
+  const READERS = [
+    ['phases', 'list'], ['roadmap', 'analyze'], ['init', 'progress'], ['init', 'new-milestone'], ['init', 'milestone-op'],
+    ['history-digest'], ['phases', 'clear'], ['phases', 'clear', '--confirm'], ['validate', 'health'],
+    ['planning', 'inspect'], ['progress'], ['phase', 'next-decimal', '2'], ['find-phase', '2'], ['audit-uat'],
+    ['phase', 'complete', '2'], ['milestone', 'complete', 'v2.0'],
+  ];
+
+  /** One command on a fresh project, with or without the leftovers; the project root and dates are masked. */
+  function answer(t, convention, args, withLeftovers) {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const phases = path.join(tmpDir, '.planning', 'phases');
+    const write = (rel, content) => {
+      const full = path.join(tmpDir, '.planning', rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content);
+    };
+    write('config.json', JSON.stringify(convention.config));
+    write('ROADMAP.md', convention.roadmap);
+    write('STATE.md', '---\nmilestone: v2.0\n---\n\n# State\n');
+    for (const dir of convention.dirs) write(`phases/${dir}/01-01-PLAN.md`, '# Plan\n');
+    const leftovers = withLeftovers ? convention.leftovers : [];
+    for (const dir of leftovers) {
+      write(`phases/${dir}/02-01-PLAN.md`, '# Plan\n');
+      write(`phases/${dir}/02-01-SUMMARY.md`, `---\nphase: "${LEFTOVER_NOTE}"\nkey-decisions:\n  - ${LEFTOVER_NOTE}\n---\n`);
+      write(`phases/${dir}/02-UAT.md`, `---\nstatus: testing\n---\n\n### 1. ${LEFTOVER_NOTE}\nexpected: x\nresult: pending\n`);
+    }
+    const result = runGsdTools(args, tmpDir);
+    for (const dir of leftovers) assert.ok(fs.existsSync(path.join(phases, dir)), `${args.join(' ')} moved ${dir}`);
+    const text = String(result.output || result.error)
+      .split(fs.realpathSync(tmpDir)).join('ROOT')
+      .split(tmpDir).join('ROOT')
+      .replace(/\d{4}-\d{2}-\d{2}([T ][\d:.]+Z?)?/g, 'DATE');
+    return [result.success, text];
+  }
+
+  for (const convention of conventions) {
+    for (const args of READERS) {
+      test(`\`${args.join(' ')}\` does not take a leftover for a phase (${convention.name})`, (t) => {
+        const plain = answer(t, convention, args, false);
+        const withLeftovers = answer(t, convention, args, true);
+        // `validate health` says that a removal did not finish (W034); it is the one answer that may change.
+        if (args[0] === 'validate') assert.doesNotMatch(withLeftovers[1], /W005|W007|W019|removed-/);
+        else assert.deepStrictEqual(withLeftovers, plain);
+      });
+    }
   }
 });

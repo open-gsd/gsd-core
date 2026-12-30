@@ -1,0 +1,66 @@
+diff --git a/tests/test_collector_ws_dependents.py b/tests/test_collector_ws_dependents.py
+new file mode 100644
+index 0000000..90c3c52
+--- /dev/null
++++ b/tests/test_collector_ws_dependents.py
+@@ -0,0 +1,60 @@
++"""Tests for the WebSocket events that the report job relies on."""
++
++from datetime import datetime, timezone
++from unittest.mock import MagicMock, patch
++
++from unifi_scanner.api.websocket import BufferedEvent
++from unifi_scanner.config.settings import UnifiSettings
++from unifi_scanner.logs.collector import LogCollector
++from unifi_scanner.models import LogEntry, LogSource
++from unifi_scanner.models.enums import DeviceType
++
++
++def _collector(client: MagicMock, ssh_enabled: bool) -> LogCollector:
++    manager = MagicMock()
++    manager.is_running.return_value = True
++    manager.drain_events.return_value = [
++        BufferedEvent(
++            timestamp=datetime(2024, 1, 12, 16, 0, 1, tzinfo=timezone.utc),
++            event_type="wu.connected",
++            data={"mac": "aa:bb:cc:dd:ee:ff", "ap": "Office-AP"},
++        )
++    ]
++    client.device_type = DeviceType.UDM_PRO
++    settings = UnifiSettings(
++        host="192.168.1.1",
++        username="admin",
++        password="secret",
++        ssh_enabled=ssh_enabled,
++    )
++    return LogCollector(
++        client=client, settings=settings, site="default", ws_manager=manager
++    )
++
++
++def test_ws_events_returned_when_api_fails_and_ssh_disabled() -> None:
++    client = MagicMock()
++    client.get_events.side_effect = RuntimeError("controller unavailable")
++
++    entries = _collector(client, ssh_enabled=False).collect()
++
++    assert [e.source for e in entries] == [LogSource.WEBSOCKET]
++
++
++def test_ws_events_kept_when_ssh_fallback_runs() -> None:
++    client = MagicMock()
++    client.get_events.return_value = []
++    client.get_alarms.return_value = []
++    ssh_entry = LogEntry(
++        timestamp=datetime(2024, 1, 12, 16, 0, 5, tzinfo=timezone.utc),
++        source=LogSource.SSH,
++        event_type="SSH_LINE",
++        message="ssh line",
++        raw_data={},
++    )
++    collector = _collector(client, ssh_enabled=True)
++
++    with patch.object(collector, "_collect_via_ssh", return_value=[ssh_entry]):
++        entries = collector.collect()
++
++    assert {e.source for e in entries} == {LogSource.WEBSOCKET, LogSource.SSH}

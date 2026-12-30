@@ -290,7 +290,31 @@ If your PR adds, changes, deprecates, or removes user-visible behavior, you **mu
 
 ### Language policy
 
-All content in `docs/` and the root `README.md` **must be written in English**. English is the canonical source. The translated READMEs (`README.pt-BR.md`, `README.zh-CN.md`, `README.ja-JP.md`, `README.ko-KR.md`) are community-maintained translations and do not need to be updated by every PR.
+All English Markdown files in this repository must adhere to Simplified Technical English (STE). This includes documentation under `docs/`, root Markdown guides, workflows, agents, and skill or command definitions.
+
+**Normative standard:**
+
+- **Author:** Aerospace, Security and Defence Industries Association of Europe (ASD) / Simplified Technical English Maintenance Group (STEMG)
+- **Title:** *ASD-STE100 Simplified Technical English: Standard for Technical Documentation*
+- **Edition:** Issue 9, 15 January 2025, Brussels, Belgium
+- **Registration:** European Union Trade Mark No. 017966390 (https://www.asd-ste100.org/)
+
+Apply these ASD-STE100 rules to all English Markdown prose:
+
+- Use formal spellings and avoid contractions.
+- Avoid Latin abbreviations such as `e.g.`, `i.e.`, `etc.`, and `vs.` in prose.
+- Replace prose arrow shorthand with explicit words.
+- Use approved STE vocabulary without slang, idioms, or colloquial phrases.
+- Limit a sentence to 25 words (ASD-STE100 Rule 6.3). The maximum for a procedural step is 20 words (Rule 5.1). The lint reports this limit as a warning.
+- Do not use semicolons (Rule 8.1).
+- Count words as section 8 does: a code span, a quote, a number with its unit or a parenthesis group is one word ([ADR-7849](docs/adr/7849-asd-ste100-simplified-technical-english.md)).
+- Use `<!-- ste-ignore: <reason> -->` only when a pinned contract requires an exact literal string. At the end of a line, it covers each sentence with text on that line. On its own line, it covers the next block.
+
+CI validates STE compliance on every run through `scripts/lint-ste.cjs` (`npm run lint:ste`, included in `npm run lint:ci:checks`).
+
+**AI agent skill requirement:** All AI agents must submit skill file updates in ASD-STE100 Simplified Technical English. Edit the canonical sources under `commands/gsd/*.md` and regenerate derived skills (`npm run gen:plugin-skills` and `npm run gen:pi-package-skills`). Verify all changes with `npm run lint:ste` before opening a pull request.
+
+The translated READMEs (`README.pt-BR.md`, `README.zh-CN.md`, `README.ja-JP.md`, `README.ko-KR.md`) are community-maintained translations and do not need to be updated by every PR.
 
 ### CI enforcement
 
@@ -304,6 +328,10 @@ When a change genuinely has no user-facing documentation impact (infrastructure 
 - **Per-fragment marker:** add `<!-- docs-exempt: <reason> -->` **on its own line** inside the body of each triggering changeset fragment (typically at the end). The reason is **required and must be non-empty** — a bare `<!-- docs-exempt -->` or `<!-- docs-exempt: -->` is rejected (no audit trail = no exemption). The marker is extracted at parse time by `scripts/changeset/parse.cjs` and stripped from the body before the CHANGELOG.md and GitHub release-notes serializers see it — it leaves a paper trail in the source fragment without leaking into published release notes. Inline mentions of the marker syntax (e.g. inside backticks) are intentionally ignored; the parser only acts on a marker that occupies its own line. Both routes leave a paper trail; the label is global, the marker is per-fragment for mixed PRs.
 
 When unsure whether a change is user-facing, **update the docs**.
+
+### The published site
+
+The GSD Core pages on docs.opengsd.net, all but `introduction` and `quickstart`, are exported from `docs/` in this repository, from the latest release. Edit `docs/` here, not those pages in `open-gsd/docs`. A new page needs no registration. A page meant only for contributors goes on the exclude list in `scripts/export-docs-site.config.json`. When you rename a page, add a redirect for its old address there too. `npm run lint:ci` fails on the violations the export lists, such as a dead link, an unsafe address or a page that would not parse on the site. See [How to export the docs to the published site](docs/how-to/export-the-docs-site.md).
 
 ### Adding a feature to `docs/FEATURES.md`
 
@@ -1233,6 +1261,10 @@ values derived from its `*_COMMAND_ALIASES` table, in order, and each router mus
 reference its own list. The surface is enumerated once in
 `scripts/lib/alias-drift-families.cjs`.
 
+### Naming a command (ADR-4909 D5)
+
+Write a command as `/gsd:<command>` in shipped content and hooks. The installer rewrites it to the form the runtime registers (`/gsd-`, `$gsd-` or `/skill:gsd-`). Runtime code under `src/` formats a command when it runs, with `formatGsdSlash`, and data holds the authoring token; the ESLint rule `local/no-literal-command-form` rejects a literal there, in `gsd-core/bin`, `bin/` and `hooks/`. `scripts/lint-install-rewrite.cjs`, run by `npm run lint:installs` (part of `npm run lint:ci`), installs every runtime and reports the file, line, found form and expected form. It also reports each `@`-ref and named template or reference file that an installed tree does not hold (`dangling_ref`, `dangling_file`), with the cells that lack it: point at a file the install ships, in a `~/.claude/gsd-core/...` or skill-relative spelling. The installer sets the reads of `workflow.use_worktrees` and `runtime` per runtime by their exact form, so one it does not recognize is reported too (`unrecognized_setting_read`): keep `--raw`, then the workstream forward, then `2>/dev/null || echo "<fallback>"`. It needs `npm run build:lib` first and builds the hooks itself.
+
 ### Editing shipped content (gsd-core/workflows, references, templates, contexts, agents/, commands/gsd/)
 
 Editing the content of a copied shipped file — a `gsd-core/workflows/*.md`, an agent, a
@@ -1322,6 +1354,12 @@ diffs are readable). Run it after a change to any of those, before committing:
 ```bash
 npm run regen:derived
 ```
+
+Adding, renaming or removing a shipped file also changes `docs/INSTALL-MANIFEST.json`
+(`npm run gen:install-manifest`, after `npm run build`; ADR-4909 D3). A conflict it reports
+(two files for one destination, or one name registered twice) is fixed in the tree, not
+regenerated away. A new agent that is not a `.compact.md` rendering is also added to
+`agents` in `.claude-plugin/plugin.json`.
 
 Optional local pre-commit hook entry (Git-native):
 
@@ -1457,7 +1495,7 @@ documentation that tells you never to run `git add -A` — is not executable and
 The same `# gsd-scan-ignore: #NNN` declaration as the `--files` guard exempts a deliberate
 counter-example, on the invocation's own line, in shell-comment position, with a reason naming a
 tracking issue or URL. Both guards share one tokenizer and one marker implementation
-(`tests/helpers/shipped-command-scan.cjs`) so the two conventions can never drift into two rules
+(`scripts/lib/shipped-command-scan.cjs`) so the two conventions can never drift into two rules
 wearing one name.
 
 **Known limits.** The scan (`tests/helpers/planning-add-guard.cjs`) is a token-oriented text scan,
@@ -1470,6 +1508,209 @@ lines. The scan also only models `git add` and `git commit -a`/`--all` as stagin
 does not recognize `git stash`, `git rm --cached`, `git restore --staged`, or
 `git update-index --add`, any of which can also move `.planning/` content into a state a later
 commit picks up.
+
+### How to fix a `lint-shipped-contract` finding
+
+`node scripts/lint-shipped-contract.cjs` (part of `npm run lint:ci`) reads every `.md` under
+`gsd-core/workflows/`, `gsd-core/references/`, `agents/`, `commands/` and `skills/`. Each finding is
+printed as `file:line: rule reason: detail`.
+
+**R1 to R3b, `gsd-tools` calls in shell fences.** Each call is compared with
+[`docs/CLI-SURFACE-MANIFEST.json`](docs/CLI-SURFACE-MANIFEST.json), which is generated from
+`src/cli-surface.cts`, and its words are given to the parser that `gsd-tools` itself uses. A quoted word is
+one word. An unquoted variable counts as each value the file assigns to it, split into words as bash
+does; zsh passes it as one word, and that call is not judged. An unquoted word whose value the lint
+cannot read may pass any number of words, so such a call is judged for its flags only. The verb name
+after `gsd_run query` is judged in every fence and code span, comments and strings included; in plain
+prose only a name with a dot is judged.
+
+| Reason | Fix |
+|---|---|
+| `unknown_verb` | Use a verb the manifest lists. |
+| `unknown_flag` | Use a flag of that verb, or declare it ([how to](docs/how-to/declare-a-gsd-tools-flag.md)). A flag the verb does not declare is reported also where the CLI ignores it. Before the verb only the global flags exist. Write `--flag value` where the verb does not take `--flag=value`. |
+| `surplus_word` | Remove the word: the verb takes no further one. An optional argument goes into the sentence beside the fence, not in `[…]` into the command. |
+| `refused_call` | Pass a flag once that the verb takes once. |
+| `missing_required_input` | Pass the flag, its value or the positional words the message names. |
+| `missing_workstream_forward` | The file holds a workstream and the verb depends on it: pass it as shown below. |
+| `unbound_workstream_forward` | The fence expands `GSD_WS`, or another name it does not take from it, without the variable being set: add the guard below before the first use, or set it from a value at the top level of this block (for a condition: `GSD_WS="${N:+--ws $N}"`). `GSD_WS=""`, `GSD_WS="${GSD_WS:-}"` and `${GSD_WS:=}` set nothing, and the last assignment before the call decides. |
+| `unstripped_workstream_forward` | `GSD_WS` holds `--ws <name>`, and the form passes all of it as the name, so the call always fails: strip it as shown below. |
+| `unsplit_workstream_forward` | zsh passes `${GSD_WS:+$GSD_WS}`, `$GSD_WS`, `"${GSD_WS}"` and `${GSD_WS:+--ws $GSD_WS}` as one word: use the form below. |
+| `workstream_sentence_missing` | The file guards `GSD_WS` without saying what to put in it: add the sentence below. |
+| `placeholder_in_call` | `{GSD_WS}` fills a prompt, not a shell line, as an argument or as the value of `GSD_WS` in a shell fence. |
+
+A call passes the workstream as `${GSD_WS:+--ws=${GSD_WS##* }}` (or with `##*[[:space:]]`). A literal `--ws <name>`
+is allowed too.
+
+A fence that expands `GSD_WS` sets it from a value, or starts with the guard:
+
+```bash
+: "${GSD_WS?}"
+```
+
+A test for unset that exits (`[[ -z "${GSD_WS+x}" ]]` then `exit`) counts as the guard. It has to run in the
+block's own shell: at the top level, not in `$( )`, a pipe, a subshell, a function or a condition, not behind `!`,
+not in single quotes, not after `GSD_WS="${GSD_WS:-}"`, and before the calls on its line.
+
+A file with a guard holds this sentence, word for word:
+
+> Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
+It counts as a sentence of its own in prose: in a paragraph, a list item or a quote, at its start or after a
+sentence that ends with `.`, `!` or `?`. It does not count in the frontmatter, in a fence, in indented code, in an
+HTML comment or inside a longer sentence.
+
+Another variable counts when the fence assigns it from a value that starts with a `GSD_WS` expansion, with `GSD_WS`
+set or guarded there, or when it is passed in a form that is loud when empty (`--ws "$X"`, `--ws=$X`).
+
+A verb built at run time is not judged, a call that passes `"$@"` or `$ARGUMENTS` is not judged for
+missing inputs (a flag variable such as `$WAVE_PARAM` hides only its flags), and untagged fences are not read.
+
+**Call-site flags.** The flags of `check predicate` that the manifest marks as call-site flags
+(`--phase-dir`, `--phase-number`, `--phase-req-ids`) take the quoted variable named like the flag
+(`--phase-dir "${PHASE_DIR}"`), a `{…}` or `<…>` placeholder, or one command substitution, and nothing else;
+outside shell fences also an ellipsis. A verb with such flags is judged wherever a text writes it with a flag,
+also in prose and in other fences; a bare mention of the verb is not.
+
+**Commands in inline code.** A `gsd_run` command in inline code that has an argument is judged like one in a
+fence: by R1 to R3b, and by R4 for the variables it reads. A verb written without arguments is only a mention
+and is not judged. An ellipsis (`...` or `…`) that stands alone leaves words out, so the command is judged by
+R3b only; an ellipsis as the value of a flag (`--flag ...`) leaves out only that value. A command in inline code that expands `GSD_WS`
+runs in a shell of its own, so it starts with the guard as well (`` `: "${GSD_WS?}"; gsd_run …` ``), or it is
+`unbound_workstream_forward`. In a file that holds a workstream, a command in it that calls a verb that depends
+on the workstream passes it, or it is `missing_workstream_forward` (a bad form is reported as in a fence).
+
+**R4, `noncanonical_binding`:** every assignment of `PHASE_ARG` that the shell reader finds stands on a line
+that is one of the shared derivation forms in `CANONICAL_FORMS` (an assignment written before a command
+counts too), or is `QUOTE_FORM` (the quote-strip line,
+which gives no value by itself), both in `scripts/lib/shipped-bindings.cjs`. Copy the form that matches how
+the command receives the phase. Indentation and runs of blanks may differ.
+
+**R4, `unassigned_variable`:** a shell fence (`bash`, `sh`, `shell`, `zsh`) reads a variable that
+nothing in the file gives a value. The shell expands it to the empty string and the command runs on
+with it. Give it a value earlier in the same file, in one of these ways:
+
+| Form | Example | Note |
+|---|---|---|
+| Assignment in a fence | `PLAN_ID=…`, `for f in …`, `read -r X`, `printf -v X …`, `${X:=…}` | None of these counts: an assignment inside `bash -c '…'`, the prefix of a command (`X=1 cmd`), `export X` or `readonly X` without a value. |
+| Key list | ``Parse from init JSON: `phase_dir`, `phase_number` as `PHASE_NUMBER`.`` | The line begins with `Parse`, `Extract` or `Use values from init:`. The list is its first sentence. Names are case-sensitive. |
+| Instruction | ``Set `PHASE` to the phase number.`` | Also `Bind` and `Store … as`, and an arrow followed by `` `NAME=…` `` or `` store as `NAME` ``. Outside fences only. Not after "Never" or "Do not". A backticked `NAME=value` alone binds nothing. |
+| From the caller (part files) | ``From the caller: `ITEM_COUNT`.`` | Every file that loads the part must give the value before the load. A part nothing loads cannot use this form. |
+
+A load is an `@` include, or the verb `read`, `load`, `follow`, `execute` or `run` directly before the
+path, on one line or wrapped over the lines of a paragraph. Only these may stand between them: "and",
+"then" or "+" with a second verb, "the", "installed", "Part N of", `the "…" section of` and the
+opening of `Read(`. "See `…`" or "read by the step of `…`" loads nothing.
+
+Fences can run in separate shells, so prose that sets a value also tells the reader to write it into
+each block that reads it.
+
+A read with its own fallback (`${X:-…}`, `${X:?…}`, `${X:+…}` and the colon-less forms) is not a
+finding. `[ -n "$X" ]` is not a fallback. Two tables in `scripts/lib/shipped-bindings.cjs` list
+variables that need no binding; there is no allowlist, and a value GSD computes belongs in neither.
+
+- `AMBIENT`: always has a value (the shell's own, `HOME`, `PATH`, `PWD`; `PROGRAMFILES` on the Windows
+  path that reads it). `ARGUMENTS` also needs no binding.
+- `OPTIONAL`: may be unset (configuration directory overrides such as `CODEX_HOME`, `TMPDIR`, the
+  agent runtime markers). Read it in `[ -n … ]`, `[ -z … ]` or `[[ … ]]`, and freely after such a
+  test of the same name in the same fence. Any other unguarded read is a finding.
+
+`PHASE_ARG` is the exception: `${PHASE_ARG:-}` is a finding when nothing sets it, because an empty phase
+reads like a missing one.
+
+A script for a child shell (`-c` in any quoting, a heredoc or a here-string) runs in a shell of its own. A
+name it reads must be set in that script, exported before (`export`, `declare -x`, `set -a`; `export -n` and
+`declare +x` take an export back, `unset` does not), or passed in front of the
+command (`X="$X" bash -c '…'`). `PHASE_ARG` goes to a child shell by `export PHASE_ARG`: a prefix is an
+assignment of it, and no canonical form. The scripts of `eval` and `trap` read the block's own variables.
+
+What the rule cannot see: a name used without `$` in arithmetic (`(( N + 1 ))`), and whether an
+assignment runs (one inside `if` or after `&&` counts). It does not read untagged fences, and it cannot
+tell whether the reader carried a value from one block to the next. It also does not read:
+
+- a child's `\$X` when the same script also expands `$X` outside;
+- the words of `eval` or `trap` that hold a `$(…)`;
+- a heredoc or here-string written before the shell's name (`<<E bash`);
+- a script that reaches a shell through a pipe or `source <(…)`;
+- where a `set -a` or an `unset` runs: a `set -a` in a subshell, function or `if` counts, and no `unset`
+  ends an export;
+- an assignment of `PHASE_ARG` in the script of a `trap`.
+
+The presence check of the predicate gates (`predicate-gate-dispatch-4483`) sees the text of a call, so one
+inside `echo` or `if false` counts.
+
+**R7, commands in shell fences** (`bash`, `sh`, `shell`, `zsh`). `grep -P` and `timeout <duration>` are
+also reported in the rest of the text: in prose, inline code, comments, heredocs and other fences. There
+they are found where a command can start (the start of a line or of inline code, after a separator or an
+opening keyword), not in the middle of a sentence. In a shell fence a `grep` the shell reader parsed is
+judged by the reader; the text pattern covers what it does not read.
+
+| Reason | Fix |
+|---|---|
+| `disallowed_command` | Use a shell builtin, a function defined in a fence of the same file, or a command in the table. `find`, `timeout` and `gtimeout` are refused; see below. |
+| `disallowed_flag` | Drop the flag the message names. `grep -P` has no engine on macOS; use `grep -E` or `sed -E`. |
+| `not_shell` | The line is a tool call such as `Agent(…)` or `Glob(…)`. Move it to a ` ```text ` fence and keep the condition under which it runs readable. |
+| `unparsed_shell` | Close the fence, quote or substitution. A fence that itself holds a fence needs four backticks on the outer one. |
+| `untracked_ignore` | Name an issue or URL in the `gsd-scan-ignore` marker, or remove the marker. |
+| `unguarded_setopt` | `shopt …; setopt …`, on one line or two, ends a `set -e` bash shell: write `shopt … \|\| setopt …`. |
+
+**Instead of `find`:**
+
+- For a known shallow directory, such as under `.planning/`, use a glob loop that works in bash and
+  zsh, with or without `set -e`: `shopt -s nullglob 2>/dev/null || setopt NULL_GLOB`, then
+  `for f in dir/*.md; do [ -e "$f" ] || continue; …; done`.
+- For files anywhere in the user's project, use
+  `git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- '<pathspec>' 2>/dev/null`.
+  It works inside and outside a repository, enters nested repositories, and lists neither deleted
+  files nor symlinks. Its two limits: it lists no empty file, and with `--exclude-standard` it leaves
+  out a tracked file that matches an ignore rule. It exits 1 when nothing matches. When the step
+  needs ignored files, drop `--exclude-standard` and add `':(exclude,glob)**/node_modules/**'`.
+  Names have no `./` prefix; add one (`sed 's|^|./|'`) where they become arguments.
+- For a test on a file's age, read the time with `node`.
+
+A refused command or flag is also reported when the command is named by a literal path
+(`/usr/bin/find`), in a literal `eval` string, in a heredoc fed to a shell, and in a
+fence with no language. A command the table has no row for is not reported there. An untagged fence
+which does not parse as a whole, because of an unbalanced quote (`echo don't`) or pseudo code
+(`Agent(y)`), is read line by line: only lines that parse are checked, `find` counts only with a path
+or an option among its arguments, and `timeout` only with a duration, a variable or an option first.
+A bare name (`find src`) is not seen in such a fence, because it reads like prose. This rule cannot
+tell prose such as `timeout 5 minutes is too short` or `find the file in ./src` from
+a command; put such prose outside the fence. The reader does not follow a command name built at run
+time, and it does not read a script piped into a shell (`echo '…' | sh`).
+
+**To add a command to the table**, add a row to `EXTERNAL` in `scripts/lib/shipped-shell-table.cjs`
+in the same PR as the first shipped call of it; a test fails on an unused row. Add it only if it is
+present on Linux, macOS and Git Bash, or the step probes for it first.
+
+**R8, the `<arguments>` block** (commands and skills that take arguments): put
+`<arguments>$ARGUMENTS</arguments>` first after the frontmatter, then a blank line and the data note
+(copy it from an existing command). Write `$ARGUMENTS` nowhere else; refer to the `<arguments>` block
+instead. A template that takes no arguments carries no block.
+
+**R9, `unreachable_workflow`:** reference the workflow from a command, agent or skill, directly or
+through a workflow one of them reaches, or delete it.
+
+**R5 and R6, `@` pointers and named files.** These are judged on the installed trees by
+`npm run lint:installs`, not by this script. A pointer that names no installed file is a `dangling_ref`, for
+example `@…/references/tdd.md/extra` or a directory. Write the file's exact path and put nothing after it.
+
+- In an `<execution_context>` block every line that starts with `@` is a pointer. It runs to the next
+  blank, less closing punctuation, and names a file inside the install: a path outside it, `{name}`, `*`,
+  `$X` and `.planning/` are findings. The opening tag starts its line, with only comments and the first
+  pointer after it; a closing tag closes the block whatever follows it.
+- Elsewhere a pointer also ends at a quote, a backtick or a square bracket, and is whole there. One that
+  `(`, `)`, `|`, `,`, `;` or a backslash ends and that goes on right after it (`tdd.md,nope`, `tdd.md)x`,
+  `tdd.md(x)`) is not whole.
+  `@a.md, then`, `(@a.md)` and `@a.md,@b.md` are fine.
+- A file that the text itself writes is no finding: by a redirect, or as in "write it to
+  continuation-prompt.md" and "Save the prompt in foo-prompt.md", verb and name on one line. After `as` or
+  `in` the name has to end its clause: in "write it as `x.md` shows" the file is a model the text reads. A verb
+  directly after "never", "not", `don't` or "cannot" writes nothing, and a pointer of an execution context is
+  judged anyway.
+
+The only exemption is `# gsd-scan-ignore: #NNN` (a number from 1 up, or a URL with a host) on the
+finding's own line, for a deliberate counter-example. A marker without that reference is a finding on
+any markdown line.
 
 ### A conflicted PR runs no CI
 

@@ -34,6 +34,7 @@ type OpenCodeMcpEntryShape = OpencodeMcpEntry & { command: unknown[] };
 
 /** True when the entry already carries the no-prompts flag. */
 export function hasNoPromptsFlag(entry: OpenCodeMcpEntryShape): boolean {
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the server command line GSD writes, not argv
   return entry.command.includes(GSD_MCP_NO_PROMPTS_FLAG);
 }
 

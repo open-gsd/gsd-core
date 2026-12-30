@@ -587,6 +587,6 @@ describe('#5050: docs-update --verify-only and the doc-verifier result files', (
     for (const [label, src] of [['verify_docs', stepBody(SPINE, 'verify_docs')], ['verify_only_report', ELAB.slice(ELAB.indexOf('## § 3'))]]) {
       assert.match(src, /dispatch-capacity|Dispatch bound/, `${label} must bound its verifier spawns`);
     }
-    assert.match(SPINE, /gsd_run query dispatch-capacity --raw 2>\/dev\/null \|\| echo 1/, 'capacity resolution must fail closed to 1');
+    assert.match(SPINE, /gsd_run query dispatch-capacity --raw \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} 2>\/dev\/null \|\| echo 1/, 'capacity resolution must fail closed to 1');
   });
 });

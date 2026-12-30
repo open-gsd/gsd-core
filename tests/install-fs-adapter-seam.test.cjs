@@ -128,11 +128,13 @@ function createFakeFs(seed = []) {
 
 describe('command-roster readGsdCommandNames — package-source read stays unrouted', () => {
   test('returns the real package command stems even while a poisoning fake adapter is active', () => {
-    const expectedStems = fs.readdirSync(REAL_COMMANDS_DIR)
+    const fileStems = fs.readdirSync(REAL_COMMANDS_DIR)
       .filter((f) => f.endsWith('.md'))
-      .map((f) => f.replace(/\.md$/, ''))
-      .sort();
-    assert.ok(expectedStems.length > 0, 'REAL_COMMANDS_DIR must contain real .md command files (fixture drift)');
+      .map((f) => f.replace(/\.md$/, ''));
+    assert.ok(fileStems.length > 0, 'REAL_COMMANDS_DIR must contain real .md command files (fixture drift)');
+    // The list also names the commands written at run time, which have no file (#6054).
+    const { GENERATED_AT_RUN_TIME } = require('../scripts/gen-command-names.cjs');
+    const expectedStems = [...fileStems, ...Object.keys(GENERATED_AT_RUN_TIME)].sort();
 
     // A fake whose readdirSync/existsSync ALWAYS throw or lie — if
     // readGsdCommandNames routed its read through installFs(), this would

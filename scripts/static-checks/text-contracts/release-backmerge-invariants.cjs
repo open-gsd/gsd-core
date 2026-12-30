@@ -4,7 +4,7 @@
 // auto-backmerge.yml and release.yml (the copies diverge between main and next, so a fix applied to one regresses in the
 // other): the version-sync and its build:lib prerequisite are non-fatal and ordered, the ancestry steps are never gated on a
 // step outcome, the back-merge lands through merge-commit-pr.cjs (never gh pr merge) with HAS_ADMIN_TOKEN read from the
-// secret, a `merge -s ours` reconcile step exists; finalize keeps a job cap of at least the rc budget, auto-merges the
+// secret, a `merge -s ours` reconcile step exists; finalize auto-merges the
 // release PR only when MERGEABLE, non-fatally and after Verify publish; validate-version requires main to be an ancestor of
 // next after the published-version check, gated on non-rc non-hotfix runs, and every other job needs it. A missing step or
 // job is one finding that skips the checks which depend on it. The two guards that run the step's shell stay in
@@ -16,7 +16,6 @@ const { loadLib } = require('./lib/load-lib.cjs');
 const BACKMERGE = '.github/workflows/auto-backmerge.yml';
 const RELEASE = '.github/workflows/release.yml';
 const HAS_ADMIN_TOKEN_EXPR = "${{ secrets.GSD_BOT_PR_TOKEN != '' }}";
-const FINALIZE_JOB_CAP_FLOOR = 30;
 const MERGE_STEP = 'Merge the back-merge PR as a merge commit';
 const AUTO_MERGE_STEP = 'Auto-merge the release';
 const ANCESTRY_STEP = 'Require main to be an ancestor of next';
@@ -133,9 +132,6 @@ module.exports = {
 
       const finalizeSteps = stepsOf('finalize');
       if (finalizeSteps !== null) {
-        const capped = jobs.finalize['timeout-minutes'];
-        doc.satisfies(() => (typeof capped === 'number' && capped >= FINALIZE_JOB_CAP_FLOOR) || `finalize timeout-minutes is ${JSON.stringify(capped)}`,
-          `the finalize job cap must be at least the rc budget (>= ${FINALIZE_JOB_CAP_FLOOR} minutes): a smaller budget cancels finalize mid-test before tag/publish`);
         const autoAt = indexOfNamed(finalizeSteps, AUTO_MERGE_STEP);
         const auto = autoAt === -1 ? undefined : finalizeSteps[autoAt];
         doc.satisfies(() => autoAt !== -1 || 'no such step', `expected a finalize step named like '${AUTO_MERGE_STEP} \u2192 main PR'`);

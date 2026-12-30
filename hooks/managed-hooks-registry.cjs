@@ -17,6 +17,7 @@
  */
 const MANAGED_HOOKS = [
   'gsd-agent-isolation-guard.js',
+  'gsd-antigravity-adapter.js',
   'gsd-check-update-worker.js',
   'gsd-check-update.js',
   'gsd-config-reload.js',

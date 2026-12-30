@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { runNode } = require('./helpers/process-seam.cjs');
+const { runSeamAsync, assertSeamExit } = require('./helpers/process-seam.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
@@ -57,11 +57,12 @@ function withProcessHome(home, fn) {
   }
 }
 
-function installerRun(home, runtime, args, { optIn = false } = {}) {
+/** No kill bound: these rows assert the exit and the files, not elapsed time (#7305). */
+async function installerRun(home, runtime, args, { optIn = false } = {}) {
   const env = isolatedEnv({ home, override: { GSD_HOME: home } });
   for (const key of ISOLATED_ENV) delete env[key];
   if (optIn) env[OPT_IN_KEY] = '1';
-  const result = runNode([INSTALL, `--${runtime}`, '--global', ...args], { cwd: home, env });
+  const result = await runSeamAsync(process.execPath, [INSTALL, `--${runtime}`, '--global', ...args], { cwd: home, env });
   return { ...result, output: `${result.stdout}\n${result.stderr}` };
 }
 
@@ -74,11 +75,11 @@ describe('removeKimiHooksToml / kimiHooksTomlRemovalRefusal over a config.toml (
   let gsdOnly;
   let savedOptIn;
 
-  before(() => {
+  before(async () => {
     const seed = createTempDir('gsd-6523-seed-');
     try {
-      const seeded = installerRun(seed, 'kimi', []);
-      assert.strictEqual(seeded.exitCode, 0, `seeding install failed:\n${seeded.output}`);
+      const seeded = await installerRun(seed, 'kimi', []);
+      assertSeamExit(assert, seeded, 0, `seeding install failed:\n${seeded.output}`);
       gsdOnly = fs.readFileSync(configTomlFor(seed, 'kimi'), 'utf8');
       assert.ok(gsdOnly.includes('[[hooks]]'), 'a real install must write the managed hooks block');
     } finally {
@@ -269,17 +270,17 @@ for (const runtime of ['kimi', 'kimi-code']) {
     const uninstall = (optIn) => installerRun(home, runtime, ['--uninstall'], { optIn });
     const inode = () => fs.statSync(dotfile).ino;
 
-    test('row 12/13: plain uninstall over a link to an empty file exits 0 and leaves the target alone', (t) => {
-      const seeded = installerRun(home, runtime, []);
-      assert.strictEqual(seeded.exitCode, 0, seeded.output);
+    test('row 12/13: plain uninstall over a link to an empty file exits 0 and leaves the target alone', async (t) => {
+      const seeded = await installerRun(home, runtime, []);
+      assertSeamExit(assert, seeded, 0, seeded.output);
       const gsdHook = path.join(path.dirname(cfg), 'hooks', 'gsd-prompt-guard.js');
       assert.ok(fs.existsSync(gsdHook), 'the seeding install must have written the GSD hook files');
       fs.unlinkSync(cfg);
       fs.writeFileSync(dotfile, '');
       if (!link(t, dotfile, cfg)) return;
       const before = inode();
-      const result = uninstall(false);
-      assert.strictEqual(result.exitCode, 0, result.output);
+      const result = await uninstall(false);
+      assertSeamExit(assert, result, 0, result.output);
       assert.strictEqual(inode(), before, 'the target must stay on the same inode');
       assert.strictEqual(fs.readFileSync(dotfile, 'utf8'), '');
       assert.ok(fs.lstatSync(cfg).isSymbolicLink());
@@ -287,48 +288,48 @@ for (const runtime of ['kimi', 'kimi-code']) {
     });
 
     if (runtime === 'kimi') {
-      test('row 11: install, link, opted-in uninstall twice, then a plain uninstall all exit 0 on one inode', (t) => {
-        const seeded = installerRun(home, runtime, []);
-        assert.strictEqual(seeded.exitCode, 0, seeded.output);
+      test('row 11: install, link, opted-in uninstall twice, then a plain uninstall all exit 0 on one inode', async (t) => {
+        const seeded = await installerRun(home, runtime, []);
+        assertSeamExit(assert, seeded, 0, seeded.output);
         fs.copyFileSync(cfg, dotfile);
         fs.unlinkSync(cfg);
         if (!link(t, dotfile, cfg)) return;
-        const first = uninstall(true);
-        assert.strictEqual(first.exitCode, 0, first.output);
+        const first = await uninstall(true);
+        assertSeamExit(assert, first, 0, first.output);
         assert.strictEqual(fs.readFileSync(dotfile, 'utf8'), '', 'the GSD-only target is emptied');
         const afterFirst = inode();
-        const second = uninstall(true);
-        assert.strictEqual(second.exitCode, 0, second.output);
+        const second = await uninstall(true);
+        assertSeamExit(assert, second, 0, second.output);
         assert.strictEqual(inode(), afterFirst, 'a second opted-in uninstall must not rewrite the target');
-        const third = uninstall(false);
-        assert.strictEqual(third.exitCode, 0, third.output);
+        const third = await uninstall(false);
+        assertSeamExit(assert, third, 0, third.output);
         assert.strictEqual(inode(), afterFirst);
         assert.ok(fs.lstatSync(cfg).isSymbolicLink(), 'the link must be kept');
       });
     }
 
-    test('row 14: install over a link to an empty file with the opt-in writes the block through the link', (t) => {
+    test('row 14: install over a link to an empty file with the opt-in writes the block through the link', async (t) => {
       fs.writeFileSync(dotfile, '');
       if (!link(t, dotfile, cfg)) return;
-      const result = installerRun(home, runtime, [], { optIn: true });
-      assert.strictEqual(result.exitCode, 0, result.output);
+      const result = await installerRun(home, runtime, [], { optIn: true });
+      assertSeamExit(assert, result, 0, result.output);
       assert.ok(fs.readFileSync(dotfile, 'utf8').includes('[[hooks]]'));
       assert.ok(fs.lstatSync(cfg).isSymbolicLink());
     });
 
     for (const [label, content] of [['an empty file', ''], ['a newline-only file', '\n']]) {
-      test(`row 22: install over a regular config.toml that is ${label} writes the block into the same regular file`, () => {
+      test(`row 22: install over a regular config.toml that is ${label} writes the block into the same regular file`, async () => {
         fs.writeFileSync(cfg, content);
-        const result = installerRun(home, runtime, []);
-        assert.strictEqual(result.exitCode, 0, result.output);
+        const result = await installerRun(home, runtime, []);
+        assertSeamExit(assert, result, 0, result.output);
         assert.ok(!fs.lstatSync(cfg).isSymbolicLink(), 'a regular file stays regular');
         assert.ok(fs.readFileSync(cfg, 'utf8').includes('[[hooks]]'));
       });
     }
 
-    test('row 15: install over a missing config.toml creates it with the block', () => {
-      const result = installerRun(home, runtime, []);
-      assert.strictEqual(result.exitCode, 0, result.output);
+    test('row 15: install over a missing config.toml creates it with the block', async () => {
+      const result = await installerRun(home, runtime, []);
+      assertSeamExit(assert, result, 0, result.output);
       assert.ok(fs.readFileSync(cfg, 'utf8').includes('[[hooks]]'));
     });
   });

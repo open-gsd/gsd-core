@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { isManagedCursorHookEntry } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
@@ -34,7 +35,7 @@ describe('Cursor hooks.json symlink policy (#5950)', () => {
     delete env.GSD_ALLOW_SYMLINKED_DEST;
     delete env.GSD_TEST_MODE;
     if (optIn) env.GSD_ALLOW_SYMLINKED_DEST = '1';
-    const result = runNode([INSTALL, '--cursor', '--global', ...args], { cwd: home, env });
+    const result = runNode([INSTALL, '--cursor', '--global', ...args], { cwd: home, env, timeoutMs: INSTALL_TIMEOUT_MS });
     return { ...result, output: `${result.stdout}\n${result.stderr}` };
   }
 

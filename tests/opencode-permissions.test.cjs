@@ -45,19 +45,39 @@ describe('configureOpencodePermissions', () => {
     restoreEnv(originalEnv);
   });
 
-  test('does not crash or rewrite top-level string permissions', () => {
+  // #7517: a `permission` that takes no entries says nothing about the MCP registration, which still runs.
+  for (const [permission, warns] of [['allow', false], ['ask', true], [['a'], true]]) {
+    test(`keeps a top-level permission of ${JSON.stringify(permission)} and registers mcp.gsd`, (t) => {
+      const configPath = path.join(configDir, 'opencode.json');
+      fs.writeFileSync(configPath, JSON.stringify({ permission, skills: { paths: ['/tmp/skills'] } }, null, 2) + '\n');
+      process.env.OPENCODE_CONFIG_DIR = configDir;
+      const log = t.mock.method(console, 'log', () => {});
+
+      configureOpencodePermissions(true, configDir);
+
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      assert.deepStrictEqual(config.permission, permission);
+      assert.deepStrictEqual(config.skills, { paths: ['/tmp/skills'] });
+      assert.ok(config.mcp.gsd);
+      const warnings = log.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('"permission"'));
+      assert.strictEqual(warnings.length, warns ? 1 : 0, warnings.join('\n'));
+      if (typeof permission === 'string' && warns) assert.ok(warnings[0].includes(`"${permission}"`), warnings[0]);
+    });
+  }
+
+  // #7517: the warning goes to a terminal, so a long permission string is cut and its controls escaped.
+  test('cuts and escapes a long permission string in the warning', (t) => {
     const configPath = path.join(configDir, 'opencode.json');
-    const original = JSON.stringify({
-      $schema: 'https://opencode.ai/config.json',
-      permission: 'allow',
-      skills: { paths: ['/tmp/skills'] },
-    }, null, 2) + '\n';
-
-    fs.writeFileSync(configPath, original);
+    fs.writeFileSync(configPath, JSON.stringify({ permission: `\u001b[31m${'L'.repeat(3000)}` }));
     process.env.OPENCODE_CONFIG_DIR = configDir;
+    const log = t.mock.method(console, 'log', () => {});
 
-    assert.doesNotThrow(() => configureOpencodePermissions(true, configDir));
-    assert.strictEqual(fs.readFileSync(configPath, 'utf8'), original);
+    configureOpencodePermissions(true, configDir);
+
+    const [warning, ...more] = log.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('"permission"'));
+    assert.deepStrictEqual(more, []);
+    assert.ok(warning.includes('\\x1b[31m'), warning);
+    assert.ok(warning.length < 200, String(warning.length));
   });
 
   test('adds path-specific read and external_directory permissions for object configs', () => {

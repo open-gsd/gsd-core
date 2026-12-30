@@ -214,6 +214,29 @@ function collapseWhitespace(value: string | null): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+/** Offsets of one `<task>` block. It has its own `</task>` exactly when `end > bodyEnd`. */
+interface TaskSpan {
+  start: number;
+  /** Just past the opening tag. */
+  openEnd: number;
+  /** Where the body stops: at `</task>`, else at the next opening tag or the end. */
+  bodyEnd: number;
+  /** Just past `</task>`, else `bodyEnd`. */
+  end: number;
+}
+
+/** Where each `<task>` block of `content` lies, index-aligned with the XML rows `parsePlanDocument` returns (#7291). */
+function taskBlockSpans(content: string): TaskSpan[] {
+  const openings = xmlTaskOpenings(content);
+  return openings.map((match, i) => {
+    const start = match.index;
+    const nextStart = i + 1 < openings.length ? openings[i + 1].index : content.length;
+    const close = /<\/task\s*>/i.exec(content.slice(start, nextStart));
+    const bodyEnd = close ? start + close.index : nextStart;
+    return { start, openEnd: start + match[0].length, bodyEnd, end: close ? bodyEnd + close[0].length : nextStart };
+  });
+}
+
 /**
  * Parse the `<task>` blocks. Each opening tag found by `xmlTaskOpenings` yields
  * exactly one row — the block runs from that tag to its `</task>`, or to the
@@ -222,14 +245,9 @@ function collapseWhitespace(value: string | null): string | null {
  * siblings, so the row count still equals the opening count.
  */
 function parseXmlTasks(content: string): PlanTask[] {
-  const openings = xmlTaskOpenings(content);
-  return openings.map((match, i) => {
-    const start = match.index;
-    const openTag = match[0];
-    const nextStart = i + 1 < openings.length ? openings[i + 1].index : content.length;
-    const window = content.slice(start, nextStart);
-    const closeIdx = window.search(/<\/task\s*>/i);
-    const block = closeIdx === -1 ? window : window.slice(0, closeIdx);
+  return taskBlockSpans(content).map(({ start, openEnd, bodyEnd }, i) => {
+    const openTag = content.slice(start, openEnd);
+    const block = content.slice(start, bodyEnd);
 
     const type = tagAttribute(openTag, 'type');
     const kind: TaskKind = type !== null && type.toLowerCase().startsWith('checkpoint')
@@ -490,7 +508,7 @@ function parsePlanDocument(content: string, _planPath = ''): PlanDocument {
   };
 }
 
-const planDocument = { TASK_KIND, parsePlanDocument, planIdFromFile, extractThreatRegisterIds };
+const planDocument = { TASK_KIND, parsePlanDocument, taskBlockSpans, planIdFromFile, extractThreatRegisterIds };
 
 // Required to merge the compile-time-only types onto the `export =` runtime
 // value; there is no ES-module-syntax way to export a type alongside a CJS

@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   runGsdTools,
+  runGsdToolsCaptured,
   createTempProject,
   createTempGitProject,
   cleanup,
@@ -469,6 +470,67 @@ describe('generate-dev-preferences command', () => {
     const out = JSON.parse(result.output);
     assert.strictEqual(out.command_path, path.join(codexHome, '.agents', 'skills', 'gsd-dev-preferences', 'SKILL.md'));
     assert.ok(fs.existsSync(out.command_path), 'runtime-aware output should be written');
+  });
+
+  // #7472: the file is the user's text once rewritten, so a capability marker left beside
+  // it by an older install goes; the marker anywhere else says what it said before.
+  function generateBesideMarker(skillDirName, placeMarker, fileName = 'SKILL.md') {
+    const analysisPath = path.join(tmpDir, 'analysis.json');
+    fs.writeFileSync(analysisPath, JSON.stringify({ dimensions: { communication_style: { rating: 'terse-direct' } } }));
+    const skillDir = path.join(tmpDir, 'skills', skillDirName);
+    const marker = path.join(skillDir, '.gsd-capability-skill');
+    fs.mkdirSync(skillDir, { recursive: true });
+    placeMarker(marker);
+    const result = runGsdTools(
+      ['generate-dev-preferences', '--analysis', analysisPath, '--output', path.join(skillDir, fileName), '--raw'],
+      tmpDir,
+      isolatedEnv({ home: tmpDir })
+    );
+    assert.ok(result.success, `Failed: ${result.error}`);
+    return marker;
+  }
+
+  test('keeps the marker when the file written there is not SKILL.md', () => {
+    const marker = generateBesideMarker('gsd-dev-preferences', (file) => fs.writeFileSync(file, 'plan-cap\n'), 'notes.md');
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'plan-cap\n');
+  });
+
+  // A directory in the marker's place is one thing rmSync refuses; the file is already written.
+  test('a marker that cannot be removed is named on stderr and the command still succeeds', () => {
+    const analysisPath = path.join(tmpDir, 'analysis.json');
+    fs.writeFileSync(analysisPath, JSON.stringify({ dimensions: { communication_style: { rating: 'terse-direct' } } }));
+    const outputPath = path.join(tmpDir, 'skills', 'gsd-dev-preferences', 'SKILL.md');
+    const marker = path.join(path.dirname(outputPath), '.gsd-capability-skill');
+    fs.mkdirSync(marker, { recursive: true });
+
+    const result = runGsdToolsCaptured(
+      ['generate-dev-preferences', '--analysis', analysisPath, '--output', outputPath, '--raw'],
+      tmpDir,
+      isolatedEnv({ home: tmpDir })
+    );
+
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).command_path, outputPath);
+    assert.equal(fs.existsSync(outputPath), true);
+    assert.equal(result.stderr.split('\n').filter((line) => line.includes(marker)).length, 1, result.stderr);
+  });
+
+  test('removes the capability marker from the dev-preferences directory it rewrites', () => {
+    const marker = generateBesideMarker('gsd-dev-preferences', (file) => fs.writeFileSync(file, 'plan-cap\n'));
+    assert.equal(fs.existsSync(marker), false);
+  });
+
+  test('removes a linked marker as a link and leaves its target', { skip: process.platform === 'win32' && 'needs file symlinks' }, () => {
+    const target = path.join(tmpDir, 'target');
+    fs.writeFileSync(target, 'mine\n');
+    const marker = generateBesideMarker('gsd-dev-preferences', (file) => fs.symlinkSync(target, file));
+    assert.throws(() => fs.lstatSync(marker), { code: 'ENOENT' });
+    assert.equal(fs.readFileSync(target, 'utf8'), 'mine\n');
+  });
+
+  test('leaves the marker of another directory named by --output', () => {
+    const marker = generateBesideMarker('gsd-plan-cap-skill', (file) => fs.writeFileSync(file, 'plan-cap\n'));
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'plan-cap\n');
   });
 
   test('canonicalizes codex runtime aliases for skills output path', () => {

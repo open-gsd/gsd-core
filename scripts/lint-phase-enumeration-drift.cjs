@@ -84,16 +84,6 @@
  *     shape as `collectDiskPhases` and the `audit.cts` scanners; it must see
  *     every phase directory regardless of milestone window to catch a
  *     naming/duplicate defect wherever it lives.
- *   - `src/gate-phase-context.cts` `resolvePhaseDirByToken`: resolves ONE
- *     caller-supplied `phase` argument to its directory (falling back to an
- *     exact-name match) — a single-phase LOOKUP, not a current-milestone
- *     enumeration. Originally `cmdVerifySchemaDrift`'s own inline block;
- *     #3348 lifted it into this shared helper (also used by the context-drift
- *     check) without changing what question it asks, so the exemption moved
- *     with the call site rather than multiplying. #5219 (ADR-5057 §4) moved
- *     both checks into gate modules and the helper beside `resolvePhaseDir`
- *     in the gate phase-context module (it is not `resolvePhaseDir`: it
- *     lists ONE given phases directory and nothing else).
  *   - `src/init.cts` `detectHasPriorPhases`: answers "has this project EVER
  *     completed a phase", explicitly excluding the current one. A history
  *     probe across all milestones, not a current-milestone enumeration.
@@ -131,10 +121,6 @@
  *     phases tree before starting fresh, not just the outgoing milestone's
  *     slice. Scoping it to one milestone's window would silently leave
  *     out-of-window directories behind instead of clearing/archiving them.
- *   - `src/phase.cts` `cmdPhasesList`: its `--phase <n>` lookup and
- *     `--include-archived` merge are phase LOCATION and archive
- *     enumeration, not current-milestone enumeration; both legitimately
- *     read the physical set. Its ENUMERATION path routes through the owner.
  *   - `src/roadmap-parser.cts` `getMilestonePhaseFilter` and its shared
  *     set-building implementation `scanMilestonePhaseIdSets` (the public
  *     `scanMilestonePhaseIds` wrapper remains a directly iterable Set; the
@@ -163,10 +149,6 @@
  *     whole-function exemption is therefore accepted; it is bounded because
  *     this counter performs no phases-directory `readdirSync` and needs the
  *     exemption only for its intentional bare-token `999` sentinel literal.
- *   - `src/state.cts` `cmdStateValidate` ("Gate 1: Validate STATE.md against
- *     filesystem"): resolves ONE directory — the disk match for STATE.md's
- *     own `Current Phase` field — by prefix, a single-phase LOOKUP, not an
- *     enumeration of the current milestone's phase set.
  *   - `src/state.cts` `cmdStateSync` ("Gate 2: Sync STATE.md from filesystem
  *     ground truth"): a ground-truth RECONCILIATION pass, same family as
  *     `collectDiskPhases` below — it deliberately scans every phase
@@ -186,21 +168,14 @@
  *     preserve stale rows instead of dropping them, and a non-`readdirSync`-
  *     shaped owner call also cannot propagate the original fault message the
  *     #3057 B1 contract requires to surface verbatim.
- *   - `src/phase.cts` `cmdPhaseNextDecimal`: computes the next free decimal
- *     sub-phase id (e.g. `2.3`) by scanning EVERY on-disk directory and the
- *     WHOLE ROADMAP (not milestone-scoped) for existing `2.N` ids — an id
- *     collision it must avoid can come from any milestone, so it needs the
- *     physical set, matching the CREATE-adjacent exemption category.
+ *   - `src/phase.cts` `cmdPhaseNextDecimal`: keeps a bare `999` sentinel comparison
+ *     that preserves add-backlog's legacy CK-999.x output for a legacy-only parent.
  *   - `src/phase.cts` `collectPhaseDirNums` (#5528): the allocators' one on-disk scan,
  *     run over the cwd's phases dir (cmdPhaseAdd/cmdPhaseAddBatch) and a sibling worktree's
  *     (collectSiblingWorktreePhaseNums). It builds the set of USED phase numbers across
  *     checkouts, not a milestone-scoped list, so listMilestonePhaseDirs cannot serve it.
- *   - `src/phase.cts` `locatePlanIndexPhaseDir` (shared by `cmdPhasePlanIndex` and #6213
- *     `resolvePlanAgentHint`): resolves ONE caller-supplied
- *     `phase` id to its directory — a single-phase LOCATION lookup, not an
- *     enumeration of the current milestone's phase set.
- *   - `src/phase.cts` `cmdPhaseInsert`: the same next-free-decimal-id scan as
- *     `cmdPhaseNextDecimal` (id collisions can come from any milestone),
+ *   - `src/phase.cts` `cmdPhaseInsert`: a next-free-decimal-id scan (id collisions
+ *     can come from any milestone),
  *     immediately followed by creating the new phase directory — a CREATE
  *     operation, physical set by definition.
  *   - `src/phase.cts` `renameDecimalPhases`, `renameIntegerPhases`: RENAME
@@ -228,11 +203,6 @@
  *     phase directory across every milestone in one pass (a legacy phase
  *     number can legitimately collide across milestones — that ambiguity is
  *     exactly what the migration resolves) — the physical set by definition.
- *   - `src/smart-entry.cts` `detectVerifyFailed`: resolves ONE phase — the
- *     current phase from STATE.md, falling back to the highest-numbered
- *     directory when STATE.md has none — to check its own verify/UAT
- *     artifacts. A single-phase LOOKUP (with an explicit fallback rule of
- *     its own), not a current-milestone enumeration.
  *   - `src/commands.cts` `cmdHistoryDigest`: explicitly builds `allPhaseDirs`
  *     as archived-milestone dirs (via `getArchivedPhaseDirs`) PLUS every
  *     live phase directory, to produce a project-wide historical digest
@@ -318,18 +288,16 @@ const OWNER_FILES = new Set([
 // See the header comment for the full written reason behind each entry.
 const FUNCTION_SCOPED_EXEMPTIONS = new Map([
   [path.join('src', 'verify.cts'), new Set(['cmdValidateHealth'])],
-  [path.join('src', 'gate-phase-context.cts'), new Set(['resolvePhaseDirByToken'])],
   [path.join('src', 'init.cts'), new Set(['detectHasPriorPhases', 'detectUiPhaseActive'])],
   [path.join('src', 'milestone.cts'), new Set(['archivePhaseDirectories', 'cmdMilestoneComplete', 'cmdPhasesClear'])],
   // #3849/#5528: collectPhaseDirNums is the allocators' one on-disk scan (the cwd's phases dir for
   // cmdPhaseAdd/cmdPhaseAddBatch, a sibling worktree's for collectSiblingWorktreePhaseNums). It is a
   // used-NUMBER roster across checkouts, not the milestone-scoped list listMilestonePhaseDirs serves.
-  [path.join('src', 'phase.cts'), new Set(['cmdPhasesList', 'cmdPhaseNextDecimal', 'locatePlanIndexPhaseDir', 'cmdPhaseInsert', 'renameDecimalPhases', 'renameIntegerPhases', 'collectPhaseDirNums'])],
+  [path.join('src', 'phase.cts'), new Set(['cmdPhaseNextDecimal', 'cmdPhaseInsert', 'renameDecimalPhases', 'renameIntegerPhases', 'collectPhaseDirNums'])],
   [path.join('src', 'audit.cts'), new Set(['listAuditPhaseTargets'])],
   [path.join('src', 'commands.cts'), new Set(['cmdHistoryDigest'])],
-  [path.join('src', 'state.cts'), new Set(['cmdStateValidate', 'cmdStateSync', 'cmdStateRebuild', 'countRoadmapPhaseHeadings'])],
+  [path.join('src', 'state.cts'), new Set(['cmdStateSync', 'cmdStateRebuild', 'countRoadmapPhaseHeadings'])],
   [path.join('src', 'roadmap-upgrade.cts'), new Set(['computeMigrationPlan'])],
-  [path.join('src', 'smart-entry.cts'), new Set(['detectVerifyFailed'])],
   [path.join('src', 'roadmap-parser.cts'), new Set(['getMilestonePhaseFilter', 'scanMilestonePhaseIdSets', 'collectTablePhaseRows'])],
   [path.join('src', 'planning-snapshot.cts'), new Set(['buildAllPhaseDirNamesField'])],
 ]);

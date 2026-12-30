@@ -169,7 +169,7 @@ function verifierProbeContract(content) {
   const probeTable = findTableWithColumns(section, ['Probe', 'Command', 'Result', 'Status']);
   return {
     title: 'Step 7c: Probe Execution',
-    conventionalDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('find scripts')) || null,
+    conventionalDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('git -c ')) || null,
     declaredDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('grep -R')) || null,
     executionCommand: codeBlocks[1] || '',
     executionSteps,
@@ -188,7 +188,10 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
     const contract = verifierProbeContract(content);
 
     assert.equal(contract.title, 'Step 7c: Probe Execution');
-    assert.equal(contract.conventionalDiscoveryCommand, "find scripts -path '*/tests/probe-*.sh' -type f 2>/dev/null | sort");
+    assert.equal(
+      contract.conventionalDiscoveryCommand,
+      "git -c core.quotePath=false grep --no-color --no-index -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' ':(exclude,glob)**/node_modules/**' 2>/dev/null | sort",
+    );
     assert.equal(
       contract.declaredDiscoveryCommand,
       "grep -R -n -E 'probe-[^[:space:]]+\\.sh|scripts/.*/tests/probe-.*\\.sh' \"$PHASE_DIR\"/*-PLAN.md \"$PHASE_DIR\"/*-SUMMARY.md 2>/dev/null",
@@ -196,7 +199,7 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
     assert.deepEqual(contract.executionSteps, [
       'Build the `PROBES` list from explicit PLAN declarations first; include conventional `scripts/*/tests/probe-*.sh` when the phase is a migration/tooling phase or the success criteria mention probes.',
       'For every documented probe path, if the file is missing or unreadable, mark `MISSING_PROBE` and set `status: gaps_found`. Do not require the executable bit because probes run through `bash "$probe"`.',
-      'Run each probe from the built `PROBES` list from the repository root:',
+      'Run each probe from the built `PROBES` list from the repository root, unless held back above (`? SKIP (not run)`):',
       'Exit code 0 is PASS. Any non-zero exit is FAILED and must include stdout/stderr evidence in VERIFICATION.md.',
       'Do not substitute executor narration, SUMMARY.md PASS-marker counts, or a different dry-run driver command for the probe result.',
     ]);
@@ -204,7 +207,7 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
     assert.deepEqual(contract.statusRows, [{
       probe: 'scripts/.../probe-name.sh',
       command: 'bash "$probe"',
-      statuses: 'PASS / FAILED / MISSING_PROBE',
+      statuses: 'PASS / FAILED / MISSING_PROBE / ? SKIP (not run)',
     }]);
     assert.equal(contract.summaryClaimsRejected, true);
   });

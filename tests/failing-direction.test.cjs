@@ -598,7 +598,8 @@ describe('the plan-authoring contract text (#3172)', () => {
 
   test('row 32 — plan-phase dispatches the failing-direction probe', () => {
     const workflow = read('gsd-core/workflows/plan-phase.md');
-    assert.match(workflow, /check verify-failure-directions/);
+    assert.match(workflow, /plan-phase\/steps\/verify-command-probes\.md/);
+    assert.match(read('gsd-core/workflows/plan-phase/steps/verify-command-probes.md'), /check verify-failure-directions/);
     assert.match(workflow, /failing_direction_probe/);
   });
 });
@@ -653,5 +654,90 @@ describe('property-based invariants', () => {
         return r.severity !== 'blocker';
       }),
     );
+  });
+});
+
+// ─── #7291: the probe sees every scheduled plan and tracker task ───────────────
+
+describe('#7291 — the direction probe reads every scheduled plan and tracker task', () => {
+  const { BROKEN, FAILURES, answer, capability, inlineTask, stubTracker, trackerTask } = require('./helpers/tracker-stub.cjs');
+  /** `MAX_BLOCK_WALK` of the module; it is not exported. */
+  const BLOCK_LIMIT = 20000;
+
+  function project(files) {
+    const root = fs.mkdtempSync(path.join(ROOT, 'i7291-'));
+    const phaseDir = path.join(root, '.planning', 'phases', '01-alpha');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    for (const [rel, body] of Object.entries(files)) {
+      const file = path.join(phaseDir, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, body, 'utf8');
+    }
+    return { root, phaseDir };
+  }
+  const probe = (f, tracker) => probePhaseFailingDirections({ phaseDir: f.phaseDir, tracker });
+
+  test('bare PLAN.md is read', () => {
+    const out = probe(project({ 'PLAN.md': inlineTask(BROKEN) }));
+    assert.equal(out.status, 'blocked');
+    assert.deepEqual(out.commands.map((c) => c.plan), ['PLAN.md']);
+  });
+
+  test('nested plan is read', () => {
+    const out = probe(project({ 'plans/PLAN-01.md': inlineTask(BROKEN) }));
+    assert.equal(out.status, 'blocked');
+    assert.deepEqual(out.commands.map((c) => c.plan), ['plans/PLAN-01.md']);
+  });
+
+  test('resolved verify is read', () => {
+    const f = project({ '01-01-PLAN.md': trackerTask('stub:a') });
+    const out = probe(f, stubTracker(f.root, { a: answer(`<automated>${BROKEN}</automated>`) }).tracker);
+    assert.equal(out.status, 'blocked');
+    assert.deepEqual(out.commands.map((c) => [c.task, c.command]), [['tracked', BROKEN]]);
+    assert.equal(out.readError, null);
+  });
+
+  test('a failed resolver is never ok', () => {
+    const table = [
+      ['non-zero exit', 'stub:a', { a: FAILURES.nonZeroExit }, undefined],
+      ['timeout', 'stub:a', { a: FAILURES.timeout }, undefined],
+      ['malformed output', 'stub:a', { a: FAILURES.malformed }, undefined],
+      ['ambiguous', 'stub:a', {}, [capability('stub-a'), capability('stub-b')]],
+      ['unsafe id', 'stub:-rf', {}, undefined],
+    ];
+    for (const [name, id, answers, capabilities] of table) {
+      const f = project({ '01-01-PLAN.md': trackerTask(id, { inline: BROKEN }) });
+      const out = probe(f, stubTracker(f.root, answers, { capabilities }).tracker);
+      assert.equal(out.status, 'unresolvable', name);
+      assert.deepEqual(out.commands, [], name);
+      assert.ok(out.readError.includes(id), `${name}: ${out.readError}`);
+    }
+  });
+
+  test('a missing resolver is never ok', () => {
+    const bare = project({ '01-01-PLAN.md': trackerTask('other:a') });
+    const out = probe(bare, stubTracker(bare.root).tracker);
+    assert.equal(out.status, 'unresolvable');
+    assert.ok(out.readError.includes('other:a'), out.readError);
+
+    const inline = project({ '01-01-PLAN.md': trackerTask('other:a', { inline: BROKEN }) });
+    const blocked = probe(inline, stubTracker(inline.root).tracker);
+    assert.equal(blocked.status, 'blocked', 'an inline blocker still wins');
+    assert.ok(blocked.readError.includes('other:a'), blocked.readError);
+  });
+
+  test('superseded plans follow the index', () => {
+    const superseded = `---\nstatus: superseded\n---\n\n${inlineTask(BROKEN)}`;
+    assert.deepEqual(probe(project({ '01-01-PLAN.md': superseded })).commands, []);
+    const beside = probe(project({ '01-01-PLAN.md': superseded, '01-02-PLAN.md': inlineTask('npm test') }));
+    assert.deepEqual(beside.commands.map((c) => c.plan), ['01-02-PLAN.md']);
+  });
+
+  test('a truncated scan is never ok', () => {
+    for (const [count, complete] of [[BLOCK_LIMIT - 1, true], [BLOCK_LIMIT, true], [BLOCK_LIMIT + 1, false]]) {
+      const out = probe(project({ '01-01-PLAN.md': '<automated>MISSING — Wave 0</automated>\n'.repeat(count) }));
+      assert.equal(out.readError === null, complete, `${count} blocks`);
+      assert.equal(out.status, complete ? 'ok' : 'unresolvable', `${count} blocks`);
+    }
   });
 });

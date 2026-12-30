@@ -222,6 +222,59 @@ describe('a guarded suite, run for real (fixture under node --test)', () => {
   });
 });
 
+describe('skipIfNoShell: an optional shell, skipped per test and never a throw', () => {
+  /** A test-context double that records each t.skip(reason). */
+  function fakeT() {
+    const skips = [];
+    return { skips, skip: (reason) => skips.push(reason) };
+  }
+
+  /** Run `fn` with the given env keys set, restoring the originals after. */
+  function withEnv(vars, fn) {
+    const saved = {};
+    for (const key of Object.keys(vars)) saved[key] = process.env[key];
+    try {
+      Object.assign(process.env, vars);
+      return fn();
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  }
+
+  test('shell present: returns false and does not skip', () => {
+    const t = fakeT();
+    const asked = [];
+    assert.strictEqual(probe.skipIfNoShell(t, 'dash', (name) => { asked.push(name); return `/usr/bin/${name}`; }), false);
+    assert.deepStrictEqual(asked, ['dash']);
+    assert.deepStrictEqual(t.skips, []);
+  });
+
+  test('shell absent: returns true and skips once, naming the shell', () => {
+    const t = fakeT();
+    assert.strictEqual(probe.skipIfNoShell(t, 'dash', () => null), true);
+    assert.deepStrictEqual(t.skips, ['dash is not installed']);
+  });
+
+  test('shell absent under CI or GSD_REQUIRE_BASH_TOOLS: still a skip, never a throw', () => {
+    for (const key of REQUIRE_ENV_KEYS) {
+      withEnv({ [key]: '1' }, () => {
+        const t = fakeT();
+        assert.doesNotThrow(() => probe.skipIfNoShell(t, 'ksh', () => null));
+        assert.deepStrictEqual(t.skips, ['ksh is not installed'], key);
+      });
+    }
+  });
+
+  test('the default finder answers for this host: a shell that does not exist is a skip', () => {
+    const t = fakeT();
+    assert.strictEqual(probe.skipIfNoShell(t, MISSING), true);
+    assert.deepStrictEqual(t.skips, [`${MISSING} is not installed`]);
+  });
+});
+
 describe('platformSkip: a host fact no switch changes', () => {
   test('returns the reason and announces it once, without the GSD_REQUIRE_BASH_TOOLS hint', () => {
     const calls = [];

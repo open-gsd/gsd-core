@@ -1932,7 +1932,7 @@ describe('K. Removed hostBehaviors.reviewerCli alias (#2801)', () => {
     // this, a code can be added or renamed with no test noticing.
     assert.deepEqual(
       Object.keys(REVIEWER_WARNING).sort(),
-      ['REMOVED_HOST_BEHAVIOR', 'UNKNOWN_HOST_BEHAVIOR', 'UNKNOWN_REVIEWER_FIELD'],
+      ['IGNORED_HOST_BEHAVIOR', 'REMOVED_HOST_BEHAVIOR', 'UNKNOWN_HOST_BEHAVIOR', 'UNKNOWN_REVIEWER_FIELD'],
     );
     assert.equal(Object.isFrozen(REVIEWER_WARNING), true, 'the code enum must be frozen');
     assert.equal(REMOVED_REVIEWER_CLI_FIELD, 'runtime.hostBehaviors.reviewerCli');
@@ -2233,6 +2233,17 @@ describe('L. Closed hostBehaviors vocabulary (#2801)', () => {
         `a declared key must be silent regardless of value, got value ${JSON.stringify(value)}`,
       );
     }
+  });
+
+  test('theDeprecatedHyphenNameAgentBodyKeyIsAcceptedIgnoredAndSaidOnce', () => {
+    // #6054: every installed agent body names commands in the runtime form now.
+    const cap = JSON.parse(fs.readFileSync(path.join(ROOT, 'capabilities', 'claude', 'capability.json'), 'utf8'));
+    cap.runtime.hostBehaviors.hyphenNameAgentBody = true;
+    const records = collectReviewerWarningRecords(cap);
+    assert.deepEqual(records.map((record) => [record.code, record.field]),
+      [[REVIEWER_WARNING.IGNORED_HOST_BEHAVIOR, 'runtime.hostBehaviors.hyphenNameAgentBody']]);
+    assert.ok(DEPRECATED_HOST_BEHAVIORS.has('hyphenNameAgentBody'));
+    assert.deepEqual(validateCapability(cap, cap.id), [], 'a warning, never a validation error');
   });
 
   test('theRemovedSkipCompactAgentsKeyDrawsTheGenericUnknownNotice', () => {

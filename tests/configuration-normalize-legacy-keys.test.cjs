@@ -113,6 +113,21 @@ describe('#3648 normalizeLegacyKeys block 5 — a non-object `git` section block
   });
 });
 
+describe('normalizeLegacyKeys block 4 — depth to granularity (#5681)', () => {
+  // An unknown depth is kept as given. A name every object inherits is one: read
+  // straight from the table it would yield Object.prototype's member.
+  for (const [depth, want] of [
+    ['quick', 'coarse'], ['standard', 'standard'], ['comprehensive', 'fine'],
+    ['bogus', 'bogus'], ['constructor', 'constructor'], ['toString', 'toString'], ['__proto__', '__proto__'],
+  ]) {
+    test(`depth "${depth}" becomes granularity "${want}"`, () => {
+      const { parsed, normalizations } = normalizeLegacyKeys({ depth });
+      assert.deepStrictEqual(parsed, { granularity: want });
+      assert.deepStrictEqual(normalizations, [{ from: 'depth', to: 'granularity', value: want }]);
+    });
+  }
+});
+
 describe('#3648 normalizeLegacyKeys block 5 — property: hoist or refuse, never corrupt', () => {
   test('across arbitrary `git` values the two outcomes are exhaustive and exclusive', () => {
     fc.assert(

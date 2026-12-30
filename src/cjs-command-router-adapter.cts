@@ -49,7 +49,8 @@ interface RouteCjsCommandFamilyOptions {
   // enum value as second arg. io.cts's error() already accepts (msg, reason?);
   // the prior one-arg signature was narrower than the runtime contract.
   error: (message: string, reason?: string) => void;
-  cwd?: string;
+  /** #7891: the project folder of the command; it owns the audit opt-in and the trail. */
+  cwd: string;
   raw?: boolean;
 }
 
@@ -62,8 +63,11 @@ interface RouteHubCommandFamilyOptions {
   unsupported?: Record<string, string>;
   unknownMessage: (subcommand: string, available: string[]) => string;
   error: (message: string, reason?: string) => void;
-  cwd?: string;
+  /** #7891: the project folder of the command; it owns the audit opt-in and the trail. */
+  cwd: string;
   raw?: boolean;
+  /** #7891: the words the audit record holds, when `args.slice(2)` is not all of them. */
+  recordedArgs?: string[];
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -80,7 +84,8 @@ function routeCjsCommandFamily({
   raw,
 }: RouteCjsCommandFamilyOptions): void {
   routeHubCommandFamily({
-    family: '__legacy_cjs_family__',
+    // #7891: the audit record names the command by this family.
+    family: args[0],
     args,
     subcommands,
     handlers,
@@ -111,6 +116,7 @@ function routeHubCommandFamily({
   error,
   cwd,
   raw,
+  recordedArgs,
 }: RouteHubCommandFamilyOptions): void {
   const subcommand = args[1] || defaultSubcommand;
 
@@ -158,7 +164,7 @@ function routeHubCommandFamily({
   const result = hub.dispatch({
     family,
     subcommand,
-    args: args.slice(2),
+    args: recordedArgs ?? args.slice(2),
     cwd,
     raw,
   });
@@ -191,11 +197,11 @@ function routeHubCommandFamily({
     error((result as { reason: string }).reason);
     return;
   }
-  if (result.kind === ERROR_KINDS.VerificationStatusInvalid) {
-    // #5118: the Result carries the VerificationStatusError's own message and
+  if (result.kind === ERROR_KINDS.VerificationStatusInvalid || result.kind === ERROR_KINDS.LockUnavailable) {
+    // #5118, #7517: the Result carries the thrown error's own message and
     // reason — the error owns its ERROR_REASON; nothing here restates it.
-    const invalid = result as { message: string; reason: string };
-    error(invalid.message, invalid.reason);
+    const typed = result as { message: string; reason: string };
+    error(typed.message, typed.reason);
     return;
   }
   error((result as { message: string }).message);

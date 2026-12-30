@@ -22,6 +22,7 @@ interface RouteEvalCommandOptions {
 function routeEvalCommand({ evalMod, args, cwd, raw, error }: RouteEvalCommandOptions): void {
   routeCjsCommandFamily({
     args,
+    cwd,
     subcommands: EVAL_SUBCOMMANDS,
     unsupported: {},
     error,

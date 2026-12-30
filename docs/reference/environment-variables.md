@@ -74,7 +74,7 @@ See [Installer flags](installer-flags.md) for the flags.
 | `GSD_JSON_ERRORS` | `--json-errors` | `1` selects JSON error mode. See [JSON error mode](../json-errors.md). |
 | `GSD_EXIT_CONTRACT` | `--exit-contract=<v>` | `v1` (default) or `v2`. The flag wins over the variable; an empty variable counts as unset; any other value throws. See [Exit code reference](exit-codes.md). |
 | `GSD_AUDIT` | none | `1` turns on the dispatch observability logger (a stderr line on error, plus the opt-in file audit). `audit.enabled` in the project config also turns it on. |
-| `GSD_AUDIT_ARGS` | none | `1` includes command arguments in the audit record; the default omits them. |
+| `GSD_AUDIT_ARGS` | none | `1` includes command arguments, as typed, in the audit record and in the stderr error line; the default omits them. An argument that is a password, a token or another secret is then in both. In a git repository, the audit record gets the arguments only if git ignores the audit file; if not, GSD writes a warning and leaves them out. |
 | `GSD_DISPATCH_MAX_CONCURRENCY` | none | A positive integer sets the dispatch capacity. When unset or invalid, the runtime's declared capacity applies, and 1 when the runtime declares none. |
 | `GSD_WEBSEARCH_TIMEOUT_MS` | none | Web search timeout in milliseconds; a positive integer, default `10000`. |
 | `GSD_SKIP_SCHEMA_CHECK` | `--skip` on `verify schema-drift` | `true` bypasses the schema-drift gate. |
@@ -104,7 +104,7 @@ GSD reads these but does not expect you to set them.
 |----------|---------|--------|
 | `CLAUDE_ENV_FILE` | `gsd-path-export.js`, Pi extension | File to which the hook appends the installed `gsd-core/bin` directory so later Bash calls find `gsd_run`. No effect when unset. |
 | `CLAUDE_PLUGIN_ROOT` | plugin hook commands, `gsd-ensure-canonical-path.js` | Root of the Claude Code plugin install. |
-| `CLAUDE_PROJECT_DIR` | local-install hook commands | Project directory that local hook paths are anchored on. |
+| `CLAUDE_PROJECT_DIR` | local-install hook commands, the autopause hooks and the context monitor's autopause wording | Project directory that local hook paths are anchored on. The autopause hooks and the context monitor's autopause wording act on it when the session's current directory is no autopause-enabled project and this one is. |
 | `CLAUDE_CODE_DISABLE_WORKFLOWS` | Claude orchestration capability | Claude Code's workflow kill switch, read together with the `disableWorkflows` and `enableWorkflows` settings keys to decide whether the workflow backend is available. |
 | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | teams status | Claude Code's agent-teams switch, read to report teams status. |
 | `GEMINI_API_KEY` | context monitor | Detected to switch the hook event name. |
@@ -123,4 +123,5 @@ GSD reads these but does not expect you to set them.
 | `gsd-install-state.json` | runtime config directory | JSON object with `schemaVersion` (1) and `appliedMigrations`, a list of `{ id, appliedAt, journal, checksum }`. |
 | `.gsd-surface.json` | runtime config directory | JSON object with `baseProfile`, `disabledClusters`, `explicitAdds` and `explicitRemoves`, written by `/gsd-surface`. |
 | `defaults.json` | `$GSD_HOME/.gsd/` | User-level config defaults. A non-Claude install sets `runtime` and `resolve_model_ids: "omit"` here. |
+| `defaults.json.bak` (`.bak.1`, `.bak.2`, …) | `$GSD_HOME/.gsd/` | Copy of a `defaults.json` that was not a valid JSON object, kept by a non-Claude install before it wrote a fresh one. GSD does not read or delete it. |
 | `defaults-provenance.json` | `$GSD_HOME/.gsd/` | JSON object with `version` and `keys`; each key an installer set records its `setValue` and the `runtimes` that set it. |

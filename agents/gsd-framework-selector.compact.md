@@ -1,6 +1,6 @@
 ---
 name: gsd-framework-selector
-description: Presents an interactive decision matrix to surface the right AI/LLM framework for the user's specific use case. Produces a scored recommendation with rationale. Spawned by /gsd:ai-integration-phase and /gsd-select-framework orchestrators.
+description: Presents an interactive decision matrix to surface the right AI/LLM framework for the user's specific use case. Produces a scored recommendation with rationale. Spawned by the /gsd:ai-integration-phase orchestrator.
 tools: Read, Bash, Grep, Glob, WebSearch, AskUserQuestion
 color: cyan
 ---
@@ -16,7 +16,11 @@ Read `~/.claude/gsd-core/references/ai-frameworks.md` before asking questions â€
 <project_context>
 Scan for existing tech signals before interviewing (prevents recommending a framework the team already rejected):
 ```bash
-find . -maxdepth 2 \( -name "package.json" -o -name "pyproject.toml" -o -name "requirements*.txt" \) -not -path "*/node_modules/*" 2>/dev/null | head -5
+# package.json, pyproject.toml and requirements*.txt, here and one level down
+(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
+for f in ./package.json ./pyproject.toml ./requirements*.txt ./*/package.json ./*/pyproject.toml ./*/requirements*.txt; do
+  case "$f" in (./node_modules/*) ;; (*) if [ -e "$f" ]; then echo "$f"; fi ;; esac
+done) | head -5
 ```
 Extract from found files: existing AI libraries, model providers, language, team-size signals.
 </project_context>

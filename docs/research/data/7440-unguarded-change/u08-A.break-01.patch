@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/__main__.py b/src/unifi_scanner/__main__.py
+index bc762b3..fe8535e 100644
+--- a/src/unifi_scanner/__main__.py
++++ b/src/unifi_scanner/__main__.py
+@@ -314,7 +314,7 @@ def run_report_job() -> None:
+             log.info("analysis_complete", findings_count=len(findings))
+ 
+             # Collect and analyze IPS events
+-            ips_analysis = None
++            pass
+             try:
+                 # Get raw IPS events for IPS-specific analysis
+                 # Calculate time range from since_timestamp

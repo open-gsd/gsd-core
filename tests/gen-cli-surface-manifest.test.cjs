@@ -12,7 +12,7 @@ const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { GENERATOR_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { CLI_SURFACE, UNDECLARED_VERBS, specFor } = require('../gsd-core/bin/lib/cli-surface.cjs');
+const { CLI_SURFACE, specFor } = require('../gsd-core/bin/lib/cli-surface.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'gen-cli-surface-manifest.cjs');
@@ -79,9 +79,16 @@ describe('gen-cli-surface-manifest.cjs --check / --write', () => {
     }
   });
 
-  test('T-M6: undeclared equals the sorted UNDECLARED_VERBS', () => {
+  test('T-M6: declared inputs, call-site flags and open fields have keys of their own', () => {
     const manifest = JSON.parse(fs.readFileSync(COMMITTED, 'utf8'));
-    assert.deepEqual(manifest.undeclared, [...UNDECLARED_VERBS].sort());
+    for (const entry of manifest.verbs) {
+      const spec = specFor(entry.verb);
+      const required = [...(spec.requiredFlags ?? [])].sort().map((flag) => [flag]);
+      assert.deepEqual(entry.needs, [...required, ...(spec.needs ?? [])], entry.verb);
+      assert.deepEqual(entry.callSiteFlags ?? [], [...(spec.callSiteFlags ?? [])], entry.verb);
+      assert.equal(entry.openFields ?? false, spec.openFields ?? false, entry.verb);
+    }
+    assert.equal(Object.hasOwn(manifest, 'undeclared'), false);
   });
 
   test('T-M7: an unknown argument exits 2', () => {
@@ -136,6 +143,15 @@ describe('gen-cli-surface-manifest.cjs compiled-artifact freshness', () => {
 
   test('T-M12: the real compiled registry and seam are fresh in this checkout', () => {
     assert.equal(staleCompileProblem(), null);
+  });
+
+  test('#7854: every compiled module the manifest reads is checked against its source', () => {
+    const { COMPILED_PAIRS } = require('../scripts/gen-cli-surface-manifest.cjs');
+    assert.deepEqual(COMPILED_PAIRS.map((p) => `${path.basename(p.source)} ${path.basename(p.compiled)}`).sort(), [
+      'cli-surface.cts cli-surface.cjs',
+      'command-aliases.cts command-aliases.cjs',
+      'command-arg-projection.cts command-arg-projection.cjs',
+    ]);
   });
 
   test('T-M13: duplicate aliases collapse to one sorted entry per canonical', () => {

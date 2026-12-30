@@ -16,4 +16,5 @@ module.exports = [
   'explore-command',
   'plan-checker-coupling',
   'edge-probe-spec-phase-contract',
+  'verifier-nyquist-after-gaps', // #7233
 ];

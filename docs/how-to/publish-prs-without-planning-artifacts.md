@@ -41,6 +41,9 @@ PR branch — `STATE.md` and `ROADMAP.md` included, not only the per-phase artif
 own `.planning/` is the one of the directory the command runs for. A `.planning/` directory of
 another project in the same repository counts as ordinary files.
 
+A top-level `pr_strict: true` also selects strict mode, but this check reads only the nested key, so
+use the `Mode:` line of the run to see the result.
+
 ## 3. Do the work normally
 
 Nothing about the phase loop changes. `/gsd-plan-phase` and `/gsd-execute-phase` commit planning
@@ -86,7 +89,7 @@ project's own `.planning/` that survived into the branch, and it must be `0`. `a
 | Summary line | Meaning | What to do |
 |---|---|---|
 | `Mode: strict` … `forbidden 0` | The guarantee held. | Push the `-pr` branch. |
-| `Mode: default` | `planning.pr_strict` did not resolve to `true`. | Re-run step 2; the key is read from the project's `.planning/config.json`, so check you are in the right project root. |
+| `Mode: default` | Neither `planning.pr_strict` nor a top-level `pr_strict` resolved to `true`. | Re-run step 2; the key is read from the project's `.planning/config.json`, so check you are in the right project root. |
 | `forbidden` greater than `0` | The filter did not remove everything it promised. | Do **not** push. This is a bug — report it with the listed paths. |
 | `Conflict outside the .planning/ filter` | A real content conflict between your commits and the target branch. | Resolve it on your working branch, then re-run `/gsd-pr-branch`. |
 | `Working tree has uncommitted changes` | Step 4's precondition failed. | Commit or stash, then re-run. |
