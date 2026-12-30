@@ -4,7 +4,7 @@
 - **Date:** 2026-12-30
 - **Issue:** [#7874](https://github.com/open-gsd/gsd-core/issues/7874), part 1 of epic [#7855](https://github.com/open-gsd/gsd-core/issues/7855)
 - **Supersedes:** nothing.
-- **Amends:** [ADR-4909](4909-shipped-surface-contract-seam.md) — the shell that ADR-4909 checks moves into verbs, and rule R4 then reads each block on its own; [ADR-4908](4908-project-context.md) — the launcher, and no longer the pasted snippet, applies the tool resolution order of its section 5
+- **Amends:** [ADR-4909](4909-shipped-surface-contract-seam.md) — the shell that ADR-4909 checks moves into verbs, and rule R4 then reads each block on its own; [ADR-4908](4908-project-context.md) — the PATH hook and the installer, and no longer the pasted snippet, decide which install runs (its section 5)
 - **Constrained by:** [ADR-3473](3473-enforcement-by-construction.md) (one owner, failure is a value), [ADR-5057](5057-one-owner-per-workflow-verdict.md) (gate verdicts), [ADR-7241](7241-phase-resolution-owner.md) (phase resolution)
 
 A workflow starts a run with one verb. The verb reads the arguments, checks them, and writes a run record to disk. Each later step passes only the run id. Gates and scans are verbs that return a typed verdict. A shipped shell block calls one verb and reads its output.
@@ -41,14 +41,16 @@ One store stays where it is: `src/quick-batch.cts` owns `BATCH.json` ([ADR-1239]
 
 | Verb | Effect |
 |---|---|
-| `run start <workflow> --stdin` | Reads the arguments from standard input, checks them, writes the record, and prints the run id and the values. |
+| `run start <workflow> --stdin`, or `--args-file <path>` | Reads the arguments, checks them, writes the record, and prints the run id and the values. |
 | `run get --run <id> [<key>]` | Prints one value, or all values. |
 | `run set --run <id> --key <key> --value <value>` | Stores a value that a step decided. The grammar declares the key and its permitted values. |
 | `run resume-command --run <id>` | Prints the command that continues this run, in the form of the runtime. |
 | `run list` | Prints the open runs. |
 | `run end --run <id>` | Ends the run and removes its files (D5). |
 
-1. **Arguments are data.** A workflow passes them in a quoted heredoc, as `quick-batch parse-args --stdin` does today. The module splits them itself. No shell expands them.
+1. **Arguments are data.** The module splits them itself, and no shell expands them. A workflow passes them in one of two ways:
+   - A quoted heredoc. Its end line has a part that the model chooses new for each call and that does not occur in the text. A fixed end line, as `quick-batch parse-args --stdin` has today, lets a text that contains it run commands.
+   - A file in `runs/` that the model writes with its file tool. The verb reads the file and removes it. This way needs no heredoc, so it also works where the runtime refuses one.
 2. **The grammar is a typed table with one entry for each workflow.** Each flag declares its type, its default, its conflicts, and `onResume: 'keep' | 'drop'`. The type makes `onResume` mandatory, so a new flag without it does not compile.
 3. **A wrong argument stops the run before a record exists.** This applies to an unknown flag, a flag without a value, and a conflict. A workflow that takes free text declares it, and the text is kept as it is.
 4. **A failure is a value with a reason.** The reasons are a closed list, for example `unknown_flag`, `run_not_found` and `phase_moved`.
@@ -58,10 +60,14 @@ One store stays where it is: `src/quick-batch.cts` owns `BATCH.json` ([ADR-1239]
 
 | `run start` gets | Result |
 |---|---|
-| `--run <id>`, and the record exists | The same run continues under the same id. Its wave manifests and ledgers stay valid. Flags with `onResume: 'drop'` are removed from the record. |
-| `--run <id>` and a flag that differs from the record | Refused with `resume_conflict`. Nothing changes. |
-| `--run <id>`, and no record exists, for example on another machine | A new run starts from the arguments of the command. The output says that the old record was not found. |
+| `--run <id>`, and the record exists | The same run continues under the same id. Its wave manifests and ledgers stay valid. |
+| `--run <id>`, and the workflow, the phase or a kept flag differs from the record | Refused with `resume_conflict`. Nothing changes. |
+| `--run <id>`, and the record cannot be used (unknown schema, tracked by git, a link, a wrong value) | Refused with the reason. Nothing changes. |
+| `--run <id>`, no record exists, and an open run of the same workflow and phase exists | Refused with `run_not_found`. The message names the open run. |
+| `--run <id>`, and neither exists, for example on another machine | A new run starts from the arguments of the command. The output says that the old record was not found. |
 | no `--run`, and an open run of the same workflow and phase exists | A new run starts. The output names the open run and its resume command. |
+
+A flag with `onResume: 'drop'` applies to one start only. The stored value is removed first, so a new value in the command is accepted and is not a conflict.
 
 **How other verbs use the id.** `--run <id>` is a global flag of the CLI, beside `--ws`. The dispatcher reads the workstream from the record, so a verb with `--run` acts on the workstream of the run. `--ws` with a different workstream is refused. R3b accepts `--run` as a forwarded workstream.
 
@@ -79,7 +85,7 @@ One store stays where it is: `src/quick-batch.cts` owns `BATCH.json` ([ADR-1239]
 **Files in `runs/` are not trusted.** A model can edit `.planning/`, and a repository can bring files with it.
 
 1. An id must match `<workflow>-<random>`, with a known workflow and a fixed set of characters, before it becomes part of a path.
-2. A symbolic link is refused, for the folder and for each file. A file that git tracks is refused, because GSD never commits one. `run list` and `run start` do not show its content.
+2. A symbolic link is refused, for the folder and for each file. A file that git tracks is refused, because GSD never commits one. Git is asked in the real folder of the file, so a planning store in a repository of its own gives the right answer. `run list` and `run start` do not show its content.
 3. Each read checks every value against the grammar again. The wave manifest and the ledger have a schema too.
 4. A worktree path in a wave manifest must be a linked worktree of this repository, as git lists it, and its branch must be the branch of that worktree. If not, the cleanup leaves the entry alone and reports it.
 
@@ -101,11 +107,11 @@ Step 2 is necessary. An executor in a linked worktree with a committed `.plannin
 | `runs/<id>.plan-<plan>.<checkout>.json` | The ledger of one plan in one checkout: the commit before it started and its start time (#6216, #5212) | the executor of that plan |
 
 1. Each file has one writer, so parallel executors do not wait for each other.
-2. The ledger moves out of `.git/worktrees/`. `<checkout>` is a short hash of the worktree path. A continuation in the same checkout reads the ledger and does not reset it. A retry in a fresh worktree gets a new ledger, as today, so the commits of other plans are not counted.
+2. The ledger moves out of `.git/worktrees/`. `<checkout>` is a short hash of the worktree path. A continuation reads the ledger and does not reset it. If the continuation runs in a fresh worktree, the dispatch prompt says so, and the verb copies the ledger of the earlier checkout. A retry gets a new ledger, so the commits of other plans are not counted.
 3. The guards of the executor only check, and they fail closed. They repair nothing.
 4. If the ledger cannot be written, the verb gives the reason `ledger_unwritable`. The executor contract then takes the base commit from the dispatch prompt, and says so in the summary.
 5. `worktree record-agent` and `worktree cleanup-wave` keep `--manifest <path>`. They also take `--run <id> --wave <n>`.
-6. **Retention.** `run end` removes the record and its files. It refuses while a wave manifest names a worktree that still exists. An interrupted run keeps its files until it is resumed or ended. `run start` removes a run that did not change for 30 days and owns no existing worktree, in the folder in which it writes. No other event removes a run.
+6. **Retention.** `run end` removes the record and its files. It refuses while a wave manifest names a worktree or a branch that still exists. `run start` removes a run that did not change for 30 days, in the folder in which it writes, but keeps each run whose manifest names an existing worktree or branch. No other event removes a run.
 
 ### D6. Gates and scans
 
@@ -117,12 +123,14 @@ The exit status follows the verdict through `src/gate-exit.cts`. In the `check` 
 
 1. `gsd_run` is one plain command in a shipped block. No block contains the resolver.
 2. On Claude Code, the PATH hook supplies `gsd_run`. On a runtime without such a hook, the installer writes the full path of the launcher into the installed text.
-3. **The launcher keeps the resolution order of ADR-4908, section 5.** The PATH hook knows only its own install, so a global launcher can be the one that starts. It applies the order, checks the identity of the install that it finds, and runs the tools of that install. The parity test with `resolveProjectContext` moves from the snippet to the launcher.
+3. **A launcher runs only the tools beside it**, as `gsd-core/bin/gsd_run` does today. It does not search from the current directory. If it did, the allow rule would run the tools of any repository that a session enters. The text of an install and its tools therefore always have the same version. The install is chosen once:
+   - On Claude Code, at the start of the session. The PATH hook looks at the project folder of the session, which the user has trusted, in the order of ADR-4908, section 5. If an install of the project exists, a global hook adds nothing.
+   - On the other runtimes, by the installer, through the full path.
 4. The launcher keeps the exit status and runs a verb once. It reports a verb that the installed version does not have.
-5. **A second launcher, `gsd_exec`, runs commands of the caller.** `gsd_run run-with-timeout 5 -- <command>` runs any command today, so an allow rule for `gsd_run` would allow every command. `gsd_run` and `gsd-tools` refuse such a verb and name `gsd_exec`.
+5. **A second launcher, `gsd_exec`, runs commands of the caller.** `gsd_run run-with-timeout 5 -- <command>` runs any command today, so an allow rule for `gsd_run` would allow every command. `gsd_run` and `gsd-tools` refuse such a verb and name `gsd_exec`. `gsd_exec` has an entry file of its own. No flag and no environment variable makes `gsd_run` accept such a verb.
 6. A verb belongs to `gsd_exec` when one of these is true:
    - It runs a command that comes from its arguments, from standard input, or from a file that a model can edit without a prompt.
-   - It installs, updates, trusts or enables executable code. `capability install --yes` is an example: the flag is the consent, and a model can write the flag.
+   - It installs, updates or trusts executable code: `capability install`, `capability update` and `capability trust`. There the flag `--yes` is the consent, and a model can write the flag. `capability enable` and `capability set` stay with `gsd_run`, because they act on code that the user has accepted.
 7. Each verb declares its launcher in the CLI surface registry. The type makes the field mandatory, so a new verb without it does not compile.
 8. The installer adds `Bash(gsd_run *)` and `Bash(gsd-tools *)` for Claude Code. It adds no rule for `gsd_exec`.
 
@@ -158,7 +166,7 @@ A shipped shell block calls at most one GSD verb. The extractor of ADR-4909 gets
 | 3 | [#7876](https://github.com/open-gsd/gsd-core/issues/7876) | a failed call never reads as a setting |
 | 4 | [#7877](https://github.com/open-gsd/gsd-core/issues/7877) | the owner and its verbs (D1 to D4), with the first six workflows |
 | 5 | [#7879](https://github.com/open-gsd/gsd-core/issues/7879), then [#7880](https://github.com/open-gsd/gsd-core/issues/7880), then [#7881](https://github.com/open-gsd/gsd-core/issues/7881) | execute-phase, its wave manifest, its gates |
-| 5 | [#7882](https://github.com/open-gsd/gsd-core/issues/7882) | the executor guards and the plan ledger |
+| 5 | [#7882](https://github.com/open-gsd/gsd-core/issues/7882), after #7879 | the executor guards and the plan ledger; the executor gets the run id from execute-phase |
 | 5 | [#7878](https://github.com/open-gsd/gsd-core/issues/7878), [#7883](https://github.com/open-gsd/gsd-core/issues/7883), [#7885](https://github.com/open-gsd/gsd-core/issues/7885), [#7886](https://github.com/open-gsd/gsd-core/issues/7886), [#7887](https://github.com/open-gsd/gsd-core/issues/7887), [#7888](https://github.com/open-gsd/gsd-core/issues/7888), [#7889](https://github.com/open-gsd/gsd-core/issues/7889) | the other groups of workflows, agents and commands |
 | 5 | [#7884](https://github.com/open-gsd/gsd-core/issues/7884), after #7879 | the planning workflows |
 | 6 | [#7890](https://github.com/open-gsd/gsd-core/issues/7890) | the shared references; the last copies are deleted |
@@ -178,14 +186,14 @@ A shipped shell block calls at most one GSD verb. The extractor of ADR-4909 gets
 - A continued run keeps its id, its manifests and its ledgers.
 - An argument that was ignored before can now stop a command with a message.
 - A project gets the folder `.planning/runs/`. It is local to the machine and never committed.
-- A user who copied `gsd_run run-with-timeout` must use `gsd_exec`. The message says so. The same applies to `capability install` and to the verbs like it.
+- A user who copied `gsd_run run-with-timeout` must use `gsd_exec`. The message says so. The same applies to `capability install`, `update` and `trust`. The documentation changes with #7875.
 
 ## Known limits
 
 - The model must still copy the run id. A wrong id stops the step with `run_not_found`.
 - The Claude Code documentation does not say if an allow rule matches a command with a heredoc. #7877 measures it. If it does not match, `run start` causes one prompt for each run.
-- Claude Code refused some heredocs in isolated worktrees (#6216). Only the workflow that starts a run needs one. An agent in an isolated worktree gets the run id in its prompt and starts no run.
-- The resolution order prefers an install in the project. With the allow rule, a project that brings its own GSD install runs it without a prompt. Claude Code asks the user to trust a folder before it uses the settings and hooks of that folder. The allow rule relies on that same decision.
+- Claude Code refused some heredocs in isolated worktrees (#6216). `run start` then takes the arguments from a file.
+- An install in the project folder of the session runs without a prompt. Claude Code asks the user to trust that folder before it uses the folder's settings and hooks. The allow rule relies on that same decision.
 - It is not proven that a full launcher path works on each runtime and on Windows. #7875 proves it for each runtime before it deletes the resolver.
 - R10 reads shell. It does not judge instructions in prose.
 
