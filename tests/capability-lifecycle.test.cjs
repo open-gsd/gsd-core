@@ -598,7 +598,7 @@ test('upgrade, project scope: a source other than the accepted one asks, and not
   assert.deepStrictEqual([treeOf(dir), treeOf(home)], before);
 });
 
-// Control.
+// The status is a control. The source of the next record is not.
 test('upgrade, project scope: the accepted source is updated without a question', async () => {
   const { dir, home } = await accepted();
 

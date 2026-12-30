@@ -67,7 +67,9 @@ const trustMod = require('./capability-trust.cjs') as {
   signatureForManifest: (manifest: Record<string, unknown>, stagedDir?: string) => string;
 };
 const consentMod = require('./capability-consent.cjs') as {
-  recordProjectConsent: (args: { gsdHome?: string; projectRoot: string; id: string; integrity: string; disclosureSignature: string; contentHash: string; reviewerHost?: string }) => void;
+  recordProjectConsent: (args: { gsdHome?: string; projectRoot: string; id: string; integrity: string; disclosureSignature: string; contentHash: string; reviewerHost?: string; source?: string }) => void;
+  /** The source that the record of exactly this bundle names, or undefined. */
+  readConsentedSource: (args: { gsdHome?: string; projectRoot: string; id: string; contentHash: string }) => string | undefined;
   revokeProjectConsent: (args: { gsdHome?: string; projectRoot: string; id: string }) => void;
   /** #1459 CB-1/CB-2: recompute the full-bundle content hash (the consent security binding). */
   bundleContentHash: (capDir: string) => string;
@@ -289,6 +291,21 @@ function consentedBundle(opts: Pick<LifecycleOptions, 'runtimeDir' | 'consentSto
     });
   } catch {
     return false; // a bundle that cannot be hashed matches no record
+  }
+}
+
+/** The source that the user accepted with the bundle at `bundleDir`, or undefined. */
+function acceptedSource(opts: Pick<LifecycleOptions, 'runtimeDir' | 'consentStoreDir'>, id: string, bundleDir: string): string | undefined {
+  if (!opts.consentStoreDir) return undefined;
+  try {
+    return consentMod.readConsentedSource({
+      gsdHome: opts.consentStoreDir,
+      projectRoot: projectRootMod.consentProjectRoot(opts.runtimeDir),
+      id,
+      contentHash: consentMod.bundleContentHash(bundleDir),
+    });
+  } catch {
+    return undefined; // a bundle that cannot be hashed matches no record
   }
 }
 
@@ -1146,7 +1163,7 @@ function resolveReviewerEgressHost(
   }
 }
 
-function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: string, manifest: Record<string, unknown>): void {
+function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: string, manifest: Record<string, unknown>, source: string): void {
   // #1459 IC-07: a project-scope op WITHOUT a consent store cannot bind — warn (then nothing to do).
   if (!shouldBindConsent(opts)) {
     warnIfConsentSkipped(opts, id);
@@ -1168,6 +1185,7 @@ function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: strin
       // without this the user consents to "wherever that key points" — a promise the bundle hash
       // cannot keep. Phase 5b re-resolves and compares at invocation (rule 4).
       reviewerHost: resolveReviewerEgressHost(opts, manifest),
+      source,
     });
   } catch (err) {
     // #1459 IC-05/WIN-2: a consent-store write failure (read-only/UNC/NFS store) must NOT turn an
@@ -1378,7 +1396,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
       // executable) records a user consent in the user-owned consent store AFTER the ledger commit,
       // bound to integrity + disclosure signature. Without this record the loader leaves the project
       // overlay inactive — closing the repo-plantable-ledger bypass. Global scope records nothing.
-      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', manifest);
+      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', manifest, resolved.source);
     } catch (err) {
       // Swap/commit failed; the intent remains for reconcile to roll back.
       return { status: 'blocked', id: resolved.id, blockReasons: [(err as Error).message] };
@@ -1407,6 +1425,9 @@ interface UpgradeResult {
   blockReasons?: string[];
   blockCodes?: string[];
   requiresConsent?: boolean;
+  /** For an `aborted` update of a project: its source, and whether the user accepted that source. */
+  source?: string;
+  sourceAccepted?: boolean;
 }
 
 /**
@@ -1514,18 +1535,24 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       return { status: 'blocked', disclosure: verdict.disclosure, blockReasons: verdict.blockReasons };
     }
 
-    // Re-consent when the executable surface set changed between versions. In a project the bundle on
-    // disk can be from the repository, so an unchanged set counts only with the consent of this
-    // machine to that bundle. A version without an executable surface asks nothing, as at install.
+    // Re-consent when the executable surface set changed between versions. In a project the bundle and
+    // the source that the ledger names can be from the repository. So an unchanged set counts only with
+    // the consent of this machine to that bundle from this source. A version without an executable
+    // surface asks nothing, as at install.
     const finalDir = capDir(runtimeDir, resolved.id);
     const oldManifest = readManifest(finalDir) ?? {};
     const oldDisclosure = trustMod.discloseExecutableSurfaces(oldManifest);
     const changed = trustMod.executableSetChanged(oldDisclosure, verdict.disclosure);
     const asks = isProjectScope(opts.scope)
-      ? verdict.requiresConsent && (changed || !consentedBundle(opts, resolved.id, finalDir))
+      ? verdict.requiresConsent && (changed || acceptedSource(opts, resolved.id, finalDir) !== resolved.source)
       : changed;
     if (asks && !consentGranted) {
-      return { status: 'aborted', disclosure: verdict.disclosure, requiresConsent: true };
+      return {
+        status: 'aborted', disclosure: verdict.disclosure, requiresConsent: true,
+        ...(isProjectScope(opts.scope)
+          ? { source: resolved.source, sourceAccepted: acceptedSource(opts, resolved.id, finalDir) === resolved.source }
+          : {}),
+      };
     }
 
     const files = sharedFiles ?? [];
@@ -1573,7 +1600,7 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       committed = true;
       // #1459: re-record the project consent for the UPGRADED bundle (new integrity + signature) so
       // the loader re-activates exactly the new version on THIS machine. Global scope records nothing.
-      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', newManifest);
+      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', newManifest, resolved.source);
     } catch (err) {
       // Swap/commit failed mid-flight; the intent remains in the ledger so reconcile can recover.
       return { status: 'blocked', id: resolved.id, blockReasons: [(err as Error).message] };

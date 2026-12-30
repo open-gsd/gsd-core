@@ -326,6 +326,8 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         requiresConsent: r.requiresConsent ?? null,
         blockReasons: r.blockReasons ?? null,
         disclosure: r.disclosure ? trust.summarizeDisclosure(r.disclosure) : null,
+        // #7875: the ledger names the source, so it goes out through the filter.
+        ...(r.source === undefined ? {} : { source: printableArg(r.source), sourceAccepted: r.sourceAccepted }),
       };
     };
     if (all) {
@@ -362,6 +364,9 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         // requiresConsent flag so it never falls through to the generic blocked arm.
         error(
           [`capability update for "${id}" needs your consent to its executable surface:`]
+            .concat(r.source === undefined ? [] : [
+              `  source: ${r.source}${r.sourceAccepted ? '' : ' (not a source that you accepted on this machine)'}`,
+            ])
             .concat((r.disclosure || []).map((l) => '  ' + l))
             .concat(['Re-run with --yes to grant consent and update.'])
             .join('\n'),
@@ -629,7 +634,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         return {
           id: r.id, scope: r.scope, projectRoot: r.projectRoot,
           integrity: r.integrity, disclosureSignature: r.disclosureSignature, contentHash: r.contentHash,
-          consentedAt: r.consentedAt,
+          consentedAt: r.consentedAt, source: r.source,
         };
       });
       output(rows, raw || flags.json);

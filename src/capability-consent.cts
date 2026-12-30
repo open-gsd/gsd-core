@@ -155,6 +155,11 @@ interface ConsentRecord {
    * re-resolves and compares at invocation, which is where D5 rule 4 puts the check.
    */
   reviewerHost?: string;
+  /**
+   * The source of the bundle that the user accepted (#7875). Optional, as `reviewerHost`: a record
+   * without it stays valid, and nothing is asked at load. An update of a project compares it.
+   */
+  source?: string;
 }
 
 interface ConsentStore {
@@ -612,6 +617,7 @@ function isValidConsentRecord(rec: unknown): rec is ConsentRecord {
   // Optional (see ConsentRecord.reviewerHost): absent is valid and is the common case. Present but
   // non-string is a corrupt record — reject rather than silently comparing against a non-host.
   if (r['reviewerHost'] !== undefined && typeof r['reviewerHost'] !== 'string') return false;
+  if (r['source'] !== undefined && typeof r['source'] !== 'string') return false;
   return true;
 }
 
@@ -856,8 +862,9 @@ function recordProjectConsent(args: {
   disclosureSignature: string;
   contentHash: string;
   reviewerHost?: string;
+  source?: string;
 }): void {
-  const { gsdHome, projectRoot, id, integrity, disclosureSignature, contentHash, reviewerHost } = args;
+  const { gsdHome, projectRoot, id, integrity, disclosureSignature, contentHash, reviewerHost, source } = args;
   if (isUnsafeCapabilityId(id)) {
     throw new Error(
       `Invalid capability id "${String(id)}": must match /^[a-z][a-z0-9-]*$/ (kebab-case, lowercase). ` +
@@ -905,6 +912,7 @@ function recordProjectConsent(args: {
       // Written only when the capability actually declares an egress destination, so a spawn lane
       // or a non-lane capability keeps a byte-identical record shape.
       ...(typeof reviewerHost === 'string' && reviewerHost ? { reviewerHost } : {}),
+      ...(typeof source === 'string' && source ? { source } : {}),
     };
     writeConsentStore(gsdHome, store);
   } finally {
@@ -981,6 +989,21 @@ function readConsentedReviewerHost(args: {
 }
 
 /**
+ * The source that the record of exactly this bundle names, or `undefined`: no record, a record of
+ * another bundle, or a record without a source. Non-throwing, as `readConsentedReviewerHost`.
+ */
+function readConsentedSource(args: {
+  gsdHome?: string;
+  projectRoot: string;
+  id: string;
+  contentHash: string;
+}): string | undefined {
+  const { gsdHome, projectRoot, id, contentHash } = args;
+  if (!hasProjectConsent({ gsdHome, projectRoot, id, contentHash })) return undefined;
+  return readConsentStore(gsdHome).records[consentKey(realpathProject(projectRoot), id)]?.source;
+}
+
+/**
  * #1459 finding 2 (round 6): TEST-ONLY — override the cumulative bundle entry-count cap and return a
  * restore() that resets it to the production default. Lets a test prove the streaming walk fails closed
  * at the bound without planting 100k real files. Never called by production code.
@@ -1000,6 +1023,7 @@ export = {
   bundleContentHash,
   readConsentStore,
   readConsentedReviewerHost,
+  readConsentedSource,
   hasProjectConsent,
   recordProjectConsent,
   revokeProjectConsent,
