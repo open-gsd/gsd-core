@@ -236,6 +236,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 MVP_FLAG_ARG=""
 if [[ "$GSD_ARGS" =~ (^|[[:space:]])--mvp([[:space:]]|$) ]]; then MVP_FLAG_ARG="--cli-flag"; fi
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 MVP_MODE=$(gsd_run query phase.mvp-mode ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" $MVP_FLAG_ARG --pick active)
 ```
 
@@ -606,6 +607,7 @@ Read the ephemeral auto-chain flag:
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 AUTO_CHAIN=$(gsd_run query check auto-mode --pick auto_chain_active ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
 AUTO_CHAIN="${AUTO_CHAIN:-false}"
 ```

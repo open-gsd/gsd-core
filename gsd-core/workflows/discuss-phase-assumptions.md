@@ -714,6 +714,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 3. Read consolidated auto-mode (`active` = chain flag OR user preference):
    ```bash
    : "${GSD_WS?}"
+   command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
    AUTO_MODE=$(gsd_run query check auto-mode --pick active ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
    AUTO_MODE="${AUTO_MODE:-false}"
    ```
