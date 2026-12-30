@@ -1032,5 +1032,6 @@ artifacts the host writes itself: `/gsd-quick` writes `CONTEXT.md` only with `--
 is `always` or the consumer's own. So a step at an `always` cell that consumes `CONTEXT.md` is a
 validation error in quick, unless an `always` step before it produces it. This replaces D5's sentence
 that a consumer whose producer only runs under an optional mode must degrade gracefully. A
-consumer must still degrade gracefully when a producer that satisfies it leaves no artifact: its own
-`when` is false, it self-gates ([ADR-894](894-capability-declaration-format.md)), or it errors.
+consumer must still degrade gracefully when a producer that satisfies it leaves no artifact: it is
+not active (its own `when` is false, its capability is off, or its `pointFrom` does not match), it
+self-gates ([ADR-894](894-capability-declaration-format.md)), or it errors.
