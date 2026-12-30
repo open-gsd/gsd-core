@@ -55,6 +55,33 @@ host.
 Set `cwd` to the project whose `.planning/` you want GSD to manage — the server
 resolves state paths against it.
 
+### A planning store outside the project
+
+`.planning` can be a link to a folder outside the project, for example a
+planning repository of its own. The three tools use that folder only when the
+server configuration names it in `GSD_MCP_PLANNING_STORE`:
+
+```json
+{
+  "gsd": {
+    "command": "npx",
+    "args": ["-y", "@opengsd/gsd-core", "gsd-mcp-server"],
+    "cwd": "/abs/path/to/your/project",
+    "env": { "GSD_MCP_PLANNING_STORE": "/abs/path/to/your/planning-store" }
+  }
+}
+```
+
+The value must be the full path of the folder that `.planning` links to. A
+relative path, a parent folder and a folder in the store do not count. Put the
+setting in the server configuration, and then start the server again. If your
+host uses a different key for environment variables, use that key.
+
+Without the setting, each of the three tools returns a tool error that names
+the variable. The `gsd-tools` command line does not read the variable. A
+`.planning` folder in the project, or a link to a folder in the project, needs
+no setting.
+
 ### OpenCode / Kilo entry shape
 
 OpenCode (and Kilo, which shares OpenCode's config schema) use a
@@ -170,6 +197,12 @@ rather than a real marker.
   path relative to `cwd` such as `.planning/STATE.md`. Absolute paths elsewhere,
   `..` segments and symlinks that leave `.planning/` are rejected. An ENOENT means
   the file inside `.planning/` does not exist yet.
+- **A tool says that the `.planning` folder is a link to a folder outside the
+  project** — set `GSD_MCP_PLANNING_STORE` as
+  [A planning store outside the project](#a-planning-store-outside-the-project)
+  shows. If the variable is set, make sure that it is the full path of the folder
+  that `.planning` links to, and that the folder is there. Then start the server
+  again.
 - **The host lists no GSD tools** — confirm the server starts in isolation:
   `npx @opengsd/gsd-core gsd-mcp-server` then send an `initialize` request on
   stdin; it writes a `protocolVersion` response and exits on EOF.
