@@ -524,8 +524,7 @@ describe('#7875 each place that a shipped text uses is still written', () => {
   test('a planning folder that is a link to a planning store is written', { skip: POSIX_ONLY }, () => {
     const box = sandbox();
     const store = path.join(box.outside, 'store');
-    fs.cpSync(path.join(box.cwd, '.planning'), store, { recursive: true });
-    cleanup(path.join(box.cwd, '.planning'));
+    fs.renameSync(path.join(box.cwd, '.planning'), store);
     fs.symlinkSync(store, path.join(box.cwd, '.planning'));
     assertRan(box, ['write-profile', '--input', 'analysis.json', '--output', '.planning/profile.md']);
     assert.ok(fs.existsSync(path.join(store, 'profile.md')));

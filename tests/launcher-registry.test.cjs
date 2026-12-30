@@ -150,6 +150,7 @@ const PROCESS_STARTERS = {
   'src/watched-git.cts': ['git'],
   'src/worktree-base-ref.cts': ['git'],
   'src/worktree-safety.cts': ['git'],
+  'src/write-target.cts': ['git'], // ls-files, for a linked .planning
 };
 
 const SEAM_STARTERS = new Set(['execGit', 'execNpm', 'execTool', 'execArgvQuarantined', 'probeTty', 'dispatchGsdCommand']);
