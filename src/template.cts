@@ -276,13 +276,14 @@ function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | unde
   const fullContent = `---\n${reconstructFrontmatter(frontmatterObj as FrontmatterFields)}\n---\n\n${body}\n`;
   const outPath = path.join(cwd, phaseInfo.directory, fileName);
 
-  if (tryWithinRoot(fileName, path.join(cwd, phaseInfo.directory)) === null) {
-    error(`Template file is not in the phase folder: ${JSON.stringify(fileName)}`, ERROR_REASON.USAGE);
+  if (fs.existsSync(outPath)) {
+    output({ error: 'File already exists', path: toPosixPath(path.relative(cwd, outPath)) }, raw, undefined);
     return;
   }
 
-  if (fs.existsSync(outPath)) {
-    output({ error: 'File already exists', path: toPosixPath(path.relative(cwd, outPath)) }, raw, undefined);
+  // existsSync is false for a link that leads nowhere: the write must not follow it out of the phase folder.
+  if (tryWithinRoot(fileName, path.join(cwd, phaseInfo.directory)) === null) {
+    error(`The template file does not resolve to a file in the phase folder: ${JSON.stringify(fileName)}`, ERROR_REASON.USAGE);
     return;
   }
 
