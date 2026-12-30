@@ -203,6 +203,8 @@ describe('slurm-adapter as a real process, because a refusal must come before th
         const blocks = text.split('```').filter((block) => block.includes('slurm-adapter.cjs submit'));
         assert.strictEqual(blocks.length, 1, 'one submit command in the fragment');
         const words = blocks[0].match(/"[^"]{0,200}"|'[^']{0,200}'|[^\s"']{1,200}/g);
+        // In double quotes the shell would run `$(...)` of the command when the job is submitted.
+        assert.match(words[words.indexOf('--verify') + 1], /^'.*'$/, 'the --verify command is in single quotes');
         const given = words.slice(words.indexOf('submit') + 1, words.indexOf('--')).map((word, i, all) => {
             const bare = word.replace(/^["']|["']$/g, '');
             if (all[i - 1] === '--expected') {
