@@ -60,7 +60,7 @@ printf 'npx-cwd=%s\\n' "$(pwd -P)" >> "$STUB_LOG"
 function runStep(t, { scope = 'GLOBAL', tag = 'latest', npmRc = 0, installerRc = 0 } = {}) {
   const box = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-update-step-')));
   t.after(() => cleanup(box));
-  const [bin, project, tmp] = ['bin', 'project', 'tmp'].map((name) => {
+  const [bin, project] = ['bin', 'project'].map((name) => {
     const dir = path.join(box, name);
     fs.mkdirSync(dir);
     return dir;
@@ -77,7 +77,6 @@ function runStep(t, { scope = 'GLOBAL', tag = 'latest', npmRc = 0, installerRc =
       env: {
         ...process.env,
         PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-        TMPDIR: tmp,
         STUB_LOG: log,
         NPM_RC: String(npmRc),
         INSTALLER_RC: String(installerRc),
@@ -93,7 +92,9 @@ function runStep(t, { scope = 'GLOBAL', tag = 'latest', npmRc = 0, installerRc =
     const at = line.indexOf('=');
     if (at !== -1) seen[line.slice(0, at)] = line.slice(at + 1);
   }
-  return { status: result.exitCode, seen, project, left: fs.readdirSync(tmp) };
+  // `mktemp -d` does not use TMPDIR on macOS, so the folder of npm itself is examined.
+  const left = seen['npm-cwd'] !== undefined && fs.existsSync(seen['npm-cwd']);
+  return { status: result.exitCode, seen, project, left };
 }
 
 for (const [scope, flag, tag] of [['GLOBAL', '--global', 'latest'], ['LOCAL', '--local', 'next']]) {
@@ -107,7 +108,7 @@ for (const [scope, flag, tag] of [['GLOBAL', '--global', 'latest'], ['LOCAL', '-
     assert.equal(seen['npm-stdin-bytes'], '0');
     assert.equal(seen['installer-cwd'], project);
     assert.equal(seen['installer-args'], `--claude ${flag}`);
-    assert.deepEqual(left, [], 'the folder is removed');
+    assert.equal(left, false, 'the folder is removed');
   });
 }
 
@@ -115,14 +116,14 @@ test('run_update keeps the status of a failed npm, runs no installer and removes
   const { status, seen, left } = runStep(t, { npmRc: 7 });
   assert.equal(status, 7);
   assert.equal(seen['installer-args'], undefined);
-  assert.deepEqual(left, []);
+  assert.equal(left, false);
 });
 
 test('run_update keeps the status of a failed installer and removes the folder', { skip }, (t) => {
   const { status, seen, left } = runStep(t, { installerRc: 9 });
   assert.equal(status, 9);
   assert.equal(seen['installer-args'], '--claude --global');
-  assert.deepEqual(left, []);
+  assert.equal(left, false);
 });
 
 test('run_update starts nothing for an unknown install type', { skip }, (t) => {
