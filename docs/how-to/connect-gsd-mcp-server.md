@@ -83,6 +83,11 @@ The two state tools check `<cwd>/.planning`. `gsd_invoke_command` checks the
 project folder that the command line finds. That folder can be above `cwd`, or
 it can be the main checkout of a linked worktree.
 
+A `gsd_invoke_command` call can name the project folder with `--project-dir` in
+`args`. Then the tool checks the `.planning` folder of that project, and the
+command uses that folder. Give the flag one time, before a bare `--`. A
+relative path starts at `cwd`.
+
 Without the setting, each of the three tools returns a tool error that names
 the variable. The `gsd-tools` command line does not read the variable. A
 `.planning` folder in the project, or a link to a folder in the project, needs
@@ -208,10 +213,11 @@ rather than a real marker.
   submodule and a `--separate-git-dir` checkout are not affected. Make sure that
   git is installed and that the server can find it on `PATH`. Also run
   `git status` in that folder, which must succeed. Then try again.
-- **`gsd_invoke_command` says that a call must not give `--cwd` or
-  `--project-dir`** — remove the flag from `family`, `subcommand` and `args`.
-  The server uses its own project folder. To manage a different project, set
-  `cwd` in the server configuration.
+- **`gsd_invoke_command` says that a call must not give `--cwd`** — remove the
+  flag from the call. To name a project folder, use `--project-dir`.
+- **`gsd_invoke_command` gives a message about `--project-dir`** — give the flag
+  in `args`, not as `family` or `subcommand`. Give it one time, with a value,
+  and before a bare `--`.
 - **`command not found: gsd-mcp-server`** — invoke via `npx` as shown above, or
   install the package globally first (`npm i -g @opengsd/gsd-core`).
 - **`gsd_read_state` / `gsd_write_state` fail with a "state path must be inside
