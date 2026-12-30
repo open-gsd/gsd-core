@@ -4,12 +4,9 @@
 // PATH of every later Bash tool call in this Claude Code session (#5465). Each such hook of a
 // session chooses the same install (#7875).
 //
-// Why a hook: the resolver snippet (gsd-core/workflows/_runtime-launcher.snippet.sh) persists its
-// PATH export through $CLAUDE_ENV_FILE, but Claude Code provides that variable only to SessionStart,
-// Setup, CwdChanged and FileChanged hooks, never to a workflow Bash block. So the write never fired
-// and a later block that called `gsd_run` without re-including the resolver got "command not found"
-// (hidden by `2>/dev/null || echo <fallback>`). This hook writes the same line from the one place
-// the variable exists. The snippet's in-block write stays for users who export it themselves.
+// Why a hook: a shipped Bash block calls `gsd_run` as one plain command (ADR-7874 D7), so the
+// session needs it on PATH. Claude Code provides $CLAUDE_ENV_FILE only to SessionStart, Setup,
+// CwdChanged and FileChanged hooks, never to a workflow Bash block.
 //
 // Fail-open and side-effect-minimal by design: it only ever appends one line to the file Claude Code
 // hands to SessionStart hooks, only for a directory that contains an installed `gsd_run`, and any
@@ -93,8 +90,7 @@ function chooseInstall({ projectDir, configDir, hookDir }) {
 
 /**
  * The directory as the bash that sources $CLAUDE_ENV_FILE spells it. On Windows the env file is
- * sourced by Git Bash, where `:` separates PATH entries and a drive letter is `/c/...`, which is
- * also what the resolver snippet writes (it derives the directory from bash's `$GSD_TOOLS`). A
+ * sourced by Git Bash, where `:` separates PATH entries and a drive letter is `/c/...`. A
  * native `C:\Users\x\...` would split at the colon and never resolve.
  */
 function shellPath(dir, platform = process.platform) {
@@ -104,7 +100,7 @@ function shellPath(dir, platform = process.platform) {
   return m ? `/${m[1].toLowerCase()}/${rest}` : dir.replace(/\\/g, '/');
 }
 
-/** The exact line the resolver snippet writes: `export PATH='<dir>':"$PATH"` with `'` escaped. */
+/** The line this hook writes: `export PATH='<dir>':"$PATH"` with `'` escaped. */
 function exportLine(binDir, platform = process.platform) {
   return `export PATH='${shellPath(binDir, platform).replace(/'/g, "'\\''")}':"$PATH"`;
 }

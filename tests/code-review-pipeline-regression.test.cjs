@@ -3940,8 +3940,8 @@ describe('#3861 round 1 — the tests must run what BASH would run', () => {
       if (withFix) fs.writeFileSync(path.join(dir, '01-REVIEW-FIX.md'), '## Fixed Issues\n\n### CR-01: a thing\n');
       if (withIterFix) fs.writeFileSync(path.join(dir, '01-REVIEW-FIX.iter2.md'), '## Fixed Issues\n\n### CR-01: a thing\n');
       const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-      const cut = fence.indexOf('_GSD_SHIM_NAME=');
-      assert.ok(cut > 0, 'the disposition block must still open with its guard, then the shim');
+      const cut = fence.indexOf('# Built before the command');
+      assert.ok(cut > 0, 'the disposition block must still open with its guard, then the reconcile command');
       const script = 'set -euo pipefail\n' + fence.slice(0, cut) + '\nprintf "PROCEEDED\\n"\n';
       const res = runHook('-c', [script], {
         interpreter: 'bash',
@@ -4975,16 +4975,6 @@ describe('#5640 helper modules resolve from the installed runtime', { skip: !HAS
     before_(t);
     {
       const r = runBlock(resolverFor(RESOLVER_SITES[1]), { RUNTIME_DIR: path.join(installHome, '.claude') });
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout, installedLib());
-    }
-  });
-
-  test('GSD_TOOLS set in the block is the first candidate (#5640)', (t) => {
-    before_(t);
-    {
-      const tools = path.join(installHome, '.claude', 'gsd-core', 'bin', 'gsd-tools.cjs');
-      const r = runBlock(resolverFor(RESOLVER_SITES[0]), { GSD_TOOLS: tools });
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout, installedLib());
     }

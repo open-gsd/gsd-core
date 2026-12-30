@@ -14079,7 +14079,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // (several bypass the per-runtime converters — that is how the leak
       // survived the per-emitter fixes; the agent .tomls are generated later
       // and prefix themselves), and before the scan below, which stays as the
-      // verification backstop. The `_GSD_RUNTIME_ROOT`/`$PREFERRED_CONFIG_DIR`
+      // verification backstop. The `$PREFERRED_CONFIG_DIR`
       // fallback chains and prose `.claude` mentions carry no `@~/` prefix and
       // are deliberately untouched, as is CHANGELOG.md.
       // #5954: the first writeManifest above hashed these files BEFORE the two rewrites below changed

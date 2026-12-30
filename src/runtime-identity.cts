@@ -8,33 +8,16 @@
  * output is success-shaped either way, so 43 phase directories went missing
  * with no warning.
  *
- * That collision is now prevented in the resolver rather than detected here:
- * the launcher's PATH branch resolves `gsd_run`, which only this package
- * publishes and which self-locates to its sibling shim, so a foreign binary is
- * unreachable from PATH. The path-based branches — a project-local install, a
- * runtime config directory — have no such structural guarantee: they trust
- * their configured location. #3841 closes that remaining route by making the
- * launcher preamble PROBE the resolved tool once, before any verb runs, and
- * warn when it cannot prove it is this package. This module backs both the
- * `runtime-identity` verb the preamble calls and the vocabulary that gate
- * reports in (`IDENTITY_STATUS`).
- *
- * The rollout is warn-then-fail (the #3146 maintainer ruling): the preamble
- * prints one actionable line and proceeds. It cannot hard-fail yet because
- * `no_identity_verb` does not distinguish a foreign package from an
- * `@opengsd/gsd-core` older than the verb — and during rollout the old-version
- * case is the common one, so a hard failure would stop working installs.
+ * A shipped block calls `gsd_run`, which only this package publishes and which
+ * runs the tools beside it (ADR-7874 D7), so a foreign binary is not on that
+ * route. This module backs the `runtime-identity` verb and the vocabulary of
+ * its verdict (`IDENTITY_STATUS`), for a user who checks an install.
  *
  * Parsing is deliberately STRICT. The whole value of the check is telling "us"
  * from "not us"; a lenient parse that accepts the predecessor's usage text as
  * close-enough would reproduce the exact silent success #3129 already produced.
  * Liberality is spent on visibility instead — distinct reason codes, each
  * naming what actually happened.
- *
- * The classifier and the shell preamble are held in agreement by a
- * cross-surface parity test (#3841): both read stdout only and must reach the
- * same verdict for the same payload, or the preamble's warning and this
- * module's diagnostic would silently diverge on the same input.
  */
 
 import { packageName } from './package-identity.cjs';
@@ -59,12 +42,11 @@ export type IdentityReason =
   | 'probe_failed';
 
 /**
- * The two-valued status the launcher preamble exports as `GSD_IDENTITY_STATUS`
- * (#3841). Frozen so it is a VALUE a test can assert on: CONTRIBUTING forbids
- * proving the gate fired by matching its human-readable warning prose.
+ * The two-valued status of an identity verdict (#3841). Frozen so it is a VALUE a
+ * test can assert on: CONTRIBUTING forbids proving a gate fired by matching its
+ * human-readable warning prose.
  *
- * Two values, not five: the shell has no use for the distinction between
- * `no_identity_verb` and `unparseable` — it either holds proof or it does not.
+ * Two values, not five: a caller either holds proof or it does not.
  * The five-way {@link IdentityReason} stays the diagnostic vocabulary;
  * {@link statusForVerdict} is the only bridge between them.
  */
@@ -77,7 +59,7 @@ export const IDENTITY_STATUS = Object.freeze({
 export type IdentityStatus = (typeof IDENTITY_STATUS)[keyof typeof IDENTITY_STATUS];
 
 /**
- * The exact byte prefix the preamble anchors its `case` pattern to.
+ * The exact byte prefix of a genuine `--raw` payload.
  *
  * ANCHORED, never a substring search. `JSON.stringify` emits keys in insertion
  * order and `buildIdentityPayload` inserts `packageName` first, so a genuine
@@ -85,12 +67,8 @@ export type IdentityStatus = (typeof IDENTITY_STATUS)[keyof typeof IDENTITY_STAT
  * decoy `{"packageName":"get-shit-done-cc","note":"@opengsd/gsd-core"}`, which
  * is exactly the shape a colliding package could publish.
  *
- * The preamble anchors at BOTH ends: its `case` pattern is this prefix, then
- * anything, then a literal `}`, so a truncated payload fails too. That is safe
- * for any future additive field — a JSON object's own closing brace is always
- * the last character, whatever the last value's type. It also pairs the literal
- * `{` for the raw-text brace guards the preamble is inlined into (#3841); the
- * pairing is a consequence of the stronger check, not the reason for it.
+ * A shell `case` check anchors at BOTH ends: this prefix, then anything, then a
+ * literal `}`, so a truncated payload fails too.
  */
 export const IDENTITY_RAW_PREFIX = `{"packageName":"${EXPECTED_PACKAGE_NAME}"`;
 
@@ -171,10 +149,8 @@ export function classifyIdentityProbe(
   // prints a usage screen and exits 1, and that is "something else answered",
   // not a parse problem -- but it used to run FIRST, so it also caught a tool
   // that had already proved its identity and merely exited non-zero afterwards.
-  // The shell preamble this module speaks for reads stdout ONLY (its command
-  // substitution discards the status), so the two surfaces disagreed on exactly
-  // that input: shell `ok`, classifier `no_identity_verb`. Measured against the
-  // real snippet, not inferred. Since this classifier is the engine for the
+  // A shell command substitution reads stdout ONLY and discards the status, so a
+  // payload on stdout is what proves identity. Since this classifier is the engine for the
   // announced hard-fail phase, such an install would have flipped from verified
   // to refused at rollout, in the phase where that stops the run.
   //
@@ -190,7 +166,7 @@ export function classifyIdentityProbe(
       const version = typeof record.version === 'string' ? record.version : undefined;
       if (actual !== expected) return { reason: 'identity_mismatch', expected, actual, version };
 
-      // ANCHOR PARITY (#3841). The shell preamble cannot parse JSON: it matches
+      // ANCHOR PARITY (#3841). A shell check cannot parse JSON: it matches
       // a `case` pattern anchored at the START of stdout, so a payload only
       // verifies there when it begins at the first byte and serializes
       // `packageName` first. A purely structural parse would accept
@@ -265,7 +241,7 @@ export function buildIdentityPayload(deps: PayloadDeps = {}): IdentityPayload {
   return { packageName: readName(), version: readVersion() };
 }
 
-/** Render a verdict as the one-line actionable warning the preamble prints. */
+/** Render a verdict as the one-line actionable warning for the caller to print. */
 export function explainVerdict(verdict: IdentityVerdict, resolvedPath: string): string {
   const head = `WARNING: "${resolvedPath}" did not report a ${verdict.expected} identity.`;
   const why: Record<IdentityReason, string> = {
@@ -287,8 +263,7 @@ export function explainVerdict(verdict: IdentityVerdict, resolvedPath: string): 
  * CLI arm for `gsd-tools runtime-identity`.
  *
  * Kept on the CJS fast path for the same reason as `current-timestamp`: it is a
- * pure local read, and the launcher preamble spawns it once per workflow run,
- * so SDK bridge startup would be a per-run tax on every workflow.
+ * pure local read, so SDK bridge startup would be a tax on each call.
  */
 export function cmdRuntimeIdentity(raw: boolean = false, deps: PayloadDeps = {}): void {
   const payload = buildIdentityPayload(deps);

@@ -82,9 +82,8 @@ QUICK_BATCH_PARSE_RC=$?
 QUICK_BATCH_PARSE=$(cat "$QUICK_BATCH_PARSE_FILE"); rm -f "$QUICK_BATCH_PARSE_FILE"
 ```
 
-(`gsd_run` is defined by the workflow's own preamble; this parse happens
-INSIDE the workflow's Step 1, not before it, because the shim is not yet in
-scope at this point in the command file. See `gsd-core/workflows/quick-batch.md`
+(This parse happens
+INSIDE the workflow's Step 1, not before it. See `gsd-core/workflows/quick-batch.md`
 Step 1 for the literal invocation.)
 
 **If the parse fails** (`$QUICK_BATCH_PARSE_RC != 0`, for example because `--discuss`

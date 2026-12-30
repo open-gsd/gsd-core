@@ -736,13 +736,13 @@ describe('#7474: the Step 1 block binds VERIFIER beside the resolved gsd-tools.c
   }
 
   /**
-   * Lay out an install and run the block. `via` is how the resolver finds it: the runtime folder, or a symlinked
-   * `gsd_run` on PATH with a decoy verifier beside the link.
+   * Lay out an install and run the block with a symlinked `gsd_run` on PATH and a decoy verifier beside
+   * the link.
    */
-  function run(via, verifierShips) {
+  function run(verifierShips) {
     const dir = fs.realpathSync(createTempDir('gsd-7474-verifier-'));
     try {
-      const bin = path.join(dir, via === 'runtime' ? 'project' : 'package', 'gsd-core', 'bin');
+      const bin = path.join(dir, 'package', 'gsd-core', 'bin');
       fs.mkdirSync(bin, { recursive: true });
       const tools = path.join(bin, 'gsd-tools.cjs');
       fs.writeFileSync(tools, '#!/usr/bin/env node\nconsole.log(\'{"packageName":"@opengsd/gsd-core","version":"0.0.0"}\');\n');
@@ -753,16 +753,14 @@ describe('#7474: the Step 1 block binds VERIFIER beside the resolved gsd-tools.c
       const project = path.join(dir, 'project');
       fs.mkdirSync(pathDir, { recursive: true });
       fs.mkdirSync(project, { recursive: true });
-      if (via === 'path') {
-        fs.symlinkSync(tools, path.join(pathDir, 'gsd_run'));
-        fs.writeFileSync(path.join(pathDir, 'verify-reapply-patches.cjs'), '');
-      }
+      fs.symlinkSync(tools, path.join(pathDir, 'gsd_run'));
+      fs.writeFileSync(path.join(pathDir, 'verify-reapply-patches.cjs'), '');
       const patches = path.join(dir, 'config', 'gsd-local-patches');
       const res = runHook('-c', [verifierBlock()], {
         interpreter: 'bash',
         cwd: project,
         env: isolatedEnv({ home: dir, override: {
-          RUNTIME_DIR: project, PATCHES_DIR: patches, PATH: `${pathDir}${path.delimiter}${process.env.PATH}`,
+          PATCHES_DIR: patches, PATH: `${pathDir}${path.delimiter}${process.env.PATH}`,
         } }),
       });
       return { res, verifier, config: path.dirname(patches) };
@@ -771,21 +769,19 @@ describe('#7474: the Step 1 block binds VERIFIER beside the resolved gsd-tools.c
     }
   }
 
-  for (const via of ['runtime', 'path']) {
-    test(`the verifier beside gsd-tools.cjs is bound (found through the ${via})`, () => {
-      const { res, verifier, config } = run(via, true);
-      assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
-      assert.ok(splitLines(res.stdout).includes(`VERIFIER=${verifier}`), res.stdout);
-      assert.ok(splitLines(res.stdout).includes(`CONFIG_DIR=${config}`), res.stdout);
-    });
+  test('the verifier beside gsd-tools.cjs is bound', () => {
+    const { res, verifier, config } = run(true);
+    assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+    assert.ok(splitLines(res.stdout).includes(`VERIFIER=${verifier}`), res.stdout);
+    assert.ok(splitLines(res.stdout).includes(`CONFIG_DIR=${config}`), res.stdout);
+  });
 
-    test(`no verifier beside gsd-tools.cjs stops the run (found through the ${via})`, () => {
-      const { res } = run(via, false);
-      assert.equal(res.exitCode, 1, res.stdout);
-      assert.match(res.stderr, /ERROR: verify-reapply-patches\.cjs not found beside /);
-      assert.doesNotMatch(res.stdout, /^VERIFIER=/m);
-    });
-  }
+  test('no verifier beside gsd-tools.cjs stops the run', () => {
+    const { res } = run(false);
+    assert.equal(res.exitCode, 1, res.stdout);
+    assert.match(res.stderr, /ERROR: verify-reapply-patches\.cjs not found beside /);
+    assert.doesNotMatch(res.stdout, /^VERIFIER=/m);
+  });
 });
   });
 }

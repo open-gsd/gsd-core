@@ -48,7 +48,7 @@ function shippedBlock() {
 
 /**
  * Run the shipped block over `raw` (the report's bytes, or null for no report). With `normalizer`
- * false the library directory the block resolves through GSD_TOOLS holds a normalizer that throws
+ * false the library directory the block resolves through RUNTIME_DIR holds a normalizer that throws
  * on load, so the block takes its raw-report fallback. With `failingSed` a stand-in `sed` that
  * exits 1 comes first on PATH; the block calls `sed` for the escape only. With `halved` each doubled
  * backslash of the block arrives as one, as in Git Bash when a native Windows process starts it.
@@ -58,18 +58,18 @@ function runBlock(t, shell, raw, { normalizer = true, failingSed = false, halved
   t.after(() => cleanup(dir));
   const reportPath = path.join(dir, 'FALLOW.json');
   if (raw !== null) fs.writeFileSync(reportPath, raw);
-  let tools = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
+  let runtime = ROOT;
   if (!normalizer) {
-    fs.mkdirSync(path.join(dir, 'lib'));
-    fs.writeFileSync(path.join(dir, 'lib', 'fallow-runner.cjs'), "throw new Error('cannot load');\n");
-    tools = path.join(dir, 'gsd-tools.cjs');
+    const lib = path.join(dir, 'gsd-core', 'bin', 'lib');
+    fs.mkdirSync(lib, { recursive: true });
+    fs.writeFileSync(path.join(lib, 'fallow-runner.cjs'), "throw new Error('cannot load');\n");
+    runtime = dir;
   }
   const env = isolatedEnv({
     home: dir,
     override: {
       GSD_WS: '',
-      GSD_TOOLS: posix(tools),
-      RUNTIME_DIR: posix(dir),
+      RUNTIME_DIR: posix(runtime),
       PHASE_DIR: posix(dir),
       FALLOW_JSON_PATH: raw === null ? '' : posix(reportPath),
       // A UTF-8 locale, where BSD sed refuses a byte that is not UTF-8.

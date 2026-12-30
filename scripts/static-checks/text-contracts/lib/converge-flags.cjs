@@ -5,9 +5,9 @@
 const FORMERLY_HARDCODED_LANE_FLAGS = Object.freeze([
   '--codex', '--qwen', '--claude', '--opencode', '--ollama', '--lm-studio', '--llama-cpp',
 ]);
-// '--claude' is left out of the literal-absence guard: the runtime-launcher preamble legitimately
-// carries an unrelated `npx ... --claude --local` install-runtime flag, so a substring match would
-// false-positive against that, not against a re-added reviewer-flag list.
+// '--claude' is left out of the literal-absence guard: it is also an install-runtime flag
+// (`npx ... --claude --local`), so a substring match would not identify a re-added
+// reviewer-flag list.
 const ANTI_PARITY_LANE_FLAGS = Object.freeze(FORMERLY_HARDCODED_LANE_FLAGS.filter((flag) => flag !== '--claude'));
 const CONVERGENCE_CONTROLS = Object.freeze(['--all', '--text']);
 

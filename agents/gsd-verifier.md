@@ -79,11 +79,9 @@ At verification decision points, apply structured reasoning:
 At verification decision points, reference calibration examples:
 @~/.claude/gsd-core/references/few-shot-examples/verifier.md
 
-## Resolver Bootstrap (Every Mode)
+## The GSD CLI (Every Mode)
 
-`gsd_run` is used in initial and re-verification mode alike, so it is defined here, before Step 0, not inside a mode-specific step. Each Bash call is a fresh shell, so a `gsd_run` function defined in one call does not exist in the next: every Bash snippet below that calls `gsd_run` (in any step, in any mode) must begin with this resolver block in the same call. If `gsd-tools.cjs` cannot be found, never search the filesystem (no `find /`, no `find "$HOME"`): use the runtime config directory's `gsd-core/bin/gsd-tools.cjs` (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/gsd-tools.cjs` on Claude Code) or stop and report.
-
-@~/.claude/gsd-core/references/gsd-run-resolver.md
+Every step, in every mode, calls the CLI as `gsd_run`. If the shell does not find `gsd_run`, never search the filesystem (no `find /`, no `find "$HOME"`): stop and report.
 
 ## Step 0: Check for Previous Verification
 
@@ -669,7 +667,7 @@ With a null/absent mode this section is dormant.
 
 **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc.
 
-**#7233:** Run only when the final status (Step 9, after 9b) is `gaps_found`, before the fingerprint, with the resolver and `PHASE_DIR` in the same call: a later write to a covered VALIDATION.md makes the report `stale`. On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it; else set `nyquist_compliant: false` by hand first.
+**#7233:** Run only when the final status (Step 9, after 9b) is `gaps_found`, before the fingerprint, with `PHASE_DIR` in the same call: a later write to a covered VALIDATION.md makes the report `stale`. On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it; else set `nyquist_compliant: false` by hand first.
 
 ```bash
 [ -d "$PHASE_DIR" ] || { echo "ERROR: PHASE_DIR is not a directory" >&2; exit 1; }

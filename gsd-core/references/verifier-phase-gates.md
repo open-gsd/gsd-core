@@ -5,7 +5,7 @@
 > (#1892 / epic #1891 F7): decision-coverage validation (#2492), the test-quality audit,
 > and infrastructure-phase human-verification scoping (#2504) — plus the backstop-abstention
 > reporting contract (#3206). Run each gate at its named
-> agent step; `gsd_run` is the launcher shim defined in the agent's own Step 1 block.
+> agent step.
 
 ## verify_decisions — Decision Coverage Gate (run after Step 6, requirements coverage)
 

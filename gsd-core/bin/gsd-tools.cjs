@@ -1462,9 +1462,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     parseNamedArgsOrExit(args, specFor('runtime-identity'), error);
     // #3146: report this runtime's package identity so a shipped workflow can
     // tell whether it reached THIS package's gsd-tools or a colliding one.
-    // Kept on the CJS fast path for the same reason as current-timestamp — the
-    // launcher preamble spawns it once per workflow run, so SDK bridge startup
-    // would be a per-run tax on every workflow.
+    // Kept on the CJS fast path for the same reason as current-timestamp — a
+    // workflow calls it in a shell block, so SDK bridge startup would be a tax
+    // on each of those runs.
     runtimeIdentity.cmdRuntimeIdentity(raw);
   }
 

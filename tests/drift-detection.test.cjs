@@ -1021,7 +1021,6 @@ const { cleanup, readFileNormalized } = require('./helpers.cjs');
 const GATE_MD = path.join(
   __dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'codebase-drift-gate.md',
 );
-const SNIPPET_FILE = path.join(__dirname, '..', 'gsd-core', 'workflows', '_runtime-launcher.snippet.sh');
 
 // readFileNormalized() strips \r\n -> \n before bashBlock() slices a fence
 // out of the result and hands it to runHook('-c', ..., {interpreter:'bash'})
@@ -1074,42 +1073,17 @@ describe('bug #619 — codebase-drift-gate resolves gsd-tools via the runtime sh
     );
   });
 
-  test('exactly one canonical launcher preamble, in the drift-check block, before any launcher call (#619)', () => {
-    const content = readGate();
-    const snippet = readFileNormalized(SNIPPET_FILE).replace(/\n$/, '');
-
-    // Count canonical preamble occurrences across the whole file (parity: exactly one).
-    let count = 0;
-    let pos = 0;
-    for (;;) {
-      const idx = content.indexOf(snippet, pos);
-      if (idx === -1) break;
-      count++;
-      pos = idx + snippet.length;
-    }
-    assert.equal(count, 1, `expected exactly one canonical preamble; found ${count}`);
-
-    // The preamble must live in the first (drift-check) bash block, before the DRIFT call.
-    const block0 = bashBlock(content, 0);
-    assert.ok(block0.includes(snippet), 'the canonical preamble must be in the drift-check block');
-    assert.ok(
-      block0.indexOf(snippet) < block0.indexOf('gsd_run verify codebase-drift'),
-      'the preamble must precede the gsd_run drift call in the same block',
-    );
-
-    // The auto-remap block reuses gsd_run but must NOT carry its own preamble.
-    const content2 = content.slice(content.indexOf('AGENT_SKILLS_MAPPER'));
-    assert.ok(!content2.includes(snippet), 'the auto-remap block must not re-declare the preamble (single-preamble parity)');
-  });
-
   // ── Behavioral proof: the shim resolves on a shim-only topology ───────────
 
   test('shipped drift-check block runs the shim (gsd-tools.cjs), not skip, on a shim-only install (#619)', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-619-'));
     try {
-      // Shim-only topology: gsd-tools.cjs present under RUNTIME_DIR; no `gsd-tools` on PATH.
+      // Shim-only topology: the launcher and gsd-tools.cjs on PATH; no `gsd-tools` on PATH.
       const binDir = path.join(tmp, 'gsd-core', 'bin');
       fs.mkdirSync(binDir, { recursive: true });
+      const launcher = path.join(binDir, 'gsd_run');
+      fs.copyFileSync(path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd_run'), launcher);
+      fs.chmodSync(launcher, 0o755);
       fs.writeFileSync(
         path.join(binDir, 'gsd-tools.cjs'),
         'if (process.argv[2] === "verify" && process.argv[3] === "codebase-drift") {\n' +
@@ -1120,7 +1094,7 @@ describe('bug #619 — codebase-drift-gate resolves gsd-tools via the runtime sh
       const block = bashBlock(readGate(), 0) + '\nprintf "%s" "$DRIFT"\n';
       const shimResult = runHook('-c', [block], {
         interpreter: 'bash',
-        env: { ...process.env, RUNTIME_DIR: tmp, GSD_WS: '' },
+        env: { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH}`, GSD_WS: '' },
       });
       throwIfFailed(shimResult, 'bash -c <shim-only drift-check block>');
       const out = shimResult.stdout;

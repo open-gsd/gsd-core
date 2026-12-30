@@ -4478,8 +4478,7 @@ function readFrontmatter(mdPath) {
  * directly (e.g. ~/.cache/gsd update-check deletion, ~/.gsd/defaults.json
  * reads, stale-SDK npm subprocess writes to ~/.npm) from touching the real
  * HOME and polluting the test environment for other concurrently-running
- * test files (e.g. runtime-launcher-parity test (D) checks that
- * $HOME/.claude/gsd-core/bin/gsd-tools.cjs is absent).
+ * test files.
  *
  * GSD_SKIP_STALE_SDK_CHECK=1 is set to suppress the `npm ls -g` subprocess
  * that the installer spawns for global installs — that subprocess is slow,
@@ -5741,10 +5740,11 @@ describe('#4377 relative rewrites preserve every runtime launcher shell default'
   });
 
   test('all emitted runtime conversions leave ${VAR:-default} probes verbatim', () => {
-    const launcher = fs.readFileSync(
-      path.join(__dirname, '..', 'gsd-core', 'workflows', '_runtime-launcher.snippet.sh'),
-      'utf8',
-    );
+    const launcher = [
+      '_gsd_rt="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"',
+      '_gsd_pick "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib" "${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib"',
+      'KILO="${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}"',
+    ].join('\n');
     const defaults = [];
     for (let start = launcher.indexOf('${'); start !== -1; start = launcher.indexOf('${', start + 2)) {
       let depth = 1;
@@ -8764,17 +8764,17 @@ describe('install() global codex — @~/.claude include rewrite (#4667)', () => 
     assert4667.ok(!content.includes('@$HOME/.claude/'), 'no @$HOME/.claude include may survive');
   });
 
-  test('codex install keeps the _GSD_RUNTIME_ROOT .claude fallbacks (#4667)', () => {
+  test('codex install keeps the project-root .claude fallbacks (#4667)', () => {
     const workflowsDir = path4667.join(configDir, 'gsd-core', 'workflows');
     let fallbacks = 0;
     for (const file of fs4667.readdirSync(workflowsDir)) {
       if (!file.endsWith('.md')) continue;
       const content = fs4667.readFileSync(path4667.join(workflowsDir, file), 'utf8');
-      fallbacks += (content.match(/_GSD_RUNTIME_ROOT\}\/\.claude\//g) || []).length;
+      fallbacks += (content.match(/\$_gsd_rt\/\.claude\//g) || []).length;
     }
     assert4667.ok(
       fallbacks > 0,
-      'the _GSD_RUNTIME_ROOT .claude fallback chains must survive the rewrite (must-NOT-rewrite group)'
+      'the $_gsd_rt .claude fallback chains must survive the rewrite (must-NOT-rewrite group)'
     );
   });
 });

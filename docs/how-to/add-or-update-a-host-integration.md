@@ -187,23 +187,6 @@ upgrades (multi-event hook bus; negotiated `dispatch.background`) this PR adds.
 > Declaring an `agents` entry also takes effect on the **surface** path (`/gsd-surface` with `profile`, `enable`, `disable` or `reset`)
 > immediately, not only on install — the two paths are intentionally converged.
 
-## 8. Make the shell launcher find the host's install (#5169)
-
-The launcher's `_gsd_homes` candidate list is **generated** from each runtime's `configHome`
-descriptor, so a new runtime needs no launcher edit — only a regeneration:
-
-1. Declare `runtime.configHome` on the descriptor (`dot-home`, `dot-home-nested`, `xdg` or
-   `generic-agents-root`; `none` contributes nothing).
-2. Run `npm run build:lib && npm run gen:capability-registry && npm run sync:launcher`. The last step
-   rewrites `_gsd_homes` in `gsd-core/workflows/_runtime-launcher.snippet.sh` and the preamble in every
-   workflow and agent file that carries it.
-3. Commit the regenerated files. `tests/launcher-homes-derivation.test.cjs` fails if the snippet
-   differs from the descriptors, and it runs the real shell function against a fixture home for every
-   runtime to prove the launcher and the JS resolver pick the same install.
-
-If a runtime installs somewhere the descriptor cannot express, fix the descriptor; do not edit the
-snippet by hand — the next sync overwrites it.
-
 ---
 
 ## Related

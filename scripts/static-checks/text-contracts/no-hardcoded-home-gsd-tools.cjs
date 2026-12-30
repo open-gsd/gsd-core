@@ -9,7 +9,7 @@
 
 const SCAN_DIRS = ['agents', 'commands', 'gsd-core/references'];
 const WORKFLOWS = 'gsd-core/workflows';
-const PREAMBLE_SKIP = ['_GSD_SHIM_NAME', 'GSD_TOOLS=', '[ -f'];
+const PREAMBLE_SKIP = ['GSD_TOOLS=', '[ -f'];
 const SUFFIX_CHAR = /[.A-Za-z0-9_-]/;
 
 const isSpace = (ch) => ch !== undefined && /\s/.test(ch);

@@ -194,18 +194,8 @@ const ARGUMENT_CAPTURE_LINES = new Set([
 const WORKSTREAM_PROMPT_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
 
 /**
- * Is `line` one of the corpus's known sanctioned cross-file duplicates: the
- * canonical `gsd_run` launcher bootstrap preamble (see
- * `gsd-core/workflows/_runtime-launcher.snippet.sh`,
- * `tests/runtime-launcher-parity.test.cjs`), or one of the `KNOWN_BOILERPLATE_PREFIXES`
- * above?
- *
- * The launcher preamble's own guard mandates exactly one inlined copy in every
- * workflow/detail file that calls `gsd_run` — spine and detail both call it,
- * so both legitimately carry their own copy. That is sanctioned
- * cross-file duplication, not something the disjointness check should ever
- * flag, so it is filtered out wherever this module compares lines across a
- * spine/detail pair.
+ * Is `line` one of the corpus's known sanctioned cross-file duplicates: a workstream
+ * guard line or one of the `KNOWN_BOILERPLATE_PREFIXES` above?
  *
  * @param {string} line
  * @returns {boolean}
@@ -214,7 +204,6 @@ function isKnownSanctionedBoilerplate(line) {
   // #6053: the workstream guard line and its declared sentence are needed in the spine and in each detail part,
   // and every agent prompt names the workstream with the same line.
   if (line === WORKSTREAM_GUARD || line === WORKSTREAM_SENTENCE || line === WORKSTREAM_PROMPT_LINE) return true;
-  if (line.startsWith('_GSD_SHIM_NAME="gsd-tools.cjs";')) return true;
   if (ARGUMENT_CAPTURE_LINES.has(line)) return true;
   return KNOWN_BOILERPLATE_PREFIXES.some((prefix) => line.startsWith(prefix));
 }

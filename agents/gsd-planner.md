@@ -573,8 +573,6 @@ TDD plans target ~40% context (lower than standard 50%). The RED→GREEN→REFAC
 <step name="load_project_state" priority="first">
 Load planning context:
 
-@~/.claude/gsd-core/references/gsd-run-resolver.md
-
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 Set `PHASE` to your prompt's phase number (`^[A-Za-z0-9][A-Za-z0-9._-]*$` only).
 ```bash

@@ -115,10 +115,9 @@ describe('the real tree', () => {
     assert.deepEqual(checker.scanRepo(ROOT), []);
   });
 
-  test('E3: nested workflows are scanned and the launcher snippet is not', () => {
+  test('E3: nested workflows are scanned', () => {
     const files = checker.workflowFiles(ROOT).map((f) => path.relative(ROOT, f).split(path.sep).join('/'));
     assert.ok(files.includes('gsd-core/workflows/quick.md'));
     assert.ok(files.includes('gsd-core/workflows/execute-phase/steps/sequential-root-pin.md'));
-    assert.equal(files.some((f) => f.endsWith('_runtime-launcher.snippet.sh')), false);
   });
 });

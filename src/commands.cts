@@ -4409,40 +4409,16 @@ function cmdCheckCommit(ctx: ProjectContext, raw: boolean): void {
 const COMMIT_DOCS_GUARD_MARKER = '# gsd-core:commit-docs-guard';
 
 /**
- * Locate `gsd-core/workflows/_runtime-launcher.snippet.sh` — the SAME
- * gsd-tools-resolution chain every shipped workflow/agent bash block uses
- * (scripts/sync-runtime-launcher.cjs) — by walking up from this module's own
- * compiled location rather than a fixed literal `../..` join, so the walk
- * tolerates the module living at a different depth under an alternate build
- * or bundling layout (same defensive shape as
- * runtime-artifact-layout.cts#findInstallSourceRoot).
- */
-function findRuntimeLauncherSnippet(): string {
-  let dir = __dirname;
-  for (let i = 0; i < 8; i++) {
-    const candidate = path.join(dir, 'workflows', '_runtime-launcher.snippet.sh');
-    if (fs.existsSync(candidate)) return candidate;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  throw new Error(`commit-docs-guard: could not locate workflows/_runtime-launcher.snippet.sh from ${__dirname}`);
-}
-
-/**
  * Build the literal `.git/hooks/pre-commit` content `commit-docs-guard enable`
- * writes. Reuses the canonical gsd_run resolution preamble byte-for-byte
- * (read from disk, never hand-copied — see findRuntimeLauncherSnippet) so this
- * hook resolves `gsd-tools` exactly the way every other shipped workflow bash
- * block does, and cannot drift from it.
+ * writes. Git runs the hook, so no PATH hook of a session supplies `gsd_run`:
+ * the hook names the launcher beside these tools by its full path (ADR-7874 D7).
  *
- * LF-only (#3588 A2): the snippet file and every literal line here are joined
- * with `\n`; platformWriteSync additionally normalizes CRLF→LF on write, so a
- * CRLF shebang — which is not executable under Git Bash — cannot reach disk.
+ * LF-only (#3588 A2): the lines are joined with `\n`; platformWriteSync
+ * additionally normalizes CRLF→LF on write, so a CRLF shebang — which is not
+ * executable under Git Bash — cannot reach disk.
  */
 function buildCommitDocsGuardHookScript(): string {
-  const snippetPath = findRuntimeLauncherSnippet();
-  const preamble = normalizeEol(fs.readFileSync(snippetPath, 'utf8')).replace(/\n+$/, '');
+  const launcher = toPosixPath(path.join(__dirname, '..', 'gsd_run'));
   const lines = [
     '#!/usr/bin/env bash',
     COMMIT_DOCS_GUARD_MARKER,
@@ -4453,9 +4429,10 @@ function buildCommitDocsGuardHookScript(): string {
     '# docs/how-to/keep-planning-docs-private.md.',
     'set -euo pipefail',
     '',
-    preamble,
+    `GSD_RUN='${launcher.replace(/'/g, `'\\''`)}'`,
+    '[ -f "$GSD_RUN" ] || { echo "ERROR: no GSD launcher at $GSD_RUN. Run \'gsd-tools commit-docs-guard enable\' again, or \'disable\'." >&2; exit 1; }',
     '',
-    'gsd_run check-commit --raw',
+    'sh "$GSD_RUN" check-commit --raw',
   ];
   return lines.join('\n') + '\n';
 }

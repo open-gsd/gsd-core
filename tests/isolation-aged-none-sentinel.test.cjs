@@ -28,6 +28,7 @@ const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const {
   SENTINEL_RELATIVE_PATH,
@@ -252,11 +253,8 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
   function record({ planId, value }) {
     const fences = partFences(/Part 2/);
     assert.equal(fences.length, 1, 'the record part is exactly one fence');
-    runBash('record', [launcher(), `plan_id='${planId}'`, `USE_WORKTREES_FOR_PLAN='${value}'`, 'PHASE_NUMBER=03', fences[0]].join('\n'), {});
+    runBash('record', [gsdRunPrelude(), `plan_id='${planId}'`, `USE_WORKTREES_FOR_PLAN='${value}'`, 'PHASE_NUMBER=03', fences[0]].join('\n'), {});
   }
-
-  /** The launcher line of the Part 1 block: a new shell gets gsd_run from it, as the Part 2 text says. */
-  const launcher = () => partFences(/Part 1/)[0].split('\n').find((l) => l.startsWith('_GSD_SHIM_NAME='));
 
   // #7474: without gsd_run the record block used to write nothing and report success.
   test('the record block stops when the shell has no gsd_run', (t) => {

@@ -2504,9 +2504,9 @@ function filterRuntimeNotesForTarget(content: string, targetRuntime: string): st
 /**
  * #4779: the two Claude-only forms the `~/.claude` path rewrite leaves behind in OpenCode content.
  *   - `.claude/skills/` (project-skills locator): OpenCode's native project path is `.opencode/skills/`.
- *   - `--claude --local` (the runtime launcher's reinstall hint): the command an OpenCode user ran
- *     is `--opencode --global`.
- * Both are exact literals so the ordered multi-runtime fallback chain (`${_GSD_RUNTIME_ROOT}/.claude/
+ *   - `--claude --local` (a reinstall hint): the command an OpenCode user ran is
+ *     `--opencode --global`.
+ * Both are exact literals so the ordered multi-runtime fallback chain (`${_gsd_rt}/.claude/
  * gsd-core/bin`, `.codex/gsd-core/bin`, `${CLAUDE_CONFIG_DIR:-…}`) is untouched. The locator must not
  * follow a word character or `-` (`my.claude/skills/` is not the locator). Unlike the sibling
  * `replaceRelativePathReference` (Kilo), `/` and `.` may precede it: `./.claude/skills/x` and

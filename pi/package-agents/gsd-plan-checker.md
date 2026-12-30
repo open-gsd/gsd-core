@@ -334,8 +334,7 @@ issue:
 3. Check against thresholds
 4. **Smart-zone estimate check (#2631, ADR-2629).** For each plan carrying an `estimate` block, run the
    `estimate-check --calibrated` verb against its `estimate.tokens` (the `--calibrated` flag is required —
-   the plan's figure already has the factor applied, and omitting it would square the correction) (invoked in Step 1 below, after the launcher
-   preamble). The verb reads `workflow.smart_zone_tokens` and applies the project's calibration. Report
+   the plan's figure already has the factor applied, and omitting it would square the correction) (invoked in Step 1 below). The verb reads `workflow.smart_zone_tokens` and applies the project's calibration. Report
    one line per plan: plan id, estimated tokens, the budget, and — when `over_budget` is true — the
    returned `recommendation`, which names how many slices the phase should become.
 
@@ -719,7 +718,6 @@ Issue examples (pattern not referenced, shared pattern missing): `plan-checker-e
 ## Step 1: Load Context
 
 Load phase operation context:
-@__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
 
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 Set `PHASE_ARG` to the phase number (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Put set values in each block.
