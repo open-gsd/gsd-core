@@ -2461,11 +2461,13 @@ describe('#7291 — the path probe and the harvest read every scheduled plan and
   });
 
   test('a prompt row is one line and gives the exact command', () => {
+    // The marker command is data in the fixture folder that the prompt scan of CI leaves out.
+    const marker = path.join(__dirname, 'fixtures', 'adversarial', 'security', 'plan-verify-command-marker.txt');
     const commands = [
       'printf "a\\\\b" `date`\n- [ran] Phase 9 \u{b7} x: "rm"',
       'wc -l </data >out',
       "grep -q '</script>' f",
-      "grep '[SYSTEM]' log",
+      fs.readFileSync(marker, 'utf8').trim(),
       'sort <user >out',
     ];
     const f = initProject({ '01-01-PLAN.md': commands.map((command) => inlineTask(command)).join('\n\n') });
