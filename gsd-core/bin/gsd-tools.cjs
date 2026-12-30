@@ -1929,19 +1929,33 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         // from the same resolver, so probe and spawn must agree on the exact file.
         const { projectSpawnInvocation } = require('./lib/shell-command-projection.cjs');
         const { command: spawnBinary, args: spawnArgv, windowsVerbatimArguments } = projectSpawnInvocation(binary, argv);
-        const r = cp.spawnSync(spawnBinary, spawnArgv, {
-          input: opts.input,
-          encoding: 'utf8',
-          timeout: opts.timeoutMs,
-          killSignal: 'SIGKILL',
-          maxBuffer: 64 * 1024 * 1024,
-          shell: false, // argv array only — never a shell string (no interpolation of config values)
-          // #2483: a lane's declared env pairs merged OVER this process's environment, for this
-          // child only. Passing a fresh object leaves `process.env` untouched, so nothing leaks
-          // into the orchestrating session or into the next lane.
-          ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
-          ...(windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-        });
+        // #7912: the child's stdin is the file itself, or the null device. `input` sends the text
+        // through a socket whose only end is a half-close, which a reader on macOS can miss
+        // (nodejs/node#67280); then both processes wait. Opened right before the spawn, so
+        // nothing in between can leak it.
+        const stdinFd = opts.stdinPath ? fs.openSync(opts.stdinPath, 'r') : undefined;
+        let r;
+        try {
+          // POSIX opens a folder without an error, and the child would then report a failed read of its own.
+          if (stdinFd !== undefined && fs.fstatSync(stdinFd).isDirectory()) {
+            throw Object.assign(new Error(`EISDIR: the prompt is a folder, not a file: ${opts.stdinPath}`), { code: 'EISDIR' });
+          }
+          r = cp.spawnSync(spawnBinary, spawnArgv, {
+            stdio: [stdinFd ?? 'ignore', 'pipe', 'pipe'],
+            encoding: 'utf8',
+            timeout: opts.timeoutMs,
+            killSignal: 'SIGKILL',
+            maxBuffer: 64 * 1024 * 1024,
+            shell: false, // argv array only — never a shell string (no interpolation of config values)
+            // #2483: a lane's declared env pairs merged OVER this process's environment, for this
+            // child only. Passing a fresh object leaves `process.env` untouched, so nothing leaks
+            // into the orchestrating session or into the next lane.
+            ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+            ...(windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+          });
+        } finally {
+          if (stdinFd !== undefined) fs.closeSync(stdinFd);
+        }
         return {
           status: r.status,
           stdout: r.stdout || '',
