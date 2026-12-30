@@ -517,8 +517,17 @@ the installer fills for a runtime: `agents`, `command`, `commands`, `gsd-core`,
 exception. For example, use `gsd_exec` for a project in `~/.claude/plugins`.
 
 A folder in `profiles` of a configuration folder counts as a configuration folder
-too, because Hermes keeps one for each profile. The `hooks` folder in
-`.clinerules` of Cline is also refused.
+too, because Hermes keeps one for each profile. The `.clinerules` folder of Cline
+also counts as one.
+
+This rule has two limits:
+
+- A local Cline install puts `agents`, `gsd-core` and `scripts` in the root of the
+  project, which is no configuration folder. The verbs that write each `.md` file
+  in the project can write the `.md` files there.
+- `.kimi` and `.gemini/config` are not configuration folders for this rule.
+  In your home folder, they are outside the permitted places, so `gsd_run` refuses
+  them. Below a temporary folder, it does not.
 
 These are settings files:
 
