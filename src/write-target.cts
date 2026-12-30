@@ -76,7 +76,7 @@ export interface WriteTargetEnv {
   readonly hasGitEntry: (root: string) => boolean;
   /** The project roots of the call. */
   readonly roots: readonly string[];
-  /** The temp folders that the system defines. They count whatever they hold. */
+  /** The temp folders that the system defines. A home folder strictly below one keeps its files out. */
   readonly systemTempDirs: readonly string[];
   /** True for a path in the temp folder of this user, where the system keeps one for each user. */
   readonly inUserTemp: (resolved: string) => boolean;
@@ -147,18 +147,13 @@ const configNames = (env: WriteTargetEnv): Set<string> =>
   new Set(env.configDirNames.map((n) => n.toLowerCase()).filter((n) => n.startsWith('.')));
 
 /**
- * True for a path inside a configuration folder of a runtime. A checkout below `.claude/worktrees` is
- * no configuration when it is the root.
+ * True for a path inside a configuration folder of a runtime. In a project only a folder below the
+ * root counts, so that a checkout below `.claude/worktrees` is none when it is the root.
  */
 function inConfigFolder(target: string, root: string, env: WriteTargetEnv): boolean {
   const { within, real } = comparisons(env);
   const names = configNames(env);
-  const rootParts = partsOf(root, env.pathImpl);
-  let checkout = -1;
-  for (let i = 0; i + 2 < rootParts.length; i++) {
-    if (rootParts[i] === '.claude' && rootParts[i + 1] === 'worktrees') checkout = i;
-  }
-  return partsOf(target, env.pathImpl).slice(checkout === -1 ? 0 : checkout + 3, -1).some((part) => names.has(part))
+  return partsOf(target, env.pathImpl).slice(partsOf(root, env.pathImpl).length, -1).some((part) => names.has(part))
     || real(env.globalConfigDirs).some((dir) => within(target, dir));
 }
 
@@ -220,13 +215,18 @@ function storeRefusal(target: string, env: WriteTargetEnv): 'linked_store' | 'gi
 }
 
 function isTemp(target: string, env: WriteTargetEnv): boolean {
-  const { within, real } = comparisons(env);
+  const { within, same, real } = comparisons(env);
   const homes = real(env.homes);
   const inside = (dir: string): boolean => env.pathImpl.dirname(dir) !== dir && within(target, dir);
-  // A home folder below a temp folder of the system keeps its own files out of that temp folder.
+  // A home folder strictly below a temp folder of the system keeps its own files out of that temp folder.
   const ofHome = (below: (home: string) => boolean): boolean => homes.some((home) => within(target, home) && below(home));
-  return real(env.systemTempDirs).some((dir) => inside(dir) && !ofHome((home) => within(home, dir)))
-    || (env.inUserTemp(target) && !ofHome(env.inUserTemp))
+  // A home folder that is such a temp folder keeps out its configuration folders alone.
+  const inHomeConfig = real(env.globalConfigDirs)
+    .some((dir) => within(target, dir) && homes.some((home) => within(dir, home)));
+  const inSystemTemp = !inHomeConfig && (
+    real(env.systemTempDirs).some((dir) => inside(dir) && !ofHome((home) => within(home, dir) && !same(home, dir)))
+    || (env.inUserTemp(target) && !ofHome((home) => env.inUserTemp(env.pathImpl.dirname(home)))));
+  return inSystemTemp
     || real(env.tempDirs).some((dir) => inside(dir) && !homes.some((home) => within(home, dir)));
 }
 
