@@ -86,6 +86,10 @@ This amendment replaces the rule list in section 4 and the statement about the a
 
 The lint reads blocks, not lines. A block is a paragraph, a list item or a heading. A sentence that continues on the next line is one sentence. A blank line, a new list item, a heading, a table row, a fence, a tag line, an `@` include line, a thematic break and a hard line break end a block. In diff mode, a finding counts when one source line of its sentence changed.
 
+### Code and excluded paths
+
+The lint does not read code as prose. Code is a fenced block, also a fence in a list item or a blockquote. Code is also an indented block that follows a blank line or the start of the document, outside a list. `pi/package-agents/` is excluded, as the other generated mirrors are.
+
 ### Word count
 
 The count follows section 8 of Issue 9:
@@ -114,7 +118,7 @@ The 20-word limit is a warning, because the script guesses the text type: it loo
 
 ### Exit codes
 
-Exit 0 means no error. Exit 1 means one error or more. Exit 2 means a usage error, or a base ref that cannot be read, or a `git diff` that fails.
+Exit 0 means no error. Exit 1 means one error or more. Exit 2 means a usage error, or a base ref that cannot be read, or a `git diff` that fails. In the default mode, no command file in `commands/gsd` also gives exit 2.
 
 ### Scope of `ste-ignore`
 

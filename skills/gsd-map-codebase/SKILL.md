@@ -75,7 +75,7 @@ Check for `{planning_root}/STATE.md` to load context if the project is already i
 4. Wait for all agents to complete and collect confirmations (not document contents).
 5. Verify that all 7 documents exist with line counts.
 6. Commit the codebase map.
-7. Check for a Stack, Conventions, or Architecture section of the project instruction file that holds only its placeholder. Count a section only when the matching map document has content. If so, ask whether to fill it (other unedited sections are refreshed, hand edits stay, and uncommitted edits are committed). On yes, refresh and commit. Report the commit result if nothing was committed.
+7. Check for a Stack, Conventions, or Architecture section of the project instruction file that holds only its placeholder. Count a section only when the matching map document has content. If a section counts, ask whether to fill it (other unedited sections are refreshed, hand edits stay, and uncommitted edits are committed). On yes, refresh and commit. Report the commit result if nothing was committed.
 8. Offer next steps (typically `/gsd-onboard`, `/gsd-new-project`, or `/gsd-plan-phase`).
 </process>
 

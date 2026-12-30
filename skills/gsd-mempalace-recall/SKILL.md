@@ -76,7 +76,7 @@ All calls in this step are side-effect-free. On any error or timeout, stop retri
 2. **Targeted search:**
    - Interactive: call `mempalace_search(query=<topic>, wing=<wing>)`.
    - Headless: run `mempalace search "<topic>" --wing <wing>`.
-3. **Knowledge-graph facts** (when `config.mempalace.mirror_kg !== false`, and the registry default is true, so an absent key means enabled): call `mempalace_kg_query` or `mempalace_kg_timeline` for relevant decisions and validity windows. Under `augment`, the palace KG *supplements* GSD's native `.planning/graphs/`. Combine both rather than treating the palace as the sole source. Under `kg_backend` or `replace`, the palace KG is the *primary* graph source. Query it first and use `.planning/graphs/` only as a fallback when the palace is unreachable.
+3. **Knowledge-graph facts** (when `config.mempalace.mirror_kg !== false`): The registry default is true, so an absent key means enabled. Call `mempalace_kg_query` or `mempalace_kg_timeline` for relevant decisions and validity windows. Under `augment`, the palace KG *supplements* GSD's native `.planning/graphs/`. Combine both rather than treating the palace as the sole source. Under `kg_backend` or `replace`, the palace KG is the *primary* graph source. Query it first and use `.planning/graphs/` only as a fallback when the palace is unreachable.
 4. **Deduplicate** the returned drawers and facts, and keep the top results.
 
 ## Step 4 -- Write MEMORY-RECALL.md
