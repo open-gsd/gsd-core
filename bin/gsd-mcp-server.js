@@ -4,7 +4,7 @@
  * gsd-mcp-server — companion MCP server bin entry (ADR-1239 Phase C-2 / #1681).
  *
  * Lives at top-level bin/ (alongside install.js) — it is a PACKAGE bin the host
- * spawns via `npx -y @opengsd/gsd-core gsd-mcp-server` (or the global bin), NOT a per-runtime
+ * spawns via `npx -y -p @opengsd/gsd-core gsd-mcp-server` (or the global bin), NOT a per-runtime
  * artifact copied into a host's config dir. (Placing it under gsd-core/bin/
  * would leak it into every runtime install + break golden parity.)
  *

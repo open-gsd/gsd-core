@@ -111,7 +111,10 @@ export interface McpContext {
    * files the installer already wrote (#5338, ADR-5331).
    */
   prompts?: boolean;
-  /** Full path of the one folder outside the project that `<cwd>/.planning` may link to (#7949). */
+  /**
+   * Full path of the one folder outside the project that `.planning` may link to (#7949): `<cwd>/.planning` for the
+   * state tools, and for `gsd_invoke_command` the `.planning` of the project folder that it finds.
+   */
   planningStore?: string;
 }
 
@@ -215,8 +218,45 @@ const PLANNING_STORE_REFUSED = 'The .planning folder of this project is a link t
 const PLANNING_ENTRY_UNRESOLVED = 'The .planning entry of this project does not resolve to a folder. '
   + 'Make sure that the folder is there and that the server can read it.';
 
-const PROJECT_FOLDER_UNKNOWN = 'The project folder of the MCP server is not known, because git did not answer. '
+const PROJECT_FOLDER_UNKNOWN = 'The project folder of the MCP server is not known, because git did not answer or gave an error. '
   + 'Make sure that git works in that folder, and try again.';
+
+const PROJECT_FLAG_REFUSED = 'A call must not give --cwd or --project-dir. The MCP server uses its own project folder.';
+
+/** The words that `gsd-tools` reads, anywhere in its argument list, as the folder of the project. */
+function namesProjectFolder(word: string): boolean {
+  return ['--cwd', '--project-dir'].some((flag) => word === flag || word.startsWith(`${flag}=`));
+}
+
+/**
+ * True when git, if it answers the command line, can give another project folder than `cwd` leads to: the nearest
+ * `.git` at or above `cwd` is not a folder of its own checkout (a linked worktree has a file), or cannot be read.
+ */
+function gitCanMoveProjectFolder(cwd: string): boolean {
+  const entry = (target: string): fs.Stats | null => {
+    try {
+      return fs.lstatSync(target);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw e;
+    }
+  };
+  try {
+    // git runs in the real folder, so the folders above are those of the real path.
+    for (let dir = fs.realpathSync.native(cwd); ; dir = path.dirname(dir)) {
+      const dotGit = path.join(dir, '.git');
+      const found = entry(dotGit);
+      if (found !== null) {
+        if (!found.isDirectory() || entry(path.join(dotGit, 'commondir')) !== null) return true;
+        // git passes over a `.git` folder that is not a repository, and looks further up.
+        if (['HEAD', 'objects', 'refs'].every((name) => entry(path.join(dotGit, name)) !== null)) return false;
+      }
+      if (path.dirname(dir) === dir) return false;
+    }
+  } catch {
+    return true;
+  }
+}
 
 type PlanningStoreState = 'allowed' | 'outside' | 'unresolved';
 
@@ -286,15 +326,21 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       if (a.subcommand !== undefined && subcommand === null) {
         return { isError: true, content: [{ type: 'text', text: 'gsd_invoke_command requires string "subcommand" when provided.' }] };
       }
+      // The process gets each element as text, so the check reads that text and the process gets the same.
+      const words = Array.isArray(a.args) ? a.args.map(String) : [];
+      if ([family, subcommand ?? '', ...words].some(namesProjectFolder)) {
+        return { isError: true, content: [{ type: 'text', text: PROJECT_FLAG_REFUSED }] };
+      }
       // The command line finds its own project folder, above `cwd` or in the main checkout.
       const context = resolveProjectContext(cwd);
-      // With no answer from git, `projectRoot` is only the start folder: the command can find another one.
-      if (context.provenance.degraded && context.provenance.source === 'none') {
+      // With no answer from git, `projectRoot` is only the start folder: in a linked worktree the command can find
+      // another one.
+      if (context.provenance.degraded && context.provenance.source === 'none' && gitCanMoveProjectFolder(cwd)) {
         return { isError: true, content: [{ type: 'text', text: PROJECT_FOLDER_UNKNOWN }] };
       }
       const refused = storeRefusal(() => context.projectRoot);
       if (refused) return refused;
-      const res = dispatchGsdCommand({ family, subcommand: subcommand ?? undefined, args: Array.isArray(a.args) ? (a.args as string[]) : [], cwd });
+      const res = dispatchGsdCommand({ family, subcommand: subcommand ?? undefined, args: words, cwd });
       if (!res.ok) {
         return { isError: true, content: [{ type: 'text', text: res.stderr || res.stdout || `dispatch failed (exit ${res.code})` }] };
       }
