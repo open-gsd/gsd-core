@@ -26,7 +26,6 @@ flag to serial regardless of the config value.
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 CHUNKED_PARALLEL_CFG=$(gsd_run query config-get planning.chunked_parallel --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 DISPATCH_CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "1")
 CHUNKED_PARALLEL=false
