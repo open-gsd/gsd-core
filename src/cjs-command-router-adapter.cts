@@ -49,7 +49,8 @@ interface RouteCjsCommandFamilyOptions {
   // enum value as second arg. io.cts's error() already accepts (msg, reason?);
   // the prior one-arg signature was narrower than the runtime contract.
   error: (message: string, reason?: string) => void;
-  cwd?: string;
+  /** #7891: the project folder of the command; it owns the audit opt-in and the trail. */
+  cwd: string;
   raw?: boolean;
 }
 
@@ -62,7 +63,8 @@ interface RouteHubCommandFamilyOptions {
   unsupported?: Record<string, string>;
   unknownMessage: (subcommand: string, available: string[]) => string;
   error: (message: string, reason?: string) => void;
-  cwd?: string;
+  /** #7891: the project folder of the command; it owns the audit opt-in and the trail. */
+  cwd: string;
   raw?: boolean;
 }
 

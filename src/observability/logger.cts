@@ -210,10 +210,11 @@ function _readAuditConfig(cwd: string): AuditConfig {
  * its no-op fallback and the default dispatch output — including the
  * --json-errors envelope — stays byte-for-byte unchanged (#2620).
  *
- * `cwd` defaults exactly as createDefaultLogger's does, so the config that
- * decides and the directory that receives the trail are always the same.
+ * `cwd` is the project folder of the command (#7891). It has no default, so the
+ * config that decides and the directory that receives the trail are the
+ * project's, never the folder the process started in.
  */
-function resolveDispatchLogger(cwd: string = process.cwd()): DispatchLogger | undefined {
+function resolveDispatchLogger(cwd: string): DispatchLogger | undefined {
   const config = _readAuditConfig(cwd);
   return _isAuditEnabled(config) ? createDefaultLogger({ cwd, config }) : undefined;
 }
