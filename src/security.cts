@@ -725,7 +725,7 @@ const NUMBER_PART_SOURCE = String.raw`\d{1,4}[A-Za-z]?(?:\.\d{1,3})*`;
 const PHASE_NUMBER_RE = new RegExp(`^${NUMBER_PART_SOURCE}$`);
 const PLAN_NUMBER_RE = new RegExp(String.raw`^${NUMBER_PART_SOURCE}(?:-[A-Za-z0-9]+)*$`);
 // A full plan id and nothing else (`03-02`): a phase number, then exactly two digits, each with an optional letter.
-const FULL_PLAN_ID_RE = /^\d+[A-Za-z]?-\d{2}[A-Za-z]?$/;
+const FULL_PLAN_ID_RE = new RegExp(String.raw`^${NUMBER_PART_SOURCE}-\d{2}[A-Za-z]?$`);
 
 /**
  * Validate a phase number argument.
