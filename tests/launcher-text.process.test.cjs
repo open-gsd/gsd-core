@@ -72,8 +72,12 @@ describe('bash reads each context (B1 to B4, B8, B12)', { skip }, () => {
 
     test('a call inside inline code runs', () => {
         const { reference } = install(HOSTILE);
-        const code = nameLaunchers('Run `gsd_run query x` now.\n', reference).split('`')[1];
+        const written = nameLaunchers('Run `gsd_run query x` now.\n', reference);
+        // The code span as Markdown reads it: it ends at the next run of as many backticks. The
+        // folder holds one backtick, so one backtick cannot delimit the span.
+        const code = /^Run (`+)([\s\S]{0,2000}?)(?<!`)\1(?!`) now\.\n$/.exec(written)[2];
         assert.strictEqual(bash(code), 'gsd_run\nquery\nx\n');
+        assert.strictEqual(nameLaunchers(written, reference), written, 'a second pass changes nothing');
     });
 });
 
