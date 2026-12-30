@@ -18,6 +18,7 @@ import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
 import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
+import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -3054,7 +3055,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
 
   // #7875: the names come from the project config. Each is checked before git runs in any of them.
   for (const repo of Object.keys(grouped)) {
-    if (tryWithinRoot(repo, cwd) === null || /(^|[\\/])\.git([\\/]|$)/i.test(repo)) {
+    if (tryWithinRoot(repo, cwd) === null || namesGitEntry(repo.replace(/\\/g, '/'))) {
       error(`Sub-repo path is unsafe: "${repo}" in sub_repos is not a folder inside the workspace root`);
     }
   }
