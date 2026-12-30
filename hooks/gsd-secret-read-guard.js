@@ -239,17 +239,19 @@
 //   spans filled (judgeBashCommand), with every check, on what is left of the
 //   command's budgets. A printer span is a `$( )` or backtick span of `echo`,
 //   `printf`, `true` and `:`, in order. Any other span with an echo or printf
-//   becomes the secret name one of their operands names. A printed text stays
-//   unfilled only as the value of a message option of a git or gh command that
-//   takes a message, or in a name whose every use is such a value. The words
-//   xargs gives fill the options of file, dd, gh and httpie. Not followed:
-//   words xargs reads from a file or a program such as `ls`, as options or
-//   fields; a span another program writes or changes (`$(cat list)`,
-//   `$(basename …)`), also through a heredoc of another program; `${ cmd; }`;
-//   a name only variables or escapes spell in an unrendered span; the start
-//   check on a filled script in single quotes; a git alias of a message
-//   command (its message is filled); the decompressors `rg -z` starts under an
-//   exemption.
+//   becomes the secret name one of their operands names. A printed span gets
+//   the verdict of its plain form everywhere, in a message too: a message
+//   that is a path to a protected file is refused, printed or typed. All the
+//   fills of a command spend one budget of their own, of the size of the
+//   scan's; past it the command is `command-too-complex`. Where the walk for
+//   spans ends inside a quote, `${…}` or heredoc, the spans it left are filled
+//   with no quote taken for one. The words xargs gives fill the options of
+//   file, dd, gh and httpie. Not followed: words xargs reads from a file or a
+//   program such as `ls`, as options or fields; a span another program writes
+//   or changes (`$(cat list)`, `$(basename …)`), also through a heredoc of
+//   another program; `${ cmd; }`; a name only variables or escapes spell in an
+//   unrendered span; the start check on a filled script in single quotes; the
+//   decompressors `rg -z` starts under an exemption.
 //   Git (#5045, #5492): scanGitInvocation scans what a git command line runs
 //   — the command-valued `-c` keys, the alias it invokes (with the words
 //   after it, through other aliases, bounded by alias hops rather than
@@ -9045,8 +9047,13 @@ function globMaySpellAssignment(word, names) {
 // rescanCommand); the command itself is not, as MAX_COMMAND_LENGTH bounds it.
 function scanCommand(written, depth, reading, ctx, rescan) {
   // #7978: a script the scan reaches is filled as the command is (judgeBashCommand).
-  const command = rescan && printedVariant !== null ? fillPrintedSpans(written, printedVariant) : written;
-  if (rescan && printedVariant === null && !printedSeen) printedSeen = onOwnBudget(() => fillPrintedSpans(written, 0) !== written);
+  let command = written;
+  if (rescan && fills !== null) {
+    // In the readings of the command as written, the fill only notes what the filled ones will have to read.
+    const text = filled(written, printedVariant ?? 0);
+    if (printedVariant !== null) command = text;
+    else if (text !== written) printedSeen = true;
+  }
   const inherited = noSearchCarveOut;
   const inheritedStdin = xargsStdinFrom;
   const inheritedHome = homeMaySet;
@@ -12132,18 +12139,23 @@ function fillPrintedSpans(command, variant) {
   // Two tests, not one pattern: a pattern from each `$(` onward would be quadratic.
   if (!command.includes('$(') && !command.includes('`')) return command;
   chargeReader(command.length);
-  return PRINTER_NAME_RE.test(command.replace(SPELLING_RE, '')) ? fillText(command, variant, 0, false) : command;
+  if (!PRINTER_NAME_RE.test(command.replace(SPELLING_RE, ''))) return command;
+  const walk = newWalk(command, variant);
+  const text = fillText(walk, 0, false);
+  // The walk lost its place, or met a quote that the shells read in two ways: the spans it left are then filled with no
+  // quote taken for one, as in a heredoc body.
+  return walk.lost ? fillText(newWalk(text, variant), 0, true) : text;
 }
 const PRINTER_NAME_RE = /echo|printf/i;
 // Continued lines and quoting, which spell a name apart.
 const SPELLING_RE = /\\\n|["'\\]/g;
 
-// One walk fills a text: `edits` replace its spans, `messages` are the words that are values of a message option.
-function fillText(text, variant, level, inHeredoc) {
-  const walk = { text, variant, edits: [], messages: [], evals: false, unended: new Set(), role: null };
+// One walk fills a text: `edits` replace its spans.
+const newWalk = (text, variant) => ({ text, variant, edits: [], unended: new Set(), pairs: new Map(), lost: false });
+
+function fillText(walk, level, inHeredoc) {
   walkCommands(walk, 0, level, false, inHeredoc);
-  if (walk.edits.some((edit) => edit.name !== undefined)) keepMessageVariables(walk);
-  return walk.edits.length === 0 ? text : applyEdits(text, walk.edits, 0, text.length);
+  return walk.edits.length === 0 ? walk.text : applyEdits(walk.text, walk.edits, 0, walk.text.length);
 }
 
 function applyEdits(text, edits, from, to) {
@@ -12156,31 +12168,11 @@ function applyEdits(text, edits, from, to) {
   return out + text.slice(at, to);
 }
 
-// A value assigned to a name stays as written when the name has a later use, each later use is in the value of a
-// message option, and nothing is evaluated: the text is then only a message.
-function keepMessageVariables(walk) {
-  chargeReader(walk.text.length);
-  if (walk.evals) return;
-  const ranges = walk.messages.sort((a, b) => a[0] - b[0]);
-  const last = new Map();
-  let next = 0;
-  let reach = 0;
-  for (const use of walk.text.matchAll(/\$\{?[#!]?([A-Za-z_]\w*)/g)) {
-    while (next < ranges.length && ranges[next][0] <= use.index) reach = Math.max(reach, ranges[next++][1]);
-    const seen = last.get(use[1]) || { message: -1, other: -1 };
-    seen[use.index < reach ? 'message' : 'other'] = use.index;
-    last.set(use[1], seen);
-  }
-  for (const edit of walk.edits) {
-    const seen = edit.name === undefined ? undefined : last.get(edit.name);
-    if (seen !== undefined && seen.message > edit.from && seen.other < edit.from) edit.text = edit.kept;
-  }
-}
-
-// The start of a word as far as its role needs it, so that a long word is not read at each of its spans.
+// The start of a word as far as its context needs it, so that a long word is not read at each of its spans.
 const WORD_HEAD = 200;
-const newSimpleCommand = () => ({ words: [], named: false, declares: false, redirect: false, program: null });
-const HEREDOC_OPEN_RE = /<<(-?)[ \t]*((?:\$?'[^'\n]*'|\$?"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)/y;
+const newSimpleCommand = () => ({ named: false, declares: false, redirect: false });
+// A tag may follow or hold a continued line, and `$(x)` or a backtick pair in it is its own text.
+const HEREDOC_OPEN_RE = /<<(-?)(?:[ \t]|\\\n)*((?:\$?'[^'\n]*'|\$?"[^"\n]*"|\\[\s\S]|\$\([^()\n]*\)|`[^`\n]*`|[^\s;&|<>()'"\\])+)/y;
 // Quotes in such a `${…}` quote even when the expansion stands in double quotes.
 const PATTERN_EXPANSION_RE = /^\$\{[#!]?(?:\w+|[@*?$!-])(?:\[[^\]\n]*\])?[#%/^,]/;
 
@@ -12196,6 +12188,8 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
   let arithmeticTo = 0;
   let cases = 0;
   let read = from;
+  // The open `${…}` that stand in double quotes.
+  let quotedBraces = 0;
   const subshells = [];
   const braces = [];
   const heredocs = [];
@@ -12204,16 +12198,11 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
     const head = text.slice(word.from, Math.min(i, word.from + WORD_HEAD)).replace(SPELLING_RE, '');
     chargeReader(head.length + 1);
     // A `{` or `!` before the command name is no word of it.
-    if (!word.redirect && !(!cmd.named && (head === '{' || head === '!'))) {
-      if (isMessageValue(cmd, head)) walk.messages.push([word.from, i]);
-      if (head === 'eval') walk.evals = true;
-      if (!cmd.named && !SHELL_KEYWORDS.has(head) && !ASSIGNMENT_PREFIX_RE.test(head)) {
-        cmd.named = true;
-        cmd.declares = DECLARATION_BUILTINS.has(head);
-        if (head === 'case') cases++;
-        else if (head === 'esac') cases--;
-      }
-      cmd.words.push({ kind: 'word', text: head, quoted: 'none' });
+    if (!word.redirect && !cmd.named && head !== '{' && head !== '!' && !SHELL_KEYWORDS.has(head) && !ASSIGNMENT_PREFIX_RE.test(head)) {
+      cmd.named = true;
+      cmd.declares = DECLARATION_BUILTINS.has(head);
+      if (head === 'case') cases++;
+      else if (head === 'esac') cases--;
     }
     word = null;
   };
@@ -12245,11 +12234,12 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
           HEREDOC_OPEN_RE.lastIndex = i;
           const open = text[i + 2] === '<' ? null : HEREDOC_OPEN_RE.exec(text);
           if (open !== null) {
-            const tag = open[2].replace(/\$(?=['"])/g, '');
+            const tag = open[2].replace(/\\\n/g, '').replace(/\$(?=['"])/g, '');
             heredocs.push({ strip: open[1] === '-', tag: tag.replace(/['"\\]/g, ''), literal: /['"\\]/.test(tag) });
             i += open[0].length - 1;
             continue;
           }
+          if (text[i + 2] !== '<') walk.lost = true;
           i += text[i + 2] === '<' ? 2 : 1;
         }
         cmd.redirect = true;
@@ -12260,12 +12250,15 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
       if (';&|\n()'.includes(ch)) {
         endWord(i);
         if (ch === '(') {
-          if (text[i + 1] === '(' && i >= arithmeticTo) arithmeticTo = arithmeticClose(text, i, '(', ')');
+          if (text[i + 1] === '(' && i >= arithmeticTo) arithmeticTo = arithmeticClose(walk, i);
           subshells.push(cmd);
           cmd = newSimpleCommand();
         } else if (ch === ')' && subshells.length > 0) {
-          cmd = subshells.pop();
+          const outer = subshells.pop();
+          // In a `case`, the `)` of a pattern starts a command.
+          cmd = cases > 0 ? newSimpleCommand() : outer;
         } else if (ch === ')' && closes && cases <= 0) {
+          if (heredocs.length > 0) walk.lost = true;
           return i;
         } else {
           cmd = newSimpleCommand();
@@ -12285,68 +12278,90 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
     } else if (ch === "'" && !inHeredoc && !quoted) {
       if (braces.length === 0 || !braces[braces.length - 1].literal) {
         const close = text.indexOf("'", i + 1);
+        // In a `${…}` in double quotes the shells differ on whether this quote quotes.
+        if (close === -1 || quotedBraces > 0) walk.lost = true;
         i = close === -1 ? text.length : close;
       }
     } else if (ch === '$' && text[i + 1] === '$') {
+      // zsh reads `$${…}` as one word, so no comment starts in it.
+      if (text[i + 2] === '{') arithmeticTo = Math.max(arithmeticTo, partner(walk, i + 2, '{', '}'));
       i++;
     } else if (ch === '$' && text[i + 1] === "'" && !inHeredoc && !quoted) {
       for (i += 2; i < text.length && text[i] !== "'"; i++) if (text[i] === '\\') i++;
+      if (i >= text.length) walk.lost = true;
     } else if (ch === '$' && text[i + 1] === '{') {
-      const literal = (quoted || braces.some((brace) => brace.quoted)) && !PATTERN_EXPANSION_RE.test(text.slice(i, i + WORD_HEAD));
+      const literal = (quoted || quotedBraces > 0) && !PATTERN_EXPANSION_RE.test(text.slice(i, i + WORD_HEAD));
       braces.push({ quoted, literal });
+      if (quoted) quotedBraces++;
       quoted = false;
       i++;
     } else if (ch === '}' && braces.length > 0 && !quoted) {
       ({ quoted } = braces.pop());
+      if (quoted) quotedBraces--;
     } else if (ch === '$' && (text[i + 1] === '[' || (text[i + 1] === '(' && text[i + 2] === '('))) {
-      if (i >= arithmeticTo) arithmeticTo = text[i + 1] === '[' ? arithmeticClose(text, i + 1, '[', ']') : arithmeticClose(text, i + 1, '(', ')');
-    } else if (ch === '[' && !quoted && word !== null && i > word.from && i - word.from < WORD_HEAD
-      && i >= arithmeticTo && /^[A-Za-z_]\w*$/.test(text.slice(word.from, i))) {
-      arithmeticTo = arithmeticClose(text, i, '[', ']');
+      if (i >= arithmeticTo) arithmeticTo = text[i + 1] === '[' ? partner(walk, i + 1, '[', ']') : arithmeticClose(walk, i + 1);
+    } else if (ch === '[' && !quoted && word !== null && i > word.from && i - word.from < WORD_HEAD && i >= arithmeticTo
+      && (!cmd.named || cmd.declares) && /^[A-Za-z_]\w*$/.test(text.slice(word.from, i))) {
+      // Arithmetic only as the subscript of an assignment, `name[…]=` or `name[…]+=`.
+      const close = partner(walk, i, '[', ']');
+      if (close > 0 && (text[close + 1] === '=' || text.startsWith('+=', close + 1))) arithmeticTo = close;
     } else if (ch === '`' || (ch === '$' && text[i + 1] === '(')) {
-      const inDouble = quoted || braces.some((brace) => brace.quoted);
-      const context = spanContext(walk, cmd, word, i, inHeredoc, inDouble, level);
+      const inDouble = quoted || quotedBraces > 0;
+      const context = spanContext(walk, cmd, word, i, inHeredoc, inDouble);
       const mark = walk.edits.length;
       let close;
       let body;
       let inner;
       if (ch === '`') {
         for (close = i + 1; close < text.length && text[close] !== '`'; close++) if (text[close] === '\\') close++;
-        if (close >= text.length) break;
+        if (close >= text.length) {
+          walk.lost = true;
+          break;
+        }
         body = text.slice(i + 1, close).replace(inDouble ? /\\([`\\$"])/g : /\\([`\\$])/g, '$1');
         chargeReader(body.length);
-        inner = fillText(body, walk.variant, level + 1, false);
+        inner = fillText(newWalk(body, walk.variant), level + 1, false);
       } else {
         close = walkCommands(walk, i + 2, level + 1, true, false);
-        if (close >= text.length) break;
+        if (close >= text.length) {
+          walk.lost = true;
+          break;
+        }
         body = text.slice(i + 2, close);
         inner = applyEdits(text, walk.edits.splice(mark), i + 2, close);
       }
-      const kept = inner === body ? null : `$(${inner})`;
-      const written = context.role === 'message' ? null : spanWritten(inner, walk.variant, context.role);
-      if (written !== null) {
-        walk.edits.push({ from: i, to: close + 1, text: written, name: context.name, kept: kept ?? text.slice(i, close + 1) });
-      } else if (kept !== null) {
-        walk.edits.push({ from: i, to: close + 1, text: kept });
-      }
+      const written = spanWritten(inner, walk.variant, context) ?? (inner === body ? null : `$(${inner})`);
+      if (written !== null) walk.edits.push({ from: i, to: close + 1, text: written });
       i = close;
     }
   }
   endWord(Math.min(i, text.length));
+  if (quoted || braces.length > 0 || heredocs.length > 0) walk.lost = true;
   return text.length;
 }
 
-// Where the arithmetic that `open` starts at `i` closes: the index of its `close`, or 0 when this is none (a `((` that
-// does not end in `))` is two subshells).
-function arithmeticClose(text, i, open, close) {
-  let depth = 0;
-  let at = i;
-  for (; at < text.length; at++) {
-    if (text[at] === open) depth++;
-    else if (text[at] === close && --depth === 0) break;
+// The index of the `close` that pairs with the `open` at `i`, or 0 when none does. All pairs are found in one pass.
+function partner(walk, i, open, close) {
+  let pairs = walk.pairs.get(open);
+  if (pairs === undefined) {
+    const { text } = walk;
+    chargeReader(text.length);
+    pairs = new Map();
+    walk.pairs.set(open, pairs);
+    const opened = [];
+    for (let at = 0; at < text.length; at++) {
+      if (text[at] === open) opened.push(at);
+      else if (text[at] === close && opened.length > 0) pairs.set(opened.pop(), at);
+    }
   }
-  chargeReader(at - i);
-  return at < text.length && (close !== ')' || text[at - 1] === ')') ? at : 0;
+  return pairs.get(i) ?? 0;
+}
+
+// Where the arithmetic of the `((` at `i` closes, or 0 when this is none: the `)` that pairs with the second `(` is
+// then followed by no `)`, and the two are subshells.
+function arithmeticClose(walk, i) {
+  const inner = partner(walk, i + 1, '(', ')');
+  return inner > 0 && walk.text[inner + 1] === ')' ? inner + 1 : 0;
 }
 
 // Fills the unquoted heredoc bodies that start at `from`; returns where the command goes on. A tag with no end line is
@@ -12356,15 +12371,15 @@ function readBodies(walk, from, heredocs, level) {
   let at = from;
   for (const heredoc of heredocs.splice(0)) {
     const key = `${heredoc.strip}${heredoc.tag}`;
-    if (walk.unended.has(key)) break;
-    const end = heredocEnd(text, at, heredoc);
+    const end = walk.unended.has(key) ? null : heredocEnd(text, at, heredoc);
     if (end === null) {
       walk.unended.add(key);
+      walk.lost = true;
       break;
     }
     if (!heredoc.literal) {
       const body = text.slice(at, end.at);
-      const filled = fillText(body, walk.variant, level, true);
+      const filled = fillText(newWalk(body, walk.variant), level, true);
       if (filled !== body) walk.edits.push({ from: at, to: end.at, text: filled });
     }
     at = end.next;
@@ -12385,85 +12400,14 @@ function heredocEnd(text, from, { strip, tag }) {
   return null;
 }
 
-// What the word that holds the span at `i` is: { role, name }. role is `message` (the value of a message option),
-// `assigned` (an unquoted assignment), `quoted`, `bare` or `heredoc`; name is the variable an assignment sets.
-function spanContext(walk, cmd, word, i, inHeredoc, quoted, level) {
-  if (inHeredoc) return (walk.role = { role: 'heredoc' });
-  const plain = { role: quoted ? 'quoted' : 'bare' };
-  if (word.redirect) return (walk.role = plain);
+// How the text written for the span at `i` is read: `heredoc`, `quoted`, `bare`, or `assigned` (in the unquoted value
+// of an assignment).
+function spanContext(walk, cmd, word, i, inHeredoc, quoted) {
+  if (inHeredoc) return 'heredoc';
+  if (quoted) return 'quoted';
+  if (word.redirect || (cmd.named && !cmd.declares)) return 'bare';
   const head = walk.text.slice(word.from, Math.min(i, word.from + WORD_HEAD));
-  // The span stands for the rest of the value, so an attached value counts from the option on.
-  if (isMessageValue(cmd, `${head.replace(SPELLING_RE, '')}$`)) return (walk.role = { role: 'message' });
-  const assignment = !cmd.named || cmd.declares ? /^([A-Za-z_]\w*)(?:\[[^\]\n]*\])?\+?=/.exec(head) : null;
-  if (assignment !== null) return (walk.role = { role: quoted ? 'quoted' : 'assigned', name: assignment[1] });
-  return (walk.role = scriptSpanIsMessage(walk, cmd, word, i, level) ? { role: 'message' } : plain);
-}
-
-// The message options of the git and gh commands that take a message: the option as its own word, and with its value
-// attached. The same letter means something else elsewhere (`git log -m`, `gh run list -b`).
-const GIT_MESSAGE = [/^(?:--message|-[aefinopqsvz]*m)$/, /^(?:--message=|-[aefinopqsvz]*m.)/];
-const GIT_MESSAGE_COMMANDS = new Set(['commit', 'tag', 'merge', 'notes', 'stash', 'commit-tree', 'subtree']);
-const ghMessage = (letters, longs) => [new RegExp(`^(?:--(?:${longs})|-[${letters}])$`), new RegExp(`^(?:--(?:${longs})=|-[${letters}].)`)];
-const GH_MESSAGE_COMMANDS = new Map([
-  ...['pr create', 'pr new', 'pr edit', 'pr revert', 'issue create', 'issue new', 'issue edit']
-    .map((command) => [command, ghMessage('bt', 'body|title')]),
-  ...['pr comment', 'pr review', 'issue comment'].map((command) => [command, ghMessage('b', 'body')]),
-  ['pr merge', ghMessage('bt', 'body|subject')],
-  ...['release create', 'release new', 'release edit'].map((command) => [command, ghMessage('nt', 'notes|title')]),
-]);
-
-// The message options of the git or gh command `cmd`'s words run, or null. Undefined while the command is not yet in
-// them. Found once.
-function messageOptions(cmd) {
-  if (cmd.options !== undefined) return cmd.options;
-  const program = programOf(cmd);
-  if (program !== 'git' && program !== 'gh') return null;
-  chargeReader(cmd.words.length + 1);
-  const rest = cmd.words.slice(cmd.words.findIndex((w) => programName(w.text) === program) + 1);
-  if (program === 'git') {
-    const { sub } = walkGitGlobals(rest);
-    if (sub >= 0) cmd.options = GIT_MESSAGE_COMMANDS.has(rest[sub].text) ? GIT_MESSAGE : null;
-    return cmd.options;
-  }
-  const names = rest.filter((w, k) => !w.text.startsWith('-') && !(k > 0 && (rest[k - 1].text === '-R' || rest[k - 1].text === '--repo')));
-  if (names.length >= 2) cmd.options = GH_MESSAGE_COMMANDS.get(`${names[0].text} ${names[1].text}`) || null;
-  return cmd.options;
-}
-
-// The program `cmd`'s words run, found once when a word first needs it.
-function programOf(cmd) {
-  if (cmd.program === null) {
-    chargeReader(cmd.words.length + 1);
-    let resolved = resolveCommand(cmd.words);
-    if (resolved !== null && SHELL_KEYWORDS.has(resolved.base)) resolved = skipShellKeywords(resolved);
-    if (resolved === null) return '';
-    cmd.program = resolved.base;
-  }
-  return cmd.program;
-}
-
-// Whether the word that starts `head` is the value of a message option of git or gh, separate or attached.
-function isMessageValue(cmd, head) {
-  const before = cmd.words.length === 0 ? '' : cmd.words[cmd.words.length - 1].text;
-  if (!before.startsWith('-') && !head.startsWith('-')) return false;
-  const options = messageOptions(cmd);
-  return Boolean(options) && (options[0].test(before) || options[1].test(head));
-}
-
-// Whether the span at `i` is a message inside the script a shell or eval is given in double quotes (`bash -c "git
-// commit -m '$(…)'"`): the script up to the span is walked as a command of its own.
-function scriptSpanIsMessage(walk, cmd, word, i, level) {
-  const { text } = walk;
-  if (text[word.from] !== '"' || cmd.words.length === 0) return false;
-  const program = programOf(cmd);
-  const script = program === 'eval' || (SHELL_INTERPRETERS.has(program) && /^-[A-Za-z]*c$/.test(cmd.words[cmd.words.length - 1].text));
-  if (!script) return false;
-  chargeReader(i - word.from);
-  // Its single quotes are read as double ones, so that the span inside them is met.
-  const prefix = `${text.slice(word.from + 1, i).replace(/\\([\\"$`])/g, '$1').replaceAll("'", '"')}$(:)`;
-  const inner = { text: prefix, variant: walk.variant, edits: [], messages: [], evals: false, unended: new Set(), role: null };
-  walkCommands(inner, 0, level + 1, false, false);
-  return inner.role !== null && inner.role.role === 'message';
+  return /^[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=/.test(head) ? 'assigned' : 'bare';
 }
 
 // What an echo or printf writes, as the texts it may be, or null. printedText renders echo; printfOutput decodes the
@@ -12490,9 +12434,10 @@ function printedInOrder(cmds, variant) {
     const texts = cmd.base === 'echo' || cmd.base === 'printf' ? writtenBy(cmd) : null;
     if (texts === null) return null;
     if (texts.length > 1 && texts[0] !== texts[1]) printedTwoWays = true;
-    out += texts[Math.min(variant, texts.length - 1)];
+    const added = texts[Math.min(variant, texts.length - 1)];
+    out += added;
     if (cmd.base === 'echo' && !hasEchoNoNewline(cmd.operands)) out += '\n';
-    chargeReader(out.length);
+    chargeReader(added.length + 1);
   }
   return out;
 }
@@ -12522,14 +12467,17 @@ function spanWritten(body, variant, context) {
   const all = [...segments.values()].map((segment) => resolveCommand(commandWords(segment)));
   const cmds = all.filter((cmd) => cmd !== null && (cmd.base === 'echo' || cmd.base === 'printf'));
   const plain = cmds.length > 0 && nested.length === 0 && stdoutGoes(tokens) === null
-    && tokens.every((t) => t.kind !== 'heredoc' && (t.kind !== 'word' || !expands(t) || (t.braced && !t.substituted && !t.dollarBare))
+    // A `$` or a backtick the printer has in single quotes, or escaped, is printed as it is.
+    && tokens.every((t) => t.kind !== 'heredoc' && (t.kind !== 'word' || (!t.substituted && !t.dollarBare && !t.dollarDq))
       && (t.kind !== 'sep' || IN_ORDER_SEPARATORS.has(t.text)));
   const printed = plain ? printedInOrder(all, variant) : null;
-  if (printed !== null) return asWritten(printed.replaceAll('\0', '').replace(/\n+$/, ''), context);
+  // A `{…}` a printer has unquoted is expanded before it prints; one it has quoted is printed, and stays literal.
+  const braces = tokens.some((t) => t.braced);
+  if (printed !== null) return asWritten(printed.replaceAll('\0', '').replace(/\n+$/, ''), context, braces);
   for (const cmd of cmds) {
     for (const w of cmd.operands) {
       const named = operandSecretMatch(w.text);
-      if (named !== null) return asWritten(named, context);
+      if (named !== null) return asWritten(named, context, braces);
     }
   }
   return null;
@@ -12537,11 +12485,11 @@ function spanWritten(body, variant, context) {
 
 // `text` written where the span stood so that the shell reads it as bash reads the span. Unquoted text is split at
 // blanks and keeps its pattern characters, which the shell expands; an assigned value stays one literal word.
-function asWritten(text, context) {
+function asWritten(text, context, braces) {
   if (context === 'heredoc') return text.replace(/[\\$`]/g, '\\$&');
   if (context === 'bare') {
-    // A `{…}` stays too: the printer's shell expands it before the printer runs.
-    return text.split(/[ \t\n]+/).map((field) => field.replace(/(?<!\[)[!^]|[^\w./@:=,%+*?[\]{}!^-]/g, '\\$&')).join(' ');
+    const special = braces ? /(?<!\[)[!^]|[^\w./@:=,%+*?[\]{}!^-]/g : /(?<!\[)[!^]|[^\w./@:=,%+*?[\]!^-]/g;
+    return text.split(/[ \t\n]+/).map((field) => field.replace(special, '\\$&')).join(' ');
   }
   if (context === 'quoted') return text.replace(/[\\"$`]/g, '\\$&');
   // An escaped newline disappears in the shell, so a value with a blank is quoted.
@@ -13231,35 +13179,73 @@ function keepingBudgets(run) {
   }
 }
 
-// #7978: `run`, a fill of printed spans, on a budget of its own. The fill is linear, and a command with no span to
-// fill is judged on the budgets it had.
-function onOwnBudget(run) {
-  return keepingBudgets(() => {
-    setCommandBudget();
-    return run();
-  });
+// #7978: the fills of one judged command: what each text became, and what is left of the one budget they all spend
+// (the commands, scripts and readings together), apart from the budgets of the scans. null outside judgeBashCommand,
+// and then nothing is filled.
+let fills = null;
+
+function filled(text, variant) {
+  const key = `${variant}${text}`;
+  let out = fills.texts.get(key);
+  if (out !== undefined) return out;
+  if (!fills.spent) {
+    keepingBudgets(() => {
+      setCommandBudget();
+      [scanBudget, readerSteps, separatorSteps] = fills.left;
+      try {
+        out = fillPrintedSpans(text, variant);
+      } catch (e) {
+        fills.spent = unfinishedBy(e);
+        throw e;
+      } finally {
+        fills.left = [scanBudget, readerSteps, separatorSteps];
+      }
+    });
+    fills.texts.set(key, out);
+    return out;
+  }
+  throw SCAN_BUDGET_SPENT;
 }
 
-// #7978: the whole judgment of a Bash command: the block or null, and whether a scan threw. The command as written
-// gets the readings and the further reading, so it is answered as if no span were filled. Then each text it becomes
-// with its printed spans filled gets both, on what the readings left of the command's budgets. A project exemption
-// judges the command as written (exemption.bashLine).
+// #7978: the whole judgment of a Bash command, for the hook and the tests alike: the block or null, whether a scan
+// threw, and the reader steps the fills took. The command as written gets the readings and the further reading, so it
+// is answered as if no span were filled. Then each text it becomes with its printed spans filled gets both, on what
+// the readings left of the command's budgets. A project exemption judges the command as written (exemption.bashLine).
 function judgeBashCommand(command) {
+  if (command.length > MAX_COMMAND_LENGTH) return { block: { code: 'command-too-large', text: '' }, threw: false, fillSteps: 0 };
+  const line = exemption.bashLine;
+  exemption.bashLine = command;
   printedSeen = false;
   printedTwoWays = false;
+  fills = { texts: new Map(), left: [MAX_SCAN_CHARACTERS, MAX_SCAN_CHARACTERS, MAX_SCAN_SEPARATORS], spent: false };
+  try {
+    const { block, threw } = judgeAsWrittenAndFilled(command);
+    // A fill that found the budget spent leaves spans unjudged.
+    const spent = block === null && fills.spent ? { code: 'command-too-complex', text: '' } : block;
+    return { block: spent, threw, fillSteps: MAX_SCAN_CHARACTERS - fills.left[1] };
+  } finally {
+    fills = null;
+    exemption.bashLine = line;
+  }
+}
+
+function judgeAsWrittenAndFilled(command) {
   const plain = scanBashReadings(command);
   if (plain.block !== null) return plain;
   const further = keepingBudgets(() => scanFurtherReading(command));
   if (further !== null) return { block: further, threw: plain.threw };
   let { threw } = plain;
-  let filled;
-  try {
-    filled = onOwnBudget(() => filledTexts(command));
-  } catch (e) {
-    if (!unfinishedBy(e)) throw e;
-    return { block: { code: 'command-too-complex', text: '' }, threw };
-  }
-  for (const [variant, text] of filled) {
+  // A script that only a filled text shows may be the first to print in two ways, so the second is asked for last.
+  for (const variant of [0, 1]) {
+    if (variant === 1 && !printedTwoWays) break;
+    let text;
+    try {
+      text = filled(command, variant);
+    } catch (e) {
+      if (!unfinishedBy(e)) throw e;
+      return { block: { code: 'command-too-complex', text: '' }, threw };
+    }
+    if (text === command && !printedSeen) continue;
     const read = underVariant(variant, () => readWithFunsubs(text, scanDebuggerSpawn));
     threw = threw || read.threw;
     if (read.block !== null) return { block: read.block, threw };
@@ -13267,17 +13253,6 @@ function judgeBashCommand(command) {
     if (block !== null) return { block, threw };
   }
   return { block: null, threw };
-}
-
-// The texts `command` becomes with its printed spans filled, each with its reading of echo's escapes.
-function filledTexts(command) {
-  const texts = [];
-  for (const variant of [0, 1]) {
-    if (variant === 1 && !printedTwoWays) break;
-    const text = fillPrintedSpans(command, variant);
-    if (text !== command || printedSeen) texts.push([variant, text]);
-  }
-  return texts;
 }
 
 function underVariant(variant, read) {
@@ -13371,8 +13346,6 @@ function main() {
       // Bash
       const command = typeof data.tool_input.command === 'string' ? data.tool_input.command : '';
       if (command === '') allow(undefined);
-      if (command.length > MAX_COMMAND_LENGTH) emitBlock('command-too-large', tool, '');
-      exemption.bashLine = command;
       const { block, threw } = judgeBashCommand(command);
       if (block !== null) emitBlock(block.code, tool, block.text, block.via);
       if (readingBug !== null) {
@@ -13406,7 +13379,7 @@ function main() {
 // MAX_SCAN_WORK units one reading of a command spends, so the budget's
 // boundary rows sit exactly at it.
 module.exports = {
-  DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, scanFurtherReading, tokenize, workSpent,
+  DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, judgeBashCommand, scanBashByGrammar,scanBashCommand, scanBashReadings, scanDebuggerSpawn, scanFurtherReading, tokenize, workSpent,
   MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, PRINTED_WORD_COST, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH,
   spanReaderSteps: () => spanReaderSteps, stackRanOut,
   GIT_COMMAND_CONFIG_KEYS, GIT_BANG_COMMAND_CONFIG_KEYS, GIT_CREDENTIAL_HELPER_KEYS, GIT_ENV_CONFIG_KEYS, MAX_SCAN_WORK,
