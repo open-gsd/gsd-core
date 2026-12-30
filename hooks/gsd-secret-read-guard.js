@@ -3829,8 +3829,6 @@ function tokenize(str, reading) {
       const marks = { leadUnquoted, globUnquoted: globUnquoted || brace, braced: brace, substituted, dollarBare, dollarDq };
       // A backslash quotes too: `\while` is a command, not a reserved word (#5492).
       if (escaped) marks.escaped = true;
-      // The word as written, for what an echo or printf span in it prints (printedFields).
-      if (substituted) marks.raw = str.slice(wordStart, wordEnd);
       const prev = tokens[tokens.length - 1];
       if (words === undefined) {
         tokens.push({ kind: 'word', text, quoted, seg, ...marks });
@@ -8129,7 +8127,15 @@ const countTrue = (...xs) => xs.filter(Boolean).length;
 //  - bash 3.2 reads the bash readings together with #5513's heredoc span, where a `)` in a
 //    heredoc body inside `$( )` closes the substitution. Its gate is a `<`, not `<<`: eval
 //    and `bash -c` assemble `<<` from `<''<` or `<\<`, and a single `<` is never assembled.
+// #7978: the reading that fills printed spans. While it is on (printedVariant 0 or 1, the reading of echo's escapes),
+// scanCommand scans fillPrintedSpans of its text, so every scan sees the plain word. The earlier scans note whether any
+// text they reach has a span to fill (printedSeen), so the reading runs for no other command.
+let printedVariant = null;
+let printedSeen = false;
+let printedTwoWays = false;
 const SHELL_READINGS = [
+  { applies: () => printedSeen, set: (on) => { printedVariant = on ? 0 : null; } },
+  { applies: () => printedTwoWays, set: (on) => { printedVariant = on ? 1 : null; } },
   { applies: needsCr, set: setCr },
   { applies: needsJoin, set: setJoin },
   { applies: needsZsh, set: setZsh },
@@ -8394,6 +8400,8 @@ function scanBashReading(command) {
 
 // findSecretRead, then #5513's heredoc passes when it finds nothing.
 function scanEveryHeredocWay(command, ctx) {
+  printedSeen = false;
+  printedTwoWays = false;
   const first = findSecretRead(command, 0, ctx);
   if (first !== null && first.code !== 'nesting-too-deep') return first;
   // A body held for being nested too deep leaves the other readings their say: a read or an unfinished scan they
@@ -9028,7 +9036,10 @@ function globMaySpellAssignment(word, names) {
 // assignments are in scope for everything it runs, nested spans included. A
 // rescan's tokens are charged to MAX_SCAN_WORK (its bytes were, by
 // rescanCommand); the command itself is not, as MAX_COMMAND_LENGTH bounds it.
-function scanCommand(command, depth, reading, ctx, rescan) {
+function scanCommand(written, depth, reading, ctx, rescan) {
+  // #7978: in the reading that fills printed spans, the filled text is scanned; before it, a span to fill is noted.
+  const command = printedVariant !== null ? fillPrintedSpans(written, printedVariant) : written;
+  if (printedVariant === null && !printedSeen) printedSeen = fillPrintedSpans(written, 0) !== written;
   const inherited = noSearchCarveOut;
   const inheritedStdin = xargsStdinFrom;
   const inheritedHome = homeMaySet;
@@ -9044,7 +9055,7 @@ function scanCommand(command, depth, reading, ctx, rescan) {
   const saved = ctx.shellVars;
   try {
     // #6584: a substitution body is tokenized with its span's heredoc reading (tokenizingSpanBody).
-    tokenizingSpanBody = spanBodies.has(command);
+    tokenizingSpanBody = spanBodies.has(written);
     let tokenized;
     try {
       tokenized = tokenizeCharged(command, reading, true);
@@ -9400,10 +9411,6 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
             const alt = target.braceAlts.find(namesSecretVariant);
             if (alt !== undefined) return secretRead(alt);
           }
-          if (t.read && !t.text.endsWith('<<<')) {
-            const printed = printedSecret('', target, ctx);
-            if (printed !== null) return secretRead(printed);
-          }
           assignedRefs = 'split';
         }
         continue;
@@ -9585,10 +9592,6 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
 
       const opened = optionSecretRead(base, operands);
       if (opened !== null) return secretRead(opened);
-      // The same checks on the words as an echo or printf span fills them (`dd if=$(echo .env)`).
-      const filled = readsByForm(base) ? withPrintedWords(operands, ctx) : operands;
-      const printedRead = filled === operands ? null : programReadsSecret(base, filled);
-      if (printedRead !== null) return secretRead(printedRead);
       if (NON_READING_COMMANDS.has(base)) continue;
 
       const nameOnly = nameOnlyOperandIndices(base, operands);
@@ -9607,8 +9610,6 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
         const named = operandSecretMatch(word);
         if (named !== null) return secretRead(named[0] !== '@' && curlOperandOpensSecret(base, operands, k) ? curlOpened : named);
         if (curlOperandOpensSecret(base, operands, k)) return secretRead(curlOpened);
-        const printed = printedSecret(base, operands[k], ctx);
-        if (printed !== null) return secretRead(printed);
       }
       assignedRefs = 'split';
 
@@ -9642,8 +9643,6 @@ function scanSource(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, 
         if (hit) return hit;
       }
     } else if (operandNamesSecret(w.text)) return secretRead(w.text);
-    const printed = printedSecret('source', w, ctx);
-    if (printed !== null) return secretRead(printed);
   }
   // `source /dev/stdin` runs its stdin, as a shell in stdin mode does (#5492), and `source /dev/fd/3` fd 3.
   if (isFdPath(sourcedFile(operands.map((w) => w.text)))) return scanShellStdin(heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
@@ -10626,7 +10625,8 @@ function scanXargsSub(resolvedSub, operands, { subIdx, argFile, replaceStr, deli
         noSearchCarveOut = inherited;
       }
     }
-    const filled = argFile === null ? xargsFilledRead(subBase, subOperands, replaceStr, s, bySeg, sepAfter, ctx) : null;
+    const filled = argFile === null || STDIN_PATHS.has(xargsUnquoted(argFile))
+      ? xargsFilledRead(subBase, subOperands, replaceStr, delimiter, s, bySeg, sepAfter, ctx) : null;
     if (filled) return filled;
     // The exemption stays keyed on the word as written: a wrapper in front (`xargs sudo ls`) does not make a
     // command that reads nothing exempt where it was not before, so nothing denied earlier is allowed now.
@@ -12119,120 +12119,167 @@ function printedText(cmd) {
 }
 
 // The texts an echo or printf writes, as the sibling readings decode them (printedText for echo, printfOutput for
-// printf, without printf's own `--`); null for another command, or a printf with an option.
-function printerTexts(cmd, ctx) {
+// The text of `text` with each `$( )` or backtick span that is one echo or printf replaced by what it prints, under
+// echo's escapes read as `variant` says (printedText); `text` itself when no span is replaced.
+function fillPrintedSpans(text, variant) {
+  // Two tests, not one pattern: a pattern from each `$(` onward would be quadratic.
+  if (!text.includes('$(') && !text.includes('`')) return text;
+  chargeReader(text.length);
+  return /echo|printf/.test(text.replace(/["'\\]/g, '')) ? fillSpans(text, variant, 0, false) : text;
+}
+
+const HEREDOC_OPEN_RE = /<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)/y;
+// fillPrintedSpans over `text`, inner spans first, to the nesting limit. Nothing is filled inside single quotes, in a
+// comment or in the body of a heredoc with a quoted tag; `inHeredoc` reads an unquoted body, where quotes are text.
+function fillSpans(text, variant, level, inHeredoc) {
+  chargeReader(text.length);
+  let out = '';
+  let done = 0;
+  let quoted = false;
+  const heredocs = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\' || (ch === '$' && text[i + 1] === '$')) {
+      i++;
+      continue;
+    }
+    if (ch === '"' && !inHeredoc) {
+      quoted = !quoted;
+      continue;
+    }
+    if (!quoted && !inHeredoc) {
+      if (ch === "'") {
+        i = singleQuoteEnd(text, i);
+        continue;
+      }
+      if (ch === '#' && (i === 0 || /[\s;&|()<>]/.test(text[i - 1]))) {
+        const newline = text.indexOf('\n', i);
+        i = newline === -1 ? text.length : newline - 1;
+        continue;
+      }
+      if (ch === '<' && text[i + 1] === '<') {
+        HEREDOC_OPEN_RE.lastIndex = i;
+        const open = text[i + 2] === '<' ? null : HEREDOC_OPEN_RE.exec(text);
+        if (open === null) i += text[i + 2] === '<' ? 2 : 1;
+        else {
+          heredocs.push({ strip: open[1] === '-', tag: open[2].replace(/['"\\]/g, ''), literal: /['"\\]/.test(open[2]) });
+          i += open[0].length - 1;
+        }
+        continue;
+      }
+      if (ch === '\n' && heredocs.length > 0) {
+        let from = i + 1;
+        for (const heredoc of heredocs.splice(0)) {
+          const end = heredocEnd(text, from, heredoc);
+          if (end === null) break;
+          const body = text.slice(from, end.at);
+          const filled = heredoc.literal ? body : fillSpans(body, variant, level, true);
+          if (filled !== body) {
+            out += text.slice(done, from) + filled;
+            done = end.at;
+          }
+          from = end.next;
+        }
+        i = from - 1;
+        continue;
+      }
+    }
+    if (ch !== '`' && !(ch === '$' && text[i + 1] === '(' && text[i + 2] !== '(')) continue;
+    let close;
+    if (ch === '`') {
+      close = i + 1;
+      while (close < text.length && text[close] !== '`') close += text[close] === '\\' ? 2 : 1;
+    } else {
+      close = findParenClose(text, i + 2, false);
+    }
+    if (close >= text.length) break;
+    const body = ch === '`' ? text.slice(i + 1, close).replace(/\\([`\\$])/g, '$1') : text.slice(i + 2, close);
+    const inner = level < MAX_NESTING_DEPTH ? fillSpans(body, variant, level + 1, false) : body;
+    let context = 'bare';
+    if (inHeredoc) context = 'heredoc';
+    else if (quoted) context = 'quoted';
+    else if (/(?:^|[\s;&|(])[A-Za-z_]\w*\+?=$/.test(text.slice(Math.max(0, i - 256), i))) context = 'assigned';
+    const written = spanWritten(inner, variant, context);
+    if (written !== null || inner !== body) {
+      out += text.slice(done, i) + (written ?? `$(${inner})`);
+      done = close + 1;
+    }
+    i = close;
+  }
+  return done === 0 ? text : out + text.slice(done);
+}
+
+// The index of the quote that closes the single quote at `i`; `$'…'` escapes its own.
+function singleQuoteEnd(text, i) {
+  if (text[i - 1] !== '$') {
+    const close = text.indexOf("'", i + 1);
+    return close === -1 ? text.length : close;
+  }
+  let k = i + 1;
+  while (k < text.length && text[k] !== "'") k += text[k] === '\\' ? 2 : 1;
+  return k;
+}
+
+// Where the body that starts at `from` ends: { at, next }, the start of its tag line and of the line after, or null.
+function heredocEnd(text, from, { strip, tag }) {
+  for (let at = from; at < text.length;) {
+    let newline = text.indexOf('\n', at);
+    if (newline === -1) newline = text.length;
+    const line = text.slice(at, newline);
+    if ((strip ? line.replace(/^\t+/, '') : line) === tag) return { at, next: newline + 1 };
+    at = newline + 1;
+  }
+  return null;
+}
+
+// What an echo or printf writes, as the texts it may be, or null. printedText renders echo; printfOutput decodes the
+// printf escapes and conversions printedText leaves unrendered, which the stdin model keeps reading as unknown.
+function writtenBy(cmd) {
   if (cmd.base === 'echo') return printedText(cmd);
-  if (cmd.base !== 'printf') return null;
   const words = cmd.operands.map((w) => w.text);
   // Past `--` a format may start with `-`.
   if (words[0] === '--') words.shift();
   else if (words.length > 0 && words[0].startsWith('-')) return null;
-  if (words.length === 0) return null;
-  charge(ctx, words.reduce((n, t) => n + t.length, 0));
-  return [printfOutput(words, (n) => charge(ctx, n + 1))];
+  return words.length === 0 ? null : [printfOutput(words, (n) => chargeReader(n + 1))];
 }
 
-// What the `$( )` or backtick span `body` puts in a word: { texts } when it is one echo or printf the guard renders
-// (its other redirects aside), else { texts: null, mentioned }, the secret name the text of a span with an echo or
-// printf mentions, or null.
-function printedBySpan(body, ctx) {
-  if (!/echo|printf/.test(body.replace(/["'\\]/g, ''))) return { texts: null, mentioned: null };
-  charge(ctx, TOKEN_WORK * body.length + 1);
+// What is written in place of a span with body `body`, or null to leave it. One echo or printf: what it prints. Any
+// other span with one (`; true`, `&&`, an unknown span inside): a secret name an operand of it names.
+function spanWritten(body, variant, context) {
+  if (!/echo|printf/.test(body.replace(/["'\\]/g, ''))) return null;
   const { tokens, nested, unreadable } = tokenizeCharged(body, false);
-  const plain = nested.length === 0 && !unreadable && stdoutGoes(tokens) === null
-    && tokens.every((t) => t.kind === 'op' || (t.kind === 'word' && !expands(t)));
-  const cmd = plain ? resolveCommand(commandWords(tokens)) : null;
-  const texts = cmd === null ? null : printerTexts(cmd, ctx);
-  if (texts === null) return { texts, mentioned: mentionedSecret(body) };
-  return { texts: texts.map((text) => text.replace(/\n+$/, '')), mentioned: null };
-}
-
-// What bash may make of a word once its echo and printf spans are replaced by what they print (`.e$(echo nv)` is
-// `.env`): { fields, mentioned }. Quotes are removed, what an unquoted span prints is split at blanks, and the text
-// around an expansion the guard does not know is kept, the expansion itself as written or as `$_`. Quoted text with a
-// blank or a newline is a message, not one path, so it is unknown too. Two renderings, one per reading of echo's
-// escapes. `fields` is [] when no span renders; `mentioned` is as printedBySpan gives it. Read once per word.
-const NOTHING_PRINTED = Object.freeze({ fields: NO_WORDS, mentioned: null });
-const printedByWord = new WeakMap();
-function printedFields(word, ctx) {
-  if (word.raw === undefined) return NOTHING_PRINTED;
-  let found = printedByWord.get(word);
-  if (found === undefined) printedByWord.set(word, (found = readPrintedFields(word.raw, ctx)));
-  return found;
-}
-function readPrintedFields(raw, ctx) {
-  chargeReader(raw.length);
-  const fields = ['', ''];
-  const add = (a, b = a) => { fields[0] += a; fields[1] += b; };
-  let quoted = false;
-  let spans = 0;
-  let mentioned = null;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (ch === '\\') {
-      const next = raw[++i] || '';
-      if (next !== '\n') add(quoted && !'$`"\\'.includes(next) ? ch + next : next);
-    } else if (ch === '"') {
-      quoted = !quoted;
-    } else if (ch === "'" && !quoted) {
-      const close = raw.indexOf("'", i + 1);
-      if (close === -1) return NOTHING_PRINTED;
-      add(raw.slice(i + 1, close));
-      i = close;
-    } else if (ch === '`' || (ch === '$' && raw[i + 1] === '(' && raw[i + 2] !== '(')) {
-      let close;
-      if (ch === '`') {
-        close = i + 1;
-        while (close < raw.length && raw[close] !== '`') close += raw[close] === '\\' ? 2 : 1;
-      } else {
-        close = findParenClose(raw, i + 2, false);
-      }
-      if (close >= raw.length) return NOTHING_PRINTED;
-      const body = ch === '`' ? raw.slice(i + 1, close).replace(/\\([`\\$])/g, '$1') : raw.slice(i + 2, close);
-      const span = printedBySpan(body, ctx);
-      mentioned = mentioned || span.mentioned;
-      if (span.texts === null || (quoted && span.texts.some((text) => /[ \t\n]/.test(text)))) {
-        add('$_');
-      } else {
-        const [a, b = a] = span.texts.map((text) => {
-          const written = text.replaceAll('\0', '');
-          return quoted ? written : written.replace(/[ \t\n]+/g, '\0');
-        });
-        add(a, b);
-        spans++;
-      }
-      i = close;
-    } else {
-      add(ch);
+  if (unreadable) return null;
+  const segments = new Map();
+  for (const t of tokens) {
+    if (t.kind === 'sep' || t.kind === 'heredoc') continue;
+    if (!segments.has(t.seg)) segments.set(t.seg, []);
+    segments.get(t.seg).push(t);
+  }
+  const cmds = [...segments.values()].map((segment) => resolveCommand(commandWords(segment)))
+    .filter((cmd) => cmd !== null && (cmd.base === 'echo' || cmd.base === 'printf'));
+  const alone = segments.size === 1 && cmds.length === 1 && nested.length === 0 && stdoutGoes(tokens) === null
+    && tokens.every((t) => t.kind !== 'heredoc' && (t.kind !== 'word' || !expands(t)));
+  const texts = alone ? writtenBy(cmds[0]) : null;
+  if (texts !== null) {
+    if (texts.length > 1 && texts[0] !== texts[1]) printedTwoWays = true;
+    return asWritten(texts[Math.min(variant, texts.length - 1)].replaceAll('\0', '').replace(/\n+$/, ''), context);
+  }
+  for (const cmd of cmds) {
+    for (const w of cmd.operands) {
+      const named = context === 'quoted' && /[ \t\n]/.test(w.text) ? null : operandSecretMatch(w.text);
+      if (named !== null) return asWritten(named, context);
     }
   }
-  if (spans === 0) return { fields: NO_WORDS, mentioned };
-  return { fields: [...new Set(fields.flatMap((field) => field.split('\0')))].filter((field) => field !== ''), mentioned };
+  return null;
 }
 
-// The commands whose file operands a span that stays unrendered is judged by its mention; '' is an input redirect.
-const FILE_READERS = new Set([...READ_ONLY_COMMANDS, '', '.', 'source', 'awk', 'base64', 'cp', 'dd', 'less', 'more',
-  'mv', 'sed', 'strings', 'tac', 'xxd']);
-
-// The secret an echo or printf span leaves in operand or input redirect `word` of command `base`, or null: each word it
-// becomes is judged as that operand, and as curl's value under curl.
-function printedSecret(base, word, ctx) {
-  const { fields, mentioned } = printedFields(word, ctx);
-  for (const field of fields) {
-    const named = operandSecretMatch(field);
-    if (named !== null) return named;
-    if (CURL_COMMANDS.has(base) && curlWordOpensSecret(field)) return curlOpened;
-  }
-  return FILE_READERS.has(base) || (CURL_COMMANDS.has(base) && word.text.includes('@')) ? mentioned : null;
-}
-
-// `words` with each one that holds such a span replaced by the words it becomes; `words` itself when none does.
-function withPrintedWords(words, ctx) {
-  if (!words.some((w) => printedFields(w, ctx).fields.length > 0)) return words;
-  return words.flatMap((w) => {
-    const { fields } = printedFields(w, ctx);
-    return fields.length === 0 ? [w] : fields.map((text) => ({ text }));
-  });
+// `text` as the shell reads it literally where the span stood, or null for message text (quoted or assigned text with a
+// blank or a newline), which is not filled in. Unquoted text is split at blanks, as the shell splits it.
+function asWritten(text, context) {
+  if (context === 'heredoc') return text.replace(/[\\$`]/g, '\\$&');
+  if (context !== 'bare' && /[ \t\n]/.test(text)) return null;
+  if (context === 'quoted') return text.replace(/[\\"$`]/g, '\\$&');
+  return text.split(/[ \t\n]+/).map((field) => field.replace(/[^\w./@:=,%+-]/g, '\\$&')).join(' ');
 }
 
 // The file a program reads through the form of its words (`dd if=`, a `gh api` field or httpie item, an option of
@@ -12246,29 +12293,33 @@ function programReadsSecret(base, operands) {
 }
 const readsByForm = (base) => DD_NAMES.has(base) || READING_OPTIONS.has(base) || base === 'gh' || base === 'http' || base === 'https';
 
+// How often `replaceStr` occurs in `operands`: a fill writes each word that many times, so it is charged first.
+const occurrences = (operands, replaceStr) => operands.reduce((n, w) => n + w.text.split(replaceStr).length - 1, 0);
+
 // The block for the words xargs gives such a program, put into its operands as xargs puts them (at the replace string,
-// else after them), or null. The words are what the stdin model, the printers piped in (also through `cat` and `tee`)
-// and the here-strings and heredocs write, unquoted as xargs hands them on.
-function xargsFilledRead(base, subOperands, replaceStr, s, bySeg, sepAfter, ctx) {
+// else after them), or null. The words are what the stdin model, the commands piped in (also through `cat` and `tee`)
+// and its own here-strings and heredocs write, an expansion in them as written, split as xargs may split them.
+function xargsFilledRead(base, subOperands, replaceStr, delimiter, s, bySeg, sepAfter, ctx) {
   if (!readsByForm(base) || replaceStr === '') return null;
-  const texts = [...(resolvedStdin(xargsStdinFrom) || NO_STDIN).texts];
+  const texts = [...(resolvedStdin(xargsStdinFrom) || NO_STDIN).texts, ...hereStringTargets(bySeg.get(s) || []),
+    ...((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || []).map((h) => h.text)];
   for (const words of pipeSources(s, bySeg, sepAfter, ctx)) {
-    const { feeds } = STAGE_OF.get(words);
-    for (const cmd of commandReadings(words)) {
-      const written = cmd.base === 'cat' || cmd.base === 'tee' ? scriptsWritten(cmd, ctx, feeds) : printerTexts(cmd, ctx);
-      for (const text of written || []) texts.push(text);
-    }
+    for (const written of reconstructedScripts(words, ctx, STAGE_OF.get(words).feeds)) texts.push(written);
   }
+  const split = delimiter === null ? null : xargsDelimiter(delimiter);
   const size = subOperands.reduce((n, w) => n + w.text.length + XARGS_WORD_WORK, 0);
+  const times = replaceStr === null ? 0 : occurrences(subOperands, replaceStr);
   for (const text of new Set(texts)) {
-    chargeScan(XARGS_WORD_WORK * (text.length + 1));
-    const words = xargsUnquoted(text.replaceAll('\0', ' ')).split(XARGS_BLANKS_RE).filter(Boolean);
-    chargeScan(size * (replaceStr === null ? 1 : words.length));
-    const filled = replaceStr === null
-      ? [[...subOperands, ...words.map((word) => ({ text: word }))]]
-      : words.map((word) => subOperands.map((w) => ({ text: w.text.split(replaceStr).join(word) })));
-    for (const operands of filled) {
-      const named = programReadsSecret(base, operands);
+    const words = xargsStdinWords([text], split);
+    if (replaceStr === null) {
+      chargeScan(size + XARGS_WORD_WORK * words.length);
+      const named = programReadsSecret(base, [...subOperands, ...words]);
+      if (named !== null) return secretRead(named);
+      continue;
+    }
+    chargeScan(words.reduce((n, w) => n + size + times * w.text.length, 0));
+    for (const word of words) {
+      const named = programReadsSecret(base, subOperands.map((w) => ({ text: w.text.split(replaceStr).join(word.text) })));
       if (named !== null) return secretRead(named);
     }
   }
@@ -12427,7 +12478,9 @@ function findActionCommands(operands) {
 // The file a program reads through the form of its words once `{}` is filled with a piece of a protected name, or null.
 function formReadsFilled(base, operands) {
   if (!readsByForm(base) || !operands.some((w) => w.text.includes('{}'))) return null;
-  chargeScan(NAME_FRAGMENTS.length * operands.reduce((n, w) => n + w.text.length + XARGS_WORD_WORK, 0));
+  const size = operands.reduce((n, w) => n + w.text.length + XARGS_WORD_WORK, 0);
+  const times = occurrences(operands, '{}');
+  chargeScan(NAME_FRAGMENTS.reduce((n, piece) => n + size + times * piece.length, 0));
   for (const piece of NAME_FRAGMENTS) {
     const named = programReadsSecret(base, operands.map((w) => ({ text: w.text.split('{}').join(piece) })));
     if (named !== null) return named;
