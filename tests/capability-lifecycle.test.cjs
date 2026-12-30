@@ -867,6 +867,118 @@ test('reconcile, project scope: a backup that is a link is not restored', () => 
   assert.ok(report.warnings.some((w) => w.includes(link)), report.warnings.join('\n'));
 });
 
+// ── Install and update write and delete in the store of a project only without a link ──
+
+/** A folder of the project that a link of the store leads to, with a file that must stay. */
+function linkedStore(dir, linked) {
+  const target = path.join(dir, 'src', 'c');
+  fs.mkdirSync(target, { recursive: true });
+  fs.writeFileSync(path.join(target, 'capability.json'), JSON.stringify(declarativeCap('c')), 'utf8');
+  const link = path.join(dir, ...linked);
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, 'junction');
+  return { link, target };
+}
+
+const storeLinks = [['.gsd'], ['.gsd', 'capabilities'], ['.gsd', 'capabilities', '.staging'], ['.gsd', 'capabilities', 'c']];
+
+for (const linked of storeLinks) {
+  for (const { verb, run, nothing } of [
+    { verb: 'install', run: lifecycle.installCapability, nothing: 'Nothing was installed.' },
+    { verb: 'upgrade', run: lifecycle.upgradeCapability, nothing: 'Nothing was updated.' },
+  ]) {
+    test(`${verb}, project scope: a link at ${linked.join('/')} blocks it`, async () => {
+      const dir = runtime();
+      const { link, target } = linkedStore(dir, linked);
+      installed(dir, ['.gsd/capabilities/c']);
+      const before = treeOf(target);
+
+      const result = await run('./c', {
+        runtimeDir: dir, hostVersion: '1.6.0', _resolve: fakeResolve(declarativeCap('c', '2.0.0')),
+      });
+
+      assert.strictEqual(result.status, 'blocked');
+      const reason = result.blockReasons.join('\n');
+      for (const part of [link, 'real folder', nothing]) assert.ok(reason.includes(part), reason);
+      assert.deepStrictEqual(treeOf(target), before);
+      assert.ok(fs.lstatSync(link).isSymbolicLink());
+      assert.strictEqual(readLedgerEntry(dir, 'c').version, '1.0.0');
+      assert.ok(!readLedgerEntry(dir, 'c')._pending, 'no intent is written');
+    });
+  }
+}
+
+test('install and upgrade, project scope: without a link both run', async () => {
+  const dir = runtime();
+  const opts = (version) => ({ runtimeDir: dir, hostVersion: '1.6.0', _resolve: fakeResolve(declarativeCap('c', version)) });
+  assert.strictEqual((await lifecycle.installCapability('./c', opts('1.0.0'))).status, 'installed');
+  assert.strictEqual((await lifecycle.upgradeCapability('./c', opts('2.0.0'))).status, 'upgraded');
+});
+
+test('install and upgrade, global scope: a linked store is used', async () => {
+  const dir = runtime();
+  userLink(dir, ['.gsd']);
+  const opts = (version) => ({
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'global', _resolve: fakeResolve(declarativeCap('c', version)),
+  });
+  assert.strictEqual((await lifecycle.installCapability('./c', opts('1.0.0'))).status, 'installed');
+  assert.strictEqual((await lifecycle.upgradeCapability('./c', opts('2.0.0'))).status, 'upgraded');
+});
+
+// ── A recorded path of a removal ──
+
+/** A capability `c` whose `sub` folder is a link into the project, or a real folder, with one file. */
+function withSub(dir, linked) {
+  seedCapDir(dir, 'c', declarativeCap('c'));
+  const sub = path.join(dir, '.gsd', 'capabilities', 'c', 'sub');
+  const real = linked ? path.join(dir, 'src') : sub;
+  fs.mkdirSync(real, { recursive: true });
+  fs.writeFileSync(path.join(real, 'keep.txt'), 'keep', 'utf8');
+  if (linked) fs.symlinkSync(real, sub, 'junction');
+  return { sub, file: path.join(real, 'keep.txt') };
+}
+
+test('remove, project scope: a recorded path that goes through a link below the capability is blocked', () => {
+  const dir = runtime();
+  const { sub, file } = withSub(dir, true);
+  installed(dir, ['.gsd/capabilities/c/sub/keep.txt']);
+
+  const result = lifecycle.removeCapability('c', { runtimeDir: dir });
+
+  assert.strictEqual(result.status, 'blocked');
+  for (const part of [sub, 'real folder']) assert.ok(result.blockReasons[0].includes(part), result.blockReasons[0]);
+  assert.ok(fs.existsSync(file));
+  assert.ok(readLedgerEntry(dir, 'c'), 'the entry stays');
+});
+
+test('remove, project scope: a recorded path below a real folder is removed', () => {
+  const dir = runtime();
+  const { file } = withSub(dir, false);
+  installed(dir, ['.gsd/capabilities/c/sub/keep.txt']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir }).status, 'removed');
+  assert.ok(!fs.existsSync(file));
+});
+
+test('remove, project scope: a recorded path that is itself a link is unlinked and not followed', () => {
+  const dir = runtime();
+  const { sub, file } = withSub(dir, true);
+  installed(dir, ['.gsd/capabilities/c/sub']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir }).status, 'removed');
+  assert.strictEqual(fs.lstatSync(sub, { throwIfNoEntry: false }), undefined);
+  assert.ok(fs.existsSync(file));
+});
+
+test('remove, global scope: a recorded path through a link below the runtime folder is removed', () => {
+  const dir = runtime();
+  const { file } = withSub(dir, true);
+  installed(dir, ['.gsd/capabilities/c/sub/keep.txt']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir, scope: 'global' }).status, 'removed');
+  assert.ok(!fs.existsSync(file));
+});
+
 // The global store is the user's own: a link below the runtime folder, to a folder that is also
 // below it, is how a user keeps `.gsd` with the dotfiles.
 const userLinks = [['.gsd'], ['.gsd', 'capabilities'], ['.gsd', 'capabilities', '.staging']];
