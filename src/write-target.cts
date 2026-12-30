@@ -99,7 +99,7 @@ const STANDARD_STREAMS = new Set(['/dev/stdout', '/dev/stderr', '/dev/null']);
 const WINDOWS_NUL = /^(\\\\\.\\)?nul$/i;
 const SETTINGS_NAMES = new Set(['settings.json', 'settings.local.json', 'managed-settings.json']);
 // A runtime loads code from these too. The registry declares the folders that the installer fills.
-const CODE_FOLDERS = ['hooks', 'plugins', 'extensions', 'gsd-core'];
+const CODE_FOLDERS = ['hooks', 'plugins', 'extensions', 'gsd-core', 'scripts'];
 // The registry declares no MCP server file, and a runtime starts the programs that one in its folder names.
 const MCP_NAMES = ['mcp.json', '.mcp.json', 'mcp_config.json', 'mcp-config.json'];
 // Hermes names its MCP servers in this file, directly in its folder.
@@ -192,7 +192,8 @@ function protectedReason(resolved: string, env: WriteTargetEnv): RefusalReason |
   const parent = env.pathImpl.dirname(resolved);
   if (settings.inRoot.has(base) && real(env.roots).some((root) => same(parent, root))) return 'settings_file';
   const globals = real(env.globalConfigDirs).map((d) => partsOf(d, env.pathImpl));
-  const names = new Set(env.configDirNames.map((n) => n.toLowerCase()).filter((n) => n.startsWith('.')));
+  // `.clinerules` is no configuration folder, but Cline starts the programs in its `hooks` folder.
+  const names = new Set([...configNames(env), '.clinerules']);
   // The index of each part that follows a configuration folder.
   const inside = parts.flatMap((part, i) => (names.has(part) ? [i + 1] : []));
   for (const dir of globals) {
@@ -531,7 +532,7 @@ const WHY: Record<RefusalReason, string> = {
   outside: 'it is outside the places that GSD writes',
   git_folder: 'it is in a .git folder',
   settings_file: 'it is a settings file of the runtime',
-  runtime_folder: 'it is in a hooks, agents, commands or skills folder',
+  runtime_folder: 'it is in a folder of the runtime for programs or instructions',
   link: 'its path holds a link that does not resolve',
   linked_file: 'it is a link to another file',
   dot_dot: 'its path holds ".."',

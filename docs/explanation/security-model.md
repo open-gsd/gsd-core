@@ -512,10 +512,15 @@ For a place that the caller names, `gsd_run` refuses a `.git` folder and a
 settings file. In a configuration folder of a runtime, it also refuses the
 `hooks`, `plugins` and `extensions` folders. There it refuses too each folder that
 the installer fills for a runtime: `agents`, `command`, `commands`, `gsd-core`,
-`gsd-hooks`, `skills` and `workflows`. The user profile file in `gsd-core` is an
-exception. A folder in `profiles` of a configuration folder counts as a
-configuration folder too, because Hermes keeps one for each profile. A project below such a folder is not an exception. For example, use
-`gsd_exec` for a project in `~/.claude/plugins`. These are settings files:
+`gsd-hooks`, `scripts`, `skills` and `workflows`. The user profile file in
+`gsd-core` is an exception. A project below one of these folders is not an
+exception. For example, use `gsd_exec` for a project in `~/.claude/plugins`.
+
+A folder in `profiles` of a configuration folder counts as a configuration folder
+too, because Hermes keeps one for each profile. The `hooks` folder in
+`.clinerules` of Cline is also refused.
+
+These are settings files:
 
 - `.claude.json`, in each folder.
 - In a configuration folder of a runtime: `settings.json`, `settings.local.json`
