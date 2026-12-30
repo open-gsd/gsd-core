@@ -1150,7 +1150,9 @@ GsdCorePlugin._internals = {
   handleHookResult,
   resolveHookProgram,
   runHook,
+  // >>> gsd:opencode-parity
   runShellHook,
+  // <<< gsd:opencode-parity
   GsdCorePlugin,
 };
 
