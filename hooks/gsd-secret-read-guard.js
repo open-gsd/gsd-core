@@ -241,9 +241,9 @@
 //   their operands names. The words xargs gives fill the options of file, dd,
 //   gh and httpie. Not followed: words xargs reads from a file or a program
 //   such as `ls`, as options or fields; a span another program writes; a name
-//   only variables or escapes spell in an unrendered span; a glob a span
-//   prints; quoted or assigned printed text with a blank or newline (a
-//   message); the decompressors `rg -z` starts under an exemption.
+//   only variables or escapes spell in an unrendered span; quoted or assigned
+//   printed text with a blank or newline in a git or gh command (a message);
+//   the decompressors `rg -z` starts under an exemption.
 //   Git (#5045, #5492): scanGitInvocation scans what a git command line runs
 //   — the command-valued `-c` keys, the alias it invokes (with the words
 //   after it, through other aliases, bounded by alias hops rather than
@@ -12138,6 +12138,9 @@ function fillSpans(text, variant, level, inHeredoc) {
   let done = 0;
   let quoted = false;
   const heredocs = [];
+  // Where the present simple command starts, and whether it runs git or gh once that is decided.
+  let start = 0;
+  let runsMessage = null;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '\\' || (ch === '$' && text[i + 1] === '$')) {
@@ -12168,6 +12171,12 @@ function fillSpans(text, variant, level, inHeredoc) {
         }
         continue;
       }
+      // `2>&1`, `&>` and `>|` redirect; they end no command.
+      if (';&|\n('.includes(ch) && !(ch === '&' && (/[<>]/.test(text[i - 1]) || text[i + 1] === '>'))
+        && !(ch === '|' && text[i - 1] === '>')) {
+        start = i + 1;
+        runsMessage = null;
+      }
       if (ch === '\n' && heredocs.length > 0) {
         let from = i + 1;
         for (const heredoc of heredocs.splice(0)) {
@@ -12182,6 +12191,7 @@ function fillSpans(text, variant, level, inHeredoc) {
           from = end.next;
         }
         i = from - 1;
+        start = from;
         continue;
       }
     }
@@ -12200,7 +12210,15 @@ function fillSpans(text, variant, level, inHeredoc) {
     if (inHeredoc) context = 'heredoc';
     else if (quoted) context = 'quoted';
     else if (/(?:^|[\s;&|(])[A-Za-z_]\w*\+?=$/.test(text.slice(Math.max(0, i - 256), i))) context = 'assigned';
-    const written = spanWritten(inner, variant, context);
+    const message = () => {
+      if (runsMessage !== null) return runsMessage;
+      const cmd = lastCommand(text.slice(start, i), quoted ? '"' : '');
+      // No name yet, or a shell whose script may hold several commands: decided again at the next span.
+      if (cmd === null) return false;
+      if (SHELL_INTERPRETERS.has(cmd.base) || cmd.base === 'eval') return scriptHoldsMessage(cmd, 0);
+      return (runsMessage = MESSAGE_COMMANDS.has(cmd.base));
+    };
+    const written = spanWritten(inner, variant, context, message);
     if (written !== null || inner !== body) {
       out += text.slice(done, i) + (written ?? `$(${inner})`);
       done = close + 1;
@@ -12208,6 +12226,45 @@ function fillSpans(text, variant, level, inHeredoc) {
     i = close;
   }
   return done === 0 ? text : out + text.slice(done);
+}
+
+// The commands whose quoted or assigned printed text with a blank or a newline is a message, not a path.
+const MESSAGE_COMMANDS = new Set(['git', 'gh']);
+
+// The command the last simple command of `prefix` runs, `quote` closing what it leaves open, or null.
+function lastCommand(prefix, quote) {
+  const { tokens } = tokenizeCharged(prefix.replace(/\\\n/g, '') + quote, false);
+  const words = tokens.filter((t) => t.kind !== 'sep' && t.kind !== 'heredoc');
+  if (words.length === 0) return null;
+  const { seg } = words[words.length - 1];
+  const cmd = resolveCommand(commandWords(words.filter((t) => t.seg === seg)));
+  return cmd !== null && SHELL_KEYWORDS.has(cmd.base) ? skipShellKeywords(cmd) : cmd;
+}
+
+// Whether the script a shell or eval is given, as far as it is written (its last word), ends in a git or gh command.
+function scriptHoldsMessage(shell, level) {
+  if (level >= MAX_NESTING_DEPTH || shell.operands.length === 0) return false;
+  const script = shell.operands[shell.operands.length - 1].text;
+  const cmd = lastCommand(script, openQuote(script));
+  if (cmd === null) return false;
+  if (SHELL_INTERPRETERS.has(cmd.base) || cmd.base === 'eval') return scriptHoldsMessage(cmd, level + 1);
+  return MESSAGE_COMMANDS.has(cmd.base);
+}
+
+// The quote `text` leaves open: `'`, `"` or none.
+function openQuote(text) {
+  chargeReader(text.length);
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === '"') quoted = !quoted;
+    else if (text[i] === "'" && !quoted) {
+      const close = singleQuoteEnd(text, i);
+      if (close >= text.length) return "'";
+      i = close;
+    }
+  }
+  return quoted ? '"' : '';
 }
 
 // The index of the quote that closes the single quote at `i`; `$'…'` escapes its own.
@@ -12246,7 +12303,7 @@ function writtenBy(cmd) {
 
 // What is written in place of a span with body `body`, or null to leave it. One echo or printf: what it prints. Any
 // other span with one (`; true`, `&&`, an unknown span inside): a secret name an operand of it names.
-function spanWritten(body, variant, context) {
+function spanWritten(body, variant, context, message) {
   if (!/echo|printf/.test(body.replace(/["'\\]/g, ''))) return null;
   const { tokens, nested, unreadable } = tokenizeCharged(body, false);
   if (unreadable) return null;
@@ -12263,24 +12320,31 @@ function spanWritten(body, variant, context) {
   const texts = alone ? writtenBy(cmds[0]) : null;
   if (texts !== null) {
     if (texts.length > 1 && texts[0] !== texts[1]) printedTwoWays = true;
-    return asWritten(texts[Math.min(variant, texts.length - 1)].replaceAll('\0', '').replace(/\n+$/, ''), context);
+    return asWritten(texts[Math.min(variant, texts.length - 1)].replaceAll('\0', '').replace(/\n+$/, ''), context, message);
   }
   for (const cmd of cmds) {
     for (const w of cmd.operands) {
-      const named = context === 'quoted' && /[ \t\n]/.test(w.text) ? null : operandSecretMatch(w.text);
-      if (named !== null) return asWritten(named, context);
+      const named = operandSecretMatch(w.text);
+      const written = named === null ? null : asWritten(named, context, message);
+      if (written !== null) return written;
     }
   }
   return null;
 }
 
-// `text` as the shell reads it literally where the span stood, or null for message text (quoted or assigned text with a
-// blank or a newline), which is not filled in. Unquoted text is split at blanks, as the shell splits it.
-function asWritten(text, context) {
+// `text` written where the span stood so that the shell reads it as bash reads the span, or null for a message (quoted
+// or assigned text with a blank or a newline, under `message`), which is not filled in. Unquoted text is split at
+// blanks and keeps its pattern characters, which the shell expands; an assigned value stays one literal word.
+function asWritten(text, context, message) {
   if (context === 'heredoc') return text.replace(/[\\$`]/g, '\\$&');
-  if (context !== 'bare' && /[ \t\n]/.test(text)) return null;
+  if (context === 'bare') {
+    return text.split(/[ \t\n]+/).map((field) => field.replace(/(?<!\[)[!^]|[^\w./@:=,%+*?[\]!^-]/g, '\\$&')).join(' ');
+  }
+  const blank = /[ \t\n]/.test(text);
+  if (blank && message()) return null;
   if (context === 'quoted') return text.replace(/[\\"$`]/g, '\\$&');
-  return text.split(/[ \t\n]+/).map((field) => field.replace(/[^\w./@:=,%+-]/g, '\\$&')).join(' ');
+  // An escaped newline disappears in the shell, so a value with a blank is quoted.
+  return blank ? `'${text.replaceAll("'", "'\\''")}'` : text.replace(/[^\w./@:=,%+-]/g, '\\$&');
 }
 
 // The file a program reads through the form of its words (`dd if=`, a `gh api` field or httpie item, an option of
