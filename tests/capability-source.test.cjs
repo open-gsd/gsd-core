@@ -2348,8 +2348,8 @@ describe('#1463 peekLatestVersion (D6 per-source matrix)', () => {
     const fakeNpm = (args, o) => {
       assert.ok(args.includes('view'), 'must use npm view');
       assert.ok(typeof o.timeout === 'number' && o.timeout <= 60_000, 'npm peek must be bounded ≤60s');
-      // Invocation shape is unchanged: ['view','--',<target>,'version'] with the range still on target.
-      assert.deepStrictEqual(args, ['view', '--', '@org/gsd-cap-foo@^1', 'version']);
+      // The range is still on the target. --workspaces=false stops npm at its own folder (#7875).
+      assert.deepStrictEqual(args, ['view', '--workspaces=false', '--', '@org/gsd-cap-foo@^1', 'version']);
       return spawnOk(multiLine);
     };
     const r = peekLatestVersion('npm:@org/gsd-cap-foo@^1', { execOverrides: { npm: fakeNpm } });
@@ -2382,7 +2382,7 @@ describe('#1463 peekLatestVersion (D6 per-source matrix)', () => {
   test('npm: NO-version spec (tracks latest) — single bare latest line → status ok', () => {
     const fakeNpm = (args) => {
       // No version on the spec ⇒ target is just the bare name; npm view prints a single latest token.
-      assert.deepStrictEqual(args, ['view', '--', '@org/gsd-cap-foo', 'version']);
+      assert.deepStrictEqual(args, ['view', '--workspaces=false', '--', '@org/gsd-cap-foo', 'version']);
       return spawnOk('2.4.1\n');
     };
     const r = peekLatestVersion('npm:@org/gsd-cap-foo', { execOverrides: { npm: fakeNpm } });
@@ -2757,9 +2757,26 @@ test('npm view that throws leaves no folder', () => {
   assertOwnFolder(seen);
 });
 
+// A parent package.json with `workspaces` that name the folder would be the project of npm.
+test('npm pack of a capability source looks for no workspace root', async (t) => {
+  const gsdHome = createTempDir('gsd-cap-npm-ws-');
+  t.after(() => cleanup(gsdHome));
+  let seen = [];
+  const npm = (args) => { seen = args; return { ...spawnOk(''), exitCode: 1 }; };
+
+  await assert.rejects(
+    () => resolveCapabilitySource('npm:npm-ws', { gsdHome, hostVersion: '1.5.0', promote: false, execOverrides: { npm } }),
+    /npm pack failed/,
+  );
+
+  assert.ok(seen.indexOf('--workspaces=false') > 0 && seen.indexOf('--workspaces=false') < seen.indexOf('--'), seen.join(' '));
+});
+
 for (const spec of [
   '.', '..', './cap', '../cap', '.hidden', './cap.tgz', 'cap.tgz', 'a/b/c', 'file:cap', 'name@file:../cap',
   'name@./cap', 'name@..', '@scope/name@../cap',
+  // npm reads a `.` or `..` part right after the slashes of `file:` from its own folder.
+  'file:/../x', 'file:/./x', 'file:///../x', 'file://./x', 'name@file:/../x',
 ]) {
   test(`an npm spec that names a relative folder or file is refused: npm:${spec}`, () => {
     assert.throws(() => parseSpec(`npm:${spec}`), /local source/);
@@ -2770,6 +2787,7 @@ for (const spec of [
 for (const spec of [
   'name', 'name@1.2.3', '@scope/name@^1.0.0', 'user/repo', 'user/repo#v1', 'github:user/repo',
   'git+https://example.com/x.git', 'alias@npm:name@1.0.0', '/abs/cap', 'file:/abs/cap', '~/cap',
+  'git@github.com:user/repo.git', 'git@gitlab.example.com:g/r.git', 'file:///abs/cap',
 ]) {
   test(`an npm spec that means the same from each folder is accepted: npm:${spec}`, () => {
     assert.strictEqual(parseSpec(`npm:${spec}`).target, spec);
