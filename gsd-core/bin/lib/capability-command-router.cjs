@@ -19,7 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const io = require('./io.cjs');
-const { output, error, ERROR_REASON, printableArg } = io;
+const { output, error, ERROR_REASON, printableArg, printableMessage } = io;
 const { ExitError } = require('./cli-exit.cjs');
 const capabilityState = require('./capability-state.cjs');
 const capabilityWriter = require('./capability-writer.cjs');
@@ -254,7 +254,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       );
     } else {
       error(
-        `capability install blocked: ${printableArg((res.blockReasons || ['unknown reason']).join('; '))}`,
+        `capability install blocked: ${printableMessage((res.blockReasons || ['unknown reason']).join('; '))}`,
         ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined,
       );
     }
@@ -296,7 +296,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     try {
       ledger = ledgerMod.readLedgerStrict(runtimeDir);
     } catch (err) {
-      error(`capability update blocked: ${printableArg(err.message)}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+      error(`capability update blocked: ${printableMessage(err.message)}`,ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
     const entries = (ledger && ledger.entries) || {};
     const upgradeOne = async (capId) => {
@@ -373,7 +373,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
           ERROR_REASON ? ERROR_REASON.USAGE : undefined,
         );
       } else {
-        error(`capability update blocked: ${printableArg((r.blockReasons || ['unknown reason']).join('; '))}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+        error(`capability update blocked: ${printableMessage((r.blockReasons || ['unknown reason']).join('; '))}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
       }
     }
   } else if (capSubcommand === 'remove') {
@@ -395,7 +395,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     try {
       removeLedger = ledgerMod.readLedgerStrict(runtimeDir);
     } catch (err) {
-      error(`capability remove blocked: ${printableArg(err.message)}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+      error(`capability remove blocked: ${printableMessage(err.message)}`,ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
     const inLedger = !!(removeLedger && removeLedger.entries && Object.prototype.hasOwnProperty.call(removeLedger.entries, id));
     if (!inLedger) {
@@ -432,7 +432,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     } else if (res.status === 'not_installed') {
       error(`capability "${printableArg(id)}" is not installed in ${scope} scope`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     } else {
-      error(`capability remove blocked: ${printableArg((res.blockReasons || ['unknown reason']).join('; '))}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+      error(`capability remove blocked: ${printableMessage((res.blockReasons || ['unknown reason']).join('; '))}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
   } else if (capSubcommand === 'list') {
     // capability list [--json] [--scope global|project] — emits a JSON array of capability descriptors.
@@ -517,7 +517,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         ledger = ledgerMod.readLedgerStrict(runtimeDir);
       } catch (err) {
         // UX-3: name the offending scope so the user knows WHICH ledger to fix.
-        error(`capability list blocked (${sc} scope): ${printableArg(err.message)}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+        error(`capability list blocked (${sc} scope): ${printableMessage(err.message)}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
       }
       if (!ledger || !ledger.entries) continue;
       for (const capId of Object.keys(ledger.entries)) {

@@ -613,6 +613,21 @@ function printableArg(value: string): string {
 }
 
 /**
+ * A whole message that can hold the text of another program or of a file. Its line breaks stay, and each
+ * line after the first is indented, so that such text cannot pass as a message of its own. A control or
+ * invisible character (a lone carriage return too) is shown escaped. Quotes and backslashes stay.
+ * For one value (a path, an id), use `printableArg`.
+ */
+function printableMessage(message: string): string {
+  return message
+    .split(/\r?\n/)
+    .map((line) => line
+      .replace(/\p{Cc}/gu, (char) => JSON.stringify(char).slice(1, -1))
+      .replace(INVISIBLE_OR_BIDI_RE, escapeInvisible))
+    .join('\n  ');
+}
+
+/**
  * Map an ERROR_REASON wire value onto a declared outcome name (#3912,
  * ADR-3889 §4). Closed over the 27-member enum: every reason gets an
  * explicit entry below, so a 28th member added without a mapping falls
@@ -779,6 +794,7 @@ export = {
   writeUsageRefusal,
   formatDiagnosticToken,
   printableArg,
+  printableMessage,
   INVISIBLE_OR_BIDI_RE,
   escapeInvisible,
   captureStdoutSyncWrites,

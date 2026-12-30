@@ -1991,7 +1991,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
     ledgerMod.readLedgerStrict(runtimeDir);
   } catch (err) {
     report.warnings.push(
-      `Capability ledger file exists but could not be read: ${printableArg((err as Error).message)}`,
+      `Capability ledger file exists but could not be read: ${io.printableMessage((err as Error).message)}`,
     );
     return report; // no lock taken, no directory created, no filesystem mutation (finding 2)
   }
