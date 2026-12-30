@@ -1220,7 +1220,7 @@ function cmdGenerateClaudeProfile(ctx: ProjectContext, options: CmdGenerateClaud
       configClaudeMdPath = getProjectInstructionFile(effectiveRuntime);
     }
     targetPath = path.isAbsolute(configClaudeMdPath) ? configClaudeMdPath : path.join(cwd, configClaudeMdPath);
-    assertWriteAllowed('document', targetPath, cwd); // #7875: the project config names this file
+    assertWriteAllowed('markdown', targetPath, cwd); // #7875: the project config names this file
   }
 
   let action: string;
@@ -1338,7 +1338,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   let outputPath = options.output;
   if (!outputPath) {
     outputPath = path.isAbsolute(configClaudeMdPath) ? configClaudeMdPath : path.join(cwd, configClaudeMdPath);
-    assertWriteAllowed('document', outputPath, cwd); // #7875: the project config names this file
+    assertWriteAllowed('markdown', outputPath, cwd); // #7875: the project config names this file
   } else if (!path.isAbsolute(outputPath)) {
     outputPath = path.join(cwd, outputPath);
   }

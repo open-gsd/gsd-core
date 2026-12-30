@@ -5,12 +5,14 @@
  * from the caller refuses a place outside them, names `gsd_exec`, and writes nothing. `gsd_exec`
  * writes it. Each row runs a real process, because the launcher is chosen by the entry file.
  *
- * The temp folder of the child is `<box>/tmp`, so `<box>/outside` is outside each allowed place.
+ * The temp folders of the system always count, so the home folder and the folder that no rule allows
+ * are below the checkout, in `node_modules/.cache`.
  */
 
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const { cleanup, createTempDir } = require('./helpers.cjs');
@@ -35,12 +37,25 @@ function write(file, content) {
 
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
 
+/** A folder that is in no temp folder of the system. */
+function createOutsideDir() {
+  const cache = path.join(__dirname, '..', 'node_modules', '.cache');
+  fs.mkdirSync(cache, { recursive: true });
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(cache, 'gsd-write-target-')));
+  for (const temp of ['/tmp', '/var/tmp', os.tmpdir()]) {
+    const real = fs.existsSync(temp) ? fs.realpathSync.native(temp) : temp;
+    assert.ok(path.relative(real, dir).startsWith('..'), `the checkout is in a temp folder: ${dir}`);
+  }
+  return dir;
+}
+
 /** A project, a home, a temp folder and a folder that no rule allows. */
 function sandbox() {
   const base = fs.realpathSync.native(createTempDir('gsd-write-target-'));
-  dirs.push(base);
+  const far = createOutsideDir();
+  dirs.push(base, far);
   const at = (...parts) => path.join(base, ...parts);
-  const box = { base, at, cwd: at('proj'), home: at('home'), tmp: at('tmp'), outside: at('outside') };
+  const box = { base, at, cwd: at('proj'), home: path.join(far, 'home'), tmp: at('tmp'), outside: path.join(far, 'outside') };
   for (const dir of [box.cwd, box.home, box.tmp, box.outside]) fs.mkdirSync(dir, { recursive: true });
   write(at('proj', '.planning', 'config.json'), '{}');
   write(at('proj', '.planning', 'PROJECT.md'), '# Project\n\nA test.\n');
@@ -116,7 +131,32 @@ describe('#7875 a target outside the allowed places', () => {
       assertRefused(run(box, ['--cwd', root, 'write-profile', '--input', path.join(box.cwd, 'analysis.json'), '--output', '.zshenv']), root);
       assert.equal(read(path.join(root, '.zshenv')), null);
     }
-    assertRefused(run(box, ['--cwd', box.home, 'generate-claude-md', '--output', '.claude/CLAUDE.md']), 'home instruction file');
+    // The home folder as the project keeps its instruction file: `--global` writes that file anyway.
+    assertRan(box, ['--cwd', box.home, 'generate-claude-md', '--output', '.claude/CLAUDE.md']);
+    assertRefused(run(box, ['--cwd', box.home, 'generate-claude-md', '--output', 'notes.md']), 'another file of the home folder');
+  });
+
+  test('an instruction file of one package of a project is written, and a file outside it is not', () => {
+    const box = sandbox();
+    assertRan(box, ['generate-claude-md', '--output', 'packages/app/CLAUDE.md']);
+    assert.ok(fs.existsSync(path.join(box.cwd, 'packages', 'app', 'CLAUDE.md')));
+    for (const target of ['packages/app/CLAUDE.txt', path.join(box.outside, 'CLAUDE.md'), path.join(box.home, 'n.md')]) {
+      assertRefused(run(box, ['generate-claude-md', '--output', target]), target);
+    }
+  });
+
+  test('a usage error comes before the refusal of a place', () => {
+    const box = sandbox();
+    const out = path.join(box.outside, 'x.md');
+    for (const args of [
+      ['generate-claude-md', '--output', out, '--no-such-flag'],
+      ['frontmatter', 'set', out, 'word-too-many', '--field', 'a', '--value', 'b'],
+      ['write-profile', '--output', '--force'],
+    ]) {
+      const result = run(box, args);
+      assert.notEqual(result.exitCode, 0, args.join(' '));
+      assert.ok(!result.stderr.includes('gsd_exec'), `${args.join(' ')}: ${result.stderr}`);
+    }
   });
 
   test('effort sync, restore-custom-files, capability set and review-lane refuse a foreign folder', () => {
@@ -229,9 +269,10 @@ describe('#7875 a target that the config names', () => {
   test('a sub_repos entry outside the project root is refused before git runs', () => {
     const box = sandbox();
     git(box.outside, ['init', '-q']);
-    write(path.join(box.cwd, '.planning', 'config.json'), JSON.stringify({ planning: { sub_repos: ['../outside'] } }));
+    const repo = path.relative(box.cwd, box.outside).split(path.sep).join('/');
+    write(path.join(box.cwd, '.planning', 'config.json'), JSON.stringify({ planning: { sub_repos: [repo] } }));
     write(path.join(box.outside, 'f.txt'), 'x\n');
-    const result = run(box, ['commit-to-subrepo', 'm', '--files', '../outside/f.txt']);
+    const result = run(box, ['commit-to-subrepo', 'm', '--files', `${repo}/f.txt`]);
     assert.notEqual(result.exitCode, 0, result.stdout);
     assert.equal(git(box.outside, ['diff', '--cached', '--name-only']), '');
   });
@@ -272,8 +313,9 @@ describe('#7875 each place that a shipped text uses is still written', () => {
 
   test('a planning folder that is a link to a planning store is written', { skip: POSIX_ONLY }, () => {
     const box = sandbox();
-    const store = path.join(box.base, 'store');
-    fs.renameSync(path.join(box.cwd, '.planning'), store);
+    const store = path.join(box.outside, 'store');
+    fs.cpSync(path.join(box.cwd, '.planning'), store, { recursive: true });
+    fs.rmSync(path.join(box.cwd, '.planning'), { recursive: true });
     fs.symlinkSync(store, path.join(box.cwd, '.planning'));
     assertRan(box, ['write-profile', '--input', 'analysis.json', '--output', '.planning/profile.md']);
     assert.ok(fs.existsSync(path.join(store, 'profile.md')));

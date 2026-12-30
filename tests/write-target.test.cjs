@@ -14,18 +14,22 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { decideWriteTarget } = require('../gsd-core/bin/lib/write-target.cjs');
 
 /** A file system without links: a path resolves to itself. */
-function envOf(pathImpl, root, home, temp) {
+function envOf(pathImpl, root, home, temp, more = {}) {
   return {
     pathImpl,
     resolve: (file) => pathImpl.resolve(file),
     hasPlanningMarker: () => false,
+    holdsProject: () => false,
     roots: [root],
+    systemTempDirs: [],
+    inUserTemp: () => false,
     tempDirs: [temp],
     homes: [home],
     configDirs: [pathImpl.join(home, '.claude'), pathImpl.join(root, '.claude')],
     globalConfigDirs: [pathImpl.join(home, '.claude')],
     configDirNames: ['.claude', '.codex', '.github'],
     instructionFiles: ['CLAUDE.md', '.claude/CLAUDE.md', 'AGENTS.md', '.github/copilot-instructions.md'],
+    ...more,
   };
 }
 
@@ -85,10 +89,11 @@ describe('#7875 decideWriteTarget', () => {
     ]);
   });
 
-  test('the home folder as the project root has no instruction file, and .. is refused', () => {
+  test('the home folder as the project root has its instruction files and no other file, and .. is refused', () => {
     check(envOf(path.posix, '/home/u', '/home/u', '/var/tmp/s'), [
-      ['document', 'CLAUDE.md', 'outside'],
-      ['document', '.claude/CLAUDE.md', 'outside'],
+      ['document', 'CLAUDE.md', 'ok'],
+      ['markdown', '.claude/CLAUDE.md', 'ok'],
+      ['markdown', 'notes.md', 'outside'],
       ['document', '.zshenv', 'outside'],
     ]);
     check(POSIX, [
@@ -97,8 +102,44 @@ describe('#7875 decideWriteTarget', () => {
     ]);
   });
 
-  test('a temp folder that holds the home folder is no temp folder', () => {
+  test('a temp folder of the environment that holds the home folder is no temp folder', () => {
     check(envOf(path.posix, '/w/proj', '/home/u', '/home'), [['scratch', '/home/u/.zshenv', 'outside']]);
+  });
+
+  test('a temp folder of the system counts when it holds the home folder, and beside TMPDIR', () => {
+    const system = { systemTempDirs: ['/tmp'], inUserTemp: (file) => file.startsWith('/private/var/folders/a/b/T/') };
+    check(envOf(path.posix, '/tmp/box/proj', '/tmp/box/proj', '/srv/scratch', system), [
+      ['scratch', 'out.md', 'ok'],
+      ['scratch', '/tmp/x', 'ok'],
+      ['scratch', '/srv/scratch/x', 'ok'],
+      ['scratch', '/private/var/folders/a/b/T/x', 'ok'],
+      ['scratch', '/private/var/folders/a/b/C/x', 'outside'],
+      ['scratch', '/tmp/box/proj/.claude/settings.json', 'settings_file'],
+    ]);
+  });
+
+  test('markdown takes each .md file of a project root, and no root that holds the home folder', () => {
+    check(POSIX, [
+      ['markdown', 'packages/app/CLAUDE.md', 'ok'],
+      ['markdown', 'packages/app/notes.MD', 'ok'],
+      ['markdown', 'packages/app/notes.txt', 'outside'],
+      ['markdown', '../other/CLAUDE.md', 'dot_dot'],
+      ['markdown', '/home/u/notes.md', 'outside'],
+      ['markdown', '.claude/commands/a.md', 'runtime_folder'],
+      ['document', 'packages/app/CLAUDE.md', 'outside'],
+    ]);
+    check(envOf(path.posix, '/home', '/home/u', '/var/tmp/s'), [['markdown', 'notes.md', 'outside']]);
+  });
+
+  test('a linked planning folder is a store only with a planning file and no project manifest', () => {
+    const linked = (file) => (file === '/w/proj/.planning' ? '/w/store'
+      : file.replace('/w/proj/.planning/', '/w/store/'));
+    const store = (marker, manifest) => envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', {
+      resolve: linked, hasPlanningMarker: () => marker, holdsProject: () => manifest,
+    });
+    check(store(true, false), [['scratch', '.planning/a.md', 'ok']]);
+    check(store(true, true), [['scratch', '.planning/a.md', 'linked_store']]);
+    check(store(false, false), [['scratch', '.planning/a.md', 'linked_store']]);
   });
 
   test('the standard streams are no file, and a plain name has no separator', () => {
@@ -128,7 +169,7 @@ describe('#7875 decideWriteTarget', () => {
 
   test('property: an accepted target is in an allowed place and has no .git part', () => {
     const part = fc.constantFrom('.planning', '.claude', '.git', '..', '.', 'worktrees', 'hooks', 'a', 'CLAUDE.md', 'settings.json', 'w', 'proj', 'home', 'u', 'var', 'tmp', 's');
-    const kind = fc.constantFrom('scratch', 'document', 'worktree', 'profile');
+    const kind = fc.constantFrom('scratch', 'document', 'markdown', 'worktree', 'profile');
     fc.assert(fc.property(kind, fc.boolean(), fc.array(part, { minLength: 1, maxLength: 7 }), (k, absolute, parts) => {
       const target = `${absolute ? '/' : ''}${parts.join('/')}`;
       if (!decide(POSIX, k, target).ok) return;

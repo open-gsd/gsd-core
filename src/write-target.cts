@@ -24,6 +24,7 @@ import { getDirName, getProjectInstructionFile } from './runtime-name-policy.cjs
 /**
  * What a verb writes, which fixes the places it can take:
  * `scratch` — the planning folder or the temp folder; `document` — also the project instruction file;
+ * `markdown` — also each `.md` file in a project root that neither is nor holds a home folder;
  * `profile` — also the user profile in a configuration folder; `worktree` — below
  * `<root>/.claude/worktrees`, or the temp folder; `config-dir` — a configuration folder that the
  * installer computes, or the temp folder; `project-root` — a root whose `.planning` gets fixed names;
@@ -31,7 +32,7 @@ import { getDirName, getProjectInstructionFile } from './runtime-name-policy.cjs
  * name; `never` — a git hook or a runtime settings file.
  */
 export type WriteKind =
-  | 'scratch' | 'document' | 'profile' | 'worktree' | 'config-dir'
+  | 'scratch' | 'document' | 'markdown' | 'profile' | 'worktree' | 'config-dir'
   | 'project-root' | 'graph-snapshot' | 'name' | 'never';
 
 /** The folder that the handler resolves a relative target against. */
@@ -51,7 +52,7 @@ export interface WriteTargetSpec {
 
 export type RefusalReason =
   | 'outside' | 'git_folder' | 'settings_file' | 'runtime_folder' | 'link' | 'dot_dot'
-  | 'stream_name' | 'not_a_name' | 'not_a_path' | 'never';
+  | 'stream_name' | 'not_a_name' | 'not_a_path' | 'never' | 'linked_store';
 
 export type WriteDecision = { ok: true } | { ok: false; reason: RefusalReason };
 
@@ -63,8 +64,15 @@ export interface WriteTargetEnv {
   readonly resolve: (file: string) => string | null;
   /** True when the folder holds a planning file of GSD. */
   readonly hasPlanningMarker: (dir: string) => boolean;
+  /** True when the folder holds the manifest of a project, so it is more than a planning store. */
+  readonly holdsProject: (dir: string) => boolean;
   /** The project roots of the call. */
   readonly roots: readonly string[];
+  /** The temp folders that the system defines. They count whatever they hold. */
+  readonly systemTempDirs: readonly string[];
+  /** True for a path in the temp folder of this user, where the system keeps one for each user. */
+  readonly inUserTemp: (resolved: string) => boolean;
+  /** The temp folder that the environment names. It does not count when it holds a home folder. */
   readonly tempDirs: readonly string[];
   readonly homes: readonly string[];
   readonly configDirs: readonly string[];
@@ -80,6 +88,10 @@ const SETTINGS_NAMES = new Set(['settings.json', 'settings.local.json', 'managed
 const RUNTIME_FOLDERS = new Set(['hooks', 'agents', 'commands', 'skills']);
 const PROFILE_FILE = ['gsd-core', 'USER-PROFILE.md'];
 const SNAPSHOT_FILE = '.last-build-snapshot.json';
+const PROJECT_MANIFESTS = [
+  'package.json', 'pyproject.toml', 'Cargo.toml', 'go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts',
+  'Gemfile', 'composer.json',
+];
 
 const REFUSED = (reason: RefusalReason): WriteDecision => ({ ok: false, reason });
 const ALLOWED: WriteDecision = { ok: true };
@@ -127,14 +139,25 @@ function planningOf(root: string, env: WriteTargetEnv): string | null {
   if (planning === null) return null;
   if (within(planning, root)) return planning;
   const holdsHome = real(env.homes).some((home) => within(home, planning));
-  return env.hasPlanningMarker(planning) && !holdsHome && !within(root, planning) ? planning : null;
+  return env.hasPlanningMarker(planning) && !env.holdsProject(planning) && !holdsHome && !within(root, planning)
+    ? planning : null;
+}
+
+/** True when a root's linked `.planning` holds `target` and is not a planning store that GSD takes. */
+function inRefusedStore(target: string, env: WriteTargetEnv): boolean {
+  const { within, real } = comparisons(env);
+  return real(env.roots).some((root) => {
+    const planning = env.resolve(env.pathImpl.join(root, '.planning'));
+    return planning !== null && within(target, planning) && planningOf(root, env) === null;
+  });
 }
 
 function isTemp(target: string, env: WriteTargetEnv): boolean {
   const { within, real } = comparisons(env);
   const homes = real(env.homes);
-  return real(env.tempDirs).some((dir) => env.pathImpl.dirname(dir) !== dir
-    && !homes.some((home) => within(home, dir)) && within(target, dir));
+  const inside = (dir: string): boolean => env.pathImpl.dirname(dir) !== dir && within(target, dir);
+  return real(env.systemTempDirs).some(inside) || env.inUserTemp(target)
+    || real(env.tempDirs).some((dir) => inside(dir) && !homes.some((home) => within(home, dir)));
 }
 
 function isPlanning(target: string, env: WriteTargetEnv): boolean {
@@ -145,14 +168,23 @@ function isPlanning(target: string, env: WriteTargetEnv): boolean {
   });
 }
 
-/** The instruction file of a project; the home folder is no project for this. */
+/**
+ * The instruction file of a project, by its exact name. A root that is the home folder has one too:
+ * `generate-claude-md --global` writes that file.
+ */
 function isInstructionFile(target: string, env: WriteTargetEnv): boolean {
   const { within, same, real } = comparisons(env);
-  const homes = real(env.homes);
   const globals = real(env.globalConfigDirs);
-  return real(env.roots).some((root) => !homes.some((home) => within(home, root))
-    && !globals.some((dir) => within(root, dir))
+  return real(env.roots).some((root) => !globals.some((dir) => within(root, dir))
     && env.instructionFiles.some((name) => same(target, env.pathImpl.join(root, ...name.split('/')))));
+}
+
+/** A `.md` file in a project root. A root that is or holds a home folder is no project for this. */
+function isProjectMarkdown(target: string, env: WriteTargetEnv): boolean {
+  const { within, real } = comparisons(env);
+  const homes = real(env.homes);
+  return target.toLowerCase().endsWith('.md')
+    && real(env.roots).some((root) => !homes.some((home) => within(home, root)) && within(target, root));
 }
 
 function isAllowed(kind: WriteKind, target: string, env: WriteTargetEnv): boolean {
@@ -165,6 +197,8 @@ function isAllowed(kind: WriteKind, target: string, env: WriteTargetEnv): boolea
       return isPlanning(target, env);
     case 'document':
       return isPlanning(target, env) || isInstructionFile(target, env);
+    case 'markdown':
+      return isPlanning(target, env) || isInstructionFile(target, env) || isProjectMarkdown(target, env);
     case 'profile':
       return isPlanning(target, env) || isInstructionFile(target, env)
         || real(env.configDirs).some((dir) => same(target, env.pathImpl.join(dir, ...PROFILE_FILE)));
@@ -199,7 +233,8 @@ export function decideWriteTarget(
   if (resolved === null) return REFUSED('link');
   const barred = protectedReason(resolved, env);
   if (barred !== null) return REFUSED(barred);
-  return isAllowed(kind, resolved, env) ? ALLOWED : REFUSED('outside');
+  if (isAllowed(kind, resolved, env)) return ALLOWED;
+  return REFUSED(inRefusedStore(resolved, env) ? 'linked_store' : 'outside');
 }
 
 // ─── The file system of this process ─────────────────────────────────────────
@@ -232,6 +267,18 @@ function attempt(read: () => string): string[] {
   }
 }
 
+/** macOS keeps one temp folder for each user, `/var/folders/<xx>/<yy>/T`. */
+function inUserTemp(resolved: string): boolean {
+  const found = process.platform === 'darwin'
+    ? /^\/private\/var\/folders\/[^/]+\/[^/]+\/T(?=\/|$)/.exec(resolved) : null;
+  if (found === null) return false;
+  try {
+    return fs.statSync(found[0]).uid === process.getuid?.();
+  } catch {
+    return false;
+  }
+}
+
 function processEnv(roots: readonly string[]): WriteTargetEnv {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7875: loaded on the first guarded write only; stays while it is lazy
   const { runtimes } = require('./capability-registry.cjs') as { runtimes: Record<string, unknown> };
@@ -247,7 +294,12 @@ function processEnv(roots: readonly string[]): WriteTargetEnv {
     pathImpl: path,
     resolve: resolveReal,
     hasPlanningMarker: (dir) => ['PROJECT.md', 'STATE.md', 'ROADMAP.md'].some((f) => fs.existsSync(path.join(dir, f))),
+    holdsProject: (dir) => PROJECT_MANIFESTS.some((f) => fs.existsSync(path.join(dir, f))),
     roots,
+    systemTempDirs: process.platform === 'win32'
+      ? attempt(() => path.join(os.userInfo().homedir, 'AppData', 'Local', 'Temp'))
+      : ['/tmp', '/var/tmp'],
+    inUserTemp,
     tempDirs: [os.tmpdir()],
     homes: [os.homedir(), ...attempt(() => os.userInfo().homedir)],
     configDirs: [
@@ -293,6 +345,8 @@ const WHY: Record<RefusalReason, string> = {
   not_a_name: 'it is not a plain name',
   not_a_path: 'it is not a path',
   never: 'it writes a git hook or a settings file of the runtime',
+  linked_store: '`.planning` is a link out of the project, to a folder that holds no PROJECT.md, STATE.md or '
+    + 'ROADMAP.md, or that holds the manifest of a project',
 };
 
 function message(what: string, reason: RefusalReason): string {
@@ -331,7 +385,8 @@ function checkWrittenPath(file: string): void {
     // A path without a link is where the caller asked, and the verb's own check covers that.
     : within(resolved, lexical) && within(lexical, resolved) ? null
       : protectedReason(resolved, env) ?? (roots.some((root) => within(resolved, root))
-        || isTemp(resolved, env) || isPlanning(resolved, env) ? null : 'outside');
+        || isTemp(resolved, env) || isPlanning(resolved, env) ? null
+        : inRefusedStore(resolved, env) ? 'linked_store' : 'outside');
   if (reason !== null) throw new Error(message(`write through ${file}`, reason));
 }
 

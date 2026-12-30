@@ -1438,7 +1438,8 @@ const NEVER: WriteTargetSpec[] = [{ kind: 'never', base: 'project' }];
 /** `capability set` and its siblings resolve a relative folder against either of two folders. */
 const CAPABILITY_CONFIG_DIR: WriteTargetSpec[] = (['process', 'cwd'] as const)
   .map((base) => ({ kind: 'config-dir', base, flag: 'config-dir', tilde: true }));
-const PROFILE_OUTPUT = [flagTarget('document', 'project', 'output')];
+/** A generated instruction file may be any `.md` file of the project, as in one package of a monorepo. */
+const INSTRUCTION_OUTPUT = [flagTarget('markdown', 'project', 'output')];
 
 const WRITE_TARGETS: Record<string, WriteTargetSpec[]> = {
   'capability.disable': CAPABILITY_CONFIG_DIR,
@@ -1450,9 +1451,9 @@ const WRITE_TARGETS: Record<string, WriteTargetSpec[]> = {
   'from-gsd2': [flagTarget('project-root', 'cwd', 'path')],
   'frontmatter.merge': [wordTarget('scratch', 'project', 2)],
   'frontmatter.set': [wordTarget('scratch', 'project', 2)],
-  'generate-claude-md': PROFILE_OUTPUT,
-  'generate-claude-profile': PROFILE_OUTPUT,
-  'generate-dev-preferences': PROFILE_OUTPUT,
+  'generate-claude-md': INSTRUCTION_OUTPUT,
+  'generate-claude-profile': INSTRUCTION_OUTPUT,
+  'generate-dev-preferences': [flagTarget('document', 'project', 'output')],
   'intel.patch-meta': [wordTarget('scratch', 'cwd', 2)],
   'prompt-budget': [flagTarget('scratch', 'process', 'output-metadata'), flagTarget('scratch', 'process', 'output-prompt')],
   'restore-custom-files': [flagTarget('config-dir', 'process', 'config-dir')],
