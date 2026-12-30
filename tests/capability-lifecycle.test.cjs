@@ -1441,6 +1441,54 @@ test('install and upgrade, global scope: a linked store is used', async () => {
   assert.strictEqual((await lifecycle.upgradeCapability('./c', opts('2.0.0'))).status, 'upgraded');
 });
 
+// ── The backup that an earlier update left ──
+
+/** A live bundle of `c`, an intent that keeps a backup, and that backup as a link into the project. */
+function linkedHeldBackup(dir) {
+  seedCapDir(dir, 'c', declarativeCap('c', '1.5.0'));
+  const target = path.join(dir, 'src');
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, 'capability.json'), JSON.stringify(declarativeCap('c')), 'utf8');
+  const link = path.join(dir, '.gsd', 'capabilities', 'c.upgrading-111-222');
+  fs.symlinkSync(target, link, 'junction');
+  recordPending(dir, 'c', '1.0.0', { backupName: 'c.upgrading-111-222' });
+  return { link, target, live: path.join(dir, '.gsd', 'capabilities', 'c') };
+}
+
+for (const { verb, run, nothing } of [
+  { verb: 'install', run: lifecycle.installCapability, nothing: 'Nothing was installed.' },
+  { verb: 'upgrade', run: lifecycle.upgradeCapability, nothing: 'Nothing was updated.' },
+]) {
+  const opts = (dir, scope) => ({
+    runtimeDir: dir, hostVersion: '1.6.0', scope, _resolve: fakeResolve(declarativeCap('c', '2.0.0')),
+  });
+
+  test(`${verb}, project scope: a kept backup that is a link blocks it`, async () => {
+    const dir = runtime();
+    const { link, target, live } = linkedHeldBackup(dir);
+    const before = { target: treeOf(target), live: treeOf(live), entry: readLedgerEntry(dir, 'c') };
+
+    const result = await run('./c', opts(dir, 'project'));
+
+    assert.strictEqual(result.status, 'blocked');
+    const reason = result.blockReasons.join('\n');
+    for (const part of [link, 'real folder', nothing]) assert.ok(reason.includes(part), reason);
+    assert.deepStrictEqual({ target: treeOf(target), live: treeOf(live), entry: readLedgerEntry(dir, 'c') }, before);
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+  });
+
+  test(`${verb}, global scope: a kept backup that is a link is used`, async () => {
+    const dir = runtime();
+    const { target } = linkedHeldBackup(dir);
+    const before = treeOf(target);
+
+    const result = await run('./c', opts(dir, 'global'));
+
+    assert.strictEqual(result.status, verb === 'install' ? 'installed' : 'upgraded');
+    assert.deepStrictEqual(treeOf(target), before);
+  });
+}
+
 // ── A recorded path of a removal ──
 
 /** A capability `c` whose `sub` folder is a link into the project, or a real folder, with one file. */
