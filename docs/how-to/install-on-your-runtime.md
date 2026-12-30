@@ -586,19 +586,20 @@ npx @opengsd/gsd-core@latest --claude --global --portable-hooks
 
 The flag covers the hooks GSD registers in `settings.json`, and Kimi's and Antigravity's hook
 files. Codex, Cursor and Windsurf keep absolute paths with or without it. For the covered
-hooks, script paths are emitted `$HOME`-relative, and every managed JavaScript hook command
-resolves its node binary at hook-fire time instead of depending on whichever machine ran
-the installer (#3662): portable installs route through a staged
-`hooks/gsd-node-runner.sh` resolver; non-portable installs carry an inline chain with the
-same rule. The two select the install-time node path first, then the first `node` in an
-absolute `PATH` entry, then the mise and volta shims, the Homebrew path,
-`/usr/local/bin/node` and `/usr/bin/node`. They do not use a relative or empty `PATH`
-entry. The install-time path is always tried first, so GUI launches with a minimal `PATH`
-keep working, and a bare `node` lookup is never depended on. An install over a hook command
-with an older chain writes the current chain in its place. Re-running
-install or update from any of the environments converges stale runner paths, for the calls
-whose script is there on that machine — no mixed state where some hooks work in one
-environment and the rest in another. A portable global install rewrites every one of GSD's
+hooks, script paths are written `$HOME`-relative. Every managed JavaScript hook command
+finds its node binary when the hook fires (#3662). It does not depend on the machine that
+ran the installer. Portable installs use a staged `hooks/gsd-node-runner.sh` resolver.
+Non-portable installs have an inline chain with the same rule.
+
+The two try the install-time node path first, so GUI launches with a minimal `PATH` work.
+Then they try the first `node` in an absolute `PATH` entry. Last come the mise and volta
+shims, the Homebrew path, `/usr/local/bin/node` and `/usr/bin/node`. They do not use a
+relative or empty `PATH` entry, or a bare `node` command. An install over a hook command
+with an older chain writes the current chain in its place.
+
+To correct old runner paths, run install or update again from any of the environments.
+This applies to the calls whose script is there on that machine. Then no hook works in one
+environment only. A portable global install rewrites every one of GSD's
 own working calls to its portable form, the `.sh` hooks and the statusline included (on
 Windows the Claude statusline keeps an absolute path). Your own entries (with a condition or
 `args`, or doing more than calling the script), calls in another folder and calls of a path
