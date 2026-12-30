@@ -4095,7 +4095,7 @@ test('#7971: a config file that cannot be read records no host', async () => {
   const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
   const dir = hostProject('{}');
   const file = path.join(dir, '.planning', 'config.json');
-  fs.rmSync(file);
+  fs.unlinkSync(file);
   fs.mkdirSync(file);
   const home = consentHome();
   const { res, lane } = await hostInstall(dir, 'unreadable-lane', { consentStoreDir: home, consentGranted: true });
