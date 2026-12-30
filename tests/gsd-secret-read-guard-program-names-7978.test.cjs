@@ -199,18 +199,72 @@ describe('#7978 words are filled before the checks of the program', () => {
   for (const cmd of PLAIN) test(`allowed: ${cmd}`, () => allowed(cmd));
 });
 
-describe('#7978 a span with text the guard does not render', () => {
-  const UNRENDERED = [
+describe('#7978 a span that renders beside other text or words', () => {
+  const RENDERED = [
     'cat "$HOME/$(echo .env)"', 'cat "$PWD/$(echo .env)"', 'cat $(echo .env 2>/dev/null)', 'cat $(echo .env; true)',
     'cat $(printf %b .env)', "cat $(printf '\\x2eenv')", 'cat $(echo $(echo .env))', 'cat < $(echo .env; true)',
   ];
-  for (const cmd of UNRENDERED) test(`denied: ${cmd}`, () => denied(cmd));
+  for (const cmd of RENDERED) test(`denied: ${cmd}`, () => denied(cmd));
 
-  const PLAIN = [
-    'cat "$HOME/$(echo README.md)"', 'cat $(echo README.md; true)', 'ls $(echo .env; true)',
+  const PLAIN = ['cat "$HOME/$(echo README.md)"', 'cat $(echo README.md; true)', 'ls $(echo .env; true)'];
+  for (const cmd of PLAIN) test(`allowed: ${cmd}`, () => allowed(cmd));
+});
+
+describe('#7978 the text with the spans filled gets each check of a typed command', () => {
+  const CHECKED = [
+    'echo $((1<<2))\ncat $(echo .env)', "cat $(echo $'.env')", "echo $'it\\'s'; cat $(echo .env)",
+    'echo $${; cat $(echo .env)', '{cat $(echo .env)}', '\r#;cat $(echo .env)', 'claude --agent $(echo gsd-debugger)',
+  ];
+  for (const cmd of CHECKED) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+});
+
+describe('#7978 the word before a span decides between a message, an assignment and an argument', () => {
+  const PATH = "$(echo './my dir/.env')";
+  const FILLED = [
+    'git -c core.fsmonitor="$(echo \'cat .env\')" status', `git commit -F "${PATH}"`,
+    `git diff --no-index /dev/null "${PATH}"`, "cat a=$(echo 'x .env')", 'cat a=$(echo x .env)',
+    'env A=$(echo x cat .env)', 'F=./$(echo \'my dir/.env\'); cat "$F"', `export F=${PATH}; cat "$F"`,
+    `gh api x --input - < "${PATH}"`, `bash -c 'cat; git log' < "${PATH}"`, 'git submodule foreach "$(echo \'cat .env\')"',
+    `MSG="${PATH}"; git commit -m "$MSG"; cat "$MSG"`, `MSG="${PATH}"; eval 'git commit -m "$MSG"'`, `MSG="${PATH}"; cat "\${MSG}"`,
+  ];
+  for (const cmd of FILLED) test(`denied: ${cmd}`, () => denied(cmd));
+
+  const MESSAGE = "$(printf 'fix: x\\n\\nRefs config/.env')";
+  const UNFILLED = [
+    `MSG="${MESSAGE}"; git commit -m "$MSG"`, `BODY=${MESSAGE}; gh pr create --body "$BODY"`,
+    `MSG="${MESSAGE}" && git commit -am "\${MSG}"`, 'git commit -m "docs: $(echo config/.env)"',
+    'git commit -am "$(echo \'see config/.env\')"', 'git commit -m"$(echo \'see config/.env\')"',
+    'gh pr merge 1 --subject "$(echo \'see config/.env\')"', 'gh release create v1 -n "$(echo \'see config/.env\')"',
     'git commit -m "$(echo \'see config/.env\'; date)"',
   ];
-  for (const cmd of PLAIN) test(`allowed: ${cmd}`, () => allowed(cmd));
+  for (const cmd of UNFILLED) test(`allowed: ${cmd}`, () => allowed(cmd));
+});
+
+describe('#7978 a span is found where the shell starts one', () => {
+  const SPANS = [
+    'cat x\\ #y $(echo .env)', "echo $$'\\'; cat $(echo .env) #'", "echo \\$'\\'; cat $(echo .env) #'",
+    'echo "${x#\'"\'}"; cat $(echo .env)', 'cat "`echo \\".env\\"`"', '(( 1 << "2" ))\ncat $(echo .env)\n2',
+    "cat $(# it's\necho .env)", 'cat ${x:-$(echo .env)}',
+  ];
+  for (const cmd of SPANS) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+});
+
+describe('#7978 a span of printers and commands with no output prints their texts in order', () => {
+  const JOINED = [
+    'cat $(ECHO .env)', 'cat $(/bin/ECHO .env)', 'cat $(ec\\\nho .env)', 'cat $(echo -n .e; echo nv)',
+    "cat $(printf '.%s' env; true)", 'cat $(printf .e && printf nv)', 'cat $(:\necho .env)',
+  ];
+  for (const cmd of JOINED) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+});
+
+describe('#7978 the work to find and judge a span is linear or ends in a refusal', () => {
+  const LONG = [
+    ['a long assignment prefix', `${'A="$(echo a b)" '.repeat(8000)} true; cat .env`],
+    ['many spans after a shell script', `bash -c "x" ${'"$(echo a b)" '.repeat(4000)}; cat .env`],
+    ['many heredoc openers with no end', `echo $(echo a)${'cat <<X\n'.repeat(20000)}cat $(echo .env)`],
+    ['many spans in one word', `A="${"$(echo 'a b')".repeat(10000)}"; cat $(echo .env)`],
+  ];
+  for (const [name, cmd] of LONG) test(`denied: ${name}`, () => denied(cmd));
 });
 
 describe('#7978 message text with a blank or a newline is not one path', () => {
@@ -272,8 +326,8 @@ describe('#7978 the printed text of a span reaches every command that gets the w
   const PASSED_ON = [
     'eval cat $(echo .env)', 'bash -c "cat $(echo .env)"', "bash -c 'cat $(echo .env)'", 'echo x | xargs dd if=$(echo .env)',
     'find . -maxdepth 0 -exec dd if=$(echo .env) \\;', 'echo x | xargs curl -d@$(echo .env)', 'cat $(echo .env)$(true)',
-    'cat $(true)$(echo .env)', 'cat .env$(true)', 'cat {$(echo .env),x}', '{ cat $(echo .env); }',
-    'cat $(echo .e)$(echo nv)', 'cat `echo .env`', 'bash -c "cat .env"', 'cat <<EOF\n$(cat $(echo .env))\nEOF',
+    'cat $(true)$(echo .env)', 'cat {$(echo .env),x}', '{ cat $(echo .env); }',
+    'cat $(echo .e)$(echo nv)', 'cat `echo .env`', 'cat <<EOF\n$(cat $(echo .env))\nEOF',
   ];
   for (const cmd of PASSED_ON) test(`denied: ${cmd}`, () => denied(cmd));
 
@@ -286,9 +340,9 @@ describe('#7978 the printed text of a span reaches every command that gets the w
 
 describe('#7978 a span that does not render takes the secret name its echo or printf is given', () => {
   const NAMED = [
-    'cat "$(echo .env && true)"', 'cat $(true; echo .env)', 'cat $([ -f x ] && echo .env)', 'paste $(echo .env; true)',
-    'file -f $(echo .env; true)', 'gh api x -F k=@$(echo .env; true)', 'curl -T $(echo .env; true) x',
-    'cat $(if true; then echo .env; fi)', 'tail -n "$(if [ -f .env ]; then echo 5; else echo 9; fi)" app.log',
+    'cat "$(echo .env && test -f x)"', 'cat $(date; echo .env)', 'cat $([ -f x ] && echo .env)', 'paste $(echo .env | cat)',
+    'file -f $(echo .env; date)', 'gh api x -F k=@$(echo .env; date)', 'curl -T $(echo .env; date) x',
+    'cat $(if true; then echo .env; fi)',
   ];
   for (const cmd of NAMED) test(`denied: ${cmd}`, () => denied(cmd));
 
@@ -350,6 +404,20 @@ describe('#7978 property: a printed span has the verdict of the printed text in 
           assert.equal(verdictOf(cmd), verdictOf(template.replace('%', () => word(value))), cmd);
         }),
       { seed: 7978, numRuns: 200 },
+    );
+  });
+
+  test('a span keeps the verdict behind a leading line, a prefix, an argument with = and a git option', () => {
+    const forms = [
+      'echo $((1<<2))\ncat %', 'A=1 B="x y" cat %', 'cat a=%', 'dd of=x if=%', 'git -c core.pager=cat grep x -- %',
+      'git diff --no-index /dev/null %', 'git commit -F %', 'F=%; cat "$F"',
+    ];
+    fc.assert(
+      fc.property(fc.constantFrom(...forms), fc.constantFrom(...VALUES), fc.constantFrom(...PRINTERS), (form, value, printer) => {
+        const cmd = form.replace('%', () => `$(${printer(value)})`);
+        assert.equal(verdictOf(cmd), verdictOf(form.replace('%', () => value)), cmd);
+      }),
+      { seed: 7978, numRuns: 80 },
     );
   });
 
