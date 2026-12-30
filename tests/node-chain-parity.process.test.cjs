@@ -62,13 +62,16 @@ function runShell(shell, tree, script, { searchPath, home, extra }) {
   return runHook(flag, [...rest, `${prelude}${script}`], { interpreter: shell.program, cwd: tree.cwd, env });
 }
 
+/** Stands between the two answers. It has no backslash, which the argument rules of Windows can change. */
+const END_OF_CHAIN = '=end-of-chain=';
+
 /** What the chain of the real builder and the real runner script select in one shell. */
 function selections(shell, tree, { baked, searchPath, home }) {
   const chain = hooksSurface.buildNodeRunnerChainToken({ execPath: baked });
   // The runner is sourced last: it prints its answer and ends the shell.
-  const script = `printf '%s\\001' ${chain}; set -- --resolve-only "$GSD_T_BAKED" hook.js; . "$GSD_T_RUNNER"`;
+  const script = `printf '%s${END_OF_CHAIN}' ${chain}; set -- --resolve-only "$GSD_T_BAKED" hook.js; . "$GSD_T_RUNNER"`;
   const result = runShell(shell, tree, script, { searchPath, home, extra: { GSD_T_BAKED: baked, GSD_T_RUNNER: RUNNER } });
-  const parts = result.stdout.split('\u0001');
+  const parts = result.stdout.split(END_OF_CHAIN);
   assert.equal(parts.length, 2, `${shell.label}: the chain did not finish: ${result.stderr}`);
   return { chain: parts[0], runner: parts[1].replace(/\n$/, '') };
 }
@@ -127,7 +130,8 @@ describe('#7974 one rule to find Node.js for a hook, run in real shells because 
       const stubs = path.join(root, 'stubs');
       fs.mkdirSync(stubs);
       fs.writeFileSync(path.join(stubs, 'node'), '#!/bin/sh\n');
-      const baked = process.execPath.replace(/\\/g, '/');
+      // The builder writes the stable path of a version manager, so the runner gets that path too.
+      const baked = hooksSurface.normalizeNodePath(process.execPath).replace(/\\/g, '/');
       const got = selections({ label: 'Git Bash', program: 'bash', flags: [] }, { cwd: root, none: path.join(root, 'none') },
         { baked, searchPath: `${stubs}${path.delimiter}${process.env.PATH}`, home: path.join(root, 'none') });
       assert.deepStrictEqual(got, { chain: baked, runner: baked });
