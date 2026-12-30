@@ -8,8 +8,10 @@ This document is the maintainer-facing source of truth for the `hostIntegration`
   does not state a value for that axis. `undocumented` validates in the registry but never
   propagates into effective axes: negotiation degrades closed to the safe default.
 
-One row can hold a third state, `not declared`: the descriptor predates the optional
-`dispatch.backgroundSurvivesHeadless` sub-axis and omits it (see the legend below).
+A row can also say `not declared`: the descriptor omits an optional axis, and the row says why. An
+omitted axis normally degrades closed, like `undocumented`. `dispatch.backgroundSurvivesHeadless` is
+the exception: omitting it leaves the flatten verdict to the other dispatch sub-axes (see the legend
+below).
 
 Values are generated from per-CLI documentation research (Context7 + official docs). They are
 consumed verbatim by `gen:capability-registry` and validated by `capability-validator.cjs`.
@@ -39,7 +41,7 @@ consumed verbatim by `gen:capability-registry` and validated by `capability-vali
 | `background` | Whether subagents can run asynchronously in the background (true/false/`undocumented`). |
 | `subagentToolkit` | Tool surface available to subagents: `full`, `read-only`, `built-in-only`, or `undocumented`. `built-in-only` means the host ships a fixed set of built-in subagent types whose tool surfaces differ from one another, so no single `full`/`read-only` value describes them; it degrades closed to `read-only` in the negotiated axes. |
 | `backgroundDispatch` | Whether a BACKGROUND-dispatched sub-agent can itself spawn further named sub-agents — the #853 discriminator (true/false/`undocumented`). |
-| `backgroundSurvivesHeadless` | Optional (#6119). Whether background-dispatched work outlives a one-shot (headless, non-interactive) run (true/false/`undocumented`). Any present value other than `true` makes `dispatch-should-flatten` return `true` in every session, because GSD reads no signal, for any host, that says which kind of session is running. As for every axis, `undocumented` means the docs were searched and do not say. A descriptor may omit the field only if it was written before the field existed; an omission makes no claim and leaves the verdict to the other sub-axes. |
+| `backgroundSurvivesHeadless` | Optional (#6119). Whether background-dispatched work outlives a one-shot (headless, non-interactive) run (true/false/`undocumented`). Any present value other than `true` makes `dispatch-should-flatten` return `true` in every session, because GSD reads no signal, for any host, that says which kind of session is running. `undocumented` means the docs were searched and do not say. A descriptor may omit the field only if it was written before the field existed; an omission makes no claim and leaves the verdict to the other sub-axes. |
 
 ### Interface points
 
