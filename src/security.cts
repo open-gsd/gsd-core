@@ -54,6 +54,27 @@ export function isContainedIn(
 }
 
 /**
+ * The real path of a resolved path that does not exist: realpath the nearest ancestor that exists, then re-append
+ * the missing segments. Base and target are both named this way, so a link above a missing folder (macOS
+ * `/var` -> `/private/var`) cannot make them differ, however many leading folders are missing.
+ */
+function resolveThroughAncestor(missingPath: string): string {
+  let ancestor = path.dirname(missingPath);
+  const remainder: string[] = [path.basename(missingPath)];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(ancestor), ...remainder);
+    } catch {
+      const parent = path.dirname(ancestor);
+      // No ancestor exists, not even the filesystem root: keep the path as it is.
+      if (parent === ancestor) return missingPath;
+      remainder.unshift(path.basename(ancestor));
+      ancestor = parent;
+    }
+  }
+}
+
+/**
  * Validate that a file path resolves within an allowed base directory.
  * Prevents path traversal attacks via ../ sequences, symlinks, or absolute paths.
  */
@@ -71,7 +92,7 @@ function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute
   try {
     resolvedBase = fs.realpathSync(path.resolve(baseDir));
   } catch {
-    resolvedBase = path.resolve(baseDir);
+    resolvedBase = resolveThroughAncestor(path.resolve(baseDir));
   }
   let resolvedPath: string;
   if (path.isAbsolute(filePath)) {
@@ -104,32 +125,7 @@ function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute
       // lstat also threw — resolvedPath (and its would-be link) genuinely
       // doesn't exist. Fall through to ancestor resolution below.
     }
-    // Walk up to the nearest ancestor that exists and realpath THAT, then
-    // re-append the remaining (not-yet-created) segments. This canonicalizes
-    // resolvedPath the same way resolvedBase was canonicalized above,
-    // regardless of how many leading directories are missing — a single
-    // parent-only check would leave resolvedPath un-canonicalized whenever
-    // the parent is also missing, which breaks the startsWith comparison
-    // below on any non-canonical cwd (e.g. macOS /var/... vs
-    // /private/var/...).
-    let ancestor = path.dirname(resolvedPath);
-    const remainder: string[] = [path.basename(resolvedPath)];
-    for (;;) {
-      try {
-        const realAncestor = fs.realpathSync(ancestor);
-        resolvedPath = path.join(realAncestor, ...remainder);
-        break;
-      } catch {
-        const parent = path.dirname(ancestor);
-        if (parent === ancestor) {
-          // Reached filesystem root without finding an existing ancestor —
-          // keep resolvedPath as-is.
-          break;
-        }
-        remainder.unshift(path.basename(ancestor));
-        ancestor = parent;
-      }
-    }
+    resolvedPath = resolveThroughAncestor(resolvedPath);
   }
   if (!isContainedIn(resolvedPath, resolvedBase)) {
     return {
