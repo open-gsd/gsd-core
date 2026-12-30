@@ -355,6 +355,7 @@ tests/state.test.cjs	baseline (#6551)
 tests/structural-pre-pass-fence.test.cjs	#7473: runs the shipped structural pre-pass fence under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/sub-repos-evaluation-scope-5867.test.cjs	baseline (#6551)
 tests/tdd-gate-model-overrides.test.cjs	baseline (#6551)
+tests/template.test.cjs	#7951: joins the tier: the plan file stays in the phase folder also when the folder or the file is a link
 tests/text-contracts.test.cjs	baseline (#6551)
 tests/timeout-evidence-from-ci.test.cjs	baseline (#6551)
 tests/timeout-evidence.test.cjs	baseline (#6551)
