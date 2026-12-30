@@ -275,12 +275,14 @@ test('upgrade: a not-installed capability cannot be upgraded', async () => {
 
 test('upgrade: same executable set upgrades without re-consent; bundle + ledger advance, no backup left', async () => {
   const dir = runtime();
+  // #7875: in a project, an upgrade without a question needs the consent record of the installed bundle.
+  const project = { scope: 'project', consentStoreDir: runtime() };
   await lifecycle.installCapability('./e', {
-    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['settings.json'],
+    ...project, runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['settings.json'],
     _resolve: fakeResolve(execCap('e', '1.0.0')),
   });
   const res = await lifecycle.upgradeCapability('./e', {
-    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: false, sharedFiles: ['settings.json'],
+    ...project, runtimeDir: dir, hostVersion: '1.6.0', consentGranted: false, sharedFiles: ['settings.json'],
     _resolve: fakeResolve(execCap('e', '2.0.0')), // same hook script => same exec set
   });
   assert.strictEqual(res.status, 'upgraded');
@@ -327,6 +329,91 @@ test('upgrade: a changed executable set WITH consent upgrades and re-derives sha
   assert.strictEqual(hooks.length, 1);
   // #1460 CONF-1/(R): re-derived command is the ABSOLUTE confined path inside the bundle (POSIX single-quoted).
   assert.strictEqual(hooks[0].hooks[0].command, nodeQuoted(expectedBundleCommand(dir, 'e', 'hooks/b.js')), 'old shared edit stripped, new applied (node + quoted absolute confined path)');
+});
+
+// ── #7875: in a project, the bundle on disk is from the repository ──
+
+/** `e` 1.0.0 as a repository can carry it: bundle, ledger and settings, with no consent record. */
+async function carried(manifest = execCap('e', '1.0.0')) {
+  const dir = runtime();
+  const made = await lifecycle.installCapability('./e', {
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['settings.json'],
+    _resolve: fakeResolve(manifest),
+  });
+  assert.strictEqual(made.status, 'installed');
+  return dir;
+}
+
+/** Updates `e` to 2.0.0 with the same hook, without `--yes` unless `extra` says so. */
+const updateSame = (dir, extra) => lifecycle.upgradeCapability('./e', {
+  runtimeDir: dir, hostVersion: '1.6.0', sharedFiles: ['settings.json'],
+  _resolve: fakeResolve(execCap('e', '2.0.0')), ...extra,
+});
+
+/** A consent record for the bundle of `e` that is on disk now. */
+function recordConsentFor(dir, home) {
+  require('../gsd-core/bin/lib/capability-consent.cjs').recordProjectConsent({
+    gsdHome: home, projectRoot: fs.realpathSync(dir), id: 'e', integrity: '', disclosureSignature: 's',
+    contentHash: installedContentHash(dir, 'e'),
+  });
+}
+
+for (const [name, extraOf] of [
+  ['no consent store', () => ({ scope: 'project' })],
+  ['no consent store and no scope', () => ({})],
+  ['a consent store without the record', () => ({ scope: 'project', consentStoreDir: runtime() })],
+]) {
+  test(`upgrade, project scope: with ${name}, the same hook asks for consent and nothing changes`, async () => {
+    const dir = await carried();
+    const extra = extraOf();
+    const before = treeOf(dir);
+
+    const res = await updateSame(dir, extra);
+
+    assert.strictEqual(res.status, 'aborted');
+    assert.strictEqual(res.requiresConsent, true);
+    assert.deepStrictEqual(treeOf(dir), before);
+    if (extra.consentStoreDir) assert.deepStrictEqual(treeOf(extra.consentStoreDir), []);
+  });
+}
+
+test('upgrade, project scope: a record for another bundle does not stand for the one on disk', async () => {
+  const dir = await carried();
+  const home = runtime();
+  recordConsentFor(dir, home);
+  fs.writeFileSync(path.join(dir, '.gsd', 'capabilities', 'e', 'hooks', 'run.js'), '// other', 'utf8');
+
+  const res = await updateSame(dir, { scope: 'project', consentStoreDir: home });
+
+  assert.strictEqual(res.status, 'aborted');
+  assert.strictEqual(capManifestVersion(dir, 'e'), '1.0.0');
+});
+
+// Controls.
+for (const [name, record, extraOf] of [
+  ['--yes and no record', false, (home) => ({ scope: 'project', consentStoreDir: home, consentGranted: true })],
+  ['a record of the bundle on disk', true, (home) => ({ scope: 'project', consentStoreDir: home })],
+  ['global scope and no record', false, () => ({ scope: 'global' })],
+]) {
+  test(`upgrade: with ${name}, the same hook is updated`, async () => {
+    const dir = await carried();
+    const home = runtime();
+    if (record) recordConsentFor(dir, home);
+
+    assert.strictEqual((await updateSame(dir, extraOf(home))).status, 'upgraded');
+    assert.strictEqual(capManifestVersion(dir, 'e'), '2.0.0');
+  });
+}
+
+test('upgrade, project scope: a version without an executable surface asks nothing, as an install', async () => {
+  const dir = await carried();
+
+  const res = await lifecycle.upgradeCapability('./e', {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', sharedFiles: ['settings.json'],
+    _resolve: fakeResolve(declarativeCap('e', '2.0.0')),
+  });
+
+  assert.strictEqual(res.status, 'upgraded');
 });
 
 // ---------------------------------------------------------------------------
