@@ -1661,11 +1661,11 @@ describe('#7875 commit-docs-guard enable on a hook whose launcher moved', () => 
   function enabled(t) {
     const cwd = createTempDir('commit-docs-guard-moved-');
     t.after(() => cleanup(cwd));
-    assertSeamExit(runGit(['init', '-q'], { cwd }), 0);
+    assertSeamExit(assert, runGit(['init', '-q'], { cwd }));
     const env = isolatedEnv({ home: cwd });
     const enable = () => {
       const result = runNode([EXEC, 'commit-docs-guard', 'enable'], { cwd, env });
-      assertSeamExit(result, 0);
+      assertSeamExit(assert, result);
       return JSON.parse(result.stdout);
     };
     enable();
