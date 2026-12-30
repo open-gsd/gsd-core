@@ -23,6 +23,7 @@ const { span } = require('./helpers/doc-bash-span.cjs');
 const { skipUnless, skipIfNoShell } = require('./helpers/bash-probe.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runHook, runGit, requireExited } = require('./helpers/process-seam.cjs');
+const { quickHookCallLines, fenceLines, fenceShell } = require('./helpers/quick-render-calls.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The `resume` facts of a task directory with no plan, no summary and no STATE.md row.
@@ -903,22 +904,23 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
   for (const shell of ['bash', 'zsh']) {
     test(`Step 4 (${shell}): a resumed run of a task that scheduled annotated hooks says they are not evaluated again (#6533)`, (t) => {
       if (skipIfNoShell(t, shell)) return;
-      const note = span(QUICK, 'if [ -n "$QUICK_RESUMED" ] && [ -f ', 'if [ -n "$QUICK_RESUMED" ] && [ -f ');
-      const say = (resumed, files) => {
+      const call = quickHookCallLines().find((c) => c.text.includes('quick-tasks-task-json'));
+      // The whole fence in a shell of its own, so the note depends only on what that fence can read.
+      const say = (args, files) => {
         const dir = fs.mkdtempSync(path.join(work, 'a task-'));
         for (const f of files) fs.writeFileSync(path.join(dir, f), '{}');
-        const r = requireExited(runHook('-c', [note.join('\n')], {
-          interpreter: shell,
-          cwd: work,
-          env: { ...process.env, QUICK_RESUMED: resumed, QUICK_DIR: toPosixPath(dir), quick_id: '260101-abc' },
-        }), 'Step 4 note');
+        const description = path.join(dir, 'd.txt');
+        fs.writeFileSync(description, 'fix login\n');
+        const script = path.join(dir, 'fence.sh');
+        fs.writeFileSync(script, ['gsd_run() { :; }', ...fenceShell({ taskDir: toPosixPath(dir), descriptionFile: toPosixPath(description) }), ...fenceLines(call, args, { whole: true }), ''].join('\n'));
+        const r = requireExited(runHook(toPosixPath(script), [], { interpreter: shell, cwd: work, env: process.env }), 'Step 4');
         assert.equal(r.exitCode, 0, r.stderr);
-        return r.stdout.trim() !== '';
+        return r.stdout.includes('does not evaluate its annotated hooks and gates again');
       };
-      assert.equal(say('true', ['260101-abc-TASK.json']), true, 'resumed, with the task file');
-      assert.equal(say('true', []), false, 'resumed, with no task file');
-      assert.equal(say('true', ['260101-abd-TASK.json']), false, 'resumed, with another task\'s file');
-      assert.equal(say('', ['260101-abc-TASK.json']), false, 'a fresh run');
+      assert.equal(say('resume fix-login', ['260101-abc-TASK.json']), true, 'resumed, with the task file');
+      assert.equal(say('resume fix-login', []), false, 'resumed, with no task file');
+      assert.equal(say('resume fix-login', ['260101-abd-TASK.json']), false, 'resumed, with another task\'s file');
+      assert.equal(say('fix login', ['260101-abc-TASK.json']), false, 'a fresh run');
     });
   }
 

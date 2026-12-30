@@ -9,8 +9,8 @@
  *
  * A call line is a shell line that assigns a variable and invokes `gsd_run loop render-hooks` or
  * `gsd_run quick-tasks-task-json`. A fence is its own shell, so each call runs with its fence from the first line, in
- * a shell of its own that holds only what the workflow text tells the reader to set in it (`quick_id`, `QUICK_DIR`,
- * `DESCRIPTION_FILE`, `GSD_WS`). A value that only an earlier fence sets is unset here.
+ * a shell of its own that holds only what the workflow text tells the reader to carry (`fenceShell`). A value that
+ * only an earlier fence sets is unset here, and reading it stops the fence.
  */
 
 const assert = require('node:assert/strict');
@@ -55,7 +55,18 @@ function quickHookCallLines() {
 // The one-line runtime launcher that defines gsd_run; the stub takes its place.
 const LAUNCHER_LINE_RE = /^\s*_GSD_SHIM_NAME=/;
 /** What a fence reads from an earlier one if it does not set it itself: never inherited from the test's own shell. */
-const FENCE_LOCALS = ['QUICK_MODES', 'QUICK_RESUMED', 'DESCRIPTION', 'GSD_ARGS', 'RESUME_SLUG'];
+const FENCE_LOCALS = ['QUICK_MODES', 'QUICK_RESUMED', 'QUICK_DIR', 'DESCRIPTION', 'GSD_ARGS', 'GSD_WS', 'RESUME_SLUG'];
+const quote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+
+/**
+ * The first lines of a fence's own shell: `quick_id` and `task_dir` from Step 2's "Parse JSON for" list and the
+ * description file of Step 1. Any other variable a fence reads before it sets it is an error (`set -u`).
+ */
+const fenceShell = ({ quickId = '260101-abc', taskDir, descriptionFile }) => [
+  `unset ${FENCE_LOCALS.join(' ')}`,
+  `quick_id=${quote(quickId)}; task_dir=${quote(taskDir)}; DESCRIPTION_FILE=${quote(descriptionFile)}`,
+  'set -u',
+];
 
 /** The typed arguments of a run with the mode set `modes`, resumed or fresh. */
 function argumentsFor({ modes = 'none', resumed = false } = {}) {
@@ -63,13 +74,15 @@ function argumentsFor({ modes = 'none', resumed = false } = {}) {
   return [resumed ? 'resume demo-task' : 'demo task', ...flags].join(' ');
 }
 
-/** The lines of the shell fence that holds line `call.line`, from its first line to the call, with the arguments in. */
-function fenceUpTo(call, args) {
+/** The lines of the shell fence that holds line `call.line`, whole or from its first line to the call, with the arguments in. */
+function fenceLines(call, args, { whole = false } = {}) {
   const lines = fs.readFileSync(path.join(ROOT, call.file), 'utf8').split(/\r?\n/);
   let open = call.line - 1;
   while (open >= 0 && !/^\s*```/.test(lines[open])) open--;
   assert.ok(open >= 0 && /^\s*```bash\s*$/.test(lines[open]), `${call.file}:${call.line} stands in a bash fence`);
-  return lines.slice(open + 1, call.line).filter((l) => !LAUNCHER_LINE_RE.test(l)).map((l) => l.split('$ARGUMENTS').join(args));
+  const end = whole ? lines.findIndex((l, i) => i >= call.line && /^\s*```\s*$/.test(l)) : call.line;
+  assert.notEqual(end, -1, `${call.file}:${call.line} stands in a closed fence`);
+  return lines.slice(open + 1, end).filter((l) => !LAUNCHER_LINE_RE.test(l)).map((l) => l.split('$ARGUMENTS').join(args));
 }
 
 /**
@@ -84,17 +97,12 @@ function recordInvocations(calls, vars = {}) {
   const dir = createTempDir('gsd-6533-calls-');
   const outFile = posix(path.join(dir, 'calls.txt'));
   const descriptionFile = path.join(dir, 'description.txt');
-  const quote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
   const args = vars.args ?? argumentsFor(vars);
   const script = [
     // A tab separates the arguments: no shipped call passes one. Only the two verbs under test are recorded.
     `gsd_run() { case "$1 $2" in 'loop render-hooks'|'quick-tasks-task-json '*) ;; *) return 0;; esac; printf 'ARGS' >> "${outFile}"; for a in "$@"; do printf '\\t%s' "$a" >> "${outFile}"; done; printf '\\n' >> "${outFile}"; }`,
-    `unset ${FENCE_LOCALS.join(' ')}`,
-    'GSD_WS=""',
-    `quick_id=${quote(vars.quickId ?? '260101-abc')}`,
-    `QUICK_DIR=${quote(posix(dir))}`,
-    `DESCRIPTION_FILE=${quote(posix(descriptionFile))}`,
-    ...calls.map((c) => `printf 'CALL:${c.file}:${c.line}\\n' >> "${outFile}"\n(\n${fenceUpTo(c, args).join('\n')}\n) || exit 1`),
+    ...fenceShell({ quickId: vars.quickId, taskDir: posix(dir), descriptionFile: posix(descriptionFile) }),
+    ...calls.map((c) => `printf 'CALL:${c.file}:${c.line}\\n' >> "${outFile}"\n(\n${fenceLines(c, args).join('\n')}\n) || exit 1`),
   ].join('\n');
   let out;
   try {
@@ -140,7 +148,6 @@ function evalAssignments(names, vars = {}) {
   const result = Object.fromEntries(names.map((n) => [n, undefined]));
   if (found.length === 0) return result;
   const dir = createTempDir('gsd-6533-assign-');
-  const quote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
   const outFile = posix(path.join(dir, 'values.txt'));
   const script = [
     ...Object.entries(vars).map(([k, v]) => `${k}=${quote(v)}`),
@@ -165,4 +172,4 @@ function evalAssignments(names, vars = {}) {
   return result;
 }
 
-module.exports = { quickHostFiles, quickHookCallLines, recordInvocations, evalAssignments, fenceUpTo };
+module.exports = { quickHostFiles, quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell };

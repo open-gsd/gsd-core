@@ -18,7 +18,7 @@ const path = require('node:path');
 
 const { createTempProject, createTempDir, cleanup, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { quickHookCallLines, recordInvocations, evalAssignments, fenceUpTo } = require('./helpers/quick-render-calls.cjs');
+const { quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell } = require('./helpers/quick-render-calls.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
@@ -978,21 +978,34 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
     }
   });
 
-  test('the task file fence pipes the text of DESCRIPTION_FILE', () => {
-    const call = calls.find((c) => c.text.includes('quick-tasks-task-json'));
-    const fence = fenceUpTo(call, 'demo task');
+  /** Run the whole fence of an annotated call in its own shell, in `dir`; `gsdRun` is the stub's body. */
+  const runWholeFence = (call, args, dir, gsdRun = ':') => {
+    const script = path.join(dir, 'fence.sh');
+    fs.writeFileSync(script, [`gsd_run() { ${gsdRun}; }`, ...fenceShell({ quickId: QUICK_ID, taskDir: '.', descriptionFile: 'd.txt' }), ...fenceLines(call, args, { whole: true }), ''].join('\n'));
+    return runHook(script.split(path.sep).join('/'), [], { interpreter: 'bash', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
+  };
+
+  test('the task file fence pipes the text of DESCRIPTION_FILE', (t) => {
     const dir = createTempDir('gsd-6533-description-');
-    try {
-      const text = 'Fix "a" $(touch pwned) `b`\nsecond line';
-      fs.writeFileSync(path.join(dir, 'd.txt'), `${text}\n`);
-      const script = path.join(dir, 'fence.sh');
-      fs.writeFileSync(script, ['gsd_run() { cat > seen.txt; }', "GSD_WS=''; quick_id=260101-abc; QUICK_DIR=.; DESCRIPTION_FILE=d.txt", 'unset DESCRIPTION QUICK_RESUMED QUICK_MODES', ...fence, ''].join('\n'));
-      const r = runHook(script.split(path.sep).join('/'), [], { interpreter: 'bash', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
-      assert.equal(r.exitCode, 0, r.stderr);
-      assert.equal(fs.readFileSync(path.join(dir, 'seen.txt'), 'utf8'), text);
-      assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
-    } finally {
-      cleanup(dir);
+    t.after(() => cleanup(dir));
+    const text = 'Fix "a" $(touch pwned) `b`\nsecond line';
+    fs.writeFileSync(path.join(dir, 'd.txt'), `${text}\n`);
+    const r = runWholeFence(calls.find((c) => c.text.includes('quick-tasks-task-json')), 'demo task', dir, 'cat > seen.txt');
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(fs.readFileSync(path.join(dir, 'seen.txt'), 'utf8'), text);
+    assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
+  });
+
+  test('each whole fence reads no value that only an earlier fence sets, fresh or resumed', (t) => {
+    const dir = createTempDir('gsd-6533-fence-');
+    t.after(() => cleanup(dir));
+    fs.writeFileSync(path.join(dir, 'd.txt'), 'demo task\n');
+    for (const call of annotatedCalls) {
+      for (const args of ['demo task', 'demo --full', 'resume demo-task', 'demo --ws=alpha']) {
+        const r = runWholeFence(call, args, dir);
+        assert.equal(r.exitCode, 0, `${call.file}:${call.line} ${args}: ${r.stderr}`);
+        assert.equal(r.stderr, '', `${call.file}:${call.line} ${args}`);
+      }
     }
   });
 });

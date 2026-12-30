@@ -189,7 +189,7 @@ module.exports = {
     }, NOTE_RULE);
     ctx.doc(QUICK).satisfies((text) => {
       const step4 = text.slice(text.indexOf(STEP_4), text.indexOf(DISCUSSION));
-      const line = step4.split('\n').find((l) => l.startsWith('if [ -n "$QUICK_RESUMED" ] && [ -f "${QUICK_DIR}/${quick_id}-TASK.json" ]; then echo '));
+      const line = step4.split('\n').find((l) => l.startsWith('if [ -n "$QUICK_RESUMED" ] && [ -f "${task_dir}/${quick_id}-TASK.json" ]; then echo '));
       return (line !== undefined && line.includes(NOT_AGAIN) && step4.includes('show it to the user')) || 'Step 4 prints no note';
     }, NOTE_RULE);
 
