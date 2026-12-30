@@ -310,6 +310,25 @@ describe('#7978 the words xargs reads fill the options of file, dd and gh', () =
   });
 });
 
+describe('#7978 printed text with a blank is a path, except in a git or gh command', () => {
+  const PATHS = [
+    'cat "$(echo \'./my dir/.env\')"', 'F="$(echo \'./my dir/.env\')"; cat "$F"', 'F=$(echo \'./my dir/.env\'); cat "$F"',
+    'cat "$(echo \'./my dir/.env\'; true)"', 'git log -1; cat "$(echo \'./my dir/.env\')"',
+    'git log -1 2>&1 | cat "$(echo \'./my dir/.env\')"',
+  ];
+  for (const cmd of PATHS) test(`denied: ${cmd}`, () => denied(cmd));
+
+  const MESSAGE = '"$(echo \'see config/.env\')"';
+  const MESSAGES = [
+    `git commit -m ${MESSAGE}`, `/usr/bin/git commit -m ${MESSAGE}`, `git.exe commit -m ${MESSAGE}`,
+    `A=1 git commit -m ${MESSAGE}`, `env A=1 git commit -m ${MESSAGE}`, `sudo git commit -m ${MESSAGE}`,
+    `git commit 2>&1 -m ${MESSAGE}`, `git commit --message=${MESSAGE}`, `gh pr comment 1 --body ${MESSAGE}`,
+    `if true; then git commit -m ${MESSAGE}; fi`, `git commit -m "$(date)" -m ${MESSAGE}`,
+    'bash -c "git commit -m \'$(echo see config/.env)\'"',
+  ];
+  for (const cmd of MESSAGES) test(`allowed: ${cmd}`, () => allowed(cmd));
+});
+
 describe('#7978 property: a printed span has the verdict of the printed text in plain form', () => {
   // `%` is the word; the second value says whether the template takes a double-quoted word. No template puts it in
   // single quotes: the outer shell does not read a span there, and a quote in the span would end them.
@@ -331,6 +350,35 @@ describe('#7978 property: a printed span has the verdict of the printed text in 
           assert.equal(verdictOf(cmd), verdictOf(template.replace('%', () => word(value))), cmd);
         }),
       { seed: 7978, numRuns: 200 },
+    );
+  });
+
+  // Each row is [command with the word, the same command for the plain form].
+  const BLANK_PATHS = [
+    ['cat "%"', 'cat "%"'], ['dd if="%"', 'dd if="%"'], ['sudo cat "%"', 'sudo cat "%"'], ['cp "%" out', 'cp "%" out'],
+    ['F="%"; cat "$F"', 'F="%"; cat "$F"'], ['F=%; cat "$F"', 'F="%"; cat "$F"'], ['git status; cat "%"', 'git status; cat "%"'],
+  ];
+
+  test('a printed path with a blank has the verdict of the plain path', () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...BLANK_PATHS), fc.constantFrom('./my dir/.env', 'my dir/README.md', 'see config/.env'),
+        ([template, plain], value) => {
+          const cmd = template.replace('%', () => `$(echo '${value}')`);
+          assert.equal(verdictOf(cmd), verdictOf(plain.replace('%', () => value)), cmd);
+        }),
+      { seed: 7978, numRuns: 30 },
+    );
+  });
+
+  test('an unquoted span that prints a pattern has the verdict of the pattern', () => {
+    fc.assert(
+      fc.property(fc.constantFrom('cat %', 'dd if=%', 'cp % out', 'sudo cat %', 'ls %', 'bash -c "cat %"'),
+        fc.constantFrom('.env*', '.e?v', '.e[n]v', '.e[!x]v', 'config/.env*', 'READ*'),
+        (template, value) => {
+          const cmd = template.replace('%', () => `$(echo '${value}')`);
+          assert.equal(verdictOf(cmd), verdictOf(template.replace('%', () => value)), cmd);
+        }),
+      { seed: 7978, numRuns: 50 },
     );
   });
 });
