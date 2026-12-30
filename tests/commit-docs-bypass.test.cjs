@@ -456,13 +456,16 @@ describe('plan-phase commit_docs support (#2399)', () => {
     );
   });
 
-  test('plan-phase.md uses gsd-sdk query commit for the plan commit', () => {
+  test('plan-phase.md commits the plans with gsd_run query commit', () => {
     const content = fs.readFileSync(PLAN_PHASE_PATH, 'utf-8');
-    // Must use gsd-sdk query commit (not raw git) so commit_docs guard in gsd-tools is respected
-    assert.ok(
-      content.includes('gsd-sdk query commit') || content.includes('gsd-tools') || content.includes('gsd-sdk'),
-      'plan-phase.md plan commit step must use gsd-sdk query commit (not raw git commit)'
-    );
+    // `query commit` honours commit_docs; a raw `git commit` would not.
+    const commitsThroughCli = (text) => {
+      const step = text.slice(text.indexOf('## 13d.'), text.indexOf('## 13e.'));
+      return /^gsd_run query commit /m.test(step) && !/^\s*git commit\b/m.test(step);
+    };
+    assert.ok(commitsThroughCli(content), 'the plan commit step must use gsd_run query commit');
+    const raw = content.replace(/^gsd_run query commit (?=.*create phase plan)/m, 'git commit -m ');
+    assert.ok(!commitsThroughCli(raw), 'the check refuses a raw git commit');
   });
 });
   });

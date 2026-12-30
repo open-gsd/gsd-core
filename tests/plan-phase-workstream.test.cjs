@@ -112,9 +112,15 @@ function fences(markdown) {
 
 const joined = (lines) => lines.join('\n').replace(/\\\n[ \t]*/g, ' ').split('\n');
 
+// Where a shell reads a word as a command: at the start of a line, after an operator or a keyword, or
+// after assignments. A launcher named elsewhere (`command -v`, a comment, a message) is not a call.
+const COMMAND_START = /(?:^|[;&|(){}!`]|\$\(|\b(?:then|do|else|if|elif|while|until)\s)\s*(?:[A-Za-z_]\w*=[^\s;&|()]*\s+)*$/;
+const withoutMentions = (line) => line.replace(/\bgsd_(?:run|exec)(?=\s)/g,
+  (name, at) => (COMMAND_START.test(line.slice(0, at)) ? name : 'a-mention'));
+
 /** The `gsd_run` calls of a fence's lines, one per call. */
 function fenceCalls(lines) {
-  const numbered = joined(lines).map((text, i) => ({ text, no: i }));
+  const numbered = joined(lines).map((text, i) => ({ text: withoutMentions(text), no: i }));
   return gsdRunCalls([{ lines: numbered }], ANY_CALL, { perCall: true });
 }
 
@@ -746,6 +752,25 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
     });
     assert.deepEqual(bad, []);
     assert.deepEqual(REFERENCE_LISTED.filter((entry) => !used.has(entry)), []);
+  });
+
+  test('the extractor reads a launcher only where the shell runs it', () => {
+    const mentions = [
+      '_gsd_gr="$(command -v gsd_run 2>/dev/null || true)"',
+      'case "$g" in *) g="" ;; esac # a gsd_run shell function prints its bare name',
+      'echo "ERROR: not found (${b:-gsd_run is not on PATH})" >&2',
+    ];
+    assert.deepEqual(fenceCalls(mentions), []);
+    const run = [
+      'gsd_run query state',
+      'x=$(gsd_run query state)',
+      'true && GSD_X=1 gsd_run query state',
+      'if gsd_run query state; then gsd_exec run-with-timeout 1 -- true; fi',
+      'printf x | gsd_run query state',
+    ];
+    const calls = fenceCalls([...mentions, ...run]);
+    assert.equal(calls.length, run.length + 1);
+    assert.deepEqual(calls.filter((c) => c.flagged), [], 'a real call without the workstream flag is found');
   });
 
   // That entry's reason holds only while the sentence with the template says so.

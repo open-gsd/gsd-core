@@ -30,6 +30,7 @@ tests/capability-consent.test.cjs	baseline (#6551)
 tests/capability-ledger.test.cjs	baseline (#6551)
 tests/capability-lifecycle.test.cjs	baseline (#6551)
 tests/capability-loader.test.cjs	baseline (#6551)
+tests/capability-probe-fallback.test.cjs	#7875: joins the tier: it puts an executable launcher and a linked lib folder on PATH and runs the fragment's symlink-following lookup under the macOS bash
 tests/capability-registry.test.cjs	baseline (#6551)
 tests/capability-shared-file-symlink.test.cjs	#5315: joins the tier: its symlinked shared-file cases are real macOS signal for the refuse-or-write-through policy
 tests/capability-source.test.cjs	baseline (#6551)
@@ -210,6 +211,7 @@ tests/kimi-config-toml-symlink.test.cjs	baseline (#6551)
 tests/kimi-uninstall-blank-linked-config-6523.test.cjs	#6523: joins the tier: its link rows create real symlinked config.toml files, real macOS signal for the link-kept, same-inode behaviour (/var vs /private/var temp roots)
 tests/kimi-upgrades.test.cjs	baseline (#6551)
 tests/lane-evidence.test.cjs	#5019: joins the tier: its symlinked-state and symlinked-lane-dir cases and its mode and foreign-owner checks are real macOS signal for the non-following reads
+tests/launcher-text.process.test.cjs	#7875: joins the tier: it runs installed launcher paths through the macOS shell, executable-bit behavior only a real macOS lane proves
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real macOS signal for the pointer read through a symlinked `.planning`
 tests/lint-docs-command-form.test.cjs	baseline (#6551)
 tests/lint-frontmatter-scalar-broad-grep.test.cjs	baseline (#6551)
@@ -343,6 +345,7 @@ tests/shipped-markdown.test.cjs	#7473: the reader behind lint-shipped-contract s
 tests/shipped-reference-cites.test.cjs	baseline (#6551)
 tests/skill-manifest.test.cjs	baseline (#6551)
 tests/skip-root-resolution-invoking-dir.test.cjs	#6898: joins the tier: it creates a real linked git worktree and runs the file-path verbs and research-store from it, git behavior only a real macOS lane proves
+tests/slurm-adapter.process.test.cjs	#7875: joins the tier: it runs the installed Slurm adapter against an executable stub sbatch, mode-bit behavior only a real macOS lane proves
 tests/smart-entry.unit.test.cjs	baseline (#6551)
 tests/stall-leftovers.test.cjs	baseline (#6551)
 tests/state-document.test.cjs	baseline (#6551)

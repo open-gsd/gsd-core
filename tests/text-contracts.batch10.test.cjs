@@ -3537,7 +3537,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
 
     // no-hardcoded-home-gsd-tools: shapes the old patterns did not match stay unmatched; the per-directory bash-block floor.
     for (const [title, text, rel] of [
-      ['the preamble marker _GSD_SHIM_NAME on the line', '```bash\nnode ~/x/gsd-tools.cjs # _GSD_SHIM_NAME\n```', 'agents/gsd-verifier.md'],
       ['the preamble marker GSD_TOOLS= on the line', '```bash\nGSD_TOOLS="x"; node ~/x/gsd-tools.cjs\n```', 'agents/gsd-verifier.md'],
       ['the preamble marker [ -f on the line', '```bash\n[ -f ~/x/gsd-tools.cjs ] && node ~/x/gsd-tools.cjs\n```', 'agents/gsd-verifier.md'],
       ['the same call in prose outside a fence', 'node ~/x/gsd-tools.cjs state', 'agents/gsd-verifier.md'],

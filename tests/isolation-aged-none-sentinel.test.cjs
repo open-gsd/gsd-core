@@ -29,6 +29,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
+const { withLaunchers } = require('./helpers/launcher-path.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const {
   SENTINEL_RELATIVE_PATH,
@@ -204,9 +205,9 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
   });
   after(() => { cleanup(root); cleanup(project); });
 
-  const env = (extra) => isolatedEnv({
+  const env = (extra) => withLaunchers(isolatedEnv({
     home: root, override: { GSD_WS: '', GSD_HOME: root, RUNTIME_DIR: REPO.replace(/\\/g, '/'), CLAUDE_ENV_FILE: '', ...extra },
-  });
+  }));
 
   // The harness sources the gate's bash fences, and Part 1 extracts plan fields with jq. Skip (never pass
   // vacuously) where either is missing, and on Windows, where the fences' POSIX path handling is not what

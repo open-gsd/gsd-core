@@ -8764,17 +8764,11 @@ describe('install() global codex — @~/.claude include rewrite (#4667)', () => 
     assert4667.ok(!content.includes('@$HOME/.claude/'), 'no @$HOME/.claude include may survive');
   });
 
-  test('codex install keeps the project-root .claude fallbacks (#4667)', () => {
-    const workflowsDir = path4667.join(configDir, 'gsd-core', 'workflows');
-    let fallbacks = 0;
-    for (const file of fs4667.readdirSync(workflowsDir)) {
-      if (!file.endsWith('.md')) continue;
-      const content = fs4667.readFileSync(path4667.join(workflowsDir, file), 'utf8');
-      fallbacks += (content.match(/\$_gsd_rt\/\.claude\//g) || []).length;
-    }
+  test('codex install keeps a project-root .claude path (#4667)', () => {
+    const content = fs4667.readFileSync(path4667.join(configDir, 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
     assert4667.ok(
-      fallbacks > 0,
-      'the $_gsd_rt .claude fallback chains must survive the rewrite (must-NOT-rewrite group)'
+      content.includes('${PROJECT_ROOT}/.claude/skills/'),
+      'the rewrite takes the @ includes only; a project path keeps its .claude folder (must-NOT-rewrite group)'
     );
   });
 });

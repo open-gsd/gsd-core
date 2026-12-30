@@ -23,9 +23,9 @@ const path = require('node:path');
 const { createTempGitProject, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const conversion = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
 const { runHook, runGit, requireExited } = require('./helpers/process-seam.cjs');
+const { withLaunchers } = require('./helpers/launcher-path.cjs');
 
 const ROOT = path.join(__dirname, '..');
-const TOOLS_PATH = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
 const POST_MERGE_GATE = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'post-merge-gate.md');
 const EXECUTE_PHASE = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase.md');
 
@@ -103,10 +103,10 @@ function stubNpm(dir) {
 }
 
 function gateEnv(dir, extraEnv) {
-  const env = { ...process.env, ...homeSandboxEnv(dir), RUNTIME_DIR: ROOT, GSD_TEST_TOOLS: TOOLS_PATH, GSD_TEST_EXEC: path.join(ROOT, 'gsd-core', 'bin', 'gsd-exec.cjs') };
+  const env = { ...process.env, ...homeSandboxEnv(dir), RUNTIME_DIR: ROOT };
   delete env.CLAUDE_ENV_FILE;
   delete env.BASH_ENV; // a host's own BASH_ENV would run in every block; only stubNpm's may
-  return { ...env, ...extraEnv };
+  return withLaunchers({ ...env, ...extraEnv });
 }
 
 // Runs one fenced block in its own bash process, as the orchestrator does, and reports its exit variable.
@@ -120,11 +120,8 @@ function runBlock(dir, name, body, exitVar, extraEnv) {
 
 function runGate(dir, extraEnv) {
   const content = fs.readFileSync(POST_MERGE_GATE, 'utf-8');
-  // The orchestrator's session has both launchers on PATH; a fresh shell of this test needs them as functions.
-  const execStub = 'gsd_exec() { node "$GSD_TEST_EXEC" "$@"; }\n';
-  const stepA = `${execStub}${bashFenceAfter(content, STEP_A, STEP_B)}`;
-  // Step B runs after Step A in the orchestrator's session and uses its gsd_run; a fresh shell needs one.
-  const stepB = `gsd_run() { node "$GSD_TEST_TOOLS" "$@"; }\n${execStub}${bashFenceAfter(content, STEP_B, null)}`;
+  const stepA = bashFenceAfter(content, STEP_A, STEP_B);
+  const stepB = bashFenceAfter(content, STEP_B, null);
   const build = runBlock(dir, 'step-a', stepA, 'BUILD_EXIT', extraEnv);
   const testOut = runBlock(dir, 'step-b', stepB, 'TEST_EXIT', extraEnv);
   const installLog = path.join(dir, 'install.ran');
@@ -152,6 +149,22 @@ describe('#5822: post-merge gate cadence, run from the shipped step file', () =>
     assert.ok(r.build.includes('GATE-RESULT BUILD_EXIT=0'), r.build);
     assert.ok(r.test.includes('GATE-RESULT TEST_EXIT=0'), r.test);
     assert.equal(fs.existsSync(path.join(tmpDir, '.git', 'gsd-handoff', 'wave-failures')), false, 'a skip records no wave failure');
+  });
+
+  test('a shell without the launchers stops each step and prints no gate line', (t) => {
+    if (process.platform === 'win32') return t.skip('the row narrows PATH to the POSIX system folders');
+    writeWorkflowConfig(tmpDir, {});
+    const content = fs.readFileSync(POST_MERGE_GATE, 'utf-8');
+    for (const [step, body] of [['build', bashFenceAfter(content, STEP_A, STEP_B)], ['test', bashFenceAfter(content, STEP_B, null)]]) {
+      const scriptPath = path.join(tmpDir, `.bare-${step}.sh`);
+      fs.writeFileSync(scriptPath, `PATH=/usr/bin:/bin\n${body}`);
+      const r = requireExited(runHook(scriptPath, [], { interpreter: 'bash', cwd: tmpDir, env: gateEnv(tmpDir) }), step);
+      assert.equal(r.exitCode, 1, r.summary);
+      assert.match(r.stderr, new RegExp(`the ${step} gate did not run`));
+      assert.doesNotMatch(r.stdout, /Post-merge/);
+    }
+    assert.equal(fs.existsSync(path.join(tmpDir, 'build.ran')), false);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'test.ran')), false);
   });
 
   test('on_merge with use_worktrees false runs both gates when HEAD^2 resolves (control)', () => {

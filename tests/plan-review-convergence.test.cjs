@@ -529,11 +529,10 @@ describe('plan-review-convergence: #2315 respects review.default_reviewers (no-f
 describe('plan-review-convergence workflow: initialization (#2306)', () => {
   const workflow = fs.readFileSync(WORKFLOW_PATH, 'utf8');
 
-  test('workflow calls gsd-tools.cjs init plan-phase for initialization', () => {
-    assert.ok(
-      workflow.includes('gsd-tools.cjs') && workflow.includes('init') && workflow.includes('plan-phase'),
-      'workflow must initialize via gsd-tools.cjs init plan-phase'
-    );
+  test('workflow initializes with gsd_run init plan-phase', () => {
+    const initializes = (text) => /^INIT=\$\(gsd_run init plan-phase /m.test(text);
+    assert.ok(initializes(workflow), 'workflow must initialize via gsd_run init plan-phase');
+    assert.ok(!initializes(workflow.replace('gsd_run init plan-phase', 'gsd_run init execute-phase')), 'the check reads the verb');
   });
 
   test('workflow parses --max-cycles with default of 3', () => {

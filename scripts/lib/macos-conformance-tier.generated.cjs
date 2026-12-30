@@ -34,6 +34,7 @@ module.exports = {
   "tests/capability-ledger.test.cjs",
   "tests/capability-lifecycle.test.cjs",
   "tests/capability-loader.test.cjs",
+  "tests/capability-probe-fallback.test.cjs",
   "tests/capability-registry.test.cjs",
   "tests/capability-shared-file-symlink.test.cjs",
   "tests/capability-source.test.cjs",

@@ -225,6 +225,7 @@ tests/kimi-upgrades.test.cjs	baseline (#6551)
 tests/lane-evidence.test.cjs	#5019: joins the tier: its symlinked-state and symlinked-lane-dir cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
 tests/launcher-refusal.process.test.cjs	#7875: joins the tier: it runs both launchers in real child processes and pastes the refused call back into a real shell, quoting and PATH behavior only a real Windows lane proves
 tests/launcher-registry.test.cjs	#7875: joins the tier: its module census builds paths from a recursive directory read and its compile probe matches a virtual file by resolved path, both separator-dependent
+tests/launcher-text.process.test.cjs	#7875: joins the tier: it runs installed launcher paths through a real shell, drive-letter, separator and quoting behavior only a real Windows lane proves
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real Windows signal (symlink creation needs privilege there and the case skips itself when it fails)
 tests/lint-install-rewrite.test.cjs	#6054: joins the tier: the check builds the installer's PATH per OS (a linked or copied node.exe plus System32 on Windows), and only a real Windows lane proves that form
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
@@ -392,6 +393,7 @@ tests/shipped-lib-beside-launcher.process.test.cjs	#7875: joins the tier: it run
 tests/shipped-reference-cites.test.cjs	baseline (#6551)
 tests/skill-manifest.test.cjs	baseline (#6551)
 tests/slug-derivation-drift-guard.test.cjs	baseline (#6551)
+tests/slurm-adapter.process.test.cjs	#7875: joins the tier: it runs the installed Slurm adapter against a stub sbatch in real child processes, shell and PATH behavior only a real Windows lane proves
 tests/smart-entry.unit.test.cjs	baseline (#6551)
 tests/spawn-timeout-below-backstop.test.cjs	#7148: joins via raw-child-process because its lint fixtures spell the module name (the same over-inclusion as tests/no-unbounded-spawn.test.cjs); it spawns nothing
 tests/stall-leftovers.test.cjs	baseline (#6551)
