@@ -852,8 +852,63 @@ test('#7971: a command gate is an executable surface and the install asks for co
     point: 'verify:pre',
     when: 'workflow.demo_gate',
     command: 'npm run check',
+    blocking: true,
+    onError: 'halt',
     predicate: { kind: 'command-exit-zero', command: 'npm run check' },
+    residual: {},
+    checkResidual: {},
   }]);
+});
+
+test('#7971: a change of any declared gate field changes the signature; key order does not', () => {
+  const base = { id: 'x', gates: [commandGate()] };
+  const variants = {
+    blocking: { blocking: false },
+    onError: { onError: 'skip' },
+    pointFrom: { pointFrom: 'workflow.demo_point' },
+    emptyWhen: { when: '' },
+    unknownField: { note: 'other' },
+    otherCheckField: { check: { predicate: { kind: 'command-exit-zero', command: 'npm run check' }, note: 'other' } },
+  };
+  for (const [name, extra] of Object.entries(variants)) {
+    assert.strictEqual(changed(base, { id: 'x', gates: [commandGate('npm run check', extra)] }), true, name);
+  }
+  const reordered = {
+    onError: 'halt',
+    blocking: true,
+    check: { predicate: { command: 'npm run check', kind: 'command-exit-zero' } },
+    when: 'workflow.demo_gate',
+    point: 'verify:pre',
+  };
+  assert.strictEqual(changed(base, { id: 'x', gates: [reordered] }), false);
+  const resolver = { id: 'x', taskContentResolver: resolverBody() };
+  assert.strictEqual(changed(resolver, { id: 'x', taskContentResolver: { ...resolverBody(), note: 'other' } }), true);
+});
+
+// The consent text is what the user reads before the consent: this test reads the text itself.
+test('#7971: the consent text shows blocking, onError, both timeouts and each other field', () => {
+  const gate = commandGate('npm run check', {
+    note: 'n',
+    pointFrom: 'workflow.demo_point',
+    check: { predicate: { kind: 'command-exit-zero', command: 'npm run check', timeout: 3600, cwd: 'sub' }, extra: 'e' },
+  });
+  const taskContentResolver = { ...resolverBody({ timeoutMs: 30000, note: 'i' }), label: 'l' };
+  assert.deepStrictEqual(trust.summarizeDisclosure(disclose({ id: 'x', gates: [gate], taskContentResolver })).slice(1), [
+    '  gate commands (1): run in a shell at a loop point',
+    '    - verify:pre [when: workflow.demo_gate] -> npm run check',
+    '        blocking: true',
+    '        onError: halt',
+    '        timeout: 3600',
+    '        other field cwd: sub',
+    '        other field note: n',
+    '        other field pointFrom: workflow.demo_point',
+    '        other field check.extra: e',
+    '  task content resolver (1): started once for each task that names its tracker',
+    '    - demo -> demo-cli show {{id}}',
+    '        timeoutMs: 30000',
+    '        other field note: i',
+    '        other field label: l',
+  ]);
 });
 
 test('#7971: the consent text shows the point, the when key and the full command', () => {
@@ -973,6 +1028,7 @@ test('#7971: a task content resolver is disclosed with its binary and args, and 
     binary: 'demo-cli',
     rawArgs: ['show', '{{id}}'],
     invoke: { binary: 'demo-cli', args: ['show', '{{id}}'] },
+    residual: {},
   }]);
   const lines = trust.summarizeDisclosure(d);
   assert.ok(lines.includes('  task content resolver (1): started once for each task that names its tracker'), lines.join('\n'));
@@ -1239,11 +1295,12 @@ test('#7971: the validator refuses a request path that can change the host', () 
       probe: { kind: 'http-reachable', hostConfigKey: 'review.host', path, timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
       invoke: { hostConfigKey: 'review.host', path, effortChannel: 'none' },
     },
-  }).filter((e) => e.includes('.path must start'));
-  for (const bad of ['@h.test/v1', '.h.test/v1', ':81/v1', '//h.test/v1', '/\\h.test/v1', '/']) {
-    assert.strictEqual(errorsFor(bad).length, 2, bad);
+  });
+  const accepted = errorsFor('/v1/models').length;
+  for (const bad of ['@h.test/v1', '.h.test/v1', ':81/v1', '//h.test/v1', '/\\h.test/v1', 'v1', '//', '/\\']) {
+    assert.strictEqual(errorsFor(bad).length, accepted + 2, bad);
   }
-  assert.deepStrictEqual(errorsFor('/v1/models'), []);
+  assert.strictEqual(errorsFor('/').length, accepted);
 });
 
 test('#7971: a newline and the text of its escape give different text', () => {
@@ -1288,7 +1345,7 @@ test('#7971: the hook script and the module and router of a command module are s
 });
 
 test('#7971: a gate point or when key that could read as other text is quoted', () => {
-  const line = (extra) => renderLines({ id: 'x', gates: [commandGate('true', extra)] }).at(-1);
+  const line = (extra) => renderLines({ id: 'x', gates: [commandGate('true', extra)] })[2];
   assert.strictEqual(line({ point: 'execute:wave:post', when: 'workflow.demo-gate_1' }), '    - execute:wave:post [when: workflow.demo-gate_1] -> true');
   assert.strictEqual(line({ when: 'workflow.a] -> b' }), '    - verify:pre [when: "workflow.a] -> b"] -> true');
   assert.strictEqual(line({ point: 'verify:pre -> b', when: undefined }), '    - "verify:pre -> b" -> true');

@@ -172,7 +172,11 @@ describe('runner — egress host re-verification (ADR-2782 D5 rules 2-4)', () =>
   test('#7971: the message for a changed host names the update command', async () => {
     const d = deps();
     const r = await runLane(plan('ollama'), d, { consentedHost: 'http://elsewhere.example', capabilityId: 'acme', repoRoot: ROOT });
-    assert.ok(r.detail.includes('gsd capability update acme --scope project'), r.detail);
+    assert.equal(r.consentCommand, 'gsd capability update acme --scope project');
+    assert.equal(r.consentedHost, 'http://elsewhere.example');
+    // The command is the way out that the user reads, so this test reads the message.
+    assert.ok(r.detail.includes(r.consentCommand), r.detail);
+    assert.deepEqual(d.warnings, [r.detail]);
   });
 });
 
@@ -208,7 +212,7 @@ describe('#7971: a spawn lane with an HTTP probe', () => {
     for (const consented of ['http://old.test', NO_HOST_AT_CONSENT]) {
       const { r, urls } = await run('http://new.test', consented);
       assert.equal(r.reason, LANE_UNAVAILABLE.EGRESS_HOST_CHANGED, consented);
-      assert.ok(r.detail.includes('gsd capability update probed --scope project'), r.detail);
+      assert.equal(r.consentCommand, 'gsd capability update probed --scope project', consented);
       assert.deepEqual(urls, [], consented);
     }
   });
@@ -2103,8 +2107,8 @@ describe('#2295 — runLane reports the resolved model', () => {
     const r = await runLane(p, d, { repoRoot: ROOT, consentedHost: NO_HOST_AT_CONSENT, capabilityId: 'acme-reviewer' });
     assert.equal(typeof NO_HOST_AT_CONSENT, 'string');
     assert.equal(r.reason, LANE_UNAVAILABLE.EGRESS_HOST_CHANGED);
-    assert.ok(r.detail.includes('no host was set'), r.detail);
-    assert.ok(r.detail.includes('gsd capability update acme-reviewer --scope project'), r.detail);
+    assert.equal(r.consentedHost, NO_HOST_AT_CONSENT);
+    assert.equal(r.consentCommand, 'gsd capability update acme-reviewer --scope project');
   });
 
   test('a stubbed lane still reports the model it invoked', async () => {

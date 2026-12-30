@@ -146,7 +146,6 @@ describe('capability install', () => {
     const src = writeCapSource('gatecap', { gates: [gate('npm run check')] });
     const refused = await runGsdToolsAsync(['capability', 'install', src, '--scope', 'global'], cwd, scopeEnv(home));
     assert.equal(refused.success, false, 'a gate command installs only with consent');
-    assert.match(`${refused.error}\n${refused.output}`, /verify:pre -> npm run check/);
     assert.equal(readLedgerEntry(home, 'gatecap'), null);
     const installed = await runGsdToolsAsync(['capability', 'install', src, '--scope', 'global', '--yes', '--raw'], cwd, scopeEnv(home));
     assert.equal(installed.success, true, `install failed: ${installed.error || installed.output}`);
@@ -156,9 +155,11 @@ describe('capability install', () => {
     next.version = '2.0.0';
     next.gates = [gate('npm run other')];
     fs.writeFileSync(file, JSON.stringify(next, null, 2));
-    const update = await runGsdToolsAsync(['capability', 'update', 'gatecap', '--scope', 'global'], cwd, scopeEnv(home));
+    const update = await runGsdToolsAsync(['capability', 'update', '--all', '--scope', 'global', '--raw'], cwd, scopeEnv(home));
     assert.equal(update.success, false, 'a changed gate command updates only with consent');
-    assert.match(`${update.error}\n${update.output}`, /verify:pre -> npm run other/);
+    const [row] = parse(update.output).updated;
+    assert.equal(row.status, 'aborted');
+    assert.equal(row.requiresConsent, true);
     assert.equal(readLedgerEntry(home, 'gatecap').version, '1.0.0');
   });
 

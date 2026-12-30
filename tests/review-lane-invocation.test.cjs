@@ -1026,7 +1026,7 @@ describe('#7971: request URL and host text of an openai-http lane', () => {
   const resolve = (body) => resolveLanePlan({ lane: body, configGet: () => undefined, runDir: RUN, repoRoot: ROOT });
 
   test('a request path that can change the host is a malformed lane', () => {
-    for (const bad of ['@h.test/v1', '.h.test/v1', ':81/v1', '//h.test/v1', '/\\h.test/v1', '/']) {
+    for (const bad of ['@h.test/v1', '.h.test/v1', ':81/v1', '//h.test/v1', '/\\h.test/v1', 'v1', '//', '/\\']) {
       for (const body of [lane(bad), lane('/v1/chat/completions', bad)]) {
         const r = resolve(body);
         assert.equal(r.ok, false, bad);
@@ -1034,13 +1034,26 @@ describe('#7971: request URL and host text of an openai-http lane', () => {
       }
     }
     assert.equal(resolve(lane('/api/chat')).plan.url, 'http://localhost:11434/api/chat');
+    assert.equal(resolve(lane('/', '/')).plan.url, 'http://localhost:11434/');
+  });
+
+  test('a request URL is built only for an http or https host', () => {
+    const { requestUrl } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+    assert.equal(requestUrl('http://h.test', '/'), 'http://h.test/');
+    assert.equal(requestUrl('https://h.test', '/v1'), 'https://h.test/v1');
+    assert.equal(requestUrl('HTTP://h.test', '/v1'), 'HTTP://h.test/v1');
+    for (const host of ['ftp://h.test', 'file://h.test', 'ws://h.test', 'h.test', 'localhost:11434']) {
+      assert.equal(requestUrl(host, '/v1'), null, host);
+    }
   });
 
   test('the capability validator and the resolver refuse the same request paths', () => {
     const { validateReviewerBody } = require('../gsd-core/bin/lib/capability-validator.cjs');
     const { isRequestPath } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
-    const refused = (path) => validateReviewerBody({ id: 'x', role: 'reviewer', reviewer: lane(path) })
-      .some((error) => error.includes('reviewer.invoke.path must start'));
+    const count = (path) => validateReviewerBody({ id: 'x', role: 'reviewer', reviewer: lane(path) }).length;
+    // The path is the only part that changes, so one error more is the refusal of the path.
+    const refused = (path) => count(path) > count('/a');
+    for (const path of ['/', '//', '/\\', 'a']) assert.equal(refused(path), !isRequestPath(path), path);
     fc.assert(fc.property(
       fc.array(fc.constantFrom('/', '\\', '@', ':', '.', 'a', '\n', '\t'), { minLength: 1, maxLength: 4 }).map((c) => c.join('')),
       (path) => refused(path) !== isRequestPath(path),
