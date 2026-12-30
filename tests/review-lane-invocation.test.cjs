@@ -1035,6 +1035,17 @@ describe('#7971: request URL and host text of an openai-http lane', () => {
     assert.equal(resolve(lane('/api/chat')).plan.url, 'http://localhost:11434/api/chat');
   });
 
+  test('the capability validator and the resolver refuse the same request paths', () => {
+    const { validateReviewerBody } = require('../gsd-core/bin/lib/capability-validator.cjs');
+    const { isRequestPath } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+    const refused = (path) => validateReviewerBody({ id: 'x', role: 'reviewer', reviewer: lane(path) })
+      .some((error) => error.includes('reviewer.invoke.path must start'));
+    fc.assert(fc.property(
+      fc.array(fc.constantFrom('/', '\\', '@', ':', '.', 'a', '\n', '\t'), { minLength: 1, maxLength: 4 }).map((c) => c.join('')),
+      (path) => refused(path) !== isRequestPath(path),
+    ));
+  });
+
   test('text that is not a URL loses its user name and password', () => {
     assert.equal(normalizeHost('user:secret@h.test:8080'), 'h.test:8080');
     assert.equal(normalizeHost('http://user:secret@[bad/'), 'http://[bad');
