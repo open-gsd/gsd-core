@@ -11,13 +11,14 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const fc = require('./helpers/fast-check-setup.cjs');
-const { decideWriteTarget } = require('../gsd-core/bin/lib/write-target.cjs');
+const { decideWriteTarget, decideWrittenPath } = require('../gsd-core/bin/lib/write-target.cjs');
 
 /** A file system without links: a path resolves to itself. */
 function envOf(pathImpl, root, home, temp, more = {}) {
   return {
     pathImpl,
     resolve: (file) => pathImpl.resolve(file),
+    follow: (file) => pathImpl.resolve(file),
     hasPlanningMarker: () => false,
     holdsProject: () => false,
     isFolder: () => true,
@@ -424,5 +425,76 @@ describe('#7875 settings files of each runtime, long names on Windows and NUL', 
       ['scratch', 'C:\\Users\\RUNNER~1\\proj\\.planning\\a.md', 'ok'],
       ['scratch', 'C:\\Users\\RUNNER~1\\proj\\.planning\\CLAUDE~1\\commands\\x.md', 'runtime_folder'],
     ]);
+  });
+});
+
+describe('#7875 a written path with short names of Windows is no linked path', () => {
+  const SHORT = 'C:\\Users\\RUNNER~1';
+  const LONG = 'C:\\Users\\runneradmin';
+  const long = (file) => file.replace(/RUNNER~1/g, 'runneradmin').replace(/LONGSK~1/g, 'long-skill-name')
+    .replace(/SETTIN~1\.JSO/g, 'settings.json');
+  /** `links` are [path below the project, what it leads to]. `resolve` gives long names, `follow` keeps each name. */
+  const envAt = (home, links = []) => {
+    const follow = (file) => links.reduce(
+      (at, [link, to]) => at.replace(new RegExp(`\\\\proj\\\\${link.replace(/[\\.]/g, '\\$&')}(?=\\\\|$)`), () => `\\proj\\${to}`),
+      path.win32.resolve(file),
+    ).replace(/^.*\\proj\\(?=[A-Z]:)/, '');
+    return envOf(path.win32, `${home}\\proj`, home, 'C:\\T', {
+      follow,
+      resolve: (file) => long(follow(file)),
+    });
+  };
+  const written = (env, target, place = {}) => decideWrittenPath(`${env.roots[0]}\\${target}`, place, env);
+  const under = (env, folder, target, entry = false) => written(env, `${folder}\\${target}`, { below: `${env.roots[0]}\\${folder}`, entry });
+  const TARGETS = ['.git\\info\\exclude', '.codex\\gsd-core\\USER-PROFILE.md', '.codex\\skills\\gsd-dev-preferences\\SKILL.md'];
+
+  for (const [name, home] of [['a short-named root', SHORT], ['a root without short names', LONG]]) {
+    test(`no refusal below ${name}`, () => {
+      const env = envAt(home);
+      for (const target of TARGETS) {
+        assert.equal(written(env, target), null, target);
+        assert.equal(written(env, target, { entry: true }), null, `entry ${target}`);
+      }
+      for (const entry of [false, true]) {
+        assert.equal(under(env, '.codex', 'skills\\LONGSK~1\\SKILL.md', entry), null, `below, entry ${entry}`);
+      }
+    });
+  }
+
+  // `LINKTO~1` is the short name of a link.
+  for (const link of ['out', 'LINKTO~1']) {
+    for (const [to, expected] of [
+      ['.git', 'git_folder'], ['.codex\\skills', 'runtime_folder'], ['C:\\elsewhere', 'outside'],
+    ]) {
+      test(`a link ${link} to ${to} below a short-named root is refused: ${expected}`, () => {
+        const env = envAt(SHORT, [[link, to]]);
+        assert.equal(written(env, `${link}\\config`), expected);
+        assert.equal(written(env, `${link}\\config`, { entry: true }), expected);
+      });
+    }
+
+    test(`a link ${link} below a configuration folder is refused where it leads out or to a protected place`, () => {
+      for (const [to, expected] of [['.git', 'outside'], ['.codex\\hooks', 'runtime_folder']]) {
+        assert.equal(under(envAt(SHORT, [[`.codex\\${link}`, to]]), '.codex', `${link}\\a.sh`), expected, to);
+      }
+      assert.equal(under(envAt(SHORT, [[`.codex\\${link}`, '.codex\\hooks']]), '.codex', `${link}\\a.sh`, true), 'runtime_folder');
+    });
+  }
+
+  test('a link that does not resolve is refused', () => {
+    const env = envOf(path.win32, `${SHORT}\\proj`, SHORT, 'C:\\T', { follow: () => null, resolve: () => null });
+    assert.equal(written(env, '.planning\\a.md'), 'link');
+    assert.equal(written(env, '.planning\\a.md', { entry: true }), 'link');
+  });
+
+  test('an entry with a short name behind a linked folder is judged by its long name', () => {
+    const env = envAt(SHORT, [['cfg', '.claude']]);
+    assert.equal(written(env, 'cfg\\SETTIN~1.JSO', { entry: true }), 'settings_file');
+  });
+
+  test('a folder of the project that leads out of it is refused when it is named by the other form of the root', () => {
+    const env = envAt(SHORT, [['.claude', 'C:\\elsewhere']]);
+    const below = `${LONG}\\proj\\.claude`;
+    assert.equal(decideWrittenPath(`${below}\\a.md`, { below }, env), 'outside');
   });
 });

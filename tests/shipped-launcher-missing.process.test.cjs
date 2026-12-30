@@ -141,6 +141,18 @@ const EXEC_BLOCKS = [
 /** A path as the shell on each OS reads it. */
 const posix = (file) => file.replace(/\\/g, '/');
 
+/** git by its full path, as bash finds it on the PATH of the test process. */
+function gitOnPath() {
+  const result = requireExited(
+    runHook('-c', ['command -v git'], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS }),
+    'git lookup',
+  );
+  assert.equal(result.exitCode, 0, 'no git on the PATH of the test process');
+  return result.stdout.trim();
+}
+
+const GIT = gitOnPath();
+
 /** A repository with one commit and one change that no block may stage or commit. */
 function sandbox(t) {
   const dir = createTempDir('gsd-7875-missing-');
@@ -149,7 +161,10 @@ function sandbox(t) {
   const home = path.join(dir, 'home');
   const tools = path.join(dir, 'tools');
   for (const folder of [project, home, tools, path.join(project, '.planning')]) fs.mkdirSync(folder);
-  fs.writeFileSync(path.join(tools, 'node'), `#!/bin/sh\nexec "${posix(process.execPath)}" "$@"\n`, { mode: 0o755 });
+  // A script for each tool keeps its folder off the PATH: that folder can hold an installed gsd_run.
+  for (const [tool, file] of [['node', process.execPath], ['git', GIT]]) {
+    fs.writeFileSync(path.join(tools, tool), `#!/bin/sh\nexec "${posix(file)}" "$@"\n`, { mode: 0o755 });
+  }
   const git = (args) => gitOrThrow(args, { cwd: project });
   git(['init', '-q']);
   git(['config', 'user.email', 'test@example.com']);
@@ -178,11 +193,14 @@ function snapshot(dir, below = '') {
 }
 
 function run(box, script) {
-  // PATH is set inside the shell; /mingw64/bin holds git in Git Bash.
-  const preamble = `PATH="$(cd '${posix(box.tools)}' && pwd):/usr/bin:/bin:/mingw64/bin"\nGSD_WS=""\n`;
+  // PATH is set inside the shell.
+  const preamble = `PATH="$(cd '${posix(box.tools)}' && pwd):/usr/bin:/bin"\nGSD_WS=""\n`;
   const env = isolatedEnv({ home: box.home, base: {} });
+  // A file, outside the project: a long block passes the argv limit of Windows.
+  const file = path.join(path.dirname(box.tools), 'block.sh');
+  fs.writeFileSync(file, preamble + script);
   return requireExited(
-    runHook('-c', [preamble + script], { interpreter: 'bash', cwd: box.project, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }),
+    runHook(posix(file), [], { interpreter: 'bash', cwd: box.project, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }),
     'block',
   );
 }
