@@ -21,7 +21,8 @@ export interface McpServersEntry {
   [key: string]: unknown;
 }
 
-const NODE_RUNNER_RE = /(?:^|\/)node(?:js)?(?:\.exe)?$/i;
+// The installer writes the absolute path of node; a bare or relative `node` is an entry of the user.
+const NODE_RUNNER_RE = /^(?:\/|[A-Za-z]:\/)(?:.*\/)?node(?:js)?(?:\.exe)?$/i;
 const INSTALLED_SERVER_RE = /^(?:\/|[A-Za-z]:\/).*\/gsd-core\/bin\/gsd-mcp-server\.cjs$/;
 const slashed = (value: unknown): string => (typeof value === 'string' ? value.replace(/\\/g, '/') : '');
 
@@ -87,7 +88,7 @@ export function nextGsdMcpCommand(
   { isGlobal, installed, noPrompts }: { isGlobal: boolean; installed: [string, string] | null; noPrompts: boolean },
 ): string[] | null {
   // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the server command line GSD writes, not argv
-  const flag = noPrompts ||(existing !== null && existing.includes(GSD_MCP_NO_PROMPTS_FLAG));
+  const flag = noPrompts || (existing !== null && existing.includes(GSD_MCP_NO_PROMPTS_FLAG));
   const flags = flag ? [GSD_MCP_NO_PROMPTS_FLAG] : [];
   let next: string[] | null;
   if (isGlobal) {

@@ -10798,14 +10798,14 @@ function configureOpencodePermissions(isGlobal = true, configDir = null) {
 
   // ADR-1239 Phase D / #1682 — register the companion MCP server (Phase 4) so
   // OpenCode connects to GSD's command (point 1) + state-IO (point 5) surface
-  // with NO bespoke plugin. Non-clobbering: added when `mcp.gsd` is absent, and an
-  // entry that GSD wrote takes the current form; a user's `gsd` entry is respected.
+  // with NO bespoke plugin. Non-clobbering: added when `mcp.gsd` and `mcp.servers.gsd`
+  // are absent, and an entry that GSD wrote takes the current form; a user's stays.
   // Local-stdio schema per OpenCode config (packages/core/src/config/mcp.ts).
   // #7875: a global entry starts the installed server with node, so npm reads no
   // configuration of the folder that OpenCode starts in.
   if (canTakeEntries(config, 'mcp', configFile)) {
     const target = { isGlobal, installed: installedGsdMcpCommand(opencodeConfigDir), noPrompts: true };
-    if (config.mcp?.gsd === undefined) {
+    if (config.mcp?.gsd === undefined && config.mcp?.servers?.gsd === undefined) {
       const command = nextGsdMcpCommand(null, target);
       if (command) {
         config.mcp = config.mcp || {};

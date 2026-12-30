@@ -101,7 +101,13 @@ function checkLatestVersion(opts = {}) {
   const defaultSpawn = () => {
     // #7875: npm starts in a new folder, so it reads no `.npmrc` of the current project.
     const [verb, ...rest] = buildViewArgs(tag);
-    const r = inNpmFolder((cwd) => execNpm([verb, '--workspaces=false', ...rest], { cwd, timeout: NPM_VIEW_TIMEOUT_MS }));
+    let r;
+    try {
+      r = inNpmFolder((cwd) => execNpm([verb, '--workspaces=false', ...rest], { cwd, timeout: NPM_VIEW_TIMEOUT_MS }));
+    } catch (e) {
+      // No new folder, so no npm: a failed check, not a crash of the caller.
+      return { status: null, stderr: e.message };
+    }
     return {
       status: r.exitCode,
       stdout: r.stdout,
