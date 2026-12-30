@@ -560,6 +560,16 @@ describe('#7966 on Windows a hook starts only by a full program path', () => {
     assert.equal(win('bash.EXE'), 'D:\\Git\\bin\\bash.exe');
   });
 
+  test('a PATH entry in quotation marks is one entry, and the marks are not part of the folder', () => {
+    const present = new Set(['C:\\Program Files\\nodejs\\node.exe', 'C:\\a;b\\node.exe', 'rel\\node.exe', 'C:\\node\\node.exe']);
+    const find = (Path) => resolveWinExe('node', { Path }, 'win32', (f) => present.has(f));
+    assert.equal(find('"C:\\Program Files\\nodejs"'), 'C:\\Program Files\\nodejs\\node.exe');
+    assert.equal(find('rel;"C:\\a;b";C:\\node'), 'C:\\a;b\\node.exe');
+    assert.equal(find('"rel"'), null);
+    assert.equal(find('"C:\\node'), null);
+    assert.equal(find('"C:\\open;C:\\node'), 'C:\\node\\node.exe');
+  });
+
   test('a name with no program on PATH gives null', () => {
     assert.equal(win('node', {}), null);
     assert.equal(win('bun'), null);

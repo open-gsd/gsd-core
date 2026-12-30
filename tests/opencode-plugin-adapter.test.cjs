@@ -808,13 +808,27 @@ test('#7966 the Pi, OpenCode and Kilo resolvers give the same answers', () => {
       assert.equal(resolve(value, env, platform, exists), want, `${name}: ${platform} ${value}`);
     }
   }
+
+  const quoted = new Set(['C:\\Program Files\\nodejs\\node.exe', 'C:\\a;b\\node.exe', 'rel\\node.exe', 'C:\\node\\node.exe']);
+  const pathRows = [
+    ['"C:\\Program Files\\nodejs"', 'C:\\Program Files\\nodejs\\node.exe'],
+    ['rel;"C:\\a;b";C:\\node', 'C:\\a;b\\node.exe'],
+    ['"rel"', null],
+    ['"C:\\node', null],
+    ['"C:\\open;C:\\node', 'C:\\node\\node.exe'],
+  ];
+  for (const [name, resolve] of Object.entries(resolvers)) {
+    for (const [value, want] of pathRows) {
+      assert.equal(resolve('node', { Path: value }, 'win32', (f) => quoted.has(f)), want, `${name}: Path ${value}`);
+    }
+  }
 });
 
 /**
- * Load a copy of a plugin as on Windows with an empty PATH: spawnSync is recorded and not run,
- * and console.error is collected.
+ * Load a copy of a plugin as on Windows with an empty PATH: spawnSync is recorded and not run
+ * (it answers `spawnResult`), and console.error is collected.
  */
-function windowsLayout(t, src, stubHooks, env) {
+function windowsLayout(t, src, stubHooks, env, spawnResult = { stdout: '', status: 0, signal: null }) {
   const cp = require('node:child_process');
   const realSpawnSync = cp.spawnSync;
   const realError = console.error;
@@ -847,7 +861,7 @@ function windowsLayout(t, src, stubHooks, env) {
   const dest = path.join(root, 'plugins', 'gsd-core.js');
   fs.copyFileSync(src, dest);
 
-  cp.spawnSync = (...args) => { spawns.push(args); return { stdout: '', status: 0, signal: null }; };
+  cp.spawnSync = (...args) => { spawns.push(args); return spawnResult; };
   delete require.cache[require.resolve(dest)];
   const mod = require(dest);
   Object.defineProperty(process, 'execPath', { value: '/opt/opencode/bin/opencode', configurable: true, writable: true });
@@ -867,6 +881,18 @@ for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
     const reports = lines.filter((l) => l.includes('no full program path was found'));
     assert.equal(reports.length, 1, lines.join('\n'));
     assert.match(reports[0], /gsd-secret-read-guard\.js/);
+  });
+}
+
+for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
+  test(`${name}: a hook runtime that fails to start is named in the report (#4849)`, async (t) => {
+    const runtime = 'C:\\custom\\node.exe';
+    const failed = { error: { code: 'ENOENT' }, status: null, signal: null };
+    const { mod, proj, lines } = windowsLayout(t, src, ['gsd-secret-read-guard.js'], { GSD_HOOK_RUNTIME: runtime }, failed);
+    const handlers = await mod.server({ directory: proj });
+    await handlers['tool.execute.before']({ tool: 'read' }, { args: { filePath: '/p/a.txt' } });
+    const report = lines.find((l) => l.includes('cannot start hook runtime'));
+    assert.ok(report && report.includes(`'${runtime}' (ENOENT)`), lines.join('\n'));
   });
 }
 
