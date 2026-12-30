@@ -23,6 +23,7 @@ function envOf(pathImpl, root, home, temp, more = {}) {
     isFolder: () => true,
     planningIndex: () => '',
     hasGitEntry: () => false,
+    checkoutOf: (dir) => dir,
     roots: [root],
     systemTempDirs: [],
     inUserTemp: () => false,
@@ -223,6 +224,26 @@ describe('#7875 decideWriteTarget', () => {
     check(store(true, false), [['scratch', '.planning/a.md', 'ok']]);
     check(store(true, true), [['scratch', '.planning/a.md', 'linked_store']]);
     check(store(false, false), [['scratch', '.planning/a.md', 'linked_store']]);
+  });
+
+  test('a root in a configuration folder of its checkout takes no free Markdown', () => {
+    const at = (root, checkout) => envOf(path.posix, root, '/home/u', '/var/tmp/s', { checkoutOf: () => checkout });
+    for (const [root, checkout, expected] of [
+      ['/w/proj', '/w/proj', 'ok'],
+      ['/w/proj/sub', '/w/proj', 'ok'],
+      ['/w/proj/.claude', '/w/proj', 'outside'],
+      ['/w/proj/.codex/tool', '/w/proj', 'outside'],
+      ['/w/proj/.claude/worktrees', '/w/proj', 'outside'],
+      // A worktree of the runtime, with or without its own git entry.
+      ['/w/proj/.claude/worktrees/a', '/w/proj', 'ok'],
+      ['/w/proj/.claude/worktrees/a', '/w/proj/.claude/worktrees/a', 'ok'],
+      ['/w/proj/.claude/worktrees/a/.codex', '/w/proj', 'outside'],
+      // A checkout in a folder with the name of a configuration folder is a project.
+      ['/w/.github', '/w/.github', 'ok'],
+      ['/w/.github/proj', '/w/.github/proj', 'ok'],
+    ]) {
+      assert.equal(reason(at(root, checkout), 'markdown', 'notes.md'), expected, `${root} of ${checkout}`);
+    }
   });
 
   test('the standard streams are no file, and a plain name has no separator', () => {
