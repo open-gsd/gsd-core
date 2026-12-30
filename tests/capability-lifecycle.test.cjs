@@ -680,6 +680,97 @@ test('reconcile: an old link inside a real .staging is unlinked and never follow
   assert.deepStrictEqual(treeOf(outside), before);
 });
 
+/** A link at `linked` below `dir` to `dir/src`, which then holds the file that `file` names. */
+function linkedInto(dir, linked, file) {
+  const kept = path.join(dir, 'src', ...file.slice(linked.length));
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.writeFileSync(kept, 'keep', 'utf8');
+  const link = path.join(dir, ...linked);
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(path.join(dir, 'src'), link, 'junction');
+  return { link, kept };
+}
+
+const installed = (dir, files) =>
+  ledgerMod.recordInstall(dir, { id: 'c', version: '1.0.0', source: 's', integrity: '', files, sharedEdits: [] });
+
+for (const linked of [['.gsd'], ['.gsd', 'capabilities'], ['.gsd', 'capabilities', 'c']]) {
+  test(`remove: a link at ${linked.join('/')} blocks the removal`, () => {
+    const dir = runtime();
+    const { kept } = linkedInto(dir, linked, ['.gsd', 'capabilities', 'c', 'keep.txt']);
+    installed(dir, ['.gsd/capabilities/c/keep.txt']);
+
+    const result = lifecycle.removeCapability('c', { runtimeDir: dir });
+
+    assert.strictEqual(result.status, 'blocked');
+    assert.ok(fs.existsSync(kept));
+    assert.ok(readLedgerEntry(dir, 'c'), 'the entry stays');
+  });
+}
+
+test('remove: a link on the way to the capability data blocks a removal of the data', () => {
+  const dir = runtime();
+  seedCapDir(dir, 'c', declarativeCap('c'));
+  const { kept } = linkedInto(dir, ['.gsd', 'capability-data'], ['.gsd', 'capability-data', 'c', 'data.txt']);
+  installed(dir, ['.gsd/capabilities/c']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir, removeData: true }).status, 'blocked');
+  assert.ok(fs.existsSync(kept));
+  assert.strictEqual(capManifestVersion(dir, 'c'), '1.0.0');
+
+  // Control: a removal that keeps the data does not go that way.
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir }).status, 'removed');
+  assert.ok(fs.existsSync(kept));
+});
+
+test('remove: without a link, the capability and its data are removed', () => {
+  const dir = runtime();
+  seedCapDir(dir, 'c', declarativeCap('c'));
+  const data = path.join(dir, '.gsd', 'capability-data', 'c');
+  fs.mkdirSync(data, { recursive: true });
+  installed(dir, ['.gsd/capabilities/c']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir, removeData: true }).status, 'removed');
+  assert.ok(!fs.existsSync(data));
+  assert.strictEqual(capManifestVersion(dir, 'c'), null);
+});
+
+test('remove: the entry that is read under the lock is checked again', (t) => {
+  const dir = runtime();
+  seedCapDir(dir, 'c', declarativeCap('c'));
+  const kept = path.join(dir, 'src', 'keep.txt');
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.writeFileSync(kept, 'keep', 'utf8');
+  installed(dir, ['.gsd/capabilities/c']);
+  const readStrict = ledgerMod.readLedgerStrict;
+  let reads = 0;
+  t.mock.method(ledgerMod, 'readLedgerStrict', (runtimeDir) => {
+    const ledger = readStrict(runtimeDir);
+    // The second read is the one under the lock.
+    if (++reads > 1) ledger.entries.c.files = ['src/keep.txt'];
+    return ledger;
+  });
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir }).status, 'blocked');
+  assert.strictEqual(reads, 2);
+  assert.ok(fs.existsSync(kept));
+  assert.strictEqual(capManifestVersion(dir, 'c'), '1.0.0');
+});
+
+test('reconcile: a linked capability folder is not rolled back, and a warning names the link', () => {
+  const dir = runtime();
+  const { link, kept } = linkedInto(dir, ['.gsd', 'capabilities', 'c'], ['.gsd', 'capabilities', 'c', 'keep.txt']);
+  recordPending(dir, 'c', '1.0.0', { kind: 'install' });
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
+
+  assert.deepStrictEqual(report.rolledBack, []);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.ok(fs.existsSync(kept));
+  assert.ok(readLedgerEntry(dir, 'c')._pending, 'the intent stays');
+  assert.ok(report.warnings.some((w) => w.includes(link)), report.warnings.join('\n'));
+});
+
 test('reconcile H1: a crashed FRESH install (intent kind=install) is rolled back — dir, edits, and entry removed', () => {
   const dir = runtime();
   // Simulate: install promoted the dir + wrote a hook into settings.json, then crashed before commit.

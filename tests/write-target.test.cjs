@@ -21,7 +21,8 @@ function envOf(pathImpl, root, home, temp, more = {}) {
     hasPlanningMarker: () => false,
     holdsProject: () => false,
     isFolder: () => true,
-    isTrackedLink: () => false,
+    planningIndex: () => '',
+    hasGitEntry: () => false,
     roots: [root],
     systemTempDirs: [],
     inUserTemp: () => false,
@@ -157,9 +158,53 @@ describe('#7875 decideWriteTarget', () => {
   test('a linked planning folder that the project tracks is no store', () => {
     const env = envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', {
       resolve: (file) => file.replace(/^\/w\/proj\/\.planning(?=\/|$)/, '/w/store'),
-      hasPlanningMarker: () => true, isTrackedLink: () => true,
+      hasPlanningMarker: () => true, planningIndex: () => '120000 abc123 0\t.planning\n',
     });
     check(env, [['scratch', '.planning/a.md', 'linked_store']]);
+  });
+
+  test('git compares the name of the planning folder without its case', () => {
+    const tracked = (listed) => envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', {
+      resolve: (file) => file.replace(/^\/w\/proj\/\.planning(?=\/|$)/, '/w/store'),
+      hasPlanningMarker: () => true, planningIndex: () => listed,
+    });
+    check(tracked('120000 abc123 0\t.Planning\n'), [['scratch', '.planning/a.md', 'linked_store']]);
+    check(tracked('100644 abc123 0\t.Planning\n'), [['scratch', '.planning/a.md', 'ok']]);
+  });
+
+  test('a git failure refuses a linked planning folder where a .git entry is, and nowhere else', () => {
+    const silent = (hasGit) => envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', {
+      resolve: (file) => file.replace(/^\/w\/proj\/\.planning(?=\/|$)/, '/w/store'),
+      hasPlanningMarker: () => true, planningIndex: () => null, hasGitEntry: () => hasGit,
+    });
+    check(silent(true), [['scratch', '.planning/a.md', 'git_silent']]);
+    check(silent(false), [['scratch', '.planning/a.md', 'ok']]);
+  });
+
+  test('a configuration folder above the root of the project is none', () => {
+    check(envOf(path.posix, '/w/.github/proj', '/home/u', '/var/tmp/s'), [
+      ['markdown', 'notes.md', 'ok'],
+      ['markdown', '.github/notes.md', 'outside'],
+    ]);
+  });
+
+  test('a home folder that is a temp folder keeps the temp folder, without its configuration folders', () => {
+    const system = { systemTempDirs: ['/tmp'], inUserTemp: (file) => /^\/private\/var\/folders\/a\/b\/T(\/|$)/.test(file) };
+    const rows = [
+      ['scratch', '/tmp/run/x', 'ok'],
+      ['scratch', '/tmp/.claude/notes.txt', 'outside'],
+      ['scratch', '/tmp/.claude/settings.json', 'settings_file'],
+    ];
+    check(envOf(path.posix, '/w/proj', '/tmp', '/srv/scratch', system), rows);
+    check(envOf(path.posix, '/w/proj', '/private/var/folders/a/b/T', '/srv/scratch', system), [
+      ['scratch', '/private/var/folders/a/b/T/x', 'ok'],
+      ['scratch', '/private/var/folders/a/b/T/.claude/notes.txt', 'outside'],
+    ]);
+    check(envOf(path.posix, '/w/proj', '/tmp/h', '/srv/scratch', system), [
+      ['scratch', '/tmp/run/x', 'ok'],
+      ['scratch', '/tmp/h/.zshenv', 'outside'],
+      ['scratch', '/tmp/h/.claude/notes.txt', 'outside'],
+    ]);
   });
 
   test('a configuration folder of a project that leads out of it is none', () => {

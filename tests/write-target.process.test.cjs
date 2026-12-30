@@ -191,11 +191,25 @@ describe('#7875 a target outside the allowed places', () => {
   test('a usage error of a verb is its own answer, with exit 2, and nothing is written', () => {
     const box = sandbox();
     const before = fs.readdirSync(box.cwd, { recursive: true }).sort();
-    const result = run(box, ['worktree', 'create', '--nope']);
+    const result = run(box, ['worktree', 'create', '--nope', '--json-errors']);
     assert.equal(result.exitCode, 2, `${result.stdout}\n${result.stderr}`);
     assert.ok(`${result.stdout}${result.stderr}`.includes('"reason":"usage"'), `${result.stdout}\n${result.stderr}`);
     assert.ok(!result.stderr.includes('gsd_exec'), result.stderr);
     assert.deepEqual(fs.readdirSync(box.cwd, { recursive: true }).sort(), before);
+  });
+
+  test('a usage error of a worktree verb exits 2 with a refused target too', () => {
+    const box = sandbox();
+    for (const args of [
+      ['worktree', 'create', '--nope', '--path', path.join(box.outside, 'wt'), '--json-errors'],
+      ['worktree', 'set-baseref', '--nope', '--json-errors'],
+    ]) {
+      const result = run(box, args);
+      assert.equal(result.exitCode, 2, `${args.join(' ')}: ${result.stdout}\n${result.stderr}`);
+      assert.ok(`${result.stdout}${result.stderr}`.includes('"reason":"usage"'), `${result.stdout}\n${result.stderr}`);
+    }
+    assert.deepEqual(fs.readdirSync(box.outside), []);
+    assert.equal(read(path.join(box.cwd, '.claude', 'settings.local.json')), null);
   });
 
   test('effort sync, restore-custom-files, capability set and review-lane refuse a foreign folder', () => {
@@ -643,6 +657,84 @@ describe('#7875 a committed link in a configuration folder', () => {
       assert.ok(fs.readdirSync(box.outside, { recursive: true }).length > before.length);
     });
   }
+
+  for (const [where, at] of [['outside the project', (box) => box.outside], ['in the project', (box) => box.cwd]]) {
+    test(`a link at one agent file to a file ${where} ends capability set before the first write`, { skip: POSIX_ONLY }, () => {
+      const box = sandbox();
+      const kept = write(path.join(at(box), 'kept.md'), 'kept\n');
+      source(path.join(box.cwd, '.claude'));
+      fs.mkdirSync(path.join(box.cwd, '.claude', 'agents'), { recursive: true });
+      fs.symlinkSync(kept, path.join(box.cwd, '.claude', 'agents', 'gsd-planner.md'));
+      const result = run(box, off(box));
+      assert.notEqual(result.exitCode, 0, result.stdout);
+      assert.ok(result.stderr.includes('gsd_exec'), result.stderr);
+      assert.equal(read(kept), 'kept\n');
+      assert.equal(exists(box.cwd, '.claude', 'skills'), false);
+    });
+  }
+});
+
+describe('#7875 the write seam under gsd_run', () => {
+  const { setWriteGuard } = require('../gsd-core/bin/lib/write-target.cjs');
+  const seam = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+
+  function guarded(box, body) {
+    const roots = { project: box.cwd, cwd: box.cwd, invoking: box.cwd, worktree: box.cwd };
+    setWriteGuard({ execCall: 'gsd_exec', roots });
+    try {
+      body();
+    } finally {
+      setWriteGuard(null);
+    }
+  }
+
+  test('a link below the configuration folder opens no protected place and no other file', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    const config = path.join(box.cwd, '.claude');
+    const settings = write(path.join(config, 'settings.local.json'), '{}\n');
+    const notes = write(path.join(box.cwd, 'notes.md'), 'kept\n');
+    const source = path.join(box.cwd, 'in.md');
+    const skills = path.join(config, 'skills');
+    for (const [name, to] of [['gsd-a', settings], ['gsd-b', notes]]) {
+      fs.mkdirSync(path.join(skills, name), { recursive: true });
+      fs.symlinkSync(to, path.join(skills, name, 'SKILL.md'));
+    }
+    fs.symlinkSync(config, path.join(skills, 'gsd-c'));
+    guarded(box, () => {
+      for (const file of [['gsd-a', 'SKILL.md'], ['gsd-b', 'SKILL.md'], ['gsd-c', 'settings.local.json']]) {
+        assert.throws(() => seam.platformCopyFileSync(source, path.join(skills, ...file), undefined, config), /gsd_exec/, file.join('/'));
+      }
+      // Control: a plain file below the same folder is written.
+      fs.mkdirSync(path.join(skills, 'gsd-d'), { recursive: true });
+      seam.platformCopyFileSync(source, path.join(skills, 'gsd-d', 'SKILL.md'), undefined, config);
+    });
+    assert.equal(read(settings), '{}\n');
+    assert.equal(read(notes), 'kept\n');
+    assert.equal(read(path.join(skills, 'gsd-d', 'SKILL.md')), read(source));
+  });
+
+  test('a removal through a linked folder does not reach a protected entry', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    git(box.cwd, ['init', '-q']);
+    const config = path.join(box.cwd, '.claude');
+    const settings = write(path.join(config, 'settings.json'), '{}\n');
+    const other = write(path.join(config, 'other.txt'), 'x\n');
+    const skill = write(path.join(config, 'skills', 'gsd-a', 'SKILL.md'), 'x\n');
+    fs.symlinkSync(config, path.join(box.cwd, 'alias'));
+    fs.symlinkSync(box.cwd, path.join(box.cwd, 'self'));
+    guarded(box, () => {
+      const remove = (file, below) => seam.platformRemoveSync(file, { recursive: true, force: true }, below);
+      assert.throws(() => remove(path.join(box.cwd, 'alias', 'settings.json')), /gsd_exec/);
+      assert.throws(() => remove(path.join(box.cwd, 'self', '.git')), /gsd_exec/);
+      // Control: another entry through the same link, and an entry of a runtime folder without a link.
+      remove(path.join(box.cwd, 'alias', 'other.txt'));
+      remove(path.dirname(skill), config);
+    });
+    assert.equal(read(settings), '{}\n');
+    assert.ok(fs.existsSync(path.join(box.cwd, '.git')));
+    assert.equal(read(other), null);
+    assert.equal(read(skill), null);
+  });
 });
 
 describe('#7875 a linked planning folder that git tracks', () => {
@@ -668,6 +760,27 @@ describe('#7875 a linked planning folder that git tracks', () => {
     const { box, store } = linked();
     assertRan(box, profile);
     assert.ok(fs.existsSync(path.join(store, 'profile.md')));
+  });
+
+  test('is refused when the tracked name differs by case', { skip: POSIX_ONLY }, (t) => {
+    const { box, store } = linked();
+    fs.renameSync(path.join(box.cwd, '.planning'), path.join(box.cwd, '.Planning'));
+    if (!fs.existsSync(path.join(box.cwd, '.planning'))) return t.skip('the file system compares case');
+    // Control: untracked, the link is written.
+    assertRan(box, profile);
+    fs.unlinkSync(path.join(store, 'profile.md'));
+    git(box.cwd, ['add', '.Planning']);
+    assertRefused(run(box, profile), 'tracked link of another case');
+    assert.equal(read(path.join(store, 'profile.md')), null);
+  });
+
+  test('is refused when git gives no answer about a repository', { skip: POSIX_ONLY }, () => {
+    const { box, store } = linked();
+    write(path.join(box.checkout, '.git', 'index'), 'no index of git\n');
+    const result = run(box, profile);
+    assertRefused(result, 'git failure');
+    assert.ok(result.stderr.includes('git gave no answer'), result.stderr);
+    assert.equal(read(path.join(store, 'profile.md')), null);
   });
 });
 
