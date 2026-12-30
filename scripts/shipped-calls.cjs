@@ -22,7 +22,7 @@ const { fencedBlocks, shellFences, logicalLines, readFence } = require('./lib/sh
 const { tokenize, verbOfArgv } = require('./lib/shipped-command-scan.cjs');
 const { BINDING_FORMS, MAX_PROSE_LINE, WORKSTREAM_SENTENCE } = require('./lib/shipped-bindings.cjs');
 
-const LAUNCHERS = new Set(['gsd_run', 'gsd-tools', 'gsd-tools.cjs']);
+const LAUNCHERS = new Set(['gsd_run', 'gsd_exec', 'gsd-tools', 'gsd-tools.cjs']);
 const LAUNCHER_PATH_RE = /(?:^|\/)gsd-tools(?:\.cjs)?$|GSD_TOOLS\}?$/;
 const DYNAMIC_RE = /[$`{<]/;
 /** `${X:+…}` and `${X+…}`: the words the shell passes only when X is set. */
@@ -871,7 +871,7 @@ function choosesWorkstream(call) {
 
 /** A code span of prose, which may wrap but holds no blank line. */
 const SPAN_RE = /(?<!`)(`+)(?!`)((?:(?!\n[^\S\n]*\n)[\s\S])+?)(?<!`)\1(?!`)/g;
-const SPAN_LAUNCHER_RE = /\b(?:gsd_run|gsd-tools(?:\.cjs)?["']?)\s/;
+const SPAN_LAUNCHER_RE = /\b(?:gsd_run|gsd_exec|gsd-tools(?:\.cjs)?["']?)\s/;
 /** The guard first, or an assignment that is a command of its own. */
 const SPAN_GUARD_RE = /^\s*: "\$\{GSD_WS\?\}"\s*(?:;|&&)/;
 const SPAN_ASSIGNMENT_RE = /(?:^|[;&(]\s*|\bexport\s+)GSD_WS=(?:"[^"]*"|'[^']*'|[^\s;&|]*)\s*(?:;|&&)/;
@@ -1026,7 +1026,7 @@ function writtenCommands(line) {
   return matches.map((match, i) => {
     let rest = line.slice(match.index + match[0].length, matches[i + 1]?.index).split(/<\/[A-Za-z]/)[0];
     if (line[match.index - 1] === '`') rest = rest.split('`')[0];
-    return `gsd_run ${firstSentence(rest)}`;
+    return `${match[0].startsWith('gsd_exec') ? 'gsd_exec' : 'gsd_run'} ${firstSentence(rest)}`;
   });
 }
 

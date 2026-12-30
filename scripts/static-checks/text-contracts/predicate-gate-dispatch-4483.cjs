@@ -1,6 +1,6 @@
 'use strict';
 
-// Each of these loop points dispatches its predicate gate through `gsd_run check predicate` (#4483). Only the
+// Each of these loop points dispatches its predicate gate through `gsd_exec check predicate` (#4483). Only the
 // presence of the call is judged here: rule R3 of lint-shipped-contract judges the flags of every such call and
 // rule R4 the values they carry (ADR-4909). Was tests/check-predicate-dispatch-phase-flags-4483.test.cjs.
 // Limit: it sees the text of a call, so one inside `echo` or `if false` counts.
@@ -36,7 +36,7 @@ module.exports = {
   check(ctx) {
     for (const [loopPoint, file] of LOOP_POINTS) {
       ctx.doc(`${WORKFLOWS}/${file}`).satisfies(
-        (text) => liveText(text).includes('gsd_run check predicate') || 'no check predicate dispatch found',
+        (text) => liveText(text).includes('gsd_exec check predicate') || 'no check predicate dispatch found',
         `the ${loopPoint} loop point must dispatch its predicate gate`,
       );
     }

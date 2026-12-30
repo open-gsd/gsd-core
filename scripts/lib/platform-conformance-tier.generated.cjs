@@ -225,6 +225,8 @@ module.exports = {
   "tests/lane-evidence.test.cjs",
   "tests/launcher-homes-derivation.test.cjs",
   "tests/launcher-main-checkout-install.test.cjs",
+  "tests/launcher-refusal.process.test.cjs",
+  "tests/launcher-registry.test.cjs",
   "tests/library-root-contract.test.cjs",
   "tests/lint-install-rewrite.test.cjs",
   "tests/lint-workflow-shellcheck-fetch.test.cjs",

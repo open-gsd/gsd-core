@@ -47,7 +47,7 @@ if [ -n "$PRE_MERGE_HEAD" ] && [ -f package.json ] && git rev-parse --verify --q
     INSTALL_CMD=$(gsd_run query resolve-package-manager install --cwd . 2>/dev/null || true)
     if [ -n "$INSTALL_CMD" ]; then
       echo "⚙ Lockfile changed by this wave's merge (${LOCK_CHANGED}) — installing dependencies first: ${INSTALL_CMD}"
-      gsd_run run-with-timeout 300 -- bash -c "$INSTALL_CMD" 2>&1
+      gsd_exec run-with-timeout 300 -- bash -c "$INSTALL_CMD" 2>&1
       INSTALL_EXIT=$?
       if [ "${INSTALL_EXIT}" -ne 0 ]; then
         [ "${INSTALL_EXIT}" -eq 124 ] && echo "⚠ The dependency install did not finish within the 5-minute bound"
@@ -119,7 +119,7 @@ BUILD_EXIT=0
 if [ -f "$_GSD_HANDOFF/install-failed" ]; then
   echo "⚠ Post-merge build gate skipped — the dependency install failed (see above)"
 elif [ -n "$BUILD_CMD" ]; then
-  gsd_run run-with-timeout 300 -- bash -c "$BUILD_CMD" 2>&1
+  gsd_exec run-with-timeout 300 -- bash -c "$BUILD_CMD" 2>&1
   BUILD_EXIT=$?
   if [ "${BUILD_EXIT}" -eq 0 ]; then
     echo "✓ Post-merge build gate passed"
@@ -220,7 +220,7 @@ if [ -f "$_GSD_HANDOFF/install-failed" ]; then
 elif [ -n "${TEST_SKIP_REASON:-}" ]; then
   echo "○ Post-merge test gate skipped (${TEST_SKIP_REASON})"
 else
-  gsd_run run-with-timeout "$TEST_GATE_TIMEOUT" -- bash -c "$TEST_CMD" 2>&1
+  gsd_exec run-with-timeout "$TEST_GATE_TIMEOUT" -- bash -c "$TEST_CMD" 2>&1
   TEST_EXIT=$?
   if [ "${TEST_EXIT}" -eq 0 ]; then
     echo "✓ Post-merge test gate passed — no cross-plan conflicts"

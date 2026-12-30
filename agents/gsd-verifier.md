@@ -491,7 +491,7 @@ Set `PROBES` to the list step 1 builds, each path single-quoted; stop at one hol
 
 ```bash
 for probe in "${PROBES[@]}"; do
-  gsd_run run-with-timeout 30 -- bash "$probe"
+  gsd_exec run-with-timeout 30 -- bash "$probe"
 done
 ```
 
