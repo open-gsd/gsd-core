@@ -381,6 +381,21 @@ mediated. A newline cannot be represented in a Windows command line, so
 mediating it would silently truncate the argument; failing visibly is the
 safer outcome.
 
+### For its own packages, GSD starts npm outside the project
+
+npm and `npx` read the `.npmrc` of the folder that they start in. They also put
+the `node_modules/.bin` of that folder before `PATH`. A repository supplies both.
+Thus, when GSD chooses a package, GSD starts npm in a new temporary folder. Only
+the npm configuration of the user counts there.
+
+This applies to the update step, the version check, capability sources and the
+DevTools driver of the UI auditor. A global install writes an MCP entry that
+starts the installed server with `node`, without npm.
+
+The rule does not apply to commands that run a tool of your project, such as
+`playwright` or `tsc`. It does not apply to commands that GSD prints for you to
+type. The MCP entry of a `--local` install still uses `npx` in the project.
+
 ---
 
 ## Layer 5 — Permission rules for the launchers

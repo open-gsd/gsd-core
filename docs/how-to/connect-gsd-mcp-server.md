@@ -18,18 +18,43 @@ server exists and its trust model, see
 
 ## 1. Add the server to your host's MCP config
 
-The entry shape is the same everywhere; only the config file and key differ by
+The entry shape is the same everywhere. Only the config file and key differ by
 host.
+
+If GSD is installed for your user, start the installed server file with `node`.
+`<CONFIG_DIR>` is the configuration folder of the host that holds `gsd-core/`.
+Use absolute paths:
+
+```jsonc
+{
+  "gsd": {
+    "command": "node",
+    "args": ["<CONFIG_DIR>/gsd-core/bin/gsd-mcp-server.cjs"],
+    "cwd": "/abs/path/to/your/project"
+  }
+}
+```
+
+A global install for OpenCode, Antigravity or Augment Code writes this form of
+the entry, with the absolute path of `node`. Each install replaces an entry that
+GSD wrote. It does not change an entry that you wrote or edited.
+
+If the host has no GSD install, use the package with `npx`:
 
 ```jsonc
 {
   "gsd": {
     "command": "npx",
-    "args": ["-y", "@opengsd/gsd-core", "gsd-mcp-server"],
+    "args": ["-y", "-p", "@opengsd/gsd-core", "gsd-mcp-server"],
     "cwd": "/abs/path/to/your/project"
   }
 }
 ```
+
+`npx` reads the `.npmrc` of the folder that it starts in, and it runs programs
+from the `node_modules/.bin` of that folder. Thus use this form only when `cwd` is
+your own project. Do not use it in a project of another person. A `--local`
+install writes the `npx` form, so the same rule applies.
 
 - **Claude Code / Codex / Cursor / Cline / Hermes** — under the host's
   `mcpServers` object (project or user config).
@@ -66,12 +91,15 @@ OpenCode (and Kilo, which shares OpenCode's config schema) use a
   "mcp": {
     "gsd": {
       "type": "local",
-      "command": ["npx", "-y", "@opengsd/gsd-core", "gsd-mcp-server"],
+      "command": ["node", "<CONFIG_DIR>/gsd-core/bin/gsd-mcp-server.cjs"],
       "timeout": 10000
     }
   }
 }
 ```
+
+Without a GSD install, the `command` list is
+`["npx", "-y", "-p", "@opengsd/gsd-core", "gsd-mcp-server"]`, with the rule above.
 
 ## 2. Restart the host
 
@@ -160,9 +188,17 @@ gets them, while reference and command content is served **verbatim**, because
 some reference and command docs use that marker syntax as a documented example
 rather than a real marker.
 
+### The catalog of the installed server
+
+A runtime keeps the GSD commands as its own files. Its configuration folder has
+no `commands/gsd` folder. Thus the installed server lists no
+`gsd://commands/*` resources and no prompts. Workflow resources, reference
+resources and the three tools are available. To get the commands over MCP too,
+use the package form.
+
 ## If something does not work
 
-- **`command not found: gsd-mcp-server`** — invoke via `npx` as shown above, or
+- **`command not found: gsd-mcp-server`** — use one of the two forms above, or
   install the package globally first (`npm i -g @opengsd/gsd-core`).
 - **`gsd_read_state` / `gsd_write_state` fail with a "state path validation
   failed" error** — the tools only reach files under `<cwd>/.planning`, where
@@ -171,8 +207,8 @@ rather than a real marker.
   `..` segments and symlinks that leave `.planning/` are rejected. An ENOENT means
   the file inside `.planning/` does not exist yet.
 - **The host lists no GSD tools** — confirm the server starts in isolation:
-  `npx @opengsd/gsd-core gsd-mcp-server` then send an `initialize` request on
-  stdin; it writes a `protocolVersion` response and exits on EOF.
+  `node <CONFIG_DIR>/gsd-core/bin/gsd-mcp-server.cjs`, then send an `initialize`
+  request on stdin. It writes a `protocolVersion` response and exits on EOF.
 - **You manage multiple projects** — register one `gsd` entry per project with a
   distinct name and `cwd`; the server is stateless across projects.
 
