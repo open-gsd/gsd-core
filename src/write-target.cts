@@ -99,7 +99,7 @@ const STANDARD_STREAMS = new Set(['/dev/stdout', '/dev/stderr', '/dev/null']);
 const WINDOWS_NUL = /^(\\\\\.\\)?nul$/i;
 const SETTINGS_NAMES = new Set(['settings.json', 'settings.local.json', 'managed-settings.json']);
 // A runtime loads code from these too. The registry declares the folders that the installer fills.
-const CODE_FOLDERS = ['hooks', 'plugins', 'extensions'];
+const CODE_FOLDERS = ['hooks', 'plugins', 'extensions', 'gsd-core'];
 // The registry declares no MCP server file, and a runtime starts the programs that one in its folder names.
 const MCP_NAMES = ['mcp.json', '.mcp.json', 'mcp_config.json', 'mcp-config.json'];
 // Hermes names its MCP servers in this file, directly in its folder.
@@ -152,6 +152,7 @@ function runtimeSettingsNames(): SettingsNames {
     runtimes: Record<string, { runtime?: {
       hooksSurface?: string; installSurface?: string; permissionWriter?: string | null;
       artifactLayout?: Record<string, ReadonlyArray<{ destSubpath: string }> | undefined>;
+      hostBehaviors?: { sharedHooksDirName?: string };
     } }>;
   };
   const inFolder = new Set([...SETTINGS_NAMES, ...MCP_NAMES]);
@@ -165,6 +166,7 @@ function runtimeSettingsNames(): SettingsNames {
     for (const { destSubpath } of Object.values(runtime.artifactLayout ?? {}).flatMap((entries) => entries ?? [])) {
       folders.add(destSubpath.split('/')[0].toLowerCase());
     }
+    if (runtime.hostBehaviors?.sharedHooksDirName) folders.add(runtime.hostBehaviors.sharedHooksDirName.toLowerCase());
     if (runtime.permissionWriter) {
       for (const name of [`${runtime.permissionWriter}.json`, `${runtime.permissionWriter}.jsonc`]) {
         inFolder.add(name);
@@ -196,9 +198,12 @@ function protectedReason(resolved: string, env: WriteTargetEnv): RefusalReason |
   for (const dir of globals) {
     if (dir.length < parts.length && dir.every((part, i) => part === parts[i])) inside.push(dir.length);
   }
+  // Hermes keeps a whole configuration folder for each profile in `profiles/<name>`.
+  inside.push(...inside.filter((i) => parts[i] === 'profiles').map((i) => i + 2));
   if (inside.length > 0 && settings.inFolder.has(base)) return 'settings_file';
   if (base === DIRECT_SETTINGS_NAME && inside.includes(parts.length - 1)) return 'settings_file';
-  if (inside.some((i) => settings.folders.has(parts[i] ?? ''))) return 'runtime_folder';
+  const isProfile = (i: number): boolean => parts.slice(i).join('/') === PROFILE_FILE.join('/').toLowerCase();
+  if (inside.some((i) => settings.folders.has(parts[i] ?? '') && !isProfile(i))) return 'runtime_folder';
   return null;
 }
 
