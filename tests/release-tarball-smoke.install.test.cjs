@@ -19,20 +19,21 @@ const { cleanup, createTempDir, runNpm, isolatedNpmEnv } = require('./helpers.cj
 const { ensureHooksDist } = require('./helpers/hooks-dist.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const {
-  SMOKE, runSmoke, withNpmLog, entrypointFixtureHome, CHILD_TIMEOUT_MS, configuredEntrypointsIn,
+  SMOKE, SMOKE_CAUSE, runSmoke, withNpmLog, entrypointFixtureHome, CHILD_TIMEOUT_MS, configuredEntrypointsIn,
 } = require('../scripts/release-tarball-smoke.cjs');
 
 const smokeMsg = (label, result) =>
   `${label}: code=${result.code} details=${JSON.stringify(result.details)}`;
 
-/** runNpm for an install: the error of a failed one also has the last lines of the npm debug log. */
+/** runNpm for an install: the error of a failed one has the last lines of the npm debug log in `npmLog`. */
 function runNpmInstall(args, { env, ...options } = {}) {
   return withNpmLog((logEnv, readLog) => {
     try {
       return runNpm(args, { ...options, env: { ...env, ...logEnv } });
     } catch (err) {
       const lines = readLog();
-      err.message += `\nnpm debug log:\n${lines ? lines.join('\n') : '(none)'}`;
+      err.npmLog = lines;
+      err.message +=`\nnpm debug log:\n${lines ? lines.join('\n') : '(none)'}`;
       throw err;
     }
   });
@@ -105,7 +106,8 @@ describe('runSmoke: a failed install and a prefix it did not install (#7975)', (
     const result = smokeInto(npm, { reuseInstalledPrefix: true });
 
     assert.equal(result.code, SMOKE.INSTALL_FAILED, smokeMsg('no package', result));
-    assert.match(result.details.reason, /no installed package/, smokeMsg('no package', result));
+    assert.equal(result.details.cause, SMOKE_CAUSE.PACKAGE_NOT_IN_PREFIX, smokeMsg('no package', result));
+    assert.deepEqual(Object.keys(SMOKE_CAUSE), ['PACKAGE_NOT_IN_PREFIX']);
     assert.equal(npm.ran(), false);
   });
 
@@ -156,7 +158,10 @@ describe('runSmoke: a failed install and a prefix it did not install (#7975)', (
 
     assert.throws(
       () => runNpmInstall(['install'], { env: npm.env }),
-      (err) => err.message.includes(`npm debug log:\n${lines.slice(1).join('\n')}`) && !err.message.includes(lines[0] + '\n'),
+      (err) => {
+        assert.deepEqual(err.npmLog, lines.slice(1));
+        return true;
+      },
     );
   });
 });
