@@ -268,6 +268,7 @@ Check if auto mode is active at executor start (chain flag or user preference):
 
 ```bash
 : "${GSD_WS?}"
+command -v "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" >/dev/null 2>&1 || { echo "ERROR: __GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run is not defined here: this block did not run" >&2; exit 1; }
 AUTO_CHAIN=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow._auto_chain_active --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 AUTO_CFG=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow.auto_advance --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 HUMAN_VERIFY_MODE=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow.human_verify_mode --default end-of-phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "end-of-phase")
