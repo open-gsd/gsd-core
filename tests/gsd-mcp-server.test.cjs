@@ -486,7 +486,7 @@ test('the setting must be the full path of the store folder itself (#7949)', (t)
 
 test('a .planning link to a folder in the project needs no setting (#7949)', (t) => {
   const { project } = makeLinkedStore(t, { link: false });
-  const inner = path.join(project, 'docs', 'planning');
+  const inner = path.join(project, 'shared', 'planning');
   fs.mkdirSync(inner, { recursive: true });
   fs.writeFileSync(path.join(inner, 'STATE.md'), '# Stored\n');
   fs.writeFileSync(path.join(inner, 'config.json'), STORE_CONFIG);
