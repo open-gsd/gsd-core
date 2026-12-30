@@ -261,6 +261,12 @@ function beforeVerb(args, global) {
   return { words: args.slice(at), flags };
 }
 
+/** The word `text` starts with, as a verb name is written, without trailing `.` and `-`; or null. */
+const nameWord = (text) => /^[A-Za-z0-9][\w.-]*/.exec(text)?.[0].replace(/[.-]+$/, '') ?? null;
+
+/** The second word of a call that names `first`: null after a dotted name, and where it is built at run time. */
+const secondWord = (first, word) => (word === undefined || first.includes('.') || DYNAMIC_RE.test(word) ? null : nameWord(word));
+
 /** `{ entry, used, head? }` for the verb at the start of `words`, `{ unknown }`, or null when it is not judged. */
 function resolveVerb(words) {
   const { verbs, families } = loadSurface();
@@ -633,10 +639,11 @@ function judgeCall(args, skip, raws, assigned, elidable = false) {
     .map((name) => ({ rule: 'R2', reason: 'unknown_flag', detail: `gsd-tools has no flag --${name} before the verb` }));
   const resolved = resolveVerb(words);
   const name = words[0];
-  if (!resolved) return { found: stray, entry: null, name, verbOnly: words.length <= 1 };
+  const second = secondWord(name, words[1]);
+  if (!resolved) return { found: stray, entry: null, name, second, verbOnly: words.length <= 1 };
   if (resolved.unknown) {
     return { found: [...stray, { rule: 'R1', reason: 'unknown_verb', detail: `gsd-tools has no verb ${resolved.unknown}` }],
-      entry: null, name, verbOnly: words.length <= resolved.unknown.split(' ').length };
+      entry: null, name, second, verbOnly: words.length <= resolved.unknown.split(' ').length };
   }
   const { entry, used } = resolved;
   const offset = args.length - words.length + used;
@@ -665,7 +672,7 @@ function judgeCall(args, skip, raws, assigned, elidable = false) {
   }
   const after = tail.map((value, i) => ({ value, raw: raws[i + offset] ?? '' })).filter((word, i) => !skip(i + offset));
   found.push(...cliRefusal(entry, after, assigned, elidable, resolved.head).filter((finding) => !named.has(finding.flag)));
-  return { found, entry, name, verbOnly: words.length <= used, tail };
+  return { found, entry, name, second, verbOnly: words.length <= used, tail };
 }
 
 /** Whether the file holds a workstream: it binds GSD_WS, reads --ws from its arguments, passes or writes it anywhere. */
@@ -925,9 +932,9 @@ const assignedIn = (readings) => (name) => readings.flatMap((reading) => reading
  */
 function judgeStated(call, args, reading, file) {
   const ws = workstreamOf({ args, pos: call.pos }, reading.assignments, reading.assignments);
-  const { found, entry, name, verbOnly, tail } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args),
+  const { found, entry, name, second, verbOnly, tail } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args),
     assignedIn([...file, reading]), true);
-  return { found: verbOnly ? [] : found, entry, name, verbOnly, tail };
+  return { found: verbOnly ? [] : found, entry, name, second, verbOnly, tail };
 }
 
 /** The R1, R2 and R3 findings of the commands in code spans; `read` gets each call that was read. */
@@ -935,9 +942,9 @@ function judgeSpans(text, lines, file, read) {
   return statedSpans(text).flatMap(({ line, end, reading }) => reading.calls.flatMap((call) => {
     const args = launcherArgs(call);
     if (!args) return [];
-    const { found, name, verbOnly } = judgeStated(call, args, reading, file);
+    const { found, name, second, verbOnly } = judgeStated(call, args, reading, file);
     // A bare verb in prose is not judged here, so judgeWritten still reads it.
-    if (!verbOnly) read.push({ by: 'span', line, last: Math.max(end, lastLine(lines, line)), name });
+    if (!verbOnly) read.push({ by: 'span', line, last: Math.max(end, lastLine(lines, line)), name, second });
     return found.map((finding) => ({ ...finding, line, last: lastLine(lines, line) }));
   }));
 }
@@ -1046,7 +1053,7 @@ function judgeLoose(text, lines, file, read) {
         if (!args || leavesOut(args)) continue;
         const stated = judgeStated(call, args, reading, file);
         if (!stated.entry?.callSiteFlags || !statesArguments(stated.entry, stated.tail)) continue;
-        read.push({ by: 'loose', line: at + 1, last: lastLine(lines, at + 1), name: stated.name });
+        read.push({ by: 'loose', line: at + 1, last: lastLine(lines, at + 1), name: stated.name, second: stated.second });
         // A sentence that goes on after a call adds words to it, so a surplus word is not judged here.
         found.push(...stated.found.filter((finding) => finding.reason !== 'surplus_word')
           .map((finding) => ({ ...finding, line: at + 1, last: lastLine(lines, at + 1) })));
@@ -1107,20 +1114,23 @@ function codeIn(text) {
 
 /**
  * R1 for the written command names that no command reader read (`read`, as judgeText
- * collects it): every name in code, in plain prose one with a dot or a hyphen.
+ * collects it): every name in code, in plain prose one with a dot.
  */
 function judgeWritten(source, read) {
   const text = source.replace(/\r\n?/g, '\n');
   const inCode = codeIn(text);
   const taken = new Set();
-  /** Whether a reader read this site: each of its calls answers for one site. */
-  const readAt = (line, name) => {
+  /**
+   * Whether a reader read this site: each of its calls answers for one site. A second
+   * word has to agree where the site writes one (`second`); else the first word does.
+   */
+  const readAt = (line, name, second) => {
+    const here = read.filter((call) => !taken.has(call) && call.line <= line && line <= call.last
+      && nameWord(call.name ?? '') === name && (second === null || call.second === second));
+    // A site without a readable second word leaves the calls that have one to their sites.
+    if (second === null) here.sort((a, b) => (a.second === null ? 0 : 1) - (b.second === null ? 0 : 1));
     const mine = new Map();
-    for (const call of read) {
-      if (!taken.has(call) && call.line <= line && line <= call.last && call.name?.replace(/[.-]+$/, '') === name) {
-        if (!mine.has(call.by)) mine.set(call.by, call);
-      }
-    }
+    for (const call of here) if (!mine.has(call.by)) mine.set(call.by, call);
     for (const call of mine.values()) taken.add(call);
     return mine.size > 0;
   };
@@ -1129,14 +1139,19 @@ function judgeWritten(source, read) {
     const after = text.slice(end);
     const line = text.slice(0, match.index).split('\n').length;
     const name = match[1].replace(/[.-]+$/, '');
-    if (readAt(line, name)) return [];
+    const word = name === match[1] && !name.includes('.') ? SECOND_WORD_RE.exec(after) : null;
+    // What goes on as a variable or a placeholder is not the word as written.
+    const rest = word ? after.slice(word[0].length) : '';
+    const open = rest.startsWith('$') || (/[._-]$/.test(word?.[1] ?? '') && OPEN_NAME_RE.test(rest));
+    const second = word && !open ? nameWord(word[1]) : null;
+    if (readAt(line, name, second)) return [];
     // `<verb>` never matches; `init.<workflow>`, `init.*` and `init...` name no verb either.
     if (/\.\.|…$/.test(match[1]) || (/[._-]$/.test(match[1]) && OPEN_NAME_RE.test(after))) return [];
-    if (!/[.-]/.test(name) && !inCode(match.index)) return [];
-    const second = name === match[1] ? SECOND_WORD_RE.exec(after)?.[1].replace(/[.-]+$/, '') : undefined;
+    if (!name.includes('.') && !inCode(match.index)) return [];
+    const written = word ? nameWord(word[1]) : null;
     // A family with no subcommand written is known.
-    if (second === undefined && loadSurface().families.has(name)) return [];
-    const unknown = resolveVerb(second === undefined ? [name] : [name, second])?.unknown;
+    if (written === null && loadSurface().families.has(name)) return [];
+    const unknown = resolveVerb(written === null ? [name] : [name, written])?.unknown;
     if (!unknown) return [];
     const at = text.slice(0, end).split('\n').length;
     return [{ rule: 'R1', reason: 'unknown_verb', line: at, last: at, detail: `gsd-tools has no verb ${unknown}` }];
@@ -1150,7 +1165,7 @@ function judgeText(text) {
   const held = holdsWorkstream(text, readings);
   const lines = text.split(/\r\n?|\n/);
   const guardedAt = [];
-  /** The calls a command reader read, each `{ by, line, last, name }`. */
+  /** The calls a command reader read, each `{ by, line, last, name, second }`. */
   const read = [];
   const found = readings.flatMap((reading, fenceAt) => {
     const fence = readTop(fences[fenceAt]);
@@ -1181,8 +1196,8 @@ function judgeText(text) {
       const args = launcherArgs(call);
       if (!args) return [];
       const ws = workstreamOf({ args, pos: call.pos }, reaching, written);
-      const { found, entry, name } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args), assignedIn(readings));
-      read.push({ by: 'fence', line: call.line, last: lastLine(lines, call.line), name });
+      const { found, entry, name, second } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args), assignedIn(readings));
+      read.push({ by: 'fence', line: call.line, last: lastLine(lines, call.line), name, second });
       // A variable of another name is set when the fence takes it from a `GSD_WS` that is set.
       const taken = ws.conditions.map((name) => [name, derivation(reaching, name, call.pos)]);
       const untaken = taken.find(([, from]) => !from)?.[0];

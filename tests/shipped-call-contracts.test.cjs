@@ -1219,6 +1219,25 @@ describe('#7854 the CLI\'s parser judges a shipped call (matrix 1-12)', () => {
     assert.deepEqual(short(findings(t, fence('gsd_run query state.json # gsd_run query nope'))), ['R1 unknown_verb 2']);
   });
 
+  test('a read call answers for a site only when both words agree', (t) => {
+    const nope = '`gsd_run query verify nope`';
+    const good = '`gsd_run query verify artifacts "$P"`';
+    for (const text of [`Use ${nope}, then ${good}.\n`, `Use ${good}, then ${nope}.\n`,
+      fence('echo "gsd_run query phase nope"; gsd_run query phase add x'),
+      fence('gsd_run query phase add x; echo "gsd_run query phase nope"'),
+      '<code>gsd_run query phase nope</code> then `gsd_run query phase add x`.\n']) {
+      assert.deepEqual(findings(t, text).map((f) => `${f.rule} ${f.reason}`), ['R1 unknown_verb'], text);
+    }
+    assert.deepEqual(findings(t, ['Run `gsd_run query phase add x` and `gsd_run query phase add y`.',
+      fence('gsd_run query phase "$SUB"; gsd_run query phase add x')].join('\n\n')), []);
+  });
+
+  test('R1 judges in plain prose only a name with a dot', (t) => {
+    assert.deepEqual(findings(t, ['gsd_run query re-reads the file.', 'The gsd-tools query built-in verbs.',
+      'gsd_run query commit-docs-guard is a check.'].join('\n\n')), []);
+    assert.deepEqual(short(findings(t, 'Agent(prompt="gsd_run query no.such 1")\n')), ['R1 unknown_verb 1']);
+  });
+
   test('a substitution with a case or a redirected echo may pass any number of words', (t) => {
     assert.deepEqual(lint(t, 'gsd_run query phases.list --phase $(echo 5 >&1)',
       'gsd_run query phases.list --phase $(echo 5 >f)', 'gsd_run query phases.list $(echo --nope >&2)',
