@@ -301,7 +301,7 @@ describe('#7875 a target outside the allowed places', () => {
     assertRefused(result, label);
     assert.ok(result.stderr.includes('run the same call with `gsd_exec`'), `${label}: ${result.stderr}`);
     assert.ok(!result.stderr.includes('use:'), `${label}: ${result.stderr}`);
-    // eslint-disable-next-line no-control-regex -- the control characters are the subject
+    // eslint-disable-next-line no-control-regex -- #7875: the control characters are the subject
     assert.doesNotMatch(result.stderr.replace(/\r?\n/g, ''), /[\u0000-\u001f\u007f]/, label);
   }
 
