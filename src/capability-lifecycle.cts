@@ -277,6 +277,11 @@ function linkChecksApply(scope: 'global' | 'project' | undefined): boolean {
   return (scope ?? 'project') !== 'global';
 }
 
+/** The message for a link in a project store: what it is, the way out, and `outcome`. */
+function linkRefusal(link: string, outcome: string): string {
+  return `${link} is a link or cannot be checked. Replace the link by a real folder. ${outcome}`;
+}
+
 /** Errnos from a directory fsync that are tolerated (platforms/filesystems disallowing dir fsync). */
 const DIR_FSYNC_TOLERATED_ERRNOS = new Set(['EISDIR', 'EPERM', 'EINVAL', 'EBADF']);
 
@@ -1155,6 +1160,9 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
     return { status: 'blocked', blockReasons: [(err as Error).message] };
   }
 
+  const linkedStaging = linkChecksApply(opts.scope) ? linkInStore(runtimeDir, '.staging') : null;
+  if (linkedStaging !== null) return { status: 'blocked', blockReasons: [linkRefusal(linkedStaging, 'Nothing was installed.')] };
+
   // Resolve copy-only into staging (do NOT promote — trust gate decides first).
   const resolve = opts._resolve ?? sourceMod.resolveCapabilitySource;
   let resolved;
@@ -1195,6 +1203,11 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
     }
     if (isFirstPartyCapabilityId(resolved.id)) {
       return { status: 'blocked', id: resolved.id, blockReasons: [`"${resolved.id}" is a first-party capability id and cannot be overridden by a third-party overlay`] };
+    }
+    // The promotion renames and deletes in the folder of this id.
+    const linked = linkChecksApply(opts.scope) ? linkInStore(runtimeDir, resolved.id) : null;
+    if (linked !== null) {
+      return { status: 'blocked', id: resolved.id, blockReasons: [linkRefusal(linked, 'Nothing was installed.')] };
     }
 
     const verdict = trustMod.evaluateInstallTrust({
@@ -1354,6 +1367,9 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     return { status: 'blocked', blockReasons: [(err as Error).message] };
   }
 
+  const linkedStaging = linkChecksApply(opts.scope) ? linkInStore(runtimeDir, '.staging') : null;
+  if (linkedStaging !== null) return { status: 'blocked', blockReasons: [linkRefusal(linkedStaging, 'Nothing was updated.')] };
+
   const resolve = opts._resolve ?? sourceMod.resolveCapabilitySource;
   let resolved;
   try {
@@ -1384,6 +1400,11 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     // ROOT FIX 3: reject unsafe capability ids before any ledger read or promotion.
     if (ledgerMod.isUnsafeCapabilityId(resolved.id)) {
       return { status: 'blocked', id: resolved.id, blockReasons: [`capability id "${resolved.id}" is unsafe (prototype-pollution key or invalid kebab-case); refusing to upgrade`] };
+    }
+    // The swap renames and deletes in the folder of this id.
+    const linked = linkChecksApply(opts.scope) ? linkInStore(runtimeDir, resolved.id) : null;
+    if (linked !== null) {
+      return { status: 'blocked', id: resolved.id, blockReasons: [linkRefusal(linked, 'Nothing was updated.')] };
     }
     // readLedgerStrict: returns null when MISSING (not installed), throws CorruptLedgerError
     // when the ledger FILE EXISTS but is unparseable. Using the strict variant ensures a
@@ -1541,8 +1562,14 @@ function removalRefusal(id: string, files: unknown, opts: LifecycleOptions): str
     return `the ledger entry names a place outside ${own}: ${foreign.join(', ') || id}. Nothing was removed.`;
   }
   if (!linkChecksApply(scope)) return null;
-  const link = linkInStore(runtimeDir, id) ?? (removeData ? linkInData(runtimeDir, id) : null);
-  return link === null ? null : `${link} is a link or cannot be checked. Nothing was removed.`;
+  // The folder of the capability, and each folder on the way to a recorded path below it. The last
+  // part of a recorded path may be a link, which the removal unlinks.
+  const parents = (Array.isArray(files) ? files : [])
+    .filter((f): f is string => typeof f === 'string')
+    .map((f) => path.relative(own, path.resolve(runtimeDir, f)).split(path.sep).slice(0, -1));
+  const link = [[], ...parents].map((parts) => linkInStore(runtimeDir, id, ...parts)).find((found) => found !== null)
+    ?? (removeData ? linkInData(runtimeDir, id) : null);
+  return link === null ? null : linkRefusal(link, 'Nothing was removed.');
 }
 
 /**
@@ -1807,7 +1834,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
   const link = checkLinks ? linkInStore(runtimeDir, '.staging') : null;
   if (link !== null) {
     report.warnings.push(
-      `Capability recovery did nothing: ${link} is a link or cannot be checked. Nothing was swept or rolled back.`,
+      `Capability recovery did nothing: ${linkRefusal(link, 'Nothing was swept or rolled back.')}`,
     );
     return report;
   }
@@ -1863,7 +1890,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
           const pending = entry._pending;
           if (!pending) continue;
           const linked = checkLinks ? linkInStore(runtimeDir, id) : null;
-          if (linked !== null) throw new Error(`${linked} is a link or cannot be checked.`); // the intent stays
+          if (linked !== null) throw new Error(linkRefusal(linked, 'It was not rolled back.')); // the intent stays
           // Candidate shared files: the intent's list UNION the entry's recorded files, so a
           // tampered/missing `sharedFiles` still cleans the genuinely-touched files (Codex R2 M5).
           const candidateFiles = Array.from(new Set([
@@ -1893,7 +1920,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
           if (!backupNameMatchesId(pending.backupName, id)) continue;
           const backupDir = path.join(root, pending.backupName);
           const linkedBackup = checkLinks ? linkInStore(runtimeDir, pending.backupName) : null;
-          if (linkedBackup !== null) throw new Error(`${linkedBackup} is a link or cannot be checked.`);
+          if (linkedBackup !== null) throw new Error(linkRefusal(linkedBackup, 'It was not rolled back.'));
           // Checked before the first rename: an entry that is left keeps its intent for a later call.
           const held = upgradeHold(id, fs.existsSync(backupDir) ? backupDir : finalDir, candidateFiles);
           if (held !== null) throw new Error(held);
