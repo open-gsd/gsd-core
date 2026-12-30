@@ -10,10 +10,13 @@
  */
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { probeTty, platformWriteSync, platformReadSync, platformEnsureDir } from './shell-command-projection.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7975: export= module
+import privateTemp = require('./private-temp.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7975: export= module
+import ioModule = require('./io.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import {
   isValidActiveWorkstreamName,
@@ -115,8 +118,7 @@ function getWorkstreamSessionKey(): string | null {
 
 interface SessionScopedWorkstreamFile {
   sessionKey: string;
-  dirPath: string;
-  filePath: string;
+  projectId: string;
 }
 
 function getSessionScopedWorkstreamFile(ctx: ProjectContext, fixedSessionKey?: string | null): SessionScopedWorkstreamFile | null {
@@ -135,12 +137,21 @@ function getSessionScopedWorkstreamFile(ctx: ProjectContext, fixedSessionKey?: s
     .digest('hex')
     .slice(0, 16);
 
-  const dirPath = path.join(os.tmpdir(), 'gsd-workstream-sessions', projectId);
-  return {
-    sessionKey,
-    dirPath,
-    filePath: path.join(dirPath, sessionKey),
-  };
+  return { sessionKey, projectId };
+}
+
+/**
+ * The pointer folder of one project, below the private `gsd-workstream-sessions`
+ * folder. The project folder is held to the same rule. With `create`, a folder
+ * that cannot be used throws; without it the answer is null and nothing is made.
+ */
+function sessionPointerDir(projectId: string, create: boolean): string | null {
+  const base = privateTemp.privateTempDir('gsd-workstream-sessions', { create });
+  if (base === null) return null;
+  const dir = path.join(base, projectId);
+  if (privateTemp.usePrivateDir(dir, { create })) return dir;
+  if (create) throw new Error(privateTemp.unusableFolderMessage([dir]));
+  return null;
 }
 
 interface WorkstreamPointerAdapter {
@@ -171,21 +182,38 @@ function createSessionScopedPointerAdapter(ctx: ProjectContext, fixedSessionKey?
   const scoped = getSessionScopedWorkstreamFile(ctx, fixedSessionKey);
   if (!scoped) return null;
 
+  const { sessionKey, projectId } = scoped;
+
   return {
     read(): string | null {
-      const raw = platformReadSync(scoped.filePath);
+      const dirPath = sessionPointerDir(projectId, false);
+      if (dirPath === null) return null;
+      const filePath = path.join(dirPath, sessionKey);
+      if (privateTemp.ownFileState(filePath) !== 'own') return null;
+      const raw = platformReadSync(filePath);
       return raw ? raw.trim() || null : null;
     },
     write(name: string): void {
-      platformEnsureDir(scoped.dirPath);
-      platformWriteSync(scoped.filePath, name + '\n');
+      let filePath = '';
+      try {
+        filePath = path.join(sessionPointerDir(projectId, true) as string, sessionKey);
+        if (privateTemp.ownFileState(filePath) === 'other') {
+          throw new Error(`GSD cannot use ${filePath}: a session pointer must be a regular file of the current user. ` +
+            'Remove what is there.');
+        }
+      } catch (err) {
+        ioModule.error((err as Error).message);
+      }
+      platformWriteSync(filePath, name + '\n');
     },
     clear(): void {
-      try { fs.unlinkSync(scoped.filePath); } catch {}
       try {
-        const remaining = fs.readdirSync(scoped.dirPath);
+        const dirPath = sessionPointerDir(projectId, false);
+        if (dirPath === null) return;
+        try { fs.unlinkSync(path.join(dirPath, sessionKey)); } catch {}
+        const remaining = fs.readdirSync(dirPath);
         if (remaining.length === 0) {
-          fs.rmdirSync(scoped.dirPath);
+          fs.rmdirSync(dirPath);
         }
       } catch {}
     },

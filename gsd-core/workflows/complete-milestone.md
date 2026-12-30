@@ -598,7 +598,7 @@ git commit -m "chore: remove REQUIREMENTS.md for v[X.Y] milestone"
 
 Confirm: "Committed: chore: remove REQUIREMENTS.md for v[X.Y] milestone"
 
-When `PER_REPO_TAGGING` was `true`, remove the scratch directory: `rm -rf "${TMPDIR:-/tmp}/gsd-release-map-v[X.Y]"` (the archived copy lives in `.planning/milestones/`).
+When `PER_REPO_TAGGING` was `true`, remove the scratch directory: `rm -rf ".planning/tmp/gsd-release-map-v[X.Y]"` (the archived copy lives in `.planning/milestones/`).
 
 </step>
 

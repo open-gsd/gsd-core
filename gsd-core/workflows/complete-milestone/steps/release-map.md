@@ -6,7 +6,7 @@ This file is read twice: Part 1 from `archive_milestone`, Part 2 from `push_rele
 
 Text mode: when `TEXT_MODE` is active, replace every `AskUserQuestion` with a numbered plain-text list.
 
-Set `RELEASE_MAP_DIR` to the working directory for the two JSON files: `RELEASE_MAP_DIR="${TMPDIR:-/tmp}/gsd-release-map-v[X.Y]"`, created with `mkdir -p "$RELEASE_MAP_DIR"`; the map file is `"$RELEASE_MAP_DIR/release-map.json"`. Shell state does not persist between commands, so re-derive these paths in every command that uses them. Write both JSON files with the Write tool; never build them with `echo`, a heredoc or any shell interpolation of the answers.
+Set `RELEASE_MAP_DIR` to the working directory for the two JSON files: `RELEASE_MAP_DIR=".planning/tmp/gsd-release-map-v[X.Y]"`, created with `mkdir -p "$RELEASE_MAP_DIR"`. The map file is `"$RELEASE_MAP_DIR/release-map.json"`. Shell state does not persist between commands, so re-derive these paths in every command that uses them. Write both JSON files with the Write tool. Do not build them with `echo`, a heredoc or shell interpolation of the answers.
 
 ## Part 1 — Collect, preflight, confirm, tag (runs inside `archive_milestone`, before `milestone complete`)
 

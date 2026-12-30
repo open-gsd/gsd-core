@@ -6,7 +6,8 @@
 // context limits (the statusline only shows the user).
 //
 // How it works:
-// 1. The statusline hook writes metrics to /tmp/claude-ctx-{session_id}.json
+// 1. The statusline hook writes metrics to claude-ctx-{session_id}.json in the
+//    context folder (lib/private-temp.js)
 // 2. This hook reads those metrics after each tool use
 // 3. When remaining context drops below thresholds, it injects a warning
 //    as additionalContext, which the agent sees in its conversation
@@ -29,6 +30,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { HOOK_ON_CRASH, allow, crash } = require('./lib/hook-exit.js');
 const { readConfigFileBounded, projectConfigPath } = require('./lib/config-read.js');
+const { contextFileName, contextTempDir, findContextFile, ownFileState } = require('./lib/private-temp.js');
 
 // This hook only injects an advisory context-usage warning; it never blocks
 // the tool call it rides in on. A crash here (e.g. a malformed bridge file)
@@ -126,10 +128,9 @@ function readEventName(data) {
   return (name === undefined || name === null) ? '' : null;
 }
 
-// SENTINEL WRITE HARDENING (review of #3808, round 7). `warnPath` lives in
-// os.tmpdir(), which may resolve to a shared sticky directory — not guaranteed
-// per-user, and the file persists across invocations — so an object already
-// sitting there may be a planted symlink. The three routine debounce-accounting writes were bare
+// SENTINEL WRITE HARDENING (review of #3808, round 7). `warnPath` lives in the
+// context folder, a temporary folder whose files persist across invocations —
+// so an object already sitting there may be a symlink. The three routine debounce-accounting writes were bare
 // writeFileSync, which follows one and writes through to its target, while the
 // PreCompact clear and the compaction watermark in this same file already
 // refuse to. Unlink-then-O_EXCL is the watermark's own shape (the watermark
@@ -294,7 +295,7 @@ const handleStdinEnd = () => {
     }
 
     // Reject session IDs that contain path traversal sequences or path separators.
-    // session_id is used to construct file paths in /tmp — an unsanitized value
+    // session_id is used to construct temporary file paths — an unsanitized value
     // could escape the temp directory and read or write arbitrary files.
     if (/[/\\]|\.\./.test(sessionId)) {
       allow(undefined);
@@ -308,10 +309,31 @@ const handleStdinEnd = () => {
       allow(undefined);
     }
 
-    const tmpDir = os.tmpdir();
-    const warnPath = path.join(tmpDir, `claude-ctx-${sessionId}-warned.json`);
-    const metricsPath = path.join(tmpDir, `claude-ctx-${sessionId}.json`);
-    const watermarkPath = path.join(tmpDir, `claude-ctx-${sessionId}-compacted.json`);
+    // #7975: the three files of a session live in the context folder
+    // (lib/private-temp.js): the temporary directory itself when only this user
+    // has access to it, else its private `gsd` folder. A statusline of an
+    // earlier version still writes into the temporary directory. With no folder
+    // to use, the two sentinel paths are null and their reads and writes fail
+    // silently.
+    const metricsName = contextFileName(sessionId);
+    const earlierMetricsPath = path.join(os.tmpdir(), metricsName);
+    const foundMetricsPath = findContextFile(sessionId);
+    const contextDir = () => {
+      try {
+        return contextTempDir();
+      } catch {
+        return null;
+      }
+    };
+    let warnPath = null;
+    let watermarkPath = null;
+    const useContextDir = () => {
+      const dir = contextDir();
+      if (dir === null) return null;
+      warnPath = path.join(dir, `claude-ctx-${sessionId}-warned.json`);
+      watermarkPath = path.join(dir, `claude-ctx-${sessionId}-compacted.json`);
+      return dir;
+    };
 
     // #3709: a compaction RESTARTS the context lifecycle, so neither the warn
     // sentinel nor the pre-compaction statusline reading may survive it. Full
@@ -335,7 +357,10 @@ const handleStdinEnd = () => {
       // pre-compaction reading (fresh for STALE_SECONDS), the next PostToolUse
       // would fire a spurious CRITICAL off a context the compaction just freed
       // (review of #3709).
-      for (const stale of [warnPath, metricsPath]) {
+      const dir = useContextDir();
+      const staleFiles = new Set(dir === null ? [] : [warnPath, path.join(dir, metricsName)]);
+      if (ownFileState(earlierMetricsPath) === 'own') staleFiles.add(earlierMetricsPath);
+      for (const stale of staleFiles) {
         try {
           fs.unlinkSync(stale);
         } catch (e) {
@@ -413,17 +438,19 @@ const handleStdinEnd = () => {
     // other errors rethrow to the outer catch (swallowed → exit 0, as before).
     //
     // Through readSentinel, like the other two (review of #3808, round 11). This read was the
-    // asymmetry left in this file: `metricsPath` is built one line away from `warnPath` and
-    // `watermarkPath` (same tmpdir, same predictable `claude-ctx-{sessionId}` shape), it is the
+    // asymmetry left in this file: the metrics path sits beside `warnPath` and
+    // `watermarkPath` (same folder, same predictable `claude-ctx-{sessionId}` shape), it is the
     // only one of the three read on EVERY invocation, and it was the only one still reached by a
     // bare readFileSync — so the symlink-to-FIFO stall the other two are hardened against was
     // still reachable here, on the highest-traffic path in the file. The 4096-byte bound is
     // ample: the statusline writes four fixed fields (`gsd-statusline.js`, ~140 bytes with a
     // UUID session id), so no legitimate bridge approaches it. A refusal throws and lands in the
     // rethrow below exactly as an unreadable or malformed bridge already did.
+    if (foundMetricsPath === null) allow(undefined);
+    useContextDir();
     let metricsRaw;
     try {
-      metricsRaw = readSentinel(metricsPath);
+      metricsRaw = readSentinel(foundMetricsPath);
     } catch (e) {
       if (e && e.code === 'ENOENT') allow(undefined);
       throw e;
@@ -452,7 +479,7 @@ const handleStdinEnd = () => {
     // refuses to follow or overwrite a planted object (unlink-then-O_EXCL
     // above), but this read was a bare readFileSync — so on any write-side
     // give-up the planted object survived and every later invocation followed
-    // it. In a shared sticky os.tmpdir() that is a mute primitive (a planted
+    // it. In a folder that another account can write, that is a mute primitive (a planted
     // recent watermark suppresses monitoring) and a stall primitive (a symlink
     // to a FIFO blocks this synchronous read indefinitely; measured: such a
     // read is still running after 300ms). The same lstat + O_NOFOLLOW pair the
@@ -485,7 +512,7 @@ const handleStdinEnd = () => {
     }
 
     // Debounce: check if we warned recently. `warnPath` is resolved above, next to
-    // metricsPath, because the PreCompact reset needs it before this point.
+    // the metrics path, because the PreCompact reset needs it before this point.
     let warnData = { callsSinceWarn: 0, lastLevel: null };
     let firstWarn = true;
 

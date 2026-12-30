@@ -240,7 +240,8 @@ function main() {
     const formatted = formatReleaseNotes({ generatedBody, version, prerelease, packageName });
 
     if (doApply) {
-      const tmpFile = path.join(os.tmpdir(), `release-notes-${Date.now()}.md`);
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-notes-'));
+      const tmpFile = path.join(tmpDir, 'notes.md');
       fs.writeFileSync(tmpFile, formatted, 'utf8');
       try {
         const ghArgs = ['release', 'edit', tag, '--notes-file', tmpFile];
@@ -248,7 +249,7 @@ function main() {
         execFileSync('gh', ghArgs, { encoding: 'utf8' });
         process.stderr.write(`Release notes updated for ${tag}\n`);
       } finally {
-        fs.unlinkSync(tmpFile);
+        fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     } else {
       process.stdout.write(formatted + '\n');

@@ -723,6 +723,7 @@
         "<CONFIG_DIR>/gsd-core/bin/lib/planning-workspace.cjs",
         "<CONFIG_DIR>/gsd-core/bin/lib/pr-branch-patterns.cjs",
         "<CONFIG_DIR>/gsd-core/bin/lib/pristine-baseline.cjs",
+        "<CONFIG_DIR>/gsd-core/bin/lib/private-temp.cjs",
         "<CONFIG_DIR>/gsd-core/bin/lib/probe-core.cjs",
         "<CONFIG_DIR>/gsd-core/bin/lib/profile-output.cjs",
         "<CONFIG_DIR>/gsd-core/bin/lib/profile-pipeline-command-router.cjs",
@@ -1706,6 +1707,7 @@
         "<CONFIG_DIR>/hooks/lib/gsd-graphify-rebuild.sh",
         "<CONFIG_DIR>/hooks/lib/injection-patterns.js",
         "<CONFIG_DIR>/hooks/lib/invisible-chars.js",
+        "<CONFIG_DIR>/hooks/lib/private-temp.js",
         "<CONFIG_DIR>/hooks/lib/secret-read-exemptions.js",
         "<CONFIG_DIR>/hooks/lib/shell-tool-command.js"
       ]
@@ -3485,6 +3487,7 @@
         "<PROJECT_ROOT>/gsd-core/bin/lib/planning-workspace.cjs",
         "<PROJECT_ROOT>/gsd-core/bin/lib/pr-branch-patterns.cjs",
         "<PROJECT_ROOT>/gsd-core/bin/lib/pristine-baseline.cjs",
+        "<PROJECT_ROOT>/gsd-core/bin/lib/private-temp.cjs",
         "<PROJECT_ROOT>/gsd-core/bin/lib/probe-core.cjs",
         "<PROJECT_ROOT>/gsd-core/bin/lib/profile-output.cjs",
         "<PROJECT_ROOT>/gsd-core/bin/lib/profile-pipeline-command-router.cjs",
@@ -4882,6 +4885,7 @@
         "<HOME>/.kimi/hooks/lib/invisible-chars.js",
         "<HOME>/.kimi/hooks/lib/isolation-deny-reason.js",
         "<HOME>/.kimi/hooks/lib/isolation-sentinel.js",
+        "<HOME>/.kimi/hooks/lib/private-temp.js",
         "<HOME>/.kimi/hooks/lib/secret-read-exemptions.js",
         "<HOME>/.kimi/hooks/lib/shell-tool-command.js",
         "<HOME>/.kimi/hooks/managed-hooks-registry.cjs"
@@ -5067,6 +5071,7 @@
         "<CONFIG_DIR>/gsd-hooks/lib/invisible-chars.js",
         "<CONFIG_DIR>/gsd-hooks/lib/isolation-deny-reason.js",
         "<CONFIG_DIR>/gsd-hooks/lib/isolation-sentinel.js",
+        "<CONFIG_DIR>/gsd-hooks/lib/private-temp.js",
         "<CONFIG_DIR>/gsd-hooks/lib/secret-read-exemptions.js",
         "<CONFIG_DIR>/gsd-hooks/lib/shell-tool-command.js",
         "<CONFIG_DIR>/gsd-hooks/managed-hooks-registry.cjs"

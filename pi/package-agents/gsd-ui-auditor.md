@@ -373,10 +373,12 @@ For each third-party block listed:
 
 ```bash
 # View the block source — captures what was actually installed
-npx shadcn view {block} --registry {registry_url} 2>/dev/null > /tmp/shadcn-view-{block}.txt
+SHADCN_VIEW=$(mktemp) || echo "NO_TEMP_FILE: the block source was not checked"
+npx shadcn view {block} --registry {registry_url} 2>/dev/null > "$SHADCN_VIEW"
 
 # Check for suspicious patterns
-grep -nE "fetch\(|XMLHttpRequest|navigator\.sendBeacon|process\.env|eval\(|Function\(|new Function|import\(.*https?:" /tmp/shadcn-view-{block}.txt 2>/dev/null
+grep -nE "fetch\(|XMLHttpRequest|navigator\.sendBeacon|process\.env|eval\(|Function\(|new Function|import\(.*https?:" "$SHADCN_VIEW" 2>/dev/null
+rm -f "$SHADCN_VIEW"
 
 # Diff against local version — shows what changed since install
 npx shadcn diff {block} 2>/dev/null
