@@ -586,6 +586,7 @@
       "planning-workspace.cjs",
       "pr-branch-patterns.cjs",
       "pristine-baseline.cjs",
+      "private-temp.cjs",
       "probe-core.cjs",
       "profile-output.cjs",
       "profile-pipeline-command-router.cjs",

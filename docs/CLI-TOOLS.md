@@ -2168,7 +2168,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 
 `review` has no `phase_found` key; it reports `phase_dir: null` and `ambiguous_matches` the same way. `phase-op` keeps its short ambiguity payload (`phase_found`, `phase_dir`, `phase_number`, `phase_name`, `ambiguous_matches`, `warning`). The other verbs keep their full payload and add `ambiguous_matches`. Commands that need a directory, such as `phase list-plans`, `phase complete` and `scaffold`, treat an ambiguous phase as not found and never act on the project root. The ROADMAP row does not apply to them: an archived directory the current ROADMAP lists still resolves for those commands.
 
-**Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:/tmp/gsd-init-XXXXX.json`. Workflows check for the `@file:` prefix and read from disk:
+**Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:<temporary directory>/gsd/gsd-XXXXX.json` (`gsd-<uid>` when `gsd` is not a private folder of the current user). Workflows check for the `@file:` prefix and read from disk:
 
 ```bash
 INIT=$(node gsd-tools.cjs init execute-phase "1")
