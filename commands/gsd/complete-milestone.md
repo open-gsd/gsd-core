@@ -85,8 +85,8 @@ Output: The milestone is archived (roadmap and requirements), `PROJECT.md` is up
 
 3. **Extract accomplishments:**
 
-   - Read all phase `SUMMARY.md` files in the milestone range.
-   - Extract 4–6 key accomplishments.
+   - Get the `SUMMARY.md` one-liners of this milestone from `milestone complete --dry-run`.
+   - Choose 4–6 key accomplishments.
    - Present them for approval.
 
 4. **Archive milestone:**

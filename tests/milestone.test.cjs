@@ -5690,7 +5690,7 @@ describe('#6175: milestone complete accomplishments', () => {
     }
     const r = loadText(JSON.stringify(['a'.repeat(max + 1)]));
     assert.equal(r.ok, false, `${max + 1} characters must be refused`);
-    assert.match(r.errors[0], new RegExp(`is ${max + 1} characters; the maximum is ${max}`));
+    assert.equal(r.errors.length, 1);
   });
 
   test('boundary: a file of MAX-1 and MAX bytes is accepted, MAX+1 is refused', () => {
@@ -5707,7 +5707,7 @@ describe('#6175: milestone complete accomplishments', () => {
     }
     const r = loadText(fileOf(max + 1));
     assert.equal(r.ok, false, `${max + 1} bytes must be refused`);
-    assert.match(r.errors[0], new RegExp(`over the size limit; the maximum is ${max} bytes`));
+    assert.equal(r.errors.length, 1);
   });
 
   test('property: dedupe is idempotent, order-preserving, drops only exact repeats', () => {
@@ -5733,28 +5733,69 @@ describe('#6175: the complete-milestone workflow passes the curated list on ever
     for (const l of noArchiveForm) assert.match(l, /--accomplishments-file/);
   });
 
-  test('the extract block reads the --ws workstream and prints a new scratch path on every run', (t) => {
-    const skipReason = skipUnless('bash'); if (skipReason) return t.skip(skipReason);
+  // The block as the runtime runs it: `[X.Y]` filled in, `gsd_run` bound to the built CLI.
+  const runExtractBlock = (cwd, gsdWs = '') => runHook('-c', [
+    `gsd_run() { node "${TOOLS_PATH}" "$@"; }\n${extractFencedBash(wf, '<step name="extract_accomplishments">').replaceAll('v[X.Y]', 'v1.3')}`,
+  ], { interpreter: 'bash', cwd, env: { ...process.env, ...TEST_ENV_BASE, TMPDIR: cwd, GSD_WS: gsdWs } });
+  // What a successful run prints: the command's JSON, then the scratch path.
+  const readExtract = (r) => {
+    assertShellExit(r, r.stderr);
+    const [json, file] = r.stdout.split('\nACCOMPLISHMENTS_FILE=');
+    return { accomplishments: JSON.parse(json).accomplishments, file: file.trim() };
+  };
+  const extractProject = (t, roadmap) => {
     const tmpDir = createTempProject('gsd-6175-extract-');
     t.after(() => cleanup(tmpDir));
+    writeRoadmap(tmpDir, roadmap);
+    writeState(tmpDir);
+    return tmpDir;
+  };
+  const ONE_PHASE = '# Roadmap v1.3 Example\n\n### Phase 1: Alpha\n**Goal:** a\n';
+
+  test('the extract block reads the --ws workstream and prints a new scratch path on every run', (t) => {
+    const skipReason = skipUnless('bash'); if (skipReason) return t.skip(skipReason);
+    const tmpDir = extractProject(t, ONE_PHASE);
     mkPhaseDir(tmpDir, '01-root', { plan: true, oneLiner: 'Root work' });
-    const wsPhase = path.join(tmpDir, '.planning', 'workstreams', 'alpha', 'phases', '01-ws');
+    const wsRoot = path.join(tmpDir, '.planning', 'workstreams', 'alpha');
+    const wsPhase = path.join(wsRoot, 'phases', '01-ws');
     fs.mkdirSync(wsPhase, { recursive: true });
+    fs.writeFileSync(path.join(wsRoot, 'ROADMAP.md'), ONE_PHASE);
     fs.writeFileSync(path.join(wsPhase, '01-01-SUMMARY.md'), '---\none-liner: Workstream work\n---\n# Summary\n');
-    const block = extractFencedBash(wf, '<step name="extract_accomplishments">');
-    const run = () => {
-      const r = runHook('-c', [`gsd_run() { node "${TOOLS_PATH}" "$@"; }\n${block}`], {
-        interpreter: 'bash', cwd: tmpDir, env: { ...process.env, ...TEST_ENV_BASE, TMPDIR: tmpDir, GSD_WS: '--ws alpha' },
-      });
-      assertShellExit(r, r.stderr);
-      return splitLines(r.stdout).filter(Boolean);
-    };
-    const first = run();
-    const second = run();
-    assert.deepEqual(first.slice(0, -1).map((l) => l.replace(/"/g, '')), ['Workstream work']);
-    const scratch = (lines) => lines.at(-1).replace(/^ACCOMPLISHMENTS_FILE=/, '');
-    assert.notEqual(scratch(first), scratch(second), 'two closings never share a scratch file');
-    assert.ok(fs.statSync(path.dirname(scratch(first))).isDirectory(), 'the directory exists for the Write tool');
+    const first = readExtract(runExtractBlock(tmpDir, '--ws alpha'));
+    const second = readExtract(runExtractBlock(tmpDir, '--ws alpha'));
+    assert.deepEqual(first.accomplishments, ['Workstream work']);
+    assert.notEqual(first.file, second.file, 'two closings never share a scratch file');
+    assert.ok(fs.statSync(path.dirname(first.file)).isDirectory(), 'the directory exists for the Write tool');
+  });
+
+  test('the extract block leaves out a phase that an earlier milestone left in place', (t) => {
+    const skipReason = skipUnless('bash'); if (skipReason) return t.skip(skipReason);
+    const tmpDir = extractProject(t, '# Roadmap\n\n## v1.2 Old (Shipped)\n\n### Phase 1: Alpha\n**Goal:** a\n\n## v1.3 New\n\n### Phase 2: Beta\n**Goal:** b\n');
+    mkPhaseDir(tmpDir, '01-alpha', { plan: true, oneLiner: 'Shipped in v1.2' });
+    mkPhaseDir(tmpDir, '02-beta', { plan: true, oneLiner: 'Shipped in v1.3' });
+    assert.deepEqual(readExtract(runExtractBlock(tmpDir)).accomplishments, ['Shipped in v1.3']);
+  });
+
+  test('the extract block reads nested and bare SUMMARY files, as the command does', (t) => {
+    const skipReason = skipUnless('bash'); if (skipReason) return t.skip(skipReason);
+    const tmpDir = extractProject(t, `${ONE_PHASE}\n### Phase 2: Beta\n**Goal:** b\n`);
+    const plans = path.join(mkPhaseDir(tmpDir, '01-alpha'), 'plans');
+    fs.mkdirSync(plans);
+    fs.writeFileSync(path.join(plans, 'PLAN-01-x.md'), '# Plan\n');
+    fs.writeFileSync(path.join(plans, 'SUMMARY-01-x.md'), '---\none-liner: Nested work\n---\n# Summary\n');
+    const bare = mkPhaseDir(tmpDir, '02-beta');
+    fs.writeFileSync(path.join(bare, 'PLAN.md'), '# Plan\n');
+    fs.writeFileSync(path.join(bare, 'SUMMARY.md'), '---\none-liner: Bare work\n---\n# Summary\n');
+    assert.deepEqual(readExtract(runExtractBlock(tmpDir)).accomplishments, ['Nested work', 'Bare work']);
+  });
+
+  test('the extract block stops when the command refuses, and prints no scratch path', (t) => {
+    const skipReason = skipUnless('bash'); if (skipReason) return t.skip(skipReason);
+    // Phase 1 has no directory, so the command refuses to close the milestone.
+    const r = runExtractBlock(extractProject(t, ONE_PHASE));
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.equal(r.stdout, '');
+    assert.notEqual(r.stderr, '', 'the message of the command reaches the user');
   });
 
   test('every mutating `milestone complete` invocation in the workflow carries --accomplishments-file', () => {

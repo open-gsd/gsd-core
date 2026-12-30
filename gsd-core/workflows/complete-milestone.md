@@ -219,27 +219,20 @@ Milestone Stats:
 
 <step name="extract_accomplishments">
 
-Extract one-liners from SUMMARY.md files using summary-extract:
+Get the SUMMARY one-liners of this milestone from the command that archives it. `--dry-run` changes nothing. Its `accomplishments` field holds the one-liners of exactly the phases that belong to this milestone:
 
 ```bash
 : "${GSD_WS?}"
-# #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
-shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
-
-# For each phase in milestone, extract one-liner
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
-: "${PLANNING_ROOT:?}"
-for summary in "${PLANNING_ROOT}"/phases/*-*/*-SUMMARY.md; do
-  [ -e "$summary" ] || continue
-  gsd_run query summary-extract "$summary" --fields one_liner --pick one_liner
-done
+gsd_run query milestone.complete "v[X.Y]" --dry-run ${GSD_WS:+--ws=${GSD_WS##* }} || exit 1
 ACCOMPLISHMENTS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-accomplishments-XXXXXX") || exit 1
 # Git Bash: the Write tool and Node need the Windows spelling of the path
 if command -v cygpath >/dev/null 2>&1; then ACCOMPLISHMENTS_DIR=$(cygpath -m "$ACCOMPLISHMENTS_DIR") || exit 1; fi
 printf '\nACCOMPLISHMENTS_FILE=%s\n' "$ACCOMPLISHMENTS_DIR/accomplishments.json"
 ```
 
-Extract 4-6 key accomplishments. Present:
+If the command refuses, stop and show its message to the user. A refusal does not mean that the list is empty.
+
+Choose 4-6 key accomplishments from `accomplishments`. Present:
 
 ```
 Key accomplishments for this milestone:
@@ -252,7 +245,7 @@ Key accomplishments for this milestone:
 
 Then write the list with the Write tool to the `ACCOMPLISHMENTS_FILE` path that the block above printed. The file is a JSON array of strings with one single-line string per accomplishment. It holds at most 32 entries of at most 500 characters each. If the user edits the list, write the file again. Replace `[ACCOMPLISHMENTS_FILE]` below with that path. Never build the file with `echo`, a heredoc or any shell interpolation of the text. `archive_milestone` passes this file to `milestone complete` as `--accomplishments-file` (#6175). MILESTONES.md then carries exactly this curated list instead of every SUMMARY one-liner.
 
-If the block printed no one-liner, there is nothing to list. Write no file, invent no entry, and leave `--accomplishments-file` off the call. The command then records `- (none recorded)`.
+If `accomplishments` is empty, there is nothing to list. Write no file, invent no entry, and leave `--accomplishments-file` off the call. The command then records `- (none recorded)`.
 
 </step>
 
