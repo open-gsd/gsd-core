@@ -565,6 +565,18 @@ for (const [name, target] of [['a .git folder', '.git'], ['a folder outside the 
   });
 }
 
+/** A link to a file. Windows makes one only with a right that a host can lack: then the row skips. */
+function fileLink(t, target, link) {
+  try {
+    fs.symlinkSync(target, link);
+    return true;
+  } catch (e) {
+    if (e.code !== 'EPERM' || process.platform !== 'win32') throw e;
+    t.skip('this host makes no file link');
+    return false;
+  }
+}
+
 test('with the opt-in, a shared file that is a link into .git is not written', async (t) => {
   const prior = process.env.GSD_ALLOW_SYMLINKED_DEST;
   process.env.GSD_ALLOW_SYMLINKED_DEST = '1';
@@ -574,7 +586,7 @@ test('with the opt-in, a shared file that is a link into .git is not written', a
   });
   const dir = runtime();
   const real = shared(dir, '.git/s.json', '{}');
-  fs.symlinkSync(real, path.join(dir, 's.json'));
+  if (!fileLink(t, real, path.join(dir, 's.json'))) return;
 
   const result = await lifecycle.installCapability('./e', {
     runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['s.json'],
@@ -604,10 +616,10 @@ test('a file name from the ledger reaches a warning without control characters',
   assert.ok(!report.warnings.join('\n').includes('\u001b'), JSON.stringify(report.warnings));
 });
 
-test('recovery leaves an upgrade that names a linked shared file, before the renames', () => {
+test('recovery leaves an upgrade that names a linked shared file, before the renames', (t) => {
   const dir = runtime();
   const real = shared(dir, 'kept.json', '{}');
-  fs.symlinkSync(real, path.join(dir, 's.json'));
+  if (!fileLink(t, real, path.join(dir, 's.json'))) return;
   for (const [folder, version] of [['e', '2.0.0'], ['e.upgrading-1-1', '1.0.0']]) {
     materialize(seedCapDir(dir, folder, execCap('e', version)), 'hooks/run.js');
   }

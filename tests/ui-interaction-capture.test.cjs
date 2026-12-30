@@ -252,7 +252,7 @@ const STUB_NPX = `#!/bin/sh
 # STUB_CWD_LOG: the npm flag, the folder npx started in and the first line of its package.json.
 manifest=""
 [ -f package.json ] && read -r manifest < package.json
-printf '%s|%s|%s\\n' "$1" "$(pwd -P)" "$manifest" >> "$STUB_CWD_LOG"
+printf '%s|%s|%s\\n' "$1" "$(pwd -W 2>/dev/null || pwd -P)" "$manifest" >> "$STUB_CWD_LOG"
 [ "$1" = "--workspaces=false" ] && shift
 # STUB_READ: the driver reads its stdin, as a program may.
 [ -n "\${STUB_READ:-}" ] && read -r _unused
@@ -292,6 +292,14 @@ case "$cmd" in
   *) exit 0 ;;
 esac
 `;
+
+/**
+ * One form of a path that exists, for a compare with a path that Git Bash wrote: on Windows it can
+ * differ by separator, by letter case or by a short folder name. Elsewhere the text stays as it is.
+ */
+const oneForm = (file) => (process.platform === 'win32'
+  ? fs.realpathSync.native(file).split(path.sep).join('/').toLowerCase()
+  : file);
 
 /**
  * Run the interaction fence. `opts.chrome` puts a stub google-chrome on PATH;
@@ -474,7 +482,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     assert.ok(out.npxStarts.length >= 7, `expected the whole lifecycle, saw ${out.npxStarts.length}`);
     const [{ cwd }] = out.npxStarts;
     for (const start of out.npxStarts) assert.deepEqual(start, { flag: '--workspaces=false', cwd, manifest: '{}' });
-    assert.notEqual(cwd, fs.realpathSync(out.tmp), 'not the folder of the project');
+    assert.notEqual(path.resolve(cwd), path.resolve(fs.realpathSync(out.tmp)), 'not the folder of the project');
     assert.equal(fs.existsSync(cwd), false, 'the folder is removed');
   });
 
@@ -484,7 +492,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
       env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t), STUB_FAIL_START: '1' },
     });
     const [{ cwd }] = out.npxStarts;
-    assert.notEqual(cwd, fs.realpathSync(out.tmp));
+    assert.notEqual(path.resolve(cwd), path.resolve(fs.realpathSync(out.tmp)));
     assert.equal(fs.existsSync(cwd), false);
   });
 
@@ -494,14 +502,12 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
       prepare: (tmp) => fs.mkdirSync(path.join(tmp, 'shots')),
       env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: 'shots', CHROME_BIN: 'tools/chrome' },
     });
-    const root = fs.realpathSync(out.tmp).split(path.sep).join('/');
     const start = out.calls.find((c) => c.includes(' start '));
-    // Git Bash writes `C:/...` where realpath writes it too; the compare ignores the case of the drive letter.
-    const fold = (s) => s.replace(/^[a-z]:/, (drive) => drive.toUpperCase());
-    assert.match(fold(start), / start -e (\S+)\/tools\/chrome --isolated --workspace \1\/shots\/interaction /);
-    assert.equal(fold(start.split(' -e ')[1].split('/tools/chrome ')[0]), fold(root));
+    assert.match(start, / start -e (\S+)\/tools\/chrome --isolated --workspace \1\/shots\/interaction /);
+    const given = start.split(' -e ')[1].split('/tools/chrome ')[0];
+    assert.equal(oneForm(given), oneForm(fs.realpathSync(out.tmp)));
     for (const c of out.calls.filter((x) => x.includes('--filePath '))) {
-      assert.ok(fold(c.split('--filePath ')[1]).startsWith(`${fold(root)}/shots/interaction/`), c);
+      assert.ok(c.split('--filePath ')[1].startsWith(`${given}/shots/interaction/`), c);
     }
     assert.ok(fs.existsSync(path.join(out.tmp, 'shots', 'interaction', 'baseline.png')));
   });
@@ -537,7 +543,8 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     const out = runInteractionFence(t, {
       chrome: true,
       noBash: true,
-      shell: '/bin/sh',
+      // A Windows process has no `/bin/sh`; there the `sh` of Git for Windows comes from PATH.
+      shell: process.platform === 'win32' ? 'sh' : '/bin/sh',
       env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t) },
     });
     assert.match(out.stdout, /^Interaction capture: skipped .*bash/m);
@@ -558,7 +565,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
   test('npxStartsBelowTheCacheFolderOfTheUser', (t) => {
     const out = runInteractionFence(t, { chrome: true, env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t) } });
     const [{ cwd }] = out.npxStarts;
-    assert.equal(path.dirname(cwd), path.join(fs.realpathSync(out.tmp), '.cache', 'gsd'));
+    assert.equal(oneForm(path.dirname(cwd)), oneForm(path.join(fs.realpathSync(out.tmp), '.cache', 'gsd')));
     assert.equal(fs.existsSync(cwd), false);
   });
 

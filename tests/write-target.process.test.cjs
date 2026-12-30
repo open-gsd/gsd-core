@@ -63,7 +63,9 @@ function createOutsideDir() {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(cache, 'gsd-write-target-')));
   for (const temp of ['/tmp', '/var/tmp', os.tmpdir()]) {
     const real = fs.existsSync(temp) ? fs.realpathSync.native(temp) : temp;
-    assert.ok(path.relative(real, dir).startsWith('..'), `the checkout is in a temp folder: ${dir}`);
+    // From one Windows drive to another there is no relative path: the answer is absolute.
+    const from = path.relative(real, dir);
+    assert.ok(from.startsWith('..') || path.isAbsolute(from), `the checkout is in a temp folder: ${dir}`);
   }
   return dir;
 }
