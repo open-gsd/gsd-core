@@ -239,12 +239,11 @@ One asymmetry the summary now names explicitly
 ([#3515](https://github.com/open-gsd/gsd-core/issues/3515)): hook commands are
 *confined to the capability bundle*, but an MCP server's `command`, `args`,
 `env`, and `cwd` are written **verbatim** and may point anywhere on the machine.
-That is intentional — most real MCP servers legitimately resolve to global
-or `npx` installs outside the bundle, and confining them would break every
-such server — so the prompt says "intentionally NOT confined to the bundle"
-for every spawned server, and for a remote server with a field that can do more
-than connect, rather than letting the asymmetry go unstated. The
-re-consent signature covers this surface completely: any change to a
+That is intentional. Most real MCP servers legitimately resolve to global or
+`npx` installs outside the bundle. Confining them would break every such server.
+The prompt says "intentionally NOT confined to the bundle" for every spawned
+server. It says this also for a remote server with a field that can do more than
+connect. The re-consent signature covers this surface completely: any change to a
 server's command, argv, env, cwd, or any other declared field forces
 re-consent (above).
 
