@@ -152,6 +152,7 @@ module.exports = {
   "tests/gsd-agent-isolation-guard.test.cjs",
   "tests/gsd-hook-call.test.cjs",
   "tests/gsd-mcp-server.test.cjs",
+  "tests/gsd-path-export-hook.process.test.cjs",
   "tests/gsd-path-export-hook.test.cjs",
   "tests/gsd-pause-hook.test.cjs",
   "tests/gsd-phase-boundary-backslash-6816.test.cjs",
