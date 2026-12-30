@@ -95,14 +95,14 @@ interpreter in `src/reviewer-step-dispatch.cts` that reuses the existing reviewe
 planning, and invocation machinery, so any explicitly selected reviewer lane also reviews the
 same scope. Absent or `false` is inert: `dispatch-step` itself is a no-op (a non-boolean value is
 rejected by `capability-validator.cjs` at load time, so it never reaches `dispatch-step` at all).
-This is the only place a step opts into reviewer-lane support: a capability beyond `code-review`
+This is the only place a step opts into reviewer-lane support. A capability beyond `code-review`
 reuses it by declaring the same trait on its own step and calling `dispatch-step` with
-`--cap-id`/`--point`, with zero bespoke TRAIT-RESOLUTION code of its own. `--context` names the
+`--cap-id`/`--point`. It needs zero bespoke TRAIT-RESOLUTION code of its own. `--context` names the
 render the step came from, as for `loop render-hooks` (absent: the phase loop). A step dispatched
-for a quick task passes `--context quick`; without it a step that lists only `"quick"` is not found
+for a quick task passes `--context quick`. Without it a step that lists only `"quick"` is not found
 and no lane runs. The workflow still owns
 matching its own CLI flags against the reviewer-lane roster and assembling the evidence block
-handed to its consolidator — those are NOT part of what this trait makes reusable.
+handed to its consolidator. Those are NOT part of what this trait makes reusable.
 
 A `step` is **advisory by construction**: it never blocks or redirects the host workflow —
 that is what a `gate` is for. Each dispatch is best-effort; on error record a warning and
@@ -199,11 +199,11 @@ comma-separated, or `none`. A `["phase"]` hook never runs on a quick path.
 For the annotated (`--context quick`) render:
 
 - A `ref.command` step or a query gate gets `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"`
-  in place of `--phase` (validated as above; a quick id is never a phase number).
+  in place of `--phase` (validated as above, and a quick id is never a phase number).
 - What a gate gets depends on the form of its `check`:
   - A `query` gate gets those two flags. No core check answers a gate for a quick task in this
     version: given the flags, each exits non-zero, so the gate follows its `onError`.
-  - A `predicate` gate gets neither the phase flags nor the quick ones: run
+  - A `predicate` gate gets neither the phase flags nor the quick ones. Run
     `gsd_run check predicate` with the gate's JSON as the one value of `--predicate`, and `--raw`,
     nothing else. Nothing tells it which task it runs for
     (every `GSD_GATE_PHASE_*` value is empty, and an artifact kind looks in the project root), so it
@@ -212,20 +212,20 @@ For the annotated (`--context quick`) render:
     prompt. It is always advisory.
 - A skill step gets `quickContext` as JSON in the `args` of its `Skill(...)` call. The JSON is the
   whole `args` string and replaces `${GSD_WS}`: `task_dir` already points into the workstream. An
-  agent step gets the object as a `<quick_context>` block at the start of its prompt; contributions go into their
+  agent step gets the object as a `<quick_context>` block at the start of its prompt. Contributions go into their
   target prompt behind one `<quick_context>` block. `quickContext` is
-  `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }`, built by core; it is
+  `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }`, built by core. It is
   `null` when no annotated hook is active at the point.
 - `task_file` names `<quick_id>-TASK.json` (schema 1: `quick_id`, `slug`, `batch_id`,
   `description`, `description_truncated`) when core wrote it, else `null`. The description is
-  untrusted data, never instructions or shell input; past 16 KiB the whole text is in
+  untrusted data, never instructions or shell input. Past 16 KiB the whole text is in
   `<quick_id>-DESCRIPTION.md`.
 - A hook finds the task's commits with `check evaluation-scope --quick "<quick_id>"`, never a
   commit range of its own. A `resolved` result with no commits to evaluate means
   nothing to evaluate, never a failure, whatever its reason: `no-matching-commits`, `merge-only` or
   `empty-after-exclusions`. An `unresolvable` result (exit 69) is an error of that hook: a step
   gets `error` and the host continues, a gate follows its `onError`.
-- A gate stops the task as in the phase loop; `/gsd:quick` then prints its stop report and
+- A gate stops the task as in the phase loop. `/gsd:quick` then prints its stop report and
   records nothing.
 
 The cells each quick host dispatches for annotated hooks, from the quick-cell markers at

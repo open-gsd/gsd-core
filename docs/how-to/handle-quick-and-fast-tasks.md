@@ -87,13 +87,13 @@ not resumed: start it again.
 ### Capability hooks in quick tasks
 
 Installed capabilities can run inside a quick task. A hook whose manifest lists `"quick"` in
-`executionContexts` runs at `plan:pre` before the planner (steps and gates; planner contributions go
-into the planner's prompt) and at `execute:post` after every successful executor run, whatever
-flags you passed, and after the merge-back when the task runs in a worktree. Hooks without the field
+`executionContexts` runs at two points, whatever flags you passed. At `plan:pre`, steps and gates run
+before the planner, and planner contributions go into its prompt. At `execute:post`, steps and gates
+run after every successful executor run, and after the merge-back when the task runs in a worktree. Hooks without the field
 behave as before. When such a hook is scheduled, GSD writes `{quick_id}-TASK.json` in the task
 directory so the hook can read the task description. A blocking gate that fails stops the task
-before the next step and reports why; it does not offer `resume`, so fix the cause and start the
-task again. `resume` itself runs no annotated hook: for a task with a `{quick_id}-TASK.json`, `status` and the
+before the next step and reports why. It does not offer `resume`, so fix the cause and start the
+task again. `resume` itself runs no annotated hook. For a task with a `{quick_id}-TASK.json`, `status` and the
 resumed run both say that its annotated hooks and gates are not evaluated again.
 
 With or without hooks, the executor names every commit of a quick task
