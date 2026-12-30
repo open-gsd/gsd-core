@@ -87,7 +87,7 @@ Because `acme-greet` declares a `hooks` entry, it has an **executable surface**:
 Install from the local path with `--scope project`, so the capability is scoped to this project only. Because the capability declares a runtime hook, also pass `--shared-file .claude/settings.json` — that tells GSD **which** host settings file to splice the hook registration into. (`--shared-file` is relative to the scope root, which for `--scope project` is your project directory. The file does not need to exist yet: when the install actually writes the hook, GSD creates `.claude/settings.json` and its parent directory if absent, and merges the hook into whatever is already there otherwise.) Without it, the bundle would still be staged, but its hook would never be wired into any runtime config — see Step 5:
 
 ```bash
-gsd capability install ./acme-greet --scope project --shared-file .claude/settings.json
+gsd_exec capability install ./acme-greet --scope project --shared-file .claude/settings.json
 ```
 
 The install does **not** complete. You will see a disclosure of the executable surface and a prompt to grant consent, similar to:
@@ -109,7 +109,7 @@ This is intentional and is the heart of the capability trust model: **install ne
 Re-run the same command with `--yes` to grant consent for the disclosed surface:
 
 ```bash
-gsd capability install ./acme-greet --scope project --shared-file .claude/settings.json --yes
+gsd_exec capability install ./acme-greet --scope project --shared-file .claude/settings.json --yes
 ```
 
 This time the install completes. You will see a confirmation naming the capability, its version, the scope, and the executable surface you consented to:

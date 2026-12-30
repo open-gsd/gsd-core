@@ -3824,7 +3824,7 @@ A `test`-tier prohibition may carry an optional, fail-closed `check` descriptor 
 
 ### 147. Capability Management Command
 
-**Command:** `gsd capability install | update | remove | list | outdated | disable | enable`
+**Command:** `gsd_exec capability install | update` and `gsd capability remove | list | outdated | disable | enable`
 
 **Purpose:** The user-facing CLI for the ADR-1244 capability ecosystem — install, upgrade, remove, list, check for updates, and toggle GSD capabilities (first-party and third-party overlays) from a registry / git / npm / tarball / local source. Wires the Phase-3/4 lifecycle library (source resolver, install ledger, trust gate) to a command users actually run.
 
@@ -3932,7 +3932,7 @@ A notation the checker cannot parse or evaluate is a status in `baseline_statuse
 
 **Purpose:** Two non-endorsing catalogs for third-party extensions (#2182).
 
-**Behavior:** The **Community Capability Registry** (#2188) lists third-party Feature Capabilities installed with `gsd capability install`; the **EoS Registry** (#2193) lists third-party host integrations built on the ADR-1239 interface. Every entry embeds a live release badge and links to a GitHub Discussion. Registration is a documentation PR, regenerated with `npm run gen:registry`.
+**Behavior:** The **Community Capability Registry** (#2188) lists third-party Feature Capabilities installed with `gsd_exec capability install`; the **EoS Registry** (#2193) lists third-party host integrations built on the ADR-1239 interface. Every entry embeds a live release badge and links to a GitHub Discussion. Registration is a documentation PR, regenerated with `npm run gen:registry`.
 
 **Reference:** [GSD Registries](registries/README.md)
 

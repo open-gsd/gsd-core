@@ -1692,9 +1692,9 @@ Manage GSD capabilities — first-party (shipped) and third-party overlays. CLI 
 
 ```bash
 gsd capability list --json                           # All capabilities as JSON
-gsd capability install ./my-cap --scope project      # Install a local capability into the project
-gsd capability install npm:@org/gsd-cap-x@^1 --yes   # Install from npm, granting executable-surface consent
-gsd capability update my-cap                          # Upgrade from its recorded source
+gsd_exec capability install ./my-cap --scope project      # Install a local capability into the project
+gsd_exec capability install npm:@org/gsd-cap-x@^1 --yes   # Install from npm, granting executable-surface consent
+gsd_exec capability update my-cap                          # Upgrade from its recorded source
 gsd capability outdated --json                         # Which installed overlays have a newer version?
 gsd capability disable ui                             # Turn a FIRST-PARTY capability off (disable/enable/set are first-party only)
 gsd capability remove my-cap --scope project          # Turn the installed overlay off — remove it from the scope it was installed in

@@ -22,6 +22,19 @@
 node gsd-tools.cjs <command> [args] [--raw] [--cwd <path>]
 ```
 
+### The two launchers: `gsd_run` and `gsd_exec`
+
+GSD has two launchers. Claude Code can allow each `gsd_run` call without a question, because no `gsd_run` verb runs a command of the caller or installs executable code. The verbs that do so run only through `gsd_exec`, and Claude Code asks for your permission for a `gsd_exec` call.
+
+| Launcher | Verbs |
+| -------- | ----- |
+| `gsd_exec` | `run-with-timeout`, `check predicate`, `check prohibition-enforcement`, `capability install`, `capability update` |
+| `gsd_run` (and `gsd-tools`) | each other verb |
+
+A launcher refuses a verb of the other launcher. It runs nothing, exits `2`, and prints the call to use. With `--json-errors` the reason is `wrong_launcher`. No flag and no environment variable changes the launcher. The MCP server, the `gsd_invoke` tool and the editor extension use the `gsd_run` side.
+
+The build gates, the test gates and `check predicate` run a command, so Claude Code asks for permission for each of them.
+
 **Global flags (CJS):**
 
 
@@ -2828,7 +2841,7 @@ Reading session history, and writing artifacts from an analysis of it. Session h
 | `task is-behavior-adding <plan-path> \| --task-content <task>` | Print as JSON whether a task adds behavior: `tdd="true"`, a `<behavior>` block and a non-test source file in `<files>`. `--task-content` must come first. |
 | `docs-init` | Print the project context of `/gsd-docs-update` as JSON. Writes nothing. |
 | `git base-branch [--is-protected <branch>]` | Print the base branch, or `true`/`false` for whether a branch is protected (`true` when that cannot be verified). `--is-protected` must come first. |
-| `run-with-timeout <seconds> [--] <command> [args…]` | Run a command with a wall-clock bound (`0` sets none); the command's own arguments are passed through unchecked. `--json-errors` and `--exit-contract=<v>` are the exception: gsd-tools takes them even after `--`, and the command does not receive them. Exits with the command's status, 124 on timeout, or 2 on a usage error. |
+| `run-with-timeout <seconds> [--] <command> [args…]` | Run through `gsd_exec`. Run a command with a wall-clock bound (`0` sets none); the command's own arguments are passed through unchecked. `--json-errors` and `--exit-contract=<v>` are the exception: gsd-tools takes them even after `--`, and the command does not receive them. Exits with the command's status, 124 on timeout, or 2 on a usage error. |
 | `agent classify-failure <text>…` | Print the class of an agent failure text as JSON: `quota-exceeded`, `classify-handoff-bug` or `unknown-failure`. |
 | `workstream set <name> \| --clear` | Make an existing workstream the active one, or clear it. A name that is invalid or has no workstream is reported in the JSON `error` field. |
 
@@ -3204,10 +3217,10 @@ node gsd-tools.cjs check evaluation-scope [--phase <phase>] [--phase-dir <dir>] 
 node gsd-tools.cjs check gap-analysis-plan-post <phase-dir> [<requirement-ids>]
 
 # Evaluate a gate predicate
-node gsd-tools.cjs check predicate --predicate <json> [--phase-dir <dir>] [--phase-number <n>] [--phase-req-ids <ids>]
+gsd_exec check predicate --predicate <json> [--phase-dir <dir>] [--phase-number <n>] [--phase-req-ids <ids>]
 
 # Test-tier prohibition gate
-node gsd-tools.cjs check prohibition-enforcement [<request.json>] [--json <json>]
+gsd_exec check prohibition-enforcement [<request.json>] [--json <json>]
 
 # Validate a RED evidence record
 node gsd-tools.cjs check tdd-red-evidence <record.json>

@@ -136,7 +136,7 @@ Language versions: [English](README.md) · [Português (pt-BR)](pt-BR/README.md)
 - [Connect a host to the GSD companion MCP server](how-to/connect-gsd-mcp-server.md) — make an MCP-capable host talk to GSD
 - [Enable cross-session memory with MemPalace](how-to/enable-cross-session-memory-with-mempalace.md) — durable memory across sessions and projects: recall before planning, capture at each phase boundary
 - [Import a capability from a URL](how-to/import-a-capability-from-a-url.md) — install a published capability from a git repository, an npm package, a tarball or a local path
-- [Publish a capability](how-to/publish-a-capability.md) — prepare the manifest, validate locally and release it so others can `gsd capability install` it
+- [Publish a capability](how-to/publish-a-capability.md) — prepare the manifest, validate locally and release it so others can `gsd_exec capability install` it
 - [Remove or disable a capability](how-to/remove-a-capability.md) — delete a capability and its shared configuration, or toggle it off without touching files
 - [Version and upgrade a capability](how-to/version-a-capability.md) — keep a manifest correctly versioned as an author, or apply updates safely as a consumer
 - [Update manually (non-npm install)](manual-update.md) — update when `npx @opengsd/gsd-core@latest` is unavailable

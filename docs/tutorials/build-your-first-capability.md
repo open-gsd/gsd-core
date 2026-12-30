@@ -113,7 +113,7 @@ The fragment is referenced by `path`. At load time GSD reads the file and inline
 Install from the local path with `--scope project` so it is scoped only to this demo project:
 
 ```bash
-gsd capability install ./capabilities/hello-note --scope project
+gsd_exec capability install ./capabilities/hello-note --scope project
 ```
 
 The command emits a JSON result:

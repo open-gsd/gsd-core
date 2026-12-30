@@ -40,7 +40,7 @@ contract documented in ADR-0894 (capability declaration format) and the
 2. The workflow gate-dispatch reads the hook in-context and, when the `check`
    shape is `predicate`, runs:
    ```bash
-   gsd_run check predicate --predicate '<predicate JSON>' [--phase-dir …] [--phase-number …] [--phase-req-ids …] --raw
+   gsd_exec check predicate --predicate '<predicate JSON>' [--phase-dir …] [--phase-number …] [--phase-req-ids …] --raw
    ```
 3. `gate-predicate.cts:evaluateCheckPredicate`, dispatched by the check command
    router, parses the predicate, builds the production subprocess binding, and calls
@@ -161,7 +161,7 @@ Reads a Markdown file with YAML frontmatter from the current phase directory (or
 The evaluator dispatches through a `KIND_TABLE`. Adding a new built-in kind is
 a one-line registration in `gate-predicate-evaluator.cts` — no workflow changes
 required, since the workflow dispatches any `check.predicate` to the same
-`gsd_run check predicate` subcommand.
+`gsd_exec check predicate` subcommand.
 
 ## Related
 

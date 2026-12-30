@@ -1,6 +1,6 @@
 # `gsd capability` Command Reference
 
-> **CLI form:** `gsd capability`
+> **CLI form:** `gsd capability`, and `gsd_exec capability` for `install` and `update` (see [the two launchers](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec))
 > **Canonical ADR:** [ADR-1244](../adr/1244-capability-ecosystem.md)
 > **See also:** [Capability Manifest Reference](capability-manifest.md) · [How to develop a capability](../how-to/develop-a-capability.md) · [The capability trust model](../explanation/capability-trust-model.md)
 
@@ -17,7 +17,7 @@ The `capability` family manages the installation, upgrade, removal, and inspecti
 **Synopsis**
 
 ```
-gsd capability install <spec> [--integrity sha512-<hash>] [--scope global|project] [--yes] [--shared-file <rel>]…
+gsd_exec capability install <spec> [--integrity sha512-<hash>] [--scope global|project] [--yes] [--shared-file <rel>]…
 ```
 
 **Arguments**
@@ -52,7 +52,7 @@ The ledger file (`<scope-root>/.gsd-capabilities.json`, see [Install layout](#in
 **Synopsis**
 
 ```
-gsd capability update [<id> | --all] [--scope global|project] [--yes] [--shared-file <rel>]…
+gsd_exec capability update [<id> | --all] [--scope global|project] [--yes] [--shared-file <rel>]…
 ```
 
 **Arguments**
@@ -129,7 +129,7 @@ gsd capability disable <id> [--config-dir <path>] [--runtime <r>] [--scope <s>]
 
 Marks the capability **inactive** in the runtime activation state — identical to `gsd capability set <id> --off`. A disabled capability stays on disk; it is excluded from the active surface and contributes no hooks, config keys, or loop extension registrations until re-enabled. This toggles the capability-state layer (the runtime config), not the install ledger.
 
-> **Scope: first-party capabilities only.** `<id>` is validated against the **build-time first-party registry** (the generated `capability-registry.cjs`). An installed **third-party overlay** — one added with `gsd capability install …` — is **not** in that registry, so `disable` rejects it with `unknown capability: "<id>"`. Deactivate an installed overlay with [`gsd capability remove <id> --scope <scope>`](#remove) instead.
+> **Scope: first-party capabilities only.** `<id>` is validated against the **build-time first-party registry** (the generated `capability-registry.cjs`). An installed **third-party overlay** — one added with `gsd_exec capability install …` — is **not** in that registry, so `disable` rejects it with `unknown capability: "<id>"`. Deactivate an installed overlay with [`gsd capability remove <id> --scope <scope>`](#remove) instead.
 
 `enable` reverses a disable without re-fetching.
 
@@ -147,7 +147,7 @@ gsd capability enable <id> [--config-dir <path>] [--runtime <r>] [--scope <s>]
 
 Clears the inactive flag for `<id>` in the runtime activation state — identical to `gsd capability set <id> --on`. On the next GSD invocation the capability is included in the active surface again, subject to its `engines.gsd` range (an incompatible capability is still skipped with a warning at load time).
 
-> **Scope: first-party capabilities only.** Like `disable`, `enable` validates `<id>` against the build-time first-party registry and rejects an installed overlay with `unknown capability: "<id>"`. There is no `enable` for an installed overlay — re-install it with [`gsd capability install …`](#install) if it was removed.
+> **Scope: first-party capabilities only.** Like `disable`, `enable` validates `<id>` against the build-time first-party registry and rejects an installed overlay with `unknown capability: "<id>"`. There is no `enable` for an installed overlay — re-install it with [`gsd_exec capability install …`](#install) if it was removed.
 
 ---
 
@@ -232,7 +232,7 @@ Lists capabilities visible to the current session: first-party capabilities (fro
 |---|---|
 | `active` | Present and (for overlays) compatible with the running GSD version and — for project-scope overlays — backed by a user consent record on this machine. |
 | `incompatible` | An overlay whose `engines.gsd` range does not satisfy the current GSD version; skipped with a warning at load time. |
-| `inactive` | A **project-scope** overlay that is present on disk (and may have a committed-looking project ledger) but has **no user consent record on this machine** (#1459). It is *discovered but not activated*: it contributes no surfaces and runs nothing. The accompanying `reason` field explains why. Consent it by re-installing through the lifecycle (`gsd capability install … --scope project`). |
+| `inactive` | A **project-scope** overlay that is present on disk (and may have a committed-looking project ledger) but has **no user consent record on this machine** (#1459). It is *discovered but not activated*: it contributes no surfaces and runs nothing. The accompanying `reason` field explains why. Consent it by re-installing through the lifecycle (`gsd_exec capability install … --scope project`). |
 
 The `reason` field is present on **overlay** rows: `null` for active/incompatible overlays and a short explanation for `inactive` ones. First-party rows omit `reason` (and `scope`/`source`/`status` are always `first-party`/`first-party`/`active`).
 
@@ -296,7 +296,7 @@ The per-source "update available?" matrix (ADR-1244 D6):
 
 | Value | Meaning |
 |---|---|
-| `outdated` | Re-resolving the recorded source would fetch a newer version than the installed one (for an npm range, the latest version **matching the recorded range**). Run `gsd capability update <id>` to upgrade. |
+| `outdated` | Re-resolving the recorded source would fetch a newer version than the installed one (for an npm range, the latest version **matching the recorded range**). Run `gsd_exec capability update <id>` to upgrade. |
 | `current` | The installed version is the latest the recorded source would resolve to (or newer). |
 | `pinned` | The recorded source is pinned to an **immutable** ref (git `#sha:`/`#tag:`, or a bare git `#<ref>` that resolves to a tag) or an exact npm version; `update` re-resolves to the same commit/tag/version, so it can never be `outdated`. A bare git ref that resolves to a **mutable branch** is never `pinned`. |
 | `manual` | The source (a bare tarball URL) cannot be auto-checked; re-install from a new URL to upgrade. |
