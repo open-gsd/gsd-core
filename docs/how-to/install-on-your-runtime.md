@@ -35,6 +35,7 @@ The installed workflows and agents call two launchers, `gsd_run` and `gsd_exec`.
 | Global install in another place, or local install | The absolute path |
 | Local install of Copilot or Antigravity | A path below the repository root, which git finds. A committed install works in each clone. |
 | Pi package and MCP server | The absolute path in the package |
+| Local install with `--relative-includes` or `GSD_RELATIVE_INCLUDES=1`, not Claude Code | A path below the repository root, which git finds |
 
 If you move an install that uses absolute paths, run the installer again.
 

@@ -207,3 +207,12 @@ A shipped shell block calls at most one GSD verb. The extractor of ADR-4909 gets
 5. **A committed record.** Each run adds files to commits, and the record names local paths.
 6. **The ledger inside the record.** Parallel executors would then wait for one lock.
 7. **R10 from the start, limited to files that have moved.** The limit is a second rule that must be removed later. The tests of each part protect its files until then.
+
+## Amendment (2026-12-29): the choice of the install on Claude Code (D7 point 3)
+
+The order is: the `.claude` folder of the project folder, then of the folder with the nearest `.git` above it, then of the main checkout; then the configuration folder of the user; then the plugin.
+
+An install in the first three places counts only when the current user owns that folder and its `.claude/gsd-core/bin/gsd_run`. Another user of the computer can write a folder above the session. Windows has no user IDs, and no owner check.
+
+On macOS and Linux, a folder with `:` in its path cannot stand in `PATH`. The PATH hook then uses the next install.
+

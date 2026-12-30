@@ -55,6 +55,10 @@ The session uses the first install in this list that has the file `gsd-core/bin/
 4. Your configuration folder: `CLAUDE_CONFIG_DIR`, or `~/.claude`.
 5. The plugin.
 
+An install in items 1 to 3 counts only when your user owns that folder and its file `.claude/gsd-core/bin/gsd_run`. Another user of the computer can then not supply `gsd_run` from a folder above your project. Windows has no user IDs, and no owner check. The configuration folder and the plugin have no owner check.
+
+On macOS and Linux, `PATH` cannot hold a folder with `:` in its path. The hook uses the next install.
+
 An install for a different runtime does not count. The folder `gsd-core/bin` of a source checkout does not count.
 
 To see which install the session uses, run this command in the session:

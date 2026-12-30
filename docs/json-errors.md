@@ -274,6 +274,7 @@ text (unstable).
 | `sdk_unknown_command` | Unknown subcommand within a domain (e.g. `gsd-tools intel bogus-sub`) |
 | `sdk_missing_arg` | Required argument omitted by an SDK-level guard |
 | `sdk_fail_fast` | SDK fail-fast policy triggered |
+| `wrong_launcher` | `gsd_run` or `gsd-tools` got a verb of `gsd_exec`, or `gsd_exec` got a verb of `gsd_run`. Nothing runs. The exit code is 2, not 1, from both launchers. The message shows the call to use. |
 
 ### Usage / flag errors
 

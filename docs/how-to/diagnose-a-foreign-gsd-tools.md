@@ -17,8 +17,10 @@ Use it when:
 under the predecessor. Both print success-shaped output, and `.planning/` is gitignored by
 default, so the difference is invisible until the directories are gone.
 
-Shipped workflows never run `gsd-tools` from `PATH`. They call `gsd_run`, which only this
-package publishes (#3129). On Claude Code, the `SessionStart` PATH hook puts the
+Shipped workflows never call `gsd-tools` by name. They call `gsd_run`, which only this
+package publishes (#3129). One lookup is different: when `/gsd-update` finds no `gsd-tools.cjs`
+in the install folders, it uses the path of the `gsd-tools` on `PATH` to read the installed
+version. On Claude Code, the `SessionStart` PATH hook puts the
 `gsd-core/bin` of the install on `PATH`. The sections below confirm your setup.
 
 ## Ask the tool what it is

@@ -28,5 +28,8 @@ ceilings, and each runtime added a branch. Since #7875, `gsd_run` is a plain com
 (ADR-7874 D7). On Claude Code, the `SessionStart` PATH hook puts the `gsd-core/bin` of the
 install on `PATH`.
 
-A shell block that cannot find `gsd_run` stops with a "command not found" error. No block
-falls back to the `gsd-tools` on `PATH`.
+A shell block that cannot find `gsd_run` gets a "command not found" error. A block that would
+then write, or run a command of the project, with a default value stops first, with an `ERROR`
+line. Other blocks can continue with a default value. No block calls `gsd-tools` by name in the
+place of `gsd_run`. One lookup is different: when `/gsd-update` finds no `gsd-tools.cjs` in the
+install folders, it uses the path of the `gsd-tools` on `PATH` to read the installed version.
