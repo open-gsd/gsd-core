@@ -279,12 +279,14 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 4a. **Resolve effective authority** (deterministic — replaces manual `intel.enabled` reasoning):
    ```bash
    : "${GSD_WS?}"
+   command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
    EFFECTIVE_AUTHORITY=$(gsd_run drift-guard authority --raw ${GSD_WS:+--ws=${GSD_WS##* }})
    ```
 4. **Severity & gating** — classify each symbol's verdict using the seam (do not apply the table manually):
    ```bash
    : "${GSD_WS?}"
    # For each symbol, e.g.:
+   command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
    RESULT=$(gsd_run drift-guard severity --status <verdict> --authority "$EFFECTIVE_AUTHORITY" ${GSD_WS:+--ws=${GSD_WS##* }})
    # $RESULT is JSON: {"severity":"…","hardBlock":true|false}
    ```
@@ -308,6 +310,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
    GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+   command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
    DRIFT=$(gsd_run drift-guard phase-status ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}")
    # $DRIFT is JSON: {"verdict":"consistent|lag|drifted|uncheckable","stateStatus":…,"roadmapStatus":…}
    ```

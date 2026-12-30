@@ -29,7 +29,8 @@ ceilings, and each runtime added a branch. Since #7875, `gsd_run` is a plain com
 install on `PATH`.
 
 A shell block that cannot find `gsd_run` or `gsd_exec` gets a "command not found" error. A
-block that could read this as a test result, a state or a passed gate stops first, with an
-`ERROR` line. Some blocks that read a display or tuning setting continue with a default value. No block calls `gsd-tools` by name in the
-place of `gsd_run`. One lookup is different. When `/gsd-update` finds no `gsd-tools.cjs` in the
+block that could read this as a test result, a state, a passed gate or a setting that changes
+the run stops first, with an `ERROR` line. Some blocks that read a display or tuning setting
+continue with a default value. The block that reads `workflow.code_review_point` prints a
+warning and continues. No block calls `gsd-tools` by name in the place of `gsd_run`. One lookup is different. When `/gsd-update` finds no `gsd-tools.cjs` in the
 install folders, it uses the path of the `gsd-tools` on `PATH` to read the installed version.
