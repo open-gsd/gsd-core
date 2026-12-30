@@ -3030,9 +3030,9 @@ With `features.global_learnings: true`, phase completion runs the extraction for
 - REQ-CMDPATH-01: `claude_md_path` defaults to `./.claude/CLAUDE.md` (a valid project-scoped memory location; changed from `./CLAUDE.md` in v1.5 per [#1098](https://github.com/open-gsd/gsd-core/issues/1098) so generated content does not pollute a hand-crafted repo-root `CLAUDE.md`)
 - REQ-CMDPATH-02: Profile generation commands read the path from config and write to the specified location
 - REQ-CMDPATH-03: Relative paths are resolved from the project root
-- REQ-CMDPATH-06: `gsd_run` accepts any `.md` file in the project. A different place needs `gsd_exec`
 - REQ-CMDPATH-04: `generate-claude-md` never overwrites an existing instruction file that lacks GSD section markers (a hand-crafted file) unless `--force` is passed
 - REQ-CMDPATH-05: The generated file states that the text between its `GSD:` start and end marker comments is generated and gets replaced, so project text goes outside them
+- REQ-CMDPATH-06: `gsd_run` accepts an `.md` file of a project with a `.planning` folder. Inside a runtime configuration folder it accepts only the instruction file. A different place needs `gsd_exec`
 
 **Configuration:** `claude_md_path`
 
@@ -3832,7 +3832,7 @@ A `test`-tier prohibition may carry an optional, fail-closed `check` descriptor 
 **Behavior:**
 - `install <spec> [--integrity sha512-…] [--scope global|project] [--yes] [--shared-file <rel>]…` — resolve (copy-only) → verify integrity / SHA pin → `engines.gsd` gate → disclose executable surfaces → consent (`--yes` grants; without it an executable install aborts after printing the disclosure and writes nothing) → validate → extract → record the ledger.
 - `update [<id> | --all] [--scope] [--yes]` — re-resolve the capability's recorded source and upgrade via atomic stage-then-swap; re-consent when the executable set changed; `--all` reports a per-capability outcome and exits non-zero on any partial failure.
-- `remove <id> [--purge-data] [--scope]` — strip the ledger-recorded files + marker-isolated shared edits; first-party capabilities are rejected (use the product uninstaller).
+- `remove <id> [--purge-data] [--scope]` — strip the ledger-recorded files + marker-isolated shared edits; first-party capabilities are rejected (use the product uninstaller). A removal that changes a settings file of the runtime needs `gsd_exec`.
 - `list [--json]` — first-party + installed overlay capabilities (both scopes) as a JSON array.
 - `outdated [--json] [--scope]` — light remote peek of each installed overlay's recorded source (ADR-1244 D6 per-source matrix: git `ls-remote --tags`, npm `view … version` resolving the highest version matching the recorded range, local re-read; tarball → `manual`, registry → `unknown`) reporting `outdated` / `current` / `pinned` / `manual` / `unknown` per capability. A source pinned to an immutable ref (git `#sha:` or `#tag:`, or an exact npm version) is reported `pinned`. A bare git `#<ref>` is classified at the remote: if it resolves exclusively under `refs/tags/` it is an immutable tag → `pinned`; if it resolves to a mutable branch (or is ambiguous) it is `unknown`. Bounded subprocesses (git ≤30s, npm ≤60s) and a failing peek degrades that row to `unknown` without crashing the command. `--json` for machine output, default for a table.
 - `disable | enable <id>` — toggle activation state (equivalent to `gsd capability set <id> --off` / `--on`).

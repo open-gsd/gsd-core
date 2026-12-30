@@ -41,10 +41,11 @@ The build gates, the test gates and `check predicate` run a command, so Claude C
 | ----- | ----------------------------- |
 | `frontmatter set`, `frontmatter merge`, `intel patch-meta`, `prompt-budget --output-prompt` and `--output-metadata`, `review-lane invoke` and `dispatch-step --run-dir`, the `--manifest` of the worktree verbs | the `.planning` folder or the temporary folder |
 | `generate-dev-preferences` (`--output`) | the same, or the project instruction file |
-| `generate-claude-md`, `generate-claude-profile` (`--output`, or `claude_md_path`) | the same, or any `.md` file in the project |
+| `generate-claude-md`, `generate-claude-profile` (`--output`, or `claude_md_path`) | the same, or an `.md` file of a project with a `.planning` folder. Inside a runtime configuration folder, only the instruction file. |
 | `write-profile` (`--output`, `--profile-path`) | the same, or the user profile file in a configuration folder |
 | `worktree create --path`, `worktree worker-record` and `worker-complete --path` | below `.claude/worktrees` of the project, or the temporary folder |
 | `capability set`, `enable`, `disable`, `effort sync`, `restore-custom-files` (`--config-dir`) | a configuration folder that the installer computes, or the temporary folder. `restore-custom-files` does not restore a settings file. |
+| `capability remove` | only files below the folder of the capability. A removal that changes a settings file of the runtime needs `gsd_exec`. |
 | `from-gsd2 --path` | a root whose `.planning` folder is in that root or is a planning store, as for `--cwd`. The command writes fixed names below `<folder>/.planning`. |
 | `commit-docs-guard enable` and `disable`, `worktree set-baseref` | none: use `gsd_exec` |
 
@@ -2818,7 +2819,7 @@ Installing, updating and consenting to capabilities. `<spec>` is a capability so
 | --- | --- |
 | `capability install <spec> [--integrity <sri>] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Install a capability; `--scope` defaults to `global` and `--integrity` is the expected hash of the source. One with executable surfaces needs `--yes`: without it the disclosure is printed, nothing is installed and the exit status is 1. Prints JSON. |
 | `capability update (<id> \| --all) [--scope global\|project] [--yes] [--shared-file <rel>]…` | Update one installed capability, or with `--all` every one in the scope; exactly one of the two is required, and `--scope` defaults to `global`. Prints JSON. |
-| `capability remove <id> [--purge-data] [--scope global\|project]` | Remove an installed capability; its data is kept unless `--purge-data` is given. A first-party capability with no installed copy is refused. `--scope` defaults to `global`. Prints JSON. |
+| `capability remove <id> [--purge-data] [--scope global\|project]` | Remove an installed capability; its data is kept unless `--purge-data` is given. A first-party capability with no installed copy is refused. A ledger that names a place outside the folder of the capability is refused. `gsd_run` refuses a removal that changes a settings file of the runtime. `--scope` defaults to `global`. Prints JSON. |
 | `capability list [--scope global\|project] [--json]` | Print a JSON array of the first-party and installed capabilities. `--json` is accepted and unused. |
 | `capability outdated [--scope global\|project] [--json]` | List every installed capability with its status (`outdated`, `current`, `pinned`, `manual` or `unknown`), as a table, or as JSON with `--json` or `--raw`. Without `--scope`, both scopes. |
 | `capability enable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability on in the runtime surface (`.gsd-surface.json`); with `--runtime`, also write its skill files. `--scope` is read only with `--runtime`. |

@@ -227,3 +227,13 @@ The maintainer took two decisions on 2026-12-29.
 Consequence: a user who gave a free path to `gsd_run`, for example to `write-profile --output`, must use `gsd_exec`.
 
 Known limit: the write limit checks the places that a call names. It is not a sandbox for the programs that `gsd_run` starts: `git` with the hooks of the repository, the reviewer tools of the review lanes, `graphify`, `python3`, the resolver program of an installed capability, and `grep` and `git` for `--replay`.
+
+## Amendment (2026-12-30): narrower places for `gsd_run` (D7 point 6)
+
+A third review found places that the rule of 2026-12-29 left open. These limits apply to `gsd_run` only.
+
+- A `.md` file is permitted only in a project with a `.planning` folder. A global runtime configuration folder is no such project. Inside a runtime configuration folder, only the instruction file is permitted.
+- A configuration folder of a project must stay in the project. A link below a configuration folder must not lead out of it.
+- A temporary folder does not cover the files of a home folder below it.
+- A `.planning` link that git tracks is refused.
+- `capability remove` deletes only below the folder of the capability. A removal that changes a settings file needs `gsd_exec`.
