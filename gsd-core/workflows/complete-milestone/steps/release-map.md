@@ -6,7 +6,7 @@ This file is read twice: Part 1 from `archive_milestone`, Part 2 from `push_rele
 
 Text mode: when `TEXT_MODE` is active, replace every `AskUserQuestion` with a numbered plain-text list.
 
-Set `RELEASE_MAP_DIR` to the working directory for the two JSON files: `RELEASE_MAP_DIR="[project_root]/.planning/tmp/gsd-release-map-v[X.Y]"`, created with `mkdir -p "$RELEASE_MAP_DIR"`. `[project_root]` is `project_root` from the init JSON, an absolute path. The map file is `"$RELEASE_MAP_DIR/release-map.json"`. Shell state does not persist between commands, so re-derive these paths in every command that uses them. If the flow stops before `milestone complete` (Cancel or an abort, at any step), first run `rm -rf "$RELEASE_MAP_DIR"`. Write both JSON files with the Write tool. Do not build them with `echo`, a heredoc or shell interpolation of the answers.
+Set `RELEASE_MAP_DIR` to the working directory for the two JSON files: `RELEASE_MAP_DIR='[project_root]/.planning/tmp/gsd-release-map-v[X.Y]'`, created with `mkdir -p "$RELEASE_MAP_DIR"`. `[project_root]` is `project_root` from the init JSON, an absolute path. Keep the single quotes and write each `'` of the path as `'\''`. The map file is `"$RELEASE_MAP_DIR/release-map.json"`. Shell state does not persist between commands, so re-derive these paths in every command that uses them. If the flow stops before `milestone complete` (Cancel or an abort, at any step), first run `rm -rf "$RELEASE_MAP_DIR"`. Write both JSON files with the Write tool. Do not build them with `echo`, a heredoc or shell interpolation of the answers.
 
 ## Part 1 — Collect, preflight, confirm, tag (runs inside `archive_milestone`, before `milestone complete`)
 
@@ -63,7 +63,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    gsd_run query milestone release-tags ${GSD_WS:+--ws=${GSD_WS##* }} --map "$RELEASE_MAP_DIR/tags.json"
    ```
 
-   If the command exits non-zero, report every repository's status and the `created` list (`repo:tag` pairs already written). Stop before `milestone complete`; running the same command again is safe, it retries only what failed and reports tags already written as `already_tagged`. Tags are placed on commits that already exist in each repository, so merge or squash a repository's release branch before running this flow if the tag must sit on the merged commit.
+   If the command exits non-zero, report every repository's status and the `created` list (`repo:tag` pairs already written). Stop before `milestone complete` and keep the map files for the next try. Running the same command again is safe, it retries only what failed and reports tags already written as `already_tagged`. Tags are placed on commits that already exist in each repository, so merge or squash a repository's release branch before running this flow if the tag must sit on the merged commit.
 
 6. **Record the outcome in the map.** Rewrite `release-map.json` so each `create` entry's `tag` is that repository's `status` from the result (`created` or `already_tagged`); leave `skipped` and `none` as they are. Valid `status` values are `released`, `deployed`, `unreleased`; valid `tag` values are `created`, `already_tagged`, `skipped`, `none`.
 
