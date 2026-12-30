@@ -248,7 +248,7 @@ import {
   readStateBlockers,
   resolveStateSection,
   stateSectionName,
-  stateParentLevel,
+  resolveStateParent,
   isStateSectionTarget,
   stripPlaceholderLines,
   scaffoldStateListSection,
@@ -7425,10 +7425,8 @@ function stateDeclaredSpanUnits(
     for (const [key, unit] of units) {
       if (span !== null && unit.level > 0 && unit.offset >= span.start && unit.offset < span.end) covered.push(key);
     }
-    if (absentBefore === null || 'kind' in target || target.within === undefined) continue;
-    const parent = { heading: target.within, level: stateParentLevel(target) };
-    if (resolveStateSection(absentBefore, parent) !== null) continue;
-    const created = resolveStateSection(body, parent);
+    if (absentBefore === null || resolveStateParent(absentBefore, target) !== null) continue;
+    const created = resolveStateParent(body, target);
     for (const [key, unit] of units) {
       if (created !== null && unit.level > 0 && unit.offset === created.start && unit.text === '') covered.push(key);
     }
