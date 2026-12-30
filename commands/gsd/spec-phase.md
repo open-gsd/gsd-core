@@ -45,7 +45,7 @@ Clarify phase requirements through structured Socratic questioning with quantita
 Phase number: the `<arguments>` block (required).
 
 **Flags:**
-- `--auto`: Skip interactive questions; Claude selects recommended defaults and writes `SPEC.md`.
+- `--auto`: Skip interactive questions. Claude selects recommended defaults and writes `SPEC.md`.
 - `--text`: Use plain-text numbered lists instead of TUI menus (required for `/rc` remote sessions).
 
 Context files are resolved in the workflow using `init phase-op`.

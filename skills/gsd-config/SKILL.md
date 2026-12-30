@@ -49,7 +49,7 @@ Parse the first token of the `<arguments>` block:
 - If it is `--advanced`: strip the flag and execute the `settings-advanced` workflow.
 - If it is `--integrations`: strip the flag and execute the `settings-integrations` workflow.
 - If it starts with `--profile`: extract the profile name (the remainder after `--profile`), then:
-  1. Verify that `gsd-tools` is on `PATH` via `command -v gsd-tools`; if absent, emit the install hint `Install GSD via 'npm i -g @opengsd/gsd-core'` and stop.
+  1. Verify that `gsd-tools` is on `PATH` via `command -v gsd-tools`. If absent, emit the install hint `Install GSD via 'npm i -g @opengsd/gsd-core'` and stop.
   2. Run `gsd_run query config-set-model-profile <profile-name> --raw` and display the output verbatim.
 - Otherwise: execute the `settings` workflow (no argument needed).
 </context>

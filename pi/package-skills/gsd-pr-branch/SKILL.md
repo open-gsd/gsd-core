@@ -16,7 +16,7 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 
 <objective>
 Create a clean branch suitable for pull requests by filtering out `.planning/` commits
-from the current branch so reviewers see only code changes rather than GSD planning artifacts.
+from the current branch. Reviewers then see only code changes rather than GSD planning artifacts.
 
 This prevents PR diffs from being cluttered with `PLAN.md`, `SUMMARY.md`, and `STATE.md`
 changes that are unrelated to code review.

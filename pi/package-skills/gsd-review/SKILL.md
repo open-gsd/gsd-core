@@ -40,8 +40,8 @@ Phase number: extracted from the `<arguments>` block (required).
 - `--cycle-summary` — Not a reviewer. End the run with the machine-readable counters `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` followed by the `## Current HIGH Concerns` and `## Current Actionable Non-HIGH Concerns` sections. Callers that drive review and replanning themselves read the same counts that the convergence loop uses. This output is absent when no review ran.
 
 **No flags:** If `review.default_reviewers` is set, review with only those configured
-reviewers that are detected; otherwise, review with all available CLIs. Configured
-`review.reviewer_instances` names may appear in `review.default_reviewers`; each runs as an
+reviewers that are detected. Otherwise, review with all available CLIs. Configured
+`review.reviewer_instances` names may appear in `review.default_reviewers`. Each runs as an
 independent reviewer identity backed by its configured adapter and model (see
 `docs/CONFIGURATION.md`). Instance names are not valid as flags.
 </context>

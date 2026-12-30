@@ -22,7 +22,7 @@ Check project progress, summarize recent and upcoming work, and route to the nex
 Available modes:
 - **default**: Display a progress report and route to the next action (execute or plan), providing situational awareness before continuing work.
 - **--next**: Automatically advance to the next logical step without manual route selection. Reads `STATE.md`, `ROADMAP.md`, and phase directories. Supports `--force` to bypass safety gates.
-- **--do "task description"**: Analyze freeform natural language and dispatch to the most appropriate GSD command. It never performs the work itself; instead, it matches intent, confirms with the user, and hands off.
+- **--do "task description"**: Analyze freeform natural language and dispatch to the most appropriate GSD command. It never performs the work itself. Instead, it matches intent, confirms with the user, and hands off.
 - **--forensic**: Append a six-check integrity audit after the standard progress report.
 </objective>
 

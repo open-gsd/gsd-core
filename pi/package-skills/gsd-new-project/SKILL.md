@@ -32,7 +32,7 @@ Initialize a new project through a unified flow: questioning, optional research,
 - `{planning_root}/ROADMAP.md` — phase structure
 - `{planning_root}/STATE.md` — project memory
 
-**After this command:** Run `/skill:gsd-discuss-phase 1` to clarify the approach (or `/skill:gsd-plan-phase 1` to plan directly); then `/skill:gsd-execute-phase 1` to execute.
+**After this command:** Run `/skill:gsd-discuss-phase 1` to clarify the approach (or `/skill:gsd-plan-phase 1` to plan directly). Then run `/skill:gsd-execute-phase 1` to execute.
 </objective>
 
 <execution_context>
