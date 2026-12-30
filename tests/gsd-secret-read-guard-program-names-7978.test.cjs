@@ -267,3 +267,69 @@ describe('#7978 a name that echo or printf prints into an operand', () => {
   ];
   for (const cmd of OTHER) test(`allowed: ${cmd}`, () => allowed(cmd));
 });
+
+describe('#7978 the printed text of a span reaches every command that gets the word', () => {
+  const PASSED_ON = [
+    'eval cat $(echo .env)', 'bash -c "cat $(echo .env)"', "bash -c 'cat $(echo .env)'", 'echo x | xargs dd if=$(echo .env)',
+    'find . -maxdepth 0 -exec dd if=$(echo .env) \\;', 'echo x | xargs curl -d@$(echo .env)', 'cat $(echo .env)$(true)',
+    'cat $(true)$(echo .env)', 'cat .env$(true)', 'cat {$(echo .env),x}', '{ cat $(echo .env); }',
+    'cat $(echo .e)$(echo nv)', 'cat `echo .env`', 'bash -c "cat .env"', 'cat <<EOF\n$(cat $(echo .env))\nEOF',
+  ];
+  for (const cmd of PASSED_ON) test(`denied: ${cmd}`, () => denied(cmd));
+
+  const PLAIN = [
+    'bash -c "echo $(echo .env)"', "cat <<'EOF'\n$(echo .env)\nEOF", "echo '$(cat $(echo .env))'", 'true # $(echo .env) cat',
+    'eval cat $(echo README.md)',
+  ];
+  for (const cmd of PLAIN) test(`allowed: ${cmd}`, () => allowed(cmd));
+});
+
+describe('#7978 a span that does not render takes the secret name its echo or printf is given', () => {
+  const NAMED = [
+    'cat "$(echo .env && true)"', 'cat $(true; echo .env)', 'cat $([ -f x ] && echo .env)', 'paste $(echo .env; true)',
+    'file -f $(echo .env; true)', 'gh api x -F k=@$(echo .env; true)', 'curl -T $(echo .env; true) x',
+    'cat $(if true; then echo .env; fi)', 'tail -n "$(if [ -f .env ]; then echo 5; else echo 9; fi)" app.log',
+  ];
+  for (const cmd of NAMED) test(`denied: ${cmd}`, () => denied(cmd));
+
+  const EXISTENCE = [
+    'cat "config/$([ -f .env ] && echo prod || echo dev).yml"', 'cp "$(test -e .env && echo a || echo b)" out',
+  ];
+  for (const cmd of EXISTENCE) test(`allowed: ${cmd}`, () => allowed(cmd));
+});
+
+describe('#7978 the words xargs reads fill the options of file, dd and gh', () => {
+  const FILLED = [
+    "printf -- '-f,.env' | xargs -d, file", 'echo -f.env | xargs -a /dev/stdin file', 'xargs file <<< "-f.env $X"',
+    'xargs file <<EOF\n-f.env $X\nEOF',
+  ];
+  for (const cmd of FILLED) test(`denied: ${cmd}`, () => denied(cmd));
+
+  test('a replace string repeated in one operand is charged before it is filled', () => {
+    denied(`echo ${'a'.repeat(4000)} | xargs -I{} file ${'{}'.repeat(8000)}`);
+  });
+});
+
+describe('#7978 property: a printed span has the verdict of the printed text in plain form', () => {
+  // `%` is the word; the second value says whether the template takes a double-quoted word.
+  const COMMANDS = [
+    ['cat %', true], ['dd if=%', true], ['eval cat %', true], ['bash -c "cat %"', false], ["sh -c 'cat %'", true],
+    ['echo x | xargs dd if=%', true], ['find . -maxdepth 0 -exec dd if=% \\;', true], ['{ cat %; }', true],
+    ['curl -d@% x', true], ['file -f %', true], ['gh api x -F k=@%', true], ['cp % out', true], ['ls %', true],
+  ];
+  const VALUES = ['.env', 'README.md', 'config/.env', '.env.example'];
+  const PRINTERS = [(v) => `echo ${v}`, (v) => `printf %s ${v}`, (v) => `printf '%s\\n' ${v}`];
+
+  test('spelling the word as a span does not change the verdict', () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...COMMANDS), fc.constantFrom(...VALUES), fc.constantFrom(...PRINTERS), fc.boolean(), fc.boolean(),
+        ([template, quotable], value, printer, quoted, backquoted) => {
+          const span = backquoted && !template.includes('"') ? `\`${printer(value)}\`` : `$(${printer(value)})`;
+          const word = (text) => (quoted && quotable ? `"${text}"` : text);
+          const cmd = template.replace('%', () => word(span));
+          assert.equal(verdictOf(cmd), verdictOf(template.replace('%', () => word(value))), cmd);
+        }),
+      { seed: 7978, numRuns: 200 },
+    );
+  });
+});
