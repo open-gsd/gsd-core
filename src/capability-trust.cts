@@ -352,6 +352,16 @@ interface TaskResolverSurface {
 }
 
 /**
+ * #7971: the declared `activationKey`, and the declared `config` entry of each key that it, a `when`
+ * or a `pointFrom` of a gate command names. A value that the user sets is not part of it.
+ */
+interface ActivationSurface {
+  activationKey?: unknown;
+  /** Key to the whole declared entry: the signature binds its default and each other field. */
+  config: Record<string, unknown>;
+}
+
+/**
  * ADR-2363 D3 (#3248): an INSTRUCTION surface — an artifact whose body is copied verbatim into the
  * user's agent instruction context. Peer to the executable-surface classes, and deliberately
  * NOT one of them: a skill body does not execute code, it instructs the thing that does.
@@ -387,6 +397,8 @@ interface Disclosure {
   gateCommands: GateCommandSurface[];
   /** #7971: the task content resolver — 0 or 1 entries. */
   taskResolvers: TaskResolverSurface[];
+  /** #7971: what the manifest says about when they run. Absent when it says nothing. */
+  activation?: ActivationSurface;
   /**
    * ADR-2363 D5 (#3248): the skills this capability contributes to the agent's instruction context
    * (agents are excluded — see the module header). A disclosed class that is deliberately NOT
@@ -1100,6 +1112,32 @@ function collectTaskResolverSurfaces(manifest: CapabilityManifest): TaskResolver
 }
 
 /**
+ * #7971: collect what the manifest says about when its gate commands and task content resolver run.
+ * The run reads a `when`, a `pointFrom` and an `activationKey` as the exact name of one `config`
+ * entry (`resolveConfigKey`, capability-activation.cts), so the same exact name is looked up here.
+ * Undefined when the manifest has no such surface, or says nothing. Total.
+ */
+function collectActivationSurface(
+  manifest: CapabilityManifest,
+  gates: GateCommandSurface[],
+  resolvers: TaskResolverSurface[],
+): ActivationSurface | undefined {
+  if (gates.length === 0 && resolvers.length === 0) return undefined;
+  return safeCollect<ActivationSurface | undefined>(() => {
+    const activationKey = manifest['activationKey'];
+    const declared = manifest['config'] as Record<string, unknown> | null | undefined;
+    const names = [activationKey, ...gates.flatMap((g) => [g.when, g.residual['pointFrom']])];
+    const config: Record<string, unknown> = {};
+    for (const name of names) {
+      if (typeof name !== 'string' || name === '__proto__' || typeof declared !== 'object' || declared === null) continue;
+      if (Object.prototype.hasOwnProperty.call(declared, name)) config[name] = declared[name];
+    }
+    if (activationKey === undefined && Object.keys(config).length === 0) return undefined;
+    return activationKey === undefined ? { config } : { activationKey, config };
+  }, undefined);
+}
+
+/**
  * Enumerate every executable surface a capability manifest declares.
  *
  * Recognizes the executable surface kinds a capability can ship:
@@ -1153,6 +1191,7 @@ function discloseExecutableSurfaces(
   );
   const gateCommands = safeCollect(() => collectGateCommandSurfaces(manifest), [] as GateCommandSurface[]);
   const taskResolvers = safeCollect(() => collectTaskResolverSurfaces(manifest), [] as TaskResolverSurface[]);
+  const activation = collectActivationSurface(manifest, gateCommands, taskResolvers);
   const instructionSurfaces = safeCollect(
     () => collectInstructionSurfaces(manifest),
     [] as InstructionSurface[],
@@ -1165,7 +1204,7 @@ function discloseExecutableSurfaces(
     || gateCommands.length > 0 || taskResolvers.length > 0;
   return {
     hooks, commandModules, mcpServers, reviewerLanes, gateCommands, taskResolvers,
-    instructionSurfaces, hasExecutable, missingArtifacts,
+    instructionSurfaces, hasExecutable, missingArtifacts, ...(activation ? { activation } : {}),
   };
 }
 
@@ -1569,7 +1608,9 @@ function disclosureSignature(d: Disclosure): string {
   const resolvers = (d.taskResolvers || [])
     .map((r) => stableJson(['resolver', r.trackerPrefix, r.invoke, r.residual]))
     .sort();
-  if (gates.length > 0 || resolvers.length > 0) parts.push({ gates, resolvers });
+  if (gates.length > 0 || resolvers.length > 0) {
+    parts.push({ gates, resolvers, ...(d.activation ? { activation: stableJson(d.activation) } : {}) });
+  }
   return JSON.stringify(parts);
 }
 
@@ -1737,6 +1778,14 @@ function otherFieldLines(fields: Record<string, unknown> | undefined, prefix = '
   return Object.entries(fields || {}).map(
     ([k, v]) => `        other field ${renderArgumentText(prefix + k)}: ${renderArgumentText(v)}`,
   );
+}
+
+/** #7971: `<key> (default: <value>)` for a key that the manifest names. */
+function renderActivationKey(activation: ActivationSurface, key: string, suffix = ''): string {
+  const entry = Object.prototype.hasOwnProperty.call(activation.config, key)
+    ? activation.config[key] as Record<string, unknown> | null | undefined
+    : undefined;
+  return `${renderGateLabel(key, PLAIN_GATE_WHEN_RE)}${suffix} (default: ${renderDeclared(entry?.['default'])})`;
 }
 
 /** #7971: `<program> <args>`; `missing` stands for an absent program. */
@@ -2100,6 +2149,8 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
   }
   // #7971: a caller-built disclosure may carry neither field.
   const gateCommands = disclosure.gateCommands || [];
+  const activation = disclosure.activation || { config: {} };
+  const activationKey = typeof activation.activationKey === 'string' ? activation.activationKey : '';
   if (gateCommands.length > 0) {
     lines.push(`  gate commands (${gateCommands.length}): run in a shell at a loop point`);
     for (const g of gateCommands) {
@@ -2109,6 +2160,14 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       lines.push(`    - ${point}${when} -> ${command}`);
       lines.push(`        blocking: ${renderDeclared(g.blocking)}`);
       lines.push(`        onError: ${renderDeclared(g.onError)}`);
+      if (activationKey) lines.push(`        runs when: ${renderActivationKey(activation, activationKey)}`);
+      if (Object.prototype.hasOwnProperty.call(activation.config, g.when)) {
+        lines.push(`        runs when: ${renderActivationKey(activation, g.when)}`);
+      }
+      const pointFrom = g.residual?.['pointFrom'];
+      if (typeof pointFrom === 'string' && Object.prototype.hasOwnProperty.call(activation.config, pointFrom)) {
+        lines.push(`        runs when: ${renderActivationKey(activation, pointFrom, ` is ${point}`)}`);
+      }
       const predicate = g.predicate || {};
       if (predicate['timeout'] !== undefined) lines.push(`        timeout: ${renderDeclared(predicate['timeout'])}`);
       lines.push(
@@ -2124,6 +2183,8 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
     for (const r of taskResolvers) {
       const prefix = r.trackerPrefix ? renderValueForPrompt(r.trackerPrefix) : '(trackerPrefix?)';
       lines.push(`    - ${prefix} -> ${renderCommandLine(r.binary, r.rawArgs, '(no binary declared)')}`);
+      // The task content resolver does not read the key: the line gives the declared setting only.
+      if (activationKey) lines.push(`        activationKey: ${renderActivationKey(activation, activationKey)}`);
       const invoke = r.invoke || {};
       if (invoke['timeoutMs'] !== undefined) lines.push(`        timeoutMs: ${renderDeclared(invoke['timeoutMs'])}`);
       lines.push(
