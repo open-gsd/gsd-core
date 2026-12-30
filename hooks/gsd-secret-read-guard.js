@@ -5772,7 +5772,6 @@ const CURL_WORD_LAUNCHERS = new Map([
     // process, scheduling, privilege and namespace runners
     'watch', 'ionice', 'taskset', 'chrt', 'flock', 'nsenter', 'unshare', 'chroot',
     'runuser', 'setpriv', 'pkexec', 'run0', 'gosu', 'su-exec', 'systemd-run',
-
     'systemd-inhibit', 'systemd-nspawn', 'bwrap', 'flatpak-spawn', 'prlimit',
     'numactl', 'cpulimit', 'setarch', 'arch', 'caffeinate', 'sandbox-exec', 'chpst',
     'tini', 'dumb-init', 'faketime', 'eatmydata', 'unbuffer', 'chronic',
@@ -5932,7 +5931,7 @@ function launcherRunsSearch(key, words, from, to) {
   } else if (!COMMAND_FIRST_LAUNCHERS.has(key)) {
     return false;
   }
-  if (at >= to || !SEARCH_TOOLS.has(words[at].text)) return false;
+  if (at >= to || !SEARCH_TOOLS.has(canonicalName(words[at].text.replace(/\.exe$/i, '')))) return false;
   return key !== 'watch' || !words.slice(at + 1, to).some((w) => /[;&|<>(){}$`\n]/.test(w.text));
 }
 
