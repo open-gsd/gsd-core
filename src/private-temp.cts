@@ -132,10 +132,17 @@ function ownFileState(file: string): 'absent' | 'own' | 'other' {
   return st.isFile() && st.uid === uid ? 'own' : 'other';
 }
 
+/** Whether lstat shows a real folder of `uid` at `dir`, whatever its mode. */
+function isOwnFolder(dir: string, uid: number): boolean {
+  const st = lstatOrNull(dir);
+  return st !== null && st.isDirectory() && st.uid === uid;
+}
+
 /**
  * Why a file of the current user at `<name>-<uid>/<sub>/<file>` or
  * `<name>/<sub>/<file>` below the temporary directory is refused, or null. With
- * no such file there is nothing to refuse: what another user made gives null.
+ * no such file there is nothing to refuse. A file behind a link, or in a folder
+ * of another user, is no such file.
  */
 function ownFileRefusal(name: string, sub: string, file: string): string | null {
   const uid = currentUid();
@@ -143,7 +150,7 @@ function ownFileRefusal(name: string, sub: string, file: string): string | null 
   const tmp = os.tmpdir();
   for (const base of [path.join(tmp, `${name}-${uid}`), path.join(tmp, name)]) {
     const dir = path.join(base, sub);
-    if (ownFileState(path.join(dir, file)) !== 'own') continue;
+    if (!isOwnFolder(base, uid) || !isOwnFolder(dir, uid) || ownFileState(path.join(dir, file)) !== 'own') continue;
     if (entriesCanBeReplaced(tmp)) return unusableTmpMessage(tmp);
     const refused = [base, dir].find((folder) => !isPrivate(folder, uid));
     if (refused !== undefined) return unusableFolderMessage([refused]);
