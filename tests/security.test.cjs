@@ -28,6 +28,7 @@ const {
   assertWithinRoot,
   tryWithinRoot,
   PathAcceptance,
+  validatePlanNumber,
 } = require('../gsd-core/bin/lib/security.cjs');
 
 // ─── Path Traversal Prevention ──────────────────────────────────────────────
@@ -715,6 +716,36 @@ describe('safeJsonParse', () => {
   test('uses custom label in errors', () => {
     const result = safeJsonParse('bad', { label: '--fields arg' });
     assert.ok(result.error.includes('--fields arg'));
+  });
+});
+
+// ─── Plan Number Validation (#7951) ─────────────────────────────────────────
+
+describe('validatePlanNumber', () => {
+  test('limits of the plan number', () => {
+    const ofLength = (n) => `1-${'a'.repeat(n - 2)}`;
+    assert.equal(validatePlanNumber(ofLength(99)).valid, true, 'length limit-1');
+    assert.equal(validatePlanNumber(ofLength(100)).valid, true, 'length limit');
+    assert.equal(validatePlanNumber(ofLength(101)).valid, false, 'length limit+1');
+    assert.equal(validatePlanNumber('1234').valid, true, '4 digits');
+    assert.equal(validatePlanNumber('12345').valid, false, '5 digits');
+    assert.equal(validatePlanNumber('1.123').valid, true, '3 decimal digits');
+    assert.equal(validatePlanNumber('1.1234').valid, false, '4 decimal digits');
+  });
+
+  test('an accepted value is one safe path segment', () => {
+    const root = path.resolve('/gsd-root-anchor-plan');
+    const candidate = fc.oneof(
+      fc.string(),
+      fc.stringMatching(/^\d{1,4}[A-Za-z]?(\.\d{1,3}){0,3}(-[A-Za-z0-9]{1,8}){0,3}$/),
+    );
+    fc.assert(fc.property(candidate, (value) => {
+      if (!validatePlanNumber(value).valid) return;
+      const name = `01-${value}-PLAN.md`;
+      assert.doesNotMatch(value, /[/\\\r\n\0]/);
+      assert.equal(path.basename(name), name);
+      assert.equal(tryWithinRoot(name, root), path.join(root, name));
+    }));
   });
 });
 

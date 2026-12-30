@@ -189,3 +189,63 @@ describe('template fill command', () => {
     assert.ok(out.path.includes('01-03-PLAN.md'), `Expected plan 03 in path, got ${out.path}`);
   });
 });
+
+// ─── template fill --plan (#7951) ─────────────────────────────────────────────
+
+describe('template fill --plan value', () => {
+  let tmpDir;
+  let phaseDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+    phaseDir = path.join(tmpDir, '.planning', 'phases', '01-setup');
+    fs.mkdirSync(phaseDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function fill(type, plan, phase = '1') {
+    const planArgs = plan === undefined ? [] : ['--plan', plan];
+    return runGsdTools(['--json-errors', 'template', 'fill', type, '--phase', phase, ...planArgs], tmpDir);
+  }
+
+  function assertRefused(type, plan, phase) {
+    const before = fs.readdirSync(phaseDir);
+    const result = fill(type, plan, phase);
+    const label = `${type} --plan ${JSON.stringify(plan)}`;
+    assert.equal(result.exitCode, 1, `${label}: ${result.output}`);
+    assert.equal(JSON.parse(result.error).reason, 'usage', label);
+    assert.deepEqual(fs.readdirSync(phaseDir), before, label);
+  }
+
+  test('refuses a value with a separator', () => {
+    assertRefused('plan', 'a/b');
+  });
+
+  test('refuses each value that is not a plan number, for each type', () => {
+    const values = ['..', '../x', 'a\\b', path.join(tmpDir, 'x'), ' 1', '1 ', 'abc', '1\n', '01_x', '-1'];
+    for (const type of ['summary', 'plan', 'verification']) {
+      for (const value of values) assertRefused(type, value);
+    }
+  });
+
+  test('keeps each supported form', () => {
+    const forms = [
+      [undefined, '01'], ['', '01'], ['1', '01'], ['01', '01'], ['03', '03'], ['0', '00'],
+      ['100', '100'], ['12A', '12A'], ['01.1', '01.1'], ['02-hardening', '02-hardening'],
+    ];
+    for (const [value, planNum] of forms) {
+      const expected = `.planning/phases/01-setup/01-${planNum}-PLAN.md`;
+      const result = fill('plan', value);
+      assert.equal(result.exitCode, 0, `--plan ${JSON.stringify(value)}: ${result.error}`);
+      assert.equal(JSON.parse(result.output).path, expected);
+      fs.unlinkSync(path.join(tmpDir, expected));
+    }
+  });
+
+  test('the plan check comes first', () => {
+    assertRefused('plan', 'a/b', '99');
+  });
+});
