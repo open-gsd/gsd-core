@@ -616,6 +616,70 @@ test('reconcile: an AGED staging orphan is swept, a FRESH one (possible in-fligh
   assert.ok(fs.existsSync(fresh), 'fresh staging not deleted');
 });
 
+const agedTime = () => new Date(Date.now() - 30 * 60 * 1000);
+
+/** Each entry below `dir` with its content, so that two calls compare as "unchanged". */
+function treeOf(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((e) => [e.name, e.isDirectory() ? treeOf(path.join(dir, e.name)) : fs.readFileSync(path.join(dir, e.name), 'utf8')]);
+}
+
+/** A folder of the test with entries that are old enough for each sweep of reconcile. */
+function agedOutside(below) {
+  const outside = runtime();
+  for (const name of ['old-entry', 'c.upgrading-1-1', 'c.discard-1-1-ab']) {
+    const entry = path.join(outside, ...below, name);
+    fs.mkdirSync(entry, { recursive: true });
+    fs.writeFileSync(path.join(entry, 'keep.txt'), 'keep', 'utf8');
+    fs.utimesSync(entry, agedTime(), agedTime());
+  }
+  return outside;
+}
+
+for (const { linked, below } of [
+  { linked: ['.gsd'], below: ['capabilities', '.staging'] },
+  { linked: ['.gsd', 'capabilities'], below: ['.staging'] },
+  { linked: ['.gsd', 'capabilities', '.staging'], below: [] },
+]) {
+  test(`reconcile: a link at ${linked.join('/')} is not swept through, and a warning names it`, () => {
+    const dir = runtime();
+    const outside = agedOutside(below);
+    const link = path.join(dir, ...linked);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(outside, link, 'junction');
+    const before = treeOf(outside);
+
+    const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
+
+    assert.deepStrictEqual(treeOf(outside), before);
+    assert.deepStrictEqual(report.orphansRemoved, []);
+    assert.deepStrictEqual(report.rolledForward, []);
+    assert.strictEqual(report.warnings.length, 1);
+    assert.ok(report.warnings[0].includes(link), report.warnings[0]);
+  });
+}
+
+test('reconcile: an old link inside a real .staging is unlinked and never followed', () => {
+  const dir = runtime();
+  const outside = runtime();
+  fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep', 'utf8');
+  const stagingRoot = path.join(dir, '.gsd', 'capabilities', '.staging');
+  const fresh = path.join(stagingRoot, 'fresh-2');
+  fs.mkdirSync(fresh, { recursive: true });
+  const link = path.join(stagingRoot, 'link-1');
+  fs.symlinkSync(outside, link, 'junction');
+  fs.lutimesSync(link, agedTime(), agedTime());
+  const before = treeOf(outside);
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
+
+  assert.deepStrictEqual(report.orphansRemoved, ['link-1']);
+  assert.strictEqual(fs.lstatSync(link, { throwIfNoEntry: false }), undefined);
+  assert.ok(fs.existsSync(fresh), 'fresh staging not deleted');
+  assert.deepStrictEqual(treeOf(outside), before);
+});
+
 test('reconcile H1: a crashed FRESH install (intent kind=install) is rolled back — dir, edits, and entry removed', () => {
   const dir = runtime();
   // Simulate: install promoted the dir + wrote a hook into settings.json, then crashed before commit.
