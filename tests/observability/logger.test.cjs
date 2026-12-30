@@ -546,15 +546,15 @@ describe('resolveDispatchLogger — config audit.enabled opt-in gate (#4975)', (
   });
 });
 
-// ─── #7891: the trail stays out of git, and is never written through a link ───
+// ─── #7891: the trail stays out of git ────────────────────────────────────────
+// The cases that need a file system link or a FIFO are in logger.platform.test.cjs.
 
-describe('audit trail file: git exclusion and symbolic links (#7891)', () => {
-  const { createCanonicalTempDir, createTempGitProject, runGsdTools, runGsdToolsCaptured } = require('../helpers.cjs');
+describe('audit trail file: git exclusion (#7891)', () => {
+  const { createTempDir, createTempGitProject, runGsdTools, runGsdToolsCaptured } = require('../helpers.cjs');
   const { gitOrThrow } = require('../helpers/git-fixture.cjs');
 
   const TRAIL = '.gsd-trace.jsonl';
   const AUDIT_ON = JSON.stringify({ audit: { enabled: true } });
-  const SKIP_WITHOUT_SYMLINKS = process.platform === 'win32' ? 'symlink creation needs privilege on Windows' : false;
 
   let savedEnv;
   let dirs;
@@ -628,19 +628,85 @@ describe('audit trail file: git exclusion and symbolic links (#7891)', () => {
     assert.equal(stagedByAddOfPlanning(project).includes(`.planning/${TRAIL}`), false);
   });
 
-  test('outside a git repository the trail is written and nothing is printed on stderr', () => {
-    const project = track(createCanonicalTempDir('gsd-7891-nogit-'));
-    auditOn(path.join(project, '.planning'));
+  const readTrail = (dir) => fs.readFileSync(trailOf(dir), 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+  const SECRET = 'hunter2';
+  const runWithSecret = (dir) => runGsdToolsCaptured(['state', 'get', SECRET], dir, { GSD_AUDIT_ARGS: '1' });
+  const warnings = (result) => result.stderr.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+  const warning = (message) => ({ level: 'warn', source: 'DispatchLogger', message });
+  const NOT_IGNORED = 'audit record written without args: git does not ignore the audit file (a .gitignore rule or a tracked copy)';
+  const NO_ANSWER = 'audit record written without args: git could not say whether it ignores the audit file';
 
-    const result = runGsdToolsCaptured(['phases', 'list'], project, { GSD_AUDIT_ARGS: '1' });
+  function assertRecordWithoutArgs(project, result, message) {
+    assert.deepEqual(warnings(result), [warning(message)]);
+    assert.equal(readTrail(project).length >= 1, true);
+    assert.equal('args' in readTrail(project).at(-1), false);
+    assert.equal(fs.readFileSync(trailOf(project), 'utf8').includes(SECRET), false);
+  }
+
+  test('a normal project keeps args in the record', () => {
+    const project = gitProject();
+
+    const result = runWithSecret(project);
 
     assert.equal(result.stderr, '');
-    assert.equal(fs.readFileSync(trailOf(project), 'utf8').split(/\r?\n/).filter(Boolean).length, 1);
+    assert.deepEqual(readTrail(project).map((event) => event.args), [[SECRET]]);
+  });
+
+  test('a .gitignore rule that takes .planning/ back leaves args out of the record', () => {
+    const project = gitProject();
+    fs.writeFileSync(path.join(project, '.gitignore'), '!.planning/**\n');
+
+    const result = runWithSecret(project);
+
+    assertRecordWithoutArgs(project, result, NOT_IGNORED);
+  });
+
+  test('a trail that git tracks receives no args', () => {
+    const project = gitProject();
+    fs.writeFileSync(trailOf(project), '{}\n');
+    gitOrThrow(['add', '-f', `.planning/${TRAIL}`], { cwd: project });
+
+    const result = runWithSecret(project);
+
+    assertRecordWithoutArgs(project, result, NOT_IGNORED);
+  });
+
+  test('a repository where git fails receives no args', () => {
+    const project = gitProject();
+    fs.writeFileSync(path.join(project, '.git', 'config'), '[');
+
+    const result = runWithSecret(project);
+
+    assertRecordWithoutArgs(project, result, NO_ANSWER);
+  });
+
+  test('outside a git repository the trail keeps args and nothing is printed on stderr', () => {
+    const project = track(createTempDir('gsd-7891-nogit-'));
+    auditOn(path.join(project, '.planning'));
+
+    const result = runWithSecret(project);
+
+    assert.equal(result.stderr, '');
+    assert.deepEqual(readTrail(project).map((event) => event.args), [[SECRET]]);
+  });
+
+  test('a folder at the trail path is refused and the command ends as before', () => {
+    const project = track(createTempDir('gsd-7891-folder-'));
+    auditOn(path.join(project, '.planning'));
+    const plain = runGsdToolsCaptured(['phases', 'list'], project);
+    fs.unlinkSync(trailOf(project));
+    fs.mkdirSync(trailOf(project));
+
+    const refused = runGsdToolsCaptured(['phases', 'list'], project);
+
+    assert.equal(refused.exitCode, plain.exitCode);
+    assert.equal(refused.stdout, plain.stdout);
+    assert.deepEqual(warnings(refused), [warning('audit file write failed: audit file is not a regular file')]);
   });
 
   test('a linked worktree leaves its trail out', () => {
     const main = gitProject();
-    const worktree = path.join(track(createCanonicalTempDir('gsd-7891-wt-')), 'linked');
+    const worktree = path.join(track(createTempDir('gsd-7891-wt-')), 'linked');
     gitOrThrow(['worktree', 'add', '-q', '-b', 'linked', worktree], { cwd: main });
     auditOn(path.join(worktree, '.planning'));
 
@@ -651,43 +717,4 @@ describe('audit trail file: git exclusion and symbolic links (#7891)', () => {
     assert.ok(files.includes('.planning/config.json'), 'control: the add staged .planning/');
     assert.equal(files.includes(`.planning/${TRAIL}`), false);
   });
-
-  test('a .planning link into another repository leaves the trail out of that repository', { skip: SKIP_WITHOUT_SYMLINKS }, () => {
-    const project = track(createTempGitProject('gsd-7891-git-'));
-    const other = track(createTempGitProject('gsd-7891-other-'));
-    const shared = path.join(other, 'shared');
-    auditOn(shared);
-    cleanup(path.join(project, '.planning'));
-    fs.symlinkSync(shared, path.join(project, '.planning'), 'dir');
-
-    runGsdTools(['phases', 'list'], project);
-
-    assert.equal(fs.existsSync(path.join(shared, TRAIL)), true, 'a linked .planning folder stays allowed');
-    const files = stagedByAddOfPlanning(other, 'shared/');
-    assert.ok(files.includes('shared/config.json'), 'control: the add staged the shared folder');
-    assert.equal(files.includes(`shared/${TRAIL}`), false);
-  });
-
-  for (const [label, initial] of [['existing target', 'keep\n'], ['dangling link', null]]) {
-    test(`a trail that is a symbolic link is not written through (${label})`, { skip: SKIP_WITHOUT_SYMLINKS }, () => {
-      const project = track(createCanonicalTempDir('gsd-7891-link-'));
-      auditOn(path.join(project, '.planning'));
-      const target = path.join(track(createCanonicalTempDir('gsd-7891-target-')), 'target');
-      if (initial !== null) fs.writeFileSync(target, initial);
-      const plain = runGsdToolsCaptured(['phases', 'list'], project);
-      fs.unlinkSync(trailOf(project));
-      fs.symlinkSync(target, trailOf(project));
-
-      const linked = runGsdToolsCaptured(['phases', 'list'], project);
-
-      assert.equal(linked.exitCode, plain.exitCode);
-      assert.equal(linked.stdout, plain.stdout);
-      assert.deepEqual(
-        linked.stderr.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)),
-        [{ level: 'warn', source: 'DispatchLogger', message: 'audit file write failed: audit file is a symbolic link' }],
-      );
-      if (initial === null) assert.equal(fs.existsSync(target), false);
-      else assert.equal(fs.readFileSync(target, 'utf8'), initial);
-    });
-  }
 });

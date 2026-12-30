@@ -846,7 +846,7 @@ describe('bug #3631 — SDK family routers forward --raw to output()', () => {
   const assert = require('node:assert/strict');
   const fs = require('node:fs');
   const path = require('node:path');
-  const { cleanup, createCanonicalTempDir, runGsdTools, runGsdToolsCaptured } = require('./helpers.cjs');
+  const { cleanup, createTempDir, runGsdTools, runGsdToolsCaptured } = require('./helpers.cjs');
   const { routeAuditOpen } = require('../gsd-core/bin/lib/audit-command-router.cjs');
 
   // Routers that routeCjsCommandFamily serves: each one dropped the project folder.
@@ -882,7 +882,7 @@ describe('bug #3631 — SDK family routers forward --raw to output()', () => {
   }
 
   function makeDir(t) {
-    const dir = createCanonicalTempDir('gsd-7891-');
+    const dir = createTempDir('gsd-7891-');
     t.after(() => cleanup(dir));
     return dir;
   }
