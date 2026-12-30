@@ -1043,6 +1043,36 @@ for (const [bridge, src, load, hook, report] of [
   }
 }
 
+// The path rewrite of a read: a `.claude/gsd-core/` path is sent to the installed gsd-core.
+for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
+  const long = 'a/'.repeat(200000);
+  for (const [label, filePath, rest] of [
+    ['home form', '~/.claude/gsd-core/workflows/a.md', 'workflows/a.md'],
+    ['absolute path', '/home/u/.claude/gsd-core/references/b.md', 'references/b.md'],
+    ['two occurrences, the last one counts', '/a/.claude/gsd-core/x/.claude/gsd-core/t.md', 't.md'],
+    ['a folder name that only starts alike', '/a/.claude/gsd-core-old/t.md', null],
+    ['a folder without the dot', '/a/claude/gsd-core/t.md', null],
+    ['a line break before the folder name', '/a\nb/.claude/gsd-core/t.md', null],
+    ['400,000 characters with no match', long, null],
+  ]) {
+    test(`#7966 ${name}: read path rewrite, ${label}`, async (t) => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-plugin-read-')));
+      t.after(() => cleanup(root));
+      for (const dir of ['hooks', 'gsd-core', 'plugins']) fs.mkdirSync(path.join(root, dir));
+      const dest = path.join(root, 'plugins', 'gsd-core.js');
+      fs.copyFileSync(src, dest);
+      const realError = console.error;
+      t.after(() => { console.error = realError; });
+      console.error = () => {};
+      const handlers = await require(dest).server({ directory: root });
+      const args = { filePath };
+      await handlers['tool.execute.before']({ tool: 'read' }, { args });
+      const want = rest === null ? filePath : `${path.join(root, 'gsd-core')}/${rest}`;
+      assert.ok(args.filePath === want, `${args.filePath.slice(0, 200)} !== ${want.slice(0, 200)}`);
+    });
+  }
+}
+
 // A real hook process on each side of the output limit.
 for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
   for (const [size, delta] of [['limit-1', -1], ['limit', 0], ['limit+1', 1]]) {
