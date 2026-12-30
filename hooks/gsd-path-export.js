@@ -21,17 +21,27 @@ const { allow } = require('./lib/hook-exit.js');
 
 /**
  * The `bin/` directory of the install in `root` (`<root>/gsd-core/bin`). Returns the real path, or
- * null when `gsd_run` is not there.
+ * null when `gsd_run` is not there, when PATH cannot hold the directory (a POSIX path with `:`), or
+ * when `owner` is given and its user does not own both `owner.folder` and `gsd_run` (#7875).
  */
-function installBinDir(root) {
+function installBinDir(root, owner = null) {
   try {
     // `.native` (realpath(3)) returns the spelling stored on disk; the JS realpathSync keeps the caller's letter
     // case on a case-insensitive volume, so one install reached by two spellings would persist two PATH lines (#6107).
     const bin = fs.realpathSync.native(path.join(root, 'gsd-core', 'bin'));
-    return fs.statSync(path.join(bin, 'gsd_run')).isFile() ? bin : null;
+    if (process.platform !== 'win32' && bin.includes(':')) return null;
+    const gsdRun = fs.statSync(path.join(bin, 'gsd_run'));
+    if (!gsdRun.isFile()) return null;
+    if (owner && (gsdRun.uid !== owner.uid || fs.statSync(owner.folder).uid !== owner.uid)) return null;
+    return bin;
   } catch {
     return null;
   }
+}
+
+/** The user that runs this hook, or null where the platform has no user ids. */
+function currentUid() {
+  return process.platform !== 'win32' && typeof process.getuid === 'function' ? process.getuid() : null;
 }
 
 /**
@@ -70,19 +80,20 @@ function mainCheckout(top) {
  * null. The order: the `.claude` folder of the project folder, of the folder with the nearest `.git`
  * above it, and of the main checkout; then the configuration folder of the user; then the install of
  * this hook. Every GSD PATH hook of a session gets the same answer, so the order of the hooks has no
- * effect.
+ * effect. Each of the first three counts only when `uid` owns it (another user of the machine can
+ * write a folder above the session).
  */
-function chooseInstall({ projectDir, configDir, hookDir }) {
-  const roots = [];
+function chooseInstall({ projectDir, configDir, hookDir, uid = currentUid() }) {
+  const candidates = [];
   if (projectDir) {
     const top = nearestRepoFolder(projectDir);
     for (const folder of [projectDir, top, top && mainCheckout(top)]) {
-      if (folder) roots.push(path.join(folder, '.claude'));
+      if (folder) candidates.push([path.join(folder, '.claude'), uid === null ? null : { folder, uid }]);
     }
   }
-  if (configDir) roots.push(configDir);
-  for (const root of roots) {
-    const bin = installBinDir(root);
+  if (configDir) candidates.push([configDir, null]);
+  for (const [root, owner] of candidates) {
+    const bin = installBinDir(root, owner);
     if (bin !== null) return bin;
   }
   return resolveBinDir(hookDir);
