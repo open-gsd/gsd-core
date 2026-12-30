@@ -963,7 +963,8 @@ function warnIfConsentSkipped(opts: LifecycleOptions, id: string): void {
 /**
  * The value that `key` has for the project at `opts.runtimeDir`, or ''. The one lookup for the consent
  * record and for the consent text (#7971). The `config` entry of the staged manifest counts, as it
- * does in a run after the consent. It writes nothing, and throws when the configuration cannot be read.
+ * does in a run after the consent. It writes nothing, and throws when a config file that exists cannot
+ * be read or parsed; an absent file is not a fault.
  */
 function readConfiguredHost(opts: LifecycleOptions, key: string, manifest: Record<string, unknown>): string {
   if (!key) return '';
@@ -972,15 +973,19 @@ function readConfiguredHost(opts: LifecycleOptions, key: string, manifest: Recor
     loadConfigResolved?: (
       ctx: import('./project-context.cjs').ProjectContext,
       options: { persist: boolean; stagedCapability: { id: unknown; config: unknown } },
-    ) => { config?: Record<string, unknown> };
+    ) => { config?: Record<string, unknown>; degraded?: boolean; reason?: string };
   };
   const root = projectRootMod.consentProjectRoot(opts.runtimeDir);
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6934 lazy like the config-loader require above: this module keeps its top-level imports to leaf modules
   const { resolveProjectContext } = require('./project-context.cjs') as typeof import('./project-context.cjs');
   const stagedCapability = { id: manifest['id'], config: manifest['config'] };
   const ctx = resolveProjectContext(root, { explicit: root });
-  const cfg = cfgLoader.loadConfigResolved?.(ctx, { persist: false, stagedCapability }).config ?? {};
-  let cur: unknown = cfg;
+  const resolution = cfgLoader.loadConfigResolved?.(ctx, { persist: false, stagedCapability });
+  // A `workstream_fallback` also reports `degraded`, and it reads the root file, as a run does.
+  if (resolution?.degraded && resolution.reason !== 'workstream_fallback') {
+    throw new Error(`the configuration cannot be read: ${resolution.reason}`);
+  }
+  let cur: unknown = resolution?.config ?? {};
   for (const part of key.split('.')) {
     if (cur === null || typeof cur !== 'object') { cur = undefined; break; }
     cur = Object.prototype.hasOwnProperty.call(cur, part)
@@ -1100,9 +1105,27 @@ function resolveReviewerEgressHost(manifest: Record<string, unknown>, readHost: 
   }
 }
 
+/** #7971: the codes for why an update asks for consent; `consentReasons` of a result holds them. */
+const CONSENT_REASON = Object.freeze({
+  SURFACE_CHANGED: 'surface_changed',
+  NO_CONSENT_RECORD: 'no_consent_record',
+  HOST_DIFFERS: 'reviewer_host_differs',
+  NO_RECORDED_HOST: 'no_recorded_host',
+});
+
+type ConsentReason = (typeof CONSENT_REASON)[keyof typeof CONSENT_REASON];
+
+/** The sentence that the command shows for each code. */
+const CONSENT_REASON_TEXT: Readonly<Record<ConsentReason, string>> = Object.freeze({
+  surface_changed: 'The executable surface changed.',
+  no_consent_record: 'This machine has no consent record for the installed bundle.',
+  reviewer_host_differs: 'The reviewer host differs from the consent record.',
+  no_recorded_host: 'The consent record has no reviewer host.',
+});
+
 /**
  * #7971: why the consent record of this project does not cover an update, whatever the two manifests
- * say; one sentence for each reason, and none when it covers the update. The bundle has something
+ * say; one code for each reason, and none when it covers the update. The bundle has something
  * executable and no record covers the installed content; or the update has a lane with a configured
  * host that is not the one in the record, or the record has no host. A hash or a store that cannot
  * be read counts as no record. A review run with a record that has no host stays permitted
@@ -1114,10 +1137,10 @@ function recordConsentReasons(
   manifest: Record<string, unknown>,
   hasExecutable: boolean,
   readHost: HostReader,
-): string[] {
+): ConsentReason[] {
   if (!shouldBindConsent(opts)) return [];
   const record = { gsdHome: opts.consentStoreDir, projectRoot: projectRootMod.consentProjectRoot(opts.runtimeDir), id };
-  const reasons: string[] = [];
+  const reasons: ConsentReason[] = [];
   let covered = true;
   if (hasExecutable) {
     try {
@@ -1126,16 +1149,16 @@ function recordConsentReasons(
     } catch {
       covered = false;
     }
-    if (!covered) reasons.push('This machine has no consent record for the installed bundle.');
+    if (!covered) reasons.push(CONSENT_REASON.NO_CONSENT_RECORD);
   }
   const now = resolveReviewerEgressHost(manifest, readHost);
   if (now === undefined) return reasons;
   const { NO_HOST_AT_CONSENT } = laneInvocation();
   const stored = consentMod.readConsentedReviewerHost(record);
   if (stored && stored !== NO_HOST_AT_CONSENT) {
-    if (normalizeReviewerHost(stored) !== now) reasons.push('The reviewer host differs from the consent record.');
+    if (normalizeReviewerHost(stored) !== now) reasons.push(CONSENT_REASON.HOST_DIFFERS);
   } else if (stored ? now !== NO_HOST_AT_CONSENT : covered) {
-    reasons.push('The consent record has no reviewer host.');
+    reasons.push(CONSENT_REASON.NO_RECORDED_HOST);
   }
   return reasons;
 }
@@ -1413,8 +1436,8 @@ interface UpgradeResult {
   blockReasons?: string[];
   blockCodes?: string[];
   requiresConsent?: boolean;
-  /** #7971: why an 'aborted' update asks, one sentence each. */
-  consentReasons?: string[];
+  /** #7971: why an 'aborted' update asks, one `CONSENT_REASON` code each. */
+  consentReasons?: ConsentReason[];
 }
 
 /**
@@ -1522,7 +1545,7 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     const oldManifest = readManifest(finalDir) ?? {};
     const oldDisclosure = trustMod.discloseExecutableSurfaces(oldManifest);
     const consentReasons = [
-      ...(trustMod.executableSetChanged(oldDisclosure, verdict.disclosure) ? ['The executable surface changed.'] : []),
+      ...(trustMod.executableSetChanged(oldDisclosure, verdict.disclosure) ? [CONSENT_REASON.SURFACE_CHANGED] : []),
       ...recordConsentReasons(opts, resolved.id, newManifest, verdict.requiresConsent === true, readHost),
     ];
     if (consentReasons.length > 0 && !consentGranted) {
@@ -2137,6 +2160,9 @@ export = {
   installCapability,
   upgradeCapability,
   removeCapability,
+  // #7971: the codes of `consentReasons`, and the sentence for each.
+  CONSENT_REASON,
+  CONSENT_REASON_TEXT,
   reconcileCapabilities,
   outdatedCapabilities,
   applyCapabilitySharedEdits,

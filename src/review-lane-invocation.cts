@@ -277,21 +277,23 @@ export const NO_HOST_AT_CONSENT = '(no host at consent)';
 export const DEFAULT_REQUEST_PATH = '/v1/chat/completions';
 
 /**
- * #7971: a path that is appended to a host must not change that host: one `/`, then a character
- * that is not `/` or `\`. The capability validator applies the same rule.
+ * #7971: a path that is appended to a host must not change that host: one `/`, which no `/` or `\`
+ * follows. The capability validator applies the same rule.
  */
 export function isRequestPath(path: string): boolean {
-  return /^\/[^/\\]/.test(path);
+  return /^\/(?![/\\])/.test(path);
 }
 
 /**
- * The URL of a lane request, or null when it does not parse with the host and port of `host`. The
- * run, the probe and the consent text build each URL here (#7971).
+ * The URL of a lane request, or null when `host` is not an `http` or `https` URL, or when the URL
+ * does not parse with the host and port of `host`. The run, the probe and the consent text build
+ * each URL here (#7971).
  */
 export function requestUrl(host: string, path: string): string | null {
   const url = `${host}${path}`;
   try {
-    const want = new URL(host).host;
+    const { protocol, host: want } = new URL(host);
+    if (protocol !== 'http:' && protocol !== 'https:') return null;
     return want && new URL(url).host === want ? url : null;
   } catch {
     return null;

@@ -327,8 +327,14 @@ interface GateCommandSurface {
   when: string;
   /** The declared command, as the evaluator receives it. Empty when undeclared. */
   command: string;
+  /** `blocking` and `onError` as declared: what a result and an error of the check do. */
+  blocking: unknown;
+  onError: unknown;
   /** The whole declared predicate: the signature binds it, so a changed `timeout` asks again. */
   predicate: Record<string, unknown>;
+  /** Each other declared field of the gate and of its `check`, so that the signature binds it. */
+  residual: Record<string, unknown>;
+  checkResidual: Record<string, unknown>;
 }
 
 /**
@@ -341,6 +347,8 @@ interface TaskResolverSurface {
   rawArgs: unknown[];
   /** The whole declared `invoke` object (with the trimmed binary), bound by the signature. */
   invoke: Record<string, unknown>;
+  /** Each declared field of `taskContentResolver` other than `trackerPrefix` and `invoke`. */
+  residual: Record<string, unknown>;
 }
 
 /**
@@ -1015,6 +1023,17 @@ function collectReviewerContributionSurfaces(manifest: CapabilityManifest): Inst
   return surfaces;
 }
 
+/** #7971: the declared fields of `source` that `known` does not name, without the prototype keys. */
+function otherFields(source: unknown, known: string[]): Record<string, unknown> {
+  const rest: Record<string, unknown> = {};
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) return rest;
+  for (const [k, v] of Object.entries(source as Record<string, unknown>)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype' || known.includes(k)) continue;
+    rest[k] = v;
+  }
+  return rest;
+}
+
 /**
  * #7971: collect the gate-command surfaces — each `gates[]` entry whose `check.predicate.kind` is in
  * the evaluator's `COMMAND_KINDS`. Total; one bad entry (also a throwing getter) does not hide the
@@ -1032,11 +1051,20 @@ function collectGateCommandSurfaces(manifest: CapabilityManifest): GateCommandSu
         if (typeof predicate !== 'object' || predicate === null) return null;
         const pred = predicate as Record<string, unknown>;
         if (!predicateMod.COMMAND_KINDS.includes(asString(pred['kind']))) return null;
+        const point = asString(gate?.['point']);
+        const when = asString(gate?.['when']);
+        // A `point` or `when` that is not text stays with the other fields: an empty `when` stops a
+        // gate that no `when` lets run.
+        const known = ['blocking', 'onError', 'check', ...(point ? ['point'] : []), ...(when ? ['when'] : [])];
         return {
-          point: asString(gate?.['point']),
-          when: asString(gate?.['when']),
+          point,
+          when,
           command: asString(pred['command']),
+          blocking: gate?.['blocking'],
+          onError: gate?.['onError'],
           predicate: pred,
+          residual: otherFields(gate, known),
+          checkResidual: otherFields(gate?.['check'], ['predicate']),
         };
       }, null);
       if (surface) surfaces.push(surface);
@@ -1066,6 +1094,7 @@ function collectTaskResolverSurfaces(manifest: CapabilityManifest): TaskResolver
       binary: asString(invoke['binary']),
       rawArgs: Array.isArray(args) ? (args as unknown[]) : [],
       invoke,
+      residual: otherFields(body, ['trackerPrefix', 'invoke']),
     }];
   }, []);
 }
@@ -1534,8 +1563,12 @@ function disclosureSignature(d: Disclosure): string {
   // without them keeps a BYTE-IDENTICAL signature in both forms above. The element is an OBJECT and
   // every element above is an ARRAY, so it cannot be read as the lane element: a gate-only manifest
   // and a lane-only manifest never give the same value.
-  const gates = (d.gateCommands || []).map((g) => stableJson(['gate', g.point, g.when, g.predicate])).sort();
-  const resolvers = (d.taskResolvers || []).map((r) => stableJson(['resolver', r.trackerPrefix, r.invoke])).sort();
+  const gates = (d.gateCommands || [])
+    .map((g) => stableJson(['gate', g.point, g.when, g.blocking, g.onError, g.predicate, g.residual, g.checkResidual]))
+    .sort();
+  const resolvers = (d.taskResolvers || [])
+    .map((r) => stableJson(['resolver', r.trackerPrefix, r.invoke, r.residual]))
+    .sort();
   if (gates.length > 0 || resolvers.length > 0) parts.push({ gates, resolvers });
   return JSON.stringify(parts);
 }
@@ -1691,6 +1724,19 @@ const AMBIGUOUS_ARG_RE = /^$|^<|[^\S\t\n\v\f\r\u2028\u2029\ufeff]|["'\\]/;
 function renderArgumentText(arg: unknown): string {
   const text = typeof arg === 'string' && AMBIGUOUS_ARG_RE.test(arg) ? JSON.stringify(arg) : renderArgForHuman(arg);
   return renderBoundedValue(text, Infinity);
+}
+
+/** #7971: a declared scalar such as `blocking` or `timeout`, or the mark of an absent one. */
+function renderDeclared(value: unknown): string {
+  if (value === undefined) return '(not declared)';
+  return typeof value === 'boolean' || typeof value === 'number' ? String(value) : renderArgumentText(value);
+}
+
+/** #7971: one line for each declared field that has no line of its own. */
+function otherFieldLines(fields: Record<string, unknown> | undefined, prefix = ''): string[] {
+  return Object.entries(fields || {}).map(
+    ([k, v]) => `        other field ${renderArgumentText(prefix + k)}: ${renderArgumentText(v)}`,
+  );
 }
 
 /** #7971: `<program> <args>`; `missing` stands for an absent program. */
@@ -2061,6 +2107,15 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       const when = g.when ? ` [when: ${renderGateLabel(g.when, PLAIN_GATE_WHEN_RE)}]` : '';
       const command = g.command ? renderGateCommand(g.command) : '(no command declared)';
       lines.push(`    - ${point}${when} -> ${command}`);
+      lines.push(`        blocking: ${renderDeclared(g.blocking)}`);
+      lines.push(`        onError: ${renderDeclared(g.onError)}`);
+      const predicate = g.predicate || {};
+      if (predicate['timeout'] !== undefined) lines.push(`        timeout: ${renderDeclared(predicate['timeout'])}`);
+      lines.push(
+        ...otherFieldLines(otherFields(predicate, ['kind', 'command', 'timeout'])),
+        ...otherFieldLines(g.residual),
+        ...otherFieldLines(g.checkResidual, 'check.'),
+      );
     }
   }
   const taskResolvers = disclosure.taskResolvers || [];
@@ -2069,6 +2124,12 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
     for (const r of taskResolvers) {
       const prefix = r.trackerPrefix ? renderValueForPrompt(r.trackerPrefix) : '(trackerPrefix?)';
       lines.push(`    - ${prefix} -> ${renderCommandLine(r.binary, r.rawArgs, '(no binary declared)')}`);
+      const invoke = r.invoke || {};
+      if (invoke['timeoutMs'] !== undefined) lines.push(`        timeoutMs: ${renderDeclared(invoke['timeoutMs'])}`);
+      lines.push(
+        ...otherFieldLines(otherFields(invoke, ['binary', 'args', 'timeoutMs'])),
+        ...otherFieldLines(r.residual),
+      );
     }
   }
   for (const line of instructionLines) lines.push(line);

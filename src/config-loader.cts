@@ -937,19 +937,6 @@ function _applyFederatedValues(
   }
 }
 
-/**
- * FIX 2: Apply the federated overlay to a base config object.
- * When validKeys is empty (current registry — all keys are central),
- * returns the baseConfig UNCHANGED (true no-op, preserves reference identity).
- * When validKeys is non-empty, applies values into a shallow clone to avoid
- * mutating shared CONFIG_DEFAULTS/module constants.
- */
-// Resolve the federated capability config-schema for a project (ADR-1244 D2).
-// A test override (via _setFederatedRegistryForTests) wins; otherwise
-// compose the installed overlay for THAT project —
-// LAZILY (never at module load, so a bare require never scans the filesystem and
-// the result is never cached for the wrong cwd) — falling back to the frozen
-// first-party schema when the loader is unavailable.
 // #7971: `staged` is a capability that an install or an update asks consent for. Its `config` entry
 // takes the place of the installed one of the same id; a key of another owner stays with that owner.
 function _federatedConfigSchema(ctx: ProjectContext, staged?: unknown): Record<string, unknown> | undefined {
@@ -967,6 +954,12 @@ function _federatedConfigSchema(ctx: ProjectContext, staged?: unknown): Record<s
   return merged;
 }
 
+// Resolve the federated capability config-schema for a project (ADR-1244 D2).
+// A test override (via _setFederatedRegistryForTests) wins; otherwise
+// compose the installed overlay for THAT project —
+// LAZILY (never at module load, so a bare require never scans the filesystem and
+// the result is never cached for the wrong cwd) — falling back to the frozen
+// first-party schema when the loader is unavailable.
 function _registryConfigSchema(ctx: ProjectContext): Record<string, unknown> | undefined {
   const cwd = ctx.projectRoot;
   if (_capabilityRegistry !== _capabilityRegistryReal) {
@@ -986,6 +979,13 @@ function _registryConfigSchema(ctx: ProjectContext): Record<string, unknown> | u
   return _capabilityRegistryReal.configSchema;
 }
 
+/**
+ * FIX 2: Apply the federated overlay to a base config object.
+ * When validKeys is empty (current registry — all keys are central),
+ * returns the baseConfig UNCHANGED (true no-op, preserves reference identity).
+ * When validKeys is non-empty, applies values into a shallow clone to avoid
+ * mutating shared CONFIG_DEFAULTS/module constants.
+ */
 function _applyFederatedOverlay(
   baseConfig: Record<string, unknown>,
   userConfig: Record<string, unknown>,

@@ -96,6 +96,9 @@ export interface LaneRunResult {
   reviewPath?: string;
   /** Where the lane's error output was written. Present on every lane that ran (#6488). */
   errPath?: string;
+  /** #7971: with `egress_host_changed`, the host of the consent record and the command that asks again. */
+  consentedHost?: string;
+  consentCommand?: string;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1624,11 +1627,15 @@ export async function runLane(
         ? 'when no host was set'
         : `for the host ${egress.consentedHost}`;
       // The command that asks again shows the destination before it records it.
+      const consentCommand = `gsd capability update ${opts.capabilityId ?? '<id>'} --scope project`;
       const detail = `lane '${plan.slug}' was consented ${was}, and ${hostKey} now resolves to ${egress.currentHost}. ` +
-        `Run \`gsd capability update ${opts.capabilityId ?? '<id>'} --scope project\` to see this destination ` +
+        `Run \`${consentCommand}\` to see this destination ` +
         `and consent to it — this lane will not run against a host you did not approve.`;
       deps.warn(detail);
-      return { ...base, ok: false, reason: LANE_UNAVAILABLE.EGRESS_HOST_CHANGED, detail };
+      return {
+        ...base, ok: false, reason: LANE_UNAVAILABLE.EGRESS_HOST_CHANGED, detail,
+        consentedHost: egress.consentedHost, consentCommand,
+      };
     }
   }
 

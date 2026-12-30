@@ -363,7 +363,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         // requiresConsent flag so it never falls through to the generic blocked arm.
         error(
           [`capability update for "${id}" needs your consent:`]
-            .concat((r.consentReasons || []).map((l) => '  ' + l))
+            .concat((r.consentReasons || []).map((code) => '  ' + lifecycle.CONSENT_REASON_TEXT[code]))
             .concat((r.disclosure || []).map((l) => '  ' + l))
             .concat(['Re-run with --yes to grant consent and update.'])
             .join('\n'),
