@@ -296,7 +296,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     try {
       ledger = ledgerMod.readLedgerStrict(runtimeDir);
     } catch (err) {
-      error(`capability update blocked: ${printableMessage(err.message)}`,ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+      error(`capability update blocked: ${printableMessage(err.message)}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
     const entries = (ledger && ledger.entries) || {};
     const upgradeOne = async (capId) => {
@@ -395,7 +395,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     try {
       removeLedger = ledgerMod.readLedgerStrict(runtimeDir);
     } catch (err) {
-      error(`capability remove blocked: ${printableMessage(err.message)}`,ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+      error(`capability remove blocked: ${printableMessage(err.message)}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
     const inLedger = !!(removeLedger && removeLedger.entries && Object.prototype.hasOwnProperty.call(removeLedger.entries, id));
     if (!inLedger) {
