@@ -315,6 +315,7 @@ Decided in principle, not yet ratified. Do not cite as settled architecture.
 | [ADR-6315](6315-ci-redesign.md) | CI redesign — a fast static tier, a sharded critical path, one full matrix per merge, and feedback loops that keep it fast | Proposed | — |
 | [ADR-7174](7174-timer-free-test-execution.md) | Timer-free test execution — prevent hangs by construction, name them with an in-flight ledger | Proposed | — |
 | [ADR-7650](7650-release-promotes-tested-commit.md) | A release promotes a commit that already has a green Tests run; it does not run the suite | Proposed | — |
+| [ADR-7874](7874-workflow-run-context.md) | Workflow run context — one owner for the arguments, the state and the gates of a workflow run | Proposed | — |
 
 ### Superseded, Retired, and Legacy
 
