@@ -56,16 +56,20 @@ export function isContainedIn(
 }
 
 /**
- * The real path of a resolved path that does not exist: realpath the nearest ancestor that exists, then re-append
- * the missing segments. Base and target are both named this way, so a link above a missing folder (macOS
- * `/var` -> `/private/var`) cannot make them differ, however many leading folders are missing.
+ * A resolved path named through the real path of its nearest ancestor that exists, with the segments below that
+ * ancestor re-appended. The last segment is never followed. Two paths named this way cannot differ because of a
+ * link above a missing folder (macOS `/var` -> `/private/var`), however many leading folders are missing.
+ * `realpath` selects the form: `fs.realpathSync.native` also gives the letter case and long names the disk holds.
  */
-export function resolveThroughAncestor(missingPath: string): string {
+export function resolveThroughAncestor(
+  missingPath: string,
+  realpath: (p: string) => string = fs.realpathSync,
+): string {
   let ancestor = path.dirname(missingPath);
   const remainder: string[] = [path.basename(missingPath)];
   for (;;) {
     try {
-      return path.join(fs.realpathSync(ancestor), ...remainder);
+      return path.join(realpath(ancestor), ...remainder);
     } catch {
       const parent = path.dirname(ancestor);
       // No ancestor exists, not even the filesystem root: keep the path as it is.

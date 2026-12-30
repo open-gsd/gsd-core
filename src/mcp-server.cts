@@ -215,6 +215,9 @@ const PLANNING_STORE_REFUSED = 'The .planning folder of this project is a link t
 const PLANNING_ENTRY_UNRESOLVED = 'The .planning entry of this project does not resolve to a folder. '
   + 'Make sure that the folder is there and that the server can read it.';
 
+const PROJECT_FOLDER_UNKNOWN = 'The project folder of the MCP server is not known, because git did not answer. '
+  + 'Make sure that git works in that folder, and try again.';
+
 type PlanningStoreState = 'allowed' | 'outside' | 'unresolved';
 
 /**
@@ -284,7 +287,12 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
         return { isError: true, content: [{ type: 'text', text: 'gsd_invoke_command requires string "subcommand" when provided.' }] };
       }
       // The command line finds its own project folder, above `cwd` or in the main checkout.
-      const refused = storeRefusal(() => resolveProjectContext(cwd).projectRoot);
+      const context = resolveProjectContext(cwd);
+      // With no answer from git, `projectRoot` is only the start folder: the command can find another one.
+      if (context.provenance.degraded && context.provenance.source === 'none') {
+        return { isError: true, content: [{ type: 'text', text: PROJECT_FOLDER_UNKNOWN }] };
+      }
+      const refused = storeRefusal(() => context.projectRoot);
       if (refused) return refused;
       const res = dispatchGsdCommand({ family, subcommand: subcommand ?? undefined, args: Array.isArray(a.args) ? (a.args as string[]) : [], cwd });
       if (!res.ok) {

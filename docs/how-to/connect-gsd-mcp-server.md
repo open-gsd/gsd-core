@@ -202,6 +202,10 @@ rather than a real marker.
 
 ## If something does not work
 
+- **`gsd_invoke_command` says that the project folder of the MCP server is not
+  known** — git did not answer in the working directory of the server. Make sure
+  that git is installed, that the server can find it on `PATH`, and that
+  `git status` works in that folder. Then try again.
 - **`command not found: gsd-mcp-server`** — invoke via `npx` as shown above, or
   install the package globally first (`npm i -g @opengsd/gsd-core`).
 - **`gsd_read_state` / `gsd_write_state` fail with a "state path must be inside
