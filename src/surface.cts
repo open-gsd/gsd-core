@@ -574,9 +574,12 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
       stagedKinds.push({ kind, staged, dest });
     }
 
-    // Under `gsd_run`, a folder of one kind that leads out ends the apply before the first write (#7875).
+    // Under `gsd_run`, one path of one kind that a link moves ends the apply before the first write (#7875).
     for (const item of stagedKinds) {
-      platformAssertWritable(item.dest, runtimeArtifactInstallPlan.resolveRuntimeArtifactInstallRoot(layout.configDir, item.kind));
+      const installRoot = runtimeArtifactInstallPlan.resolveRuntimeArtifactInstallRoot(layout.configDir, item.kind);
+      for (const written of syncedPaths(item.staged, item.dest, item.kind, layout.runtime)) {
+        platformAssertWritable(written, installRoot);
+      }
     }
     // Do not mutate installed artifacts until every kind has staged
     // successfully. A missing source provider therefore leaves both artifacts
@@ -768,6 +771,40 @@ function pruneSkillDirs(skillsDir: string, retainedNames: Set<string>, prefix: s
   }
 }
 
+/** True when the destination folder of a commands or agents kind is GSD's own, so names get no prefix. */
+function isNamespacedKind(kindName: string, kind: ArtifactKind | string, kindPrefix: string): boolean {
+  const destSubpath = (typeof kind === 'object' && kind !== null && kind.destSubpath) ? kind.destSubpath : '';
+  return runtimeArtifactLayout.isNamespacedByDir(kindName, destSubpath, kindPrefix);
+}
+
+/**
+ * Each staged file of a commands or agents kind, with the name that it gets in the destination.
+ * #1575 / #2103: agent files are renamed .md -> <agentFileExtension> at copy time when the runtime's
+ * descriptor declares hostBehaviors.agentFileExtension (e.g. copilot's '.agent.md'), mirroring
+ * install-engine.cts's staged-copy loop (`_copyStaged`). Other runtimes keep the staged filename.
+ */
+function flatDestNames(stagedDir: string, kind: ArtifactKind | string, runtime?: string): [string, string][] {
+  const kindName = (typeof kind === 'string') ? kind : kind.kind;
+  const kindPrefix = (typeof kind === 'object' && kind !== null) ? kind.prefix : 'gsd-';
+  const agentExt = runtime ? runtimeArtifactConversion.agentFileExtensionFor(runtime) : undefined;
+  const namespacedByDir = isNamespacedKind(kindName, kind, kindPrefix);
+  return fs.readdirSync(stagedDir).filter(f => f.endsWith('.md')).map((file): [string, string] => [
+    file,
+    agentExt && kindName === 'agents'
+      ? file.replace(/\.md$/, agentExt)
+      : (kindName === 'agents' || namespacedByDir) ? file : `${kindPrefix}${file.slice(0, -3)}.md`,
+  ]);
+}
+
+/** The destination folder of a kind, and each path below it that `_syncGsdDir` writes for the staged names. */
+function syncedPaths(stagedDir: string, destDir: string, kind: ArtifactKind, runtime: string): string[] {
+  if (!fs.existsSync(stagedDir)) return [destDir];
+  const names = kind.kind === 'skills' || kind.kind === 'kimi-agents'
+    ? fs.readdirSync(stagedDir, { recursive: true }) as string[]
+    : flatDestNames(stagedDir, kind, runtime).map(([, destName]) => destName);
+  return [destDir, ...names.map((name) => path.join(destDir, name))];
+}
+
 /**
  * Sync destination directory from staged source.
  *
@@ -789,15 +826,6 @@ function _syncGsdDir(stagedDir: string, destDir: string, kind: ArtifactKind | st
   // Normalize: allow legacy string context for backward-compat with internal callers
   const kindName = (typeof kind === 'string') ? kind : kind.kind;
   const kindPrefix = (typeof kind === 'object' && kind !== null) ? kind.prefix : 'gsd-';
-
-  // #1575 / #2103: agent files are renamed .md -> <agentFileExtension> at copy
-  // time when the runtime's descriptor declares hostBehaviors.agentFileExtension
-  // (e.g. copilot's '.agent.md'), mirroring install-engine.cts's staged-copy
-  // loop (`_copyStaged`) — ONE descriptor read shared by both surfaces instead
-  // of a duplicated hardcoded `runtime === 'copilot'` literal. Other runtimes
-  // (no agentFileExtension declared) keep the staged filename verbatim.
-  const _agentExt = runtime ? runtimeArtifactConversion.agentFileExtensionFor(runtime) : undefined;
-  const isRenamedAgents = !!_agentExt && kindName === 'agents';
 
   if (kindName === 'kimi-agents') {
     // #4211: Kimi's managed tree is `gsd.yaml` + `gsd.md` + `subagents/gsd-*.{yaml,md}`
@@ -868,17 +896,10 @@ function _syncGsdDir(stagedDir: string, destDir: string, kind: ArtifactKind | st
     // Single source of truth: runtimeArtifactLayout.isNamespacedByDir (#2871
     // Phase 2 review finding — this rule previously drifted independently
     // across install-engine.cts / surface.cts / runtime-artifact-layout.cts).
-    const kindDestSubpath = (typeof kind === 'object' && kind !== null && kind.destSubpath) ? kind.destSubpath : '';
-    const namespacedByDir = runtimeArtifactLayout.isNamespacedByDir(kindName, kindDestSubpath, kindPrefix);
+    const namespacedByDir = isNamespacedKind(kindName, kind, kindPrefix);
 
-    const stagedFiles = fs.readdirSync(stagedDir).filter(f => f.endsWith('.md'));
     const stagedDestNames = new Set<string>();
-    for (const file of stagedFiles) {
-      const destName = isRenamedAgents
-        ? file.replace(/\.md$/, _agentExt)
-        : (kindName === 'agents' || namespacedByDir)
-          ? file
-          : `${kindPrefix}${file.slice(0, -3)}.md`;
+    for (const [file, destName] of flatDestNames(stagedDir, kind, runtime)) {
       platformCopyFileSync(path.join(stagedDir, file), path.join(destDir, destName), undefined, below);
       stagedDestNames.add(destName);
     }
