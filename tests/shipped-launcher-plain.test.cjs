@@ -29,6 +29,10 @@ const defines = (text) => shellBlocks(text)
 
 const pointsAtDeleted = (text) => namedIn(text).filter(({ raw }) => DELETED.has(path.posix.basename(raw)));
 
+const DEFINED_ELSEWHERE = /already defined|defined above|\bpreamble\b|\bfrom the block above\b|(?<!not )\bis defined\b/i;
+const saysDefined = (text) => text.split('\n')
+  .filter((line) => /gsd_(?:run|exec)/.test(line) && DEFINED_ELSEWHERE.test(line));
+
 describe('the shipped texts call a launcher and do not define it', () => {
   test('control: the readers see a definition and a pointer', () => {
     assert.deepEqual(defines('```bash\ngsd_run() { node "$X" "$@"; }\n```\n'), ['gsd_run']);
@@ -42,5 +46,13 @@ describe('the shipped texts call a launcher and do not define it', () => {
 
   test('no shipped text points at the deleted resolver', () => {
     assert.deepEqual(corpus.filter(({ text }) => pointsAtDeleted(text).length).map(({ file }) => file), []);
+  });
+
+  // #7830: no block defines the launcher, so a text must not say that one did.
+  test('no shipped text says that another block defines gsd_run', () => {
+    assert.equal(saysDefined('# same shell as the block above: gsd_run is already defined by its preamble').length, 1);
+    assert.equal(saysDefined('in the same bash call as the section 0 preamble so `gsd_run` is defined.').length, 1);
+    assert.equal(saysDefined('echo "ERROR: gsd_run is not defined here" >&2').length, 0);
+    assert.deepEqual(corpus.filter(({ text }) => saysDefined(text).length).map(({ file }) => file), []);
   });
 });
