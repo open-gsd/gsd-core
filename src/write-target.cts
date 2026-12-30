@@ -98,9 +98,10 @@ export interface WriteTargetEnv {
 const STANDARD_STREAMS = new Set(['/dev/stdout', '/dev/stderr', '/dev/null']);
 const WINDOWS_NUL = /^(\\\\\.\\)?nul$/i;
 const SETTINGS_NAMES = new Set(['settings.json', 'settings.local.json', 'managed-settings.json']);
-const RUNTIME_FOLDERS = new Set(['hooks', 'agents', 'commands', 'skills']);
+const RUNTIME_FOLDERS = new Set(['hooks', 'agents', 'commands', 'skills', 'plugins', 'extensions']);
 // The registry declares no MCP server file, and a runtime starts the programs that one in its folder names.
-const MCP_NAMES = ['mcp.json', 'mcp_config.json', 'mcp-config.json'];
+// Hermes names them in `config.yaml`.
+const MCP_NAMES = ['mcp.json', '.mcp.json', 'mcp_config.json', 'mcp-config.json', 'config.yaml', 'config.yml'];
 const PROFILE_FILE = ['gsd-core', 'USER-PROFILE.md'];
 const SNAPSHOT_FILE = '.last-build-snapshot.json';
 const PROJECT_MANIFESTS = [

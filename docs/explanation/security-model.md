@@ -479,7 +479,8 @@ In a project, each launcher refuses a removal when `.gsd`, `capabilities` or the
 folder of the capability is a link. A link on the way to a recorded file also
 counts. With `--purge-data`, a link on the way to the data folder counts too.
 `capability install` and `update` also refuse a link at `.gsd`, `capabilities`,
-`.staging` or the folder of the capability. Replace such a link by a real folder.
+`.staging`, the folder of the capability or the backup that an interrupted update
+kept. Replace such a link by a real folder.
 A removal in a project refuses a linked store also for an unknown id.
 
 In a project, `capability update` asks for consent when the capability has
@@ -508,19 +509,22 @@ The link checks do not apply to the global scope, so your own links there work.
 planning store, as it does for `--cwd`.
 
 For a place that the caller names, `gsd_run` refuses a `.git` folder and a
-settings file. It also refuses the `hooks`, `agents`, `commands` and `skills`
-folders in a configuration folder of a runtime. These are settings files:
+settings file. It also refuses the `hooks`, `agents`, `commands`, `skills`,
+`plugins` and `extensions` folders in a configuration folder of a runtime. These are settings files:
 
 - `.claude.json`, in each folder.
 - In a configuration folder of a runtime: `settings.json`, `settings.local.json`
   and `managed-settings.json`.
-- In such a folder also the MCP server files `mcp.json`, `mcp_config.json` and
-  `mcp-config.json`.
+- In such a folder also the MCP server files `mcp.json`, `.mcp.json`,
+  `mcp_config.json`, `mcp-config.json`, `config.yaml` and `config.yml`.
 - In such a folder also `hooks.json`, `config.toml` and the permission files of
   the runtimes that use them.
 - `mcp.json` directly in a `.vscode` folder.
 - At the root of the project: `.mcp.json` and the permission files, for example
   `opencode.json`.
+
+This list is fixed. A program file that a runtime reads from a different place is
+not in it.
 
 `gsd_run` follows each link before the decision. It refuses a link that does not
 resolve and a path with `..`. It also refuses
