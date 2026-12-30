@@ -1024,7 +1024,7 @@ for (const [surface, make] of Object.entries(PROGRAM_SURFACES_7971)) {
   test(`#7971: ${surface}: an argument that could read as something else is shown as a JSON string`, () => {
     has('tool', ['a', 'b'], 'tool a b');
     has('tool', ['a b'], 'tool "a b"');
-    has('tool', ['a\u00a0b'], 'tool "a\u00a0b"');
+    has('tool', ['a\u00a0b'], 'tool "a\\u00a0b"');
     has('tool', ['', 'end'], 'tool "" end');
     has('tool', ['say"x"', "it's"], 'tool "say\\"x\\"" "it\'s"');
     has('tool', ['C:\\dir'], 'tool "C:\\\\dir"');
@@ -1063,16 +1063,25 @@ test('#7971: cwd, url, the lane hosts and the probe program are shown complete',
 // One row for each limit of each escaped range, with the character before and after it.
 const PROMPT_CHAR_ROWS_7971 = [
   [0x00, true], [0x1f, true], [0x20, false],
-  [0x7e, false], [0x7f, true], [0x9f, true], [0xa0, false],
+  [0x7e, false], [0x7f, true], [0x9f, true], [0xa0, true], [0xa1, false],
   [0xac, false], [0xad, true], [0xae, false],
+  [0x034e, false], [0x034f, true], [0x0350, false],
   [0x061b, false], [0x061c, true], [0x061d, false],
-  [0x180d, false], [0x180e, true], [0x180f, false],
-  [0x200a, false], [0x200b, true], [0x200d, true], [0x200e, true], [0x200f, true], [0x2010, false],
-  [0x2027, false], [0x2028, true], [0x2029, true], [0x202a, true], [0x202e, true], [0x202f, false],
-  [0x205f, false], [0x2060, true], [0x2064, true], [0x2065, false],
-  [0x2066, true], [0x2069, true], [0x206a, false],
+  [0x115e, false], [0x115f, true], [0x1160, true], [0x1161, false],
+  [0x167f, false], [0x1680, true], [0x1681, false],
+  [0x17b3, false], [0x17b4, true], [0x17b6, false],
+  [0x180a, false], [0x180b, true], [0x180e, true], [0x180f, true], [0x1810, false],
+  [0x1ffe, false], [0x2000, true], [0x200a, true], [0x200b, true], [0x200f, true], [0x2010, false],
+  [0x2027, false], [0x2028, true], [0x2029, true], [0x202a, true], [0x202e, true], [0x202f, true], [0x2030, false],
+  [0x205e, false], [0x205f, true], [0x2060, true], [0x2064, true], [0x2065, true],
+  [0x2066, true], [0x2069, true], [0x206a, true], [0x206f, true], [0x2070, false],
+  [0x27ff, false], [0x2800, true], [0x2801, false],
+  [0x2fff, false], [0x3000, true], [0x3001, false],
+  [0x3163, false], [0x3164, true], [0x3165, false],
+  [0xfdff, false], [0xfe00, true], [0xfe0f, true], [0xfe10, false],
   [0xfefe, false], [0xfeff, true], [0xff00, false],
-  [0xdffff, false], [0xe0000, true], [0xe007f, true], [0xe0080, false],
+  [0xff9f, false], [0xffa0, true], [0xffa1, false],
+  [0xdffff, false], [0xe0000, true], [0xe007f, true], [0xe0080, true], [0xe0fff, true], [0xe1000, false],
 ];
 
 test('#7971: each character that nobody can see is escaped in the consent text', () => {
@@ -1082,4 +1091,101 @@ test('#7971: each character that nobody can see is escaped in the consent text',
     const shown = codePoint > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
     assert.strictEqual(trust.renderValueForPrompt(`a${character}b`), `a${escaped ? shown : character}b`, `U+${hex}`);
   }
+});
+
+test('#7971: an argument with a character that does not show differs from two arguments', () => {
+  const lines = (args) => renderLines({ id: 'x', mcpServers: { s: { command: 'tool', args } } });
+  assert.ok(lines(['a\u3164b']).includes('    - s -> tool a\\u3164b'), lines(['a\u3164b']).join('\n'));
+  assert.notDeepStrictEqual(lines(['a\u3164b']), lines(['a', 'b']));
+});
+
+const INTRO_7971 = 'This capability ships executable surfaces that will run in your agent runtime:';
+const MCP_HEADER_7971 = '  MCP servers (1): spawned/connected by the host runtime';
+const NOT_CONFINED_7971 = '    intentionally NOT confined to the bundle: a server\'s command, args, env, and cwd are written ' +
+  'verbatim and may point anywhere on this machine — unlike hooks, which are confined to the capability bundle root';
+const mcpLines = (config) => renderLines({ id: 'x', mcpServers: { s: config } });
+
+test('#7971: an ordinary stdio server and an ordinary http server keep their text', () => {
+  assert.deepStrictEqual(
+    mcpLines({ type: 'stdio', command: 'node', args: ['s.js'], env: { K: 'v' }, cwd: '/tmp' }),
+    [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> node s.js', '        env: K=v', '        cwd: /tmp'],
+  );
+  assert.deepStrictEqual(
+    mcpLines({ type: 'http', url: 'https://h/mcp', headers: { Authorization: 'x' } }),
+    [INTRO_7971, MCP_HEADER_7971, '    - s -> [http] https://h/mcp', '        headers: Authorization=<redacted>'],
+  );
+});
+
+test('#7971: a server with a url and a command shows both', () => {
+  assert.deepStrictEqual(
+    mcpLines({ command: 'node', args: ['s.js'], url: 'https://h/mcp' }),
+    [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> node s.js', '        url: https://h/mcp'],
+  );
+  assert.deepStrictEqual(
+    mcpLines({ type: 'http', url: 'https://h/mcp', command: 'node', args: ['s.js'] }),
+    [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> [http] https://h/mcp', '        command: node s.js'],
+  );
+  assert.deepStrictEqual(
+    mcpLines({ type: 'sse', url: 'https://h/mcp', args: ['--x'] }),
+    [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> [sse] https://h/mcp', '        command: (no command declared) --x'],
+  );
+});
+
+test('#7971: an args value that is not an array and each field with no line of its own are named', () => {
+  assert.deepStrictEqual(
+    mcpLines({ command: 'tool', args: '-x y' }),
+    [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> tool', '        args (not an array): "-x y"'],
+  );
+  assert.deepStrictEqual(
+    mcpLines({ command: 'node', args: ['s.js'], timeout: 5, 'a\nb': 1 }),
+    [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> node s.js', '        other fields: timeout, a\\u000ab'],
+  );
+});
+
+test('#7971: a newline and the text of its escape give different text', () => {
+  const real = 'a\nb';
+  const literal = 'a\\u000ab';
+  const escaped = 'a\\u000ab';
+  const quoted = '"a\\\\u000ab"';
+  const shows = (manifest, line, resolveHost) => {
+    const lines = renderLines(manifest, resolveHost);
+    assert.ok(lines.includes(line), `${line}\n${lines.join('\n')}`);
+  };
+  const gate = (command) => ({ id: 'x', gates: [commandGate(command, { when: undefined })] });
+  const url = (value) => ({ id: 'x', mcpServers: { s: { type: 'http', url: value } } });
+  const cwd = (value) => ({ id: 'x', mcpServers: { s: { command: 'tool', cwd: value } } });
+  const lane = (defaultHost) => ({
+    id: 'x',
+    reviewer: { slug: 's', transport: 'openai-http', invoke: { hostConfigKey: 'review.host', defaultHost } },
+  });
+  for (const [value, text] of [[real, escaped], [literal, quoted]]) {
+    shows(gate(value), `    - verify:pre -> ${text}`);
+    shows(url(value), `    - s -> [http] ${text}`);
+    shows(cwd(value), `        cwd: ${text}`);
+    shows(lane(value), `    - s -> [openai-http] review.host => https://r/`, () => 'https://r/');
+    shows(lane(value), `        fallback destination declared by this capability: ${text}`, () => 'https://r/');
+    shows(lane('https://d/'), `    - s -> [openai-http] review.host => ${text}`, () => value);
+  }
+  // A backslash before an escaped character cannot make the escape look like quoted text.
+  shows(gate('a\\\nb'), '    - verify:pre -> a\\u005c\\u000ab');
+  // A value with no `\u` stays as it is.
+  shows(gate('"${HOME}/a b\\c"'), '    - verify:pre -> "${HOME}/a b\\c"');
+});
+
+test('#7971: the hook script and the module and router of a command module are shown complete', () => {
+  const long = 'a'.repeat(5000);
+  const lines = renderLines({
+    id: 'x',
+    hooks: [{ event: 'PostToolUse', script: `${long}.js` }],
+    commands: [{ family: 'demo', module: `${long}.cjs`, router: `${long}Run` }],
+  });
+  assert.ok(lines.includes(`    - PostToolUse -> ${long}.js`), lines.join('\n').slice(0, 2000));
+  assert.ok(lines.includes(`    - demo -> ${long}.cjs [router: ${long}Run]`), lines.join('\n').slice(0, 2000));
+});
+
+test('#7971: a gate point or when key that could read as other text is quoted', () => {
+  const line = (extra) => renderLines({ id: 'x', gates: [commandGate('true', extra)] }).at(-1);
+  assert.strictEqual(line({ point: 'execute:wave:post', when: 'workflow.demo-gate_1' }), '    - execute:wave:post [when: workflow.demo-gate_1] -> true');
+  assert.strictEqual(line({ when: 'workflow.a] -> b' }), '    - verify:pre [when: "workflow.a] -> b"] -> true');
+  assert.strictEqual(line({ point: 'verify:pre -> b', when: undefined }), '    - "verify:pre -> b" -> true');
 });
