@@ -23,6 +23,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { platformEnsureDir } from './shell-command-projection.cjs';
 import { assertWriteAllowed, guardedPlaceReason, namesGitEntry } from './write-target.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7875: io.cjs is an export= module; goes when it has named exports
+import io = require('./io.cjs');
 import crypto from 'node:crypto';
 import { tryWithinRootLexical } from './security.cjs';
 
@@ -77,6 +79,7 @@ const consentMod = require('./capability-consent.cjs') as {
   /** #1459 IC-05/WIN-2: resolve the consent store path for an unwritable-store warning message. */
   consentStorePath: (gsdHome?: string) => string;
 };
+const { printableArg } = io;
 const projectRootMod = require('./project-root.cjs') as {
   // #1459 IC-01/CB-4: the canonical consent project root (RECORD site parity with the loader LOOKUP).
   consentProjectRoot: (cwd: string) => string;
@@ -320,13 +323,30 @@ function ledgerSharedFiles(entry: LedgerEntry): string[] {
   return [...new Set([...recorded, ...pending].filter((f): f is string => typeof f === 'string' && f !== ''))];
 }
 
-/** True when the shared file, as named or as it resolves, is a `.git` entry or is below one. */
+/**
+ * True when the shared file, as named or as it resolves, is a `.git` entry or is below one. `file` is
+ * the confined path, whose folders are resolved; a final link is followed here too.
+ */
 function isGitSharedFile(runtimeDir: string, relFile: string, file: string): boolean {
   let real = file;
+  try { real = fs.realpathSync(file); } catch { /* not there yet */ }
+  let root = runtimeDir;
+  try { root = fs.realpathSync(runtimeDir); } catch { /* a confined file has a real root */ }
+  return namesGitEntry(relFile) || namesGitEntry(path.relative(root, real));
+}
+
+/** Why a shared file that holds no JSON object stops an operation that could leave an entry, or null. */
+function unremovableRefusal(file: string): string | null {
+  let text: string;
   try {
-    real = path.relative(fs.realpathSync(runtimeDir), path.join(fs.realpathSync(path.dirname(file)), path.basename(file)));
-  } catch { real = relFile; } // the folder is not there yet, so no link leads through it
-  return namesGitEntry(relFile) || namesGitEntry(real);
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    const { code, message } = err as NodeJS.ErrnoException;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? null : `${printableArg(file)} cannot be read: ${printableArg(message)}`;
+  }
+  return text.includes(CAP_MARKER)
+    ? `${printableArg(file)} holds no JSON object and names ${CAP_MARKER}, so its entry cannot be removed. Correct the file first.`
+    : null;
 }
 
 /**
@@ -335,21 +355,26 @@ function isGitSharedFile(runtimeDir: string, relFile: string, file: string): boo
  * entry, `gsd_run` writes no protected place, and content that is no JSON object is not replaced.
  */
 function sharedWriteRefusal(runtimeDir: string, relFile: string, file: string): string | null {
-  if (isGitSharedFile(runtimeDir, relFile, file)) return `GSD writes no .git entry and no file below one: ${file}.`;
+  const shown = printableArg(file);
+  if (isGitSharedFile(runtimeDir, relFile, file)) return `GSD writes no .git entry and no file below one: ${shown}.`;
   const place = guardedPlaceReason(file);
-  if (place !== null) return `gsd_run does not change ${file}: ${place}.`;
+  if (place !== null) return `gsd_run does not change ${shown}: ${place}.`;
   let text: string;
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : `${file} cannot be read: ${(err as Error).message}`;
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : `${shown} cannot be read: ${printableArg((err as Error).message)}`;
   }
-  return text.trim() !== '' && readJsonFile(file) === null ? `${file} holds no JSON object, so it is not replaced.` : null;
+  return text.trim() !== '' && readJsonFile(file) === null
+    ? `${shown} holds no JSON object, so it is not replaced. Correct the file first.`
+    : null;
 }
 
 /**
  * The refusal for the first shared file that an operation on `capId` would write and must not, or
  * null. It writes the files of `applied`, and each file of `named` that holds an entry of `capId`.
+ * A file of `named` that holds no JSON object can hide such an entry, so it refuses too when it names
+ * the marker or cannot be read.
  */
 function writtenFilesRefusal(runtimeDir: string, capId: string, named: string[], applied: string[]): string | null {
   for (const relFile of new Set([...named, ...applied])) {
@@ -357,7 +382,12 @@ function writtenFilesRefusal(runtimeDir: string, capId: string, named: string[],
     if (file === null) continue;
     if (!applied.includes(relFile)) {
       const settings = readJsonFile(file);
-      if (settings === null || removeMarkedEntries(settings, capId) === 0) continue;
+      if (settings === null) {
+        const hidden = unremovableRefusal(file);
+        if (hidden !== null) return hidden;
+        continue;
+      }
+      if (removeMarkedEntries(settings, capId) === 0) continue;
     }
     const refusal = sharedWriteRefusal(runtimeDir, relFile, file);
     if (refusal !== null) return refusal;
@@ -367,7 +397,7 @@ function writtenFilesRefusal(runtimeDir: string, capId: string, named: string[],
 
 /** The message for a link in a project store: what it is, the way out, and `outcome`. */
 function linkRefusal(link: string, outcome: string): string {
-  return `${link} is a link or cannot be checked. Replace the link by a real folder. ${outcome}`;
+  return `${printableArg(link)} is a link or cannot be checked. Replace the link by a real folder. ${outcome}`;
 }
 
 /** Errnos from a directory fsync that are tolerated (platforms/filesystems disallowing dir fsync). */
@@ -514,7 +544,7 @@ function classifySharedFileLeaf(file: string): SharedFileLeaf {
       kind: 'refused',
       code: SHARED_FILE_SYMLINK_REFUSAL.REFUSED,
       message:
-        `${file} is a symlink; refusing to replace it with a regular file. ` +
+        `${printableArg(file)} is a symlink; refusing to replace it with a regular file. ` +
         'Re-run with GSD_ALLOW_SYMLINKED_DEST=1 to write through to the file it points at (the link is kept).',
     };
   }
@@ -524,7 +554,7 @@ function classifySharedFileLeaf(file: string): SharedFileLeaf {
     return {
       kind: 'refused',
       code: SHARED_FILE_SYMLINK_REFUSAL.DANGLING,
-      message: `${file} is a dangling symlink; refusing to replace it or write through it.`,
+      message: `${printableArg(file)} is a dangling symlink; refusing to replace it or write through it.`,
     };
   }
 }
@@ -613,19 +643,30 @@ function confinedSharedFile(runtimeDir: string, relFile: unknown): string | null
   }
   let realRoot: string;
   try { realRoot = fs.realpathSync(runtimeDir); } catch { return null; }
-  const target = path.resolve(realRoot, relFile);
-  const parentDir = path.dirname(target);
-  let realParent: string;
-  try {
-    realParent = fs.realpathSync(parentDir);
-  } catch {
-    // Parent does not exist yet (created inside the scope on write): a non-existent path cannot be a
-    // symlink escaping the root, so a lexical containment check is sufficient.
-    if (tryWithinRootLexical(parentDir, realRoot) === null) return null;
-    return target;
+  const place = placeOf(path.resolve(realRoot, relFile));
+  if (place === null || tryWithinRootLexical(path.dirname(place), realRoot) === null) return null;
+  return place;
+}
+
+/**
+ * The path of `file` with the links of its nearest existing folder followed, and the missing parts
+ * appended. Null for a link that leads nowhere. The last part is not followed.
+ */
+function placeOf(file: string): string | null {
+  const below = [path.basename(file)];
+  let at = path.dirname(file);
+  for (;;) {
+    try {
+      fs.lstatSync(at);
+      break;
+    } catch {
+      const up = path.dirname(at);
+      if (up === at) return null;
+      below.unshift(path.basename(at));
+      at = up;
+    }
   }
-  if (tryWithinRootLexical(realParent, realRoot) === null) return null;
-  return path.join(realParent, path.basename(target));
+  try { return path.join(fs.realpathSync(at), ...below); } catch { return null; }
 }
 
 // #1460 (R) HIGH — shell-safe hook-script allowlist (mirrors capability-validator.cjs
@@ -1666,7 +1707,7 @@ function removalRefusal(id: string, files: unknown, opts: LifecycleOptions): str
   const foreign = (Array.isArray(files) ? files : [])
     .filter((f) => typeof f === 'string' && tryWithinRootLexical(path.resolve(runtimeDir, f), own) === null);
   if (path.dirname(own) !== path.resolve(capabilitiesRoot(runtimeDir)) || foreign.length > 0) {
-    return `the ledger entry names a place outside ${own}: ${foreign.join(', ') || id}. Nothing was removed.`;
+    return `the ledger entry names a place outside ${printableArg(own)}: ${printableArg(foreign.join(', ') || id)}. Nothing was removed.`;
   }
   if (!isProjectScope(scope)) return null;
   // The folder of the capability, and each folder on the way to a recorded path below it. The last
@@ -1887,10 +1928,24 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
   /** The commands that end a held upgrade of `id`, in the scope of this call. */
   const wayOut = (id: string, files: string[]): string => {
     const scope = `--scope ${isProjectScope(opts.scope) ? 'project' : 'global'}`;
-    // The ledger can be from the repository, so a name that a shell reads as more is not quoted.
-    const shared = files.map((f) => ` --shared-file ${/^[\w.][\w./-]*$/.test(f) ? f : '<file>'}`).join('');
+    // A file that no launcher writes is left out. The ledger can be from the repository, so a name
+    // that a shell reads as more is not quoted.
+    const shared = files
+      .filter((f) => {
+        const file = confinedSharedFile(runtimeDir, f);
+        return file !== null && !isGitSharedFile(runtimeDir, f, file);
+      })
+      .map((f) => ` --shared-file ${/^[\w.][\w./-]*$/.test(f) ? f : '<file>'}`)
+      .join('');
+    const name = KEBAB_ID_RE.test(id) ? id : '<id>';
     return `Run \`gsd_exec capability install <spec> ${scope}${shared}\`, or remove the capability with ` +
-      `\`gsd_exec capability remove ${id} ${scope}\`.`;
+      `\`gsd_exec capability remove ${name} ${scope}\`.`;
+  };
+
+  /** A rollback that strips does not start when a shared file of the entry cannot be stripped. */
+  const assertStrippable = (id: string, files: string[]): void => {
+    const refusal = writtenFilesRefusal(runtimeDir, id, files, []);
+    if (refusal !== null) throw new Error(`${refusal} ${wayOut(id, files)}`);
   };
 
   /**
@@ -1904,8 +1959,11 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
     const declared = [manifest['hooks'], manifest['mcpServers']]
       .some((v) => v !== null && typeof v === 'object' && Object.keys(v).length > 0);
     if (declared && isProjectScope(opts.scope) && !consentedBundle(opts, id, bundleDir)) {
-      return `this machine has no consent record for the bundle at ${bundleDir}. ${wayOut(id, files)}`;
+      return `this machine has no consent record for the bundle at ${printableArg(bundleDir)}. ${wayOut(id, files)}`;
     }
+    // Before the renames: a link that the writers refuse would stop the recovery after them.
+    const linkedFile = sharedFileSymlinkRefusal(runtimeDir, files);
+    if (linkedFile !== null) return `${linkedFile.message} ${wayOut(id, files)}`;
     const applied = applyCapabilitySharedEdits({ runtimeDir, capId: id, manifest, sharedFiles: files, dryRun: true, bundleDir }).map((r) => r.file);
     const unwritable = writtenFilesRefusal(runtimeDir, id, files, applied);
     return unwritable === null ? null : `${unwritable} ${wayOut(id, files)}`;
@@ -1996,6 +2054,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
 
           if (pending.kind === 'install') {
             // Uncommitted FRESH install -> remove dir + shared edits + the half-installed entry.
+            assertStrippable(id, candidateFiles);
             stripCapabilitySharedEdits({ runtimeDir, capId: id, sharedEdits: candidateFiles.map((file) => ({ file, marker: id })) });
             // Only drop the entry once the dir is actually gone (safeRmUnder returns true when the
             // dir is already absent). If the delete genuinely FAILS (e.g. EPERM), keep `_pending` so
@@ -2046,6 +2105,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
             // BOTH the backup and the live dir are gone (external deletion of both) — the bundle no
             // longer exists. Self-heal as a clean uninstall (strip + drop the entry) rather than
             // looping on a never-satisfiable restore (code-review M).
+            assertStrippable(id, candidateFiles);
             stripCapabilitySharedEdits({ runtimeDir, capId: id, sharedEdits: candidateFiles.map((file) => ({ file, marker: id })) });
             delete workingLedger.entries[id]; // DOS-2: in-memory drop.
             ledgerDirty = true;
@@ -2065,7 +2125,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
         } catch (entryErr) {
           // W-6: surface the failed entry as a warning and keep going with the rest.
           report.warnings.push(
-            `Reconcile could not roll back capability "${id}": ${(entryErr as Error).message}`,
+            `Reconcile could not roll back capability "${id}": ${printableArg((entryErr as Error).message)}`,
           );
         }
       }
