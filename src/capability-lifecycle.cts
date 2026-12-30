@@ -329,10 +329,24 @@ function ledgerSharedFiles(entry: LedgerEntry): string[] {
  * so a later install or upgrade keeps it as its own backup and does not make a new one (#7875).
  */
 function heldBackupOf(entry: LedgerEntry | null | undefined, id: string, finalDir: string): string | null {
+  const name = intentBackupName(entry, id);
+  return name !== null && fs.existsSync(path.join(path.dirname(finalDir), name)) ? name : null;
+}
+
+/** The backup name of an uncommitted upgrade of `id` that `entry` records, or null. */
+function intentBackupName(entry: LedgerEntry | null | undefined, id: string): string | null {
   const pending = entry?._pending;
   if (pending?.kind !== 'upgrade' || typeof pending.backupName !== 'string') return null;
-  if (!backupNameMatchesId(pending.backupName, id)) return null;
-  return fs.existsSync(path.join(path.dirname(finalDir), pending.backupName)) ? pending.backupName : null;
+  return backupNameMatchesId(pending.backupName, id) ? pending.backupName : null;
+}
+
+/**
+ * The link at the kept backup of `entry` in a project, or null. A repository chooses that entry, so an
+ * install or upgrade refuses it before anything reads the backup, as recovery does (#7875).
+ */
+function linkedHeldBackup(opts: Pick<LifecycleOptions, 'runtimeDir' | 'scope'>, entry: LedgerEntry | null, id: string): string | null {
+  const name = isProjectScope(opts.scope) ? intentBackupName(entry, id) : null;
+  return name === null ? null : linkInStore(opts.runtimeDir, name);
 }
 
 /**
@@ -1418,6 +1432,10 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
     const prior = existingLedger && Object.prototype.hasOwnProperty.call(existingLedger.entries, resolved.id)
       ? existingLedger.entries[resolved.id]
       : null;
+    const linkedBackup = linkedHeldBackup(opts, prior, resolved.id);
+    if (linkedBackup !== null) {
+      return { status: 'blocked', id: resolved.id, blockReasons: [linkRefusal(linkedBackup, 'Nothing was installed.')] };
+    }
     const hadDir = fs.existsSync(finalDir);
     const priorSharedFiles = prior ? ledgerSharedFiles(prior) : [];
     const candidateFiles = Array.from(new Set([...priorSharedFiles, ...files]));
@@ -1607,6 +1625,10 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       : null;
     if (!prior) {
       return { status: 'not_installed', id: resolved.id, blockReasons: ['capability is not installed; use install'] };
+    }
+    const linkedBackup = linkedHeldBackup(opts, prior, resolved.id);
+    if (linkedBackup !== null) {
+      return { status: 'blocked', id: resolved.id, blockReasons: [linkRefusal(linkedBackup, 'Nothing was updated.')] };
     }
 
     const newManifest = readManifest(stagedDir);
