@@ -159,15 +159,29 @@ function inConfigFolder(target: string, root: string, env: WriteTargetEnv): bool
     || real(env.globalConfigDirs).some((dir) => within(target, dir));
 }
 
+/** The parts of a folder without each `.claude/worktrees/<name>`, which is no configuration folder. */
+function partsOutsideWorktrees(dir: string, pathImpl: PathImpl): string[] {
+  const parts = partsOf(dir, pathImpl);
+  for (let i = 0; i + 2 < parts.length;) {
+    if (parts[i] === '.claude' && parts[i + 1] === 'worktrees') parts.splice(i, 3);
+    else i += 1;
+  }
+  return parts;
+}
+
 /**
- * True for a root that is, or is below, a configuration folder of a runtime in its checkout. A
- * worktree below `.claude/worktrees` is none.
+ * True for a root that is, or is below, a configuration folder of a runtime. With a `.git` entry the
+ * names from the checkout folder down count; `.github` as the name of the checkout folder itself is
+ * the name of a normal repository. Without one, the names of the whole path count. Limit: a `.github`
+ * submodule is a checkout of that name, so it is accepted.
  */
 function isConfigRoot(root: string, env: WriteTargetEnv): boolean {
   const names = configNames(env);
-  let below = partsOf(root, env.pathImpl).slice(partsOf(env.checkoutOf(root), env.pathImpl).length);
-  while (below.length > 2 && below[0] === '.claude' && below[1] === 'worktrees') below = below.slice(3);
-  return below.some((part) => names.has(part));
+  const checkout = env.checkoutOf(root);
+  const parts = partsOutsideWorktrees(root, env.pathImpl);
+  if (!env.hasGitEntry(checkout)) return parts.some((part) => names.has(part));
+  const from = Math.max(partsOutsideWorktrees(checkout, env.pathImpl).length - 1, 0);
+  return parts.slice(from).some((part, i) => names.has(part) && !(i === 0 && part === '.github'));
 }
 
 /** The configuration folders, resolved. One of a project counts only when it stays in that project. */
