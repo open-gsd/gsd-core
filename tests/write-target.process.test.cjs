@@ -252,6 +252,87 @@ describe('#7875 a target outside the allowed places', () => {
     assert.notEqual(result.exitCode, 0, result.stdout);
     assert.equal(read(target), '{}\n');
   });
+
+  test('the milestone claim of phase begin does not follow a link that leads out', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    const target = write(path.join(box.outside, 'kept.txt'), 'kept\n');
+    write(path.join(box.cwd, '.planning', 'STATE.md'), '# State\n\n**Status:** Planning\n**Current Phase:** 1\n');
+    write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: One\n');
+    fs.symlinkSync(target, path.join(box.cwd, '.planning', '.milestone-lock.json'));
+    run(box, ['state', 'begin-phase', '--phase', '1', '--name', 'one', '--plans', '1']);
+    assert.equal(read(target), 'kept\n');
+  });
+
+  test('a milestone archive makes no folder through a link that leads out', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    write(path.join(box.cwd, '.planning', 'STATE.md'), '# State\n');
+    write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## Milestone v1.0\n');
+    fs.symlinkSync(box.outside, path.join(box.cwd, '.planning', 'milestones'));
+    run(box, ['milestone', 'complete', 'v1.0', '--force']);
+    assert.deepEqual(fs.readdirSync(box.outside), []);
+  });
+
+  test('worktree create reads and writes no manifest through a link that leads out', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    git(box.cwd, ['init', '-q']);
+    git(box.cwd, ['add', 'in.md']);
+    git(box.cwd, ['commit', '-q', '-m', 'init']);
+    const head = git(box.cwd, ['rev-parse', 'HEAD']);
+    const target = write(path.join(box.outside, 'm.json'), '{"worktrees":[]}\n');
+    fs.symlinkSync(target, path.join(box.cwd, '.planning', 'wave.json'));
+    // The relative manifest is the handler's: below the project root, not below the calling folder.
+    write(path.join(box.cwd, '.planning', 'phases', 'x', '.planning', 'wave.json'), '{"worktrees":[]}\n');
+    assertRefused(run(box, ['worktree', 'create', '--manifest', '.planning/wave.json', '--agent-id', 'a1', '--path',
+      path.join(box.cwd, '.claude', 'worktrees', 'a1'), '--branch', 'worktree-agent-a1', '--base', head, '--root', box.cwd],
+    TOOLS, path.join(box.cwd, '.planning', 'phases', 'x')), 'manifest');
+    assert.equal(read(target), '{"worktrees":[]}\n');
+  });
+});
+
+/**
+ * Each declared target with a relative path, from a folder below the project: the refusal names the
+ * full path that was checked, and the same call through `gsd_exec` writes exactly that path.
+ */
+describe('#7875 the check resolves the path that the handler writes', () => {
+  const rel = 'zz/.claude/settings.json';
+  const FROM = [
+    ['--cwd .planning', (box) => ({ args: ['--cwd', path.join(box.cwd, '.planning')], cwd: box.cwd })],
+    ['started in .planning/phases/x', (box) => ({ args: [], cwd: path.join(box.cwd, '.planning', 'phases', 'x') })],
+  ];
+  const fields = ['--agent-id', 'a1', '--branch', 'worktree-agent-a1', '--base', BASE_SHA];
+  const RELATIVE = [
+    ...WRITERS.map((writer) => ({ name: writer.name, seed: writer.seed, call: () => writer.call(rel) })),
+    { name: 'worktree record-agent --manifest', seed: '{"worktrees":[]}\n', call: (box) => ['worktree', 'record-agent', '--manifest', rel, '--path', box.at('t'), ...fields] },
+    { name: 'worktree worker-record --path', file: (p) => `${p}.worker.json`, call: () => ['worktree', 'worker-record', '--path', 'zz/.claude/hooks/wt', '--pid', '1', '--plan', 'p', '--summary-path', 's'] },
+  ];
+
+  for (const [from, at] of FROM) {
+    for (const row of RELATIVE) {
+      test(`${row.name}, ${from}`, () => {
+        const box = sandbox();
+        const { args, cwd } = at(box);
+        fs.mkdirSync(path.join(box.cwd, '.planning', 'phases', 'x'), { recursive: true });
+        const input = path.join(box.cwd, 'analysis.json');
+        const inputs = (words) => words.map((word) => (word === 'analysis.json' || word === 'in.md' ? path.join(box.cwd, word) : word));
+        assert.ok(fs.existsSync(input));
+        // The handler's own base is not known here, so the file that must exist is put at each.
+        const seeds = [box.cwd, path.join(box.cwd, '.planning'), path.join(box.cwd, '.planning', 'phases', 'x')];
+        if (row.seed) for (const dir of seeds) write(path.join(dir, rel), row.seed);
+        const call = [...args, ...inputs(row.call(box))];
+
+        const refused = run(box, call, TOOLS, cwd);
+        assertRefused(refused, row.name);
+        const checked = /\(full path (.+?)\)/.exec(refused.stderr);
+        assert.ok(checked, refused.stderr);
+        const file = row.file ? row.file(checked[1]) : checked[1];
+        const before = read(file);
+
+        const result = run(box, call, EXEC, cwd);
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.notEqual(read(file), before, `gsd_exec did not write ${file}`);
+      });
+    }
+  }
 });
 
 describe('#7875 a target that the config names', () => {
