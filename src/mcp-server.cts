@@ -36,7 +36,7 @@ const { dispatchGsdCommand } = shellCommandProjection;
 import fs from 'node:fs';
 import path from 'node:path';
 import { isContainedIn, tryWithinRoot, PathAcceptance } from './security.cjs';
-import { resolveProjectContext } from './project-context.cjs';
+import { gitCanMoveProjectFolder, resolveProjectContext } from './project-context.cjs';
 import {
   buildCatalog,
   readResource,
@@ -228,36 +228,6 @@ function namesProjectFolder(word: string): boolean {
   return ['--cwd', '--project-dir'].some((flag) => word === flag || word.startsWith(`${flag}=`));
 }
 
-/**
- * True when git, if it answers the command line, can give another project folder than `cwd` leads to: the nearest
- * `.git` at or above `cwd` is not a folder of its own checkout (a linked worktree has a file), or cannot be read.
- */
-function gitCanMoveProjectFolder(cwd: string): boolean {
-  const entry = (target: string): fs.Stats | null => {
-    try {
-      return fs.lstatSync(target);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw e;
-    }
-  };
-  try {
-    // git runs in the real folder, so the folders above are those of the real path.
-    for (let dir = fs.realpathSync.native(cwd); ; dir = path.dirname(dir)) {
-      const dotGit = path.join(dir, '.git');
-      const found = entry(dotGit);
-      if (found !== null) {
-        if (!found.isDirectory() || entry(path.join(dotGit, 'commondir')) !== null) return true;
-        // git passes over a `.git` folder that is not a repository, and looks further up.
-        if (['HEAD', 'objects', 'refs'].every((name) => entry(path.join(dotGit, name)) !== null)) return false;
-      }
-      if (path.dirname(dir) === dir) return false;
-    }
-  } catch {
-    return true;
-  }
-}
-
 type PlanningStoreState = 'allowed' | 'outside' | 'unresolved';
 
 /**
@@ -334,7 +304,7 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       // The command line finds its own project folder, above `cwd` or in the main checkout.
       const context = resolveProjectContext(cwd);
       // With no answer from git, `projectRoot` is only the start folder: in a linked worktree the command can find
-      // another one.
+      // another one. An unclear `.git` entry counts as one.
       if (context.provenance.degraded && context.provenance.source === 'none' && gitCanMoveProjectFolder(cwd)) {
         return { isError: true, content: [{ type: 'text', text: PROJECT_FOLDER_UNKNOWN }] };
       }
