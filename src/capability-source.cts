@@ -38,6 +38,7 @@ const shellSeam = require('./shell-command-projection.cjs') as {
   execTool: (program: string, args: string[], opts?: { cwd?: string; timeout?: number }) => SpawnResult;
   platformWriteSync: (filePath: string, content: string) => void;
   retryRenameSync: (fromPath: string, toPath: string) => void;
+  inNpmFolder: <T>(use: (cwd: string) => T) => T;
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1177,21 +1178,6 @@ function resolveGit(
   }
 }
 
-/**
- * Runs `use` with a new folder as the cwd of npm, and removes the folder. npm reads the `.npmrc` of the
- * project that it runs in, so a capability source is asked for from a folder of its own: only the
- * configuration of the user counts. The manifest stops npm from taking a folder above as the project.
- */
-function inNpmFolder<T>(use: (cwd: string) => T): T {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cap-npm-cwd-'));
-  try {
-    shellSeam.platformWriteSync(path.join(cwd, 'package.json'), '{}\n');
-    return use(cwd);
-  } finally {
-    try { fs.rmSync(cwd, { recursive: true, force: true }); } catch { /* best-effort */ }
-  }
-}
-
 function resolveNpm(
   parsed: ParsedSpec,
   opts: ResolveOptions,
@@ -1209,7 +1195,7 @@ function resolveNpm(
     // npm pack — creates a tarball. CRITICAL: `npm pack` runs prepack/prepare
     // lifecycle scripts by default, which would EXECUTE fetched code — so we pass
     // --ignore-scripts to guarantee copy-only. NEVER npm install.
-    const packResult = inNpmFolder((cwd) => execNpm(
+    const packResult = shellSeam.inNpmFolder((cwd) => execNpm(
       ['pack', '--ignore-scripts', '--silent', '--pack-destination', tmpPackDir, '--workspaces=false', '--', parsed.target],
       { cwd, timeout: 60_000 }
     ));
@@ -1690,7 +1676,7 @@ function peekLatestVersion(
         // shell metacharacters) and is passed UNCHANGED — for a range npm prints every matching version,
         // for a bare name the single latest. `--` terminates options. `--workspaces=false` keeps a
         // parent `package.json` with `workspaces` from becoming the project of npm (as for `npm pack`).
-        r = inNpmFolder((cwd) => execNpm(['view', '--workspaces=false', '--', parsed.target, 'version'], { cwd, timeout: PEEK_NPM_TIMEOUT_MS }));
+        r = shellSeam.inNpmFolder((cwd) => execNpm(['view', '--workspaces=false', '--', parsed.target, 'version'], { cwd, timeout: PEEK_NPM_TIMEOUT_MS }));
       } catch (err) {
         return { status: 'unknown', version: null, reason: `npm view error: ${(err as Error).message}` };
       }

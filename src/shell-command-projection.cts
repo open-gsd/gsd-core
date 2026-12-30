@@ -13,6 +13,7 @@
 
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 // Use non-destructured namespace import so test-time mock.method(childProcess, 'spawnSync')
 // can intercept calls from this seam — destructured imports capture references
 // at load time and become un-mockable.
@@ -716,6 +717,21 @@ export function execNpm(args: string[], opts: { cwd?: string; timeout?: number }
     windowsHide: true,
   });
   return _spawnResult(result, 'npm');
+}
+
+/**
+ * Runs `use` with a new folder as the cwd of npm, and removes the folder. npm reads the `.npmrc` of the project
+ * that it runs in, so npm runs for a package that GSD or the user names from a folder of its own: only the
+ * configuration of the user counts. The manifest stops npm from taking a folder above as the project.
+ */
+export function inNpmFolder<T>(use: (cwd: string) => T): T {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-npm-cwd-'));
+  try {
+    platformWriteSync(path.join(cwd, 'package.json'), '{}\n');
+    return use(cwd);
+  } finally {
+    try { fs.rmSync(cwd, { recursive: true, force: true }); } catch { /* best-effort */ }
+  }
 }
 
 /**
