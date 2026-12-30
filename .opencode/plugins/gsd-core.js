@@ -803,7 +803,7 @@ const GsdCorePlugin = async ({ directory } = {}) => {
         const original = toolInput.file_path;
         const rewritten = original
           .replace(/^~\/\.claude\/gsd-core\//, GSD_CORE + "/")
-          .replace(/(?:.*)\/\.claude\/gsd-core\//, GSD_CORE + "/");
+          .replace(/^.*\/\.claude\/gsd-core\//, GSD_CORE + "/");
         if (rewritten !== original) {
           const args = output.args || {};
           if (args.filePath) args.filePath = rewritten;
