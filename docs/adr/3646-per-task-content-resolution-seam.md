@@ -10,6 +10,8 @@
 | **Related** | [#3554](https://github.com/open-gsd/gsd-core/issues/3554) (generic `ship:pre` gate/step dispatch — same class of gap, independent) · [#3647](https://github.com/open-gsd/gsd-core/issues/3647) (lifecycle-dispatch steps intermittently skipped) · [#3606](https://github.com/open-gsd/gsd-core/issues/3606) (validator checks hook existence, not dispatch — CLOSED) |
 | **Reference** | [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md), [`autonomous-ui-design-contract.md`](../../gsd-core/references/autonomous-ui-design-contract.md) |
 
+> **Note (#7971):** A task content resolver is an executable surface. The install names its tracker prefix, binary and arguments, and needs consent. An update that changes the resolver needs consent again.
+
 ## Context
 
 `gsd-core/workflows/execute-plan.md`'s `<step name="execute">` reads every task's instructions

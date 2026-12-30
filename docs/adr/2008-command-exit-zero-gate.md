@@ -119,6 +119,10 @@ secrecy (Kerckhoffs): the command is declared in plain JSON, and safety comes
 from bounded timeout + fail-closed mapping + the opt-in install, not from
 hiding the mechanism.
 
+The install names each gate command and needs consent for it (#7971). The
+consent text shows the loop point, the `when` key and the full command. An
+update that adds or changes a gate command needs consent again.
+
 ## Consequences
 
 - **Positive:** Third-party capability gates now actually fire. The path is

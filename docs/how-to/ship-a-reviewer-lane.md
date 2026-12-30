@@ -223,7 +223,7 @@ Seeing your lane in `review-lane sections` and `flags` shows it loaded, not that
 
 ## Know what your users are consenting to
 
-A reviewer lane is a **fourth executable-surface disclosure class**, alongside hooks, command modules, and MCP servers — and it is the only one that *receives* data. Install-time disclosure names your lane and states that "an external reviewer receives plan/review data on every run".
+A reviewer lane is a **fourth executable-surface disclosure class**, alongside hooks, command modules, MCP servers, gate commands, and task content resolvers — and it is the only one that *receives* data. Install-time disclosure names your lane and states that "an external reviewer receives plan/review data on every run".
 
 Be clear-eyed about what that buys, because your users are trusting your judgment as much as the mechanism. ADR-2782 D5 says it plainly: disclosure and host pinning make the channel *"visible, pinned, and revocable — it does not make it safe"*, and consent-at-install is a **weaker gate for a standing egress channel than for a hook**. A user consents once; your lane thereafter receives review data each time it runs. A per-run prompt was considered and rejected as consent fatigue. Design your lane as if that single consent is the only one you will ever get, because it is.
 

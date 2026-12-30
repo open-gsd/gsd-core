@@ -59,7 +59,7 @@ The binary in [ADR-1244](1244-capability-ecosystem.md) D5 — executable surface
 
 | Class | Members | Consent treatment |
 |---|---|---|
-| **Executable surface** | hooks, command modules, MCP servers, reviewer lanes | Full disclosure, consent-bound, signature-bound |
+| **Executable surface** | hooks, command modules, MCP servers, reviewer lanes, gate commands, task content resolvers (the last two: #7971) | Full disclosure, consent-bound, signature-bound |
 | **Instruction surface** *(new)* | skills, agents, and any other artifact whose body reaches the agent's instruction context | **Disclosed by name** at install; carries instruction reach, not code execution |
 | **Inert artifact** | everything else the bundle carries | Note only |
 

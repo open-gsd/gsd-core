@@ -91,6 +91,10 @@ Field rules (enforced by the evaluator):
 - `predicate.timeout` — optional, positive finite number of seconds (default 30).
 - `predicate.kind` — must be exactly `"command-exit-zero"`.
 
+A person who installs your capability sees the loop point, the `when` key and the
+full command of each gate, and must give consent. A change to a command in a new
+version needs consent again.
+
 ## Step 3 — choose `blocking` and `onError`
 
 | Field | Effect |

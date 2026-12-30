@@ -70,6 +70,10 @@ contract.
 | `command` | string | yes | — | The shell command. Non-empty, ≤ 4096 chars |
 | `timeout` | number | no | `30` | Positive finite number, seconds |
 
+**Consent.** The install of a capability names each `command-exit-zero` gate with
+its loop point, `when` key and full command, and needs consent. An update that
+adds or changes such a gate needs consent again.
+
 **Phase context environment (ADR-2008 amendment, 2026-10-14).** GSD passes
 phase context as environment data and never substitutes text into `command`.
 Use quoted shell expansion to pass each value as one literal argument:

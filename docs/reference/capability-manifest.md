@@ -76,7 +76,7 @@ Steps run at a loop extension point as independent units. Ordering within a poin
 | Sub-field | Type | Required | Description |
 |---|---|---|---|
 | `point` | string | Yes | One of the 13 valid loop extension point identifiers (see table below). |
-| `ref` | object | Yes | The dispatch target. Exactly one of `{ "skill": "<stem>" }`, `{ "agent": "<stem>" }`, or `{ "command": "<name>" }` (the three are mutually exclusive). A `skill`/`agent` stem must be declared in this capability's `skills`/`agents` array. |
+| `ref` | object | Yes | The dispatch target. Exactly one of `{ "skill": "<stem>" }`, `{ "agent": "<stem>" }`, or `{ "command": "<name>" }` (the three are mutually exclusive). A `skill`/`agent` stem must be declared in this capability's `skills`/`agents` array. A `command` must be lowercase words with one space between them, and the first word must be a `family` in this capability's `commands` array. |
 | `produces` | string[] | Yes | Artefact names this step produces. Must be present as an array (use `[]` when it produces none); an omitted `produces` fails validation. No two capability steps may produce the same artefact at the same point. |
 | `consumes` | string[] | Yes | Artefact names this step consumes. Must be present as an array (use `[]` when it consumes none); an omitted `consumes` fails validation. |
 | `onError` | `"skip"` \| `"halt"` | Yes | Behaviour on failure; must be present and one of `"skip"` or `"halt"` (an omitted `onError` fails validation). Steps are purely additive — they never halt or redirect the host workflow on their own; a blocking precondition is expressed as a `gate`. |
@@ -115,7 +115,7 @@ Gates check a condition at a loop extension point and optionally block progressi
 | Form | Shape | Blocking permitted | Notes |
 |---|---|---|---|
 | Query | `{ "query": "<gsd_run query>" }` | Yes | Deterministic first-party code. |
-| Predicate | `{ "predicate": { "kind": "artifact-exists" \| "config-equals" \| …, … } }` | Yes | Declarative; no code path. |
+| Predicate | `{ "predicate": { "kind": "command-exit-zero" \| "artifact-frontmatter-equals", … } }` | Yes | See [Gate predicates](gate-predicates.md). `command-exit-zero` runs a shell command, and the install needs consent for it. `artifact-frontmatter-equals` only reads a file. |
 | Agent verdict | `{ "agentVerdict": { "ref": …, "prompt": … } }` | No (forced advisory) | LLM evaluation; non-deterministic checks may not halt the loop. |
 
 ### `taskContentResolver`
@@ -132,6 +132,8 @@ See [ADR-3646](../adr/3646-per-task-content-resolution-seam.md) for the full des
 for the authoring walkthrough.
 
 The resolved `verify` holds `<automated>` and, where the direction is checked, `<fails_when>`, as in a plan. A non-blank `verify` without an `<automated>` block leaves the verify-command checks incomplete.
+
+A resolver is an executable surface. The install shows the tracker prefix, the binary and the arguments, and needs consent. An update that changes the resolver needs consent again.
 
 | Sub-field | Type | Required | Description |
 |---|---|---|---|

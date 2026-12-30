@@ -65,13 +65,13 @@ Executable surfaces:
   command modules: none
 ```
 
-If the capability declares hooks, MCP servers, or command modules, these are listed under **Executable surfaces**. These surfaces run as part of the GSD loop on your machine. Review them carefully.
+If the capability declares hooks, MCP servers, command modules, reviewer lanes, gate commands, or task content resolvers, these are listed under **Executable surfaces**. These surfaces run as part of the GSD loop on your machine. Review them carefully.
 
 ---
 
 ## Consent to executable surfaces
 
-If the capability declares any executable surface — hooks, MCP servers, or command modules — GSD displays a consent prompt:
+If the capability declares any executable surface — hooks, MCP servers, command modules, reviewer lanes, gate commands, or task content resolvers — GSD displays a consent prompt:
 
 ```
 This capability registers executable hooks that will run during your GSD sessions.

@@ -116,10 +116,9 @@ not one shape of one.
 ### `gate`
 
 **Validate `check` before any shell use.** `check.query` and `check.predicate` come from a
-capability manifest, which may be third-party — and `gates[].check` is **not** one of the
-executable surfaces the install consent prompt discloses (`hooks`, command modules,
-`mcpServers`, reviewer lanes), so a capability can be consented to as declarative-only and
-still reach a shell through a gate. Normalize first, then validate: the registry declares query
+capability manifest, which may be third-party. The install consent prompt names each gate
+command (`command-exit-zero`), but it does not name `check.query`, and consent does not validate
+a value. Normalize first, then validate: the registry declares query
 ids in dotted form (`ui.plan-gate`, `verify.codebase-drift`) and `gsd_run check` accepts them by
 turning each `.` into `-`, so replace every `.` with `-` in the query value you read from
 `activeHooks`, then check that normalized value against
