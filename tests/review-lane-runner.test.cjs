@@ -17,7 +17,7 @@ const { runGit } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { scrubGitLocationEnv } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS } = require('./helpers/timeouts.cjs');
 const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
 const { resolveLanePlan, resolveLaneEffort, LANE_UNAVAILABLE } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
 const {
@@ -183,7 +183,7 @@ describe('#7971: a spawn lane with an HTTP probe', () => {
       lane: {
         slug: 'probed_cli',
         transport: 'spawn',
-        probe: { kind: 'http-reachable', hostConfigKey: 'review.probe_host', path: probePath, timeoutMs: PROBE_TIMEOUT_MS },
+        probe: { kind: 'http-reachable', hostConfigKey: 'review.probe_host', path: probePath, timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
         invoke: { binary: 'probed-tool', args: [], promptChannel: 'stdin', outputChannel: 'stdout', effortChannel: 'none' },
       },
       configGet: () => undefined,

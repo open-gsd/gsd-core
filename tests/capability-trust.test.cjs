@@ -8,7 +8,7 @@
  */
 
 const test = require('node:test');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS } = require('./helpers/timeouts.cjs');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -1236,7 +1236,7 @@ test('#7971: the validator refuses a request path that can change the host', () 
     role: 'reviewer',
     reviewer: {
       slug: 'x', transport: 'openai-http',
-      probe: { kind: 'http-reachable', hostConfigKey: 'review.host', path, timeoutMs: PROBE_TIMEOUT_MS },
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.host', path, timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
       invoke: { hostConfigKey: 'review.host', path, effortChannel: 'none' },
     },
   }).filter((e) => e.includes('.path must start'));

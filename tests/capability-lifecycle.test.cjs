@@ -28,7 +28,7 @@ const { CAP_MARKER } = lifecycle;
 // ---------------------------------------------------------------------------
 
 const { runHook, runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS } = require('./helpers/timeouts.cjs');
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 /** POSIX-only: make a FIFO at `p` (returns false where mkfifo is unavailable). */
 function tryMkfifoLife(p) {
@@ -3092,8 +3092,8 @@ test('#7971: the user name and password of a configured host are not shown', asy
     ['user:secret@example.test:8080', 'example.test:8080'],
     ['https://user:se/cret@example.test', 'https://example.test'],
   ]) {
-    const { res, lines } = await hostInstall(hostProject(hostConfig(configured)), 'secret-lane');
-    assert.ok(lines.includes(hostLine('secret-lane', shown)), `${configured}\n${lines.join('\n')}`);
+    const { res, lines } = await hostInstall(hostProject(hostConfig(configured)), 'userinfo-lane');
+    assert.ok(lines.includes(hostLine('userinfo-lane', shown)), `${configured}\n${lines.join('\n')}`);
     assert.ok(lines.includes('        the user name and password in the configured URL are not shown'), lines.join('\n'));
     assert.ok(!/secret|cret@/.test(JSON.stringify(res.disclosure)), configured);
   }
@@ -3115,7 +3115,7 @@ function acmeCap({ entryDefault = '', version = '1.0.0', path: requestPath = '/v
     tier: 'full', requires: [], engines: { gsd: '>=1.0.0' },
     reviewer: {
       slug: ACME_SLUG, flags: ['--gemma-box'], transport: 'openai-http',
-      probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: '/v1/models', timeoutMs: PROBE_TIMEOUT_MS },
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: '/v1/models', timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
       invoke: {
         hostConfigKey: 'review.acme_host', defaultHost: 'http://localhost:11434', path: requestPath,
         effortChannel: 'none', modelDiscovery: 'none',
@@ -3390,11 +3390,11 @@ test('#7971: capability update prints the reason, and update --all gives it in i
   const source = runtime();
   fs.writeFileSync(path.join(source, 'capability.json'), JSON.stringify(acmeCap()));
   const installed = gsdTools(dir, home, ['capability', 'install', source, '--scope', 'project', '--yes']);
-  assert.strictEqual(installed.status, 0, installed.stdout + installed.stderr);
+  assert.strictEqual(installed.exitCode, 0, installed.stdout + installed.stderr);
   fs.writeFileSync(path.join(dir, '.planning', 'config.json'), acmeConfig('http://second.test:2'));
 
   const one = gsdTools(dir, home, ['capability', 'update', ACME_ID, '--scope', 'project']);
-  assert.notStrictEqual(one.status, 0);
+  assert.strictEqual(one.exitCode, 1, one.stdout + one.stderr);
   assert.ok(one.stderr.includes(REASON_HOST), one.stderr);
   assert.ok(!one.stderr.includes('changes its executable surface'), one.stderr);
   const all = gsdTools(dir, home, ['capability', 'update', '--all', '--scope', 'project', '--raw']);
@@ -3408,7 +3408,7 @@ function probedCap({ version = '1.0.0' } = {}) {
     tier: 'full', requires: [], engines: { gsd: '>=1.0.0' },
     reviewer: {
       slug: 'probed_cli', flags: ['--probed-cli'], transport: 'spawn',
-      probe: { kind: 'http-reachable', hostConfigKey: 'review.probe_host', path: '/health', timeoutMs: PROBE_TIMEOUT_MS },
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.probe_host', path: '/health', timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
       invoke: {
         binary: 'probed-tool', args: [], promptChannel: 'stdin', outputChannel: 'stdout',
         modelArg: null, effortChannel: 'none',
