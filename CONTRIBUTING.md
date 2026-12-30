@@ -1515,13 +1515,14 @@ printed as `file:line: rule reason: detail`.
 
 **R1 to R3b, `gsd-tools` calls in shell fences.** Each call is compared with
 [`docs/CLI-SURFACE-MANIFEST.json`](docs/CLI-SURFACE-MANIFEST.json), which is generated from
-`src/cli-surface.cts`, and its words are given to the parser that `gsd-tools` itself uses. An unquoted
-variable counts as each literal value the file assigns to it.
+`src/cli-surface.cts`, and its words are given to the parser that `gsd-tools` itself uses. A quoted word is
+one word. An unquoted variable counts as each value the file assigns to it, split into words as bash
+does; zsh passes it as one word, and that call is not judged.
 
 | Reason | Fix |
 |---|---|
 | `unknown_verb` | Use a verb the manifest lists. |
-| `unknown_flag` | Use a flag of that verb, or declare it ([how to](docs/how-to/declare-a-gsd-tools-flag.md)). Before the verb only the global flags exist. Write `--flag value` where the verb does not take `--flag=value`. |
+| `unknown_flag` | Use a flag of that verb, or declare it ([how to](docs/how-to/declare-a-gsd-tools-flag.md)). A flag the verb does not declare is reported also where the CLI ignores it. Before the verb only the global flags exist. Write `--flag value` where the verb does not take `--flag=value`. |
 | `surplus_word` | Remove the word: the verb takes no further one. An optional argument goes into the sentence beside the fence, not in `[…]` into the command. |
 | `refused_call` | Pass a flag once that the verb takes once. |
 | `missing_required_input` | Pass the flag, its value or the positional words the message names. |

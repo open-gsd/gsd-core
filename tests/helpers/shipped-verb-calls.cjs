@@ -27,9 +27,9 @@ const BINARY_RE = /^(?:gsd_run|gsd-sdk|(?:.*[/\\])?gsd-tools(?:\.cjs)?|\$\{?GSD_
 const FLAG_BUNDLE_RE = /^\$\{?[A-Za-z_]*(?:FLAGS?|OPTS?|PARAM|FLAG_ARG)\}?$/;
 const NEUTRAL = '3';
 
-function markdownFiles(root) {
+function markdownFiles(root, roots) {
   const found = [];
-  for (const dir of ROOTS) {
+  for (const dir of roots) {
     const top = path.join(root, dir);
     if (!fs.existsSync(top)) continue;
     for (const entry of fs.readdirSync(top, { recursive: true, withFileTypes: true })) {
@@ -286,14 +286,15 @@ function bundleVariants(line, document) {
 /**
  * `calls`: every call as written with its optional flags left off, then, marked
  * `variant`, the same call with each optional flag written out. `unresolved`: the
- * `file variable` pairs of bundle variables whose flags the scan cannot know.
+ * `file variable` pairs of bundle variables whose flags the scan cannot know. `roots`
+ * is wider than the default only where a caller asks whether a command is called at all.
  *
  * @returns {{calls: {file: string, line: number, argv: string[], source: string, variant: boolean}[], unresolved: string[]}}
  */
-function shippedVerbCalls(root) {
+function shippedVerbCalls(root, roots = ROOTS) {
   const calls = [];
   const unresolved = new Set();
-  for (const path_ of markdownFiles(root)) {
+  for (const path_ of markdownFiles(root, roots)) {
     const file = path.relative(root, path_).replace(/\\/g, '/');
     const document = fs.readFileSync(path_, 'utf8');
     for (const segment of segments(document)) {

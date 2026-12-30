@@ -389,6 +389,7 @@ module.exports = {
   "tests/shell-tool-guard-coverage.test.cjs",
   "tests/ship-note-no-skip-token.test.cjs",
   "tests/shipped-find-replacements.test.cjs",
+  "tests/shipped-reference-cites.test.cjs",
   "tests/skill-manifest.test.cjs",
   "tests/slug-derivation-drift-guard.test.cjs",
   "tests/smart-entry.unit.test.cjs",

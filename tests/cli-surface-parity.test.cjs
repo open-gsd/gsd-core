@@ -1448,12 +1448,17 @@ describe('#6090 state patch reads field and value pairs through the seam', () =>
 });
 
 describe('#6090 shipped calls of the last declared commands', () => {
-  const { calls } = shippedVerbCalls(path.join(__dirname, '..'));
+  // Whether a command is called at all: this asks the shipped texts too, and judges no call.
+  const { calls } = shippedVerbCalls(path.join(__dirname, '..'),
+    ['gsd-core', 'agents', 'commands', 'skills', 'capabilities', 'docs']);
   // No shipped file or doc calls these.
   const UNCALLED = ['estimate-calibration', 'extract-messages'];
 
   test('the scan finds a call of each command', () => {
-    const heads = new Set(calls.filter((c) => !c.mention).map((c) => c.argv[0]));
+    // A call of a verb with no argument is marked as a mention for the judging tests; it is still a
+    // call of the command. A mention without the binary carries a flag, so it is not one of these.
+    const made = calls.filter((c) => !c.mention || registryKey(c.argv) === c.argv.join('.'));
+    const heads = new Set(made.map((c) => c.argv[0]));
     const expected = [...new Set(Object.keys(LAST_VERBS).map((v) => v.split('.')[0]))];
     assert.deepEqual(expected.filter((h) => !heads.has(h) && !UNCALLED.includes(h)), []);
   });

@@ -30,6 +30,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { tryWithinRoot } = require('../gsd-core/bin/lib/security.cjs');
+const { isDeclared } = require('../scripts/lib/shipped-command-scan.cjs');
+
 const REPO_ROOT = path.join(__dirname, '..');
 
 const SCAN_ROOTS = [
@@ -268,6 +273,42 @@ function walkAgentMarkdown() {
   return walkShippedMarkdown().filter(({ rel }) => rel.startsWith('agents/'));
 }
 
+/** Whether `name` is a regular file whose real path is inside `<root>/gsd-core/references/`. */
+function resolvesToReferenceFile(name, root) {
+  const contained = tryWithinRoot(name, path.join(root, 'gsd-core', 'references'));
+  if (contained === null) return false;
+  try {
+    return fs.lstatSync(contained).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What rule R5 does not see in an agent's pointers: a file reached through a directory link that
+ * leaves references/, a second file named with the trailing punctuation too, and a pointer in
+ * backticks on a "For example" line. A line the shipped-text check is told to ignore is not read.
+ */
+function findUnseenByR5(text, root = REPO_ROOT) {
+  const findings = [];
+  for (const line of splitLines(text).filter((l) => !isDeclared(l))) {
+    findings.push(...scanPointers(line, BARE_POINTER_RE).names.map((n) => `bare ${n}`));
+    for (const re of [INSTALLED_POINTER_RE, PROJECT_REL_POINTER_RE]) {
+      for (const [, raw] of line.matchAll(re)) {
+        const name = referenceNameOf(raw);
+        if (name === null) continue; // reported as malformed
+        // With both readings on disk, the punctuation cannot be read as the sentence's.
+        if (raw !== name && fs.existsSync(path.join(root, 'gsd-core', 'references', raw))) {
+          findings.push(`ambiguous ${raw}`);
+        } else if (!resolvesToReferenceFile(name, root)) {
+          findings.push(`no file ${name}`);
+        }
+      }
+    }
+  }
+  return findings;
+}
+
 describe('#4841 gate: agent @-includes use the installed-path form', () => {
   // Rule R5 of lint-shipped-contract (`npm run lint:installs`) reports a pointer whose file the
   // install does not hold. It does not report one with a `.` or `..` segment that leads to an
@@ -295,6 +336,41 @@ describe('#4841 gate: agent @-includes use the installed-path form', () => {
     for (const agent of ['gsd-debugger', 'gsd-planner', 'gsd-plan-checker', 'gsd-verifier']) {
       assert.ok(rels.has(`agents/${agent}.md`), `agents/${agent}.md must be in the scanned set`);
     }
+  });
+
+  test('#4841 gate: no agents/ pointer is wrong in a way rule R5 does not see', () => {
+    const wrong = [];
+    for (const { rel, abs } of walkAgentMarkdown()) {
+      // allow-test-rule: source-text-is-the-product (#3576) — shipped text is the runtime contract
+      const text = fs.readFileSync(abs, 'utf-8');
+      wrong.push(...findUnseenByR5(text).map((finding) => `${rel}: ${finding}`));
+    }
+    assert.deepEqual(wrong, [], wrong.join('\n'));
+  });
+
+  // One row for each thing R5 does not see, each with a control.
+  test('#4841 gate unit: a directory link, a second reading and an example line are reported', (t) => {
+    const root = createTempDir('gsd-4841-unseen-');
+    t.after(() => cleanup(root));
+    const refs = path.join(root, 'gsd-core', 'references');
+    fs.mkdirSync(refs, { recursive: true });
+    fs.mkdirSync(path.join(root, 'outside'));
+    fs.writeFileSync(path.join(root, 'outside', 'evil.md'), '# evil\n');
+    fs.writeFileSync(path.join(refs, 'tdd.md'), '# tdd\n');
+    const pointer = (name) => `@~/.claude/gsd-core/references/${name}`;
+    assert.deepEqual(findUnseenByR5(pointer('tdd.md'), root), []);
+
+    fs.symlinkSync(path.join(root, 'outside'), path.join(refs, 'linked'), 'junction');
+    assert.deepEqual(findUnseenByR5(pointer('linked/evil.md'), root), ['no file linked/evil.md']);
+
+    assert.deepEqual(findUnseenByR5(pointer('tdd.md)'), root), []);
+    fs.writeFileSync(path.join(refs, 'tdd.md)'), '# the other reading\n');
+    assert.deepEqual(findUnseenByR5(pointer('tdd.md)'), root), ['ambiguous tdd.md)']);
+
+    const example = (path_) => `For example, \`${path_}\`.`;
+    assert.deepEqual(findUnseenByR5(example(pointer('tdd.md')), root), []);
+    assert.deepEqual(findUnseenByR5(example(pointer('gone.md')), root), ['no file gone.md']);
+    assert.deepEqual(findUnseenByR5(example('@gsd-core/references/tdd.md'), root), ['bare tdd.md']);
   });
 
   // The installer rewrites `$HOME/.claude/` exactly as it rewrites `~/.claude/`.

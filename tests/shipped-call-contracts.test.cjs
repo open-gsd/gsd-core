@@ -966,7 +966,7 @@ describe('#6055 a call-site value, an ellipsis and a call outside code (matrix 1
     assert.deepEqual(short(findings(t, create(elided))), ['R3 missing_required_input 1']);
     assert.deepEqual(findings(t, create(`--root ... ${elided}`)), []);
     assert.deepEqual(findings(t, create('--agent-id a ...')), []);
-    assert.deepEqual(short(findings(t, span('gsd_run query verify plan-structure \'{"a":"..."}\' --nope x'))), ['R2 unknown_flag 1']);
+    assert.deepEqual(short(findings(t, span('gsd_run query find-phase \'{"a":"..."}\' --nope x'))), ['R2 unknown_flag 1']);
   });
 
   test('row 10: a verb with call-site flags is judged wherever a line writes the call', (t) => {
@@ -1148,5 +1148,54 @@ describe('#7854 the CLI\'s parser judges a shipped call (matrix 1-12)', () => {
   test('a surplus word is shown as the text writes it', (t) => {
     const [finding] = findings(t, fence('gsd_run query roadmap.analyze "$X"'));
     assert.match(finding.detail, /takes no further word: "\$X"$/);
+  });
+
+  const R2 = (reason, line = 2) => [`R2 ${reason} ${line}`];
+
+  test('a quoted word is one word, and an assigned value splits where the text shows it', (t) => {
+    const wave = (flag) => lint(t, `WAVE_PARAM="${flag} \${BASH_REMATCH[2]}"`, 'gsd_run query init.execute-phase 1 $WAVE_PARAM');
+    assert.deepEqual(wave('--wave'), []);
+    assert.deepEqual(wave('--wvae'), R2('unknown_flag', 3));
+    assert.deepEqual(lint(t, 'gsd_run query phases.list $(echo --type plans)',
+      'gsd_run query phases.list ${X:+--include-archived}'), []);
+    assert.deepEqual(lint(t, 'gsd_run query phases.list "$(echo --type plans)"'), R2('surplus_word'));
+    assert.deepEqual(lint(t, 'gsd_run query phases.list "${X:+--include-archived}"'), R2('surplus_word'));
+    assert.deepEqual(lint(t, 'T=""; T=$(cmd)', 'gsd_run query phases.list --type $T'), []);
+    assert.deepEqual(lint(t, 'X=""; X=$(cmd)', 'gsd_run query roadmap.analyze $X'), R2('surplus_word', 3));
+  });
+
+  test('an echo is read only when it is all that the substitution puts out', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query state.add-decision --summary "$(cat x; echo \'--- done ---\')"',
+      'gsd_run query state.add-decision --summary "$(echo "--x 5" | cut -d\' \' -f2)"',
+      'gsd_run query phases.list $([ 1 ] && echo --nope >&2; true)'), []);
+    assert.deepEqual(lint(t, 'gsd_run query phases.list $(cat x; echo --nope)'), R2('surplus_word'));
+    assert.deepEqual(lint(t, 'gsd_run query phases.list $(echo --nope | cut -c1)'), R2('surplus_word'));
+    assert.deepEqual(lint(t, 'gsd_run query current-timestamp $(echo --nope)'), R2('unknown_flag'));
+  });
+
+  test('a flag that the verb does not declare is reported also where the CLI ignores it', (t) => {
+    for (const call of ['config-get mode --defualt ""', 'find-phase "$P" --raww', 'current-timestamp --nope',
+      'find-phase 1 --nope --nope=v', 'find-phase 1 --exit-contract']) {
+      assert.deepEqual(lint(t, `gsd_run query ${call}`), R2('unknown_flag'), call);
+    }
+    assert.deepEqual(lint(t, 'gsd_run query config-get mode --default ""', 'gsd_run query state.patch --Status done',
+      'gsd_run query config-set k --auto', 'gsd_run --exit-contract=v2 query state.json',
+      'gsd_run query find-phase 1 --exit-contract=v2'), []);
+  });
+
+  test('a single-use flag given twice is a refused call', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query state.begin-phase --phase 1 --name n --plans 1 --plans 2'), R2('refused_call'));
+  });
+
+  test('a finding is one printed line, whatever its word holds', (t) => {
+    const [finding] = findings(t, fence('gsd_run query roadmap.analyze "a\u00010"'));
+    assert.equal(finding.reason, 'surplus_word');
+    const root = createTempDir('gsd-printed-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'agents', 'a.md'), fence('gsd_run query roadmap.analyze "a\n::error::x"'));
+    const run = requireExited(runNode([LINT, '--root', root]), 'lint-shipped-contract');
+    assert.match(run.stderr, /a\\u000a::error::x/);
+    assert.ok(!run.stderr.split('\n').some((line) => line.startsWith('::error')), run.stderr);
   });
 });

@@ -548,7 +548,7 @@ const callRule = (id, ...reasons) => ({ id, reasons, check: (corpus) => callFind
 
 const RULES = Object.freeze([
   callRule('R1', 'unknown_verb'),
-  callRule('R2', 'unknown_flag'),
+  callRule('R2', 'unknown_flag', 'surplus_word', 'refused_call'),
   callRule('R3', 'missing_required_input'),
   callRule('R3b', 'missing_workstream_forward', 'unbound_workstream_forward', 'unsplit_workstream_forward',
     'unstripped_workstream_forward', 'workstream_sentence_missing',
@@ -594,6 +594,13 @@ function lintTree(root) {
   return { ok: findings.length === 0, files: corpus.files.length, findings };
 }
 
+/**
+ * `text` as one line that only shows: a finding quotes the source, and a control
+ * character there could move the cursor or start a command of the CI log.
+ */
+const printable = (text) => text.replace(/[\p{Cc}\u2028\u2029]/gu,
+  (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 function parseArgs(argv) {
   const options = { json: false, root: path.join(__dirname, '..') };
   for (let i = 0; i < argv.length; i += 1) {
@@ -612,7 +619,7 @@ function main() {
   if (json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   else if (report.ok) process.stdout.write(`lint-shipped-contract: ${report.files} files clean\n`);
   else {
-    for (const f of report.findings) process.stderr.write(`${f.file}:${f.line}: ${f.rule} ${f.reason}: ${f.detail}\n`);
+    for (const f of report.findings) process.stderr.write(`${printable(`${f.file}:${f.line}: ${f.rule} ${f.reason}: ${f.detail}`)}\n`);
     process.stderr.write(`lint-shipped-contract: ${report.findings.length} finding(s)\n`);
   }
   if (!report.ok) throw new ExitError(1);

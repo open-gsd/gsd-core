@@ -224,15 +224,18 @@ The D6 table states what was deleted and what stays.
 
 **Tests that stay beside the rules** (D6), because no rule reports their case:
 
-- `tests/shipped-reference-cites.test.cjs`, that every reference pointer in `agents/` is one whole name: R5 passes a pointer with a `.` or `..` segment that leads to an installed file.
+- `tests/shipped-reference-cites.test.cjs`, that every reference pointer in `agents/` is one whole name: R5 passes a pointer with a `.` or `..` segment that leads to an installed file. And that no pointer there reaches its file through a directory link out of `references/`, names a second file with its trailing punctuation too, or dangles or has the bare form in backticks on a "For example" line: R5 follows such a link, reads the punctuation as the sentence's and skips the example.
 - `tests/command-contract.test.cjs`, that every workflow path a command names exists: R6 does not report a parent-relative path such as `execute-phase/steps/x.md`.
-- `tests/phase-arg-derivation.test.cjs`, that the named workflows assign `PHASE_ARG`: R4 judges the form of an assignment and the reads of a value, not that a given file keeps its line.
+- `tests/phase-arg-derivation.test.cjs`, that the named workflows assign `PHASE_ARG` in a canonical form: R4 does not report that a file lost its line, and it reads shell fences only.
 
 **R2 and R3: the CLI's own parser is the judge.** `scripts/shipped-calls.cjs` turns the words of a shipped call into the argument lists the shell can make of them and gives each to `parseNamedArgs` with the verb's entry of `CLI_SURFACE`. It no longer restates what a flag is or which words a verb takes. What follows from that:
 
 - `--flag=value` passes only where the CLI takes that form; D4 calls the two forms the same flag.
-- An unquoted variable passes each literal value the file assigns to it, and a flag echoed by a command substitution is read. A bundle (`"$@"`, `$ARGS`) or a variable without a literal value still hides what it holds.
+- A quoted word is one word. An unquoted variable is one case for each value the file assigns to it; a value the file does not spell out is one neutral word. A command substitution is read only when an `echo` is all it puts out. A bundle (`"$@"`, `$ARGS`) still hides what it holds.
+- A flag the verb's entry does not declare is `unknown_flag` also where the CLI ignores it. The exceptions are verbs with open field names or third-party flags, the stored value of `config-set`, and words the parser takes as values.
+- A required flag inside a conditional or an optional variable counts as passed.
+- Limit: an unquoted variable or conditional that holds several words is judged as bash splits it. zsh passes it as one word, and that call is not judged.
 - `surplus_word` (R2) is a word the verb does not take, `refused_call` (R2) a flag given twice that the verb takes once. A flag without its value is `missing_required_input` (R3).
 - In prose without backticks, surplus words are not judged: the sentence goes on after the call.
 
-**D6: the scan that was left.** `tests/helpers/shipped-verb-calls.cjs` judged `gsd-tools` calls in the texts that R1 to R3 read. It now reads only `docs/` and `capabilities/`, and takes its verbs from `CLI_SURFACE` instead of a list of its own.
+**D6: the scan that was left.** `tests/helpers/shipped-verb-calls.cjs` judged `gsd-tools` calls in the texts that R1 to R3 read. It now judges only `docs/` and `capabilities/`, and takes its verbs from `CLI_SURFACE` instead of a list of its own. One test asks it about the other shipped texts too, only whether a command is called at all. The scan of query names in `tests/documented-query-registry.test.cjs` is deleted, as R1 reads the same folders. R1 does not report a name in an untagged or `text` fence, or a backticked name without a launcher.

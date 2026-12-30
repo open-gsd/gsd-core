@@ -3,16 +3,17 @@
 /**
  * Judges the `gsd_run` calls of shipped shell fences against the CLI registry:
  * lint-shipped-contract R1, R2, R3 and R3b (ADR-4909 D4, #6053). The CLI's own
- * parser says whether a flag is known and the words are accepted.
+ * parser says whether the words are accepted; an undeclared flag is a finding
+ * also where the CLI ignores it.
  *
- * Limits: a verb built at run time and a call with a lone ellipsis are not
- * judged. A bundle (`"$@"`, `$ARGS`) hides a call's inputs from R3 and its
- * missing or surplus words from the parser; so does a flag variable without a
- * literal, though R3 still counts positionals. A variable takes each literal
- * the file assigns, in no order, one variable at a time. Any spelling of a
- * global flag passes. Only tagged shell fences and inline code that runs the
- * launcher are read; a verb with call-site flags is read on every line, there
- * without surplus words.
+ * Limits: a verb built at run time is not judged, and of a call with a lone
+ * ellipsis only the flags are. A bundle (`"$@"`, `$ARGS`) hides inputs and
+ * words, and so does a flag variable without a literal, though R3 still counts
+ * positionals. A variable takes each literal the file assigns, in no order, one
+ * variable at a time; an unquoted one, or a conditional, is split as bash splits
+ * it, while zsh passes one word. Any spelling of a global flag passes. Only
+ * tagged shell fences and inline code that runs the launcher are read; a verb
+ * with call-site flags is read on every line, there without surplus words.
  */
 
 const { buildManifest } = require('./gen-cli-surface-manifest.cjs');
@@ -20,7 +21,7 @@ const { CLI_SURFACE, withoutIgnoredFlags } = require('../gsd-core/bin/lib/cli-su
 const { isFlagToken, parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
 const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
 const { fencedBlocks, shellFences, logicalLines, readFence } = require('./lib/shipped-markdown.cjs');
-const { verbOfArgv } = require('./lib/shipped-command-scan.cjs');
+const { tokenize, verbOfArgv } =require('./lib/shipped-command-scan.cjs');
 const { BINDING_FORMS, MAX_PROSE_LINE, WORKSTREAM_SENTENCE } = require('./lib/shipped-bindings.cjs');
 
 const LAUNCHERS = new Set(['gsd_run', 'gsd-tools', 'gsd-tools.cjs']);
@@ -235,6 +236,9 @@ function workstreamOf({ args, pos }, reaching, written) {
   return { words, reads, forwards, unsplit, unstripped, conditions: [...conditions] };
 }
 
+/** The one global flag that takes its value only after `=`. */
+const EXIT_CONTRACT_RE = /^--exit-contract=/;
+
 /**
  * `words` is `args` from the verb on; `flags` holds the names of the flags that
  * stand before it, beside `query` and the workstream forwards.
@@ -247,7 +251,7 @@ function beforeVerb(args, global) {
     const token = args[at];
     if (isFlagToken(token)) {
       const name = token.slice(2).split('=')[0];
-      flags.push(name);
+      if (!EXIT_CONTRACT_RE.test(token)) flags.push(name);
       at += global[name] === 'value' && !token.includes('=') ? 2 : 1;
     } else if (token === PLACEHOLDER || CONDITIONAL_RE.test(token) || wholeName(token) === 'GSD_WS') {
       at += 1;
@@ -289,18 +293,23 @@ function readInputs(entry, args, skip, raws) {
     const tail = raw.slice(raw.indexOf('=') + 1);
     return { value: args[i].slice(args[i].indexOf('=') + 1), raw: raw.startsWith('"') ? `"${tail}` : tail };
   };
+  /** The flags that the verb does not declare, also where its router takes them without a word. */
+  const unknown = [];
   let positionals = 0;
   let bundle = false;
   let flagBundle = false;
   if (entry.verb === 'run-with-timeout') {
     // Every word belongs to the command it runs.
-    return { passed, values, positionals: args.filter((t, i) => t !== '--' && !skip(i)).length, bundle, flagBundle };
+    return { passed, values, unknown, positionals: args.filter((t, i) => t !== '--' && !skip(i)).length, bundle, flagBundle };
   }
+  // The flags of these verbs are fields of the caller or of a third party.
+  const judged = !entry.openFields && !entry.thirdParty;
   const known = (name) => Object.hasOwn(entry.flags, name) || (entry.ignored ?? []).includes(name) || Object.hasOwn(global, name);
   const take = (flag) => {
     const name = flag.slice(2).split('=')[0];
     passed.add(name);
     values.delete(name);
+    if (judged && !known(name) && !EXIT_CONTRACT_RE.test(flag)) unknown.push(name);
     return { name, kind: entry.flags[name] ?? global[name], inline: flag.includes('=') };
   };
   const consumes = (kind) => kind !== undefined && kind !== 'boolean';
@@ -339,7 +348,7 @@ function readInputs(entry, args, skip, raws) {
     }
     positionals += 1;
   }
-  return { passed, values, positionals, bundle, flagBundle };
+  return { passed, values, unknown: [...new Set(unknown)], positionals, bundle, flagBundle };
 }
 
 /** A word that stands for what is left out of a command. */
@@ -401,42 +410,86 @@ const describeMember = (member) =>
 const NEUTRAL = '3';
 const neutral = (word) =>
   word.replace(/\$\([^()]*\)|`[^`]*`|\$\{[^{}]*\}|\$\w+|\$[@*#?!$-]|\{[^{}]*\}|<[A-Za-z][^<>]*>/g, NEUTRAL);
-/** A word the lint replaced keeps the place of its written text behind this mark. */
+/** A word the lint replaced ends with this mark and a number; no word of a source holds it. */
 const MARK = '\u0001';
-/** `echo --flag …` in a substitution: the group that holds the echoed words. */
-const ECHOED_RE = /\becho\s+(?:"(--[^"]*)"|'(--[^']*)'|(--(?:"[^"]*"|'[^']*'|\$\([^()]*\)|[^)"'|&;])*))/g;
-/** What each `echo` of `$([ … ] && echo --a || echo --b)` passes. */
-const echoes = (value) => (value.startsWith('$(') && value.endsWith(')')
-  ? [...new Set([...value.matchAll(ECHOED_RE)].map((m) => m[1] ?? m[2] ?? m[3]))] : []);
+/** One word of an unquoted text: an expansion or a placeholder holds its blanks. */
+const WORD_RE = /(?:\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\{[^{}]*\}|<[^<>]*>|\S)+/g;
+/** An assigned value that the shell splits where the text shows it: literal at its start, no command in it. */
+const splits = (value) => !/^[$`]|\$\(|`/.test(value);
+/** A command of a substitution that puts nothing out: a test, `true`, `:` or an assignment. */
+const SILENT_RE = /^(?:(?:\[\[?|test|true|:)$|[A-Za-z_]\w*\+?=)/;
+
+/**
+ * What the `echo` commands of a substitution body put out, or null when that is
+ * not all it puts out: a pipe, another command, or an `echo` sent to a file.
+ */
+function echoesOf(body) {
+  const text = body.replace(/\n/g, ';');
+  const commands = [[]];
+  for (const token of tokenize(text)) {
+    if (!token.op) commands.at(-1).push(token);
+    else if (['&&', '||', ';'].includes(token.value)) commands.push([]);
+    else return null;
+  }
+  const written = commands.filter((command) => command.length);
+  const put = new Set();
+  for (const command of written) {
+    const [name, ...words] = command.filter((token) => !token.redir);
+    if (!name || SILENT_RE.test(name.value)) continue;
+    if (name.value !== 'echo') return null;
+    // A redirection of stderr (`2>`) leaves the output where it is; `>&2` puts nothing out.
+    const sent = command.filter((token) => token.redir && text[token.start - 1] !== '2');
+    if (sent.some((token) => !text.slice(token.start, token.end).endsWith('&2'))) return null;
+    if (!sent.length) put.add(words.map((w) => text.slice(w.start, w.end)).join(' ').replace(/^(?:-[neE]+\s+)+/, ''));
+  }
+  return { put: [...put], conditional: written.length > 1 };
+}
 
 /**
  * What one word of a call can pass to the CLI: `options`, each a list of argv
  * words; words with the same `key` choose the same option. `open`: the shell may
- * pass any number of words here. `shown` collects the written text of each word
+ * pass any number of words here. `shown` takes the written text of each word
  * that is not passed as written.
  */
 function choicesOf({ value, raw }, at, assigned, elidable, shown) {
   const quoted = /^\$?["']/.test(raw);
-  const mark = (word, text) => (word.startsWith('-') || word === neutral(word) ? neutral(word)
-    : `${neutral(word)}${MARK}${shown.push(text) - 1}`);
-  const written = (text) => text.split(/\s+/).filter(Boolean).map((word) => mark(word.replace(/["']/g, ''), word));
-  const bundle = isBundle(value) || isFlagBundle(value);
+  const single = /^\$?'/.test(raw);
+  const mark = (source, text) => {
+    const word = source.replaceAll(MARK, '\uFFFD');
+    const plain = neutral(word);
+    if (plain === word || word.startsWith('-')) return plain;
+    const marked = `${plain}${MARK}${shown.size}`;
+    shown.set(marked, text);
+    return marked;
+  };
+  const split = (text) => (text.match(WORD_RE) ?? []).map((word) => mark(word.replace(/["']/g, ''), word));
   const name = wholeName(value);
-  const conditional = CONDITIONAL_RE.exec(value);
+  const conditional = single ? null : CONDITIONAL_RE.exec(value);
+  // A quoted word is one word; only `"$@"` and an array may be several.
+  const open = (isBundle(value) || isFlagBundle(value)) && (!quoted || value.includes('@'));
   if (name !== null && !quoted) {
     const values = assigned(name);
-    const literals = values.filter((text) => !/[$`]/.test(text));
-    if (literals.length) return { key: name, options: literals.map(written), open: bundle && literals.length < values.length };
+    const filled = values.filter((text) => text !== '');
+    const given = filled.length ? filled : values;
     const word = [mark(value, raw)];
-    return { key: name, options: conditional ? [word, []] : [word], open: bundle };
+    const options = given.map((text) => (splits(text) ? split(text) : word));
+    if (!options.length) options.push(word, ...(conditional ? [[]] : []));
+    return { key: name, options, open: open && !(given.length && given.every(splits)) };
   }
   if (conditional) {
-    return { key: /^\$\{(\w+)/.exec(value)[1], options: [written(conditional[1]), []] };
+    const key = /^\$\{(\w+)/.exec(value)[1];
+    // Quoted, the expansion is one word: what it holds, or the empty word.
+    const options = quoted ? [[mark(conditional[1].replace(/["']/g, ''), raw)], ['']] : [split(conditional[1]), []];
+    return { key, options };
   }
-  const echoed = echoes(value);
-  if (echoed.length) return { key: `echo ${at}`, options: [...echoed.map(written), []] };
+  const echoed = !quoted && value.startsWith('$(') && isSubstitution(value) ? echoesOf(value.slice(2, -1)) : null;
+  if (echoed) {
+    const options = echoed.put.map(split);
+    if (echoed.conditional || !options.length) options.push([]);
+    return { key: `echo ${at}`, options };
+  }
   const text = elidable && !quoted ? value.replace(/^\[+|\]+$/g, '').replace(/(?:\.\.\.|…)$/, '') : value;
-  return { key: at, options: [text === '' && !quoted ? [] : [mark(text, raw)]], open: bundle };
+  return { key: at, options: [text === '' && !quoted ? [] : [mark(text, raw)]], open };
 }
 
 /** `words` as the router gets them: without the global flags that main() takes first. */
@@ -446,7 +499,8 @@ function withoutGlobals(words) {
   for (let i = 0; i < words.length; i += 1) {
     if (words[i] === '--') return [...kept, ...words.slice(i)];
     const name = isFlagToken(words[i]) ? words[i].slice(2).split('=')[0] : null;
-    if (name === null || !(Object.hasOwn(global, name) || name === 'exit-contract')) kept.push(words[i]);
+    if (EXIT_CONTRACT_RE.test(words[i])) continue;
+    if (name === null || !Object.hasOwn(global, name)) kept.push(words[i]);
     else if (global[name] === 'value' && !words[i].includes('=')) i += 1;
   }
   return kept;
@@ -455,8 +509,8 @@ function withoutGlobals(words) {
 /** The finding of one refusal of the parser. */
 function refusalOf(entry, { arg, reason }, shown) {
   if (reason.startsWith('unexpected positional')) {
-    const word = shown[arg.split(MARK)[1]] ?? arg;
-    return { rule: 'R2', reason: 'surplus_word', detail: `${entry.verb} takes no further word: ${word}` };
+    const word = shown.get(arg) ?? arg;
+    return { rule: 'R2', reason: 'surplus_word', detail: `${entry.verb} takes no further word: ${word || '""'}` };
   }
   const flag = arg.slice(2).split('=')[0];
   const declared = Object.hasOwn(entry.flags, flag) || entry.ignored?.includes(flag);
@@ -470,16 +524,27 @@ function refusalOf(entry, { arg, reason }, shown) {
 }
 
 /**
- * What the CLI refuses in the words after the verb, over every argv they can
- * make: each unknown flag, else the first refusal. `words` is `{ value, raw }`
- * each, `assigned(name)` the values the file gives a variable, `head` the verb
- * words of the argv.
+ * The flags of `argv` that the verb does not declare: the router of some verbs
+ * takes them without a word.
+ */
+function undeclared(entry, argv, head) {
+  const names = readInputs(entry, argv.slice(head.length), () => false, []).unknown;
+  // `progress --json` names a format in its second word.
+  return argv[0] === 'progress' && argv[1] === '--json' ? names.filter((name) => name !== 'json') : names;
+}
+
+/**
+ * What the CLI refuses or ignores in the words after the verb, over every argv
+ * they can make: each unknown flag, else the first refusal. `words` is
+ * `{ value, raw }` each, `assigned(name)` the values the file gives a variable,
+ * `head` the verb words of the argv.
  */
 function cliRefusal(entry, words, assigned, elidable, head = entry.verb.split('.')) {
-  // A lone ellipsis leaves words out, so the call is not judged.
-  if (words.some(({ value }, i) => ELLIPSIS.has(value) && !(i > 0 && isFlagToken(words[i - 1].value)))) return [];
+  // A lone ellipsis leaves words out, so only the flags of the call are judged.
+  const elided = words.some(({ value }, i) => ELLIPSIS.has(value) && !(i > 0 && isFlagToken(words[i - 1].value)));
   const spec = CLI_SURFACE[entry.verb];
-  const shown = [];
+  /** A marked word of an argv to the text that it replaces. */
+  const shown = new Map();
   const choices = words.map((word, at) => choicesOf(word, at, assigned, elidable, shown));
   const open = choices.some((choice) => choice.open);
   // Each option of each key once, the other keys at their first.
@@ -490,15 +555,22 @@ function cliRefusal(entry, words, assigned, elidable, head = entry.verb.split('.
   const found = new Map();
   for (const [varied, option] of variants) {
     const passed = choices.flatMap(({ key, options }) => (key === varied ? options[option] ?? options[0] : options[0]));
+    // A call that passes an input in one of its cases has it, so an option that passes nothing misses none.
+    const emptied = varied !== null && choices.some(({ key, options }) => key === varied && options[option]?.every((w) => w === ''));
     const argv = withoutIgnoredFlags([...head, ...withoutGlobals(passed)]);
+    for (const name of undeclared(entry, argv, head)) {
+      const detail = `${entry.verb} has no flag --${name}`;
+      found.set(detail, { rule: 'R2', reason: 'unknown_flag', detail });
+    }
     // After an unknown flag, or beside a bundle, only further unknown flags count.
     let flagsOnly = open;
-    for (;;) {
+    while (!elided) {
       const result = parseNamedArgs(argv, spec);
       if (result.ok) break;
       const refusal = refusalOf(entry, result, shown);
       const unknown = refusal.reason === 'unknown_flag';
-      if (unknown || !flagsOnly) found.set(refusal.detail, refusal);
+      const skipped = emptied && refusal.reason === 'missing_required_input';
+      if (unknown || (!flagsOnly && !skipped)) found.set(refusal.detail, refusal);
       if (!unknown && !flagsOnly) break;
       flagsOnly = true;
       const at = isFlagToken(result.arg) ? argv.indexOf(result.arg) : argv.lastIndexOf(result.arg);
