@@ -296,7 +296,14 @@ const warnedHooksNotRun = new Set();
 function reportHookNotRun(hookFile, cause) {
   if (warnedHooksNotRun.has(hookFile)) return;
   warnedHooksNotRun.add(hookFile);
-  console.error(`[gsd-core] cannot run hook ${hookFile} (${cause}) — that guard is NOT enforced.`);
+  const remedy = hookFile.endsWith(".sh") ? "Install bash or set GSD_HOOK_SHELL to a full path." : "Install Node.js or set GSD_HOOK_RUNTIME to a full path.";
+  console.error(`[gsd-core] cannot run hook ${hookFile} (${cause}) — that guard is NOT enforced. ${remedy}`);
+}
+
+// A hook that ended before it read its input leaves EPIPE beside its status: it ran, so the status is
+// the result.
+function hookDidNotRun(result) {
+  return !!result.error && !(result.error.code === "EPIPE" && result.status != null);
 }
 
 function runHook(hookFile, payload, opts = {}) {
@@ -338,7 +345,7 @@ function runHook(hookFile, payload, opts = {}) {
     return { stdout: "", exitCode: 0, timedOut: false };
   }
 
-  if (result.error && !warnedMissingRuntime) {
+  if (hookDidNotRun(result) && !warnedMissingRuntime) {
     // The runtime could not be started: the guard did not run. Fail open (adapter contract) but
     // never silently (#4849).
     warnedMissingRuntime = true;
@@ -514,7 +521,7 @@ function runShellHook(hookFile, payload, opts = {}) {
   } catch {
     return { stdout: "", exitCode: 0, timedOut: false };
   }
-  if (result.error) {
+  if (hookDidNotRun(result)) {
     if (result.error.code !== "ETIMEDOUT") reportHookNotRun(hookFile, result.error.code || result.error.message);
     return { stdout: "", exitCode: 0, timedOut: false };
   }

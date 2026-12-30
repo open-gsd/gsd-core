@@ -15,7 +15,7 @@ One `opencode` runtime serves OpenCode 1.x and 2.x (design: [ADR-5331](../adr/53
 
 OpenCode 1.x is deprecated for GSD: bug fixes only until **2026-12-31**. The installer prints the notice when it finds a 1.x binary (never for 2.x, and never for Kilo). The opt-in community hooks (`hooks.community`) and the graphify auto-update hook (`graphify.auto_update`) run through the OpenCode plugin when enabled in `.planning/config.json`. They need `bash` on `PATH`. Without it they do not run, and the plugin reports each hook one time. `GSD_HOOK_SHELL` overrides the shell they start with.
 
-On Windows, the OpenCode and Kilo plugins start a hook only with a full program path. A drive-letter path or a UNC path is used as it is. A program name with no folder is found in the `PATH` entries that start with a drive letter. For all other values, the hook does not run, and the plugin reports it.
+On Windows, the OpenCode and Kilo plugins start a hook only with a full program path. A drive-letter path or a UNC path is used as it is. A program name with no folder is found in the `PATH` entries that start with a drive letter. For all other values, the hook does not run, and the plugin reports it. The 2.x status line uses the same rule. If it finds no program, the line is empty.
 
 Installed agents carry a `permission:` block that denies the tools their Claude `tools:` allowlist leaves out (and any
 `disallowedTools:`); allowed tools keep your own configured default, and MCP tool entries are not restricted. An agent

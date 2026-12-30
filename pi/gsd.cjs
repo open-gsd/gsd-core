@@ -292,12 +292,15 @@ const warnedHookFailures = new Set();
 function hookSpawnFailure(result, hookFile) {
   const err = result && result.error;
   if (!err || err.code === 'ETIMEDOUT') return null;
+  // EPIPE beside a status: the hook ran and ended before it read its input. Its status is the result.
+  if (err.code === 'EPIPE' && result.status != null) return null;
   if (err.code === 'ENOBUFS') {
     return { stdout: JSON.stringify({ decision: 'block', reason: `${hookFile} produced more output than GSD will read, so the call is refused.` }), exitCode: 2, timedOut: false };
   }
   if (!warnedHookFailures.has(hookFile)) {
     warnedHookFailures.add(hookFile);
-    console.error(`[gsd-core] cannot run hook ${hookFile} (${err.code || err.message}) — that guard is NOT enforced.`);
+    const remedy = hookFile.endsWith('.sh') ? 'Install bash or set GSD_HOOK_SHELL to a full path.' : 'Install Node.js or set GSD_HOOK_RUNTIME to a full path.';
+    console.error(`[gsd-core] cannot run hook ${hookFile} (${err.code || err.message}) — that guard is NOT enforced. ${remedy}`);
   }
   return { stdout: '', exitCode: 0, timedOut: false };
 }
@@ -345,7 +348,8 @@ function runHook(hookFile, payload, opts = {}) {
 // { block: true, reason } stops the call and the model sees `reason` as the tool result (no
 // `tool_result` follows); `tool_result` handlers may return { content } to replace the
 // model-facing content. Pi blocks a tool whose `tool_call` handler THROWS, so every handler
-// below catches everything and fails open. The guards stay the hook scripts (no reimplementation).
+// below catches everything. A handler then allows the call, except that an error in the input length
+// check refuses it. The guards stay the hook scripts (no reimplementation).
 
 /**
  * Hook scripts are Node; inside a Bun-hosted Pi `process.execPath` would boot Pi (#4849).
@@ -498,7 +502,7 @@ function runShellHook(hookFile, payload, opts = {}) {
   if (!result) return none;
   const failure = hookSpawnFailure(result, hookFile);
   if (failure) return failure;
-  if (result.error) return { stdout: '', exitCode: 0, timedOut: true };
+  if (result.error && result.error.code === 'ETIMEDOUT') return { stdout: '', exitCode: 0, timedOut: true };
   return {
     stdout: typeof result.stdout === 'string' ? result.stdout.trim() : '',
     exitCode: result.status == null ? 0 : result.status,
@@ -611,8 +615,8 @@ const PI_HOOK_DISPOSITIONS = Object.freeze({
 
 /**
  * The PreToolUse / PostToolUse bridge. Seams: `runHook`, `runShellHook`, `readConfig(cwd)`, `env`.
- * Handlers never throw. `onToolCall` blocks when a hook says so, and when a forwarded field is longer
- * than PI_FIELD_MAX_CHARS.
+ * Handlers never throw. `onToolCall` blocks when a hook says so, when a forwarded field is longer
+ * than PI_FIELD_MAX_CHARS, and when the length check of the input fails.
  */
 function createHookBridge(deps = {}) {
   const run = deps.runHook || runHook;
