@@ -359,14 +359,15 @@ describe('#7875 settings files of each runtime, long names on Windows and NUL', 
   });
 
   test('each folder that the installer fills for a runtime is refused inside a configuration folder', () => {
-    const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
-    const declared = Object.values(runtimes).flatMap(({ runtime }) => [
-      ...Object.values(runtime.artifactLayout).flat().map(({ destSubpath }) => destSubpath.split('/')[0]),
-      ...[runtime.hostBehaviors?.sharedHooksDirName].filter(Boolean),
-    ]);
-    const folders = [...new Set([...declared, 'gsd-core'])].sort();
+    const manifest = require('../docs/INSTALL-MANIFEST.json');
+    const folders = [...new Set(manifest.groups.flatMap(({ paths }) => paths)
+      .map((file) => file.split('/'))
+      .filter(([root, folder, ...rest]) => root === '<CONFIG_DIR>' && rest.length > 0 && folder !== '.clinerules')
+      .map(([, folder]) => folder))].sort();
     // A new name here also belongs in the list of docs/explanation/security-model.md.
-    assert.deepEqual(folders, ['agents', 'command', 'commands', 'gsd-core', 'gsd-hooks', 'skills', 'workflows']);
+    assert.deepEqual(folders, [
+      'agents', 'command', 'commands', 'extensions', 'gsd-core', 'gsd-hooks', 'hooks', 'plugins', 'scripts', 'skills', 'workflows',
+    ]);
     const env = envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', { configDirNames: ['.claude', '.kilo'] });
     check(env, folders.flatMap((folder) => [
       ['scratch', `/var/tmp/s/r/.kilo/${folder}/x.md`, 'runtime_folder'],
@@ -379,6 +380,13 @@ describe('#7875 settings files of each runtime, long names on Windows and NUL', 
       ['profile', '/home/u/.claude/gsd-core/USER-PROFILE.md', 'ok'],
       ['profile', '/home/u/.claude/gsd-core/bin/USER-PROFILE.md', 'runtime_folder'],
       ['profile', '/home/u/.claude/gsd-core/bin/gsd-tools.cjs', 'runtime_folder'],
+    ]);
+  });
+
+  test('the hooks folder of .clinerules is refused, and a rule file is not', () => {
+    check(POSIX, [
+      ['scratch', '/var/tmp/s/r/.clinerules/hooks/PreToolUse', 'runtime_folder'],
+      ['scratch', '/var/tmp/s/r/.clinerules/gsd.md', 'ok'],
     ]);
   });
 
