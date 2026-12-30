@@ -296,6 +296,26 @@ describe('#7875 a target outside the allowed places', () => {
     }
   });
 
+  /** A refusal that cannot print the call as it is: no call, and no raw control character. */
+  function assertNoCallPrinted(result, label) {
+    assertRefused(result, label);
+    assert.ok(result.stderr.includes('run the same call with `gsd_exec`'), `${label}: ${result.stderr}`);
+    assert.ok(!result.stderr.includes('use:'), `${label}: ${result.stderr}`);
+    // eslint-disable-next-line no-control-regex -- the control characters are the subject
+    assert.doesNotMatch(result.stderr.replace(/\r?\n/g, ''), /[\u0000-\u001f\u007f]/, label);
+  }
+
+  test('a refusal prints no call when an argument has a control character or a line break', () => {
+    const box = sandbox();
+    for (const name of ['a\nb', 'a\u001bb']) {
+      const out = path.join(box.outside, name);
+      assertNoCallPrinted(run(box, budget(out)), JSON.stringify(name));
+      assertNoCallPrinted(run(box, ['run-with-timeout', '5', '--', 'printf', name]), `run-with-timeout ${JSON.stringify(name)}`);
+    }
+    const plain = run(box, budget(path.join(box.outside, 'plain.md')));
+    assert.ok(plain.stderr.includes('use:\n  gsd_exec prompt-budget '), plain.stderr);
+  });
+
   test('a link in the planning folder that leads outside, and a dangling link, are refused', { skip: POSIX_ONLY }, () => {
     const box = sandbox();
     const target = write(path.join(box.outside, 'kept.md'), '---\na: 1\n---\n');
