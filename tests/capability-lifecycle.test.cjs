@@ -484,6 +484,48 @@ for (const [name, content] of written) {
   });
 }
 
+// ── #7875: the way out of a held upgrade, and a linked store ──
+
+for (const [name, scope] of [['global', 'global'], ['project', 'project']]) {
+  test(`recovery, ${name} scope: the warning of a held upgrade gives whole commands`, () => {
+    const dir = runtime();
+    shared(dir, 's.json', 'not json {');
+    for (const [folder, version] of [['e', '2.0.0'], ['e.upgrading-1-1', '1.0.0']]) {
+      materialize(seedCapDir(dir, folder, execCap('e', version)), 'hooks/run.js');
+    }
+    recordPending(dir, 'e', '1.0.0', { backupName: 'e.upgrading-1-1', sharedFiles: ['s.json'] });
+    // A consent record lets the project scope reach the check of the shared file.
+    const home = runtime();
+    require('../gsd-core/bin/lib/capability-consent.cjs').recordProjectConsent({
+      gsdHome: home, projectRoot: dir, id: 'e',
+      bundleDir: path.join(dir, '.gsd', 'capabilities', 'e.upgrading-1-1'),
+    });
+
+    const [warning] = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope, consentStoreDir: home }).warnings;
+
+    assert.ok(warning.includes(`gsd_exec capability install <spec> --scope ${scope} --shared-file s.json`), warning);
+    assert.ok(warning.includes(`gsd_exec capability remove e --scope ${scope}`), warning);
+  });
+}
+
+// The global scope is the control: there a store can be a link, and the answer is as before.
+for (const [scope, status] of [['project', 'blocked'], ['global', 'not_installed']]) {
+  test(`remove of an unknown id, ${scope} scope, with a linked store: ${status}`, () => {
+    const dir = runtime();
+    const outside = runtime();
+    const link = path.join(dir, '.gsd');
+    fs.symlinkSync(outside, link, 'junction');
+
+    const result = lifecycle.removeCapability('unknown', { runtimeDir: dir, scope });
+
+    assert.strictEqual(result.status, status);
+    if (scope === 'project') {
+      assert.ok(result.blockReasons.join('\n').includes(link), result.blockReasons.join('\n'));
+      assert.deepStrictEqual(fs.readdirSync(outside), [], 'nothing is written through the link');
+    }
+  });
+}
+
 // ── #7875: in a project, the bundle on disk is from the repository ──
 
 /** `e` 1.0.0 as a repository can carry it: bundle, ledger and settings, with no consent record. */
