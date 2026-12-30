@@ -16,13 +16,20 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { createTempDir, createTempGitProject, createCanonicalTempDir, cleanup } = require('./helpers.cjs');
 const { installFixtureTree } = require('./helpers/install-shared.cjs');
 const { ensureHooksDist } = require('./helpers/hooks-dist.cjs');
-const { collectLoadTargets, loadCandidates }= require('./helpers/runtime-load-targets.cjs');
+const { collectLoadTargets, loadCandidates } = require('./helpers/runtime-load-targets.cjs');
 
 const ROOT = path.join(__dirname, '..');
+
+/** Scripts that a workflow runs (gsd-core/workflows/update.md), so no runtime module loads them. */
+const START_SCRIPTS = ['scripts/changeset/cli.cjs'];
 
 /** Targets outside `gsd-core/` that the install plan does not have to hold. */
 const OPTIONAL_TARGETS = new Map([
   ['package.json', 'read for the version inside try/catch, with a fallback'],
+  [
+    'hooks/lib/isolation-sentinel.js',
+    'each load is inside try/catch, and without it only the legacy record is written (gsd-core/bin/gsd-tools.cjs)',
+  ],
 ]);
 
 /** A git project whose last commit declares phase 01. */
@@ -85,55 +92,78 @@ function cjsFiles(dir) {
   });
 }
 
-/** Targets of `modules` that are outside `gsd-core/` and not in `installed`. */
-function missingTargets(modules, installed) {
+/**
+ * Targets outside `gsd-core/` that are not in `installed`, for the modules in `start` and
+ * each installed `scripts/` module that they reach.
+ *
+ * @param {{start: string[], installed: Set<string>, read: (rel: string) => string}} options
+ */
+function missingTargets({ start, installed, read }) {
   const missing = [];
   const unresolved = [];
-  for (const { rel, text } of modules) {
-    const found = collectLoadTargets(text, path.join(ROOT, rel));
+  // A set also visits what is added to it during the walk.
+  const reached = new Set(start);
+  for (const rel of reached) {
+    const found = collectLoadTargets(read(rel), path.join(ROOT, rel));
     for (const { target, line } of found.targets) {
       const relative = loadCandidates(target).map((c) => path.relative(ROOT, c).split(path.sep).join('/'));
       if (relative[0].startsWith('gsd-core/')) continue;
-      if (relative.some((c) => installed.has(c) || OPTIONAL_TARGETS.has(c))) continue;
-      missing.push(`${rel}:${line} -> ${relative[0]}`);
+      const hit = relative.find((c) => installed.has(c));
+      if (hit) {
+        if (/^scripts\/.*\.c?js$/.test(hit)) reached.add(hit);
+      } else if (!relative.some((c) => OPTIONAL_TARGETS.has(c))) {
+        missing.push(`${rel}:${line} -> ${relative[0]}`);
+      }
     }
     for (const { expression, line } of found.unresolved) unresolved.push(`${rel}:${line} require(${expression})`);
   }
   return { missing, unresolved };
 }
 
-/** The claude global install plan, as paths below the config directory. */
-function installPlan(t) {
-  // Without the built hooks the plan leaves them out.
-  ensureHooksDist();
+/** The global install plan of a runtime, as paths below its config directory. */
+function installPlan(t, runtime) {
   const home = createCanonicalTempDir('gsd-7950-plan-');
   t.after(() => cleanup(home));
-  const configDir = path.join(home, '.claude');
+  const configDir = path.join(home, '.config-dir');
   const { createInstallPlan } = require('../gsd-core/bin/lib/install-file-plan.cjs');
   const { files, cleanupDirs } = createInstallPlan({
-    runtime: 'claude', scope: 'global', configDir, homeDir: home, packageRoot: ROOT,
+    runtime,
+    scope: 'global',
+    configDir,
+    projectDir: home,
+    homeDir: home,
+    hooksHomeDir: path.join(home, '.hooks-home'),
+    packageRoot: ROOT,
   });
   t.after(() => cleanupDirs.forEach((dir) => cleanup(dir)));
-  return files.map((file) => ({
-    source: file.source,
-    rel: path.relative(configDir, file.dest).split(path.sep).join('/'),
-  }));
+  return new Set(files.map((file) => path.relative(configDir, file.dest).split(path.sep).join('/')));
 }
 
 describe('#7950 load targets of the installed runtime', () => {
   test('each runtime load target is installed', (t) => {
-    const plan = installPlan(t);
-    const runtime = cjsFiles(path.join(ROOT, 'gsd-core', 'bin')).map((file) => ({
-      rel: path.relative(ROOT, file).split(path.sep).join('/'),
-      source: file,
-    }));
-    const scripts = plan.filter((f) => f.source && f.rel.startsWith('scripts/') && f.rel.endsWith('.cjs'));
-    // A plan or a walk that yields nothing must fail here, not pass below.
-    assert.ok(runtime.some((f) => f.rel === 'gsd-core/bin/lib/undo-commit-selection.cjs'));
-    assert.ok(scripts.some((f) => f.rel === 'scripts/fix-slash-commands.cjs'));
+    // Without the built hooks the plan leaves them out.
+    ensureHooksDist();
+    const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
+    const start = [
+      ...cjsFiles(path.join(ROOT, 'gsd-core', 'bin')).map((file) => path.relative(ROOT, file).split(path.sep).join('/')),
+      ...START_SCRIPTS,
+    ];
+    // A registry or a walk that yields nothing must fail here, not pass below.
+    assert.ok(Object.keys(runtimes).includes('claude'));
+    assert.ok(start.includes('gsd-core/bin/lib/undo-commit-selection.cjs'));
 
-    const modules = [...runtime, ...scripts].map(({ rel, source }) => ({ rel, text: fs.readFileSync(source, 'utf8') }));
-    const { missing, unresolved } = missingTargets(modules, new Set(plan.map((f) => f.rel)));
+    const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const missing = [];
+    const unresolved = new Set();
+    for (const runtime of Object.keys(runtimes)) {
+      const installed = installPlan(t, runtime);
+      for (const rel of START_SCRIPTS) {
+        if (!installed.has(rel)) missing.push(`${runtime}: ${rel} is not installed`);
+      }
+      const found = missingTargets({ start, installed, read });
+      missing.push(...found.missing.map((entry) => `${runtime}: ${entry}`));
+      found.unresolved.forEach((entry) => unresolved.add(entry));
+    }
 
     for (const entry of unresolved) t.diagnostic(`load target not resolved from the text: ${entry}`);
     assert.deepEqual(missing, []);
@@ -152,7 +182,11 @@ describe('#7950 load targets of the installed runtime', () => {
       'require(process.env.SOMEWHERE);',
     ].join('\n');
 
-    const result = missingTargets([{ rel: 'gsd-core/bin/lib/made-up.cjs', text }], new Set(['scripts/present.cjs']));
+    const result = missingTargets({
+      start: ['gsd-core/bin/lib/made-up.cjs'],
+      installed: new Set(['scripts/present.cjs']),
+      read: (rel) => (rel === 'scripts/present.cjs' ? '' : text),
+    });
 
     assert.deepEqual(result, {
       missing: [
@@ -162,5 +196,21 @@ describe('#7950 load targets of the installed runtime', () => {
       ],
       unresolved: ['gsd-core/bin/lib/made-up.cjs:9 require(process.env.SOMEWHERE)'],
     });
+  });
+
+  test('a target that only a second module reaches is reported', () => {
+    const modules = {
+      'gsd-core/bin/made-up.cjs': "require('../../scripts/first.cjs');",
+      'scripts/first.cjs': "require('./absent.cjs');",
+      'scripts/unreached.cjs': "require('./never-loaded.cjs');",
+    };
+
+    const { missing } = missingTargets({
+      start: ['gsd-core/bin/made-up.cjs'],
+      installed: new Set(['scripts/first.cjs', 'scripts/unreached.cjs']),
+      read: (rel) => modules[rel],
+    });
+
+    assert.deepEqual(missing, ['scripts/first.cjs:1 -> scripts/absent.cjs']);
   });
 });
