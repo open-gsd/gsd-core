@@ -681,8 +681,8 @@ describe('workstream commands when the session pointer is refused', () => {
     assert.ok(result.stderr.includes(`GSD cannot use ${folder}:`), result.stderr);
   });
 
-  const cli = (args, project, tmp) =>
-    runGsdToolsProcess(args, project, { ...tmpEnv(tmp), GSD_SESSION_KEY: SESSION, GSD_WORKSTREAM: '' });
+  const cli = (args, project, tmp, env = {}) =>
+    runGsdToolsProcess(args, project, { ...tmpEnv(tmp), GSD_SESSION_KEY: SESSION, GSD_WORKSTREAM: '', ...env });
 
   test('help and the runtime identity work, since they read no session pointer', (t) => {
     if (POSIX_ONLY) return t.skip(POSIX_ONLY);
@@ -712,14 +712,22 @@ describe('workstream commands when the session pointer is refused', () => {
   // A help token that a global flag takes as its value, or removes, is not a help call.
   const HELP_AS_VALUE = [['--pick', '-h'], ['--default', '--raw', '-h'], ['--default', '--pick', 'x', '-h']];
   /** `state update` with `flags`, in a project with a root STATE.md and one of the workstream `alpha`. */
-  const stateUpdate = (t, mode, flags) => {
+  const stateUpdate = (t, mode, flags, env) => {
     const { tmp, project, planning } = twoPointers(t, mode);
     const states = [planning, path.join(planning, 'workstreams', 'alpha')].map((dir) => path.join(dir, 'STATE.md'));
     for (const file of states) fs.writeFileSync(file, '# State\n\n**Status:** Planning\n');
-    const result = cli(['state', 'update', 'Status', 'Done', ...flags], project, tmp);
+    const result = cli(['state', 'update', 'Status', 'Done', ...flags], project, tmp, env);
     const [root, alpha] = states.map((file) => fs.readFileSync(file, 'utf8').includes('Done'));
     return { result, root, alpha };
   };
+  for (const [name, flags, env] of [['--ws', ['--ws', 'alpha'], {}], ['GSD_WORKSTREAM', [], { GSD_WORKSTREAM: 'alpha' }]]) {
+    test(`state update with ${name} works with a refused pointer, since it reads no pointer`, (t) => {
+      if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+      const { result, root, alpha } = stateUpdate(t, 0o777, flags, env);
+      assert.ok(result.success, result.error);
+      assert.deepEqual({ root, alpha }, { root: false, alpha: true });
+    });
+  }
   for (const flags of HELP_AS_VALUE) {
     test(`state update with ${flags.join(' ')} writes to the workstream of the session`, (t) => {
       if (POSIX_ONLY) return t.skip(POSIX_ONLY);
