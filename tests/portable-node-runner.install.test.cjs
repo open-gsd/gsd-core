@@ -605,12 +605,15 @@ function nodeTree(t) {
 function selections(shell, tree, { baked, searchPath, home }) {
   const [, program, ...flags] = shell;
   const chain = hooksSurface.buildNodeRunnerChainToken({ execPath: baked });
-  const unset = `${searchPath === null ? 'unset PATH; ' : ''}${home === null ? 'unset HOME; ' : ''}`;
+  // The shell itself empties or removes a variable.
+  const prelude = [searchPath === null ? 'unset PATH; ' : '', home === null ? 'unset HOME; ' : '', home === '' ? "HOME=''; " : ''].join('');
   // The runner is sourced last: it prints its answer and ends the shell.
-  const script = `${unset}printf '%s\\001' ${chain}; set -- --resolve-only "$GSD_T_BAKED" hook.js; . "$GSD_T_RUNNER"`;
-  const env = { GSD_T_BAKED: baked, GSD_T_RUNNER: path.join(REPO_ROOT, 'hooks', RESOLVER_HOOK) };
-  if (searchPath !== null) env.PATH = searchPath;
-  if (home !== null) env.HOME = home;
+  const script = `${prelude}printf '%s\\001' ${chain}; set -- --resolve-only "$GSD_T_BAKED" hook.js; . "$GSD_T_RUNNER"`;
+  const env = isolatedEnv({
+    home: home || tree.none,
+    path: searchPath ?? '',
+    override: { GSD_T_BAKED: baked, GSD_T_RUNNER: path.join(REPO_ROOT, 'hooks', RESOLVER_HOOK) },
+  });
   const result = runHook(flags[0] || '-c', [...(flags[0] ? ['-c'] : []), script], { interpreter: program, cwd: tree.cwd, env });
   const parts = result.stdout.split('\u0001');
   assert.equal(parts.length, 2, `${shell[0]}: the chain did not finish: ${result.stderr}`);
