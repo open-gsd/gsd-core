@@ -620,6 +620,53 @@ test('from a subfolder of a project with a .planning folder, a command needs no 
   assert.strictEqual(JSON.parse(res.content[0].text), false);
 });
 
+/**
+ * Leaves no git on PATH until the test ends. `ceiling` sets GIT_CEILING_DIRECTORIES, which makes the filesystem
+ * reader leave the layout to git; without it the variables that do so are cleared.
+ */
+function withoutGit(t, ceiling) {
+  const noGit = createTempDir('mcp-7949-nogit-');
+  const names = ['PATH', 'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS'];
+  const saved = names.map((name) => [name, process.env[name]]);
+  t.after(() => {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    cleanup(noGit);
+  });
+  for (const name of names) delete process.env[name];
+  process.env.PATH = noGit;
+  if (ceiling !== undefined) process.env.GIT_CEILING_DIRECTORIES = ceiling;
+}
+
+test('a command is refused when git does not answer and no project folder is found (#7949)', (t) => {
+  const { base, repo, store } = makeGitProject(t);
+  const worktree = path.join(base, 'worktree');
+  gitOrThrow(['worktree', 'add', '--detach', worktree], { cwd: repo });
+  fs.symlinkSync(store, path.join(repo, '.planning'), 'junction');
+  withoutGit(t, base);
+  for (const planningStore of [undefined, store]) {
+    const res = setStored({ cwd: worktree, planningStore });
+    const text = res.content[0].text;
+    assert.strictEqual(res.isError, true, text);
+    assert.match(text, /The project folder of the MCP server is not known, because git did not answer\./);
+    assert.ok(!text.includes(base) && !text.includes(repo) && !text.includes(path.sep), text);
+  }
+  assert.strictEqual(fs.readFileSync(path.join(store, 'config.json'), 'utf-8'), STORE_CONFIG);
+});
+
+test('a folder that is in no git repository works with no git on PATH (#7949)', (t) => {
+  // Named by real path: on Windows the filesystem reader answers only for such a folder.
+  const project = createCanonicalTempDir('mcp-7949-norepo-');
+  t.after(() => cleanup(project));
+  t.after(scrubConfigLocationEnv());
+  sandboxHome(t, project);
+  withoutGit(t);
+  const res = toolCall('gsd_invoke_command', { family: 'current-timestamp' }, { cwd: project });
+  assert.notStrictEqual(res.isError, true, res.content[0].text);
+});
+
 test('a refusal of a linked planning store shows no path of the machine (#7949)', (t) => {
   const { base, project } = makeLinkedStore(t);
   for (const call of [readStored, writeStored, setStored]) {
