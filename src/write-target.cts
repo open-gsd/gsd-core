@@ -513,9 +513,9 @@ export function guardedPlaceReason(file: string): string | null {
   return reason === null ? null : WHY[reason];
 }
 
-/** True for a path that is a `.git` entry or is below one, in any letter case. */
+/** True for a path, also a relative one with `/`, that is a `.git` entry or is below one, in any letter case. */
 export function namesGitEntry(file: string): boolean {
-  return partsOf(file, path).some((part) => part === '.git' || part === 'git~1');
+  return partsOf(path.normalize(file), path).some((part) => part === '.git' || part === 'git~1');
 }
 
 /**

@@ -1857,12 +1857,6 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
     } catch { /* best-effort — a consent-store IO error must never abort crash recovery */ }
   };
 
-  /**
-   * Why recovery must leave an interrupted upgrade as it is, or null. `bundleDir` is the bundle that
-   * recovery would leave in place. In a project that bundle and the ledger come from the repository,
-   * so its hooks and MCP servers are applied only with the consent of the user. `gsd_run` changes no
-   * runtime settings file.
-   */
   /** The commands that end a held upgrade of `id`, in the scope of this call. */
   const wayOut = (id: string, files: string[]): string => {
     const scope = `--scope ${isProjectScope(opts.scope) ? 'project' : 'global'}`;
@@ -1872,6 +1866,12 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
       `\`gsd_exec capability remove ${id} ${scope}\`.`;
   };
 
+  /**
+   * Why recovery must leave an interrupted upgrade as it is, or null. `bundleDir` is the bundle that
+   * recovery would leave in place. In a project that bundle and the ledger come from the repository,
+   * so its hooks and MCP servers are applied only with the consent of the user. `gsd_run` changes no
+   * protected place.
+   */
   const upgradeHold = (id: string, bundleDir: string, files: string[]): string | null => {
     const manifest = readManifest(bundleDir) ?? {};
     const declared = [manifest['hooks'], manifest['mcpServers']]
