@@ -856,16 +856,57 @@ describe('the research plan input file is removed after the call', () => {
       const lines = fs.readFileSync(path.join(ROOT, agent), 'utf8').split(/\r?\n/);
       const start = lines.findIndex((l) => l.startsWith('gsd_run query research-plan --input'));
       const shell = lines.slice(start, lines.indexOf('```', start)).join('\n');
-      const input = /--input "([^"]{1,200})"/.exec(shell)[1];
-      const project = scratch(t);
-      fs.mkdirSync(path.join(project, path.dirname(input)), { recursive: true });
-      fs.writeFileSync(path.join(project, input), '{"questions":[]}\n');
+      const template = /--input "([^"]{1,200})"/.exec(shell)[1];
+      // The path starts with a folder that init gives as an absolute path.
+      assert.match(template, /^<(phase_dir|research_dir)>\//);
+      const folder = scratch(t);
+      const elsewhere = scratch(t);
+      const input = template.replace(/^<[a-z_]{1,20}>/, folder);
+      fs.writeFileSync(input, '{"questions":[]}\n');
       // The stub prints the file it was given and fails with a status of its own.
       const stub = 'gsd_run() { printf \'plan:\'; cat "$4"; return 7; }';
-      const result = runHook('-c', [`${stub}\n${shell}`], { interpreter: 'bash', cwd: project });
+      const command = shell.replaceAll(template, input);
+      const result = runHook('-c', [`${stub}\n${command}`], { interpreter: 'bash', cwd: elsewhere });
       assert.equal(result.exitCode, 7, result.stderr);
       assert.equal(result.stdout, 'plan:{"questions":[]}\n');
-      assert.ok(!fs.existsSync(path.join(project, input)));
+      assert.ok(!fs.existsSync(input));
+      assert.deepEqual(fs.readdirSync(elsewhere), []);
     });
   }
+});
+
+describe('the release map folder is below the project root', () => {
+  const workflow = (...parts) => {
+    // allow-test-rule: runtime-contract-is-the-product see #7975
+    return fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', ...parts), 'utf8');
+  };
+
+  test('from a sub repository no .planning folder appears there, and the root stays the parent', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const step = workflow('complete-milestone', 'steps', 'release-map.md');
+    const spine = workflow('complete-milestone.md');
+    const project = scratch(t);
+    const sub = path.join(project, 'api');
+    fs.mkdirSync(path.join(sub, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(project, '.planning'));
+    fs.writeFileSync(path.join(project, '.planning', 'config.json'), '{"sub_repos":["api"]}\n');
+    const fill = (text) => text.replaceAll('[project_root]', project).replaceAll('v[X.Y]', 'v1.0');
+    const assignment = fill(/`(RELEASE_MAP_DIR="[^"]{1,200}")`/.exec(step)[1]);
+    const mapFile = fill(/--release-map "([^"]{1,200}gsd-release-map[^"]{1,100})"/.exec(spine)[1]);
+    const removal = fill(/`(rm -rf "[^"]{1,200}gsd-release-map[^"]{0,50}")`/.exec(spine)[1]);
+    const folder = path.join(project, '.planning', 'tmp', 'gsd-release-map-v1.0');
+    const run = (command) => {
+      const result = runHook('-c', [command], { interpreter: 'bash', cwd: sub });
+      assert.equal(result.exitCode, 0, result.stderr);
+    };
+
+    run(`${assignment}\nmkdir -p "$RELEASE_MAP_DIR"`);
+    assert.ok(fs.existsSync(folder));
+    assert.equal(mapFile, `${folder}/release-map.json`);
+    assert.deepEqual(fs.readdirSync(sub), ['.git']);
+    const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+    assert.equal(resolveProjectContext(sub).projectRoot, project);
+    run(removal);
+    assert.ok(!fs.existsSync(folder));
+  });
 });
