@@ -753,7 +753,7 @@ done
 
 ## Step 2: Load All Plans
 
-Use `gsd-tools query` to validate plan structure:
+Use `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query` to validate plan structure:
 
 ```bash
 shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
@@ -778,7 +778,7 @@ Map errors/warnings to verification dimensions:
 
 ## Step 3: Parse must_haves
 
-Extract must_haves from each plan using `gsd-tools query`. Set `PLAN_PATH` to each plan's path in turn:
+Extract must_haves from each plan using `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query`. Set `PLAN_PATH` to each plan's path in turn:
 
 ```bash
 MUST_HAVES=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "$PLAN_PATH" must_haves)

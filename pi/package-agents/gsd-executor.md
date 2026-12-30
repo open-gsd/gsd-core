@@ -744,7 +744,7 @@ Set `PLAN`, `DURATION`, `TASK_COUNT`, `FILE_COUNT` and `DECISIONS` to the plan n
 PROGRESS=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.update-plan-progress "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE_NUMBER}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
 ```
 
-Then update STATE.md using `gsd-tools query` state handlers (named flags):
+Then update STATE.md using `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query` state handlers (named flags):
 
 ```bash
 : "${GSD_WS?}"

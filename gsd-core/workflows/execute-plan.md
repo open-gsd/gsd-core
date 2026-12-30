@@ -455,7 +455,7 @@ Next: more plans → "Ready for {next-plan}" | last → "Phase complete, ready f
 handles STATE.md/ROADMAP.md updates centrally after merging worktrees to avoid
 merge conflicts).
 
-Update STATE.md using gsd_run query (or legacy gsd-tools) state mutations:
+Update STATE.md using gsd_run query state mutations:
 
 Set `FILE_COUNT` to the number of files this plan changed.
 

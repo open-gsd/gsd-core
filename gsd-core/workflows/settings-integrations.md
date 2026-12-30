@@ -2,7 +2,7 @@
 Interactive configuration of third-party integrations for GSD — search API keys
 (Brave / Firecrawl / Exa), code-review CLI routing (`review.models.<cli>`), and
 agent-skill injection (`agent_skills.<agent-type>`). The CLI writes to
-`$GSD_CONFIG_PATH` (resolved via `config-path --raw`) via `gsd-tools` so unrelated keys are
+`$GSD_CONFIG_PATH` (resolved via `config-path --raw`) via `gsd_run` so unrelated keys are
 preserved, never clobbered.
 
 This command is deliberately separate from `/gsd:settings` (workflow toggles)

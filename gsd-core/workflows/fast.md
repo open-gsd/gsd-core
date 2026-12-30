@@ -78,7 +78,7 @@ Use conventional commit format: `fix:`, `feat:`, `docs:`, `chore:`, `refactor:` 
 
 <step name="log_to_state">
 If `{planning_root}/STATE.md` exists (`{planning_root}`: the active scope's root, from `planning.inspect`) and has a "Quick Tasks Completed" table, append a row
-that matches the existing table's schema via the schema-backed `gsd-tools
+that matches the existing table's schema via the schema-backed `gsd_run
 quick-tasks-append` helper (`markdown-table.cjs`'s `appendQuickTaskRow`; #2133,
 ADR-2143 §3/§7). If no table exists, skip silently. If the table's schema is
 unrecognized, the helper fails loud (non-zero exit) instead of silently guessing

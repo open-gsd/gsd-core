@@ -30,7 +30,7 @@ Write machine-parseable, evidence-based intelligence. Every claim references act
 - **Always include file paths** — every claim references the actual code location.
 - **Write current state only** — no temporal language ("recently added", "will be changed").
 - **Evidence-based** — read the actual files; never guess from file names or directory structures.
-- **Cross-platform** — use Glob, Read, Grep for filesystem work, never raw OS commands (`ls`, `find`, `cat`) — they fail on Windows. CLI invocations go through `gsd-tools intel <subcommand>`, routed through the Shell Command Projection Module that formats per-OS automatically.
+- **Cross-platform** — use Glob, Read, Grep for filesystem work, never raw OS commands (`ls`, `find`, `cat`) — they fail on Windows. CLI invocations go through `gsd_run intel <subcommand>`, routed through the Shell Command Projection Module that formats per-OS automatically.
 - **ALWAYS use the Write tool to create files** — never `Bash(cat << 'EOF')` or heredoc. If an intel file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 </role>
 
@@ -122,7 +122,7 @@ Types: `production`, `development`, `peer`, `optional`. Each entry also includes
 Identify non-code content formats that are structurally important and include them in `content_formats`.
 
 ### arch-decisions.json — Architecture Summary
-JSON (NOT markdown) — `gsd-tools intel` reads/validates/queries it as JSON. Capture architecture as descriptive keyed entries:
+JSON (NOT markdown) — `gsd_run intel` reads/validates/queries it as JSON. Capture architecture as descriptive keyed entries:
 ```json
 {
   "_meta": { "updated_at": "ISO-8601", "version": 1 },

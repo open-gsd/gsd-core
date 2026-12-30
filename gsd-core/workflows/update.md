@@ -30,7 +30,7 @@ for cand in \
   if [ -n "$cand" ] && [ -f "$cand" ]; then GSD_TOOLS="$cand"; break; fi
 done
 # Last resort: the gsd-tools shim on PATH — resolved to its absolute path and
-# invoked via the variable (never a bare `gsd-tools` command; see #2851).
+# invoked via the variable (never the bare name as a command; see #2851).
 if [ -z "$GSD_TOOLS" ] && command -v gsd-tools >/dev/null 2>&1; then
   GSD_TOOLS="$(command -v gsd-tools)"
 fi
