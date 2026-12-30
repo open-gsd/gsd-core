@@ -253,8 +253,30 @@ describe('#7978 a span of printers and commands with no output prints their text
   const JOINED = [
     'cat $(ECHO .env)', 'cat $(/bin/ECHO .env)', 'cat $(ec\\\nho .env)', 'cat $(echo -n .e; echo nv)',
     "cat $(printf '.%s' env; true)", 'cat $(printf .e && printf nv)', 'cat $(:\necho .env)',
+    // A quoting or a brace word in the words of a printer.
+    "cat $(echo $'\\x2eenv')", 'cat $(echo $".env")', 'cat $(echo .e{n,x}v)', 'cat $(echo {.env,x})', 'cat $(printf .e{n,x}v)',
   ];
   for (const cmd of JOINED) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+});
+
+describe('#7978 a message option is one only for a git or gh command that takes a message', () => {
+  const PRINTED = '"$(echo \'see config/.env\')"';
+  const MESSAGE = [
+    'git commit -m {}', 'git commit -am {}', 'git commit --message={}', 'git tag -a v1 -m {}', 'git tag -fm {} v1',
+    'git merge -m {} x', 'git notes add -m {}', 'git stash push -m {}', 'git stash store -m {} abc', 'git stash -m {}',
+    'git commit-tree -m {} abc', 'git -C dir commit -m {}', 'git -c a.b=c --no-pager commit -m {}',
+    'gh pr create -t {} -b {}', 'gh -R o/r pr comment 1 -b {}', 'gh pr --repo o/r edit 1 -b {}', 'gh pr review 1 --body={}',
+    'gh pr merge 1 -t {}', 'gh issue create --title {}', 'gh issue comment 1 -b {}', 'gh release create v1 -n {}',
+    'gh release edit v1 -t {}',
+  ];
+  for (const row of MESSAGE) test(`allowed: ${row}`, () => allowed(row.replaceAll('{}', PRINTED)));
+
+  const OTHER = [
+    'git show -m {}', 'git log -m {}', 'git diff-tree -m {} HEAD', 'git branch -m {}', 'git cherry-pick -m {} abc',
+    'git -C dir show -m {}', 'git log --message={}', 'gh run list -b {}', 'gh run download 1 -n {}', 'gh api -t {} x',
+    'gh pr list -t {}', 'gh issue comment 1 -t {}', 'gh release create v1 -b {}',
+  ];
+  for (const row of OTHER) test(`denied: ${row}`, () => denied(row.replaceAll('{}', PRINTED)));
 });
 
 describe('#7978 the work to find and judge a span is linear or ends in a refusal', () => {
@@ -364,7 +386,7 @@ describe('#7978 the words xargs reads fill the options of file, dd and gh', () =
   });
 });
 
-describe('#7978 printed text with a blank is a path, except in a git or gh command', () => {
+describe('#7978 printed text with a blank is a path, except as the value of a message option', () => {
   const PATHS = [
     'cat "$(echo \'./my dir/.env\')"', 'F="$(echo \'./my dir/.env\')"; cat "$F"', 'F=$(echo \'./my dir/.env\'); cat "$F"',
     'cat "$(echo \'./my dir/.env\'; true)"', 'git log -1; cat "$(echo \'./my dir/.env\')"',
