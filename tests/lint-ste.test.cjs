@@ -727,12 +727,18 @@ describe('lint-ste #7903: containers', () => {
     assert.throws(() => parseDiffAddedLines(diff), { code: 2, message: /not valid UTF-8: a\uFFFD\.md/ });
   });
 
-  test('a path from the diff keeps its backslashes', (t) => {
-    const files = { 'a\\b.md': 'We utilize it.\n', '..\\..\\x.md': 'We utilize it.\n' };
-    const root = makeRepo(t, { 'a.md': 'One.\n' }, ({ write }) => write(files));
-    const res = runInRepo(root, ['--base', 'main']);
-    assert.equal(res.exitCode, 1, res.stderr);
-    assert.deepEqual(cliFindings(res).sort(), Object.keys(files).sort().map((name) => `${name}:1:ste/unapproved-word`));
+  test('a backtick after two backslashes opens a code span', () => {
+    assert.deepEqual(rules(['Write \\\\`a; b` here, and we utilize it with `c`.']), ['1:ste/unapproved-word']);
+  });
+
+  // No file is made: on Windows a backslash in a name is a separator.
+  test('a path from the diff keeps its backslashes', () => {
+    for (const name of ['a\\b.md', '..\\..\\x.md']) {
+      const quoted = `"b/${name.replace(/\\/g, '\\\\')}"`;
+      const diff = [`diff --git ${quoted} ${quoted}`, `+++ ${quoted}`, '@@ -0,0 +1 @@', '+x'].join('\n');
+      assert.deepEqual([...parseDiffAddedLines(diff).keys()], [name]);
+      assert.deepEqual(lintMarkdownContent(name, 'We utilize it.\n').map((v) => v.file), [name]);
+    }
   });
 });
 
