@@ -135,7 +135,8 @@ The message gives one sentence for each reason.
 gsd capability update <id> --yes
 ```
 
-This re-consent is required every time the surface changes, scoped to the declared executable surface of a specific version, so a changed surface is always a fresh `--yes`.
+This re-consent is required every time the surface changes.
+It applies to the declared executable surface of one version.
 A version with an unchanged surface updates without `--yes` if the consent record covers it.
 
 ### When `engines.gsd` no longer matches
