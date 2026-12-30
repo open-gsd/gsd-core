@@ -37,10 +37,5 @@
       "onTokens": 13674,
       "reductionPct": 19.98
     }
-  },
-  "aggregate": {
-    "offTokens": 127600,
-    "onTokens": 105054,
-    "reductionPct": 17.67
   }
 }
