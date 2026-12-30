@@ -20,6 +20,8 @@ const {
   SERVER_NAME,
 } = require('../gsd-core/bin/lib/mcp-server.cjs');
 const { createTempDir, createCanonicalTempDir, cleanup, runGsdTools, sandboxHome, scrubConfigLocationEnv } = require('./helpers.cjs');
+const { createFixture } = require('./fixtures/index.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
 test('initialize: returns protocolVersion + capabilities + serverInfo', () => {
   const res = handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize' });
@@ -547,9 +549,75 @@ test('no .planning folder is reported as a missing file, and a link that leads n
   const gone = path.join(base, 'gone');
   fs.symlinkSync(gone, path.join(project, '.planning'), 'junction');
   for (const planningStore of [undefined, gone]) {
-    for (const call of [readStored, writeStored, setStored]) assertStoreRefused(call({ cwd: project, planningStore }));
+    for (const call of [readStored, writeStored, setStored]) assertUnresolved(call({ cwd: project, planningStore }), base);
   }
   assert.strictEqual(fs.existsSync(gone), false);
+});
+
+function assertUnresolved(res, base) {
+  const text = res.content[0].text;
+  assert.strictEqual(res.isError, true, text);
+  assert.match(text, /The \.planning entry of this project does not resolve to a folder\./);
+  assert.doesNotMatch(text, /GSD_MCP_PLANNING_STORE/);
+  assert.ok(!text.includes(base) && !text.includes(fs.realpathSync(base)), text);
+}
+
+test('a .planning link to a folder in the project that is not there gets the same answer (#7949)', (t) => {
+  const { base, project } = makeLinkedStore(t, { link: false });
+  const gone = path.join(project, 'gone');
+  fs.symlinkSync(gone, path.join(project, '.planning'), 'junction');
+  for (const call of [readStored, writeStored, setStored]) assertUnresolved(call({ cwd: project }), base);
+  assert.strictEqual(fs.existsSync(gone), false);
+});
+
+// ─── gsd_invoke_command checks the project folder that the CLI finds (#7949) ──
+
+/** A git checkout with a subfolder and, outside it, a planning store. */
+function makeGitProject(t) {
+  const base = createTempDir('mcp-7949-store-');
+  t.after(() => cleanup(base));
+  const repo = createFixture({ prefix: 'mcp-7949-git-', git: true, planning: false, projectDoc: false });
+  t.after(() => cleanup(repo));
+  t.after(scrubConfigLocationEnv());
+  sandboxHome(t, base);
+  const store = path.join(base, 'store');
+  const sub = path.join(repo, 'src', 'inner');
+  fs.mkdirSync(store);
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(store, 'config.json'), STORE_CONFIG);
+  return { base, repo, store, sub };
+}
+
+function assertCommandNeedsTheSetting(cwd, store) {
+  const config = path.join(store, 'config.json');
+  assertStoreRefused(setStored({ cwd }));
+  assert.strictEqual(fs.readFileSync(config, 'utf-8'), STORE_CONFIG);
+  const set = setStored({ cwd, planningStore: store });
+  assert.notStrictEqual(set.isError, true, set.content[0].text);
+  assert.strictEqual(JSON.parse(fs.readFileSync(config, 'utf-8')).workflow.research, true);
+}
+
+test('from a subfolder, a command needs the setting for the linked store of the project (#7949)', (t) => {
+  const { repo, store, sub } = makeGitProject(t);
+  fs.symlinkSync(store, path.join(repo, '.planning'), 'junction');
+  assertCommandNeedsTheSetting(sub, store);
+});
+
+test('from a linked worktree, a command needs the setting for the linked store of the main checkout (#7949)', (t) => {
+  const { base, repo, store } = makeGitProject(t);
+  const worktree = path.join(base, 'worktree');
+  gitOrThrow(['worktree', 'add', '--detach', worktree], { cwd: repo });
+  fs.symlinkSync(store, path.join(repo, '.planning'), 'junction');
+  assertCommandNeedsTheSetting(worktree, store);
+});
+
+test('from a subfolder of a project with a .planning folder, a command needs no setting (#7949)', (t) => {
+  const { repo, sub } = makeGitProject(t);
+  fs.mkdirSync(path.join(repo, '.planning'));
+  fs.writeFileSync(path.join(repo, '.planning', 'config.json'), STORE_CONFIG);
+  const res = getStored({ cwd: sub });
+  assert.notStrictEqual(res.isError, true, res.content[0].text);
+  assert.strictEqual(JSON.parse(res.content[0].text), false);
 });
 
 test('a refusal of a linked planning store shows no path of the machine (#7949)', (t) => {

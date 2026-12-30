@@ -27,6 +27,7 @@ const {
   validatePromptStructure,
   assertWithinRoot,
   tryWithinRoot,
+  isContainedIn,
   PathAcceptance,
 } = require('../gsd-core/bin/lib/security.cjs');
 
@@ -1683,6 +1684,22 @@ describe('assertWithinRoot / tryWithinRoot — narrowed export (#4653)', () => {
       () => assertWithinRoot('../../etc/passwd', base),
       /escapes allowed directory/,
     );
+  });
+});
+
+describe('isContainedIn — a root that ends in a separator (#7949)', () => {
+  test('a filesystem root contains itself and the paths below it', () => {
+    assert.equal(isContainedIn('/', '/', path.posix), true);
+    assert.equal(isContainedIn('/.planning', '/', path.posix), true);
+    assert.equal(isContainedIn('C:\\', 'C:\\', path.win32), true);
+    assert.equal(isContainedIn('C:\\.planning', 'C:\\', path.win32), true);
+  });
+
+  test('another drive and a sibling with the same prefix stay outside', () => {
+    assert.equal(isContainedIn('D:\\x', 'C:\\', path.win32), false);
+    assert.equal(isContainedIn('/a-evil/x', '/a', path.posix), false);
+    assert.equal(isContainedIn('/a-evil/x', '/a/', path.posix), false);
+    assert.equal(isContainedIn('C:\\a-evil', 'C:\\a', path.win32), false);
   });
 });
 
