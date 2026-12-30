@@ -225,7 +225,7 @@ describe('template fill --plan value', () => {
   });
 
   test('refuses each value that is not a plan number, for each type', () => {
-    const values = ['..', '../x', 'a\\b', path.join(tmpDir, 'x'), ' 1', '1 ', 'abc', '1\n', '01_x', '-1'];
+    const values = ['..', '../x', 'a\\b', path.join(tmpDir, 'x'), ' 1', '1 ', 'abc', '1\n', '01_x', '-1', '03-02', '03-02-hardening', '02-2024-report'];
     for (const type of ['summary', 'plan', 'verification']) {
       for (const value of values) assertRefused(type, value);
     }
@@ -235,6 +235,7 @@ describe('template fill --plan value', () => {
     const forms = [
       [undefined, '01'], ['', '01'], ['1', '01'], ['01', '01'], ['03', '03'], ['0', '00'],
       ['100', '100'], ['12A', '12A'], ['01.1', '01.1'], ['02-hardening', '02-hardening'],
+      ['02-2fa', '02-2fa'], ['02-api-2024', '02-api-2024'],
     ];
     for (const [value, planNum] of forms) {
       const expected = `.planning/phases/01-setup/01-${planNum}-PLAN.md`;
@@ -247,5 +248,35 @@ describe('template fill --plan value', () => {
 
   test('the plan check comes first', () => {
     assertRefused('plan', 'a/b', '99');
+  });
+
+  function symlinkOrSkip(t, target, linkPath) {
+    try {
+      fs.symlinkSync(target, linkPath, 'file');
+      return true;
+    } catch (error) {
+      if (error && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
+        t.skip('symlink creation is not available on this platform');
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  test('a link to an existing file reads as an existing file', (t) => {
+    const target = path.join(tmpDir, 'outside.md');
+    fs.writeFileSync(target, '# Outside');
+    if (!symlinkOrSkip(t, target, path.join(phaseDir, '01-01-PLAN.md'))) return;
+    const result = fill('plan');
+    assert.equal(result.exitCode, 0, result.error);
+    assert.equal(JSON.parse(result.output).error, 'File already exists');
+    assert.equal(fs.readFileSync(target, 'utf-8'), '# Outside');
+  });
+
+  test('refuses a link to a missing file outside the phase folder', (t) => {
+    const target = path.join(tmpDir, 'missing.md');
+    if (!symlinkOrSkip(t, target, path.join(phaseDir, '01-01-PLAN.md'))) return;
+    assertRefused('plan', undefined);
+    assert.equal(fs.existsSync(target), false);
   });
 });

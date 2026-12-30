@@ -30,6 +30,7 @@ const {
   PathAcceptance,
   validatePlanNumber,
 } = require('../gsd-core/bin/lib/security.cjs');
+const { extractCanonicalPlanId } = require('../gsd-core/bin/lib/core-utils.cjs');
 
 // ─── Path Traversal Prevention ──────────────────────────────────────────────
 
@@ -733,11 +734,32 @@ describe('validatePlanNumber', () => {
     assert.equal(validatePlanNumber('1.1234').valid, false, '4 decimal digits');
   });
 
+  // The first slug part has a letter: `03-02` is a full plan id, not a plan number.
+  const VALID_SLUG_FORMS = ['02-hardening', '02-2fa', '02-api-2024'];
+  const PLAN_ID_FORMS = ['03-02', '03-02-hardening', '02-2024-report'];
+
+  test('a slug starts with a part that has a letter', () => {
+    for (const value of VALID_SLUG_FORMS) assert.equal(validatePlanNumber(value).valid, true, value);
+    for (const value of PLAN_ID_FORMS) assert.equal(validatePlanNumber(value).valid, false, value);
+  });
+
+  test('an accepted value with a two-digit number keeps that number in the plan id', () => {
+    const candidate = fc.oneof(
+      fc.constantFrom(...VALID_SLUG_FORMS, ...PLAN_ID_FORMS),
+      fc.stringMatching(/^\d{2}[A-Za-z]?(\.\d{1,3}){0,2}(-\d{0,4}[A-Za-z]?[A-Za-z0-9]{0,8}(-[A-Za-z0-9]{1,8}){0,3})?$/),
+    );
+    fc.assert(fc.property(candidate, (value) => {
+      if (!validatePlanNumber(value).valid) return;
+      assert.equal(extractCanonicalPlanId(`01-${value}-PLAN.md`), `01-${value.split('-')[0]}`);
+    }));
+  });
+
   test('an accepted value is one safe path segment', () => {
     const root = path.resolve('/gsd-root-anchor-plan');
     const candidate = fc.oneof(
       fc.string(),
-      fc.stringMatching(/^\d{1,4}[A-Za-z]?(\.\d{1,3}){0,3}(-[A-Za-z0-9]{1,8}){0,3}$/),
+      fc.constantFrom(...VALID_SLUG_FORMS, ...PLAN_ID_FORMS),
+      fc.stringMatching(/^\d{1,4}[A-Za-z]?(\.\d{1,3}){0,3}(-\d{0,4}[A-Za-z]?[A-Za-z0-9]{0,8}(-[A-Za-z0-9]{1,8}){0,3})?$/),
     );
     fc.assert(fc.property(candidate, (value) => {
       if (!validatePlanNumber(value).valid) return;
