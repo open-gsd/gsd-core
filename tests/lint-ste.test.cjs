@@ -698,6 +698,11 @@ describe('lint-ste #7903: containers', () => {
     assert.deepEqual(rules(['---', 'a: 1', '---', 'We utilize it.']), ['4:ste/unapproved-word']);
   });
 
+  test('a fence opens after the markers of a list item, a blockquote and a footnote', () => {
+    assert.deepEqual(rules(['- > ```', '  > a; b', '  > ```', 'We utilize it.']), ['4:ste/unapproved-word']);
+    assert.deepEqual(rules(['[^1]: - ```', '      a; b', '      ```', 'We utilize it.']), ['4:ste/unapproved-word']);
+  });
+
   test('a blockquote at the margin closes the list before it', () => {
     assert.deepEqual(rules(['- Item.', '', '> Quote.', '', '    a; b']), []);
   });
