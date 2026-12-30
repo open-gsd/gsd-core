@@ -426,9 +426,10 @@ covered.
 The `.md` rule applies only to a project that has a `.planning` folder. A home
 folder, or a folder that holds one, is not such a project. A global runtime
 configuration folder is not one also. Inside a runtime configuration folder, such
-as `.claude`, only the exact name of the instruction file is permitted. A folder
-above the project does not count as such a folder. A
-worktree below `.claude/worktrees` is a project when the call starts in it. The
+as `.claude`, only the exact name of the instruction file is permitted. A root
+in a configuration folder of its checkout is not such a project. A folder above
+the checkout does not count as a configuration folder. A worktree below
+`.claude/worktrees` is a project when the call starts in it. The
 exact name of the instruction file is permitted in each root, because
 `generate-claude-profile --global` writes that file.
 
@@ -456,10 +457,21 @@ check. Use `gsd_exec` for a configuration folder that you link yourself.
 refuses a ledger that names another place. When a removal changes a settings file
 of the runtime, `gsd_run` refuses it and `gsd_exec` does it.
 
-Each launcher refuses a removal when `.gsd`, `capabilities` or the folder of the
-capability is a link. With `--purge-data`, a link on the way to the data folder
-also counts. The recovery step of the `capability` commands does nothing when
-`.gsd`, `capabilities` or `.staging` is a link, and it gives a warning.
+In a project, each launcher refuses a removal when `.gsd`, `capabilities` or the
+folder of the capability is a link. A link on the way to a recorded file also
+counts. With `--purge-data`, a link on the way to the data folder counts too.
+`capability install` and `update` also refuse a link at `.gsd`, `capabilities`,
+`.staging` or the folder of the capability. Replace such a link by a real folder.
+
+The recovery step of the `capability` commands does nothing in a project when
+`.gsd`, `capabilities` or `.staging` is a link, and it gives a warning. A linked
+folder of one capability stops only the rollback of that capability. In a
+project, recovery applies the hooks and MCP servers of a bundle only with your
+consent on this machine. Without that consent, the interrupted upgrade stays.
+`gsd_run` also leaves an upgrade that would change a settings file of the
+runtime. The warning names the next command.
+
+The link checks do not apply to the global scope, so your own links there work.
 
 `from-gsd2 --path <folder>` writes fixed names below `<folder>/.planning`.
 `gsd_run` accepts each folder whose `.planning` is in that folder or is a

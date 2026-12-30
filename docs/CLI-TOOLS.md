@@ -45,7 +45,7 @@ The build gates, the test gates and `check predicate` run a command, so Claude C
 | `write-profile` (`--output`, `--profile-path`) | the same, or the user profile file in a configuration folder |
 | `worktree create --path`, `worktree worker-record` and `worker-complete --path` | below `.claude/worktrees` of the project, or the temporary folder |
 | `capability set`, `enable`, `disable`, `effort sync`, `restore-custom-files` (`--config-dir`) | a configuration folder that the installer computes, or the temporary folder. `restore-custom-files` does not restore a settings file. |
-| `capability remove` | only files below the folder of the capability. A removal that changes a settings file of the runtime needs `gsd_exec`. |
+| `capability remove` | only files below the folder of the capability. A removal that changes a settings file of the runtime needs `gsd_exec`. In a project, a link in the capability store blocks the removal. |
 | `from-gsd2 --path` | a root whose `.planning` folder is in that root or is a planning store, as for `--cwd`. The command writes fixed names below `<folder>/.planning`. |
 | `commit-docs-guard enable` and `disable`, `worktree set-baseref` | none: use `gsd_exec` |
 

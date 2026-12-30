@@ -250,3 +250,13 @@ These two limits apply to both launchers.
 
 - `capability remove` refuses a removal through a linked `.gsd`, `capabilities`, capability or data folder.
 - The recovery step of `capability` commands does nothing when `.gsd`, `capabilities` or `.staging` is a link.
+
+## Amendment (2026-12-30): the fifth review (D7 point 6)
+
+The fifth review changed these limits.
+
+- The link checks of the capability store apply to a project only. In the global scope, a link of the user works as before.
+- In a project, `capability install`, `update` and `remove` refuse a link in the capability store. A removal also checks the folders of each recorded path.
+- In a project, the recovery step applies the hooks and MCP servers of a bundle only with the consent of this machine.
+- The recovery step under `gsd_run` changes no settings file of a runtime.
+- A root in a configuration folder of its checkout is no project for free Markdown. A worktree below `.claude/worktrees` is an exception.
