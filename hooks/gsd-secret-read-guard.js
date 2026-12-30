@@ -12336,9 +12336,33 @@ function applyEdits(text, edits, from, to) {
 
 // The start of a word as far as its context needs it, so that a long word is not read at each of its spans.
 const WORD_HEAD = 200;
-const newSimpleCommand = () => ({ named: false, declares: false, redirect: false, defines: false });
+const newSimpleCommand = () => ({ named: false, declares: false, redirect: false, defines: false, coproc: false, noReserved: false });
 // `for` is one for `for ((…)) {`, where a command starts after the `{`.
 const COMMAND_PREFIX_WORDS = new Set(['do', 'while', 'until', 'for', 'time', '-p', 'coproc', 'command', 'builtin']);
+// After these the shell reads a plain word, not a reserved one.
+const NO_RESERVED_AFTER = new Set(['for', '-p', 'command', 'builtin']);
+
+// Whether `{` or `(` is the next text after `from`, past blanks.
+function groupFollows(text, from) {
+  let at = from;
+  while (text[at] === ' ' || text[at] === '\t') at++;
+  return text[at] === '{' || text[at] === '(';
+}
+
+// Whether the `(` at `i` stands where a pattern of a `case` starts: after `in`, `;;`, `;&` or `;;&`.
+function startsPattern(text, i) {
+  let at = i - 1;
+  while (at >= 0 && ' \t\n'.includes(text[at])) at--;
+  if ((text[at] === ';' || text[at] === '&') && text[at - 1] === ';') return true;
+  return text.startsWith('in', at - 1) && ' \t\n'.includes(text[at - 2]);
+}
+
+// Whether the `)` at `i` closes an empty `()`, as after the name of a function; `<()` and `>()` are none.
+function emptyParentheses(text, i) {
+  let open = i - 1;
+  while (text[open] === ' ' || text[open] === '\t') open--;
+  return text[open] === '(' && text[open - 1] !== '<' && text[open - 1] !== '>';
+}
 // A tag may follow or hold a continued line, and `$(x)` or a backtick pair in it is its own text.
 const HEREDOC_OPEN_RE = /<<(-?)(?:[ \t]|\\\n)*((?:\$?'[^'\n]*'|\$?"[^"\n]*"|\\[\s\S]|\$\([^()\n]*\)|`[^`\n]*`|[^\s;&|<>()'"\\])+)/y;
 // Quotes in such a `${…}` quote even when the expansion stands in double quotes.
@@ -12354,7 +12378,8 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
   let word = null;
   let quoted = false;
   let arithmeticTo = 0;
-  let cases = 0;
+  // For each open `case`, how many subshells were open at its word.
+  const cases = [];
   let read = from;
   // The open `${…}` that stand in double quotes.
   let quotedBraces = 0;
@@ -12365,16 +12390,26 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
     if (word === null) return;
     const head = text.slice(word.from, Math.min(i, word.from + WORD_HEAD)).replace(SPELLING_RE, '');
     chargeReader(head.length + 1);
-    // A `{` or `!` before the command name is no word of it, nor is a word that runs the next one as written, nor the
-    // name that `function` defines.
-    if (!word.redirect && !cmd.named && cmd.defines) cmd.defines = false;
-    else if (!word.redirect && !cmd.named && head === 'function') cmd.defines = true;
-    else if (!word.redirect && !cmd.named && head !== '{' && head !== '!' && !SHELL_KEYWORDS.has(head)
-      && !COMMAND_PREFIX_WORDS.has(head) && !ASSIGNMENT_PREFIX_RE.test(head)) {
-      cmd.named = true;
-      cmd.declares = DECLARATION_BUILTINS.has(head);
-      if (head === 'case') cases++;
-      else if (head === 'esac') cases--;
+    // A `{` or `!` before the command name is no word of it, nor is a word that runs the next one as written, the name
+    // that `function` defines, the name of `coproc NAME {`, or a word of arithmetic.
+    if (!word.redirect && !word.arithmetic && !cmd.named) {
+      if (cmd.defines) {
+        cmd.defines = false;
+      } else if (head === 'function') {
+        cmd.defines = true;
+      } else if (head === '{' || head === '!' || SHELL_KEYWORDS.has(head) || COMMAND_PREFIX_WORDS.has(head)
+        || ASSIGNMENT_PREFIX_RE.test(head)) {
+        cmd.noReserved = NO_RESERVED_AFTER.has(head);
+        cmd.coproc = head === 'coproc';
+      } else if (cmd.coproc && groupFollows(text, i)) {
+        cmd.coproc = false;
+      } else {
+        cmd.named = true;
+        cmd.declares = DECLARATION_BUILTINS.has(head);
+        // `case` and `esac` count where the shell reads a reserved word.
+        if (!cmd.noReserved && head === 'case') cases.push(subshells.length);
+        else if (!cmd.noReserved && head === 'esac') cases.pop();
+      }
     }
     word = null;
   };
@@ -12399,6 +12434,12 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
         i = newline === -1 ? text.length : newline - 1;
         continue;
       }
+      if (ch === '(' && text[i + 1] === '(' && i >= arithmeticTo) arithmeticTo = arithmeticClose(walk, i);
+      // Arithmetic holds no redirect and ends no command, and its parentheses open no subshell.
+      if (arithmeticTo > 0 && i <= arithmeticTo && '<>;&|()'.includes(ch)) {
+        endWord(i);
+        continue;
+      }
       if (ch === '<' || ch === '>') {
         if (word !== null && /^\d+$/.test(text.slice(word.from, Math.min(i, word.from + WORD_HEAD)))) word = null;
         endWord(i);
@@ -12420,17 +12461,19 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
       if ((ch === '&' && (text[i - 1] === '>' || text[i - 1] === '<' || text[i + 1] === '>')) || (ch === '|' && text[i - 1] === '>')) continue;
       if (';&|\n()'.includes(ch)) {
         endWord(i);
+        // A `)` ends the pattern of a `case` when no subshell of this arm is open.
+        const endsPattern = ch === ')' && cases.length > 0 && subshells.length === cases[cases.length - 1];
         if (ch === '(') {
-          if (text[i + 1] === '(' && i >= arithmeticTo) arithmeticTo = arithmeticClose(walk, i);
+          // The `(` that may start a pattern opens no subshell.
+          if (cases.length > 0 && startsPattern(text, i)) continue;
+          // A process substitution is the whole target of a redirect before it.
+          if (text[i - 1] === '<' || text[i - 1] === '>') cmd.redirect = false;
           subshells.push(cmd);
           cmd = newSimpleCommand();
-        } else if (ch === ')' && subshells.length > 0) {
+        } else if (ch === ')' && !endsPattern && subshells.length > 0) {
           const outer = subshells.pop();
-          // In a `case`, the `)` of a pattern starts a command. So does what follows an empty `()`: a function body.
-          let open = i - 1;
-          while (text[open] === ' ' || text[open] === '\t') open--;
-          cmd = cases > 0 || (text[open] === '(' && text[open - 1] !== '<' && text[open - 1] !== '>') ? newSimpleCommand() : outer;
-        } else if (ch === ')' && closes && cases <= 0) {
+          cmd = emptyParentheses(text, i) ? newSimpleCommand() : outer;
+        } else if (ch === ')' && !endsPattern && closes) {
           return i;
         } else {
           cmd = newSimpleCommand();
@@ -12440,7 +12483,7 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
       }
     }
     if (word === null && !inHeredoc) {
-      word = { from: i, redirect: cmd.redirect };
+      word = { from: i, redirect: cmd.redirect, arithmetic: i < arithmeticTo };
       cmd.redirect = false;
     }
     if (ch === '\\') {
@@ -13368,29 +13411,10 @@ function keepingBudgets(run) {
 // and then nothing is filled.
 let fills = null;
 
-// The module state that code under fillPrintedSpans reads or notes, as one list, and the way to set it. A fill runs
-// under the state the module starts with (the plain bash reading, `env -S` split) and gives back the state it found, so
-// its text depends on the text and the escape reading alone, and it leaves no trace on the readings (underFirstState).
-const readingState = () => [arithmeticReading, asBefore, bracesSpliced, closeByCount, crIsWhitespace, dollarDollarIsAWord,
-  dollarRunsBlind, envDashAfterEnd, envSReading, furtherReading, funsubs, grammarHandover, heredocBodiesSkippedInSpans,
-  heredocBraceTags, heredocJoinsLines, heredocLinesJoined, heredocPrefixEnds, heredocTagsAsWords, namedFdBeforeAmp,
-  orphanBodies, subscriptJoins, tokenizingSpanBody, zshGrouping, shellSpans, probeBudget, orphanHeredocs, orphanQueued,
-  splitSeen, splitTooDeep, envDashAfterEndSeen, funsubSeen, braceTagRead, braceWordSeen, braceZshSeen, namedFdAmpSeen,
-  joinCandidate, dollarRunChoiceSeen, spanSeen, spanReaderSteps, grammarHanded, scanLimit, assignedLiterals, assignedRefs,
-  exemption.bashReadOnly];
-function setReadingState(state) {
-  [arithmeticReading, asBefore, bracesSpliced, closeByCount, crIsWhitespace, dollarDollarIsAWord,
-    dollarRunsBlind, envDashAfterEnd, envSReading, furtherReading, funsubs, grammarHandover, heredocBodiesSkippedInSpans,
-    heredocBraceTags, heredocJoinsLines, heredocLinesJoined, heredocPrefixEnds, heredocTagsAsWords, namedFdBeforeAmp,
-    orphanBodies, subscriptJoins, tokenizingSpanBody, zshGrouping, shellSpans, probeBudget, orphanHeredocs, orphanQueued,
-    splitSeen, splitTooDeep, envDashAfterEndSeen, funsubSeen, braceTagRead, braceWordSeen, braceZshSeen, namedFdAmpSeen,
-    joinCandidate, dollarRunChoiceSeen, spanSeen, spanReaderSteps, grammarHanded, scanLimit, assignedLiterals, assignedRefs,
-    exemption.bashReadOnly] = state;
-}
-const FIRST_STATE = Object.freeze(readingState());
-
-// For the tests: each flag of that state again, by name, so that a test can set it and see that it does not reach a
-// fill. The test holds the number of names against the length of the list; firstBraceTexts is kept beside the list.
+// The module state that code under fillPrintedSpans reads or notes. A fill runs under the state the module starts
+// with (the plain bash reading, `env -S` split) and gives back the state it found, so its text depends on the text and
+// the escape reading alone, and it leaves no trace on the readings (underFirstState). A new flag that a fill can reach
+// goes into this list: the state is read, set and first taken from it, and the tests set each flag by its name.
 const flag = (get, set) => ({ get, set });
 const STATE_FLAGS = {
   arithmeticReading: flag(() => arithmeticReading, (v) => { arithmeticReading = v; }),
@@ -13443,21 +13467,24 @@ const STATE_FLAGS = {
   }),
 };
 
+const STATE_LIST = Object.values(STATE_FLAGS);
+const readingState = () => STATE_LIST.map(({ get }) => get());
+function setReadingState(state) {
+  for (let i = 0; i < STATE_LIST.length; i++) STATE_LIST[i].set(state[i]);
+}
+const FIRST_STATE = Object.freeze(readingState());
+
 // `run` under the first state; then the state found is back.
 function underFirstState(run) {
   const found = readingState();
-  const braceTexts = [...firstBraceTexts];
   setReadingState(FIRST_STATE);
   // What a fill may add to is made new, so that the first state stays as it was.
   orphanHeredocs = [];
   assignedLiterals = new Map();
-  firstBraceTexts.clear();
   try {
     return run();
   } finally {
     setReadingState(found);
-    firstBraceTexts.clear();
-    for (const braceText of braceTexts) firstBraceTexts.add(braceText);
   }
 }
 
@@ -13672,7 +13699,7 @@ function main() {
 // boundary rows sit exactly at it.
 module.exports = {
   DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, judgeBashCommand, fillAfresh, underFirstState,
-  stateFlags: STATE_FLAGS, readingStateSize: FIRST_STATE.length, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, scanFurtherReading, tokenize, workSpent,
+  stateFlags: STATE_FLAGS, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, scanFurtherReading, tokenize, workSpent,
   MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, PRINTED_WORD_COST, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH,
   spanReaderSteps: () => spanReaderSteps, stackRanOut,
   GIT_COMMAND_CONFIG_KEYS, GIT_BANG_COMMAND_CONFIG_KEYS, GIT_CREDENTIAL_HELPER_KEYS, GIT_ENV_CONFIG_KEYS, MAX_SCAN_WORK,
