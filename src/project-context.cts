@@ -27,6 +27,7 @@ import configFileReadMod = require('./config-file-read.cjs');
 import worktreeSafetyMod = require('./worktree-safety.cjs');
 import { execGit as execGitSeam, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { requireSafePath, tryWithinRootLexical, PathAcceptance, type PathAcceptancePolicy } from './security.cjs';
+import { onlyBareRepositoryConfig } from './read-only-git-env.cjs';
 const { readConfigFileBounded } = configFileReadMod;
 const { DEFAULT_GIT_TIMEOUT_MS, parseWorktreeEntries } = worktreeSafetyMod;
 
@@ -760,6 +761,7 @@ function sameRealPath(a: string, b: string): boolean {
  */
 export function readGitLayout(start: string): GitFacts | null {
   for (const name of GIT_DISCOVERY_ENV) {
+    if (name === 'GIT_CONFIG_COUNT' && onlyBareRepositoryConfig(process.env)) continue;
     if (process.env[name] !== undefined && process.env[name] !== '') return null;
   }
   let realStart: string;

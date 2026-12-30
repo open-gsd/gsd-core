@@ -23,6 +23,8 @@ import projection = require('./command-arg-projection.cjs');
 
 type NamedArgSpec = projection.NamedArgSpec;
 
+import type { WriteBase, WriteKind, WriteTargetSpec } from './write-target.cjs';
+
 /**
  * The launcher that runs a verb (ADR-7874 D7). `gsd_exec` owns a verb that runs a command of the caller, or that
  * installs, updates or trusts executable code.
@@ -52,6 +54,15 @@ export interface VerbSpec extends NamedArgSpec {
   refusedIfRepeatedFlags?: readonly string[];
   /** Any `--name` is a field of the caller's own. For the manifest; the parser ignores it. */
   openFields?: boolean;
+  /**
+   * The places the verb writes that the caller names (#7875). `main()` checks each one before a `gsd_run`
+   * call runs the handler, and `gsd_exec` also runs a verb that declares one.
+   */
+  writeTargets?: readonly WriteTargetSpec[];
+  /** Path inputs that the handler itself holds in their folder: a flag name, or `#<n>` for the word `args[n]`. */
+  handlerPaths?: readonly string[];
+  /** Path inputs that the verb only reads or records, in the same notation. */
+  readPaths?: readonly string[];
 }
 
 export interface GlobalFlags {
@@ -1415,6 +1426,146 @@ const NEEDS: Record<string, string[][]> = {
 };
 declare(Object.entries(NEEDS).map(([verb, needs]) => [verb, { needs }] as const));
 declare([['check.predicate', { callSiteFlags: ['phase-dir', 'phase-number', 'phase-req-ids'] }]]);
+
+// ─── Path inputs (#7875) ─────────────────────────────────────────────────────
+// Each flag and word of a `gsd_run` verb that takes a path is a write target, a path the handler holds,
+// or a path that is only read; tests/launcher-registry.test.cjs fails for one that is none of these.
+
+const flagTarget = (kind: WriteKind, base: WriteBase, flag: string): WriteTargetSpec => ({ kind, base, flag });
+const wordTarget = (kind: WriteKind, base: WriteBase, word: number): WriteTargetSpec => ({ kind, base, word });
+/** A verb that writes a git hook or a runtime settings file, whatever it is called with. */
+const NEVER: WriteTargetSpec[] = [{ kind: 'never', base: 'project' }];
+/** `capability set` and its siblings resolve a relative folder against either of two folders. */
+const CAPABILITY_CONFIG_DIR: WriteTargetSpec[] = (['process', 'cwd'] as const)
+  .map((base) => ({ kind: 'config-dir', base, flag: 'config-dir', tilde: true }));
+const PROFILE_OUTPUT = [flagTarget('document', 'project', 'output')];
+
+const WRITE_TARGETS: Record<string, WriteTargetSpec[]> = {
+  'capability.disable': CAPABILITY_CONFIG_DIR,
+  'capability.enable': CAPABILITY_CONFIG_DIR,
+  'capability.set': CAPABILITY_CONFIG_DIR,
+  'commit-docs-guard.disable': NEVER,
+  'commit-docs-guard.enable': NEVER,
+  'effort.sync': [{ kind: 'config-dir', base: 'process', flag: 'config-dir', tilde: true }],
+  'from-gsd2': [flagTarget('project-root', 'cwd', 'path')],
+  'frontmatter.merge': [wordTarget('scratch', 'project', 2)],
+  'frontmatter.set': [wordTarget('scratch', 'project', 2)],
+  'generate-claude-md': PROFILE_OUTPUT,
+  'generate-claude-profile': PROFILE_OUTPUT,
+  'generate-dev-preferences': PROFILE_OUTPUT,
+  'intel.patch-meta': [wordTarget('scratch', 'cwd', 2)],
+  'prompt-budget': [flagTarget('scratch', 'process', 'output-metadata'), flagTarget('scratch', 'process', 'output-prompt')],
+  'restore-custom-files': [flagTarget('config-dir', 'process', 'config-dir')],
+  'review-lane.dispatch-step': [flagTarget('scratch', 'process', 'run-dir')],
+  'review-lane.invoke': [flagTarget('scratch', 'process', 'run-dir')],
+  'worktree.create': [flagTarget('worktree', 'cwd', 'path'), flagTarget('scratch', 'cwd', 'manifest')],
+  'worktree.record-agent': [flagTarget('scratch', 'project', 'manifest')],
+  'worktree.set-baseref': NEVER,
+  'worktree.worker-complete': [flagTarget('worktree', 'project', 'path')],
+  'worktree.worker-record': [flagTarget('worktree', 'project', 'path')],
+  'write-profile': [flagTarget('profile', 'project', 'output'), flagTarget('profile', 'project', 'profile-path')],
+};
+
+const HANDLER_PATHS: Record<string, string[]> = {
+  'audit-open.acknowledge': ['dir', 'file', 'filename'],
+  commit: ['files', 'files-removed'],
+  'commit-to-subrepo': ['files'],
+  'lane-evidence-clear': ['#1'],
+  'lane-evidence-read': ['#1'],
+  'pr-subrepo': ['repo'],
+  'review-scope.append': ['reviews-file'],
+  'review.open-findings': ['carried-out'],
+  'review.archive-pass': ['phase-dir'],
+  'template.fill': ['plan'],
+  'todo.complete': ['#2'],
+  'uat.complete-session': ['#2'],
+  'verification.append-audit': ['#2'],
+};
+
+const reviewLane = (more: string[] = []) => ['repo-root', ...more];
+const READ_PATHS: Record<string, string[]> = {
+  'capability.state': ['config-dir'],
+  'capability.trust': ['#2'],
+  'check.decision-coverage-plan': ['#2', '#3', 'context'],
+  'check.decision-coverage-verify': ['#2', '#3'],
+  'check.decision-format': ['#2', 'context'],
+  'check.evaluation-scope': ['pathspec', 'phase-dir'],
+  'check.tdd-red-evidence': ['#2'],
+  'check.verify-command-paths': ['#2', 'dir'],
+  'claude-orchestration.emit-workflow': ['phase-dir'],
+  'claude-orchestration.resolve-wave-dispatch': ['phase-dir'],
+  'detect-custom-files': ['config-dir'],
+  'dispatch-isolation': ['cwd-target', 'prompt-file'],
+  'extract-messages': ['path'],
+  'frontmatter.get': ['#2'],
+  'frontmatter.validate': ['#2'],
+  'gap-analysis': ['phase-dir'],
+  'generate-claude-profile': ['analysis'],
+  'generate-dev-preferences': ['analysis'],
+  'ingest-docs.cycle-check': ['dir'],
+  'init.plan-phase': ['ingest', 'prd'],
+  'inspect-dispatch-isolation': ['cwd-target', 'prompt-file'],
+  'intel.extract-exports': ['#2'],
+  'loop.render-hooks': ['config-dir'],
+  'milestone.complete': ['release-map'],
+  'milestone.release-tags': ['map'],
+  'phase.tdd-applicable': ['#2'],
+  'profile-sample': ['path'],
+  'prompt-budget': [
+    'context-file', 'instructions-file', 'plan-file', 'project-file', 'requirements-file', 'research-file', 'roadmap-file',
+  ],
+  'quick-batch.cleanup-entry': ['worktree-path'],
+  'quick-batch.complete': ['directory'],
+  'quick-batch.create': ['file'],
+  'quick-tasks-append': ['directory'],
+  'research-plan': ['input'],
+  'review-lane.availability': reviewLane(['run-dir']),
+  'review-lane.dispatch-step': reviewLane(),
+  'review-lane.explicit-from-argv': reviewLane(['run-dir']),
+  'review-lane.flags': reviewLane(['run-dir']),
+  'review-lane.invoke': reviewLane(['prompt-file']),
+  'review-lane.plan': reviewLane(['run-dir']),
+  'review-lane.sections': reviewLane(['run-dir']),
+  'review-scope.append': ['block-file', 'phase-dir'],
+  'review-scope.carry': ['reviews-file', 'phase-dir'],
+  'review-scope.select': ['phase-dir'],
+  'review.check-ids': ['phase-dir'],
+  'review.id-seed': ['phase-dir'],
+  'review.open-findings': ['phase-dir', 'fix-report'],
+  'scan-sessions': ['path'],
+  'skill-manifest': ['skills-dir'],
+  'stamp-codebase-map': ['files'],
+  'state.add-blocker': ['text-file'],
+  'state.add-decision': ['summary-file', 'rationale-file'],
+  'state.add-roadmap-evolution': ['note-file'],
+  'state.record-metric': ['files'],
+  'state.record-session': ['resume-file'],
+  'summary-extract': ['#1'],
+  'task.is-behavior-adding': ['#2'],
+  'template.select': ['#2'],
+  'uat.classify-coverage': ['file'],
+  'uat.render-checkpoint': ['file'],
+  'update-context': ['config-dir'],
+  'verification.fingerprint': ['files'],
+  'verification.resolve-file': ['#2'],
+  'verification.status': ['#2'],
+  'verify-path-exists': ['#1'],
+  'verify-summary': ['#1'],
+  'verify.artifacts': ['#2'],
+  'verify.key-links': ['#2'],
+  'verify.plan-structure': ['#2'],
+  'verify.references': ['#2'],
+  'windows.append': ['file'],
+  'write-profile': ['input'],
+  'worktree.cleanup-wave': ['manifest'],
+  'worktree.create': ['files', 'root'],
+  'worktree.record-agent': ['files', 'path'],
+  'worktree.worker-record': ['log-file', 'summary-path'],
+  'worktree.worker-status': ['path', 'root'],
+};
+declare(Object.entries(WRITE_TARGETS).map(([verb, writeTargets]) => [verb, { writeTargets }] as const));
+declare(Object.entries(HANDLER_PATHS).map(([verb, handlerPaths]) => [verb, { handlerPaths }] as const));
+declare(Object.entries(READ_PATHS).map(([verb, readPaths]) => [verb, { readPaths }] as const));
 
 // The verbs whose result depends on the active workstream (#4772): each reads or writes under the planning
 // directory or the config that `--ws` selects. A shipped call to one forwards the workstream (R3b).

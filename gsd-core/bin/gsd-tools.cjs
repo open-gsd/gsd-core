@@ -4938,7 +4938,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       if (found.unsafe
         || !isInsideDir(resolvedConfigDir, destPath)
         || isSymlinkPath(destPath)
-        || hasSymlinkedAncestor(resolvedConfigDir, destPath)) {
+        || hasSymlinkedAncestor(resolvedConfigDir, destPath)
+        // #7875: gsd_run restores no settings file of the runtime.
+        || loadLib('./lib/write-target.cjs').isGuardedSettingsFile(destPath)) {
         entries.push({
           path: relPath,
           outcome: RESTORE_OUTCOME.SKIPPED_UNSAFE_PATH,
@@ -6112,16 +6114,39 @@ function shellWord(word) {
  */
 function refuseWrongLauncher(launcher, args) {
   const verb = launcherVerb(args[0], args[1]);
-  const owner = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb].launcher : 'gsd_run';
-  if (owner === launcher) return;
-  const words = verb.split('.');
-  const call = [owner, ...words, ...args.slice(words.length).map(shellWord)].join(' ');
+  const spec = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb] : undefined;
+  const owner = spec === undefined ? 'gsd_run' : spec.launcher;
+  // A verb with a declared write target also runs through gsd_exec, which takes any path.
+  if (owner === launcher || (launcher === 'gsd_exec' && spec?.writeTargets !== undefined)) return;
   error(
-    `\`${launcher}\` does not run \`${words.join(' ')}\`. Keep the global flags of the call and use:\n  ${call}`,
+    `\`${launcher}\` does not run \`${verb.split('.').join(' ')}\`. Keep the global flags of the call and use:\n  ${callThrough(owner, verb, args)}`,
     ERROR_REASON.WRONG_LAUNCHER,
     undefined,
     2,
   );
+}
+
+/** The same call through another launcher, without the global flags. */
+function callThrough(launcher, verb, args) {
+  const words = verb.split('.');
+  return [launcher, ...words, ...args.slice(words.length).map(shellWord)].join(' ');
+}
+
+/**
+ * #7875 (ADR-7874 D7): `gsd_run` writes only to the places GSD needs. Starts the guard of this call and
+ * checks each target that the caller names, before the handler runs.
+ */
+function guardWrites(launcher, args, roots) {
+  const writeTarget = loadLib('./lib/write-target.cjs');
+  const verb = launcherVerb(args[0], args[1]);
+  writeTarget.setWriteGuard(launcher === 'gsd_run' ? { execCall: callThrough('gsd_exec', verb, args), roots } : null);
+  const targets = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb].writeTargets : undefined;
+  writeTarget.checkWriteTargets(targets ?? [], args, process.cwd());
+}
+
+/** Ends the guard of an in-process call, so that the calling process is as it was. */
+function endWriteGuard() {
+  if (loadedLibModules.has('./lib/write-target.cjs')) loadLib('./lib/write-target.cjs').setWriteGuard(null);
 }
 
 /** The version of this install, for a message about a verb that it does not have. */
@@ -6589,6 +6614,8 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
     cwd = ctx.projectRoot;
   }
 
+  guardWrites(launcher, args, { project: ctx.projectRoot, cwd, invoking: invokingDir });
+
   // When --pick is active, capture stdout and extract the requested field.
   // ADR-3473 §8.4 (#3365, #3358): an absent field or non-JSON command output
   // is a failure ("I could not answer"), never a demotion to an empty answer
@@ -6775,6 +6802,10 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
 if (require.main === module) {
   // The command of its own process started with it: that covers the time Node needs to load.
   const processStartedAt = Date.now() - process.uptime() * 1000;
+  // #7875 (ADR-7874 D7): a folder of ordinary files can look like a bare repository whose config names a
+  // program. No git child of a gsd_run process takes such a folder for a repository.
+  const { withGitConfig } = require('./lib/read-only-git-env.cjs');
+  Object.assign(process.env, withGitConfig(process.env, 'safe.bareRepository', 'explicit'));
   runMain(() => main(processStartedAt));
 }
 
@@ -6790,7 +6821,7 @@ if (require.main === module) {
 function runCli(options = {}) {
   const { runInProcess } = require('./lib/in-process-cli.cjs');
   const calledAt = Date.now();
-  return runInProcess(() => main(calledAt), { ...options, scriptPath: __filename });
+  return runInProcess(() => main(calledAt), { ...options, scriptPath: __filename }).finally(endWriteGuard);
 }
 
 /**
@@ -6816,6 +6847,7 @@ function runCliSync(options = {}) {
     }, { ...options, scriptPath: __filename, asyncRefusalKey: SYNC_REFUSED_KEY });
   } finally {
     syncOnlyCall = before;
+    endWriteGuard();
   }
 }
 

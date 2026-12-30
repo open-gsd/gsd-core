@@ -121,6 +121,8 @@ function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | unde
   const phaseSlug = phaseInfo.phase_slug || generateSlugInternal(phaseName);
   const phaseId = `${padded}-${phaseSlug}`;
   const planNum = (options.plan || '01').padStart(2, '0');
+  // #7875: the plan number is a part of the file name, so it cannot move the file out of the phase folder.
+  if (!/^[A-Za-z0-9._-]+$/.test(planNum)) { error('--plan must be a plan number, such as 01'); }
   const fields = options.fields || {};
 
   let frontmatterObj: Record<string, unknown>;

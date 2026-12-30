@@ -2084,7 +2084,15 @@ function makeParentGuard(
  * included, never writing through it, and is otherwise unaffected. A crash between the temp
  * create and the rename leaves `<file>.tmp.<pid>.<hex>` behind; such files are not reaped.
  */
+let writeLinkGuard: ((filePath: string) => void) | null = null;
+
+/** Sets the check that `gsd_run` makes on each path `platformWriteSync` writes (#7875); null ends it. */
+export function setWriteLinkGuard(check: ((filePath: string) => void) | null): void {
+  writeLinkGuard = check;
+}
+
 export function platformWriteSync(filePath: string, content: string, opts: PlatformWriteOptions = {}): void {
+  writeLinkGuard?.(filePath);
   // #5759: a Windows device target (a bare NUL/CON/... name, or a \\.\ / \\?\ device form) has no
   // real parent directory, so it is routed BEFORE the physical path walk below (which would refuse
   // `\\.\nul` with ENXIO). Only under allowSpecialTarget; without it the walk refuses as before.

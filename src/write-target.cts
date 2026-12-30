@@ -1,0 +1,373 @@
+/**
+ * The one decision on a place that a `gsd_run` call writes to (#7875, ADR-7874 D7).
+ *
+ * The installer allows `gsd_run` without a permission prompt, so a model that a hostile text misleads
+ * can call each of its verbs with each argument. A verb that takes the place it writes to from the
+ * caller, or from the project config, asks this module first. `gsd_exec` has no allow rule and no
+ * guard: it writes any path.
+ *
+ * `decideWriteTarget` is the decision; it takes the file system as a value. The guard below it holds
+ * the call of this process.
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import io = require('./io.cjs');
+const { error, ERROR_REASON } = io;
+import { validatePath, isContainedIn } from './security.cjs';
+import { setWriteLinkGuard } from './shell-command-projection.cjs';
+import { getGlobalConfigDir, getDefaultGlobalConfigDir } from './runtime-homes.cjs';
+import { getDirName, getProjectInstructionFile } from './runtime-name-policy.cjs';
+
+/**
+ * What a verb writes, which fixes the places it can take:
+ * `scratch` — the planning folder or the temp folder; `document` — also the project instruction file;
+ * `profile` — also the user profile in a configuration folder; `worktree` — below
+ * `<root>/.claude/worktrees`, or the temp folder; `config-dir` — a configuration folder that the
+ * installer computes, or the temp folder; `project-root` — a root whose `.planning` gets fixed names;
+ * `graph-snapshot` — the fixed snapshot file beside the configured graph; `name` — a part of a file
+ * name; `never` — a git hook or a runtime settings file.
+ */
+export type WriteKind =
+  | 'scratch' | 'document' | 'profile' | 'worktree' | 'config-dir'
+  | 'project-root' | 'graph-snapshot' | 'name' | 'never';
+
+/** The folder that the handler resolves a relative target against. */
+export type WriteBase = 'project' | 'cwd' | 'process';
+
+/** One place that a verb writes and that the caller names, as the CLI surface registry declares it. */
+export interface WriteTargetSpec {
+  readonly kind: WriteKind;
+  readonly base: WriteBase;
+  /** The flag that names the place, without `--`. */
+  readonly flag?: string;
+  /** Or the index of the word that names it, counted from the command word. */
+  readonly word?: number;
+  /** The handler expands a leading `~`. */
+  readonly tilde?: boolean;
+}
+
+export type RefusalReason =
+  | 'outside' | 'git_folder' | 'settings_file' | 'runtime_folder' | 'link' | 'dot_dot'
+  | 'stream_name' | 'not_a_name' | 'not_a_path' | 'never';
+
+export type WriteDecision = { ok: true } | { ok: false; reason: RefusalReason };
+
+type PathImpl = typeof path.posix;
+
+export interface WriteTargetEnv {
+  readonly pathImpl: PathImpl;
+  /** The absolute path with each link followed; null when a part of it is a link that does not resolve. */
+  readonly resolve: (file: string) => string | null;
+  /** True when the folder holds a planning file of GSD. */
+  readonly hasPlanningMarker: (dir: string) => boolean;
+  /** The project roots of the call. */
+  readonly roots: readonly string[];
+  readonly tempDirs: readonly string[];
+  readonly homes: readonly string[];
+  readonly configDirs: readonly string[];
+  readonly globalConfigDirs: readonly string[];
+  /** The names of a runtime's folder in a project, as `.claude`. */
+  readonly configDirNames: readonly string[];
+  /** Root-relative, with `/`. */
+  readonly instructionFiles: readonly string[];
+}
+
+const STANDARD_STREAMS = new Set(['/dev/stdout', '/dev/stderr', '/dev/null']);
+const SETTINGS_NAMES = new Set(['settings.json', 'settings.local.json', 'managed-settings.json']);
+const RUNTIME_FOLDERS = new Set(['hooks', 'agents', 'commands', 'skills']);
+const PROFILE_FILE = ['gsd-core', 'USER-PROFILE.md'];
+const SNAPSHOT_FILE = '.last-build-snapshot.json';
+
+const REFUSED = (reason: RefusalReason): WriteDecision => ({ ok: false, reason });
+const ALLOWED: WriteDecision = { ok: true };
+
+/** The comparisons of one environment: Windows paths do not differ by case. */
+function comparisons(env: WriteTargetEnv) {
+  const fold = (p: string): string => (env.pathImpl.sep === '\\' ? p.toLowerCase() : p);
+  const within = (target: string, root: string): boolean => isContainedIn(fold(target), fold(root), env.pathImpl);
+  const same = (a: string, b: string): boolean => fold(a) === fold(b);
+  const real = (dirs: readonly string[]): string[] =>
+    dirs.map((d) => env.resolve(d)).filter((d): d is string => d !== null);
+  return { fold, within, same, real };
+}
+
+/** The parts of a resolved path, lower case, as Windows reads them: trailing dots and spaces dropped. */
+function partsOf(resolved: string, pathImpl: PathImpl): string[] {
+  return resolved.slice(pathImpl.parse(resolved).root.length).split(pathImpl.sep).filter(Boolean)
+    .map((part) => part.toLowerCase().replace(/(?<![. ])[. ]+$/, ''));
+}
+
+/** A place that no kind opens: a `.git` folder, a runtime settings file, or a runtime's program folders. */
+function protectedReason(resolved: string, env: WriteTargetEnv): RefusalReason | null {
+  const parts = partsOf(resolved, env.pathImpl);
+  if (parts.some((part) => part === '.git' || part === 'git~1')) return 'git_folder';
+  if (env.pathImpl.sep === '\\' && parts.some((part) => part.includes(':'))) return 'stream_name';
+  const base = parts[parts.length - 1] ?? '';
+  if (base === '.claude.json') return 'settings_file';
+  const { real } = comparisons(env);
+  const globals = real(env.globalConfigDirs).map((d) => partsOf(d, env.pathImpl));
+  const names = new Set(env.configDirNames.map((n) => n.toLowerCase()).filter((n) => n.startsWith('.')));
+  // The index of each part that follows a configuration folder.
+  const inside = parts.flatMap((part, i) => (names.has(part) ? [i + 1] : []));
+  for (const dir of globals) {
+    if (dir.length < parts.length && dir.every((part, i) => part === parts[i])) inside.push(dir.length);
+  }
+  if (inside.length > 0 && SETTINGS_NAMES.has(base)) return 'settings_file';
+  if (inside.some((i) => RUNTIME_FOLDERS.has(parts[i] ?? ''))) return 'runtime_folder';
+  return null;
+}
+
+/** The planning folder of a root, or null when a linked one leads somewhere that holds no planning. */
+function planningOf(root: string, env: WriteTargetEnv): string | null {
+  const { within, real } = comparisons(env);
+  const planning = env.resolve(env.pathImpl.join(root, '.planning'));
+  if (planning === null) return null;
+  if (within(planning, root)) return planning;
+  const holdsHome = real(env.homes).some((home) => within(home, planning));
+  return env.hasPlanningMarker(planning) && !holdsHome && !within(root, planning) ? planning : null;
+}
+
+function isTemp(target: string, env: WriteTargetEnv): boolean {
+  const { within, real } = comparisons(env);
+  const homes = real(env.homes);
+  return real(env.tempDirs).some((dir) => env.pathImpl.dirname(dir) !== dir
+    && !homes.some((home) => within(home, dir)) && within(target, dir));
+}
+
+function isPlanning(target: string, env: WriteTargetEnv): boolean {
+  const { within, real } = comparisons(env);
+  return real(env.roots).some((root) => {
+    const planning = planningOf(root, env);
+    return planning !== null && within(target, planning);
+  });
+}
+
+/** The instruction file of a project; the home folder is no project for this. */
+function isInstructionFile(target: string, env: WriteTargetEnv): boolean {
+  const { within, same, real } = comparisons(env);
+  const homes = real(env.homes);
+  const globals = real(env.globalConfigDirs);
+  return real(env.roots).some((root) => !homes.some((home) => within(home, root))
+    && !globals.some((dir) => within(root, dir))
+    && env.instructionFiles.some((name) => same(target, env.pathImpl.join(root, ...name.split('/')))));
+}
+
+function isAllowed(kind: WriteKind, target: string, env: WriteTargetEnv): boolean {
+  const { within, same, real } = comparisons(env);
+  if (kind === 'graph-snapshot') return same(env.pathImpl.basename(target), SNAPSHOT_FILE);
+  if (kind === 'project-root') return planningOf(target, env) !== null;
+  if (isTemp(target, env)) return true;
+  switch (kind) {
+    case 'scratch':
+      return isPlanning(target, env);
+    case 'document':
+      return isPlanning(target, env) || isInstructionFile(target, env);
+    case 'profile':
+      return isPlanning(target, env) || isInstructionFile(target, env)
+        || real(env.configDirs).some((dir) => same(target, env.pathImpl.join(dir, ...PROFILE_FILE)));
+    case 'worktree':
+      return real(env.roots).some((root) => {
+        const trees = env.resolve(env.pathImpl.join(root, '.claude', 'worktrees'));
+        return trees !== null && within(trees, root) && within(target, trees) && !same(target, trees);
+      });
+    case 'config-dir':
+      return real(env.configDirs).some((dir) => same(target, dir));
+    default:
+      return false;
+  }
+}
+
+/** Decides one target. `base` is the folder that the handler resolves a relative target against. */
+export function decideWriteTarget(
+  request: { kind: WriteKind; target: string; base: string },
+  env: WriteTargetEnv,
+): WriteDecision {
+  const { kind, target, base } = request;
+  const p = env.pathImpl;
+  if (kind === 'never') return REFUSED('never');
+  if (kind === 'name') {
+    return /^[A-Za-z0-9._-]+$/.test(target) && target !== '.' && target !== '..' ? ALLOWED : REFUSED('not_a_name');
+  }
+  if (target === '' || target.includes('\0')) return REFUSED('not_a_path');
+  if (STANDARD_STREAMS.has(target)) return ALLOWED;
+  // The file system follows a link before it applies `..`, and a lexical collapse does not.
+  if (target.split(p.sep === '\\' ? /[\\/]/ : '/').includes('..')) return REFUSED('dot_dot');
+  const resolved = env.resolve(p.resolve(base, target));
+  if (resolved === null) return REFUSED('link');
+  const barred = protectedReason(resolved, env);
+  if (barred !== null) return REFUSED(barred);
+  return isAllowed(kind, resolved, env) ? ALLOWED : REFUSED('outside');
+}
+
+// ─── The file system of this process ─────────────────────────────────────────
+
+function resolveReal(file: string): string | null {
+  const resolved = validatePath(file, path.parse(file).root, { allowAbsolute: true }).resolved;
+  if (!resolved) return null;
+  // A dangling link on the way stays in the answer of validatePath.
+  for (let at = resolved; path.dirname(at) !== at; at = path.dirname(at)) {
+    try {
+      if (fs.lstatSync(at).isSymbolicLink()) return null;
+    } catch { /* absent: no link */ }
+  }
+  return resolved;
+}
+
+/** The folder of the repository that holds `dir`, or `dir` itself. */
+function checkoutRoot(dir: string): string {
+  for (let at = dir; ; at = path.dirname(at)) {
+    if (fs.existsSync(path.join(at, '.git'))) return at;
+    if (path.dirname(at) === at) return dir;
+  }
+}
+
+function attempt(read: () => string): string[] {
+  try {
+    return [read()];
+  } catch {
+    return []; // a runtime with no configuration folder, or a host with no user entry
+  }
+}
+
+function processEnv(roots: readonly string[]): WriteTargetEnv {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { runtimes } = require('./capability-registry.cjs') as { runtimes: Record<string, unknown> };
+  const ids = [...Object.keys(runtimes), 'grok'];
+  const globalConfigDirs = ids.flatMap((id) => [
+    ...attempt(() => getGlobalConfigDir(id)), ...attempt(() => getDefaultGlobalConfigDir(id)),
+  ]);
+  const configDirNames = ['.claude', ...ids.flatMap((id) => attempt(() => getDirName(id)))]
+    .filter((name) => name.startsWith('.'));
+  // The install that this module runs from: <config>/gsd-core/bin/lib.
+  const installDir = path.resolve(__dirname, '..', '..', '..');
+  return {
+    pathImpl: path,
+    resolve: resolveReal,
+    hasPlanningMarker: (dir) => ['PROJECT.md', 'STATE.md', 'ROADMAP.md'].some((f) => fs.existsSync(path.join(dir, f))),
+    roots,
+    tempDirs: [os.tmpdir()],
+    homes: [os.homedir(), ...attempt(() => os.userInfo().homedir)],
+    configDirs: [
+      ...globalConfigDirs,
+      ...roots.flatMap((root) => configDirNames.map((name) => path.join(root, name))),
+      ...(fs.existsSync(path.join(installDir, 'gsd-file-manifest.json')) ? [installDir] : []),
+    ],
+    globalConfigDirs,
+    configDirNames,
+    instructionFiles: ['CLAUDE.md', '.claude/CLAUDE.md', 'AGENTS.md',
+      ...ids.flatMap((id) => attempt(() => getProjectInstructionFile(id)))],
+  };
+}
+
+// ─── The guard of one call ───────────────────────────────────────────────────
+
+export interface WriteGuard {
+  /** The same call through `gsd_exec`, for the message. */
+  readonly execCall: string;
+  readonly roots: { readonly project: string; readonly cwd: string; readonly invoking: string };
+}
+
+let guard: (WriteGuard & { env?: WriteTargetEnv }) | null = null;
+
+function guardEnv(): WriteTargetEnv {
+  const held = guard as WriteGuard & { env?: WriteTargetEnv };
+  held.env ??= processEnv([...new Set([held.roots.project, held.roots.cwd, checkoutRoot(held.roots.invoking)])]);
+  return held.env;
+}
+
+export function isWriteGuarded(): boolean {
+  return guard !== null;
+}
+
+const WHY: Record<RefusalReason, string> = {
+  outside: 'it is outside the places that GSD writes',
+  git_folder: 'it is in a .git folder',
+  settings_file: 'it is a settings file of the runtime',
+  runtime_folder: 'it is in a hooks, agents, commands or skills folder',
+  link: 'its path holds a link that does not resolve',
+  dot_dot: 'its path holds ".."',
+  stream_name: 'its name holds ":"',
+  not_a_name: 'it is not a plain name',
+  not_a_path: 'it is not a path',
+  never: 'it writes a git hook or a settings file of the runtime',
+};
+
+function message(what: string, reason: RefusalReason): string {
+  return `\`gsd_run\` does not ${what}: ${WHY[reason]}. Nothing was written. `
+    + `To do this on purpose, keep the global flags of the call and use:\n  ${(guard as WriteGuard).execCall}`;
+}
+
+/** Ends a `gsd_run` call that would write `target`, with exit 2. Without a guard it does nothing. */
+export function assertWriteAllowed(kind: WriteKind, target: string, base: string): void {
+  if (guard === null) return;
+  const decision = decideWriteTarget({ kind, target, base }, guardEnv());
+  if (decision.ok) return;
+  error(message(kind === 'never' ? 'run this verb' : `write ${target}`, decision.reason), ERROR_REASON.WRONG_LAUNCHER, undefined, 2);
+}
+
+/** True for a runtime settings file, which `gsd_run` does not restore. */
+export function isGuardedSettingsFile(file: string): boolean {
+  if (guard === null) return false;
+  const resolved = resolveReal(file);
+  return resolved === null || protectedReason(resolved, guardEnv()) === 'settings_file';
+}
+
+/**
+ * A write to a fixed name in a project must not follow a link that the project carries out of it.
+ * Writes outside each project root are not this check's business.
+ */
+function checkWrittenPath(file: string): void {
+  if (guard === null) return;
+  const env = guardEnv();
+  const { within, real } = comparisons(env);
+  const lexical = path.resolve(file);
+  const roots = real(env.roots);
+  if (![...env.roots, ...roots].some((root) => within(lexical, root))) return;
+  const resolved = resolveReal(lexical);
+  const reason: RefusalReason | null = resolved === null ? 'link'
+    // A path without a link is where the caller asked, and the verb's own check covers that.
+    : within(resolved, lexical) && within(lexical, resolved) ? null
+      : protectedReason(resolved, env) ?? (roots.some((root) => within(resolved, root))
+        || isTemp(resolved, env) || isPlanning(resolved, env) ? null : 'outside');
+  if (reason !== null) throw new Error(message(`write through ${file}`, reason));
+}
+
+/**
+ * Starts the guard of a `gsd_run` call, or ends it with null. A null guard is `gsd_exec` and each
+ * caller of a module that is not the CLI.
+ */
+export function setWriteGuard(next: WriteGuard | null): void {
+  guard = next === null ? null : { ...next };
+  setWriteLinkGuard(next === null ? null : checkWrittenPath);
+}
+
+/**
+ * Checks each place that the declared targets of a verb name in `args`. Each occurrence of a flag is
+ * checked, because a handler can take the first one or the last one.
+ */
+export function checkWriteTargets(targets: readonly WriteTargetSpec[], args: readonly string[], processCwd: string): void {
+  if (guard === null) return;
+  const base = { project: guard.roots.project, cwd: guard.roots.cwd, process: processCwd };
+  for (const spec of targets) {
+    const named: string[] = [];
+    if (spec.flag !== undefined) {
+      const flag = `--${spec.flag}`;
+      args.forEach((token, i) => {
+        if (token === flag && args[i + 1] !== undefined) named.push(args[i + 1]);
+        else if (token.startsWith(`${flag}=`)) named.push(token.slice(flag.length + 1));
+      });
+    } else if (spec.word !== undefined) {
+      if (args[spec.word] !== undefined) named.push(args[spec.word]);
+    } else {
+      assertWriteAllowed(spec.kind, '', base[spec.base]);
+    }
+    // An empty value reads as "not given" to the handlers, which then take their own fixed place.
+    for (const value of named.filter((v) => v !== '')) {
+      const target = spec.tilde && /^~($|[\\/])/.test(value) ? os.homedir() + value.slice(1) : value;
+      assertWriteAllowed(spec.kind, target, base[spec.base]);
+    }
+  }
+}

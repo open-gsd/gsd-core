@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execTool, execGit, platformWriteSync } from './shell-command-projection.cjs';
+import { assertWriteAllowed } from './write-target.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
@@ -818,6 +819,7 @@ function writeSnapshot(ctx: ProjectContext): SnapshotResult | { error: string } 
   };
 
   const snapshotPath = path.join(path.dirname(graphPath), SNAPSHOT_FILENAME);
+  assertWriteAllowed('graph-snapshot', snapshotPath, cwd); // #7875: graphify.graph_path may lie outside the project
   platformWriteSync(snapshotPath, JSON.stringify(snapshot, null, 2));
   return {
     saved: true,

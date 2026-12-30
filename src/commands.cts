@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeEol } from './text-lines.cjs';
 import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync } from './shell-command-projection.cjs';
+import { withGitConfig } from './read-only-git-env.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { advisorHostModifiers } from './session-advisor.cjs';
 import { commitTimeoutMs } from './git-commit-timeout.cjs';
@@ -2915,9 +2916,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // `gitCalls.some((a) => a[0] === 'commit')`), and a leading `-c` would shift
   // every element and break that pinning. Same override the probe already
   // carries, so the two can never disagree again.
-  const commitEnv: Record<string, string> = {
-    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'dirty',
-  };
+  const commitEnv = withGitConfig(process.env, 'diff.ignoreSubmodules', 'dirty');
   // #3886: `git commit` runs pre-commit hooks (husky/lint-staged routinely
   // idles ~4s on Windows before any task) — 10s is too tight, and a timeout
   // kill is NOT an ordinary failure. Bound comes from `git.commit_timeout_ms`
@@ -3066,6 +3065,13 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
     process.stderr.write(`Warning: ${unmatched.length} file(s) did not match any sub-repo prefix: ${unmatched.join(', ')}\n`);
   }
 
+  // #7875: the names come from the project config. Each is checked before git runs in any of them.
+  for (const repo of Object.keys(grouped)) {
+    if (tryWithinRoot(repo, cwd) === null || /(^|[\\/])\.git([\\/]|$)/i.test(repo)) {
+      error(`Sub-repo path is unsafe: "${repo}" in sub_repos is not a folder inside the workspace root`);
+    }
+  }
+
   const repos: Record<string, CommitToSubrepoRepoResult> = {};
   for (const [repo, repoFiles] of Object.entries(grouped)) {
     const repoCwd = path.join(cwd, repo);
@@ -3119,9 +3125,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
       : ['commit', '-m', message];
     // #3859 follow-up fix as cmdCommit above (line ~2081) — git 2.39.5 needs
     // this override for pathspec-scoped AND whole-index commits alike.
-    const commitEnvSub: Record<string, string> = {
-      GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'dirty',
-    };
+    const commitEnvSub = withGitConfig(process.env, 'diff.ignoreSubmodules', 'dirty');
     const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: commitTimeout, env: commitEnvSub });
     if (commitResult.exitCode !== 0) {
       if (isSpawnTimeout(commitResult)) {
@@ -3306,9 +3310,7 @@ function cmdPrSubrepo(
     : ['commit', '-m', commitMessage];
   // #3859 follow-up fix as cmdCommit above (line ~2081) — git 2.39.5 needs
   // this override for pathspec-scoped AND whole-index commits alike.
-  const commitEnvPr: Record<string, string> = {
-    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'dirty',
-  };
+  const commitEnvPr = withGitConfig(process.env, 'diff.ignoreSubmodules', 'dirty');
   const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: commitTimeout, env: commitEnvPr });
   if (commitResult.exitCode !== 0) {
     rollback();
@@ -4424,13 +4426,13 @@ function buildCommitDocsGuardHookScript(): string {
     COMMIT_DOCS_GUARD_MARKER,
     '# Refuses a commit that stages .planning/ files when `commit_docs` resolves',
     '# false (honoring any per-phase override). Installed by',
-    '# `gsd-tools commit-docs-guard enable`; remove with',
-    '# `gsd-tools commit-docs-guard disable`. See',
+    '# `gsd_exec commit-docs-guard enable`; remove with',
+    '# `gsd_exec commit-docs-guard disable`. See',
     '# docs/how-to/keep-planning-docs-private.md.',
     'set -euo pipefail',
     '',
     `GSD_RUN='${launcher.replace(/'/g, `'\\''`)}'`,
-    '[ -f "$GSD_RUN" ] || { echo "ERROR: no GSD launcher at $GSD_RUN. Run \'gsd-tools commit-docs-guard enable\' again, or \'disable\'." >&2; exit 1; }',
+    '[ -f "$GSD_RUN" ] || { echo "ERROR: no GSD launcher at $GSD_RUN. Run \'gsd_exec commit-docs-guard enable\' again, or \'disable\'." >&2; exit 1; }',
     '',
     'sh "$GSD_RUN" check-commit --raw',
   ];
