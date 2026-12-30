@@ -12,7 +12,6 @@
  * Keeping one matcher here is the point of #1549: a forked copy of the regex
  * would let the gate accept a title that the changelog then mis-buckets. Both
  * the bucket anchors and the gate must read the title the same way.
- *
  * The installed undo module (`src/undo-commit-selection.cts`) has its own
  * `HEADER_RE`, and a parity test compares the two.
  */
