@@ -316,6 +316,13 @@ describe('gsd-tools.cjs query select-revert-commits: CLI boundary', () => {
     cleanup(tmpDir);
   });
 
+  // gsd-core/workflows/undo.md reads a non-zero exit as a failed selection.
+  test('a selection with no matching commit ends with exit code 0 and an empty output', () => {
+    const result = runGsdTools(['query', 'select-revert-commits', '--phase', '77', '--range', 'HEAD', '--raw'], tmpDir);
+    assert.equal(result.success, true, result.error);
+    assert.equal(result.output, '');
+  });
+
   test('refuses an invalid --phase before running any git command (validatePhaseNumber at the boundary)', () => {
     const result = runGsdTools(['query', 'select-revert-commits', '--phase', '03+', '--range', 'HEAD', '--raw'], tmpDir);
     assert.equal(result.success, false);
