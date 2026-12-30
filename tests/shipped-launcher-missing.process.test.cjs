@@ -154,6 +154,9 @@ function sandbox(t) {
   git(['init', '-q']);
   git(['config', 'user.email', 'test@example.com']);
   git(['config', 'user.name', 'Test']);
+  // A commit can start a detached `git maintenance`, whose lock file comes and goes between two snapshots.
+  git(['config', 'maintenance.auto', 'false']);
+  git(['config', 'gc.auto', '0']);
   git(['commit', '-q', '--allow-empty', '-m', 'base']);
   fs.writeFileSync(path.join(project, '.planning', 'STATE.md'), 'state\n');
   fs.writeFileSync(path.join(project, 'change.txt'), 'change\n');
