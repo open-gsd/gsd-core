@@ -7,9 +7,13 @@ const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 const {
   MAX_SENTENCE_WORDS,
+  MAX_PROCEDURAL_WORDS,
   STANDARD_CITATION,
+  countSteWords,
   lintMarkdownContent,
   parseDiffAddedLines,
   isEligibleMarkdownPath,
@@ -96,8 +100,8 @@ describe('lint-ste: ASD-STE100 Simplified Technical English rules', () => {
         '1:leverage=>use',
         '2:in order to=>to',
         '2:straight to=>directly to',
-        '2:deep-dive=>detailed analysis',
-        '2:sanity check=>verification check',
+        '2:deep-dive=>full check',
+        '2:sanity check=>check',
       ],
     );
   });
@@ -197,4 +201,337 @@ describe('lint-ste CLI behavior', () => {
     assert.equal(parsed.filesChecked, 73);
     assert.deepEqual(parsed.violations, []);
   });
+});
+
+// ─── #7903: section 8 of ASD-STE100 Issue 9 ──────────────────────────────────
+
+/** A sentence of exactly `n` plain words that ends with a period. */
+const sentenceOf = (n, prefix = 'word') =>
+  Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`).join(' ') + '.';
+const plainWords = (n, prefix = 'word') => sentenceOf(n, prefix).slice(0, -1);
+const lint = (lines, options) => lintMarkdownContent('sample.md', lines.join('\n'), options);
+const found = (violations) => violations.map((v) => `${v.line}:${v.rule}`);
+
+/** A repository with `base` committed on main and `change` committed on a work branch. */
+function makeRepo(t, base, change, config = {}) {
+  const root = createTempDir('lint-ste-repo-');
+  t.after(() => cleanup(root));
+  const git = (...args) => gitOrThrow(args, { cwd: root });
+  const write = (files) => {
+    for (const [rel, body] of Object.entries(files)) {
+      fs.writeFileSync(path.join(root, rel), body, 'utf8');
+    }
+  };
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@test.com');
+  git('config', 'commit.gpgsign', 'false');
+  for (const [key, value] of Object.entries(config)) git('config', key, value);
+  write(base);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  git('checkout', '-q', '-b', 'work');
+  change({ git, write });
+  git('add', '-A');
+  git('commit', '-q', '-m', 'change');
+  return root;
+}
+
+function runInRepo(root, extra = [], env = {}) {
+  return runLintCli(['--root', root, '--json', ...extra], env);
+}
+
+const cliFindings = (res) => JSON.parse(res.stdout).violations.map((v) => `${v.file}:${v.line}:${v.rule}`);
+
+describe('lint-ste #7903: blocks and sentences', () => {
+  test('a wrapped sentence of 26 words is found when only its second line is in the diff', (t) => {
+    const first = plainWords(13, 'a');
+    const root = makeRepo(
+      t,
+      { 'guide.md': `${first}\nshort end.\n` },
+      ({ write }) => write({ 'guide.md': `${first}\n${sentenceOf(13, 'b')}\n` }),
+    );
+    const res = runInRepo(root, ['--base', 'main']);
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.deepEqual(cliFindings(res), ['guide.md:1:ste/sentence-length']);
+  });
+
+  test('a wrapped sentence passes at 25 words and fails at 26', () => {
+    assert.deepEqual(lint([plainWords(13, 'a'), sentenceOf(12, 'b')]), []);
+    assert.deepEqual(found(lint([plainWords(13, 'a'), sentenceOf(13, 'b')])), ['1:ste/sentence-length']);
+  });
+
+  test('a semicolon in prose is an error', () => {
+    for (const line of ['Do this; then that.', 'Do this;', '**Do this;** then that.', 'Do this (now;) then.']) {
+      assert.deepEqual(found(lint([line])), ['1:ste/no-semicolon'], line);
+    }
+  });
+
+  test('a semicolon outside prose is not a finding', () => {
+    const cases = [
+      ['```sh', 'a; b', '```'],
+      ['Run `a; b` now.'],
+      ['Run `a;', 'b` now.'],
+      ['See https://example.com/a;b today.'],
+      ['Use &amp; and &#59; here.'],
+      ['Text <!-- a; b --> here.'],
+      ['Text <!--', 'a; b', '--> here.'],
+      ['Text <span style="a; b">here</span>.'],
+      ['| a; | b |'],
+      ['Print "a; b" now.'],
+      ['Print “a; b” now.'],
+      ['The tl;dr is short.'],
+    ];
+    for (const lines of cases) {
+      assert.equal(
+        lint(lines).some((v) => v.rule === 'ste/no-semicolon'),
+        false,
+        lines.join('\\n'),
+      );
+    }
+  });
+
+  test('each block end stops a sentence', () => {
+    const a = plainWords(15, 'a');
+    const b = sentenceOf(15, 'b');
+    const cases = {
+      blank: [a, '', b],
+      listItem: [a, `- ${b}`],
+      numberedItem: [a, `1. ${b}`],
+      heading: [a, '## Title', b],
+      table: [a, '| x |', b],
+      fence: [a, '```', 'code', '```', b],
+      tagLine: [a, '<step name="x">', b],
+      include: [a, '@~/.claude/file.md', b],
+      thematic: [a, '---', b],
+      twoSpaces: [`${a}  `, b],
+      backslash: [`${a}\\`, b],
+      quoteStart: [a, `> ${b}`],
+    };
+    for (const [name, lines] of Object.entries(cases)) {
+      assert.deepEqual(lint(lines), [], name);
+    }
+  });
+
+  test('a list intro that ends in a colon is separate from its items', () => {
+    const intro = `${plainWords(20, 'i')}:`;
+    assert.deepEqual(lint([intro, `- ${plainWords(10, 'x')}`, `- ${plainWords(10, 'y')}`]), []);
+  });
+
+  test('two sentences in one block, one touched by the diff, give one finding', () => {
+    const violations = lint(['We utilize this.', 'We leverage that.'], { onlyLines: new Set([2]) });
+    assert.deepEqual(found(violations), ['2:ste/unapproved-word']);
+  });
+
+  test('a phrase that wraps over two lines is found', () => {
+    assert.deepEqual(found(lint(['Do this in order', 'to stop.'])), ['1:ste/unapproved-word']);
+  });
+
+  test('abbreviations do not end a sentence', () => {
+    const violations = lint([`${plainWords(13, 'a')} No. 1 ${sentenceOf(13, 'b')}`]);
+    assert.deepEqual(found(violations), ['1:ste/sentence-length']);
+  });
+
+  test('an unclosed quote or parenthesis, CRLF and a BOM do not hide or join text', () => {
+    for (const mark of ['"', '(', '“']) {
+      const lines = [`Say ${mark}this; now.`, '', 'We utilize it.'];
+      assert.deepEqual(found(lint(lines)), ['1:ste/no-semicolon', '3:ste/unapproved-word'], mark);
+    }
+    const lf = [plainWords(13, 'a'), sentenceOf(13, 'b'), '', 'Stop; go.'];
+    const crlf = lintMarkdownContent('sample.md', `\uFEFF${lf.join('\r\n')}`);
+    assert.deepEqual(found(crlf), found(lint(lf)));
+    assert.equal(found(crlf).length, 2);
+  });
+
+  test('only the workstream sentence is skipped', () => {
+    const violations = lint([`${WORKSTREAM_SENTENCE} We utilize it.`]);
+    assert.deepEqual(found(violations), ['1:ste/unapproved-word']);
+  });
+
+  test('property: a hard wrap at any space does not change the rules found', () => {
+    const word = fc.constantFrom(
+      'the', 'file', 'utilize', 'don’t', 'in', 'order', 'to', 'e.g.', 'data;', '"a', 'b;"',
+      '(see', 'this)', 'done.', 'Run', '`x', 'y`',
+    );
+    const rulesOf = (text) => lintMarkdownContent('sample.md', text).map((v) => `${v.rule}:${v.severity}`).sort();
+    fc.assert(
+      fc.property(fc.array(fc.tuple(word, fc.boolean()), { minLength: 1, maxLength: 60 }), (parts) => {
+        const flat = parts.map(([w]) => w).join(' ');
+        const wrapped = parts.map(([w, br], i) => (i === 0 ? w : `${br ? '\n' : ' '}${w}`)).join('');
+        assert.deepEqual(rulesOf(wrapped), rulesOf(flat));
+      }),
+    );
+  });
+});
+
+describe('lint-ste #7903: the section 8 word count', () => {
+  test('countSteWords counts one word for each element of rules 8.4 to 8.7', () => {
+    const cases = [
+      ['Set the timeout to 30 seconds.', 5],
+      ['Use 5 GB of disk.', 4],
+      ['Use 5 % of it.', 4],
+      ['Heat it to 20 °C now.', 5],
+      ['Read part No. 1 now.', 4],
+      ['Show "the file is done" to the user.', 5],
+      ['Show “the file is done” to the user.', 5],
+      ['Run `npm run lint:ci` first.', 3],
+      ['Use a pass-fail check.', 4],
+      ['Run the test (see the long guide) today.', 5],
+      ['Run it (see (the old) guide) now.', 4],
+      ['Delete the test(s) now.', 4],
+      ['Stop - then go — ** now.', 4],
+    ];
+    for (const [sentence, expected] of cases) {
+      assert.equal(countSteWords(sentence), expected, sentence);
+    }
+  });
+
+  test('text in parentheses has its own word limit', () => {
+    const violations = lint([`Run this (${plainWords(26)}) now.`]);
+    assert.deepEqual(found(violations), ['1:ste/sentence-length']);
+  });
+});
+
+describe('lint-ste #7903: severity, ignore and contractions', () => {
+  test('a list item command of 21 to 25 words is a warning', () => {
+    assert.equal(MAX_PROCEDURAL_WORDS, 20);
+    const item = (n) => lint([`- Run ${plainWords(n - 1)}.`]);
+    assert.deepEqual(item(20), []);
+    for (const n of [21, 25]) {
+      assert.deepEqual(
+        item(n).map((v) => `${v.rule}:${v.severity}`),
+        ['ste/sentence-length-procedural:warning'],
+        String(n),
+      );
+    }
+    assert.deepEqual(item(26).map((v) => `${v.rule}:${v.severity}`), ['ste/sentence-length:error']);
+    assert.deepEqual(lint([`Run ${plainWords(20)}.`]), []);
+    assert.deepEqual(lint([`- Note that ${plainWords(20)}.`]), []);
+  });
+
+  test('a warning does not change the exit code', (t) => {
+    const tmp = createTempDir('lint-ste-warn-');
+    t.after(() => cleanup(tmp));
+    const file = path.join(tmp, 'warn.md');
+    fs.writeFileSync(file, `- Run ${plainWords(22)}.\n`, 'utf8');
+
+    const json = runLintCli(['--json', file]);
+    assert.equal(json.exitCode, 0, json.stderr);
+    const parsed = JSON.parse(json.stdout);
+    assert.equal(parsed.ok, true);
+    assert.deepEqual(parsed.violations.map((v) => v.severity), ['warning']);
+
+    const text = runLintCli([file]);
+    assert.equal(text.exitCode, 0, text.stderr);
+    assert.match(text.stdout, /0 errors, 1 warning\(s\)/);
+    assert.match(text.stderr, /WARN .*ste\/sentence-length-procedural/);
+  });
+
+  test('a contraction in quoted text passes, and a typographic apostrophe does not', () => {
+    assert.deepEqual(lint(['Print "don\'t stop" now.']), []);
+    assert.deepEqual(found(lint(['We don’t stop.'])), ['1:ste/no-contraction']);
+    assert.deepEqual(lint(['Read the user’s file.']), []);
+  });
+
+  test('a tracked ste-ignore at the end of a line covers each sentence on that line', () => {
+    assert.deepEqual(lint(['We utilize the', 'tool now. <!-- ste-ignore: pinned -->']), []);
+  });
+
+  test('a tracked ste-ignore alone on a line covers the next block', () => {
+    const violations = lint([
+      '<!-- ste-ignore: pinned -->',
+      'We utilize',
+      'this tool.',
+      '',
+      'We utilize it.',
+    ]);
+    assert.deepEqual(found(violations), ['5:ste/unapproved-word']);
+  });
+
+  test('a bare ste-ignore alone on a line is an error and covers nothing', () => {
+    const violations = lint(['<!-- ste-ignore -->', 'We utilize it.']);
+    assert.deepEqual(found(violations), ['1:ste/untracked-ignore', '2:ste/unapproved-word']);
+  });
+
+  test('no suggestion uses a word that Issue 9 does not approve', () => {
+    const phrases = [
+      'amongst', 'at this point in time', 'stays lean', 'sanity check', 'deep dive', 'gotcha',
+      'heads-up', 'footgun', 'tl;dr', 'fyi', 'bang for the buck', 'bulletproof', 'silver bullet',
+      'low-hanging fruit', 'yak shave', 'bikeshed', 'utilize', 'commence', 'facilitate', 'endeavor',
+      'aforementioned', 'whilst', 'under the hood', 'asap', 'automagically', 'out of the box',
+    ];
+    for (const phrase of phrases) {
+      const [violation] = lint([`Do the ${phrase} task.`]);
+      assert.equal(violation.rule, 'ste/unapproved-word', phrase);
+      assert.doesNotMatch(
+        violation.suggestion,
+        /\b(?:now|among|remains|minor|hazard|verification|examination|danger)\b/i,
+        phrase,
+      );
+    }
+  });
+
+  test('pi/package-agents is not eligible', () => {
+    assert.equal(isEligibleMarkdownPath('pi/package-agents/x.md'), false);
+  });
+});
+
+describe('lint-ste #7903: the diff against the base', () => {
+  test('a base that cannot be read gives exit code 2 and names the ref', (t) => {
+    const root = makeRepo(t, { 'a.md': 'One.\n' }, ({ write }) => write({ 'a.md': 'Two.\n' }));
+    for (const res of [
+      runInRepo(root, ['--base', 'no-such-ref-7903']),
+      runInRepo(root, [], { GITHUB_BASE_REF: 'no-such-ref-7903' }),
+    ]) {
+      assert.equal(res.exitCode, 2, res.stdout);
+      assert.match(res.stderr, /no-such-ref-7903/);
+    }
+  });
+
+  const keep = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} stays here.\n`).join('\n');
+  const cases = [
+    {
+      name: 'a renamed and changed file',
+      base: { 'old.md': keep },
+      change: ({ git, write }) => {
+        git('mv', 'old.md', 'new.md');
+        write({ 'new.md': `${keep}\nWe utilize it.\n` });
+      },
+      expected: ['new.md:25:ste/unapproved-word'],
+    },
+    {
+      name: 'a file name with a space',
+      base: { 'my guide.md': 'One.\n' },
+      change: ({ write }) => write({ 'my guide.md': 'We utilize it.\n' }),
+      expected: ['my guide.md:1:ste/unapproved-word'],
+    },
+    {
+      name: 'diff.noprefix in the Git config',
+      config: { 'diff.noprefix': 'true' },
+      base: { 'a.md': 'One.\n' },
+      change: ({ write }) => write({ 'a.md': 'We utilize it.\n' }),
+      expected: ['a.md:1:ste/unapproved-word'],
+    },
+    {
+      name: 'diff.mnemonicPrefix in the Git config',
+      config: { 'diff.mnemonicPrefix': 'true' },
+      base: { 'a.md': 'One.\n' },
+      change: ({ write }) => write({ 'a.md': 'We utilize it.\n' }),
+      expected: ['a.md:1:ste/unapproved-word'],
+    },
+    {
+      name: 'a diff above 1 MB',
+      base: { 'big.md': 'One.\n' },
+      change: ({ write }) => write({ 'big.md': `${'Do the task now.\n\n'.repeat(70000)}We utilize it.\n` }),
+      expected: ['big.md:140001:ste/unapproved-word'],
+    },
+  ];
+  for (const c of cases) {
+    test(`the violation is found in ${c.name}`, (t) => {
+      const root = makeRepo(t, c.base, c.change, c.config);
+      const res = runInRepo(root, ['--base', 'main']);
+      assert.equal(res.exitCode, 1, res.stderr);
+      assert.deepEqual(cliFindings(res), c.expected);
+    });
+  }
 });
