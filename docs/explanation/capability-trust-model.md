@@ -86,7 +86,7 @@ executable surface cannot be triggered by the act of downloading it — the user
 has a window between install and first use to verify what they consented to.
 
 A repository can carry a `.npmrc` file that names another registry. GSD runs
-`npm` for a capability source in a new empty folder, so such a file does not
+`npm` for a capability source in a new temporary folder, so such a file does not
 count. Put a private registry for a capability in the npm configuration of the
 user.
 
