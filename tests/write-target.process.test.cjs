@@ -1,0 +1,334 @@
+'use strict';
+
+/**
+ * #7875 (ADR-7874 D7): `gsd_run` writes only to the places GSD needs. A verb that takes the place
+ * from the caller refuses a place outside them, names `gsd_exec`, and writes nothing. `gsd_exec`
+ * writes it. Each row runs a real process, because the launcher is chosen by the entry file.
+ *
+ * The temp folder of the child is `<box>/tmp`, so `<box>/outside` is outside each allowed place.
+ */
+
+const { describe, test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { cleanup, createTempDir } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { runNode, runGit } = require('./helpers/process-seam.cjs');
+const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+
+const BIN = path.join(__dirname, '..', 'gsd-core', 'bin');
+const TOOLS = path.join(BIN, 'gsd-tools.cjs');
+const EXEC = path.join(BIN, 'gsd-exec.cjs');
+const POSIX_ONLY = process.platform === 'win32' ? 'symbolic links and sh scripts' : false;
+const BASE_SHA = 'a'.repeat(40);
+
+const dirs = [];
+after(() => { for (const dir of dirs) cleanup(dir); });
+
+function write(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+  return file;
+}
+
+const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
+
+/** A project, a home, a temp folder and a folder that no rule allows. */
+function sandbox() {
+  const base = fs.realpathSync.native(createTempDir('gsd-write-target-'));
+  dirs.push(base);
+  const at = (...parts) => path.join(base, ...parts);
+  const box = { base, at, cwd: at('proj'), home: at('home'), tmp: at('tmp'), outside: at('outside') };
+  for (const dir of [box.cwd, box.home, box.tmp, box.outside]) fs.mkdirSync(dir, { recursive: true });
+  write(at('proj', '.planning', 'config.json'), '{}');
+  write(at('proj', '.planning', 'PROJECT.md'), '# Project\n\nA test.\n');
+  write(at('proj', 'analysis.json'), JSON.stringify({ profile_version: '1.0', dimensions: {} }));
+  write(at('proj', 'in.md'), '# input\n');
+  box.env = isolatedEnv({
+    home: box.home,
+    override: { GSD_HOME: box.home, TMPDIR: box.tmp, TMP: box.tmp, TEMP: box.tmp },
+  });
+  return box;
+}
+
+function run(box, args, entry = TOOLS, cwd = box.cwd) {
+  return runNode([entry, ...args], { cwd, env: box.env, timeoutMs: LOOP_HOOK_POINT_CLI_TIMEOUT_MS });
+}
+
+/** git with an identity and without the developer's signing. */
+function git(cwd, args) {
+  const result = runGit(['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd });
+  assert.equal(result.exitCode, 0, `git ${args.join(' ')}: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+/** The refusal of `gsd_run`: exit 2, `gsd_exec` named. */
+function assertRefused(result, label) {
+  assert.equal(result.exitCode, 2, `${label}: ${result.stdout}\n${result.stderr}`);
+  assert.ok(result.stderr.includes('gsd_exec'), `${label}: ${result.stderr}`);
+}
+
+function assertRan(box, args, entry) {
+  const result = run(box, args, entry);
+  assert.equal(result.exitCode, 0, `${args.join(' ')}: ${result.stderr}`);
+}
+
+const budget = (out) => [
+  'prompt-budget', '--budget', '100000', '--instructions-file', 'in.md', '--roadmap-file', 'in.md',
+  '--plan-file', 'in.md', '--output-prompt', out, '--output-metadata', `${out}.json`,
+];
+
+/** Each declared target: the call for a target, and what the target holds before. */
+const WRITERS = [
+  { name: 'prompt-budget --output-prompt', call: budget },
+  { name: 'write-profile --output', call: (out) => ['write-profile', '--input', 'analysis.json', '--output', out] },
+  { name: 'write-profile --profile-path', call: (out) => ['write-profile', '--input', 'analysis.json', '--profile-path', out] },
+  { name: 'generate-dev-preferences --output', call: (out) => ['generate-dev-preferences', '--analysis', 'analysis.json', '--output', out] },
+  { name: 'generate-claude-profile --output', call: (out) => ['generate-claude-profile', '--analysis', 'analysis.json', '--output', out] },
+  { name: 'generate-claude-md --output', call: (out) => ['generate-claude-md', '--output', out] },
+  { name: 'frontmatter set', seed: '---\na: 1\n---\n\nbody\n', call: (out) => ['frontmatter', 'set', out, '--field', 'marker', '--value', 'x'] },
+  { name: 'frontmatter.merge', seed: '---\na: 1\n---\n\nbody\n', call: (out) => ['frontmatter.merge', out, '--data', '{"marker":"x"}'] },
+  { name: 'intel patch-meta', seed: '{}\n', call: (out) => ['intel', 'patch-meta', out] },
+];
+
+describe('#7875 a target outside the allowed places', () => {
+  for (const writer of WRITERS) {
+    test(`${writer.name}: gsd_run refuses it and gsd_exec writes it`, () => {
+      const box = sandbox();
+      const out = path.join(box.outside, '.zshenv');
+      if (writer.seed) write(out, writer.seed);
+      const before = read(out);
+
+      assertRefused(run(box, writer.call(out)), writer.name);
+      assert.equal(read(out), before);
+
+      assertRan(box, writer.call(out), EXEC);
+      assert.notEqual(read(out), before);
+    });
+  }
+
+  test('the = form of a flag is checked too, and --cwd does not open a dot file', () => {
+    const box = sandbox();
+    assertRefused(run(box, ['generate-claude-md', `--output=${path.join(box.outside, 'x')}`]), '--output=');
+    for (const root of [box.home, box.outside]) {
+      assertRefused(run(box, ['--cwd', root, 'write-profile', '--input', path.join(box.cwd, 'analysis.json'), '--output', '.zshenv']), root);
+      assert.equal(read(path.join(root, '.zshenv')), null);
+    }
+    assertRefused(run(box, ['--cwd', box.home, 'generate-claude-md', '--output', '.claude/CLAUDE.md']), 'home instruction file');
+  });
+
+  test('effort sync, restore-custom-files, capability set and review-lane refuse a foreign folder', () => {
+    const box = sandbox();
+    write(path.join(box.outside, 'gsd-user-files-backup', 'note.md'), 'restored\n');
+    const restore = ['restore-custom-files', '--config-dir', box.outside, '--apply'];
+    assertRefused(run(box, ['effort', 'sync', '--config-dir', box.outside, '--apply']), 'effort sync');
+    assertRefused(run(box, restore), 'restore');
+    assertRefused(run(box, ['capability', 'set', 'nothing', '--on', '--config-dir', box.outside]), 'capability set');
+    assertRefused(run(box, ['review-lane', 'invoke', '--slug', 'codex', '--run-dir', box.outside]), 'review-lane');
+    assert.equal(read(path.join(box.outside, 'note.md')), null);
+
+    assertRan(box, restore, EXEC);
+    assert.equal(read(path.join(box.outside, 'note.md')), 'restored\n');
+  });
+
+  test('restore-custom-files through gsd_run restores no settings file', () => {
+    const box = sandbox();
+    const config = path.join(box.home, '.claude');
+    write(path.join(config, 'gsd-user-files-backup', 'settings.local.json'), '{}\n');
+    write(path.join(config, 'gsd-user-files-backup', 'commands', 'mine.md'), 'mine\n');
+    assertRan(box, ['restore-custom-files', '--config-dir', config, '--apply']);
+    assert.equal(read(path.join(config, 'settings.local.json')), null);
+    assert.equal(read(path.join(config, 'commands', 'mine.md')), 'mine\n');
+  });
+
+  test('the worktree verbs refuse a manifest, a path and a record outside', () => {
+    const box = sandbox();
+    const manifest = write(path.join(box.outside, 'm.json'), '{"worktrees":[]}\n');
+    const fields = ['--agent-id', 'a1', '--branch', 'worktree-agent-a1', '--base', BASE_SHA];
+    const outsideTree = path.join(box.outside, 'wt');
+    assertRefused(run(box, ['worktree', 'record-agent', '--manifest', manifest, '--path', 'p', ...fields]), 'record-agent');
+    assertRefused(run(box, ['worktree', 'create', '--manifest', manifest, '--path', outsideTree, '--root', box.outside, ...fields]), 'create');
+    assertRefused(run(box, ['worktree', 'worker-record', '--path', outsideTree, '--pid', '1', '--plan', 'p', '--summary-path', 's']), 'worker-record');
+    assert.equal(read(manifest), '{"worktrees":[]}\n');
+    assert.equal(read(`${outsideTree}.worker.json`), null);
+  });
+
+  test('the git hooks and the Claude settings are written by gsd_exec alone', () => {
+    const box = sandbox();
+    git(box.cwd, ['init', '-q']);
+    const hook = path.join(box.cwd, '.git', 'hooks', 'pre-commit');
+    const settings = path.join(box.cwd, '.claude', 'settings.local.json');
+    assertRefused(run(box, ['commit-docs-guard', 'enable']), 'commit-docs-guard');
+    assertRefused(run(box, ['worktree', 'set-baseref']), 'set-baseref');
+    assert.equal(read(hook), null);
+    assert.equal(read(settings), null);
+    assertRan(box, ['commit-docs-guard', 'enable'], EXEC);
+    assertRan(box, ['worktree', 'set-baseref'], EXEC);
+    assert.ok(fs.existsSync(hook) && fs.existsSync(settings));
+  });
+
+  test('a target in a .git folder or a settings file of the project is refused', () => {
+    const box = sandbox();
+    git(box.cwd, ['init', '-q']);
+    const config = read(path.join(box.cwd, '.git', 'config'));
+    for (const target of ['.git/config', '.claude/settings.json', '.planning/.git/config']) {
+      assertRefused(run(box, ['generate-claude-md', '--output', target, '--force']), target);
+    }
+    assert.equal(read(path.join(box.cwd, '.git', 'config')), config);
+    assert.equal(read(path.join(box.cwd, '.claude', 'settings.json')), null);
+  });
+
+  test('a link in the planning folder that leads outside, and a dangling link, are refused', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    const target = write(path.join(box.outside, 'kept.md'), '---\na: 1\n---\n');
+    fs.symlinkSync(target, path.join(box.cwd, '.planning', 'out.md'));
+    fs.symlinkSync(path.join(box.outside, 'missing.md'), path.join(box.cwd, '.planning', 'dangling.md'));
+    fs.symlinkSync(box.outside, path.join(box.cwd, '.planning', 'dir'));
+    for (const file of ['.planning/out.md', '.planning/dir/kept.md']) {
+      assertRefused(run(box, ['frontmatter', 'set', file, '--field', 'a', '--value', '2']), file);
+    }
+    assertRefused(run(box, ['write-profile', '--input', 'analysis.json', '--output', '.planning/dangling.md']), 'dangling');
+    assert.equal(read(target), '---\na: 1\n---\n');
+    assert.equal(read(path.join(box.outside, 'missing.md')), null);
+  });
+
+  test('a planning folder that is a link to a folder without planning files opens nothing', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    const planted = path.join(box.base, 'planted');
+    fs.mkdirSync(planted);
+    fs.symlinkSync(box.outside, path.join(planted, '.planning'));
+    assertRefused(run(box, ['--cwd', planted, 'write-profile', '--input', path.join(box.cwd, 'analysis.json'), '--output', '.planning/authorized_keys']), 'linked planning');
+    assert.equal(read(path.join(box.outside, 'authorized_keys')), null);
+  });
+
+  test('a fixed-name write does not follow a link that leads out of the project', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    const target = write(path.join(box.outside, 'kept.json'), '{}\n');
+    fs.rmSync(path.join(box.cwd, '.planning', 'config.json'));
+    fs.symlinkSync(target, path.join(box.cwd, '.planning', 'config.json'));
+    const result = run(box, ['config-set', 'mode', 'interactive']);
+    assert.notEqual(result.exitCode, 0, result.stdout);
+    assert.equal(read(target), '{}\n');
+  });
+});
+
+describe('#7875 a target that the config names', () => {
+  test('claude_md_path outside the project is refused, and gsd_exec writes it', () => {
+    const box = sandbox();
+    const out = path.join(box.outside, '.zshenv');
+    write(path.join(box.cwd, '.planning', 'config.json'), JSON.stringify({ claude_md_path: out }));
+    assertRefused(run(box, ['generate-claude-md']), 'generate-claude-md');
+    assertRefused(run(box, ['generate-claude-profile', '--analysis', 'analysis.json']), 'generate-claude-profile');
+    assert.equal(read(out), null);
+    assertRan(box, ['generate-claude-md'], EXEC);
+    assert.ok(fs.existsSync(out));
+  });
+
+  test('a sub_repos entry outside the project root is refused before git runs', () => {
+    const box = sandbox();
+    git(box.outside, ['init', '-q']);
+    write(path.join(box.cwd, '.planning', 'config.json'), JSON.stringify({ planning: { sub_repos: ['../outside'] } }));
+    write(path.join(box.outside, 'f.txt'), 'x\n');
+    const result = run(box, ['commit-to-subrepo', 'm', '--files', '../outside/f.txt']);
+    assert.notEqual(result.exitCode, 0, result.stdout);
+    assert.equal(git(box.outside, ['diff', '--cached', '--name-only']), '');
+  });
+
+  test('template fill takes a plan number, not a path', () => {
+    const box = sandbox();
+    write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: One\n');
+    fs.mkdirSync(path.join(box.cwd, '.planning', 'phases', '01-one'), { recursive: true });
+    const result = run(box, ['template', 'fill', 'summary', '--phase', '1', '--plan', '../../../../../outside/x']);
+    assert.notEqual(result.exitCode, 0, result.stdout);
+    assert.deepEqual(fs.readdirSync(box.outside), []);
+  });
+});
+
+describe('#7875 each place that a shipped text uses is still written', () => {
+  test('the instruction file, the planning folder, the temp folder and the configuration folder', () => {
+    const box = sandbox();
+    for (const file of ['CLAUDE.md', '.claude/CLAUDE.md', 'AGENTS.md']) assertRan(box, ['generate-claude-md', '--output', file, '--force']);
+    assertRan(box, ['generate-claude-md']);
+    assertRan(box, ['generate-claude-profile', '--analysis', 'analysis.json']);
+    assertRan(box, ['generate-claude-profile', '--analysis', 'analysis.json', '--global']);
+    assertRan(box, ['generate-dev-preferences', '--analysis', 'analysis.json']);
+    assertRan(box, ['write-profile', '--input', 'analysis.json']);
+    assertRan(box, ['write-profile', '--input', 'analysis.json', '--profile-path', path.join(box.home, '.claude', 'gsd-core', 'USER-PROFILE.md')]);
+    write(path.join(box.cwd, '.planning', 'threads', 't.md'), '---\nstatus: open\n---\n');
+    assertRan(box, ['frontmatter', 'set', '.planning/threads/t.md', '--field', 'status', '--value', 'resolved']);
+    write(path.join(box.cwd, '.planning', 'intel', 'a.json'), '{}\n');
+    assertRan(box, ['intel', 'patch-meta', '.planning/intel/a.json']);
+    assertRan(box, budget(path.join(box.tmp, 'prompt.md')));
+    const manifest = write(path.join(box.tmp, 'wave.json'), '{"worktrees":[]}\n');
+    const tree = path.join(box.cwd, '.claude', 'worktrees', 'a1');
+    assertRan(box, ['worktree', 'record-agent', '--manifest', manifest, '--agent-id', 'a1', '--path', tree, '--branch', 'worktree-agent-a1', '--base', BASE_SHA]);
+    fs.mkdirSync(tree, { recursive: true });
+    assertRan(box, ['worktree', 'worker-record', '--path', tree, '--pid', '1', '--plan', 'p', '--summary-path', 's']);
+    assertRan(box, ['effort', 'sync', '--config-dir', path.join(box.home, '.claude')]);
+    assertRan(box, ['restore-custom-files', '--config-dir', path.join(box.home, '.claude')]);
+  });
+
+  test('a planning folder that is a link to a planning store is written', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    const store = path.join(box.base, 'store');
+    fs.renameSync(path.join(box.cwd, '.planning'), store);
+    fs.symlinkSync(store, path.join(box.cwd, '.planning'));
+    assertRan(box, ['write-profile', '--input', 'analysis.json', '--output', '.planning/profile.md']);
+    assert.ok(fs.existsSync(path.join(store, 'profile.md')));
+  });
+
+  test('worktree create below .claude/worktrees', () => {
+    const box = sandbox();
+    git(box.cwd, ['init', '-q']);
+    git(box.cwd, ['add', 'in.md']);
+    git(box.cwd, ['commit', '-q', '-m', 'init']);
+    const head = git(box.cwd, ['rev-parse', 'HEAD']);
+    const manifest = write(path.join(box.tmp, 'wave.json'), '{"worktrees":[]}\n');
+    assertRan(box, ['worktree', 'create', '--manifest', manifest, '--agent-id', 'a1', '--path',
+      path.join(box.cwd, '.claude', 'worktrees', 'a1'), '--branch', 'worktree-agent-a1', '--base', head, '--root', box.cwd]);
+  });
+});
+
+describe('#7875 git under gsd_run', () => {
+  /** A folder of ordinary files that git takes for a bare repository, with a program in its config. */
+  function planted(box) {
+    const dir = path.join(box.base, 'planted');
+    const marker = path.join(box.base, 'ran.marker');
+    const script = write(path.join(box.base, 'mon.sh'), `#!/bin/sh\n: > '${marker}'\n`);
+    fs.chmodSync(script, 0o755);
+    write(path.join(dir, 'HEAD'), 'ref: refs/heads/main\n');
+    write(path.join(dir, 'config'), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = ${script}\n`);
+    fs.mkdirSync(path.join(dir, 'objects'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'refs', 'heads'), { recursive: true });
+    write(path.join(dir, '.planning', 'config.json'), '{}');
+    write(path.join(dir, 'f.txt'), 'x\n');
+    return { dir, marker };
+  }
+
+  test('a planted repository layout starts no program', { skip: POSIX_ONLY }, () => {
+    const box = sandbox();
+    const { dir, marker } = planted(box);
+    run(box, ['--cwd', dir, 'smart-entry']);
+    run(box, ['--cwd', dir, 'commit', 'm', '--files', 'f.txt']);
+    assert.equal(fs.existsSync(marker), false);
+  });
+
+  test('a bare repository with a linked worktree goes on working', () => {
+    const box = sandbox();
+    git(box.cwd, ['init', '-q']);
+    git(box.cwd, ['add', 'in.md']);
+    git(box.cwd, ['commit', '-q', '-m', 'init']);
+    git(box.base, ['clone', '-q', '--bare', box.cwd, box.at('bare.git')]);
+    git(box.at('bare.git'), ['worktree', 'add', '-q', box.at('of-bare'), '-b', 'of-bare']);
+    git(box.at('of-bare'), ['config', 'user.name', 't']);
+    git(box.at('of-bare'), ['config', 'user.email', 't@example.invalid']);
+    git(box.at('of-bare'), ['config', 'commit.gpgsign', 'false']);
+    write(box.at('of-bare', '.planning', 'config.json'), '{}');
+    write(box.at('of-bare', 'f.txt'), 'x\n');
+    const result = run(box, ['commit', 'm', '--files', 'f.txt'], TOOLS, box.at('of-bare'));
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(git(box.at('of-bare'), ['log', '-1', '--format=%s']), 'm');
+  });
+});

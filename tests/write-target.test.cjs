@@ -1,0 +1,143 @@
+'use strict';
+
+/**
+ * #7875 (ADR-7874 D7): the one decision on a place that a `gsd_run` call writes to.
+ * The rows give the function its file system, so that the Windows forms run on each
+ * platform. The process rows are in tests/write-target.process.test.cjs.
+ */
+
+const { describe, test } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const fc = require('./helpers/fast-check-setup.cjs');
+const { decideWriteTarget } = require('../gsd-core/bin/lib/write-target.cjs');
+
+/** A file system without links: a path resolves to itself. */
+function envOf(pathImpl, root, home, temp) {
+  return {
+    pathImpl,
+    resolve: (file) => pathImpl.resolve(file),
+    hasPlanningMarker: () => false,
+    roots: [root],
+    tempDirs: [temp],
+    homes: [home],
+    configDirs: [pathImpl.join(home, '.claude'), pathImpl.join(root, '.claude')],
+    globalConfigDirs: [pathImpl.join(home, '.claude')],
+    configDirNames: ['.claude', '.codex', '.github'],
+    instructionFiles: ['CLAUDE.md', '.claude/CLAUDE.md', 'AGENTS.md', '.github/copilot-instructions.md'],
+  };
+}
+
+const POSIX = envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s');
+const WIN = envOf(path.win32, 'C:\\w\\proj', 'C:\\Users\\u', 'C:\\Users\\u\\AppData\\Local\\Temp');
+
+const decide = (env, kind, target, base = env.roots[0]) => decideWriteTarget({ kind, target, base }, env);
+const reason = (env, kind, target) => {
+  const answer = decide(env, kind, target);
+  return answer.ok ? 'ok' : answer.reason;
+};
+const check = (env, rows) => {
+  for (const [kind, target, expected] of rows) assert.equal(reason(env, kind, target), expected, `${kind} ${target}`);
+};
+
+describe('#7875 decideWriteTarget', () => {
+  test('each kind takes the places it needs and no other place', () => {
+    check(POSIX, [
+      ['scratch', '.planning/a.md', 'ok'],
+      ['scratch', '/var/tmp/s/x/out.md', 'ok'],
+      ['scratch', 'CLAUDE.md', 'outside'],
+      ['scratch', '.planning-other/a.md', 'outside'],
+      ['document', 'CLAUDE.md', 'ok'],
+      ['document', '.claude/CLAUDE.md', 'ok'],
+      ['document', 'AGENTS.md', 'ok'],
+      ['document', '.github/copilot-instructions.md', 'ok'],
+      ['document', '.zshenv', 'outside'],
+      ['document', 'src/CLAUDE.md', 'outside'],
+      ['profile', '/home/u/.claude/gsd-core/USER-PROFILE.md', 'ok'],
+      ['profile', '/home/u/.claude/gsd-core/VERSION', 'outside'],
+      ['worktree', '.claude/worktrees/agent-1', 'ok'],
+      ['worktree', '.claude/worktrees', 'outside'],
+      ['worktree', '.claude/elsewhere/agent-1', 'outside'],
+      ['config-dir', '/home/u/.claude', 'ok'],
+      ['config-dir', '/w/proj/.claude', 'ok'],
+      ['config-dir', '/home/u', 'outside'],
+      ['config-dir', '/home/u/.ssh', 'outside'],
+      ['graph-snapshot', '/w/umbrella/graphs/.last-build-snapshot.json', 'ok'],
+      ['graph-snapshot', '/w/umbrella/graphs/other.json', 'outside'],
+    ]);
+  });
+
+  test('a .git folder, a settings file and the folders of a runtime are refused in an allowed place too', () => {
+    check(POSIX, [
+      ['scratch', '/var/tmp/s/r/.git/config', 'git_folder'],
+      ['scratch', '/var/tmp/s/r/.GIT/config', 'git_folder'],
+      ['scratch', '.planning/.git/config', 'git_folder'],
+      ['document', '.claude/settings.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.claude/settings.local.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/.claude.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.claude/hooks/a.sh', 'runtime_folder'],
+      ['scratch', '/var/tmp/s/r/.claude/agents/a.md', 'runtime_folder'],
+      ['scratch', '/var/tmp/s/r/.claude/commands/a.md', 'runtime_folder'],
+      ['scratch', '/var/tmp/s/r/.codex/skills/a.md', 'runtime_folder'],
+      ['scratch', '/var/tmp/s/r/hooks/a.sh', 'ok'],
+      ['scratch', '/var/tmp/s/r/settings.json', 'ok'],
+    ]);
+  });
+
+  test('the home folder as the project root has no instruction file, and .. is refused', () => {
+    check(envOf(path.posix, '/home/u', '/home/u', '/var/tmp/s'), [
+      ['document', 'CLAUDE.md', 'outside'],
+      ['document', '.claude/CLAUDE.md', 'outside'],
+      ['document', '.zshenv', 'outside'],
+    ]);
+    check(POSIX, [
+      ['scratch', '.planning/link/../a.md', 'dot_dot'],
+      ['never', 'anything', 'never'],
+    ]);
+  });
+
+  test('a temp folder that holds the home folder is no temp folder', () => {
+    check(envOf(path.posix, '/w/proj', '/home/u', '/home'), [['scratch', '/home/u/.zshenv', 'outside']]);
+  });
+
+  test('the standard streams are no file, and a plain name has no separator', () => {
+    check(POSIX, [
+      ['document', '/dev/stdout', 'ok'],
+      ['name', '02', 'ok'],
+      ['name', '..', 'not_a_name'],
+      ['name', 'a/b', 'not_a_name'],
+      ['name', 'a\\b', 'not_a_name'],
+      ['name', '../../x', 'not_a_name'],
+    ]);
+  });
+
+  test('the Windows forms of a path', () => {
+    check(WIN, [
+      ['scratch', '.planning\\a.md', 'ok'],
+      ['scratch', 'C:\\W\\PROJ\\.planning\\a.md', 'ok'],
+      ['scratch', 'D:\\w\\proj\\.planning\\a.md', 'outside'],
+      ['scratch', '\\\\host\\share\\a.md', 'outside'],
+      ['scratch', '.planning\\.git.\\config', 'git_folder'],
+      ['scratch', '.planning\\GIT~1\\config', 'git_folder'],
+      ['scratch', '.planning\\a.md:stream', 'stream_name'],
+      ['document', '.claude\\Settings.JSON', 'settings_file'],
+      ['document', 'claude.md', 'ok'],
+    ]);
+  });
+
+  test('property: an accepted target is in an allowed place and has no .git part', () => {
+    const part = fc.constantFrom('.planning', '.claude', '.git', '..', '.', 'worktrees', 'hooks', 'a', 'CLAUDE.md', 'settings.json', 'w', 'proj', 'home', 'u', 'var', 'tmp', 's');
+    const kind = fc.constantFrom('scratch', 'document', 'worktree', 'profile');
+    fc.assert(fc.property(kind, fc.boolean(), fc.array(part, { minLength: 1, maxLength: 7 }), (k, absolute, parts) => {
+      const target = `${absolute ? '/' : ''}${parts.join('/')}`;
+      if (!decide(POSIX, k, target).ok) return;
+      const real = path.posix.resolve('/w/proj', target);
+      const under = (dir) => `${real}/`.startsWith(`${dir}/`);
+      assert.ok(!real.toLowerCase().split('/').includes('.git'), real);
+      assert.ok(under('/w/proj') || under('/var/tmp/s') || under('/home/u/.claude'), real);
+      assert.ok(!/\/\.claude\/(hooks|agents|commands|skills)(\/|$)/.test(real), real);
+      assert.ok(!/\/\.claude\/settings(\.local)?\.json$/.test(real), real);
+    }));
+  });
+});

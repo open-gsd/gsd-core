@@ -32,7 +32,10 @@ function entryFor(argv) {
   if (dot > 0) [command, sub] = [command.slice(0, dot), command.slice(dot + 1)];
   if (command === 'check') sub = sub.replace(/\./g, '-');
   const spec = [`${command}.${sub}`, command].find((key) => Object.hasOwn(CLI_SURFACE, key));
-  return spec !== undefined && CLI_SURFACE[spec].launcher === 'gsd_exec' ? EXEC_PATH : TOOLS_PATH;
+  // A verb that `gsd_run` always refuses, because it writes a hook or a settings file, goes through gsd_exec too.
+  const surface = spec === undefined ? undefined : CLI_SURFACE[spec];
+  const exec = surface?.launcher === 'gsd_exec' || surface?.writeTargets?.some((target) => target.kind === 'never');
+  return exec ? EXEC_PATH : TOOLS_PATH;
 }
 
 module.exports = { entryFor, TOOLS_PATH, EXEC_PATH };
