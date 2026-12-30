@@ -154,8 +154,9 @@ const CODE = '\uE000'; // a code span or a URL: one word
 const HIDDEN = '\uE001'; // a link target or an HTML entity: no word
 const GROUP = '\uE002'; // text in parentheses or in quotation marks: one word
 const COUNTED_RE = /[\p{L}\p{N}\uE000\uE002]/u;
-// A backtick after a backslash is text, so it does not open a code span.
-const INLINE_CODE_RE = /(?<![`\\])(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
+// A backtick after a backslash is text, so it does not open a code span. Two backslashes are
+// one backslash as text, so a backtick after them opens one.
+const INLINE_CODE_RE = /(?<!`)(?<!(?<!\\)(?:\\\\)*\\)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
 const QUOTED_RE = /(?<![\p{L}\p{N}_])"[^"]*"(?![\p{L}\p{N}_])|“[^“”]*”/gu;
 // A match starts at the start of a number, so that a long run of digits and periods is read once.
 const NUMBER_UNIT_RE =
@@ -369,6 +370,18 @@ function closeItems(items, indent) {
   while (indent < items[items.length - 1]) items.pop();
 }
 
+/** The content column of the innermost item that holds `column`, or 0. The columns are in order. */
+function containerColumn(items, column) {
+  let low = 0;
+  let high = items.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (items[mid] <= column) low = mid + 1;
+    else high = mid;
+  }
+  return items[low - 1] || 0;
+}
+
 /** Takes one line into the state of its containers. True when the line is code. */
 function readContainers(state, line) {
   // Inside a fence, a `>` past the quote depth of the fence is code.
@@ -380,7 +393,7 @@ function readContainers(state, line) {
     const items = state.stacks[depth] || [];
     const column = columnAfter(match[1]);
     // A `>` 4 columns beyond its container is code or paragraph text.
-    if (column >= (items.findLast((content) => content <= column) || 0) + 4) break;
+    if (column >= containerColumn(items, column) + 4) break;
     closeItems(items, column);
     start = QUOTE_MARK_RE.lastIndex;
   }
