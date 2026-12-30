@@ -122,7 +122,7 @@ a value.
 
 Normalize first, then validate. The registry declares query ids in dotted form
 (`ui.plan-gate`, `verify.codebase-drift`). `gsd_run check` accepts an id with `-` in place of
-each `.`. Replace every `.` with `-` in the query value you read from `activeHooks`. Then check
+each `.`. In the query value you read from `activeHooks`, replace every `.` with `-`. Then check
 that normalized value against this pattern:
 `^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$`.
 Do this check yourself, IN-CONTEXT. **Never** paste the value into a shell command to test it
