@@ -945,7 +945,10 @@ function windowsLayout(t, src, stubHooks, env, spawnResult = { stdout: '', statu
   const dest = path.join(root, 'plugins', 'gsd-core.js');
   fs.copyFileSync(src, dest);
 
-  cp.spawnSync = (...args) => { spawns.push(args); return spawnResult; };
+  cp.spawnSync = (...args) => {
+    spawns.push(args);
+    return typeof spawnResult === 'function' ? spawnResult() : spawnResult;
+  };
   delete require.cache[require.resolve(dest)];
   const mod = require(dest);
   Object.defineProperty(process, 'execPath', { value: '/opt/opencode/bin/opencode', configurable: true, writable: true });
@@ -1003,21 +1006,35 @@ const SPAWN_ROWS = [
   { code: null, status: null, signal: 'SIGABRT', stdout: 'out' },
   { code: null, status: null, signal: 'SIGKILL', stdout: PRINTED_BLOCK },
   { code: 'EPIPE', status: null, signal: 'SIGTERM', stdout: 'out' },
+  // A status other than 0 and 2 is no answer (1 is a crash), with and without the time limit.
+  ...[1, 143].flatMap((status) => ['ETIMEDOUT', null].flatMap((code) => ['out', PRINTED_BLOCK].map(
+    (stdout) => ({ code, status, signal: code ? 'SIGTERM' : null, stdout })))),
+  { code: 'ETIMEDOUT', status: 0, signal: 'SIGTERM', stdout: PRINTED_BLOCK },
+  // A time limit with no process id is still a time limit, not a failure to start.
+  { code: 'ETIMEDOUT', status: null, signal: 'SIGTERM', stdout: 'out', noPid: true },
+  { code: 'EUNKNOWNCODE', status: null, signal: 'SIGTERM', stdout: 'out', noPid: true },
 ];
 
 /** The program did not start: spawnSync gives no process id. */
 const didNotStart = (code) => code === 'ENOENT';
 
-/** The rules, in their order. `report` is null, 'start' or the cause of a check that did not run. */
+/**
+ * An answer is a status 2, a status 0 with no time limit, or a printed block. `report` is null for an
+ * answer, 'start', or the cause of a check that is not complete.
+ */
 function expectedHookResult({ code, status, signal, stdout }) {
   if (code === 'ENOBUFS') return { overflow: true, exitCode: 2, timedOut: false, report: null };
   const timedOut = code === 'ETIMEDOUT' || signal === 'SIGTERM';
-  if (status !== null) return { stdout, exitCode: status, timedOut, report: status === 0 && timedOut ? 'the time limit' : null };
-  let report = code === 'ETIMEDOUT' ? 'the time limit' : code || `signal ${signal}`;
-  if (didNotStart(code)) report = 'start';
-  if (stdout === PRINTED_BLOCK) report = null;
-  return { stdout, exitCode: 0, timedOut, report };
+  const want = { stdout, exitCode: status ?? 0, timedOut };
+  if (status === 2 || (status === 0 && !timedOut) || stdout === PRINTED_BLOCK) return { ...want, report: null };
+  let report = code || `signal ${signal}`;
+  if (code === 'ETIMEDOUT') report = 'the time limit';
+  else if (status !== null && !timedOut) report = `exit status ${status}`;
+  if (status === null && !timedOut && didNotStart(code)) report = 'start';
+  return { ...want, report };
 }
+
+const didNotFinish = (hook, cause) => `[gsd-core] hook ${hook} did not finish (${cause}), so its check is not complete.`;
 
 const pluginRunner = (name) => (mod) => mod.server._internals[name];
 for (const [bridge, src, load, hook, report] of [
@@ -1028,16 +1045,15 @@ for (const [bridge, src, load, hook, report] of [
   ['Kilo', KILO_SRC, pluginRunner('runHook'), 'gsd-secret-read-guard.js', /cannot start hook runtime/],
 ]) {
   for (const row of SPAWN_ROWS) {
-    test(`#7966 ${bridge}: error ${row.code}, status ${row.status}, signal ${row.signal}${row.stdout === PRINTED_BLOCK ? ', printed block' : ''}`, (t) => {
-      const spawned = { error: row.code ? { code: row.code } : undefined, pid: didNotStart(row.code) ? 0 : 42, status: row.status, signal: row.signal, stdout: `${row.stdout}\n` };
+    test(`#7966 ${bridge}: error ${row.code}, status ${row.status}, signal ${row.signal}${row.stdout === PRINTED_BLOCK ? ', printed block' : ''}${row.noPid ? ', no pid' : ''}`, (t) => {
+      const pid = row.noPid || didNotStart(row.code) ? 0 : 42;
+      const spawned = { error: row.code ? { code: row.code } : undefined, pid, status: row.status, signal: row.signal, stdout: `${row.stdout}\n` };
       const env = { GSD_HOOK_RUNTIME: 'C:\\custom\\node.exe', GSD_HOOK_SHELL: 'C:\\custom\\bash.exe' };
       const { mod, proj, spawns, lines } = windowsLayout(t, src, [hook], env, spawned);
       const run = load(mod, t);
       const results = [run(hook, {}, { cwd: proj }), run(hook, {}, { cwd: proj })];
       assert.equal(spawns.length, 2);
-      const { overflow, report: expected, ...want } = expectedHookResult(row);
-      // On Pi the tool_call handler shows a time limit itself, so the runner does not report it.
-      const cause = bridge.startsWith('Pi') && want.timedOut ? null : expected;
+      const { overflow, report: cause, ...want } = expectedHookResult(row);
       for (const got of results) {
         if (overflow) {
           const { decision, reason } = JSON.parse(got.stdout);
@@ -1050,7 +1066,33 @@ for (const [bridge, src, load, hook, report] of [
       }
       assert.equal(lines.length, cause ? 1 : 0, lines.join('\n'));
       if (cause === 'start') assert.match(lines[0], report);
-      else if (cause) assert.equal(lines[0], `[gsd-core] hook ${hook} gave no answer (${cause}) — its check did not run.`);
+      else if (cause) assert.equal(lines[0], didNotFinish(hook, cause));
+    });
+  }
+
+  for (const [label, spawned, cause] of [
+    ['a time limit that the caller shows is not reported', { error: { code: 'ETIMEDOUT' }, pid: 42, status: null, signal: 'SIGTERM', stdout: '' }, null],
+    ['a crash is reported also when the caller shows a time limit', { pid: 42, status: 1, signal: null, stdout: '' }, 'exit status 1'],
+  ]) {
+    test(`#7966 ${bridge}: ${label}`, (t) => {
+      const env = { GSD_HOOK_RUNTIME: 'C:\\custom\\node.exe', GSD_HOOK_SHELL: 'C:\\custom\\bash.exe' };
+      const { mod, proj, lines } = windowsLayout(t, src, [hook], env, spawned);
+      load(mod, t)(hook, {}, { cwd: proj, callerShowsTimeout: true });
+      assert.deepEqual(lines, cause ? [didNotFinish(hook, cause)] : []);
+    });
+  }
+
+  for (const [label, payload, thrown, cause] of [
+    ['a payload that cannot be written as JSON', { size: 1n }, null, 'the call could not be made'],
+    ['a spawnSync that throws with a code', {}, Object.assign(new Error('private text'), { code: 'EMFILE' }), 'EMFILE'],
+  ]) {
+    test(`#7966 ${bridge}: ${label} is no answer, reported one time`, (t) => {
+      const env = { GSD_HOOK_RUNTIME: 'C:\\custom\\node.exe', GSD_HOOK_SHELL: 'C:\\custom\\bash.exe' };
+      const spawned = thrown ? () => { throw thrown; } : undefined;
+      const { mod, proj, lines } = windowsLayout(t, src, [hook], env, spawned);
+      const run = load(mod, t);
+      for (let i = 0; i < 2; i += 1) assert.deepEqual(run(hook, payload, { cwd: proj }), { stdout: '', exitCode: 0, timedOut: false });
+      assert.deepEqual(lines, [didNotFinish(hook, cause)]);
     });
   }
 }
@@ -1062,12 +1104,14 @@ const NODE_ENV = { GSD_HOOK_RUNTIME: 'C:\\custom\\node.exe' };
 for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
   for (const [label, spawned] of [['with no status', TIMED_OUT], ['beside a status 0', { ...TIMED_OUT, status: 0 }]]) {
     test(`#7966 ${name}: a secret read guard that reaches the time limit ${label} refuses the call`, async (t) => {
-      const { mod, proj } = windowsLayout(t, src, ['gsd-secret-read-guard.js'], NODE_ENV, spawned);
+      const { mod, proj, lines } = windowsLayout(t, src, ['gsd-secret-read-guard.js'], NODE_ENV, spawned);
       const handlers = await mod.server({ directory: proj });
       await assert.rejects(
         () => handlers['tool.execute.before']({ tool: 'read' }, { args: { filePath: '/p/a.txt' } }),
         { message: 'gsd-secret-read-guard.js timed out, so the call is refused.' },
       );
+      // The refusal carries the reason: no report stands beside it.
+      assert.deepEqual(lines.filter((l) => l.includes('gsd-secret-read-guard.js') && l.includes('did not finish')), []);
     });
   }
 
@@ -1081,8 +1125,7 @@ for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
       const args = { filePath: '/p/a.txt', content: 'x' };
       for (let i = 0; i < 2; i += 1) await handlers[event]({ tool, args }, { args, output: 'text' });
       assert.equal(spawns.length, 2);
-      assert.deepEqual(lines.filter((l) => l.includes(hook) && l.includes('gave no answer')),
-        [`[gsd-core] hook ${hook} gave no answer (the time limit) — its check did not run.`]);
+      assert.deepEqual(lines.filter((l) => l.includes(hook) && l.includes('did not finish')), [didNotFinish(hook, 'the time limit')]);
     });
   }
 }

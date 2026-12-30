@@ -622,7 +622,15 @@ describe('#7966 on Windows a hook starts only by a full program path', () => {
     extension({ registerCommand() {}, registerTool() {}, on(n, fn) { handlers[n] = fn; } }, { engineRoot: REPO });
     const lines = inject(t, process.platform, {});
     for (let i = 0; i < 2; i += 1) await handlers.session_before_compact({}, { cwd: REPO });
-    assert.deepEqual(lines, ['[gsd-core] hook gsd-context-monitor.js gave no answer (the time limit) — its check did not run.']);
+    assert.deepEqual(lines, ['[gsd-core] hook gsd-context-monitor.js did not finish (the time limit), so its check is not complete.']);
+  });
+
+  test('#7966 a time limit in tool_call is shown to the model and has no second report', (t) => {
+    const internals = extensionWithSpawn(t, { error: Object.assign(new Error('slow'), { code: 'ETIMEDOUT' }), pid: 42, status: null, signal: 'SIGTERM', stdout: '' });
+    const bridge = internals.createHookBridge({ runHook: internals.runHook, runShellHook: internals.runShellHook, readConfig: () => ({}) });
+    const lines = inject(t, process.platform, {});
+    assert.match(bridge.onToolCall(callEvent('read', { path: '/f' }), CTX).reason, /gsd-secret-read-guard\.js timed out/);
+    assert.deepEqual(lines.filter((l) => l.includes('did not finish')), []);
   });
 
   for (const [runner, hook, remedy] of [
