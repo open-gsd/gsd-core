@@ -392,7 +392,7 @@ npx shadcn diff {block} 2>/dev/null
 - Score impact: deduct 1 point from Experience Design pillar per flagged block (floor at 1)
 - Mark in review: `⚠️ REGISTRY FLAG: {block} from {registry} — {flag category}`
 
-**If `VIEW_FAILED` is the only match:** list the block as not checked. Deduct no point, and do not count it as clean.
+**If `VIEW_FAILED` is the only match:** list the block as not checked. Deduct no point. Do not count it as clean.
 
 **If diff shows changes since install:**
 - Note in Registry Safety section: `{block} has local modifications — diff output attached`
