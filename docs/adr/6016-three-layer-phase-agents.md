@@ -1,109 +1,167 @@
 # ADR-6016: Three-layer phase agents and the question checkpoint protocol
 
-- **Status:** Proposed. It stays `Proposed` until every item in [Ratification](#ratification) holds. The maintainer's conditions on [#6016](https://github.com/open-gsd/gsd-core/issues/6016) (2026-11-08) are: §7 cites #6007's spike record, dated, for every host fact, including whether an interactive layer-1 agent outlives a background child; the ADR is accepted before [#6013](https://github.com/open-gsd/gsd-core/issues/6013)'s code merges, and before [#6019](https://github.com/open-gsd/gsd-core/issues/6019) at the latest. The interactive layer-1 fact is still unmeasured (§7, F6).
-- **Date:** 2026-12-21
-- **Issue:** [#6016](https://github.com/open-gsd/gsd-core/issues/6016) (`approved-feature`, go-with-conditions), child of epic [#5969](https://github.com/open-gsd/gsd-core/issues/5969)
+- **Status:** Proposed. It moves to `Accepted` when every item in [Ratification](#ratification) holds. That must occur before the code of [#6013](https://github.com/open-gsd/gsd-core/issues/6013) merges, and before [#6019](https://github.com/open-gsd/gsd-core/issues/6019) at the latest (maintainer, [#6016](https://github.com/open-gsd/gsd-core/issues/6016), 2026-11-08).
+- **Date:** 2026-12-21, revised 2026-12-31
+- **Issue:** [#6016](https://github.com/open-gsd/gsd-core/issues/6016), child of epic [#5969](https://github.com/open-gsd/gsd-core/issues/5969)
 - **Supersedes:** nothing.
-- **Amends:** [ADR-4630](4630-dispatch-identity-and-isolation-decision-seam.md) (the dispatch marker gains a `worktree` key and a sibling `[gsd:interaction …]` marker; for an `orchestrator-worktree` record with the `subagent` launch, the guard checks the wave manifest and reads the record from the marker's root, see §3.4) · [ADR-1239](1239-gsd-embeddable-orchestration-engine.md) (its *Dispatch isolation* section defines `orchestrator-worktree` as a process spawn that does not use the host's subagent tool; this ADR adds a `subagent` launch beside it, see §3.2). Both amendments take effect when this ADR is ratified, and both ADRs carry the reciprocal pointer.
-- **Constrained by, not amended:** [ADR-4908](4908-project-context.md) (which checkout a process acts in, see §3.5) · [ADR-3408](3408-state-write-path-preservation.md) (how STATE.md is written; this ADR only says who writes it) · [ADR-3711](3711-cross-runtime-plan-execution.md) (a per-plan `executor_runtime` keeps the process launch) · [ADR-5182](5182-stall-watch-return-receipt.md) (the plan-phase return receipt, which layer 1 reads like any orchestrator).
-- **Not amended:** [ADR-1143](1143-claude-orchestration-capability.md). Its stale sentence about background agents is corrected by #6007's own dated amendment.
+- **Amends:** [ADR-4630](4630-dispatch-identity-and-isolation-decision-seam.md) (the dispatch marker gets a `worktree` key and a sibling `[gsd:interaction …]` marker, and the guard checks a `subagent` launch against the wave manifest, §3.4) · [ADR-1239](1239-gsd-embeddable-orchestration-engine.md) (its *Dispatch isolation* section gets a `subagent` launch beside the process spawn, §3.2). Both amendments take effect when this ADR is ratified. Both ADRs carry the reciprocal pointer.
+- **Constrained by, not amended:** [ADR-4908](4908-project-context.md) (which checkout a process acts in, §3.5) · [ADR-7874](7874-workflow-run-context.md) (the wave manifest and its place, §3.3, also `Proposed`) · [ADR-3408](3408-state-write-path-preservation.md) (how `STATE.md` is written) · [ADR-3711](3711-cross-runtime-plan-execution.md) (a per-plan `executor_runtime` keeps the process launch) · [ADR-5182](5182-stall-watch-return-receipt.md) (the plan-phase return receipt).
+- **Not amended:** [ADR-1143](1143-claude-orchestration-capability.md). The dated amendment of #6007 corrects its old sentence about background agents.
 - **Host-fact sources** (§7):
-  - the nesting spike record, `docs/research/2026-11-08-claude-code-background-nesting.md`. It is on #6007's branch at `44951f98` ([permalink](https://github.com/AI-Isaiah/gsd-core/blob/44951f9814e23b8cd3f7fe7870af7c769acc9958/docs/research/2026-11-08-claude-code-background-nesting.md)) and is not on `next` yet; it lands with #6007's PR. "Record §N" below points into it.
-  - [`2026-11-19-claude-code-survivability-signal.md`](../research/2026-11-19-claude-code-survivability-signal.md) (on `next`, merged with #6368), "survivability record" below;
-  - the `claude` rows of [`host-integration-capability-matrix.md`](../reference/host-integration-capability-matrix.md).
+  - "Record §N" is the nesting spike record, `docs/research/2026-11-08-claude-code-background-nesting.md`. It is on the branch of [#6007](https://github.com/open-gsd/gsd-core/issues/6007) at `44951f98` ([permalink](https://github.com/AI-Isaiah/gsd-core/blob/44951f9814e23b8cd3f7fe7870af7c769acc9958/docs/research/2026-11-08-claude-code-background-nesting.md)). It is not on `next` yet.
+  - "Survivability record" is [`2026-11-19-claude-code-survivability-signal.md`](../research/2026-11-19-claude-code-survivability-signal.md).
+  - "Matrix" is the `claude` section of [`host-integration-capability-matrix.md`](../reference/host-integration-capability-matrix.md#claude).
 
-Symbol names are the durable anchors. Line references in the child issues are as of `next` @ `92415cf6ad` and have drifted; this ADR cites symbols only.
+This ADR cites code by file and symbol, as of `next` @ `5f9931ea`.
 
 ## Context
 
-On Claude Code, `/gsd-autonomous` and `/gsd-manager` run phases one at a time. Epic #5969 proposes running non-overlapping phases in parallel inside one interactive session, with three layers: the main session, one background agent per phase, and the executors and other leaf agents each phase agent dispatches. Three gaps stand in the way, and each child of the epic closes one:
+On Claude Code, `/gsd-autonomous` and `/gsd-manager` run phases one at a time. Epic #5969 proposes to run independent phases in parallel in one interactive session. The design has three layers: the main session, one background agent for each phase, and the executors and other agents that each phase agent dispatches. Four gaps prevent this today:
 
-1. **The dispatch verdict.** `dispatch-should-flatten` (`shouldFlattenDispatch`, `src/host-integration.cts`) returns `true` for `claude`. On `next` this follows from the descriptor's `dispatch.backgroundDispatch: false`, whose quoted evidence no longer appears on the host's docs page. #6007 corrects the descriptor. #6119 found that no documented signal separates a one-shot `claude -p` session from an interactive one, so the verdict stays `true` in every session shape (#6368, merged 2026-11-21).
-2. **The executor base.** A harness worktree does not fork from the calling agent's branch (§7, F5). A phase agent on its own branch therefore gets executors without the phase's earlier commits, and `worktree.base-check` degrades the wave to sequential (#6010).
-3. **Questions.** Subagents have no `AskUserQuestion` (§7, F4). Today each dispatch is briefed by hand ("decide, or stop and report"), and the question arrives as free text or not at all (#6013).
+1. **The dispatch verdict.** `shouldFlattenDispatch` (`src/host-integration.cts`) returns `true` for `claude`. GSD reads no signal that separates a one-shot `claude -p` session from an interactive one. Thus the `claude` descriptor declares `dispatch.backgroundSurvivesHeadless: false` ([#7278](https://github.com/open-gsd/gsd-core/pull/7278), merged 2026-12-30), and the verdict is `true` in every session.
+2. **The executor base.** A harness worktree does not fork from the branch of the agent that dispatches it (F5). An executor of a phase agent would not have the earlier commits of the phase (#6010).
+3. **Questions.** A subagent has no `AskUserQuestion` (F4). A question comes back as free text, or not at all (#6013).
+4. **Turn ends.** A phase agent can end its turn before its background child completes. The completion notice then goes to the main session, and no rule says what to do with it (#6019). Record §5.2 measured this under `-p`.
 
-A fourth problem has no defined outcome today. A layer-1 agent that waits on a background child can end its turn before the child finishes, and the child's completion notice then reaches the main session (#5969 observation 5; measured under `-p` in record §5.2). #6019 defines what happens then.
-
-This ADR records the model those four children implement. It decides the layers, the gate, the worktree topology, the two protocols, and landing and resume. It ships no code.
+This ADR decides the layers, the gate, the worktrees, the two protocols, landing and resume. It ships no code.
 
 ## Decision
 
 ### 1. Three layers, and who may do what
 
-| | Layer 0: main session | Layer 1: phase agent | Layer 2: executors and leaf agents |
+| | Layer 0: main session | Layer 1: phase agent | Layer 2: executors and other agents |
 |---|---|---|---|
-| How many | one | one per running phase | per plan, plus planner, checker, researcher, verifier |
-| Runs in | the main checkout | its own linked worktree on branch `phase-N` | executors: a plan worktree forked from `phase-N`'s HEAD; read-only leaves: the phase worktree |
+| How many | one | one for each running phase | one executor for each plan, plus planner, checker, researcher, verifier |
+| Runs in | the main checkout | its own linked worktree, the *phase worktree*, on branch `phase-N` | executors: a plan worktree that forks from the HEAD of `phase-N`. Non-executor agents: the phase worktree |
 | Talks to the user | **yes, the only layer that does** | no | no |
-| Writes | `STATE.md`, `ROADMAP.md`, the milestone progress block, `.planning/autonomous-run.json` | the phase's own directory and commits on `phase-N`; plan worktree creation and merge-back | its plan worktree and its plan branch (executors); its declared artifacts (leaves) |
-| Never writes | another phase's worktree | `STATE.md`, `ROADMAP.md`, the progress block, another phase's worktree | anything outside its pinned root |
+| Writes | `STATE.md`, `ROADMAP.md`, the progress block, the run file (§6). It creates and removes phase worktrees | the directory of its phase, `phase-N` (commits, plan merges and the rebase of §6), and its plan worktrees | executors: their plan worktree and its branch. Non-executor agents: their declared artifacts |
+| Never writes | files or commits in a phase worktree | `STATE.md`, `ROADMAP.md`, the progress block, another phase worktree | anything outside its pinned root |
 | Lands branches | **yes, the only layer that does** | merges plan branches into `phase-N` only | no |
-| Tool assumptions | `AskUserQuestion`, `Agent`, `SendMessage` | `Agent`; no `AskUserQuestion` (F4); its dispatches start in the background (F3) | no `AskUserQuestion`; sits two layers below the main session, inside the documented depth limit (F1) |
+| Tools | `AskUserQuestion`, `Agent`, `SendMessage` | `Agent`, but no `AskUserQuestion` (F4). Its dispatches start in the background (F3) | no `AskUserQuestion`. It is two layers below the main session, inside the depth limit (F1) |
 
-Layer 2 never talks to layer 0, and layer 1 never messages a layer-2 agent. A layer-2 question travels up as a return value (§5.7).
+A layer-2 question goes up as a return value (§5.7). Layer 2 never talks to layer 0.
 
-**Single ledger writer.** Phase agents report through their turn-end block (§4), and layer 0 writes the shared ledgers. This removes the #3311 class (two writers corrupting `STATE.md`) and the merge conflict every landing would otherwise carry. One writer is not enough on its own: `phase complete` moves STATE's position to the next phase in roadmap order, which rewinds STATE when phases finish out of order (#6019, comment of 2026-11-13). Layer 0 owns STATE's position while a parallel run is active, and #6019 owns the mechanism, for example a flag that updates ROADMAP and the counters but leaves the position.
+**Single ledger writer.** Phase agents report through their turn-end block (§4), and layer 0 writes the shared ledgers. This removes the class of #3311, where two writers corrupted `STATE.md`. One writer is not sufficient: `phase complete` also moves the position in `STATE.md` to the next phase in roadmap order. That is wrong when phases complete out of order (#6019, comment of 2026-11-13). Layer 0 owns that position during a parallel run, and #6019 supplies the mechanism.
 
 ### 2. The capability gate and the fallback
 
-The parallel path runs only when **all** of these hold:
+The parallel run starts only when **all** of these are true:
 
-- **(a) The host can background a nesting orchestrator.** `shouldFlattenDispatch` returns `false` on the negotiated `dispatch` descriptor: `background` and `backgroundDispatch`, `nested` with `subagentToolkit: "full"`, and a depth budget above 1. The three layers need two layers of nesting below the main session. That is #6010's `maxDepth >= 2`, the same bound as the epic's "`>= 3` counting layer 0".
-- **(b) The session outlives a background child.** This is a descriptor fact, never an environment heuristic. #6007 and #6119 state why a one-shot `claude -p` session fails it (F7, F8). #7278 (open) proposes the descriptor sub-field `dispatch.backgroundSurvivesHeadless`, which `claude` declares `false`.
-- **(c)** `workflow.nested_phase_agents` is not `off`. #6010 introduces it, with values `auto` (default) and `off`.
+- **(a)** `shouldFlattenDispatch` returns `false`. The host can then run a nesting orchestrator in the background, its `maxDepth` is 2 or more (or unbounded), and `backgroundSurvivesHeadless` does not forbid it.
+- **(b)** Conditions 1, 2 and 6 of the `subagent` launch (§3.2) are true. Gates (c), (d) and (f) and the phase worktree itself then supply the other conditions.
+- **(c)** `workflow.nested_phase_agents` is not `off`. #6010 adds this key, with the values `auto` (default) and `off`.
 - **(d)** `workflow.use_worktrees` is not `false`.
-- **(e)** For parallel phases only: `workflow.max_parallel_phases` is greater than 1. #6019 introduces it, as an integer with default `2`.
+- **(e)** `workflow.max_parallel_phases` is more than 1. #6019 adds this key, an integer with default `2`.
+- **(f)** Each phase worktree has its own `.planning` (§3.5).
 
-If any gate fails, the run takes today's sequential path. With `workflow.nested_phase_agents: off` the behaviour is byte-for-byte today's, and every child carries a test for that. The gate reads descriptor axes only. A host that later passes the same check opts in without a runtime-name branch.
+If one gate fails, the run takes the sequential path of today. For the host, the gate reads descriptor fields. It never tests a runtime name, and never guesses the kind of session from an environment variable.
 
-**What this means on Claude Code today.** Gate (b) fails in every session shape: no documented session signal exists (survivability record; re-checked 2026-12-14, record §7), and #6368 keeps `claude` flattened. Everything below is therefore dormant on Claude Code until a documented signal exists or the maintainer rules otherwise on #6119 (option 2, a fail-closed `CLAUDE_CODE_ENTRYPOINT === "cli"` allow-list, is unruled). That is open question Q2. The protocols are still worth fixing now, because #6010 and #6013 apply outside the parallel run: an execute-phase run from a linked worktree, and any workflow run inside a subagent.
+**`off` is today's behaviour, byte for byte.** With `off`, GSD does not choose the `subagent` launch, does not emit the interaction marker, and does not probe for the question tool (§5.1). Each child has a test for this.
+
+**On Claude Code today, gate (a) fails in every session.** The parallel run and the turn-end protocol are thus dormant there. They start when the host documents a session signal, or when a separate enhancement issue for an allow-list is approved ([ruling on #6119](https://github.com/open-gsd/gsd-core/issues/6119#issuecomment-8041567768), 2026-12-24). The `subagent` launch and checkpoint mode do not use gate (a), so they work there.
 
 ### 3. Worktree topology
 
 #### 3.1 Phase worktrees
 
-Layer 0 creates each phase's worktree with `worktree.create --base <milestone base>`, on a branch named for the phase, and dispatches the phase agent with `<project_root_pin>` (`gsd-core/references/worktree-path-safety.md`) set to that worktree. One creation verb serves both levels, so the phase branch has a predictable name for landing.
+Two terms apply in this ADR:
+
+- The **landing branch** is the branch that the main checkout has checked out when the run starts. It does not change during the run.
+- The **milestone base** of a phase is the HEAD commit of the landing branch when layer 0 creates the phase worktree. After a rebase (§6), it is the commit that the rebase used.
+
+Layer 0 creates the phase worktree at `<main checkout>/.claude/worktrees/phase-N`, on a new branch `phase-N`. Then it dispatches the phase agent with `<project_root_pin>` (`gsd-core/references/worktree-path-safety.md`) set to that worktree.
+
+`worktree.create` cannot do this today. It requires a manifest, and it accepts only agent branches (`WORKTREE_AGENT_BRANCH_RE`, `src/worktree-safety.cts`). #6019 adds `--kind phase` to the verb:
+
+- It accepts only a branch of the form `phase-<phase number>`.
+- It takes no `--manifest`. The ownership record is the entry of the phase in the run file (§6), which layer 0 writes before it creates the worktree.
+- All other checks stay, `--root` included.
+
+A phase worktree never goes into a wave manifest. `normalizeCleanupManifestEntry` also drops an entry with such a branch, so wave cleanup cannot remove a phase worktree. Layer 0 removes it after the branch has landed, and #6019 adds that removal with the run file as its only scope.
+
+A phase agent does not run the `handle_branching` step of execute-phase, because it is already on the branch of its phase.
 
 #### 3.2 Plan worktrees: the `subagent` launch (#6010)
 
-Layer 1 creates the plan worktrees itself, because a harness worktree would not fork from `phase-N` (F5):
+The orchestrator of a wave creates the plan worktrees itself when a harness worktree would not fork from its HEAD (F5). This orchestrator is a phase agent, or the main session when it runs execute-phase.
 
-1. For each plan in the wave, one at a time because of `.git/config.lock`: `worktree.create --base "$EXPECTED_BASE" --root "$ORCH_ROOT"`. `EXPECTED_BASE` is the phase HEAD and `ORCH_ROOT` the phase worktree. Paths go under `$ORCH_ROOT/.claude/worktrees/`, and branches in the `worktree-agent-*` namespace.
-2. Layer 1 dispatches `Agent(subagent_type="gsd-executor")` **without** the harness isolation flag. The prompt carries:
-   - `<project_root_pin>` set to the plan worktree;
-   - `<worktree_branch_check>` (`gsd-core/references/worktree-branch-check.md`) with `{EXPECTED_BASE}` set to the phase HEAD;
-   - the rule that every Bash call is `cd <worktree> && …` or `git -C <worktree> …`, because a subagent's shell `cd` does not persist between calls (F11).
-3. `worktree.base-check --mode orchestrator-worktree` compares against `EXPECTED_BASE`, so the wave does not degrade.
+**When it is chosen.** The isolation decision gets a field `launch: "process" | "subagent"`. Its owner is the vocabulary module `src/dispatch-isolation.cts` ([#6494](https://github.com/open-gsd/gsd-core/pull/6494)). An absent field means `process`. The launch is `subagent` when all of these are true:
 
-The isolation decision gains a launch kind, `launch: "process" | "subagent"`. It belongs to the single isolation-vocabulary owner (#4904 / #5126), not to a runtime test. `subagent` is chosen only when the host's `dispatch.isolation` is `harness-worktree`, gate (a) passes, `worktree.base-check --mode harness-worktree` reports a degrade, and gate (c) passes. Hosts with `orchestratorExec` (Codex, OpenCode, Kimi, Kimi Code) keep `launch: "process"`, and their path is byte-identical. A per-plan `executor_runtime` (ADR-3711) keeps the process launch.
+1. The host declares `dispatch.isolation: harness-worktree`, and its `harnessIsolationFlag` is an argument of one dispatch (`key="value"`, the form that `parseHarnessFlag` reads).
+2. The host declares `nested: true`, `subagentToolkit: "full"`, and a `maxDepth` that is 2 or more, or unbounded.
+3. The checkout of the orchestrator is a linked worktree, or `worktree.base-check --mode harness-worktree` reports a degrade. The reasons `no-head` and `head-unresolvable` do not count, because no worktree can be created then.
+4. Gates (c) and (d) pass.
+5. `projectRoot` equals `worktreeRoot` in the checkout of the orchestrator (§3.5).
+6. The marker can hold the path of the plan worktree (§3.4).
 
-**Amendment to [ADR-1239](1239-gsd-embeddable-orchestration-engine.md), *Dispatch isolation*.** That section says `orchestrator-worktree` "does **not** use the host's native subagent tool". With `launch: "subagent"` it may. GSD still creates, validates, records and merges the worktree, so everything else that section says about the backend holds. Only the launcher changes.
+If one is false, the decision is the decision of today.
 
-#### 3.3 The manifest is the only ownership record
+- **Conditions 1 and 2 are a new predicate** beside `shouldFlattenDispatch`, not a call of it. The launch uses the same `Agent` dispatch as the harness path of today, only without the isolation flag. It thus needs neither `backgroundDispatch` nor `backgroundSurvivesHeadless`. `claude` passes. `cursor` fails condition 1, because `--worktree` is a flag of the whole session. Cursor and its guard (`hooks/gsd-cursor-subagent-start.js`) do not change.
+- **Condition 3 does not trust the base check in a linked worktree.** With `worktree.baseRef: "head"`, `evaluateWorktreeBaseDegrade` (`src/worktree-base-ref.cts`) reports `baseref-head` and compares no commits. A GSD install writes that setting by default. The harness then forks from the HEAD of the session's checkout, which can be a different checkout. A `gsd-tools` process cannot see which checkout the session uses, so each linked worktree gets the `subagent` launch.
+- **In the main checkout, the base check needs one correction.** `observeHarnessForkFromHead` reads any clean worktree at `.claude/worktrees/agent-*` as proof that the harness forks from HEAD. The plan worktrees of GSD match that path. #6010 must exclude them.
 
-`worktree.create` records each plan worktree in the wave manifest. Merge-back is the existing serialized `worktree.cleanup-wave`, run from the phase worktree, and cleanup removes only what the manifest lists. Every `gsd_run` on this path passes `--cwd <phase worktree>` explicitly, so plan branches merge into `phase-N` and never into the main checkout's branch (the #5876 class). A conflict stops the merge, keeps the worktree, and becomes `PHASE BLOCKED` (§4).
+Hosts with `orchestratorExec` (Codex, OpenCode, Kimi, Kimi Code) and plans with an `executor_runtime` ([ADR-3711](3711-cross-runtime-plan-execution.md)) keep `launch: "process"`, and their path does not change.
 
-#### 3.4 The guard (amends ADR-4630)
+**What the orchestrator does.** `EXPECTED_BASE` is its HEAD, and `ORCH_ROOT` is its checkout. For each plan, one at a time because of `.git/config.lock`:
 
-- The `[gsd:dispatch …]` marker gains a `worktree="<path>"` key. It is rendered by `renderDispatchIdentityMarker` and parsed by `parseDispatchIdentity` in `hooks/lib/dispatch-identity.js`, so producer and consumer stay in one file (ADR-4630 Decision 1). Old markers without the key still parse.
-- For an `orchestrator-worktree` record with `launch: "subagent"`, `hooks/gsd-agent-isolation-guard.js` allows the dispatch only if the marker's `worktree` is recorded in the wave manifest **for that plan**. Today such a record is an unchecked allow. A missing or foreign path is denied, with a reason code in `hooks/lib/isolation-deny-reason.js`.
-- On this path the guard reads the record from the marker's root, not from the hook payload's `cwd`. The payload's `cwd` is the session's main checkout, which #6010's field report of 2026-11-10 reproduced. That narrows ADR-4630's *Out of scope* line ("the sentinel remains a `cwd`-derived … file") for this one path.
-- The checkpoint marker `[gsd:interaction mode="checkpoint"]` (§5.1) is a sibling marker with one key. The same module owns it.
-- `MARKER_KV_RE` caps a value at 200 characters. Whether a worktree path is carried relative to the orchestrator root or the cap changes is #6010's decision, and it comes with its round-trip test.
+1. It runs `worktree.create --base "$EXPECTED_BASE" --root "$ORCH_ROOT" --phase <N> --plan <plan id>`. The path is `$ORCH_ROOT/.claude/worktrees/<agent id>`, and the branch is `worktree-<agent id>`.
+2. It writes the isolation record of the plan, with `launch: "subagent"` and the absolute path of the wave manifest (§3.4).
+3. It writes the worker record of the plan (§3.3).
+4. It dispatches the executor with `Agent` and **without** the isolation flag. The prompt carries the dispatch marker (§3.4), `<project_root_pin>` set to the plan worktree, and `<worktree_branch_check>` with `EXPECTED_BASE`. It also says that each Bash call starts with `cd <worktree> &&` or uses `git -C <worktree>` (F11).
 
-**ADR-4630's revisit condition.** ADR-4630's *Consequences* say: "the moment this marker needs a third semantic key or any structure, stop and implement alternative 3 instead", meaning a structured per-dispatch argument through the Agent protocol. `worktree` is a third semantic key. This ADR proposes amending the condition rather than taking alternative 3. The marker stays flat (still no nesting, conditionals or escaping beyond quoted values), and the revisit point moves to a fourth key or any structure. The reason is that the alternative-3 channel does not exist on the host: the Agent tool takes no per-dispatch field a hook can read beyond the prompt. This amendment needs the maintainer's ruling, open question Q4.
+This launch does not run `worktree.base-check --mode orchestrator-worktree`. That check compares HEAD with `origin/HEAD` unless `baseRef` is `head`, so it would stop a correct wave. The base is correct because `worktree.create` forks from `EXPECTED_BASE`, and `<worktree_branch_check>` proves it again in the executor (exit 42).
 
-#### 3.5 Which checkout each artifact resolves against (ADR-4908)
+**Amendment to [ADR-1239](1239-gsd-embeddable-orchestration-engine.md), *Dispatch isolation*.** That section says that `orchestrator-worktree` "does **not** use the host's native subagent tool". With `launch: "subagent"` it does. GSD still creates, records, checks and merges the worktree.
 
-Nothing here adds a root resolver. Each step names the `ProjectContext` field it means:
+#### 3.3 The wave manifest and the worker record
 
-- git operations, commits and code paths of a phase agent use `worktreeRoot`, which is the phase worktree;
-- `.planning/...` joins and config loading use `projectRoot`;
-- `worktree list` and the base branch use `repoRoot`.
+**The manifest is the only ownership record of plan worktrees.** `worktree.create` writes each entry, and the entry gets two new fields, `phase` and `plan`. Merges use the serialized `worktree.cleanup-wave`, which removes only what the manifest lists. Each `gsd_run` on this path passes `--cwd "$ORCH_ROOT"`, so plan branches merge into `phase-N` and never into the branch of the main checkout (the class of #5876). A conflict stops the merge, keeps the worktree, and becomes `PHASE BLOCKED` (§4).
 
-The hooks keep the pure directory forms ADR-4908 assigns them (#6898), because they run on every tool call and must not start git.
+**The manifest must be durable before phases run in parallel.** Today it is a `mktemp` file, and only a shell variable holds its path. [ADR-7874](7874-workflow-run-context.md) decides the durable place, `.planning/runs/<run id>.wave-<n>.json`, and `run list` finds an open run. [#7880](https://github.com/open-gsd/gsd-core/issues/7880) ships it, in place of the closed #4853. It is a prerequisite of #6019. #6010 can ship before it, because the isolation record holds the path (§3.4).
 
-ADR-4908 §2.4 leaves one layout open. When a linked worktree has no reachable `.planning` (untracked planning), `projectRoot` and `planningRoot` resolve to the **main checkout**. A phase agent's planning writes then land in the main checkout, not on `phase-N`, and a committing verb refuses `outside_worktree` (ADR-4908 §3). Phase directories do not collide across phases, but the phase branch would not carry its own plans. Whether the parallel path requires a `.planning` reachable inside each phase worktree, or supports §2.4 by design, is open question Q5.
+**The worker record.** `worktree.worker-record` requires a PID today, and a subagent has none. #6010 adds `--launch subagent`, which replaces `--pid`. The record then holds `launch: "subagent"` and `pid: null`, with the plan, the worktree, the SUMMARY path and the start time as today. `worktree.worker-status` lists it with `pidAlive: null` and `needsReconciliation: null`, because no process can answer. The reader decides:
+
+- The orchestrator still waits for the completion notice of this worker: the worker runs.
+- It does not wait, or it is a new agent (§6): the worker has ended. The orchestrator reconciles it from its SUMMARY and commits, with the recorded-worker block of `executor-isolation-dispatch.md`.
+
+#### 3.4 The guard
+
+This section amends [ADR-4630](4630-dispatch-identity-and-isolation-decision-seam.md).
+
+**The marker.** `[gsd:dispatch …]` gets a third flat key, `worktree`, with the absolute path of the plan worktree. `hooks/lib/dispatch-identity.js` renders and parses it, so producer and consumer stay in one file. The limit for a value in `MARKER_RE` and `MARKER_KV_RE` changes from 200 to 1024 characters. A path that is longer, or that has a forbidden character, fails condition 6 of §3.2. A marker without the key still parses.
+
+**The isolation record.** The keyed record of the plan (`.gsd/dispatch-isolation/<phase>--<plan>.json`) gets two fields, `launch` and `manifest`. `dispatch-isolation` writes them in the checkout of the orchestrator.
+
+**The check.** For an executor dispatch with a `worktree` key, `hooks/gsd-agent-isolation-guard.js` does these steps in order. If one step fails, it denies the dispatch, with a reason code in `hooks/lib/isolation-deny-reason.js`:
+
+1. The marker has `phase`, `plan` and `worktree`, and the dispatch has no isolation flag.
+2. The guard derives the root. The `worktree` path must have the form `<root>/.claude/worktrees/<name>`. `git worktree list`, run from the `cwd` of the hook payload, must list both `<root>` and the worktree. Paths are compared as real paths.
+3. The keyed record of this plan under `<root>/.gsd/` is fresh, and says `orchestrator-worktree` with `launch: "subagent"`.
+4. The manifest that this record names has an entry with the same `worktree`, `phase` and `plan`.
+
+The payload supplies the repository, and the prompt can only point at a worktree of that repository. The guard never accepts a `none` record on this path. A wrong or injected marker thus gets a denial, unless GSD recorded that same plan in that same worktree. The guard finds the manifest from the record, never from the prompt.
+
+A dispatch without a `worktree` key takes the path of today, with the record from the payload's `cwd`. If that record says `launch: "subagent"`, the guard denies the dispatch, because the marker is incomplete. The guard reaches git through the compiled seam of [ADR-4908](4908-project-context.md), and only for a marker with this key. [ADR-4630](4630-dispatch-identity-and-isolation-decision-seam.md) accepts the risk that a local agent forges a record, and this ADR does not change that.
+
+**The interaction marker.** `[gsd:interaction mode="checkpoint"]` (§5.1) is a sibling marker with one key. The same module owns it.
+
+**The revisit condition.** [ADR-4630](4630-dispatch-identity-and-isolation-decision-seam.md) says to stop at "a third semantic key or any structure" and to use a structured argument of the Agent protocol instead. The maintainer allowed `worktree` as a third flat key ([ruling](https://github.com/open-gsd/gsd-core/pull/7309#issuecomment-8232541872), 2026-12-30). The revisit point moves to a fourth key or any structure. The reason is narrow. A hook can read each argument of a dispatch, and the guard already reads `isolation`, `subagent_type` and `description`. But the host fixes the set of arguments, and none of them is free for data of GSD (F12). `description` is free text, as the prompt is, so it gives no structure.
+
+#### 3.5 Which checkout each artifact resolves against
+
+This ADR amends nothing in [ADR-4908](4908-project-context.md) and adds no root resolver. Each step names the `ProjectContext` field that it uses:
+
+- Git operations, commits and code paths of a phase agent use `worktreeRoot`, the phase worktree.
+- `.planning/...` paths and the configuration use `projectRoot`.
+- The worktree list and the landing branch use `repoRoot`.
+
+**Each phase worktree must have its own `.planning`** ([ruling](https://github.com/open-gsd/gsd-core/pull/7309#issuecomment-8232541872), 2026-12-30). In the `ProjectContext` of the phase worktree, `projectRoot` must equal `worktreeRoot`, and `planningRoot` must be inside it. Layer 0 checks this after it creates the first phase worktree and before it dispatches an agent. If the check fails, layer 0 removes that worktree and the run file, and uses the sequential run. These layouts of [ADR-4908](4908-project-context.md) thus run sequentially:
+
+- untracked planning that is only in the main checkout (its §2.4)
+- a symlinked planning store (its §2.2)
+- a workspace with `planning.sub_repos` (its §2.3)
+
+A project in a subfolder of its repository also runs sequentially, because the root that the guard derives (§3.4) is the top of a checkout.
 
 ### 4. The turn-end protocol (#6019)
 
@@ -111,30 +169,32 @@ Every layer-1 turn ends with **exactly one** of these blocks:
 
 | Block | Carries | Layer 0 does |
 |---|---|---|
-| `## PHASE COMPLETE` | the phase's verification verdict and branch head | queues the phase for landing (§6) |
-| `## PHASE BLOCKED` | a reason (a merge conflict names its paths and plans) | asks the user, then resumes or pauses the phase |
-| `## CHECKPOINT: QUESTIONS` | a question checkpoint (§5) | asks the user and resumes the agent with the answers |
-| `## WAITING ON CHILDREN` | the child agent ids | records them and resumes the parent with `child <id> finished: <result>` when each notice arrives |
+| `## PHASE COMPLETE` | the verification verdict and the HEAD of `phase-N` | queues the phase for landing (§6) |
+| `## PHASE BLOCKED` | a `reason`: `plans_ready`, `merge_conflict`, `rebase_conflict` or `failed`. A conflict names its paths and plans | `plans_ready`: resumes the phase when §6 permits it to execute. Other reasons: asks the user, then resumes or pauses the phase |
+| `## CHECKPOINT: QUESTIONS` | one question checkpoint (§5) | asks the user, and resumes the agent with the answers |
+| `## WAITING ON CHILDREN` | the ids of the child agents that still run | records the ids, and resumes the parent with `child <id> finished: <result>` for each notice |
 
-`WAITING ON CHILDREN` is the primary mechanism, not a backstop. In an interactive session a layer-1 dispatch starts in the background (F3), so a layer-1 agent cannot rely on a foreground wait. The parent keeps its wave state in the phase directory (the wave manifest plus its state file), so a resume is correct even after a re-spawn. A turn that ends with none of the four blocks is an error. Layer 0 resumes the agent once with "report status", and if the second turn also ends without a block, it treats the phase as `PHASE BLOCKED`.
+- **The block decides, not the host.** `WAITING ON CHILDREN` is the primary mechanism, because a phase agent has no foreground dispatch in an interactive session (F3). If the host keeps an agent alive until its children complete, the agent never emits this block. The protocol thus covers both answers to F6.
+- **Early notices.** A child can complete before layer 0 has the block of its parent. Layer 0 keeps each notice that matches no recorded child, and each notice for a parent that runs. It delivers them after the next block of that parent.
+- **No block.** A turn without a block is an error. Layer 0 resumes the agent once with "report status". If the second turn also has no block, the phase is `PHASE BLOCKED` with `reason: failed`.
 
-The protocol covers both answers to F6. If an interactive layer-1 agent does wait for its background children, as the docs say, it simply never emits `WAITING ON CHILDREN`. If it does not, the block routes the notice back. If the host later offers a foreground nested dispatch, that is an optimisation on top of this protocol, not a requirement. A lint flags `run_in_background` waits in the sections a phase agent runs (#6019).
+The agent keeps no state only in its context. §6 lists what a new agent reads. A lint finds `run_in_background` waits in the sections that a phase agent runs (#6019).
 
 ### 5. The question checkpoint protocol (#6013)
 
 #### 5.1 Mode resolution
 
-A workflow step that would call `AskUserQuestion` resolves one of three modes, in this order:
+With `workflow.nested_phase_agents: off`, a workflow step asks its question as it does today, and the steps below do not run. Otherwise, a step that would call `AskUserQuestion` resolves its mode in this order:
 
-1. The dispatch marker `[gsd:interaction mode="checkpoint"]` in the prompt selects **checkpoint**. The dispatching orchestrator knows it is dispatching a subagent, so this is the primary signal.
-2. If the marker is absent, the workflow probes its tools. If `AskUserQuestion` is not in the tool set and cannot be loaded as a deferred tool, the mode is **checkpoint**. The probe is runtime-neutral, so another host whose subagents lack a question tool behaves the same way.
-3. Otherwise the mode is interactive or text, unchanged. `workflow.text_mode` / `--text` keeps its meaning at layer 0, where the tool exists.
+1. The marker `[gsd:interaction mode="checkpoint"]` in the prompt selects **checkpoint**. The orchestrator that dispatches a subagent emits it.
+2. Without a marker, the step looks for the tool. If `AskUserQuestion` is not in the tool set and cannot be loaded as a deferred tool, the mode is **checkpoint**.
+3. Otherwise the mode is interactive or text, as today. `workflow.text_mode` and `--text` keep their meaning at layer 0.
 
-With `workflow.nested_phase_agents: off` no orchestrator emits the marker. One reference, `gsd-core/references/question-checkpoint.md`, holds the resolution, the schemas and the resume rule. Each adopting workflow points its "ask" step at it, and a shrink-only ratchet lists the workflows that do not yet (#6013).
+One reference, `gsd-core/references/question-checkpoint.md`, holds this resolution, the schemas and the resume rule. A shrink-only ratchet lists the workflows that do not use it yet (#6013).
 
 #### 5.2 `--auto`
 
-An auto-selected recommendation never raises a checkpoint. A `gate="blocking-human"` checkpoint always does, as it always escalates today.
+A recommendation that `--auto` selects never raises a checkpoint. A `gate="blocking-human"` checkpoint always does.
 
 #### 5.3 The `questions` block, version 1
 
@@ -143,11 +203,11 @@ An auto-selected recommendation never raises a checkpoint. A `gate="blocking-hum
 ```yaml
 gsd_checkpoint: questions
 version: 1
-checkpoint_id: "12-discuss-3"
+checkpoint_id: "12-discuss-7f3a"
 phase: "12"
-plan: null                          # "12-03" when raised by an executor
+plan: null                          # the plan id when an executor raised it
 raised_by: [phase-agent]            # the chain, outermost first
-state_file: .planning/phases/12-name/12-QUESTIONS-CHECKPOINT.json
+state_file: .planning/phases/12-name/12-discuss-7f3a-QUESTIONS-CHECKPOINT.json
 resume_at: "discuss-phase/discuss_areas"
 questions:                          # 1 to 4
   - id: q1
@@ -160,126 +220,173 @@ questions:                          # 1 to 4
 ```
 ````
 
-The fields map one-to-one onto `AskUserQuestion`'s input, and the limits are that tool's (F9). Code checks the schema, through #6013's validator verb, not prose. A change to the tool's limits means a version bump. The agent does not report its own id, because layer 0 already holds it from the `Agent` result.
+- The question fields are the fields of `AskUserQuestion`, and the limits are the limits of that tool (F9). A change to those limits needs a new version.
+- `checkpoint_id` is `<padded phase>-<step>-<random>`, with only letters, digits, `.`, `_` and `-`. It is unique for each checkpoint, and is never used again.
+- Code checks both blocks, through the validator verb of #6013. The verb refuses an unknown version, and a `state_file` that is not the name in §5.5.
 
-#### 5.4 The `answers` block
+#### 5.4 The `answers` block, version 1
 
 ````markdown
 ## CHECKPOINT ANSWERS
 ```yaml
 gsd_checkpoint: answers
-checkpoint_id: "12-discuss-3"
-answers:
+version: 1
+checkpoint_id: "12-discuss-7f3a"
+answers:                            # one entry for each question id
   q1: "Server table (Recommended)"
   q2: ["Email", "Passkey"]          # multiSelect
   q3: { other: "free text" }        # the user chose Other
 ```
 ````
 
-A `checkpoint_id` that does not match the agent's pending checkpoint is stale. The agent ignores the answers, changes nothing on disk, and re-emits its current checkpoint.
+If no pending checkpoint of the agent has this `checkpoint_id`, the answers are stale. The agent then ignores them, changes nothing on disk, and emits its current block again.
 
 #### 5.5 The state file
 
-Before it ends its turn, the agent writes `<padded>-QUESTIONS-CHECKPOINT.json` in the phase directory. It holds:
+Each checkpoint has its own file, `<checkpoint_id>-QUESTIONS-CHECKPOINT.json`, in the directory of the phase. The agent writes it before it emits the block. The file holds:
 
-- the questions and `resume_at`;
-- the step's accumulated state;
-- for an executor checkpoint, the `<completed_tasks>` table.
+- the fields of the `questions` block
+- `state`: the data that the step at `resume_at` needs
+- `completed_tasks`: the `<completed_tasks>` table of the executor, or `null`
 
-It generalises discuss-phase's `*-DISCUSS-CHECKPOINT.json`, which stays. The file is deleted once the answers are consumed. The resumed agent re-reads it and does not rely on what it remembers.
+Two executors of one wave can each raise a checkpoint, so more than one file can be pending. The agent raises one checkpoint for each turn, the oldest first. The agent that resumes reads the file again and does not use its memory. It deletes the file after it has used the answers. The `*-DISCUSS-CHECKPOINT.json` file of discuss-phase stays.
 
 #### 5.6 Resume
 
-`SendMessage(<agent id>)` with the answers block is the fast path (F10). Re-spawning a fresh agent with the state file path and the answers is the correct path, and it is what makes the result right either way. A fresh agent given only those two inputs must reach the same decisions as a resumed one, and #6013 tests that. This keeps execute-phase's reason for preferring fresh continuation agents.
+`SendMessage(<agent id>)` with the answers block is the fast path (F10). The correct path is a new agent with the path of the state file and the answers. Both must reach the same decisions, and #6013 tests this.
 
 #### 5.7 Layer-2 questions
 
-The executor's checkpoint contract (`checkpoint_return_format`, then `checkpoint_handling`) is unchanged. In checkpoint mode, layer 1's "present to user" step does three things:
+The checkpoint contract of the executor does not change (`checkpoint_return_format`, then `checkpoint_handling`). In checkpoint mode, layer 1 does this in place of "present to user":
 
-- wraps the executor's return in a `## CHECKPOINT: QUESTIONS` block, with `plan` set and `raised_by` extended (`[phase-agent, gsd-executor]`);
-- persists the completed-tasks table;
-- ends its own turn.
+1. It writes the state file of the checkpoint, with `plan` set and `raised_by: [phase-agent, gsd-executor]`. Then it closes the worker record of that executor.
+2. If another child still runs, it ends its turn with `WAITING ON CHILDREN`. The checkpoint stays in its state file.
+3. When no child runs, it raises `CHECKPOINT: QUESTIONS`.
 
-When the answers arrive, layer 1 spawns the continuation executor exactly as `checkpoint_handling` does today, in the same plan worktree.
+The maintainer accepted this order ([ruling](https://github.com/open-gsd/gsd-core/pull/7309#issuecomment-8232541872), 2026-12-30). Each turn has one block, and the result of a sibling can still change the question. The cost is that the user sees the question later.
 
-A checkpoint can be pending while same-wave siblings still run. The #5969 design let siblings finish first, assuming they were foreground calls, and they are not (F3). This ADR proposes that layer 1 ends with `WAITING ON CHILDREN` while any child runs, holding the checkpoint in its state file, and raises `CHECKPOINT: QUESTIONS` once no child is running. That keeps one block per turn, and a sibling's result can change the question. The cost is that the question reaches the user later. This is open question Q6.
+When the answers arrive, layer 1 starts the continuation executor as `checkpoint_handling` does today, in the same plan worktree. This is not a second dispatch of the plan, because the checkpoint file shows that the plan waits for an answer. The continuation gets its own worker record.
 
 ### 6. Landing and resume (#6019)
 
-- **Choosing phases.** Two phases run in parallel only if neither depends on the other, directly or transitively, by the roadmap's `**Depends on**:` lines. Before execution, their plans' `files_modified` must also be disjoint. If they overlap, the later phase waits for the earlier one to land and is rebased. Code makes the choice (#6019's `phases.parallel-set` verb), not prose, and it is capped by `workflow.max_parallel_phases`.
-- **Serial landing.** Layer 0 lands phase branches one at a time, in roadmap order, and rebases the remaining phase branches after each landing. A rebase conflict becomes `PHASE BLOCKED`, asked with three options: resolve by hand, let the phase agent resolve and re-verify, or pause the phase.
-- **The run file.** Layer 0 is the only writer of `.planning/autonomous-run.json`, and it writes it atomically. The file holds a `version`, the milestone base, and one entry per phase: the phase id, agent id, worktree, branch, last turn-end block, pending `checkpoint_id` and recorded child ids. If the file is absent, no parallel run is in progress.
-- **Resume.** A new `/gsd-autonomous` run reads the run file and re-spawns phase agents from their state files. It reconciles plan worktrees through `worktree.worker-status` and `execute-phase/steps/completion-reconciliation.md`, and **never re-dispatches a plan that is already recorded** (#4624). The wave manifest stays the durable worker record #4853 recovers from. The run file names the phases and agents, and the manifest names the plan worktrees, so neither duplicates the other.
+**Choosing phases.** Code makes the choice (`phases.parallel-set`), and `workflow.max_parallel_phases` is the limit.
+
+- Two phases can run in parallel only if neither depends on the other, directly or transitively, by the `**Depends on**:` lines of the roadmap.
+- After planning, gap-closure plans included, each phase agent ends its turn with `PHASE BLOCKED`, `reason: plans_ready`. Layer 0 lets a phase execute when two conditions are true. Each earlier phase of the set has its plans, and no `files_modified` overlaps with an earlier phase that has not landed. Only the later phase waits, so two phases never wait for each other.
+- A phase that the user pauses leaves the set, so it holds no other phase.
+
+**Serial landing.** Layer 0 merges phase branches into the landing branch one at a time, in roadmap order.
+
+**Rebase.** The phase agent rebases its own branch. Layer 0 resumes it with `rebase onto <commit>`, and never does this itself. There are two occasions, both only when the landing branch has commits that `phase-N` does not have:
+
+- before a phase that waited for an earlier phase starts to execute
+- before a phase lands
+
+Layer 0 asks for a rebase only after a block other than `WAITING ON CHILDREN`, when the phase has no plan worktree left. Thus no executor holds an old `expected_base`. This is later than "after each landing" in #6016, because the other phases can still run at that moment.
+
+A conflict becomes `PHASE BLOCKED` with `reason: rebase_conflict`. The user has three options: resolve it by hand, let the phase agent resolve it and verify again, or pause the phase. After a rebase without a conflict, the verdict of the phase stays.
+
+**The run file.** `.planning/autonomous-run.json` has one writer, layer 0, which replaces it in one step. It holds local paths, so git must ignore it. If the file is absent, no parallel run is in progress. Layer 0 deletes it when the run ends.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `version` | `1` | A reader refuses a version that it does not know |
+| `landing_branch` | string | §3.1 |
+| `phases` | array | One object for each phase of the run, in roadmap order, with the keys below |
+| `phase` | string | The phase number, for example `"12"` |
+| `branch`, `worktree` | string | `phase-12`, and the absolute path of the phase worktree |
+| `base` | string | The milestone base, a full commit id (§3.1) |
+| `agent_id` | string or null | The current phase agent. `null` before the dispatch |
+| `last_block` | `"complete"`, `"blocked"`, `"questions"`, `"waiting"` or null | The last turn-end block. `null` before the first one |
+| `reason` | string or null | The reason of a `blocked` block |
+| `checkpoint_id` | string or null | The checkpoint that layer 0 must answer |
+| `children` | array of strings | The child ids of a `waiting` block that have no notice yet |
+| `landed` | string or null | The commit on the landing branch that landed the phase |
+
+**What a new phase agent reads.** There is no other phase state file. Layer 0 gives the agent its phase, its worktree and, if there are any, the answers. The agent reads, in the phase worktree:
+
+1. the artifacts of the phase (CONTEXT, RESEARCH, PLAN, SUMMARY, VERIFICATION) and the commits on `phase-N`, which show the completed steps and plans
+2. the open run and its wave manifests in `.planning/runs/` ([ADR-7874](7874-workflow-run-context.md)), and the worker records beside the plan worktrees
+3. the pending `*-QUESTIONS-CHECKPOINT.json` files
+
+**Resume.** Layer 0 starts a new phase agent in two cases:
+
+- **The agent is lost, and the session continues.** Layer 0 first waits for the notice of each id in `children`.
+- **A new `/gsd-autonomous` run finds a run file.** GSD cannot see if the agents of the earlier run have stopped, because they have no PID. Layer 0 asks the user to confirm it, also with `--auto`, and starts no agent before the answer.
+
+In both cases no old child runs. A plan with a pending checkpoint file waits for its answers (§5.7). The new agent reconciles every other open worker record (§3.3) and **never dispatches a recorded plan again** (#4624). A worker with a complete SUMMARY and commits is merged. Another worker keeps its worktree, and the phase agent reports it with `PHASE BLOCKED`, `reason: failed`.
 
 ### 7. Host facts this design depends on
 
-Each row names its source and date. "Record §N" is the nesting spike record (header). A fact marked **not in the record** is sourced elsewhere, and recording it there is part of [Ratification](#ratification).
+Each row names its source and date. A fact marked **not in the record** has a different source, and [Ratification](#ratification) requires its entry in the record.
 
 | # | Fact | Source, date, host version | Standing |
 |---|---|---|---|
-| F1 | Depth: a subagent may spawn subagents up to three layers below the main conversation, set by `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; at the limit `Agent` is withheld. | Docs quoted in record §1 (read 2026-11-08). The 2026-12-14 `-p` probe reached `max_depth: 2` (record §7, 2.1.347). | Documented. Never probed to the limit. The design needs two layers below the main session. |
-| F2 | A background subagent has `Agent`, and a nested agent it dispatches runs and returns. | Record §2 (2026-11-08, 2.1.319, interactive); docs in record §1. | Measured, interactive. |
-| F3 | No foreground nested dispatch in an interactive session: a nested call that did not ask for the background was launched in the background and did not block the caller. | Record §2 (2026-11-08, 2.1.319, interactive). | Measured once, interactive. **Session-dependent:** under `-p` the nested call ran in the foreground and blocked layer 1 (record §5.1, 2026-11-10, 2.1.322; record §7, 2026-12-14, 2.1.347). Not re-measured interactively since 2.1.319. |
-| F4 | `AskUserQuestion` is not available to subagents. | Record §2 (2026-11-08, 2.1.319); docs in record §1 ("always removed"). | Measured and documented. |
-| F5 | A harness worktree (`isolation: "worktree"`) does not fork from the calling subagent's branch. | **Not in the record.** #5969 comment of 2026-11-07 (2.1.319): a nested dispatch's worktree sat under the main checkout, with the main checkout's HEAD. Docs quoted in #6010 (read 2026-11-08): "branched by default from your default branch rather than the parent session's `HEAD`". #6010 comment of 2026-11-10 (2.1.322): base-check compares against `origin/HEAD`. | Observed and documented, but the sources disagree on the exact fork point (main checkout HEAD or default branch). The design depends only on "not the caller's branch", which all three agree on. Open question Q3. |
-| F6 | Whether an interactive layer-1 agent outlives a background child, or ends its turn first. | Record §2 and §7 (2026-12-14): **not measured interactively.** Under `-p`, a layer-1 agent ended its turn before its planner finished (record §5.2, 2026-11-10, 2.1.322). The docs (record §1) say an interactive subagent waits for its background children. #5969 observation 5 (2.1.319, a field observation, not a probe) says it does not. | **Open: blocks ratification** (Q1). §4 covers both outcomes. |
-| F7 | Under `claude -p`, background work survives the last turn only up to `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` (default 10 minutes), is then stopped, and the process still exits 0. | Record §5.1 (2026-11-10, 2.1.322; a background plan agent was killed at 644 s); matrix; record §7 (re-read 2026-12-14). | Measured and documented. |
-| F8 | No documented signal tells a `-p` session from an interactive one, as seen by a hook or a `gsd-tools` child. The undocumented `CLAUDE_CODE_ENTRYPOINT` / `CLAUDE_CODE_SESSION_ATTENDED` differ (`cli` / `1` interactive, `sdk-cli` / `0` under `-p`). | Survivability record (2026-11-19; 2.1.322 interactive, 2.1.325 `-p`); record §7 (2026-12-14; 2.1.346 interactive, 2.1.347 `-p`). | Measured. Gate (b) fails on `claude` because of it (Q2). |
-| F9 | `AskUserQuestion`'s limits: a header of at most 12 characters, 2 to 4 options, 1 to 4 questions per call, and an "Other" option added by the tool. | **Not in the record.** The tool schema as quoted in #5969 section D (2026-11-07) and #6013 (2026-11-08). | Not re-measured. Open question Q3. |
-| F10 | `SendMessage` to an agent whose turn has ended resumes it with its context. | **Not in the record.** #5969 observation 5 (2.1.319): layer 0 "has to message the phase agent to wake it up". | Observed, not probed. Open question Q3. §5.6's re-spawn path does not depend on it. |
-| F11 | A subagent's shell `cd` does not persist between Bash calls, and a subagent gets no working directory from the dispatch. | **Not in the record.** Docs as quoted in #6010 (read 2026-11-08). | Documented. Open question Q3. |
+| F1 | A subagent can start subagents up to three layers below the main session. `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` sets the limit. At the limit, `Agent` is withheld. | Docs in record §1 (read 2026-11-08). The `-p` probe of 2026-12-14 reached `max_depth: 2` (record §7, 2.1.347). | Documented. Not probed to the limit. The design needs two layers. |
+| F2 | A background subagent has `Agent`. A nested agent that it dispatches runs and returns. | Record §2 (2026-11-08, 2.1.319, interactive). Docs in record §1. | Measured, interactive. |
+| F3 | An interactive session has no foreground nested dispatch. A nested call without a background request started in the background and did not block its caller. | Record §2 (2026-11-08, 2.1.319, interactive). The description of the `Agent` tool (2026-12-31, 2.1.354, interactive): "Subagents run in the background". | Measured once, interactive. **It depends on the session:** under `-p` the nested call ran in the foreground (record §5.1, 2026-11-10, 2.1.322; record §7, 2026-12-14, 2.1.347). |
+| F4 | A subagent has no `AskUserQuestion`. | Record §2 (2026-11-08, 2.1.319). Docs in record §1. | Measured and documented. |
+| F5 | A harness worktree (`isolation: "worktree"`) does not fork from the branch of the subagent that asks for it. The setting `worktree.baseRef` decides the base: the default branch without it, and the HEAD of the session's checkout with `"head"`. | **Not in the record.** #5969, comment of 2026-11-07 (2.1.319): a nested worktree had the HEAD of the main checkout. Docs in #6010 (read 2026-11-08): "branched by default from your default branch rather than the parent session's `HEAD`". #4588, cited in `src/worktree-base-ref.cts`: the harness obeys `"head"` from each settings layer. | Observed and documented. The first source did not record the setting. `"head"` would explain why it differs from the docs, but no run has recorded both. The design uses only "not the branch of the caller" (Q3). |
+| F6 | Does an interactive layer-1 agent stay alive until its background child completes? | **Not measured interactively** (record §2 and §7, 2026-12-14). Under `-p`, a layer-1 agent ended its turn first (record §5.2, 2026-11-10, 2.1.322). The docs (record §1) say that an interactive subagent waits. Observation 5 of #5969 (2.1.319) says that it does not. | **Open: blocks ratification** (Q1). §4 covers both answers. |
+| F7 | Under `claude -p`, background work gets at most `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` (default 10 minutes) after the last turn. Then the host stops it, and the process exits 0. | Record §5.2 (2026-11-10, 2.1.322): a plan agent was stopped at 644 s. Matrix. Docs read again 2026-12-14 (record §7). | Measured and documented. |
+| F8 | No documented signal tells a hook or a `gsd-tools` process if the session is `-p` or interactive. The undocumented `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_CODE_SESSION_ATTENDED` differ. | Survivability record (2026-11-19; 2.1.322 interactive, 2.1.325 `-p`). Record §7 (2026-12-14; 2.1.346 interactive, 2.1.347 `-p`). | Measured. Gate (a) fails on `claude` because of it. |
+| F9 | `AskUserQuestion` has these limits: a header of at most 12 characters, 2 to 4 options, and 1 to 4 questions. The tool adds "Other". | **Not in the record.** The tool schema as quoted in #5969 section D (2026-11-07) and #6013 (2026-11-08). | Not measured again (Q3). |
+| F10 | `SendMessage` to an agent whose turn has ended resumes it with its context. | **Not in the record.** #5969 observation 5 (2.1.319): layer 0 "has to message the phase agent to wake it up". The description of the `Agent` tool (2026-12-31, 2.1.354): "Use SendMessage with the agent's ID or name to continue a previously spawned agent with its context intact". | Observed, not probed (Q3). The correct path of §5.6 does not need it. |
+| F11 | In a subagent, `cd` does not persist between Bash calls. | **Not in the record.** Docs as quoted in #6010 (read 2026-11-08). The description of the `Bash` tool (2026-12-31, 2.1.354): "`cd` carries to the next call only in the main session". | Documented (Q3). |
+| F12 | The host fixes the arguments of the `Agent` tool: `description`, `prompt`, `subagent_type`, `model`, `effort` and `isolation`. The schema permits no other argument, and `isolation` accepts only values of the host. | **Not in the record.** The tool schema that a subagent of an interactive session received (2026-12-31, 2.1.354). | Read once, from a subagent (Q3). |
 
-**When a fact changes.** Re-measure, append a dated section to the spike record, and update the descriptor and the matrix in the same PR. A fact that stops holding makes its gate fail, and the run falls back to the sequential path. A change the protocols here do not cover, for example a foreground nested dispatch, a host-provided session signal or a base-ref parameter on worktree isolation, is an amendment to this ADR, not a silent reinterpretation.
+**When a fact changes.** Measure it again, add a dated section to the spike record, and update the descriptor and the matrix in the same PR. If a fact is no longer true, its gate fails and the run is sequential. A change that the protocols here do not cover needs an amendment of this ADR. An example is a base-ref parameter for worktree isolation.
 
 ### 8. Rejected alternatives
 
-- **One `claude` process per phase** (terminals, or an `orchestrator-worktree` process spawn of `claude -p`). It loses the single session and the routing of every question to one user. A one-shot session also does not outlive its turn (F7). It stays available outside this feature.
-- **Layer 0 dispatches every executor.** Layer 0's HEAD is the main branch, so the base problem is unchanged, and layer 0's context grows with every plan of every phase.
-- **A `baseRef` settings file inside the phase worktree.** It affects only a `claude` process started in that directory.
-- **Waiting for an upstream base-ref parameter on the Agent tool's worktree isolation.** It is outside GSD's control. If it ships, GSD can consume it as descriptor data and keep `harness-worktree`, and §3.2 stays as the fallback.
-- **Foreground waits at layer 1.** They are not available in an interactive session (F3). The #5969 proposal's primary section C rested on them, and its follow-up comment of 2026-11-07 promoted `WAITING ON CHILDREN` to the primary mechanism.
-- **Free-text "take the recommended option, otherwise stop" briefs.** This is today's workaround. It loses the question's structure, and nothing survives the agent going away.
-- **Phase agents write questions to `STATE.md` as blockers** (`manager.md`'s background prompts today). `STATE.md` is a shared ledger, and §1 gives it one writer.
-- **Reuse text mode.** Text mode still needs a user in the same conversation, and a subagent has none.
+- **One `claude` process for each phase.** It loses the single session and its one place for questions. A one-shot session also stops its background work (F7).
+- **Layer 0 dispatches every executor.** The HEAD of layer 0 is the landing branch, so the base problem stays. Its context also grows with every plan of every phase.
+- **A `baseRef` settings file in the phase worktree.** It affects only a `claude` process that starts in that directory.
+- **Waiting for a base-ref parameter of the host.** GSD does not control it. If it ships, GSD can read it as descriptor data.
+- **Foreground waits at layer 1.** An interactive session does not have them (F3).
+- **Free-text briefs such as "take the recommended option, otherwise stop".** They lose the structure of the question, and nothing survives the agent.
+- **Questions in `STATE.md` as blockers** (`manager.md` today). `STATE.md` has one writer (§1).
+- **Text mode.** It needs a user in the same conversation, and a subagent has none.
+- **A record root from the prompt, without a check.** Prompt text could then select a permissive record. §3.4 derives the root and checks it.
 
 ### 9. Consequences
 
-- **A third question mode.** Every new interactive workflow has to honour interactive, text and checkpoint modes. #6013's shrink-only ratchet enforces this for new files.
-- **Rebase-conflict handling in the orchestrator.** Serial landing adds a rebase after every landing and a `PHASE BLOCKED` path for conflicts.
-- **The single-writer rule.** Every phase workflow keeps its `STATE.md` / `ROADMAP.md` write sites skippable when it runs as a phase agent. #6019 commits a census of those sites first, and its no-ledger-writes test covers every site the census finds.
-- **Two new schemas** with their own version fields: the checkpoint blocks and `.planning/autonomous-run.json`.
-- **Marker growth.** The dispatch marker carries three keys, and a sibling interaction marker exists. The ADR-4630 revisit point moves to a fourth key (Q4).
-- **Dormant on Claude Code today.** Until gate (b) can pass on `claude` (Q2), the parallel run never starts there. The `subagent` launch and checkpoint mode still serve linked-worktree runs and workflows run inside subagents wherever gates (a), (c) and (d) pass.
+- **A third question mode.** Every new interactive workflow must support interactive, text and checkpoint modes. The ratchet of #6013 enforces it.
+- **Rebase conflicts.** Landing can need a rebase, and a conflict needs a decision of the user.
+- **One ledger writer.** Every phase workflow must be able to skip its `STATE.md` and `ROADMAP.md` writes. #6019 first commits a census of those writes, and its test covers each one.
+- **New formats:** the two checkpoint blocks and the run file, each with a version.
+- **More turn ends.** Each phase agent stops after planning, and a resume costs one more turn.
+- **Dormant on Claude Code.** The parallel run does not start there while gate (a) fails. The `subagent` launch and checkpoint mode work there.
+- **A known limit.** A plan that touches a submodule gets its own `none` decision. From a linked worktree, the guard reads the record of the session's checkout and denies that dispatch, as today (#6010, comment of 2026-11-10). In a phase agent this gives `PHASE BLOCKED`.
 
 ## Open questions
 
-These are the facts and rulings this ADR needs and does not yet have. None of them is answered here by assumption.
+- **Q1: F6, interactive.** Does an interactive layer-1 agent stay alive until its background child completes? Run the probe of record §5.1 in an interactive session, and add the result to the record.
+- **Q3: facts that are not in the record.** Record F5 (with the value of `worktree.baseRef`), F9, F10, F11 and F12, each with a date and a host version.
+- **Q7: the place of the run file (maintainer).** #6016 names `.planning/autonomous-run.json`. [ADR-7874](7874-workflow-run-context.md) came later, and gives `.planning/runs/` its rules for git-ignore, trust, locks and retention. Should the run file be `.planning/runs/<run id>.phases.json`, beside the run record of `/gsd-autonomous`? **Proposal: yes.** The schema of §6 does not change, and the file needs no rules of its own.
 
-- **Q1: F6, interactive.** Does an interactive layer-1 agent outlive a background child? Run record §5.1's probe in an interactive session on a named version, and append it to the record. This blocks ratification by the maintainer's condition 1.
-- **Q2: gate (b) on `claude`.** Either the host documents a session-mode signal, or the maintainer rules on #6119's option 2. Until then the parallel run is dormant on Claude Code. #7278 (the `backgroundSurvivesHeadless` sub-field) and #6007's descriptor PR are open.
-- **Q3: facts not in the record.** F5's exact fork point, F9's limits, F10's resume behaviour and F11's working-directory rule are each sourced from issue comments or quoted docs. Record each in the spike record with a date and a host version, and resolve F5's disagreement between "main checkout HEAD" and "default branch".
-- **Q4: ADR-4630's revisit condition.** Should a third flat marker key (`worktree`) be admitted, with the revisit point moved to a fourth key or any structure (§3.4)? Or does the maintainer want alternative 3?
-- **Q5: untracked planning (ADR-4908 §2.4).** Does the parallel path require a `.planning` reachable inside each phase worktree, or must it support planning writes that resolve to the main checkout (§3.5)?
-- **Q6: a pending checkpoint while siblings run.** Should it raise `WAITING ON CHILDREN` first (proposed in §5.7), or raise the checkpoint at once?
+Answered: **Q2** by the ruling on #6119 of 2026-12-24 (§2). **Q4**, **Q5** and **Q6** by the [rulings of 2026-12-30](https://github.com/open-gsd/gsd-core/pull/7309#issuecomment-8232541872) (§3.4, §3.5, §5.7).
 
 ## Ratification
 
-This ADR moves to `Accepted` when all of these hold, and before #6013's code merges:
+This ADR can merge as `Proposed` while the facts below are open (ruling of 2026-12-30). It moves to `Accepted` when all of these are true, and before the code of #6013 merges:
 
 - [ ] The spike record is on `next`, and this ADR links it relatively in place of the permalink.
-- [ ] Q1 is measured and §7 cites the measurement, dated, with a host version.
-- [ ] Q3's four facts are in the spike record, and §7 cites the record for each.
-- [ ] Q4, Q5 and Q6 are ruled, and the sections they touch are updated in a dated section.
-- [ ] ADR-4630 and ADR-1239 keep their reciprocal `Amended by` pointers, now in force.
-
-Q2 does not block ratification. The design is correct with gate (b) failing; it is only dormant.
+- [ ] Q1 is measured, and §7 cites the measurement with its date and host version.
+- [ ] The facts of Q3 are in the spike record, and §7 cites the record for each.
+- [ ] Q7 is ruled, and §6 names the place of the run file.
+- [ ] [ADR-4630](4630-dispatch-identity-and-isolation-decision-seam.md) and [ADR-1239](1239-gsd-embeddable-orchestration-engine.md) have their reciprocal `Amended by` pointers, now in force.
 
 ## Delivery
 
-| Child | Implements | Order |
+#7278 (gate (a)), #6494 (the owner of the isolation vocabulary) and #5617 (the executor prompt file) have merged. The remaining order is:
+
+| Order | Child | Implements |
 |---|---|---|
-| #6007 | the corrected `claude` descriptor facts and the spike record (§7) | first |
-| #6119 | gate (b)'s survivability fact (option 1 merged as #6368; #7278 open) | before #6007 |
-| #6010 | §3.2 to §3.4: the `subagent` launch, the manifest-checked guard, `workflow.nested_phase_agents` | after #6007, #5126 and #5617 |
-| #6013 | §5: checkpoint mode, the reference, the validator, the ratchet | after #6007 and #6010; this ADR accepted first |
-| #6019 | §1's single writer, §4, §6, `workflow.max_parallel_phases` | last; after this ADR is accepted and merged |
+| 1 | #6007 | the corrected `claude` descriptor facts and the spike record (§7) |
+| 2 | #6010 | §3.2 to §3.4: the predicate, the `launch` field, the manifest fields, the guard, the worker record without a PID, `workflow.nested_phase_agents` |
+| 3 | #6013 | §5: checkpoint mode, the reference, the validator, the ratchet. This ADR is accepted first |
+| 4 | #7880 | the durable wave manifest of [ADR-7874](7874-workflow-run-context.md). It follows the order of that ADR, not orders 1 to 3 |
+| 5 | #6019 | §1, §3.1 (`--kind phase`), §3.5, §4, §6, `workflow.max_parallel_phases` |
+
+The marker and the checkpoint blocks are parsers, so #6010 and #6013 each add a property test. Where this ADR differs from the text of a child issue, this ADR applies. For #6010, the choice of the launch and its base check differ. For #6013, the names of the checkpoint files and the version of the `answers` block differ. For #6019, the time of the rebase differs.
