@@ -142,7 +142,7 @@ What an annotated gate receives in a quick task depends on the form of its `chec
 | `predicate` | Nothing about the task | Runs, and may block, but it cannot check the task. A command predicate sees the whole checkout. An artifact predicate searches only the project root and its `.planning/` directory, and it blocks when it finds no match. |
 | `agentVerdict` | The `quickContext` object | Always advisory. |
 
-A step's `consumes` is checked once per host that runs the step. In a quick task it can name only an artifact that is written whenever the step runs:
+A step's `consumes` is checked once per host that runs the step. In a quick task it can name only an artifact whose mode is on whenever the step runs:
 
 | Artifact | Written by the `quick` host |
 |---|---|
@@ -152,7 +152,11 @@ A step's `consumes` is checked once per host that runs the step. In a quick task
 | `SUMMARY.md` | Always, by `execute:post` |
 | `VERIFICATION.md` | Only with `--validate`, after `execute:post`, so no `plan:pre` or `execute:post` step may consume it |
 
-An artifact that an annotated step of another capability `produces` counts too. That step leaves no file when it is not active, when it finds nothing to do, or when it errors. The consumer must then degrade gracefully. A step can need `CONTEXT.md` in the phase loop but do without it in a quick task. Declare such a step twice: once with `["phase"]` and the `consumes` entry, once with `["quick"]` and without it.
+An artifact that another annotated step `produces` counts too, from the same capability or a different one.
+
+A valid `consumes` entry does not guarantee the file. A producing step leaves none when it is not active, when it finds nothing to do, or when it errors. The host writes no `CONTEXT.md` when the user selects "All clear", and no `RESEARCH.md` when its research agent returns none. The consumer must then degrade gracefully.
+
+A step can need `CONTEXT.md` in the phase loop but do without it in a quick task. Declare such a step twice: once with `["phase"]` and the `consumes` entry, once with `["quick"]` and without it.
 
 ### `taskContentResolver`
 
