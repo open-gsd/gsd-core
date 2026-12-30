@@ -113,7 +113,7 @@ You decide the questions. The seam picks the provider and caches.
 
 ### Step A — Build the input file
 
-Write `<output_dir>/research-plan-<phase>.json` (`<phase>`: the phase number or `quick_id`). `<output_dir>` is the absolute path of the folder of your RESEARCH.md. With no RESEARCH.md to write, use the folder that `mktemp -d` prints. In the shell lines, keep the single quotes and write each `'` of the path as `'\''`.
+Write `<output_dir>/research-plan-<phase>.json`. `<output_dir>` is your RESEARCH.md folder (absolute), else from `mktemp -d`. Write its `'` as `'\''`.
 
 ```json
 {
