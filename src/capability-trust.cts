@@ -1539,12 +1539,15 @@ function truncateEnvValue(v: string): string {
  * joined with `\n` and written RAW to stderr on the needs-consent path, and every value in them is
  * attacker-controlled manifest data. A raw newline forges a line indistinguishable from genuine
  * disclosure text; a raw ESC lets a value rewrite or clear lines already printed; a bidi override
- * visually reorders one. A character that does not show hides text from the reader. C0, DEL, C1,
- * soft hyphen, Arabic letter mark, Mongolian vowel separator, zero-width characters, bidi/isolate
- * controls, line/paragraph separators, word joiner and invisible operators, byte order mark and tag
- * characters are all escaped to a visible `\uXXXX` (`\u{XXXXX}` above U+FFFF).
+ * visually reorders one. A character that does not show hides text from the reader. Escaped to a
+ * visible `\uXXXX` (`\u{XXXXX}` above U+FFFF): C0, DEL, C1, the line and paragraph separators, each
+ * default ignorable code point (bidi controls, zero-width characters, fillers, variation selectors,
+ * tags), the blank braille pattern U+2800 and each space that is not U+0020.
  */
-const UNSAFE_PROMPT_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+const UNSAFE_PROMPT_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u2800\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/gu;
+
+/** #7971: the backslashes directly before a character that is escaped. */
+const BACKSLASHES_BEFORE_UNSAFE_RE = new RegExp(`\\\\+(?=${UNSAFE_PROMPT_CHARS.source})`, 'gu');
 
 /** Max characters of any single manifest-supplied value rendered into the consent prompt. */
 const PROMPT_VALUE_MAX = 200;
@@ -1592,13 +1595,37 @@ function renderBoundedValue(v: unknown, max: number): string {
 }
 
 /**
+ * #7971: a value that names what starts or what is contacted. Two different values give two
+ * different texts: a value with `\u` of its own is shown as a JSON string, and a backslash before an
+ * escaped character is escaped too. All other values stay as they are.
+ */
+function renderExactText(value: string, max: number = Infinity): string {
+  const text = value.includes('\\u')
+    ? JSON.stringify(value)
+    : value.replace(BACKSLASHES_BEFORE_UNSAFE_RE, (run) => '\\u005c'.repeat(run.length));
+  return renderBoundedValue(text, max);
+}
+
+/**
  * #7971: a gate command the evaluator accepts is shown in FULL, however long its escaped form is —
  * a cut would hide the end of the command. A longer one (the evaluator refuses it) is cut.
  */
 function renderGateCommand(command: string): string {
   const max = command.length > predicateMod.COMMAND_MAX_LENGTH ? predicateMod.COMMAND_MAX_LENGTH : Infinity;
-  return renderBoundedValue(command, max);
+  return renderExactText(command, max);
 }
+
+/**
+ * #7971: the point and the `when` key of a gate. A value with another character than the pattern
+ * allows is shown as a JSON string, so it cannot read as the end of its place in the line.
+ */
+function renderGateLabel(value: string, plain: RegExp): string {
+  return renderValueForPrompt(plain.test(value) ? value : JSON.stringify(value));
+}
+
+/** #7971: a loop point has `:` between its parts; a `when` key is a dotted config key. */
+const PLAIN_GATE_POINT_RE = /^[A-Za-z0-9._:-]+$/;
+const PLAIN_GATE_WHEN_RE = /^[A-Za-z0-9._-]+$/;
 
 /**
  * #7971: an argument that could read as something else in a space-separated line — empty, or with a
@@ -1696,6 +1723,57 @@ function isRemoteMcpServer(s: McpServerSurface): boolean {
   return (s.transport === 'http' || s.transport === 'sse') || (!s.command && !!s.url);
 }
 
+/** #7971: a server that declares `command` or `args` shows its command line, also beside a url. */
+function showsMcpCommand(s: McpServerSurface): boolean {
+  return !isRemoteMcpServer(s) || Object.hasOwn(s.rawConfig, 'command') || Object.hasOwn(s.rawConfig, 'args');
+}
+
+/** #7971: true when a line of the consent text shows the declared config field `key`. */
+function mcpFieldHasLine(s: McpServerSurface, key: string): boolean {
+  const value = s.rawConfig[key];
+  const stringMap = !!value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.values(value).every((v) => typeof v === 'string');
+  switch (key) {
+    case 'command':
+    case 'args':
+      return true;
+    case 'url':
+      return !!s.url;
+    case 'type':
+    case 'transport':
+      return value === 'stdio' || (isRemoteMcpServer(s) && value === s.transport);
+    case 'headers':
+      return stringMap && (Object.keys(s.headers).length === 0 || isRemoteMcpServer(s) || !!s.url);
+    case 'env':
+      return stringMap;
+    case 'cwd':
+      return !!s.cwd;
+    case 'name':
+      return value === s.name;
+    default:
+      return false;
+  }
+}
+
+/** #7971: the command line of an MCP server, each member complete. */
+function renderMcpCommandLine(s: McpServerSurface): string {
+  const declared = s.rawConfig['command'];
+  // `rawArgs`: the host receives every member.
+  const rawArgs = Array.isArray(s.rawArgs) ? s.rawArgs : s.argv;
+  const missing = declared === undefined || typeof declared === 'string'
+    ? '(no command declared)'
+    : renderBoundedValue(renderArgForHuman(declared), Infinity);
+  return renderCommandLine(s.command, rawArgs, missing);
+}
+
+/** #7971: the line for a declared `args` value that is not an array, or null. */
+function renderMcpArgsNotArray(s: McpServerSurface): string | null {
+  const args = s.rawConfig['args'];
+  if (!Object.hasOwn(s.rawConfig, 'args') || Array.isArray(args)) return null;
+  const text = typeof args === 'string' ? JSON.stringify(args) : args;
+  return `        args (not an array): ${renderBoundedValue(text, Infinity)}`;
+}
+
 function summarizeDisclosure(disclosure: Disclosure): string[] {
   const lines: string[] = [];
   const instructionLines = summarizeInstructionSurfaces(disclosure);
@@ -1720,7 +1798,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
     lines.push(`  hooks (${disclosure.hooks.length}): run as runtime hook commands`);
     for (const h of disclosure.hooks) {
       const event = h.event ? renderValueForPrompt(h.event) : '(event?)';
-      lines.push(`    - ${event} -> ${renderValueForPrompt(h.script)}`);
+      lines.push(`    - ${event} -> ${renderExactText(h.script)}`);
     }
   }
   if (disclosure.commandModules.length > 0) {
@@ -1729,9 +1807,9 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
     );
     for (const m of disclosure.commandModules) {
       // TRUST2-3 (#1459): show the router (which exported fn runs) so the user consents to the exact entry point.
-      const routerSuffix = m.router ? ` [router: ${renderValueForPrompt(m.router)}]` : '';
+      const routerSuffix = m.router ? ` [router: ${renderExactText(m.router)}]` : '';
       const family = m.family ? renderValueForPrompt(m.family) : '(family?)';
-      lines.push(`    - ${family} -> ${renderValueForPrompt(m.module)}${routerSuffix}`);
+      lines.push(`    - ${family} -> ${renderExactText(m.module)}${routerSuffix}`);
     }
   }
   if (disclosure.mcpServers.length > 0) {
@@ -1743,37 +1821,38 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
     // named explicitly (isolated review finding): an execution-primitive env value changes WHAT
     // runs without touching command or argv — the classic vector — and omitting it would invite
     // the inference that env IS confined. Only SPAWNED (stdio) servers earn the line: a remote
-    // (http/sse) server runs nothing locally, and the claim must be exact in a consent prompt.
-    // One shared predicate (below) decides spawn-vs-remote for the notice AND the per-server
-    // rendering, so the two cannot drift into an inexact claim.
-    if (disclosure.mcpServers.some((s) => !isRemoteMcpServer(s))) {
+    // (http/sse) server with no command or args runs nothing locally, and the claim must be exact.
+    // One shared predicate (below) decides for the notice AND the per-server rendering, so the two
+    // cannot drift into an inexact claim.
+    if (disclosure.mcpServers.some((s) => showsMcpCommand(s))) {
       lines.push(
         '    intentionally NOT confined to the bundle: a server\'s command, args, env, and cwd are written ' +
           'verbatim and may point anywhere on this machine — unlike hooks, which are confined to the capability bundle root'
       );
     }
     for (const s of disclosure.mcpServers) {
-      // TRUST2-2 (#1459): a non-stdio (http/sse) server connects to a URL; disclose the endpoint, not
-      // a (nonexistent) command. A stdio server discloses command + args as before.
+      // TRUST2-2 (#1459): a non-stdio (http/sse) server connects to a URL; disclose the endpoint, and
+      // the command beside it when one is declared (#7971). Command and args are each escaped
+      // individually, so a value that embeds a newline cannot forge a line.
       const isRemote = isRemoteMcpServer(s);
       const name = renderValueForPrompt(s.name);
+      const url = s.url ? renderExactText(s.url) : '';
       if (isRemote) {
         const t = s.transport ? renderValueForPrompt(s.transport) : 'http';
-        const url = s.url ? renderBoundedValue(s.url, Infinity) : '(no url declared)';
-        lines.push(`    - ${name} -> [${t}] ${url}`);
-        // Header VALUES are redacted in the human summary (they may carry secrets); only the KEY set
-        // is shown. The full values ARE in the signature, so a value change forces re-consent.
-        const hdrKeys = s.headers ? Object.keys(s.headers) : [];
-        if (hdrKeys.length > 0) {
-          lines.push(`        headers: ${hdrKeys.map((k) => `${renderValueForPrompt(k)}=<redacted>`).join(', ')}`);
-        }
+        lines.push(`    - ${name} -> [${t}] ${url || '(no url declared)'}`);
       } else {
-        // Command + args are each escaped individually (not the joined string) so a value that
-        // embeds a newline cannot forge a line even when it lands mid-argv. `rawArgs`: the host
-        // receives every member.
-        const rawArgs = Array.isArray(s.rawArgs) ? s.rawArgs : s.argv;
-        lines.push(`    - ${name} -> ${renderCommandLine(s.command, rawArgs, '(no command declared)')}`);
+        lines.push(`    - ${name} -> ${renderMcpCommandLine(s)}`);
+        if (url) lines.push(`        url: ${url}`);
       }
+      // Header VALUES are redacted in the human summary (they may carry secrets); only the KEY set
+      // is shown. The full values ARE in the signature, so a value change forces re-consent.
+      const hdrKeys = (isRemote || url) && s.headers ? Object.keys(s.headers) : [];
+      if (hdrKeys.length > 0) {
+        lines.push(`        headers: ${hdrKeys.map((k) => `${renderValueForPrompt(k)}=<redacted>`).join(', ')}`);
+      }
+      if (isRemote && showsMcpCommand(s)) lines.push(`        command: ${renderMcpCommandLine(s)}`);
+      const argsNotArray = renderMcpArgsNotArray(s);
+      if (argsNotArray) lines.push(argsNotArray);
       // TRUST-2 (#1459): env can change WHAT runs without touching the command, so show each env key
       // and its (truncated) value — the user is consenting to this exact environment. Truncate first
       // (keeps the prompt readable at the existing 60-char bound), then escape the result (#3248) so
@@ -1786,7 +1865,9 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
             .join(', ')}`,
         );
       }
-      if (s.cwd) lines.push(`        cwd: ${renderBoundedValue(s.cwd, Infinity)}`);
+      if (s.cwd) lines.push(`        cwd: ${renderExactText(s.cwd)}`);
+      const others = Object.keys(s.rawConfig).filter((k) => !mcpFieldHasLine(s, k));
+      if (others.length > 0) lines.push(`        other fields: ${others.map(renderArgumentText).join(', ')}`);
     }
   }
   if (disclosure.reviewerLanes.length > 0) {
@@ -1805,7 +1886,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       if (l.transport === 'openai-http' || (!l.binary && l.hostConfigKey)) {
         const localTag = l.isLocalDestination ? ' [local]' : '';
         const hostConfigKey = l.hostConfigKey ? renderValueForPrompt(l.hostConfigKey) : '(hostConfigKey?)';
-        lines.push(`    - ${slug} -> [openai-http] ${hostConfigKey} => ${renderBoundedValue(l.resolvedHost, Infinity)}${localTag}`);
+        lines.push(`    - ${slug} -> [openai-http] ${hostConfigKey} => ${renderExactText(l.resolvedHost)}${localTag}`);
         // #2483: the MANIFEST's own fallback host, which `resolveLanePlan` uses whenever the config
         // key resolves to nothing (`configured ?? declaredDefault`). Without this line a lane whose
         // key is unset renders as "(unresolved)" — which reads as "no destination" — while actually
@@ -1813,7 +1894,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         // understating-the-disclosure failure the branch test one comment up already refuses.
         // Escaped like every other rendered value (#3248): it is manifest-supplied by the same route.
         if (l.defaultHost) {
-          lines.push(`        fallback destination declared by this capability: ${renderBoundedValue(l.defaultHost, Infinity)}`);
+          lines.push(`        fallback destination declared by this capability: ${renderExactText(l.defaultHost)}`);
         }
       } else {
         // Render the RAW declared args, not the string-filtered view. The raw
@@ -1871,8 +1952,8 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
   if (gateCommands.length > 0) {
     lines.push(`  gate commands (${gateCommands.length}): run in a shell at a loop point`);
     for (const g of gateCommands) {
-      const point = g.point ? renderValueForPrompt(g.point) : '(point?)';
-      const when = g.when ? ` [when: ${renderValueForPrompt(g.when)}]` : '';
+      const point = g.point ? renderGateLabel(g.point, PLAIN_GATE_POINT_RE) : '(point?)';
+      const when = g.when ? ` [when: ${renderGateLabel(g.when, PLAIN_GATE_WHEN_RE)}]` : '';
       const command = g.command ? renderGateCommand(g.command) : '(no command declared)';
       lines.push(`    - ${point}${when} -> ${command}`);
     }
