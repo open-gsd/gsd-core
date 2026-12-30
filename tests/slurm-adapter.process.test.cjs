@@ -39,14 +39,15 @@ function project(t, config) {
     return {
         root,
         command: [process.execPath, stub],
+        marker,
         ran: () => fs.existsSync(marker),
         manifestFile,
         manifest: () => JSON.parse(fs.readFileSync(manifestFile, 'utf8')),
     };
 }
 
-function adapter(p, argv, { cwd = p.root, env = {} } = {}) {
-    const result = runNode([ADAPTER, ...argv], { cwd, env: isolatedEnv({ home: p.root, override: env }) });
+function adapter(p, argv, { cwd = p.root, env = {}, nodeArgs = [] } = {}) {
+    const result = runNode([...nodeArgs, ADAPTER, ...argv], { cwd, env: isolatedEnv({ home: p.root, override: env }) });
     requireExited(result, 'slurm-adapter');
     return result;
 }
@@ -83,6 +84,16 @@ describe('slurm-adapter as a real process, because a refusal must come before th
             assert.strictEqual(accepted(p, submit(p, REQUIRED, { env })).resume_command, expected);
         });
     }
+
+    test('submit: the default resume command takes the form of the install marker when nothing else names a runtime (#7892)', (t) => {
+        const p = project(t);
+        // The source tree has no `gsd-core/.gsd-runtime`: the preload sets what the adapter would read from it.
+        const preload = path.join(p.root, 'marker-preload.cjs');
+        const runtimeSlash = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'runtime-slash.cjs');
+        fs.writeFileSync(preload, `require(${JSON.stringify(runtimeSlash)})._setInstallRuntimeMarkerForTests('codex');\n`);
+        const manifest = accepted(p, submit(p, REQUIRED, { nodeArgs: ['--require', preload] }));
+        assert.strictEqual(manifest.resume_command, '$gsd-execute-phase 3');
+    });
 
     test('submit: started in a subfolder, the default resume command follows the project config (#7892)', (t) => {
         const p = project(t, { runtime: 'codex' });
@@ -136,6 +147,12 @@ describe('slurm-adapter as a real process, because a refusal must come before th
         assert.deepStrictEqual(manifest.expected_artifacts, ['C:\\jobs\\out.txt']);
     });
 
+    test('submit: a --verify command with `$(…)`, a variable, backticks and a single quote is stored unchanged', (t) => {
+        const p = project(t);
+        const verify = 'test "$(cat out.txt)" = "$HOME" && echo `id` it\'s';
+        assert.strictEqual(accepted(p, submit(p, { ...REQUIRED, verify })).verification_command, verify);
+    });
+
     test('submit: the flags of the job command after `--` are not read', (t) => {
         const p = project(t);
         const jobArgs = ['--parsable', '--verify'];
@@ -172,8 +189,11 @@ describe('slurm-adapter as a real process, because a refusal must come before th
         const p = project(t);
         accepted(p, submit(p, REQUIRED));
         const before = fs.readFileSync(p.manifestFile);
-        const { verify: _verify, ...incomplete } = REQUIRED;
-        assert.strictEqual(submit(p, incomplete).exitCode, 1);
+        fs.unlinkSync(p.marker);
+        const { verify: _verify, ...others } = REQUIRED;
+        const result = submit(p, others, { extra: ['--verify', '--resume', 'echo x'] });
+        assert.strictEqual(result.exitCode, 1, result.stderr);
+        assert.strictEqual(p.ran(), false, 'the job must not start');
         assert.deepStrictEqual(fs.readFileSync(p.manifestFile), before);
     });
 
@@ -182,13 +202,19 @@ describe('slurm-adapter as a real process, because a refusal must come before th
         const text = splitLines(fs.readFileSync(FRAGMENT, 'utf8')).map((line) => line.replace(/\\$/, ' ')).join(' ');
         const blocks = text.split('```').filter((block) => block.includes('slurm-adapter.cjs submit'));
         assert.strictEqual(blocks.length, 1, 'one submit command in the fragment');
-        const words = blocks[0].match(/"[^"]{0,200}"|[^\s"]{1,200}/g);
-        const given = words.slice(words.indexOf('submit') + 1, words.indexOf('--')).map((word) => {
-            const bare = word.replace(/^"|"$/g, '');
+        const words = blocks[0].match(/"[^"]{0,200}"|'[^']{0,200}'|[^\s"']{1,200}/g);
+        const given = words.slice(words.indexOf('submit') + 1, words.indexOf('--')).map((word, i, all) => {
+            const bare = word.replace(/^["']|["']$/g, '');
+            if (all[i - 1] === '--expected') {
+                // Two paths, written as the placeholder shows: its optional part is in `[...]`.
+                const paths = ['a.txt', 'b.txt'];
+                return bare.replace(/[[\]]/g, '').replace(/<path>/g, () => paths.shift());
+            }
             if (!bare.startsWith('<')) return bare;
             return bare === '<phase>' ? '3' : 'filled';
         });
         const p = project(t);
-        accepted(p, adapter(p, ['submit', ...given, '--', ...p.command]));
+        const manifest = accepted(p, adapter(p, ['submit', ...given, '--', ...p.command]));
+        assert.deepStrictEqual(manifest.expected_artifacts, ['a.txt', 'b.txt']);
     });
 });
