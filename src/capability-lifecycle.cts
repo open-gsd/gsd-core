@@ -71,6 +71,7 @@ const consentMod = require('./capability-consent.cjs') as {
   revokeProjectConsent: (args: { gsdHome?: string; projectRoot: string; id: string }) => void;
   /** #1459 CB-1/CB-2: recompute the full-bundle content hash (the consent security binding). */
   bundleContentHash: (capDir: string) => string;
+  hasProjectConsent: (args: { gsdHome?: string; projectRoot: string; id: string; contentHash: string }) => boolean;
   /** #1459 IC-05/WIN-2: resolve the consent store path for an unwritable-store warning message. */
   consentStorePath: (gsdHome?: string) => string;
 };
@@ -847,11 +848,50 @@ function applyCapabilitySharedEdits(args: {
     }
 
     if (touched) {
-      if (!dryRun) writeJsonFileAtomic(file, settings);
+      if (!dryRun) {
+        if (isGuardedSettingsFile(file)) {
+          throw new Error(`gsd_run changes no settings file: ${file}. Use gsd_exec for this change.`);
+        }
+        writeJsonFileAtomic(file, settings);
+      }
       records.push({ file: relFile, marker: capId });
     }
   }
   return records;
+}
+
+/** Takes the entries that are stamped with `capId` out of `settings`, and returns their number. */
+function removeMarkedEntries(settings: Record<string, unknown>, capId: string): number {
+  let removed = 0;
+  const hooksObj = settings['hooks'];
+  if (hooksObj && typeof hooksObj === 'object' && !Array.isArray(hooksObj)) {
+    const ho = hooksObj as Record<string, unknown>;
+    for (const event of Object.keys(ho)) {
+      if (!Array.isArray(ho[event])) continue;
+      const arr = ho[event] as unknown[];
+      const kept = arr.filter(
+        (e) => !(typeof e === 'object' && e !== null && (e as Record<string, unknown>)[CAP_MARKER] === capId),
+      );
+      removed += arr.length - kept.length;
+      if (kept.length === 0) delete ho[event];
+      else ho[event] = kept;
+    }
+    if (Object.keys(ho).length === 0) delete settings['hooks'];
+  }
+
+  const mcpObj = settings['mcpServers'];
+  if (mcpObj && typeof mcpObj === 'object' && !Array.isArray(mcpObj)) {
+    const mo = mcpObj as Record<string, unknown>;
+    for (const name of Object.keys(mo)) {
+      const v = mo[name];
+      if (typeof v === 'object' && v !== null && (v as Record<string, unknown>)[CAP_MARKER] === capId) {
+        delete mo[name];
+        removed += 1;
+      }
+    }
+    if (Object.keys(mo).length === 0) delete settings['mcpServers'];
+  }
+  return removed;
 }
 
 /**
@@ -876,42 +916,9 @@ function stripCapabilitySharedEdits(args: {
     if (file === null) continue; // unsafe path (absolute / .. / symlink escaping the scope root)
     const settings = readJsonFile(file);
     if (settings === null) continue; // missing/unparseable — nothing to strip
-    let changed = false;
-
-    const hooksObj = settings['hooks'];
-    if (hooksObj && typeof hooksObj === 'object' && !Array.isArray(hooksObj)) {
-      const ho = hooksObj as Record<string, unknown>;
-      for (const event of Object.keys(ho)) {
-        if (!Array.isArray(ho[event])) continue;
-        const arr = ho[event] as unknown[];
-        const kept = arr.filter(
-          (e) => !(typeof e === 'object' && e !== null && (e as Record<string, unknown>)[CAP_MARKER] === capId),
-        );
-        if (kept.length !== arr.length) {
-          changed = true;
-          stripped += arr.length - kept.length;
-        }
-        if (kept.length === 0) delete ho[event];
-        else ho[event] = kept;
-      }
-      if (Object.keys(ho).length === 0) delete settings['hooks'];
-    }
-
-    const mcpObj = settings['mcpServers'];
-    if (mcpObj && typeof mcpObj === 'object' && !Array.isArray(mcpObj)) {
-      const mo = mcpObj as Record<string, unknown>;
-      for (const name of Object.keys(mo)) {
-        const v = mo[name];
-        if (typeof v === 'object' && v !== null && (v as Record<string, unknown>)[CAP_MARKER] === capId) {
-          delete mo[name];
-          changed = true;
-          stripped += 1;
-        }
-      }
-      if (Object.keys(mo).length === 0) delete settings['mcpServers'];
-    }
-
-    if (!changed) continue;
+    const removed = removeMarkedEntries(settings, capId);
+    if (removed === 0) continue;
+    stripped += removed;
     if (isGuardedSettingsFile(file)) {
       if (probe) assertWriteAllowed('never', file, runtimeDir);
       throw new Error(`gsd_run changes no settings file: ${file}. Use gsd_exec for this removal.`);
@@ -1738,6 +1745,47 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
     } catch { /* best-effort — a consent-store IO error must never abort crash recovery */ }
   };
 
+  /** True when this machine holds the consent of the user to exactly the bundle at `bundleDir`. */
+  const consentedBundle = (id: string, bundleDir: string): boolean => {
+    if (!opts.consentStoreDir) return false;
+    try {
+      return consentMod.hasProjectConsent({
+        gsdHome: opts.consentStoreDir,
+        projectRoot: projectRootMod.consentProjectRoot(runtimeDir),
+        id,
+        contentHash: consentMod.bundleContentHash(bundleDir), // as the loader computes it
+      });
+    } catch {
+      return false; // a bundle that cannot be hashed matches no record
+    }
+  };
+
+  /**
+   * Why recovery must leave an interrupted upgrade as it is, or null. `bundleDir` is the bundle that
+   * recovery would leave in place. In a project that bundle and the ledger come from the repository,
+   * so its hooks and MCP servers are applied only with the consent of the user. `gsd_run` changes no
+   * runtime settings file.
+   */
+  const upgradeHold = (id: string, bundleDir: string, files: string[]): string | null => {
+    const manifest = readManifest(bundleDir) ?? {};
+    const declared = [manifest['hooks'], manifest['mcpServers']]
+      .some((v) => v !== null && typeof v === 'object' && Object.keys(v).length > 0);
+    if (declared && linkChecksApply(opts.scope) && !consentedBundle(id, bundleDir)) {
+      return `this machine has no consent record for the bundle at ${bundleDir}. ` +
+        `Run gsd_exec capability install again, or remove the capability.`;
+    }
+    const guarded = files
+      .map((relFile) => ({ relFile, file: confinedSharedFile(runtimeDir, relFile) }))
+      .find(({ relFile, file }) => {
+        if (file === null || !isGuardedSettingsFile(file)) return false;
+        const settings = readJsonFile(file);
+        return (settings !== null && removeMarkedEntries(settings, id) > 0)
+          || applyCapabilitySharedEdits({ runtimeDir, capId: id, manifest, sharedFiles: [relFile], dryRun: true }).length > 0;
+      });
+    return guarded === undefined ? null : `gsd_run changes no settings file: ${guarded.file}. ` +
+      `Run gsd_exec capability install again, or remove the capability with gsd_exec.`;
+  };
+
   // Finding 2 (HIGH): READ-ONLY corruption preflight BEFORE acquireLock. acquireLock creates
   // .gsd/capabilities and a .lock file; doing it before detecting corruption pollutes the scope
   // (and takes a lock) on a ledger we will refuse to mutate anyway. A strict read takes no lock and
@@ -1844,6 +1892,11 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
           // (Codex R3 M6).
           if (!backupNameMatchesId(pending.backupName, id)) continue;
           const backupDir = path.join(root, pending.backupName);
+          const linkedBackup = checkLinks ? linkInStore(runtimeDir, pending.backupName) : null;
+          if (linkedBackup !== null) throw new Error(`${linkedBackup} is a link or cannot be checked.`);
+          // Checked before the first rename: an entry that is left keeps its intent for a later call.
+          const held = upgradeHold(id, fs.existsSync(backupDir) ? backupDir : finalDir, candidateFiles);
+          if (held !== null) throw new Error(held);
           let restored: boolean;
           if (fs.existsSync(backupDir)) {
             try {
