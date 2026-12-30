@@ -283,13 +283,25 @@ function buildBeforeProviderRequestHandler({ tier = 'sonnet' } = {}) {
 const HOOK_MAX_BUFFER = 8 * 1024 * 1024;
 const warnedHookFailures = new Set();
 
+/** Reports, one time for each hook file, a check that is not complete. */
+function reportNotFinished(hookFile, cause) {
+  if (warnedHookFailures.has(hookFile)) return;
+  warnedHookFailures.add(hookFile);
+  console.error(`[gsd-core] hook ${hookFile} did not finish (${cause}), so its check is not complete.`);
+}
+
+/** The result of a call that threw: no answer. Only the error code or a fixed text is reported. */
+function notCalled(hookFile, err) {
+  reportNotFinished(hookFile, err && typeof err.code === 'string' ? err.code : 'the call could not be made');
+  return { stdout: '', exitCode: 0, timedOut: false };
+}
+
 /**
- * The hook result of a spawn result, for each runner. The rules, in this order: too much output
- * refuses the call, because the verdict cannot be read. A status is the answer of the hook, whatever
- * `error` says. With no status the hook gave no complete answer: what it printed is kept, so a block
- * stays. Unless it printed a block, the user gets one report for each hook file, also for a status 0
- * beside the time limit. A time limit is reported only for `opts.reportTimeout`, because the
- * tool_call and tool_result handlers show it themselves.
+ * The hook result of a spawn result, for each runner. Too much output refuses the call, because the
+ * verdict cannot be read. An answer is a status 2, a status 0 with no time limit, or a printed block,
+ * whatever `error` says. All else is no answer: the result keeps stdout, the status and `timedOut`,
+ * and the user gets one report for each hook file. `opts.callerShowsTimeout` says that the caller
+ * shows a time limit itself, so the runner does not report it.
  * @returns {{ stdout: string, exitCode: number, timedOut: boolean }}
  */
 function toHookResult(result, hookFile, opts) {
@@ -302,18 +314,20 @@ function toHookResult(result, hookFile, opts) {
   const hasStatus = typeof result.status === 'number';
   const timedOut = code === 'ETIMEDOUT' || result.signal === 'SIGTERM';
   const answer = { stdout, exitCode: hasStatus ? result.status : 0, timedOut };
-  if (hasStatus && !(result.status === 0 && code === 'ETIMEDOUT')) return answer;
-  if ((interpretHookResult(answer) || {}).block || (timedOut && !(opts && opts.reportTimeout))) return answer;
-  if (warnedHookFailures.has(hookFile)) return answer;
-  warnedHookFailures.add(hookFile);
-  if (err && !result.pid) {
-    // No process id: the program did not start.
+  if (result.status === 2 || (result.status === 0 && !timedOut) || (interpretHookResult(answer) || {}).block) return answer;
+  if (timedOut && opts && opts.callerShowsTimeout) return answer;
+  if (err && !result.pid && !hasStatus && !timedOut) {
+    // No process id, no status and no time limit: the program did not start.
+    if (warnedHookFailures.has(hookFile)) return answer;
+    warnedHookFailures.add(hookFile);
     const remedy = hookFile.endsWith('.sh') ? 'Install bash or set GSD_HOOK_SHELL to a full path.' : 'Install Node.js or set GSD_HOOK_RUNTIME to a full path.';
     console.error(`[gsd-core] cannot run hook ${hookFile} (${code || err.message}) — that guard is NOT enforced. ${remedy}`);
-  } else {
-    const cause = code === 'ETIMEDOUT' ? 'the time limit' : code || `signal ${result.signal}`;
-    console.error(`[gsd-core] hook ${hookFile} gave no answer (${cause}) — its check did not run.`);
+    return answer;
   }
+  let cause = code || `signal ${result.signal}`;
+  if (code === 'ETIMEDOUT') cause = 'the time limit';
+  else if (hasStatus && !timedOut) cause = `exit status ${result.status}`;
+  reportNotFinished(hookFile, cause);
   return answer;
 }
 
@@ -344,8 +358,8 @@ function runHook(hookFile, payload, opts = {}) {
       cwd: opts.cwd || process.cwd(),
       windowsHide: true,
     });
-  } catch {
-    return { stdout: '', exitCode: 0, timedOut: false };
+  } catch (err) {
+    return notCalled(hookFile, err);
   }
   return toHookResult(result, hookFile, opts);
 }
@@ -504,8 +518,8 @@ function runShellHook(hookFile, payload, opts = {}) {
       cwd: opts.cwd || process.cwd(),
       windowsHide: true,
     });
-  } catch {
-    return none;
+  } catch (err) {
+    return notCalled(hookFile, err);
   }
   return toHookResult(result, hookFile, opts);
 }
@@ -647,7 +661,7 @@ function createHookBridge(deps = {}) {
     configMemo = null; // one config read per event
     for (const [file, tools, kind, gate] of table) {
       if (!tools.includes(claudeTool) || !gateOpen(gate, cwd)) continue;
-      const opts = { cwd };
+      const opts = { cwd, callerShowsTimeout: true };
       if (PI_GIT_PROBING_GUARDS.has(file)) opts.timeout = gitProbingGuardTimeoutMs();
       const raw = kind === 'sh' ? runSh(file, payload, opts) : run(file, payload, opts);
       let outcome = interpretHookResult(raw);
@@ -656,7 +670,7 @@ function createHookBridge(deps = {}) {
         // A killed hook reports exit 0, which would read as an allow. Say so, and fail closed where the guard is cheap.
         outcome = PI_FAIL_CLOSED_ON_TIMEOUT.has(file)
           ? { block: true, reason: `${file} timed out, so the call is refused.` }
-          : { advisory: `${file} timed out and its check did not run.` };
+          : { advisory: `${file} timed out, so its check is not complete.` };
       }
       if (outcome && onResult(outcome) === 'stop') return;
     }
@@ -1463,7 +1477,7 @@ module.exports = function gsdPiExtension(pi, deps = {}) {
         reportRenderError();
       }
       const cwd = (ctx && ctx.cwd) || process.cwd();
-      runHook('gsd-ensure-canonical-path.js', { hook_event_name: 'SessionStart', cwd }, { cwd, reportTimeout: true });
+      runHook('gsd-ensure-canonical-path.js', { hook_event_name: 'SessionStart', cwd }, { cwd });
     } catch { /* fail-open */ }
   });
 
@@ -1477,12 +1491,12 @@ module.exports = function gsdPiExtension(pi, deps = {}) {
   pi.on('before_agent_start', async (event, ctx) => {
     try {
       const cwd = (ctx && ctx.cwd) || process.cwd();
-      runHook('gsd-workflow-guard.js', { hook_event_name: 'before_agent_start', cwd }, { cwd, reportTimeout: true });
+      runHook('gsd-workflow-guard.js', { hook_event_name: 'before_agent_start', cwd }, { cwd });
       // SessionStart orientation (gsd-session-state.sh, opt-in hooks.community): once per session,
       // delivered as a custom message because Pi's session_start cannot inject context.
       if (!sessionOrientationSent) {
         sessionOrientationSent = true;
-        const outcome = interpretHookResult(runShellHook('gsd-session-state.sh', { hook_event_name: 'SessionStart', cwd }, { cwd, reportTimeout: true }));
+        const outcome = interpretHookResult(runShellHook('gsd-session-state.sh', { hook_event_name: 'SessionStart', cwd }, { cwd }));
         if (outcome && outcome.advisory) return { message: { customType: 'gsd-session-state', content: sanitizeAdvisory(outcome.advisory), display: true } };
       }
     } catch { /* fail-open */ }
@@ -1493,7 +1507,7 @@ module.exports = function gsdPiExtension(pi, deps = {}) {
   pi.on('session_before_compact', async (event, ctx) => {
     try {
       const cwd = (ctx && ctx.cwd) || process.cwd();
-      runHook('gsd-context-monitor.js', { hook_event_name: 'PreCompact', cwd }, { cwd, reportTimeout: true });
+      runHook('gsd-context-monitor.js', { hook_event_name: 'PreCompact', cwd }, { cwd });
     } catch { /* fail-open */ }
   });
 

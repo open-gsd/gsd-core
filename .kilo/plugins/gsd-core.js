@@ -298,12 +298,12 @@ function reportHookNotRun(hookFile, cause) {
 // Largest hook stdout kept, as in pi/gsd.cjs. A guard echoes the offending path, which a model controls.
 const HOOK_MAX_BUFFER = 8 * 1024 * 1024;
 
-// The hook result of a spawn result, for each runner. The rules, in this order: too much output
-// refuses the call, because the verdict cannot be read. A status is the answer of the hook, whatever
-// `error` says. With no status the hook gave no complete answer: what it printed is kept, so a block
-// stays. Unless it printed a block, the user gets one report for each hook file, also for a status 0
-// beside the time limit. `reportNotStarted` gets the cause when the program did not start.
-function toHookResult(result, hookFile, reportNotStarted) {
+// The hook result of a spawn result, for each runner. Too much output refuses the call, because the
+// verdict cannot be read. An answer is a status 2, a status 0 with no time limit, or a printed block,
+// whatever `error` says. All else is no answer: the result keeps stdout, the status and `timedOut`,
+// and the user gets one report for each hook file. `opts.callerShowsTimeout` says that the caller
+// shows a time limit itself. `reportNotStarted` gets the cause when the program did not start.
+function toHookResult(result, hookFile, opts, reportNotStarted) {
   const err = result.error;
   const code = err && err.code;
   if (code === "ENOBUFS") {
@@ -314,11 +314,17 @@ function toHookResult(result, hookFile, reportNotStarted) {
   const hasStatus = typeof result.status === "number";
   const timedOut = code === "ETIMEDOUT" || result.signal === "SIGTERM";
   const answer = { stdout, exitCode: hasStatus ? result.status : 0, timedOut };
-  if (hasStatus && !(result.status === 0 && code === "ETIMEDOUT")) return answer;
-  if (printsBlock(stdout)) return answer;
-  // No process id: the program did not start.
-  if (err && !result.pid) reportNotStarted(code || err.message);
-  else reportNoAnswer(hookFile, code === "ETIMEDOUT" ? "the time limit" : code || `signal ${result.signal}`);
+  if (result.status === 2 || (result.status === 0 && !timedOut) || printsBlock(stdout)) return answer;
+  if (timedOut && opts.callerShowsTimeout) return answer;
+  // No process id, no status and no time limit: the program did not start.
+  if (err && !result.pid && !hasStatus && !timedOut) {
+    reportNotStarted(code || err.message);
+    return answer;
+  }
+  let cause = code || `signal ${result.signal}`;
+  if (code === "ETIMEDOUT") cause = "the time limit";
+  else if (hasStatus && !timedOut) cause = `exit status ${result.status}`;
+  reportNotFinished(hookFile, cause);
   return answer;
 }
 
@@ -331,10 +337,16 @@ function printsBlock(stdout) {
   }
 }
 
-function reportNoAnswer(hookFile, cause) {
+function reportNotFinished(hookFile, cause) {
   if (warnedHooksNotRun.has(hookFile)) return;
   warnedHooksNotRun.add(hookFile);
-  console.error(`[gsd-core] hook ${hookFile} gave no answer (${cause}) — its check did not run.`);
+  console.error(`[gsd-core] hook ${hookFile} did not finish (${cause}), so its check is not complete.`);
+}
+
+// The result of a call that threw: no answer. Only the error code or a fixed text is reported.
+function notCalled(hookFile, err) {
+  reportNotFinished(hookFile, err && typeof err.code === "string" ? err.code : "the call could not be made");
+  return { stdout: "", exitCode: 0, timedOut: false };
 }
 
 function runHook(hookFile, payload, opts = {}) {
@@ -372,12 +384,12 @@ function runHook(hookFile, payload, opts = {}) {
       cwd: opts.cwd || currentCwd,
       windowsHide: true,
     });
-  } catch {
+  } catch (err) {
     // Spawn failure — never break the tool call
-    return { stdout: "", exitCode: 0, timedOut: false };
+    return notCalled(hookFile, err);
   }
 
-  return toHookResult(result, hookFile, (cause) => {
+  return toHookResult(result, hookFile, opts, (cause) => {
     // The runtime could not be started: the guard did not run. Fail open (adapter contract) but
     // never silently (#4849).
     if (warnedMissingRuntime) return;
@@ -805,7 +817,7 @@ const GsdCorePlugin = async ({ directory } = {}) => {
       // 6. gsd-secret-read-guard.js — hard-block reads of .env / .env.<suffix> /
       //    .secrets via Read (file_path), Grep (path or glob) and Bash (command)
       if (["Read", "Grep", "Bash"].includes(claudeTool)) {
-        const r = runHook("gsd-secret-read-guard.js", prePayload());
+        const r = runHook("gsd-secret-read-guard.js", prePayload(), { callerShowsTimeout: true });
         handleHookResult(r, output);
         // A guard stopped at its time limit did not finish the check. As on Pi, this one refuses.
         if (r.timedOut) throw new Error("gsd-secret-read-guard.js timed out, so the call is refused.");
