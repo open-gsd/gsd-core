@@ -321,7 +321,7 @@ describe('#7147 an executor prompt above the argument limit', () => {
   });
 });
 
-describe('#7973 --prompt-file is read only from the working folder or the orchestrator root', () => {
+describe('#7973 --prompt-file is read only from the project folder or the git worktree root', () => {
   const VERBS = ['dispatch-isolation', 'inspect-dispatch-isolation'];
   const OUTSIDE = /--prompt-file .* is outside the permitted folders/;
   // The canonical name of the project, which is how the command names its folders.
@@ -407,7 +407,7 @@ describe('#7973 --prompt-file is read only from the working folder or the orches
 
   test('a .. path that leaves the project, and a folder with a longer name, are refused', () => {
     const file = fileIn(outside, 'prompt');
-    for (const given of [path.relative(project, file), fileIn(sibling, 'prompt')]) {
+    for (const given of [path.relative(root, file), fileIn(sibling, 'prompt')]) {
       for (const verb of VERBS) refused(given, { verb });
     }
   });
