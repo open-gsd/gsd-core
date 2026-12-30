@@ -3011,6 +3011,99 @@ test('#7971: a stored project consent with the earlier signature stays active', 
   assert.ok(!load().capabilities['proj-gate'], 'the activation comes from the consent record');
 });
 
+// #7971: the consent text shows the host that `hostConfigKey` gives in this project (ADR-2782 D5).
+function hostLaneCap(id, args = []) {
+  const cap = declarativeCap(id);
+  cap.reviewer = {
+    slug: id,
+    transport: 'openai-http',
+    invoke: { hostConfigKey: 'review.ollama_host', defaultHost: 'http://localhost:11434', args },
+  };
+  return cap;
+}
+
+function hostProject(configText) {
+  const dir = fs.realpathSync(runtime());
+  fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), configText);
+  return dir;
+}
+
+const hostConfig = (host) => JSON.stringify({ review: { ollama_host: host } });
+const HOST_FALLBACK_LINE = '        fallback destination declared by this capability: http://localhost:11434';
+const hostLine = (id, shown) => `    - ${id} -> [openai-http] review.ollama_host => ${shown}`;
+
+async function hostInstall(dir, id, extra = {}) {
+  const res = await lifecycle.installCapability(`./${id}`, {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: consentHome(),
+    _resolve: fakeResolve(hostLaneCap(id), { integrity: `sha512-${id}` }),
+    ...extra,
+  });
+  return { res, lines: trustMod.summarizeDisclosure(res.disclosure) };
+}
+
+test('#7971: a project install and an update show the configured reviewer host', async () => {
+  const dir = hostProject(hostConfig('http://example.test:11434/'));
+  const shown = hostLine('host-lane', 'http://example.test:11434');
+  const asked = await hostInstall(dir, 'host-lane');
+  assert.strictEqual(asked.res.status, 'aborted');
+  assert.ok(asked.lines.includes(shown), asked.lines.join('\n'));
+
+  const home = consentHome();
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home };
+  const installed = await hostInstall(dir, 'host-lane', { ...opts, consentGranted: true });
+  assert.strictEqual(installed.res.status, 'installed');
+  assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0host-lane`].reviewerHost, 'http://example.test:11434');
+
+  const next = hostLaneCap('host-lane', ['--changed']);
+  next.version = '2.0.0';
+  const update = await lifecycle.upgradeCapability('./host-lane', { ...opts, _resolve: fakeResolve(next, { integrity: 'sha512-v2' }) });
+  assert.strictEqual(update.status, 'aborted');
+  const lines = trustMod.summarizeDisclosure(update.disclosure);
+  assert.ok(lines.includes(shown), lines.join('\n'));
+});
+
+test('#7971: a localhost value is tagged; an unset key shows the marker and the fallback line', async () => {
+  const local = await hostInstall(hostProject(hostConfig('http://127.0.0.1:9/')), 'local-lane');
+  assert.ok(local.lines.includes(hostLine('local-lane', 'http://127.0.0.1:9 [local]')), local.lines.join('\n'));
+
+  const dir = hostProject('{}');
+  const unset = await hostInstall(dir, 'unset-lane');
+  assert.ok(unset.lines.includes(hostLine('unset-lane', trustMod.UNRESOLVED_HOST_MARKER)), unset.lines.join('\n'));
+  assert.ok(unset.lines.includes(HOST_FALLBACK_LINE), unset.lines.join('\n'));
+
+  const home = consentHome();
+  await hostInstall(dir, 'unset-lane', { consentStoreDir: home, consentGranted: true });
+  assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0unset-lane`].reviewerHost, 'http://localhost:11434');
+});
+
+test('#7971: a global install does not show the value of one folder', async () => {
+  const { res, lines } = await hostInstall(hostProject(hostConfig('http://example.test:1')), 'global-lane', { scope: 'global' });
+  assert.strictEqual(res.status, 'aborted');
+  assert.ok(lines.includes(hostLine('global-lane', trustMod.UNRESOLVED_HOST_MARKER)), lines.join('\n'));
+  assert.ok(lines.includes('        a global install: each project sets this host in its own configuration'), lines.join('\n'));
+  assert.ok(!lines.join('\n').includes('example.test'), lines.join('\n'));
+});
+
+test('#7971: the user name and password of a configured host are not shown', async () => {
+  for (const [configured, shown] of [
+    ['https://user:secret@example.test/v1', 'https://example.test/v1'],
+    ['user:secret@example.test:8080', 'example.test:8080'],
+    ['https://user:se/cret@example.test', 'https://example.test'],
+  ]) {
+    const { res, lines } = await hostInstall(hostProject(hostConfig(configured)), 'secret-lane');
+    assert.ok(lines.includes(hostLine('secret-lane', shown)), `${configured}\n${lines.join('\n')}`);
+    assert.ok(lines.includes('        the user name and password in the configured URL are not shown'), lines.join('\n'));
+    assert.ok(!/secret|cret@/.test(JSON.stringify(res.disclosure)), configured);
+  }
+});
+
+test('#7971: a config file that is not valid JSON does not stop the install and shows the marker', async () => {
+  const { res, lines } = await hostInstall(hostProject('{bad'), 'bad-config-lane', { consentGranted: true });
+  assert.strictEqual(res.status, 'installed');
+  assert.ok(lines.includes(hostLine('bad-config-lane', trustMod.UNRESOLVED_HOST_MARKER)), lines.join('\n'));
+});
+
 test('remove (project scope): revokes the consent record', async () => {
   const dir = fs.realpathSync(runtime());
   const home = consentHome();

@@ -853,7 +853,7 @@ describe('N. Consent-prompt injection safety', () => {
   // rendered field of every class carries the same hostile payload; if a future class is added to the
   // renderer without routing its values through `renderValueForPrompt`, this test catches it instead
   // of that class silently shipping unescaped.
-  test('PARITY — the same injection-safety guarantee holds for all five disclosed classes', () => {
+  test('PARITY — the same injection-safety guarantee holds for each disclosed class', () => {
     const payload = 'a\nb[2Kc';
     // #7971: the same value with characters that do not show, inside the trimmed ends.
     const marked = `${payload}\u3164\u00a0\u2800\u202f\u{e0080}\u{e0fff}z`;
