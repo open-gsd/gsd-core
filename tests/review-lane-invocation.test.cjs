@@ -13,6 +13,7 @@
  */
 
 const { describe, test } = require('node:test');
+const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const assert = require('node:assert/strict');
 const fc = require('fast-check');
 const fs = require('node:fs');
@@ -1019,7 +1020,7 @@ describe('#7971: request URL and host text of an openai-http lane', () => {
   const lane = (invokePath, probePath = '/v1/models') => ({
     slug: 'acme',
     transport: 'openai-http',
-    probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: probePath, timeoutMs: 2000 },
+    probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: probePath, timeoutMs: PROBE_TIMEOUT_MS },
     invoke: { hostConfigKey: 'review.acme_host', defaultHost: 'http://localhost:11434', path: invokePath },
   });
   const resolve = (body) => resolveLanePlan({ lane: body, configGet: () => undefined, runDir: RUN, repoRoot: ROOT });

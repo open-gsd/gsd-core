@@ -28,6 +28,7 @@ const { CAP_MARKER } = lifecycle;
 // ---------------------------------------------------------------------------
 
 const { runHook, runNode } = require('./helpers/process-seam.cjs');
+const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 /** POSIX-only: make a FIFO at `p` (returns false where mkfifo is unavailable). */
 function tryMkfifoLife(p) {
@@ -3114,7 +3115,7 @@ function acmeCap({ entryDefault = '', version = '1.0.0', path: requestPath = '/v
     tier: 'full', requires: [], engines: { gsd: '>=1.0.0' },
     reviewer: {
       slug: ACME_SLUG, flags: ['--gemma-box'], transport: 'openai-http',
-      probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: '/v1/models', timeoutMs: 2000 },
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: '/v1/models', timeoutMs: PROBE_TIMEOUT_MS },
       invoke: {
         hostConfigKey: 'review.acme_host', defaultHost: 'http://localhost:11434', path: requestPath,
         effortChannel: 'none', modelDiscovery: 'none',
