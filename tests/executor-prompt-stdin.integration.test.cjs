@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { cleanup, readFileNormalized, createTempGitProject, TOOLS_PATH } = require('./helpers.cjs');
+const { cleanup, readFileNormalized, createTempGitProject, createCanonicalTempDir, canonicalizePath, TOOLS_PATH } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -28,7 +28,8 @@ let worktree;
 let bin;
 
 before(() => {
-  project = createTempGitProject('gsd-7147-');
+  // Canonical, because the command gives back the real path of the prompt file.
+  project = canonicalizePath(createTempGitProject('gsd-7147-'));
   worktree = path.join(project, 'wt');
   bin = path.join(project, 'bin');
   fs.mkdirSync(worktree);
@@ -52,8 +53,8 @@ function envFor(runtime, extra = {}) {
   });
 }
 
-function cli(runtime, args) {
-  return runHook(TOOLS_PATH, args, { cwd: project, env: envFor(runtime), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+function cli(runtime, args, cwd = project) {
+  return runHook(TOOLS_PATH, args, { cwd, env: envFor(runtime), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
 }
 
 function promptFile(content, name = 'prompt') {
@@ -62,8 +63,8 @@ function promptFile(content, name = 'prompt') {
   return file;
 }
 
-function decide(runtime, promptArgs, verb = 'dispatch-isolation') {
-  const r = cli(runtime, [verb, '--json', '--cwd-target', worktree, ...promptArgs]);
+function decide(runtime, promptArgs, verb = 'dispatch-isolation', cwd = project) {
+  const r = cli(runtime, [verb, '--json', '--cwd-target', worktree, ...promptArgs], cwd);
   assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
   assert.equal(r.exitCode, 0, r.stderr);
   return { ...JSON.parse(r.stdout), stderr: r.stderr };
@@ -317,5 +318,137 @@ describe('#7147 an executor prompt above the argument limit', () => {
       const resolved = resolveOrchestratorExec(cap.runtime.orchestratorExec, worktree, 'go');
       assert.equal(resolved.ok, valid, `resolver: ${String(value)}`);
     }
+  });
+});
+
+describe('#7973 --prompt-file is read only from the working folder or the orchestrator root', () => {
+  const VERBS = ['dispatch-isolation', 'inspect-dispatch-isolation'];
+  const OUTSIDE = /--prompt-file .* is outside the permitted folders/;
+  let outside;
+  let sibling;
+  let sub;
+
+  before(() => {
+    outside = createCanonicalTempDir('gsd-7973-');
+    // A folder whose name starts with the name of the project.
+    sibling = `${project}-other`;
+    fs.mkdirSync(sibling);
+    sub = path.join(project, 'sub');
+    fs.mkdirSync(sub);
+  });
+  after(() => {
+    cleanup(outside);
+    cleanup(sibling);
+  });
+
+  function fileIn(folder, name, content = 'go') {
+    const file = path.join(folder, name);
+    fs.writeFileSync(file, content);
+    return file;
+  }
+
+  function refused(file, { verb = 'dispatch-isolation', runtime = 'codex', cwd = project, args = [], folders = [project] } = {}) {
+    const r = cli(runtime, [...args, verb, '--json', '--cwd-target', worktree, '--prompt-file', file], cwd);
+    const label = `${runtime} ${verb} ${file}: ${r.stderr}`;
+    assert.equal(r.outcome, OUTCOME.EXITED, label);
+    assert.notEqual(r.exitCode, 0, label);
+    assert.equal(r.stdout, '', label);
+    assert.match(r.stderr, OUTSIDE, label);
+    for (const folder of folders) assert.ok(r.stderr.includes(folder), `${label} names ${folder}`);
+  }
+
+  /** Make a link, or skip the test where the system does not permit one. */
+  function link(t, target, name) {
+    const at = path.join(project, name);
+    try {
+      fs.symlinkSync(target, at, 'file');
+    } catch (e) {
+      if (process.platform !== 'win32') throw e;
+      t.skip(`this Windows account cannot make a file link: ${e.code}`);
+      return null;
+    }
+    return at;
+  }
+
+  test('a file in another folder is refused, and no decision is recorded', () => {
+    const file = fileIn(outside, 'prompt');
+    const sentinel = path.join(project, '.gsd', 'dispatch-isolation-sentinel.json');
+    cleanup(path.join(project, '.gsd'));
+    for (const verb of VERBS) {
+      refused(file, { verb });
+      refused(file, { verb, cwd: sub, folders: [sub, project] });
+    }
+    assert.ok(!fs.existsSync(sentinel), 'no sentinel is written');
+  });
+
+  test('each runtime of the registry refuses the file', () => {
+    const file = fileIn(outside, 'prompt');
+    for (const runtime of Object.keys(registry.runtimes)) {
+      for (const verb of VERBS) refused(file, { runtime, verb });
+    }
+  });
+
+  test('a relative path, an absolute path and a path with .. that stays inside are accepted', () => {
+    const file = fileIn(project, 'inside');
+    for (const given of ['inside', file, path.join('sub', '..', 'inside'), `${sub}${path.sep}..${path.sep}inside`]) {
+      for (const verb of VERBS) samePath(decide('codex', ['--prompt-file', given], verb).exec.stdinFile, file);
+    }
+  });
+
+  test('a .. path that leaves the project, and a folder with a longer name, are refused', () => {
+    const file = fileIn(outside, 'prompt');
+    for (const given of [path.relative(project, file), fileIn(sibling, 'prompt')]) {
+      for (const verb of VERBS) refused(given, { verb });
+    }
+  });
+
+  test('a link to a file outside is refused', (t) => {
+    const at = link(t, fileIn(outside, 'prompt'), 'link-out');
+    if (at) refused(at);
+  });
+
+  test('a dangling link is refused', (t) => {
+    const at = link(t, path.join(outside, 'absent'), 'link-dangling');
+    if (at) refused(at);
+  });
+
+  test('a link to a file inside is accepted, and stdinFile is the real file', (t) => {
+    const file = fileIn(project, 'link-target');
+    const at = link(t, file, 'link-in');
+    if (at) assert.equal(decide('codex', ['--prompt-file', at]).exec.stdinFile, file);
+  });
+
+  test('a command in a subfolder accepts a file in the project', () => {
+    const file = fileIn(project, 'from-sub');
+    for (const verb of VERBS) {
+      samePath(decide('codex', ['--prompt-file', file], verb, sub).exec.stdinFile, file);
+      const r = cli('codex', ['--cwd', project, verb, '--json', '--cwd-target', worktree, '--prompt-file', file], sub);
+      assert.equal(r.exitCode, 0, r.stderr);
+      samePath(JSON.parse(r.stdout).exec.stdinFile, file);
+    }
+  });
+
+  test('a linked worktree accepts a file in itself and in the main checkout, and no other', (t) => {
+    const linked = path.join(outside, 'linked');
+    const added = runHook('-c', ['git worktree add -q --detach "$0"', linked], {
+      interpreter: 'bash', cwd: project, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+    });
+    assert.equal(added.exitCode, 0, added.stderr);
+    t.after(() => {
+      const removed = runHook('-c', ['git worktree remove --force "$0"', linked], {
+        interpreter: 'bash', cwd: project, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+      });
+      assert.equal(removed.exitCode, 0, removed.stderr);
+    });
+    // `.planning` is only in the main checkout.
+    cleanup(path.join(linked, '.planning'));
+    for (const file of [fileIn(linked, 'in-linked'), fileIn(project, 'in-main')]) {
+      for (const verb of VERBS) samePath(decide('codex', ['--prompt-file', file], verb, linked).exec.stdinFile, file);
+    }
+    for (const verb of VERBS) refused(fileIn(outside, 'prompt'), { verb, cwd: linked, folders: [linked, project] });
+  });
+
+  test('a file that does not exist outside gets the same error', () => {
+    for (const verb of VERBS) refused(path.join(outside, 'absent'), { verb });
   });
 });
