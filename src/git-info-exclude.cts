@@ -9,13 +9,14 @@
  * Best-effort by contract: never throws. Ignoring is optional, so no failure
  * here (no git, read-only `.git`, odd path) may perturb the caller.
  *
- * #7891: git is never read through a bare repository found from the folder: a clone
+ * #7891: nothing is written through a bare repository found from the folder: a clone
  * can plant one and link its `info/exclude` to any file. A link the user makes in a
  * normal repository stays in use (a clone cannot carry `.git/` contents).
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { isContainedIn } from './security.cjs';
 import { execGit } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
 
@@ -92,11 +93,11 @@ export function excludeFromGit(dir: string, filename: string): boolean {
       { cwd: dir },
     );
     const [bare, gitDir, excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
-    // Three checks on a planted `dir`: the option above refuses any bare repository found from it
-    // (git 2.38 and later); the bare answer covers `core.bare=true` on an older git; the git folder
-    // being `dir` itself covers `core.bare=false` there.
+    // Three checks on a planted repository: the option above refuses any bare one found from `dir`
+    // (git 2.38 and later); the bare answer covers `core.bare=true` on an older git; a git folder
+    // that is `dir` or a folder above it covers `core.bare=false` there.
     if (revParse.exitCode !== 0 || bare !== 'false' || !gitDir || !excludeRel) return false;
-    if (fs.realpathSync(path.resolve(realDir, gitDir)) === realDir) return false;
+    if (isContainedIn(realDir, fs.realpathSync(path.resolve(realDir, gitDir)))) return false;
     const exclude = path.resolve(realDir, excludeRel);
     // git drops a trailing space unless it is escaped.
     const name = escapeGitignore(filename).replace(/ +$/, (spaces) => '\\ '.repeat(spaces.length));
