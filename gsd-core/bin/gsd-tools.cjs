@@ -6400,7 +6400,7 @@ function main(commandStartedAt = Date.now()) {
   const noProjectFlags = [...GLOBAL_FLAGS.helpTokens, ...GLOBAL_FLAGS.rejectedTokens];
   const readsNoProject = args.length === 0
     || args[args[0] === 'query' ? 1 : 0] === 'runtime-identity'
-    // eslint-disable-next-line local/named-args-spec-from-registry -- only skips the value of a global flag declared in GLOBAL_FLAGS
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #7975: only skips the value of a global flag declared in GLOBAL_FLAGS
     || args.some((arg, i) => noProjectFlags.includes(arg) && args[i - 1] !== '--default');
   try {
     // #3579 root-cause fix: this bootstrap resolution only decides whether to
