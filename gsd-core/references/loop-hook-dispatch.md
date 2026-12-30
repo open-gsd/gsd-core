@@ -86,10 +86,10 @@ Wait for the result before continuing to the next hook or the next step.
 **`supportsReviewerLanes` (optional, boolean).** A `step` entry may carry
 `supportsReviewerLanes: true` alongside `ref` (#4209). A workflow opts a step into external
 reviewer-lane dispatch by calling `: "${GSD_WS?}"; gsd_run review-lane dispatch-step --cap-id <capId> --point
-<point> --run-dir <dir> --explicit <slugs> ... ${GSD_WS:+--ws=${GSD_WS##* }}`. `--run-dir` is required. `dispatch-step` resolves its OWN active hook for `<point>` (via
-`resolveActiveHooksForPoint`, the same in-process resolver `loop render-hooks` itself calls) and
-checks whether `<capId>`'s hook carries this field before proceeding; the workflow does not
-resolve or gate on the trait itself, only passes the two flags naming which step it is. When the
+<point> --run-dir <dir> --explicit <slugs> ... ${GSD_WS:+--ws=${GSD_WS##* }}`. `--run-dir` is required. `dispatch-step` resolves its OWN active hook for `<point>`. It uses
+`resolveActiveHooksForPoint`, the same in-process resolver that `loop render-hooks` calls. It then
+checks that the hook of `<capId>` carries this field. The workflow does not
+resolve or gate on the trait itself. It only passes the two flags that name the step. When the
 trait reads exactly `true`, `dispatch-step` routes through `dispatchReviewerLanes`, the one
 interpreter in `src/reviewer-step-dispatch.cts` that reuses the existing reviewer-lane selection,
 planning, and invocation machinery, so any explicitly selected reviewer lane also reviews the
