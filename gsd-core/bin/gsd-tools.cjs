@@ -2624,7 +2624,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
-  function routeDispatchIsolation({ args, cwd, raw, error, ctx }) {
+  function routeDispatchIsolation({ args, cwd, raw, error, invokingCwd, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('dispatch-isolation'), error);
     // #2584 Phase 3 (#2627): typed query exposing the negotiated
     // `dispatch.isolation` to the execute-phase wave scheduler, so the
@@ -2678,7 +2678,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // following a held degrade rather than deciding a new one, and carries the
     // held answer's own `decidedAt` (#4904). Best-effort: a
     // sentinel write failure here must never fail the wave.
-    readPromptFileArg(parsed, cwd, 'dispatch-isolation');
+    readPromptFileArg(parsed, cwd, [invokingCwd || cwd, ctx.projectRoot], 'dispatch-isolation');
     const decision = resolveDispatchIsolationDecision({ parsed, cwd });
     const runtimeId = decision.runtimeId;
     let { isolation, exec, harnessFlag } = decision;
@@ -3307,25 +3307,41 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     return stdinFile ? { command, args, cwd, stdinFile } : { command, args, cwd };
   }
 
-  /** #7147: read `--prompt-file` into `parsed.prompt` and make its path absolute, or exit with a usage error. */
-  function readPromptFileArg(parsed, cwd, verb) {
+  /**
+   * #7147: read `--prompt-file` into `parsed.prompt` and set `parsed['prompt-file']` to the real path of
+   * the file, or exit with a usage error. #7973: the file must be in one of `folders`, the folder the
+   * command was called from or the orchestrator root; links are followed.
+   */
+  function readPromptFileArg(parsed, cwd, folders, verb) {
     const given = parsed['prompt-file'];
     if (given === null || given === undefined) return;
     const fail = (why) => error(`${verb}: ${why}`, ERROR_REASON.USAGE);
     if (parsed.prompt !== null && parsed.prompt !== undefined) fail('pass either --prompt or --prompt-file, not both');
     if (given === '') fail('--prompt-file needs a path');
     const file = require('path').resolve(cwd, given);
+    const { tryWithinRoot, PathAcceptance } = require('./lib/security.cjs');
+    let contained = null;
+    for (const folder of folders) {
+      contained = tryWithinRoot(file, folder, PathAcceptance.AbsoluteInsideRoot);
+      if (contained !== null) break;
+    }
+    if (contained === null) {
+      let real = file;
+      try { real = require('fs').realpathSync(file); } catch { /* no such file: show the path as given */ }
+      const shown = real === file ? file : `${file} (it resolves to ${real})`;
+      fail(`--prompt-file ${shown} is outside the permitted folders: it must be in ${[...new Set(folders)].join(' or ')}`);
+    }
     let text;
     try {
       // A FIFO or a device would block the read.
-      if (!require('fs').statSync(file).isFile()) throw new Error('not a regular file');
-      text = require('fs').readFileSync(file, 'utf8');
+      if (!require('fs').statSync(contained).isFile()) throw new Error('not a regular file');
+      text = require('fs').readFileSync(contained, 'utf8');
     } catch (e) {
       fail(`cannot read --prompt-file ${file}: ${e.message}`);
     }
     if (text.length === 0) fail(`--prompt-file is empty: ${file}`);
     parsed.prompt = text;
-    parsed['prompt-file'] = file;
+    parsed['prompt-file'] = contained;
   }
 
   /** True when `command` is a bare name that resolves to an executable file on PATH, through the shared binary-resolution seam. */
@@ -3392,7 +3408,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
-  function routeInspectDispatchIsolation({ args, cwd, raw }) {
+  function routeInspectDispatchIsolation({ args, cwd, raw, invokingCwd, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('inspect-dispatch-isolation'), error);
     // The recording-only knobs (--force-isolation, --phase, --plan) are declared in the CLI surface
     // registry only so they reach this refusal, which says why they have no read-path meaning.
@@ -3436,7 +3452,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     //     caller receive a silently different answer, this verb REJECTS the
     //     recording-only knobs outright — they exist to be recorded, and a
     //     read has nothing to record.
-    readPromptFileArg(parsed, cwd, 'inspect-dispatch-isolation');
+    readPromptFileArg(parsed, cwd, [invokingCwd || cwd, ctx.projectRoot], 'inspect-dispatch-isolation');
     const { runtimeId, isolation, exec, harnessFlag } = resolveDispatchIsolationDecision({ parsed, cwd });
     if (parsed.json) {
       // #6303 / #4904: the same key set as `dispatch-isolation --json`, so a consumer written against
