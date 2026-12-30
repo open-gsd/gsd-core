@@ -240,15 +240,20 @@ const HAS_BASH = (() => {
 
 /** Absolute paths of the coreutils the fence needs, so PATH can hold only the stubs. */
 function coreutilPaths() {
-  const r = runHook('-c', ['for c in sed head mkdir rm tr date sleep; do command -v "$c" || exit 1; done'],
+  const r = runHook('-c', ['for c in sed head mkdir rm tr date sleep mktemp; do command -v "$c" || exit 1; done'],
     { interpreter: 'bash' });
   assertSeamExit(assert, r, 0, 'coreutils must resolve');
-  const [sed, head, mkdir, rm, tr, date, sleep] = r.stdout.trim().split(/\r?\n/);
-  return { sed, head, mkdir, rm, tr, date, sleep };
+  const [sed, head, mkdir, rm, tr, date, sleep, mktemp] = r.stdout.trim().split(/\r?\n/);
+  return { sed, head, mkdir, rm, tr, date, sleep, mktemp };
 }
 
 const STUB_NPX = `#!/bin/sh
-# argv: -y -p chrome-devtools-mcp@<range> chrome-devtools --sessionId <hex-id> <cmd> [args...]
+# argv: --workspaces=false -y -p chrome-devtools-mcp@<range> chrome-devtools --sessionId <hex-id> <cmd> [args...]
+# STUB_CWD_LOG: the npm flag, the folder npx started in and the first line of its package.json.
+manifest=""
+[ -f package.json ] && read -r manifest < package.json
+printf '%s|%s|%s\\n' "$1" "$(pwd -P)" "$manifest" >> "$STUB_CWD_LOG"
+[ "$1" = "--workspaces=false" ] && shift
 printf '%s\\n' "$*" >> "$STUB_LOG"
 [ "$1" = "-y" ] && [ "$2" = "-p" ] && [ "$4" = "chrome-devtools" ] && [ "$5" = "--sessionId" ] || { echo "stub npx: unexpected argv: $*" >&2; exit 66; }
 case "$6" in *[!0-9a-fA-F-]*|"") echo "stub npx: sessionId not hex/dashes: $6" >&2; exit 68 ;; esac
@@ -318,6 +323,7 @@ function runInteractionFence(t, opts = {}) {
     `rm() { ${JSON.stringify(cu.rm)} "$@"; }`,
     `tr() { ${JSON.stringify(cu.tr)} "$@"; }`,
     `date() { ${JSON.stringify(cu.date)} "$@"; }`,
+    `mktemp() { ${JSON.stringify(cu.mktemp)} "$@"; }`,
     // Opt-in strict mode: an agent runner MAY execute the fence under errexit + pipefail,
     // and the unconditional stop must still be reached on a failed navigation.
     ...(opts.strict ? ['set -e -o pipefail'] : []),
@@ -334,10 +340,14 @@ function runInteractionFence(t, opts = {}) {
   ].join('\n');
   const scriptPath = path.join(tmp, 'fence.sh');
   fs.writeFileSync(scriptPath, script);
+  const cwdLog = path.join(tmp, 'npx-cwd.log');
+  fs.writeFileSync(cwdLog, '');
+  if (opts.prepare) opts.prepare(tmp);
   const env = isolatedEnv({
     home: tmp,
     base: {},
     override: {
+      STUB_CWD_LOG: cwdLog,
       STUB_LOG: log,
       STUB_SLEEP: cu.sleep,
       TMPDIR: tmp,
@@ -347,7 +357,11 @@ function runInteractionFence(t, opts = {}) {
   const r = spawnSync('bash', [scriptPath], { encoding: 'utf8', timeout: FENCE_RUN_TIMEOUT_MS, env, cwd: tmp });
   const calls = fs.readFileSync(log, 'utf8').split(/\r?\n/).filter(Boolean);
   const status = (r.stdout.match(/^FINAL_STATUS=(.*)$/m) || [])[1];
-  return { tmp, r, calls, status, stdout: r.stdout };
+  const npxStarts = fs.readFileSync(cwdLog, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => {
+    const [flag, cwd, manifest] = line.split('|');
+    return { flag, cwd, manifest };
+  });
+  return { tmp, r, calls, status, stdout: r.stdout, npxStarts };
 }
 
 function shotsDir(t) {
@@ -416,9 +430,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     const verbs = out.calls.map((c) => c.split(' ')[6]);
     assert.equal(verbs[0], 'start', 'the daemon starts first');
     assert.equal(verbs[verbs.length - 1], 'stop', 'and is stopped last — it does not self-reap');
-    // The workspace and every --filePath are the same path the fence joins with a literal `/`
-    // (relative when SCREENSHOT_DIR is — dialect-free on Git Bash, where an absolute msys path
-    // would mean nothing to a Windows-native daemon).
+    // The workspace and every --filePath are the same path the fence joins with a literal `/`.
     assert.ok(out.calls[0].includes(`--isolated --workspace ${dir}/interaction --usageStatistics=false`), out.calls[0]);
     assert.ok(!out.calls[0].includes('--allowUnrestrictedPaths'), out.calls[0]);
     assert.ok(out.calls[0].includes('-p chrome-devtools-mcp@^1.9.0 '), 'documented floor by default — --workspace needs 1.9.0');
@@ -446,6 +458,45 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     // The fence joins with a literal `/` ("$SCREENSHOT_DIR/interaction"); path.join would
     // put a backslash there on Windows and the strings would differ by separator alone.
     assert.equal(out.status, `captured (2 state(s), 0 failed) in ${dir}/interaction`);
+  });
+
+  // #7875: npx reads the `.npmrc` of the folder that it starts in, so it starts in a new folder.
+  test('npxStartsEveryDriverCallInANewFolderAndRemovesIt', (t) => {
+    const out = runInteractionFence(t, { chrome: true, env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t) } });
+    assert.equal(out.npxStarts.length, out.calls.length);
+    assert.ok(out.npxStarts.length >= 7, `expected the whole lifecycle, saw ${out.npxStarts.length}`);
+    const [{ cwd }] = out.npxStarts;
+    for (const start of out.npxStarts) assert.deepEqual(start, { flag: '--workspaces=false', cwd, manifest: '{}' });
+    assert.notEqual(cwd, fs.realpathSync(out.tmp), 'not the folder of the project');
+    assert.equal(fs.existsSync(cwd), false, 'the folder is removed');
+  });
+
+  test('aFailedStartStillRemovesTheFolderOfNpx', (t) => {
+    const out = runInteractionFence(t, {
+      chrome: true,
+      env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t), STUB_FAIL_START: '1' },
+    });
+    const [{ cwd }] = out.npxStarts;
+    assert.notEqual(cwd, fs.realpathSync(out.tmp));
+    assert.equal(fs.existsSync(cwd), false);
+  });
+
+  test('theDriverGetsAbsolutePathsForARelativeScreenshotDirAndChromeBin', (t) => {
+    const out = runInteractionFence(t, {
+      chrome: false,
+      prepare: (tmp) => fs.mkdirSync(path.join(tmp, 'shots')),
+      env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: 'shots', CHROME_BIN: 'tools/chrome' },
+    });
+    const root = fs.realpathSync(out.tmp).split(path.sep).join('/');
+    const start = out.calls.find((c) => c.includes(' start '));
+    // Git Bash writes `C:/...` where realpath writes it too; the compare ignores the case of the drive letter.
+    const fold = (s) => s.replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+    assert.match(fold(start), / start -e (\S+)\/tools\/chrome --isolated --workspace \1\/shots\/interaction /);
+    assert.equal(fold(start.split(' -e ')[1].split('/tools/chrome ')[0]), fold(root));
+    for (const c of out.calls.filter((x) => x.includes('--filePath '))) {
+      assert.ok(fold(c.split('--filePath ')[1]).startsWith(`${fold(root)}/shots/interaction/`), c);
+    }
+    assert.ok(fs.existsSync(path.join(out.tmp, 'shots', 'interaction', 'baseline.png')));
   });
 
   test('versionOverrideFlowsIntoTheNpxSpec', (t) => {
@@ -566,7 +617,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
   test('everyDriverInvocationGoesThroughTheBoundedWrapper', () => {
     // Static: the only bare `$CDT` is the wrapper's own spawn; every call site names a ceiling.
     const lines = screenshotApproachFences().interaction;
-    const bare = lines.filter((l) => /\$CDT /.test(l) && !/\$CDT "\$@" &/.test(l) && !/^\s*#/.test(l));
+    const bare = lines.filter((l) => /\$CDT /.test(l) && !/exec \$CDT "\$@" \) &/.test(l) && !/^\s*#/.test(l));
     assert.deepEqual(bare, [], `unbounded driver call(s): ${bare.join(' | ')}`);
     const calls = lines.filter((l) => /(^|[\s(!])cdt /.test(l) && !/^\s*#/.test(l) && !/^\s*cdt\(\)/.test(l));
     assert.ok(calls.length >= 7, `expected the seven driver verbs plus stop through the wrapper, saw ${calls.length}`);
@@ -668,7 +719,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     // for the race: call cdt_stop from a subshell right after the trap is installed.
     const out = runInteractionFence(t, {
       chrome: true,
-      injectAfter: { marker: 'trap cdt_stop EXIT', line: '( cdt_stop )' },
+      injectAfter: { marker: 'CDT_STARTED=1', line: '( cdt_stop )' },
       env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t) },
     });
     assert.equal(out.r.status, 0, out.r.stderr);
