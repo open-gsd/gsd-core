@@ -144,6 +144,7 @@
   "gsd-core/bin/check-latest-version.cjs",
   "gsd-core/bin/ensure-runtime-build.cjs",
   "gsd-core/bin/gsd-exec.cjs",
+  "gsd-core/bin/gsd-mcp-server.cjs",
   "gsd-core/bin/gsd-tools.cjs",
   "gsd-core/bin/gsd_exec",
   "gsd-core/bin/gsd_run",

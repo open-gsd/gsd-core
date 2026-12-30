@@ -377,6 +377,7 @@ module.exports = {
   "tests/unreachable-guard-drift.test.cjs",
   "tests/unreachable-shell-guard.test.cjs",
   "tests/update-custom-backup.test.cjs",
+  "tests/update-run-step-npm.test.cjs",
   "tests/user-artifact-staging.test.cjs",
   "tests/verification-append-audit.test.cjs",
   "tests/verification-status.test.cjs",
