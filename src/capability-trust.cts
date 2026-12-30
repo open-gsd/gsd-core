@@ -1681,11 +1681,10 @@ function summarizeInstructionSurfaces(disclosure: Disclosure): string[] {
  * env-keys+values, missingArtifacts entries)
  * is escaped first, so it holds no forging/rewriting control character. Programs, arguments, cwd,
  * url, lane hosts, the probe program and gate commands are shown complete (#7971); every other value
- * has a length bound (`renderValueForPrompt`). These lines are joined with `\n` and written RAW to stderr on the
+ * has a length bound (`renderValueForPrompt`). The lines are written RAW to stderr on the
  * needs-consent path (`capability-command-router.cjs`), so an unescaped value could forge a line or
- * rewrite/clear output already printed — defeating the informed-consent guarantee this function
- * exists to provide. GSD-authored literals (fallback placeholders, headings, `<redacted>`) are never
- * escaped — only manifest-supplied data is.
+ * rewrite output already printed. GSD-authored literals (placeholders, headings, `<redacted>`) are
+ * never escaped.
  */
 /**
  * #3515: one predicate for "this MCP server is remote (connects to a URL; nothing local is
