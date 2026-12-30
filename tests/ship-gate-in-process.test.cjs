@@ -219,6 +219,28 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     }
   });
 
+  test('G21d each gate gets the requirement ids init.execute-phase reports for its phase', (t) => {
+    writeRoadmap('### Phase 1: Foundation\n**Goal:** a\n**Requirements:** [REQ-1,\n  REQ-2]\n\n### Phase 2: Build\n**Goal:** b\n**Requirements:** TBD\n');
+    withHome(t, home);
+    writeGateCap(home, { command: 'exit 0' });
+    const seen = [];
+    verdictOf(BOTH_DIRS, stubDeps((opts) => { seen.push(opts.env.GSD_GATE_PHASE_REQ_IDS); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; }));
+    const initIds = (id) => {
+      const r = runGsdTools(`query init.execute-phase ${id}`, tmpDir, isolatedEnv({ home }));
+      assert.equal(r.success, true, r.error);
+      return JSON.parse(r.output).phase_req_ids ?? '';
+    };
+    assert.deepEqual(seen, ['01', '02'].map(initIds));
+    assert.deepEqual(seen, ['REQ-1, REQ-2', '']);
+  });
+
+  test('G21e requirement ids that read as a flag make the gate unevaluable', (t) => {
+    writeRoadmap('### Phase 1: Foundation\n**Goal:** a\n**Requirements:** --x\n');
+    withHome(t, home);
+    writeGateCap(home, { command: 'exit 0' });
+    assert.deepEqual(verdictOf(['01-foundation'], noShell).blocked.map((b) => b.reason), [SHIP_GATE_REASON.UNEVALUABLE]);
+  });
+
   test('G21c a bracket-convention dir resolves to the roadmap id, the token init.phase-op hands ship.md', (t) => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));
     fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## [GSD.02] v1.0\n\n### [GSD.02] 01: Setup\n**Goal:** a\n');
@@ -335,9 +357,11 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     assert.deepEqual(Object.keys(SHIP_GATE_WARNING_KIND).sort(), ['CAPABILITY_LOAD_FAILED', 'NOT_CHECK_PREDICATE', 'NO_PHASE_DIRS', 'SCOPE_UNREADABLE', 'SKIPPED_PHASE']);
   });
 
-  test('G18 no phase directories: no gate runs and the verdict warns once', (t) => {
+  test('G18 no phase directories: no gate runs, halt blocks once and skip warns once', (t) => {
     withHome(t, home);
     writeGateCap(home, { command: 'exit 3' });
+    assert.deepEqual(verdictOf([], noShell).blocked.map(typed), [{ cap_id: 'open-work', phase: '*', reason: SHIP_GATE_REASON.UNEVALUABLE, details: null }]);
+    writeGateCap(home, { command: 'exit 3', onError: 'skip' });
     assert.deepEqual(verdictOf([], noShell), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS }] });
   });
 
@@ -414,6 +438,6 @@ describe('milestone complete writes stderr only when a ship:pre gate warns (#548
     fs.writeFileSync(path.join(project.tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap v1.0 MVP\n');
     cleanup(phaseDir('01-foundation'));
     cleanup(phaseDir('02-build'));
-    closes({ command: 'exit 3' }, true);
+    closes({ command: 'exit 3', onError: 'skip' }, true);
   });
 });

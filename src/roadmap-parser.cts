@@ -3700,6 +3700,7 @@ export = {
   // validate's V004 document-level check routes through the same single
   // owner (and its convention gate) instead of a private inline copy.
   extractPhaseFieldMultiline,
+  phaseRequirementIds,
   hasPhaseEntries,
   isPhaseEntryHeading,
   // #4304: exported so `phase.cts`'s milestone-marker
@@ -3735,6 +3736,14 @@ export = {
   isPhaseHeadingText,
 };
 
+
+/** The `phase_req_ids` of a roadmap phase section: comma-separated ids, or null when the field is absent or `TBD`. */
+function phaseRequirementIds(section: string | undefined): string | null {
+  // #4731: the Requirements field may hard-wrap, so the value is extracted past the line break.
+  const line = section ? extractPhaseFieldMultiline(section, 'Requirements') : null;
+  const ids = line ? line.replace(/[\[\]]/g, '').split(',').map((s) => s.trim()).filter(Boolean).join(', ') : null;
+  return ids && ids !== 'TBD' ? ids : null;
+}
 
 /**
  * #4731 — extract a bold-labeled phase field (Goal, Requirements, ...) reading

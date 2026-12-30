@@ -691,30 +691,33 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   for (const g of loadFailedGates) warnings.push({ kind: SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED, cap_id: g.capId, detail: g.message });
   const predicateOf = (check: unknown) => (check as { predicate?: unknown } | undefined)?.predicate;
   const gates = activeHooks.filter((hook) => hook.kind === 'gate' && hook.blocking === true && !SHIP_MD_OWNED_GATE_CAPS.has(hook.capId));
-  // UNREADABLE: the phase set is unresolvable, so each gate is unevaluable: halt blocks, else it warns (once).
-  if (scope === SCOPE.UNREADABLE) {
+  // No phase set (unreadable window, or no phase directory): each gate is unevaluable: halt blocks, else it warns (once).
+  const noPhaseSet = scope === SCOPE.UNREADABLE
+    ? { kind: SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE, reason: SHIP_GATE_REASON.WINDOW_UNREADABLE, message: `milestone window scope is "${SCOPE.UNREADABLE}": the phase set cannot be resolved, so this gate was not run` }
+    : phaseDirs.length === 0
+      ? { kind: SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS, reason: SHIP_GATE_REASON.UNEVALUABLE, message: 'the milestone has no phase directory, so this gate was not run' }
+      : null;
+  if (noPhaseSet) {
     for (const hook of gates) {
       if (predicateOf(hook.check) === undefined) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: hook.capId });
-      else if (hook.onError === 'halt') blocked.push({ cap_id: hook.capId, phase: '*', reason: SHIP_GATE_REASON.WINDOW_UNREADABLE, gate_message: `milestone window scope is "${SCOPE.UNREADABLE}": the phase set cannot be resolved, so this gate was not run`, details: null });
-      else if (!warnings.some((w) => w.kind === SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE)) warnings.push({ kind: SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE });
+      else if (hook.onError === 'halt') blocked.push({ cap_id: hook.capId, phase: '*', reason: noPhaseSet.reason, gate_message: noPhaseSet.message, details: null });
+      else if (!warnings.some((w) => w.kind === noPhaseSet.kind)) warnings.push({ kind: noPhaseSet.kind });
     }
     return { blocked, warnings };
   }
   // Same token `init` hands ship.md as phase_number: findPhaseInternal on each roadmap id of the window
   // (the projection of the record `init` reads); a dir no roadmap id reaches keeps the literal dir token.
   const tokenByDir = new Map<string, string>();
-  if (gates.length > 0 && phaseDirs.length > 0) {
+  const directoryContext = phaseDirectoryOptions(ctx);
+  if (gates.length > 0) {
     const roadmapPath = planningPaths(ctx).roadmap;
     const roadmap = fs.existsSync(roadmapPath) ? fs.readFileSync(roadmapPath, 'utf-8') : '';
     const window = milestoneWindow(ctx, roadmap, version);
-    const directoryContext = phaseDirectoryOptions(ctx);
     for (const id of roadmapParserMod.scanMilestonePhaseIds(window, resolvePhaseIdConvention(ctx))) {
       const found = phaseLocatorMod.findPhaseInternal(ctx, id, undefined, directoryContext);
       if (found) tokenByDir.set(path.basename(found.directory), found.phase_number);
     }
   }
-  // No phase directory: the loop below never runs, so say so instead of reading as a clean preview.
-  if (gates.length > 0 && phaseDirs.length === 0) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS });
   const deadline = now() + SHIP_GATE_RUN_BUDGET_MS;
   for (const hook of gates) {
     const predicate = predicateOf(hook.check);
@@ -740,11 +743,18 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
         failGate(`phase token "${phase}" starts with "--" and cannot be passed as a flag value`);
         continue;
       }
+      // The ids ship.md passes: the `Requirements` field of the roadmap section `init.execute-phase` reads for this token.
+      const section = phaseLocatorMod.resolvePhase(ctx, phase, { context: directoryContext }).roadmap?.section;
+      const reqIds = roadmapParserMod.phaseRequirementIds(section) ?? '';
+      if (reqIds.startsWith('--')) {
+        failGate(`requirement ids "${reqIds}" start with "--" and cannot be passed as a flag value`);
+        continue;
+      }
       // A running command gets at most the time left, so one slow gate cannot overrun the budget.
       const gatePredicate = gatePredicateEvaluator.capCommandTimeout(predicate, deadline - now());
       const result = evaluateCheckPredicate({
         ctx,
-        args: ['--predicate', JSON.stringify(gatePredicate), '--phase-dir', phaseDirPath, '--phase-number', phase],
+        args: ['--predicate', JSON.stringify(gatePredicate), '--phase-dir', phaseDirPath, '--phase-number', phase, '--phase-req-ids', reqIds],
       }, deps);
       // A timeout the budget forced says nothing about the gate, so `onError` decides it like any unevaluable run.
       // A `"predicate": null` manifest loads, so both reads are optional.
