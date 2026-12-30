@@ -8,7 +8,8 @@
  * - "a trail that is a symbolic link is not written through" (existing target, dangling link):
  *   creates file symlinks (symlink-keyword).
  * - "a FIFO at the trail path is refused": runs POSIX mkfifo (process-platform).
- * - "a planted bare .planning with a linked info/exclude": creates a file symlink (symlink-keyword).
+ * - "a planted bare .planning with a linked info/exclude" (bare = true and bare = false): creates a file
+ *   symlink (symlink-keyword).
  */
 
 const { describe, test, beforeEach, afterEach } = require('node:test');
@@ -113,7 +114,7 @@ describe('audit trail file: links and special files (#7891)', { skip: SKIP_ON_WI
     assert.deepEqual(warnings(refused), [warning('audit file is not a regular file')]);
   });
 
-  test('a planted bare .planning with a linked info/exclude: the target is unchanged', () => {
+  for (const bare of [true, false]) test(`a planted bare .planning with a linked info/exclude (bare = ${bare}): the target is unchanged`, () => {
     const project = track(createTempGitProject('gsd-7891-bare-'));
     const planning = path.join(project, '.planning');
     const target = path.join(track(createTempDir('gsd-7891-target-')), 'target');
@@ -123,7 +124,7 @@ describe('audit trail file: links and special files (#7891)', { skip: SKIP_ON_WI
     fs.unlinkSync(trailOf(project));
     for (const folder of ['objects', 'refs', 'info']) fs.mkdirSync(path.join(planning, folder), { recursive: true });
     fs.writeFileSync(path.join(planning, 'HEAD'), 'ref: refs/heads/main\n');
-    fs.writeFileSync(path.join(planning, 'config'), '[core]\n\tbare = true\n');
+    fs.writeFileSync(path.join(planning, 'config'), `[core]\n\tbare = ${bare}\n`);
     fs.symlinkSync(target, path.join(planning, 'info', 'exclude'));
 
     const planted = runGsdToolsCaptured(['phases', 'list'], project);

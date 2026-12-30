@@ -635,8 +635,9 @@ describe('audit trail file: git exclusion (#7891)', () => {
   const runWithSecret = (dir) => runGsdToolsCaptured(['state', 'get', SECRET], dir, { GSD_AUDIT_ARGS: '1' });
   const warnings = (result) => result.stderr.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
   const warning = (message) => ({ level: 'warn', source: 'DispatchLogger', message });
-  const NOT_IGNORED = 'audit record written without args: git does not ignore the audit file (a .gitignore rule or a tracked copy)';
-  const NO_ANSWER = 'audit record written without args: git could not say whether it ignores the audit file';
+  const DROPPED = 'audit record written without args, but other fields can quote a typed word:';
+  const NOT_IGNORED = `${DROPPED} git does not ignore the audit file (a .gitignore rule or a tracked copy)`;
+  const NO_ANSWER = `${DROPPED} git could not say whether it ignores the audit file`;
 
   function assertRecordWithoutArgs(project, result, message) {
     assert.deepEqual(warnings(result), [warning(message)]);
@@ -718,5 +719,32 @@ describe('audit trail file: git exclusion (#7891)', () => {
     const files = stagedByAddOfPlanning(worktree);
     assert.ok(files.includes('.planning/config.json'), 'control: the add staged .planning/');
     assert.equal(files.includes(`.planning/${TRAIL}`), false);
+  });
+
+  test('a trail from before git init is excluded at the next record', () => {
+    const project = track(createTempDir('gsd-7891-preinit-'));
+    auditOn(path.join(project, '.planning'));
+    runGsdTools(['phases', 'list'], project);
+    assert.equal(fs.existsSync(trailOf(project)), true, 'control: the trail is older than the repository');
+    gitOrThrow(['init', '-q'], { cwd: project });
+
+    runGsdTools(['phases', 'list'], project);
+
+    const files = stagedByAddOfPlanning(project);
+    assert.ok(files.includes('.planning/config.json'), 'control: the add staged .planning/');
+    assert.equal(files.includes(`.planning/${TRAIL}`), false);
+  });
+
+  test('the stderr error line keeps args while the file record of the same dispatch has none', () => {
+    const project = gitProject();
+    fs.writeFileSync(path.join(project, '.gitignore'), '!.planning/**\n');
+
+    const result = runGsdToolsCaptured(['phases', 'bogus', SECRET], project, { GSD_AUDIT_ARGS: '1' });
+
+    const lines = result.stderr.split(/\r?\n/).filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+    assert.deepEqual(lines.filter((line) => line.level === 'warn'), [warning(NOT_IGNORED)]);
+    assert.deepEqual(lines.filter((line) => line.level !== 'warn').map((line) => line.args), [[SECRET]]);
+    assert.equal(readTrail(project).length, 1);
+    assert.equal('args' in readTrail(project)[0], false);
   });
 });
