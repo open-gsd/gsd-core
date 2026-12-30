@@ -34,3 +34,17 @@ for (const [tag, spec] of [['latest', PACKAGE_NAME], ['next', `${PACKAGE_NAME}@n
     assert.equal(fs.existsSync(cwd), false, 'the folder is removed');
   });
 }
+
+test('when no new folder can be made, the check reports that npm failed and starts no npm', (t) => {
+  const started = t.mock.method(childProcess, 'spawnSync', () => ({ status: 0, stdout: '1.2.3\n', stderr: '' }));
+  t.mock.method(fs, 'mkdtempSync', () => {
+    throw new Error('ENOSPC: no space left on device, mkdtemp');
+  });
+
+  assert.deepEqual(checkLatestVersion({ tag: 'latest' }), {
+    ok: false,
+    reason: 'fail_npm_failed',
+    detail: 'ENOSPC: no space left on device, mkdtemp',
+  });
+  assert.equal(started.mock.callCount(), 0);
+});

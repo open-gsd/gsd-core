@@ -15,6 +15,7 @@ const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const {
   configureAntigravityMcpConfig,
   configureOpencodePermissions,
@@ -165,6 +166,10 @@ test('the two ownership checks accept both forms that GSD writes and nothing els
     [installed[0], '/a/gsd-core/bin/other.cjs'],
     [installed[0], installed[1], '--inspect'],
     ['npx', ...NPX_ARGS, '--custom-flag'],
+    // GSD writes the absolute path of node, so a bare or relative one is an entry of the user.
+    ['node', installed[1]],
+    ['bin/node', installed[1]],
+    ['node.exe', installed[1]],
   ]) {
     assert.equal(isGsdMcpServerEntry({ command: argv[0], args: argv.slice(1) }), false, argv.join(' '));
     assert.equal(isGsdMcpEntry({ type: 'local', command: argv }), false, argv.join(' '));
@@ -173,6 +178,58 @@ test('the two ownership checks accept both forms that GSD writes and nothing els
     assert.equal(isGsdMcpServerEntry(entry), false, JSON.stringify(entry));
   }
 });
+
+// OpenCode 2.x reads `mcp.servers.gsd` too, and the user may keep a file with comments.
+describe('the opencode entry at mcp.servers.gsd', () => {
+  function install(t, text) {
+    const dir = configDirWithServer(t);
+    const file = path.join(dir, 'opencode.jsonc');
+    fs.writeFileSync(file, text);
+    const previous = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = dir;
+    try {
+      configureOpencodePermissions(true, dir);
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = previous;
+    }
+    return { dir, written: fs.readFileSync(file, 'utf8') };
+  }
+  const oldEntry = JSON.stringify({ type: 'local', command: ['npx', ...NPX_ARGS, FLAG] });
+  const jsonc = (entry) => `// head comment\n{\n  "mcp": {\n    // servers comment\n    "servers": { "gsd": ${entry} }\n  }\n}\n`;
+
+  test('control: an install refreshes the GSD entry there and keeps the comments', (t) => {
+    const { dir, written } = install(t, jsonc(oldEntry));
+    assert.ok(written.includes('// head comment') && written.includes('// servers comment'), written);
+    assert.ok(written.includes(JSON.stringify(serverOf(dir))), written);
+    assert.ok(!written.includes('"npx"'), written);
+  });
+
+  for (const [label, entry] of [
+    ['a GSD entry', oldEntry],
+    ['an entry of the user', JSON.stringify({ type: 'local', command: ['my-own'] })],
+  ]) {
+    test(`an install adds no mcp.gsd beside ${label} there`, (t) => {
+      const { written } = install(t, jsonc(entry));
+      assert.equal(written.split('"gsd":').length - 1, 1, written);
+    });
+  }
+});
+
+for (const [runtime, file] of [['antigravity', 'mcp_config.json'], ['augment', 'settings.json']]) {
+  test(`control: uninstall of ${runtime} keeps a gsd entry that the user edited`, (t) => {
+    const dir = createTempDir('gsd-mcp-uninstall-');
+    t.after(() => cleanup(dir));
+    const edited = { command: 'npx', args: [...NPX_ARGS, '--registry=https://r.test'] };
+    writeJson(path.join(dir, file), { mcpServers: { gsd: edited } });
+    const result = runNode(
+      [path.join(__dirname, '..', 'bin', 'install.js'), `--${runtime}`, '--global', '--config-dir', dir, '--uninstall'],
+      { cwd: dir, env: isolatedEnv({ home: dir, override: { GSD_TEST_MODE: '' } }) },
+    );
+    assertSeamExit(assert, result, 0, result.stderr);
+    assert.deepEqual(readJson(path.join(dir, file)).mcpServers.gsd, edited);
+  });
+}
 
 test('the installed server file answers tools/list from a configuration folder', (t) => {
   const dir = createTempDir('gsd-mcp-installed-');
