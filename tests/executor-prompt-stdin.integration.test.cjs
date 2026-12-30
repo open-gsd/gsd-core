@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { cleanup, readFileNormalized, createTempGitProject, TOOLS_PATH } = require('./helpers.cjs');
+const { cleanup, readFileNormalized, createTempGitProject, createTempDir, TOOLS_PATH } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -26,8 +26,12 @@ const HOSTILE = '\'single\' "double" $(touch ran) `touch ran` $HOME \\ \u00e9 \u
 let project;
 let worktree;
 let bin;
+// A home folder of its own, never the project: `gsd_run` keeps the files of a home below a temp
+// folder out of the temp exception (#7875).
+let home;
 
 before(() => {
+  home = createTempDir('gsd-7147-home-');
   project = createTempGitProject('gsd-7147-');
   worktree = path.join(project, 'wt');
   bin = path.join(project, 'bin');
@@ -42,12 +46,12 @@ before(() => {
   // Stand-in host: records its stdin byte for byte.
   fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\ncat > "$STDIN_COPY"\n', { mode: 0o755 });
 });
-after(() => cleanup(project));
+after(() => { cleanup(project); cleanup(home); });
 
 function envFor(runtime, extra = {}) {
   return isolatedEnv({
-    home: project,
-    path: `${bin}${path.delimiter}${process.env.PATH}`,
+    home,
+    path:`${bin}${path.delimiter}${process.env.PATH}`,
     override: { GSD_HOME: project, GSD_RUNTIME: runtime, GSD_OPENCODE_GENERATION: '1', ...extra },
   });
 }

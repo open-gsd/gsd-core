@@ -973,6 +973,9 @@ describe('#5049: --prompt-file reaches every prompt channel', () => {
       { skip: process.platform === 'win32' ? 'POSIX shim' : false },
       () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5049-'));
+        // Not the folder of the run: `gsd_run` keeps the files of a home below a temp folder out of
+        // the temp exception (#7875).
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5049-home-'));
         try {
           const binDir = path.join(dir, 'bin');
           const runDir = path.join(dir, 'run');
@@ -999,7 +1002,7 @@ describe('#5049: --prompt-file reaches every prompt channel', () => {
               encoding: 'utf8',
               timeout: INVOKE_TIMEOUT_MS,
               killSignal: 'SIGKILL',
-              env: isolatedEnv({ home: dir, path: `${binDir}${path.delimiter}${process.env.PATH}` }),
+              env: isolatedEnv({ home, path: `${binDir}${path.delimiter}${process.env.PATH}` }),
             },
           );
           assert.ok(fs.existsSync(seen), `the ${bin} shim never ran`);
@@ -1008,6 +1011,7 @@ describe('#5049: --prompt-file reaches every prompt channel', () => {
           assert.ok(!argv.includes(path.join(runDir, 'gsd-review-prompt.md')), `${slug}: the binary was still pointed at the untrimmed prompt:\n${argv}`);
         } finally {
           cleanup(dir);
+          cleanup(home);
         }
       },
     );
