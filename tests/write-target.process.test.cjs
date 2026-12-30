@@ -946,4 +946,63 @@ describe('#7875 recovery of an interrupted capability operation', () => {
       assert.ok(!read(settings).includes(CAP_MARKER));
     });
   }
+
+  const removeHeld = ['capability', 'remove', 'x', '--scope', 'project'];
+  const entryX = (box) => JSON.parse(read(path.join(box.cwd, '.gsd-capabilities.json'))).entries.x;
+
+  // The held entry names the settings file only in its intent.
+  test('gsd_run refuses the removal of a held entry whose intent names a settings file with its hook', () => {
+    const { box, settings, pending } = interrupted('upgrade');
+    const before = read(settings);
+
+    assertRefused(run(box, removeHeld, TOOLS), 'gsd_run');
+
+    assert.equal(read(settings), before);
+    assert.ok(pending());
+  });
+
+  test('gsd_exec removes a held entry and takes its hook out of the settings file', () => {
+    const { box, settings } = interrupted('upgrade');
+
+    assertRan(box, removeHeld, EXEC);
+
+    assert.ok(!read(settings).includes(CAP_MARKER), read(settings));
+    assert.equal(entryX(box), undefined);
+  });
+
+  // The dry run of the hold reads the bundle that recovery would leave in place.
+  test('a link below the live folder does not hide the hook that the restored bundle adds', () => {
+    const state = interrupted('upgrade', false);
+    consentTo(state.box, BACKUP);
+    const hooks = capabilities(state.box, 'x', 'hooks');
+    const elsewhere = path.join(state.box.cwd, 'src', 'elsewhere');
+    fs.mkdirSync(elsewhere, { recursive: true });
+    // eslint-disable-next-line local/no-raw-rmsync-in-tests -- #7875: the sandbox is outside the temp roots of cleanup(); goes when cleanup() accepts it
+    fs.rmSync(hooks, { recursive: true });
+    fs.symlinkSync(elsewhere, hooks, 'junction');
+
+    const result = run(state.box, removeOther, TOOLS);
+
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.ok(result.stderr.includes('gsd_exec'), result.stderr);
+    assert.ok(fs.existsSync(capabilities(state.box, BACKUP)), 'nothing is renamed');
+    assert.ok(state.pending());
+  });
+
+  // Control: a crash between the two renames leaves no live folder.
+  test('with the live folder absent, gsd_run leaves the recovery and gsd_exec does it', () => {
+    const state = interrupted('upgrade', false);
+    consentTo(state.box, BACKUP);
+    // eslint-disable-next-line local/no-raw-rmsync-in-tests -- #7875: the sandbox is outside the temp roots of cleanup(); goes when cleanup() accepts it
+    fs.rmSync(capabilities(state.box, 'x'), { recursive: true });
+
+    const left = run(state.box, removeOther, TOOLS);
+    assert.equal(left.exitCode, 0, left.stderr);
+    assert.ok(left.stderr.includes('gsd_exec'), left.stderr);
+    assert.ok(fs.existsSync(capabilities(state.box, BACKUP)) && !fs.existsSync(capabilities(state.box, 'x')));
+
+    run(state.box, removeOther, EXEC);
+    assert.ok(read(state.settings).includes('old.js'), read(state.settings));
+    assert.equal(state.pending(), undefined);
+  });
 });

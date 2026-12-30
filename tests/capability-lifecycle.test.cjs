@@ -331,6 +331,70 @@ test('upgrade: a changed executable set WITH consent upgrades and re-derives sha
   assert.strictEqual(hooks[0].hooks[0].command, nodeQuoted(expectedBundleCommand(dir, 'e', 'hooks/b.js')), 'old shared edit stripped, new applied (node + quoted absolute confined path)');
 });
 
+// ── #7875: the files of an uncommitted operation are files of the entry ──
+
+/** Runs an install or an upgrade that stops at its ledger commit: the intent and the edits stay. */
+async function stoppedAtCommit(t, run) {
+  const record = ledgerMod.recordInstall;
+  let calls = 0;
+  const stop = t.mock.method(ledgerMod, 'recordInstall', (...args) => {
+    // The first call writes the intent and the second one commits.
+    if (++calls > 1) throw new Error('stopped');
+    return record(...args);
+  });
+  assert.strictEqual((await run()).status, 'blocked');
+  stop.mock.restore();
+}
+
+/** `e` in an interrupted upgrade whose hook is in the settings file, which no `sharedEdits` names. */
+async function heldWithHook(t, first) {
+  const dir = runtime();
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true };
+  assert.strictEqual((await lifecycle.installCapability('./e', { ...opts, ...first })).status, 'installed');
+  await stoppedAtCommit(t, () => lifecycle.upgradeCapability('./e', {
+    ...opts, sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '2.0.0')),
+  }));
+  assert.deepStrictEqual(readLedgerEntry(dir, 'e').sharedEdits, []);
+  assert.strictEqual(readSettings(dir).hooks.PostToolUse.length, 1);
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
+  assert.ok(readLedgerEntry(dir, 'e')._pending, report.warnings.join('\n'));
+  return dir;
+}
+
+const nextCap = () => ({
+  hostVersion: '1.6.0', _resolve: fakeResolve(declarativeCap('e', '3.0.0')),
+});
+
+for (const [name, first] of [
+  ['the first version had no hook', () => ({ sharedFiles: ['settings.json'], _resolve: fakeResolve(declarativeCap('e')) })],
+  ['the install named no shared file', () => ({ _resolve: fakeResolve(execCap('e', '1.0.0')) })],
+]) {
+  for (const [verb, run] of [
+    ['remove', async (dir) => lifecycle.removeCapability('e', { runtimeDir: dir })],
+    ['install', (dir) => lifecycle.installCapability('./e', { ...nextCap(), runtimeDir: dir })],
+    ['upgrade', (dir) => lifecycle.upgradeCapability('./e', { ...nextCap(), runtimeDir: dir })],
+  ]) {
+    test(`${verb} of a held entry takes its hook out of the settings file: ${name}`, async (t) => {
+      const dir = await heldWithHook(t, first());
+
+      const result = await run(dir);
+
+      assert.ok(['removed', 'installed', 'upgraded'].includes(result.status), JSON.stringify(result));
+      assert.deepStrictEqual(readSettings(dir), {});
+    });
+  }
+
+  for (const [verb, run] of [['install', lifecycle.installCapability], ['upgrade', lifecycle.upgradeCapability]]) {
+    test(`an ${verb} that stops again still names the settings file: ${name}`, async (t) => {
+      const dir = await heldWithHook(t, first());
+
+      await stoppedAtCommit(t, () => run('./e', { ...nextCap(), runtimeDir: dir }));
+
+      assert.deepStrictEqual(readLedgerEntry(dir, 'e')._pending.sharedFiles, ['settings.json']);
+    });
+  }
+}
+
 // ── #7875: in a project, the bundle on disk is from the repository ──
 
 /** `e` 1.0.0 as a repository can carry it: bundle, ledger and settings, with no consent record. */
