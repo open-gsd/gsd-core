@@ -885,38 +885,44 @@ test('#7971: a change of any declared gate field changes the signature; key orde
   assert.strictEqual(changed(resolver, { id: 'x', taskContentResolver: { ...resolverBody(), note: 'other' } }), true);
 });
 
-// The consent text is what the user reads before the consent: this test reads the text itself.
-test('#7971: the consent text shows blocking, onError, both timeouts and each other field', () => {
+// The consent text is made from these rows, so the rows say what the user is shown.
+const surfaceRows = (manifest) => trust.disclosureRows(disclose(manifest));
+const row = (surface, field, value, extra = {}) => ({ surface, item: 0, field, value, ...extra });
+
+test('#7971: the consent rows hold blocking, onError, both timeouts and each other field', () => {
   const gate = commandGate('npm run check', {
     note: 'n',
     pointFrom: 'workflow.demo_point',
     check: { predicate: { kind: 'command-exit-zero', command: 'npm run check', timeout: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS, cwd: 'sub' }, extra: 'e' },
   });
   const taskContentResolver = { ...resolverBody({ timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS, note: 'i' }), label: 'l' };
-  assert.deepStrictEqual(trust.summarizeDisclosure(disclose({ id: 'x', gates: [gate], taskContentResolver })).slice(1), [
-    '  gate commands (1): run in a shell at a loop point',
-    '    - verify:pre [when: workflow.demo_gate] -> npm run check',
-    '        blocking: true',
-    '        onError: halt',
-    `        timeout: ${HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS}`,
-    '        other field cwd: sub',
-    '        other field note: n',
-    '        other field pointFrom: workflow.demo_point',
-    '        other field check.extra: e',
-    '  task content resolver (1): started once for each task that names its tracker',
-    '    - demo -> demo-cli show {{id}}',
-    `        timeoutMs: ${HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS}`,
-    '        other field note: i',
-    '        other field label: l',
+  const gateRow = (field, value, extra) => row('gate', field, value, extra);
+  const resolverRow = (field, value, extra) => row('resolver', field, value, extra);
+  assert.deepStrictEqual(surfaceRows({ id: 'x', gates: [gate], taskContentResolver }), [
+    gateRow('point', 'verify:pre'),
+    gateRow('when', 'workflow.demo_gate'),
+    gateRow('command', 'npm run check'),
+    gateRow('blocking', true),
+    gateRow('onError', 'halt'),
+    gateRow('timeout', HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS, { unit: 'seconds' }),
+    gateRow('other', 'sub', { name: 'cwd' }),
+    gateRow('other', 'n', { name: 'note' }),
+    gateRow('other', 'workflow.demo_point', { name: 'pointFrom' }),
+    gateRow('other', 'e', { name: 'check.extra' }),
+    resolverRow('trackerPrefix', 'demo'),
+    resolverRow('binary', 'demo-cli'),
+    resolverRow('args', ['show', '{{id}}']),
+    resolverRow('timeout', HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS, { unit: 'milliseconds' }),
+    resolverRow('other', 'i', { name: 'note' }),
+    resolverRow('other', 'l', { name: 'label' }),
   ]);
 });
 
-test('#7971: the consent text shows the point, the when key and the full command', () => {
-  const lines = trust.summarizeDisclosure(disclose({ id: 'x', gates: [commandGate()] }));
-  assert.ok(lines.includes('  gate commands (1): run in a shell at a loop point'), lines.join('\n'));
-  assert.ok(lines.includes('    - verify:pre [when: workflow.demo_gate] -> npm run check'), lines.join('\n'));
-  const bare = trust.summarizeDisclosure(disclose({ id: 'x', gates: [commandGate('true', { when: undefined })] }));
-  assert.ok(bare.includes('    - verify:pre -> true'), bare.join('\n'));
+test('#7971: the consent rows hold the point, the when key and the full command', () => {
+  const head = (extra) => surfaceRows({ id: 'x', gates: [commandGate('true', extra)] })
+    .filter((r) => ['point', 'when', 'command'].includes(r.field)).map((r) => [r.field, r.value]);
+  assert.deepStrictEqual(head({}), [['point', 'verify:pre'], ['when', 'workflow.demo_gate'], ['command', 'true']]);
+  assert.deepStrictEqual(head({ when: undefined }), [['point', 'verify:pre'], ['command', 'true']]);
 });
 
 test('#7971: a gate command is shown in full up to the evaluator limit', () => {
@@ -1030,9 +1036,11 @@ test('#7971: a task content resolver is disclosed with its binary and args, and 
     invoke: { binary: 'demo-cli', args: ['show', '{{id}}'] },
     residual: {},
   }]);
-  const lines = trust.summarizeDisclosure(d);
-  assert.ok(lines.includes('  task content resolver (1): started once for each task that names its tracker'), lines.join('\n'));
-  assert.ok(lines.includes('    - demo -> demo-cli show {{id}}'), lines.join('\n'));
+  assert.deepStrictEqual(trust.disclosureRows(d), [
+    row('resolver', 'trackerPrefix', 'demo'),
+    row('resolver', 'binary', 'demo-cli'),
+    row('resolver', 'args', ['show', '{{id}}']),
+  ]);
   for (const invoke of [{ binary: 'other' }, { args: ['rm', '{{id}}'] }, { note: 'other' }]) {
     assert.strictEqual(changed(base, { id: 'x', taskContentResolver: resolverBody(invoke) }), true, JSON.stringify(invoke));
   }
@@ -1280,7 +1288,7 @@ test('#7971: the lane text shows the probe and models requests, and a host that 
   has('https://r', '        probe request (no plan data): GET https://r/up');
   has('https://r', '        models request (no plan data): GET https://r/v1/models');
   for (const host of ['https:', 'https://', 'localhost:1']) {
-    has(host, '        the run refuses this lane: the host is not the host of the request URL');
+    has(host, '        the run refuses this lane: the host must be an http or https URL with the host of the request URL');
     assert.ok(!renderLines(lane, () => host).some((line) => /GET |request URL: /.test(line)), host);
   }
 });
@@ -1390,7 +1398,7 @@ test('#7971: each gate field and each config key that the loop resolver reads is
   }
 });
 
-test('#7971: the consent text shows when a gate runs, with each declared default', () => {
+test('#7971: the consent rows hold when a gate runs, with each declared default', () => {
   const config = {
     'my_cap.enabled': configEntry(true),
     'my_cap.check': configEntry(false),
@@ -1404,18 +1412,13 @@ test('#7971: the consent text shows when a gate runs, with each declared default
     gates: [commandGate('true', { when: 'my_cap.check', pointFrom: 'my_cap.point' })],
     taskContentResolver: resolverBody(),
   };
-  assert.deepStrictEqual(renderLines(manifest).slice(1), [
-    '  gate commands (1): run in a shell at a loop point',
-    '    - verify:pre [when: my_cap.check] -> true',
-    '        blocking: true',
-    '        onError: halt',
-    '        runs when: my_cap.enabled (default: true)',
-    '        runs when: my_cap.check (default: false)',
-    '        runs when: my_cap.point is verify:pre (default: verify:pre)',
-    '        other field pointFrom: my_cap.point',
-    '  task content resolver (1): started once for each task that names its tracker',
-    '    - demo -> demo-cli show {{id}}',
-    '        activationKey: my_cap.enabled (default: true)',
+  const activation = surfaceRows(manifest)
+    .filter((r) => r.field === 'runsWhen' || r.field === 'activationKey' || r.field === 'related');
+  assert.deepStrictEqual(activation, [
+    row('gate', 'runsWhen', true, { name: 'my_cap.enabled' }),
+    row('gate', 'runsWhen', false, { name: 'my_cap.check' }),
+    row('gate', 'runsWhen', 'verify:pre', { name: 'my_cap.point', point: 'verify:pre' }),
+    row('resolver', 'activationKey', true, { name: 'my_cap.enabled' }),
   ]);
   const escaped = renderLines({
     id: 'x', activationKey: 'a\nb', config: { 'a\nb': configEntry('c\nd') }, gates: [commandGate('true', { when: undefined })],
@@ -1436,4 +1439,68 @@ test('#7971: the signature gets the activation part only when there is something
   const resolver = { id: 'x', ...activation, taskContentResolver: resolverBody() };
   const off = { ...resolver, config: { 'my_cap.enabled': configEntry(false) } };
   assert.strictEqual(changed(resolver, off), true);
+});
+
+test('#7971: a declared name that overlaps a named key is signed and shown', () => {
+  const run = configEntry(false);
+  const base = { id: 'x', config: { 'a.run': run }, gates: [commandGate('true', { when: 'a.run' })] };
+  for (const name of ['a', 'a.run.sub']) {
+    const next = { ...base, config: { 'a.run': run, [name]: configEntry(false) } };
+    assert.strictEqual(changed(base, next), true, name);
+    assert.deepStrictEqual(surfaceRows(next).filter((r) => r.field === 'related'), [
+      row('gate', 'related', false, { name }),
+    ]);
+  }
+  assert.strictEqual(changed(base, { ...base, config: { 'a.run': run, 'a.running': run } }), false);
+  // The declared order of two names that overlap decides the value that the run reads.
+  const both = (config) => ({ ...base, config });
+  assert.strictEqual(changed(both({ 'a.run': run, 'a.run.sub': run }), both({ 'a.run.sub': run, 'a.run': run })), true);
+});
+
+const KEYED_LANE_7971 = {
+  id: 'x',
+  reviewer: {
+    slug: 's', transport: 'openai-http',
+    invoke: { hostConfigKey: 's.host', defaultHost: 'http://localhost:11434', path: '/v1/chat' },
+    modelConfigKey: 's.model', timeoutConfigKey: 's.timeout', effortConfigKey: 's.effort',
+    contextWindowConfigKey: 's.window', promptBudgetKey: 's.budget',
+  },
+};
+const LANE_KEYS_7971 = ['s.host', 's.model', 's.timeout', 's.effort', 's.window', 's.budget'];
+const keyedConfig = (changes = {}) => ({
+  ...Object.fromEntries(LANE_KEYS_7971.map((key) => [key, configEntry(key === 's.host' ? '' : 'one')])),
+  ...changes,
+});
+
+test('#7971: the declared entry of each config key that a reviewer lane names is signed and shown', () => {
+  const base = { ...KEYED_LANE_7971, config: keyedConfig() };
+  for (const key of LANE_KEYS_7971) {
+    assert.strictEqual(changed(base, { ...base, config: keyedConfig({ [key]: configEntry('two') }) }), true, key);
+  }
+  assert.strictEqual(changed(base, { ...base, config: keyedConfig({ 's.other': configEntry('two') }) }), false);
+  assert.deepStrictEqual(
+    surfaceRows(base),
+    LANE_KEYS_7971.map((key) => row('lane', 'setting', key === 's.host' ? '' : 'one', { name: key })),
+  );
+  // With no declared entry for a key of the lane, the signature has its old bytes.
+  assert.strictEqual(
+    trust.signatureForManifest({ ...KEYED_LANE_7971, config: { 's.other': configEntry('two') } }),
+    trust.signatureForManifest(KEYED_LANE_7971),
+  );
+  const probe = {
+    id: 'x',
+    reviewer: {
+      slug: 's', transport: 'spawn', invoke: { binary: 's-cli' },
+      probe: { kind: 'http-reachable', hostConfigKey: 's.probe_host', path: '/v1/models' },
+    },
+    config: { 's.probe_host': configEntry('http://one.test:1') },
+  };
+  assert.strictEqual(changed(probe, { ...probe, config: { 's.probe_host': configEntry('http://two.test:2') } }), true);
+});
+
+test('#7971: the declared default of a host key is the fallback, with no user name or password', () => {
+  const lines = renderLines({ ...KEYED_LANE_7971, config: { 's.host': configEntry('http://user:pw@entry.test:2') } });
+  assert.ok(lines.includes('        setting: s.host (default: http://entry.test:2)'), lines.join('\n'));
+  assert.ok(lines.includes('        request URL with the fallback: http://entry.test:2/v1/chat'), lines.join('\n'));
+  assert.ok(lines.every((line) => !line.includes('user:pw')), lines.join('\n'));
 });
