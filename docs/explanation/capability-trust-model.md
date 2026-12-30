@@ -258,6 +258,19 @@ A key reorder does not change the signature. A project capability is also bound
 to the hash of its files. Thus each change to an installed file, also a key
 reorder, deactivates it until the user consents again.
 
+The consent also covers what the manifest says about when a gate command or a task
+content resolver runs. This is the `activationKey` of the capability. It is also
+the declared `config` entry of each key that `activationKey`, a `when` or a
+`pointFrom` names. An update that changes the `activationKey`, or a field of one
+of these entries, asks for consent again. The summary shows each of these keys
+with its declared default, but not the other fields of the entry. A `config` entry
+that no such key names is not part of this consent. A value that you set in
+`config.json` is also not part of it. A `when` can name a key that the manifest
+does not declare, for example a key of GSD or of another capability. The default
+of that key is not in this manifest. Thus it is not part of this consent. These
+settings do not stop a task content resolver. It runs for each task that names its
+tracker.
+
 One asymmetry the summary now names explicitly
 ([#3515](https://github.com/open-gsd/gsd-core/issues/3515)): hook commands are
 *confined to the capability bundle*, but an MCP server's `command`, `args`,

@@ -206,3 +206,5 @@ Each phase ships as its own PR with a changeset and full gate compliance (per CO
 D5 has two more executable-surface disclosure classes ([#7971](https://github.com/open-gsd/gsd-core/issues/7971)). A *gate command* is a `gates[]` entry whose predicate kind runs a command. A *task content resolver* is described in [ADR-3646](3646-per-task-content-resolution-seam.md). The executable classes are now hooks, command modules, MCP servers, reviewer lanes, gate commands and task content resolvers.
 
 Rule 2 of the security section applies to the two new classes. GSD discloses each gate command and each task content resolver, and binds each of their declared fields in the disclosure signature.
+
+For a manifest with one of the two classes, the signature also binds the `activationKey`. It binds the declared `config` entry of each key that `activationKey`, a `when` or a `pointFrom` names. The consent text shows each of these keys with its declared default. A value that the user sets is not part of the consent. The default of a key that the manifest does not declare is also not part of it.
