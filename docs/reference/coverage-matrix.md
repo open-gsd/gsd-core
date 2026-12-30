@@ -119,7 +119,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `capability.install` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | 4/4 | — |
 | `capability.list` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | 2/2 | — |
 | `capability.outdated` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | 2/2 | — |
-| `capability.remove` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | 2/2 | — |
+| `capability.remove` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 2/2 | — |
 | `capability.set` | [CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec) | Reference | 8/8 | — |
 | `capability.state` | [CLI-TOOLS.md#capability-state](../CLI-TOOLS.md#capability-state) | Reference | 2/2 | — |
 | `capability.trust` | [CLI-TOOLS.md#capability-lifecycle](../CLI-TOOLS.md#capability-lifecycle) | Reference | n/a | — |
