@@ -37,7 +37,16 @@ gsd capability install <spec> [--integrity sha512-<hash>] [--scope global|projec
 
 **Behaviour**
 
-Resolves `<spec>` to a versioned, staged capability bundle. The pipeline is: fetch → verify integrity or SHA pin → check `engines.gsd` against the installed GSD version → disclose executable surfaces (hooks, command modules, MCP servers, reviewer lanes, gate commands, task content resolvers) and instruction surfaces (skills) → obtain consent (a declarative capability needs none; an executable one requires `--yes` — disclosed instruction surfaces do not by themselves trigger this requirement) → validate the incoming manifest against the trust invariants → extract to the scope root → write the ledger entry atomically.
+Resolves `<spec>` to a versioned, staged capability bundle. The steps of the pipeline are, in order:
+
+1. Fetch.
+2. Verify the integrity or the SHA pin.
+3. Check `engines.gsd` against the installed GSD version.
+4. Disclose the executable surfaces and the instruction surfaces (skills). The executable surfaces are hooks, command modules, MCP servers, reviewer lanes, gate commands, and task content resolvers.
+5. Get consent. A declarative capability needs none. An executable capability requires `--yes`. A disclosed instruction surface alone does not require it.
+6. Validate the incoming manifest against the trust invariants.
+7. Extract to the scope root.
+8. Write the ledger entry atomically.
 
 An overlay whose `id` uses a reserved first-party prefix (`gsd-`, `gsd-core-`, `anthropic-`) is rejected before extraction. Install never executes capability code; staging is copy-only. A declined install (executable surface, no `--yes`) writes **nothing** — no bundle, no ledger entry, no shared-file edits.
 
@@ -74,7 +83,7 @@ gsd capability update [<id> | --all] [--scope global|project] [--yes] [--shared-
 
 Re-resolves the capability's **recorded source** (the `source` stored in its ledger entry at install time) and, if the resolved version differs, performs an atomic stage-then-swap: the new bundle is fully staged, verified, and validated before the ledger write commits the swap. A crash during staging leaves the previous version intact; a crash after the ledger write leaves the new version intact, and a reconciliation sweep on the next run resolves any orphaned files.
 
-For third-party capabilities, a version whose executable set (hooks, command modules, MCP servers, reviewer lanes, gate commands, task content resolvers) differs from the previously consented version requires `--yes` to re-consent before the swap completes; without it the update is aborted and the old version is left fully intact.
+This applies to third-party capabilities. The executable set is hooks, command modules, MCP servers, reviewer lanes, gate commands, and task content resolvers. A new version can have a set that differs from the consented set. Then the swap requires `--yes`. Without it, the update is aborted and the old version stays intact.
 
 `--all` iterates every ledger entry in the scope and reports a per-capability outcome (`upgraded` / `not_installed` / `aborted` / `blocked`). Update availability is source-dependent:
 

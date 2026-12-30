@@ -205,18 +205,18 @@ capability declares (hooks, command modules, MCP servers, reviewer lanes, gate
 commands and task content resolvers). For each gate command it shows the loop
 extension point, the `when` key and the full command. For each task content
 resolver it shows the tracker prefix, the binary and the arguments. For
-each MCP server the summary also shows the `env` it would be spawned with (each
-key and its — truncated — value) and the `cwd` it would run in, because an
-environment variable can change *what* a command does (for example
-`NODE_OPTIONS=--require /tmp/evil.js`) without touching the command or its
-arguments. Declining aborts the install cleanly. Accepting records the consent
+each MCP server the summary also shows the `env` of the process (each
+key and its — truncated — value) and the `cwd` of the process. The reason is
+that an environment variable can change *what* a command does. For example,
+`NODE_OPTIONS=--require /tmp/evil.js` does this and leaves the command and its
+arguments as they are. Declining aborts the install cleanly. Accepting records the consent
 in the user-owned consent store (see "The project-scope trust boundary"), bound
 to the bundle's integrity and a *disclosure signature* over the executable set
 (hooks, command modules, each MCP server's command, argv, env, and cwd, reviewer
 lanes, gate commands, and task content resolvers). The
-signature is a stable, key-order-independent encoding, so any later add or change
-to a surface — including an env or cwd change — deactivates the capability until
-the user re-consents, while a harmless key reorder does not.
+signature is a stable, key-order-independent encoding. A later add or change
+to a surface deactivates the capability until the user consents again. This includes
+an env or cwd change. A harmless key reorder does not.
 
 One asymmetry the summary now names explicitly
 ([#3515](https://github.com/open-gsd/gsd-core/issues/3515)): hook commands are

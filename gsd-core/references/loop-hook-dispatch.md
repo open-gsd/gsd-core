@@ -117,8 +117,10 @@ not one shape of one.
 
 **Validate `check` before any shell use.** `check.query` and `check.predicate` come from a
 capability manifest, which may be third-party. The install consent prompt names each gate
-command (`command-exit-zero`), but it does not name `check.query`, and consent does not validate
-a value. Normalize first, then validate: the registry declares query
+command (`command-exit-zero`). It does not name `check.query`. Consent does not validate
+a value.
+
+Normalize first, then validate: the registry declares query
 ids in dotted form (`ui.plan-gate`, `verify.codebase-drift`) and `gsd_run check` accepts them by
 turning each `.` into `-`, so replace every `.` with `-` in the query value you read from
 `activeHooks`, then check that normalized value against

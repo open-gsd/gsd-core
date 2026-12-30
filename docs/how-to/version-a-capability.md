@@ -123,7 +123,7 @@ Updates are **atomic**: GSD fully fetches and validates the new version before s
 
 ### Consent when the executable surface changes
 
-The CLI is **non-interactive** — it never stops to ask a question. If the new version adds, removes, or changes hooks, MCP server entries, command modules, reviewer lanes, gate commands, or task content resolvers compared to the version you have installed, `gsd capability update <id>` **aborts** rather than swapping: it prints the disclosed surface change and instructs you to re-run with `--yes`, leaving the current version fully in place. Re-running with `--yes` grants consent for the new surface and completes the swap:
+The CLI is **non-interactive** — it never stops to ask a question. The new version can add, remove, or change an executable surface of the installed version. The surfaces are hooks, MCP server entries, command modules, reviewer lanes, gate commands, and task content resolvers. Then `gsd capability update <id>` **aborts** and does not swap. It prints the disclosed surface change and tells you to run it again with `--yes`. The current version stays in place. Re-running with `--yes` grants consent for the new surface and completes the swap:
 
 ```bash
 gsd capability update <id> --yes
