@@ -188,7 +188,7 @@ describe('installed text runs', { skip: onWindows }, () => {
 });
 
 describe('a Claude Code install (B16, D1, D2)', () => {
-    const RULES = ['Bash(gsd_run *)', 'Bash(gsd-tools *)'];
+    const RULES = ['Bash(gsd_run *)'];
 
     function install(t) {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-claude-'));
@@ -199,12 +199,13 @@ describe('a Claude Code install (B16, D1, D2)', () => {
     const settings = (configDir) => JSON.parse(fs.readFileSync(path.join(configDir, 'settings.json'), 'utf8'));
     const count = (list, rule) => (list || []).filter((entry) => entry === rule).length;
 
-    test('the two allow rules are added once and uninstall removes them (D1)', (t) => {
+    test('the allow rule is added once and uninstall removes it (D1)', (t) => {
         const first = install(t);
         again(first);
         const { allow } = settings(first.configDir).permissions;
         for (const rule of RULES) assert.strictEqual(count(allow, rule), 1, rule);
         assert.ok(!allow.some((entry) => entry.includes('gsd_exec')), 'no rule allows gsd_exec');
+        assert.strictEqual(count(allow, 'Bash(gsd-tools *)'), 0, 'no install puts gsd-tools on PATH, so no rule allows it');
         const removed = runNode(
             [path.join(REPO, 'bin', 'install.js'), '--claude', '--global', '--config-dir', first.configDir, '--uninstall'],
             { cwd: first.root, env: isolatedEnv({ home: first.root }), timeoutMs: INSTALL_TIMEOUT_MS },
