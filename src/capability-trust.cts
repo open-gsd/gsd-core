@@ -66,7 +66,7 @@ const semverMod = require('./semver-compare.cjs') as {
   isSemverNewer: (a: string, b: string) => boolean;
 };
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7971
 const predicateMod = require('./gate-predicate-evaluator.cjs') as {
   COMMAND_KINDS: ReadonlyArray<string>;
   COMMAND_MAX_LENGTH: number;
