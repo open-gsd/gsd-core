@@ -782,6 +782,9 @@ function readBaselineAtHead(absPath: string): string | null {
   }
 }
 
+/** The file names of a UAT report: `UAT.md`, `*-UAT.md` and the split forms of the two. */
+const UAT_FILE_NAME = /(?:^|-)UAT(?:-[^/\\]*)?\.md$/i;
+
 /**
  * CLI command handler (#5105 R1): `uat.complete-session <uatPath> [--message <m>]`.
  * Deny-by-default no-op on an unchanged session — zero writes, zero commits
@@ -797,8 +800,6 @@ function readBaselineAtHead(absPath: string): string | null {
  * byte-exact restore to the committed baseline — but never commits: this is
  * still a no-op from git's perspective (see `completeUatSession`'s own doc).
  */
-const UAT_FILE_NAME = /(?:^|-)UAT(?:-[^/\\]*)?\.md$/i;
-
 function cmdUatCompleteSession(
   ctx: ProjectContext,
   uatPathArg: string | undefined,
