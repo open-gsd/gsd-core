@@ -102,18 +102,6 @@ const PROSE_ALLOWLIST = [
   // their already-allowlisted canonical line above, at a different line
   // number in a different file.
   { file: 'agents/gsd-intel-updater.compact.md', line: 33, reason: 'compact variant of the already-allowlisted gsd-intel-updater.md:34 cross-platform note; same descriptive mention (#4649 shifted it from 32: the one-line project-skills sentence became an include plus an application line above it)' },
-  // #4995: skills/*/SKILL.md is generated from commands/gsd/*.md and now
-  // scanned directly (see SCAN_DIRS comment above). These sites are
-  // descriptive mentions carried over unchanged from their commands/gsd/
-  // source -- none instruct an agent to run the bare word. One of them,
-  // gsd-config's routing TABLE row, is a shape the #4995 census did not surface.
-  { file: 'skills/gsd-autonomous/SKILL.md', line: 49, reason: 'parenthetical naming init-command examples ("resolved inside the workflow using..."); not an instruction to run the bare word (#4780 shifted it from 44: the standing <arguments> block was added above it, the mention is unchanged)' },
-  { file: 'skills/gsd-code-review/SKILL.md', line: 50, reason: 'describes how context files are resolved inside the workflow and delegated via <required_reading>; descriptive, not an instruction (#4780 shifted it from 45: the standing <arguments> block was added above it)' },
-  { file: 'skills/gsd-config/SKILL.md', line: 35, reason: 'routing TABLE cell naming which SDK query a flag maps to, one row above the real operative site (already fixed to gsd_run); descriptive reference, not an instruction (#4780 shifted it from 31: the standing <arguments> block was added above it)' },
-  { file: 'skills/gsd-execute-phase/SKILL.md', line: 65, reason: 'describes how context files are resolved inside the workflow; descriptive, not an instruction (#4780 shifted it from 58: the standing <arguments> block was added above it; #6451 shifted it from 63: the --force-mvp-gate flag entries were added above it)' },
-  { file: 'skills/gsd-health/SKILL.md', line: 21, reason: 'describes what the workflow calls internally ("calls `gsd-tools query validate.context`"); descriptive, not an instruction (#4780 shifted it from 16: the standing <arguments> block was added above it)' },
-  { file: 'skills/gsd-manager/SKILL.md', line: 38, reason: 'parenthetical naming an init-command example; descriptive, not an instruction (#4780 shifted it from 36: the standing <arguments> block was added above it; #7849 shifted it from 41 during the STE command rewrite)' },
-  { file: 'skills/gsd-next/SKILL.md', line: 21, reason: 'describes what the launcher reads internally ("reads project + workflow state via `gsd-tools smart-entry --json`"); descriptive, not an instruction (#4780 shifted it from 16: the standing <arguments> block was added above it)' },
 ];
 
 // Resolver-snippet definition lines / probes that must never be flagged. A line

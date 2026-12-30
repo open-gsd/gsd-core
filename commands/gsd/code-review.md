@@ -47,7 +47,7 @@ Optional flags parsed from the `<arguments>` block:
 - `--depth=VALUE`: Depth override (`quick`, `standard`, or `deep`). When provided, this overrides `workflow.code_review_depth`.
 - `--files=file1,file2,...`: Explicit file list override, which has the highest precedence for file scoping. When provided, the workflow skips `SUMMARY.md` extraction and the git diff fallback entirely.
 
-Context files (`CLAUDE.md`, `SUMMARY.md`, and phase state) are resolved inside the workflow via `gsd-tools query init.phase-op` and delegated to the agent via `<required_reading>` blocks.
+Context files (`CLAUDE.md`, `SUMMARY.md`, and phase state) are resolved inside the workflow via `gsd_run query init.phase-op` and delegated to the agent via `<required_reading>` blocks.
 
 ## Outside a phase
 

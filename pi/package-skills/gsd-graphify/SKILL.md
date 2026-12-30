@@ -16,7 +16,7 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 
 **STOP — DO NOT READ THIS FILE.** You are already reading it because this prompt was injected into your context by the command system. Using the `Read` tool on this file wastes tokens. Begin executing Step 0 immediately.
 
-**CJS-only (`graphify`):** `graphify` subcommands are not registered on `gsd-tools query`. Use the `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run"` launcher or invoke the binary directly: `node <runtime-home>/gsd-core/bin/gsd-tools.cjs graphify …`. Here `<runtime-home>` is your runtime's configuration directory (for example, `__GSD_PI_ENGINE_ROOT__`, `~/.hermes`, or `~/.cursor`). See `docs/CLI-TOOLS.md` for details. Other tooling may still use `gsd-tools query` where a handler exists.
+**CJS-only (`graphify`):** `graphify` subcommands are not registered on `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query`. Use the `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run"` launcher or invoke the binary directly: `node <runtime-home>/gsd-core/bin/gsd-tools.cjs graphify …`. Here `<runtime-home>` is your runtime's configuration directory (for example, `__GSD_PI_ENGINE_ROOT__`, `~/.hermes`, or `~/.cursor`). See `docs/CLI-TOOLS.md` for details. Other tooling may still use `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query` where a handler exists.
 
 ## Step 0: Banner
 
