@@ -581,6 +581,8 @@ describe('audit trail file: git exclusion (#7891)', () => {
   function auditOn(planningDir) {
     fs.mkdirSync(planningDir, { recursive: true });
     fs.writeFileSync(path.join(planningDir, 'config.json'), AUDIT_ON);
+    // `state get` needs it; without it the command stops through error() and writes no record.
+    fs.writeFileSync(path.join(planningDir, 'STATE.md'), '# State\n');
   }
 
   function gitProject() {
