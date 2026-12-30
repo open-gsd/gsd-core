@@ -196,7 +196,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     const { flags, words } = readVerbArgs(args, 'capability.install', error);
     const spec = words[0];
     if (!spec) {
-      error('Missing <spec> for: capability install <spec>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error('Missing <spec> for: gsd_exec capability install <spec>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     const { scope, runtimeDir } = capResolveScope(flags.scope);
     const lifecycle = require('./capability-lifecycle.cjs');
@@ -265,11 +265,11 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     const all = flags.all;
     const id = words[0];
     if (!all && !id) {
-      error('capability update requires <id> or --all', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error('gsd_exec capability update requires <id> or --all', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     // An empty word (`"$UNSET"`) beside --all is a word all the same.
     if (all && words.length > 0) {
-      error('capability update: pass either <id> or --all, not both', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error('gsd_exec capability update: pass either <id> or --all, not both', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     const { scope, runtimeDir } = capResolveScope(flags.scope);
     const lifecycle = require('./capability-lifecycle.cjs');
@@ -356,7 +356,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       if (r.status === 'upgraded') {
         output({ status: 'upgraded', id: r.id, fromVersion: r.fromVersion, toVersion: r.toVersion, scope, disclosure: r.disclosure }, raw);
       } else if (r.status === 'not_installed') {
-        error(`capability "${printableArg(id)}" is not installed in ${scope} scope; use: capability install`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+        error(`capability "${printableArg(id)}" is not installed in ${scope} scope; use: gsd_exec capability install`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       } else if (r.status === 'aborted') {
         // 'aborted' always means "needs consent" (see install) — handle it independently of the
         // requiresConsent flag so it never falls through to the generic blocked arm.

@@ -103,7 +103,7 @@ function stubNpm(dir) {
 }
 
 function gateEnv(dir, extraEnv) {
-  const env = { ...process.env, ...homeSandboxEnv(dir), RUNTIME_DIR: ROOT, GSD_TEST_TOOLS: TOOLS_PATH };
+  const env = { ...process.env, ...homeSandboxEnv(dir), RUNTIME_DIR: ROOT, GSD_TEST_TOOLS: TOOLS_PATH, GSD_TEST_EXEC: path.join(ROOT, 'gsd-core', 'bin', 'gsd-exec.cjs') };
   delete env.CLAUDE_ENV_FILE;
   delete env.BASH_ENV; // a host's own BASH_ENV would run in every block; only stubNpm's may
   return { ...env, ...extraEnv };
@@ -120,9 +120,11 @@ function runBlock(dir, name, body, exitVar, extraEnv) {
 
 function runGate(dir, extraEnv) {
   const content = fs.readFileSync(POST_MERGE_GATE, 'utf-8');
-  const stepA = bashFenceAfter(content, STEP_A, STEP_B);
+  // The orchestrator's session has both launchers on PATH; a fresh shell of this test needs them as functions.
+  const execStub = 'gsd_exec() { node "$GSD_TEST_EXEC" "$@"; }\n';
+  const stepA = `${execStub}${bashFenceAfter(content, STEP_A, STEP_B)}`;
   // Step B runs after Step A in the orchestrator's session and uses its gsd_run; a fresh shell needs one.
-  const stepB = `gsd_run() { node "$GSD_TEST_TOOLS" "$@"; }\n${bashFenceAfter(content, STEP_B, null)}`;
+  const stepB = `gsd_run() { node "$GSD_TEST_TOOLS" "$@"; }\n${execStub}${bashFenceAfter(content, STEP_B, null)}`;
   const build = runBlock(dir, 'step-a', stepA, 'BUILD_EXIT', extraEnv);
   const testOut = runBlock(dir, 'step-b', stepB, 'TEST_EXIT', extraEnv);
   const installLog = path.join(dir, 'install.ran');
