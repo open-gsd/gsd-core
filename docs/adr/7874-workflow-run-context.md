@@ -216,3 +216,14 @@ An install in the first three places counts only when the current user owns that
 
 On macOS and Linux, a folder with `:` in its path cannot stand in `PATH`. The PATH hook then uses the next install.
 
+## Amendment (2026-12-29): where `gsd_run` writes, and one allow rule (D7 points 6 and 8)
+
+The maintainer took two decisions on 2026-12-29.
+
+**Point 6.** `gsd_run` and `gsd-tools` write only to the places that GSD needs: the planning folder of the project, the temporary folder, the project instruction file, `.claude/worktrees` of the project, and the configuration folders that the installer computes. A place that the caller names is never a `.git` folder, a settings file of the runtime, or a `hooks`, `agents`, `commands` or `skills` folder of the runtime. A verb that writes a git hook or a settings file by design (`commit-docs-guard enable` and `disable`, `worktree set-baseref`) is refused. The refusal names `gsd_exec`, which accepts the same verb with each path. Point 5 stays: `gsd_exec` has no allow rule. The CLI surface registry declares each place, and one module (`src/write-target.cts`) makes the decision. Each git child of a `gsd_run` process runs with `safe.bareRepository=explicit`.
+
+**Point 8.** The installer adds `Bash(gsd_run *)` only. It adds no rule for `gsd-tools`, because no install puts a program with that name on `PATH`, and the rule would allow a different program.
+
+Consequence: a user who gave a free path to `gsd_run`, for example to `write-profile --output`, must use `gsd_exec`.
+
+Known limit: the write limit checks the places that a call names. It is not a sandbox for the programs that `gsd_run` starts: `git` with the hooks of the repository, the reviewer tools of the review lanes, `graphify`, `python3`, the resolver program of an installed capability, and `grep` and `git` for `--replay`.

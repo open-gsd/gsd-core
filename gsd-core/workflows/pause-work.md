@@ -75,7 +75,7 @@ echo "session=${SESSION_ID:-none} role_id=${ROLE_ID:-none} handoff=${HANDOFF_FIL
 <step name="autopause">
 ## Autopause (Claude Code, opt-in)
 
-`--request-now` and `--keep-session` are flags, matched as whole words in the arguments before any `--role` (everything after `--role` is role text, never a flag). The arming and status calls go to the staged `gsd-pause-hook.js` (the `hooks` folder of the install that holds `gsd_run`), run from the project root of the current directory (the Stop hook reads the record in the session's project and, when the session stands elsewhere, under its current directory), which prints one JSON line. With the hook not staged (any other runtime) this step prints `autopause=unavailable` and changes nothing. The same newline rule as the identify step applies.
+`--request-now` and `--keep-session` are flags, matched as whole words in the arguments before any `--role` (everything after `--role` is role text, never a flag). The arming and status calls go to the staged `gsd-pause-hook.js`, in the `hooks` folder of the install that holds `gsd_run`. Run it from the project root of the current directory. It prints one JSON line. The Stop hook reads the record in the session's project. When the session stands elsewhere, it reads under its current directory. With the hook not staged (any other runtime) this step prints `autopause=unavailable` and changes nothing. The same newline rule as the identify step applies.
 
 ```bash
 # fence=pause-autopause-arm

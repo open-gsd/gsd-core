@@ -529,6 +529,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/read-only-git-env.cjs',
       // #7318: tsc-generated runtime artifact — lint the src/watched-git.cts source.
       'gsd-core/bin/lib/watched-git.cjs',
+      // #7875: tsc-generated runtime artifact — lint the src/write-target.cts source.
+      'gsd-core/bin/lib/write-target.cjs',
       'gsd-core/bin/lib/external-descriptor-trust.cjs',
       'gsd-core/bin/lib/mcp-server.cjs',
       // #3072: tsc-generated runtime artifact — lint the src/mcp-catalog.cts source.

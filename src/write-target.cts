@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7875: io.cjs is an export= module; goes when it has named exports
 import io = require('./io.cjs');
 const { error, ERROR_REASON } = io;
 import { validatePath, isContainedIn } from './security.cjs';
@@ -233,7 +233,7 @@ function attempt(read: () => string): string[] {
 }
 
 function processEnv(roots: readonly string[]): WriteTargetEnv {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7875: loaded on the first guarded write only; stays while it is lazy
   const { runtimes } = require('./capability-registry.cjs') as { runtimes: Record<string, unknown> };
   const ids = [...Object.keys(runtimes), 'grok'];
   const globalConfigDirs = ids.flatMap((id) => [

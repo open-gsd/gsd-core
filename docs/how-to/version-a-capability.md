@@ -103,7 +103,7 @@ GSD contacts the source of each installed capability and reports which ones have
 | Tarball URL | **No** — a tarball exposes one version; updates must be applied manually by re-installing from a new URL. |
 | Registry (`<name>@<registry>`) | **Not yet** — the registry source kind is reserved but unimplemented today; `outdated` reports `status: unknown` for it and `update` cannot re-resolve it. |
 
-If a capability is installed from a tarball and the author publishes a new version at a different URL, `gsd_exec capability update <id>` will not help — it only re-resolves the URL already recorded at install time, and takes no new-URL argument. Once the author communicates the new address, **re-install from it** with `gsd_exec capability install <new-url> …`; that overwrites the recorded source with the new version.
+If a capability is installed from a tarball and the author publishes a new version at a different URL, `gsd_exec capability update <id>` will not help. It only re-resolves the URL recorded at install time, and takes no new-URL argument. Once the author communicates the new address, **re-install from it** with `gsd_exec capability install <new-url> …`; that overwrites the recorded source with the new version.
 
 ### Apply an update
 
@@ -123,7 +123,7 @@ Updates are **atomic**: GSD fully fetches and validates the new version before s
 
 ### Consent when the executable surface changes
 
-The CLI is **non-interactive** — it never stops to ask a question. If the new version adds or removes hooks, MCP server entries, or command modules compared to the version you have installed, `gsd_exec capability update <id>` **aborts** rather than swapping: it prints the disclosed surface change and instructs you to re-run with `--yes`, leaving the current version fully in place. Re-running with `--yes` grants consent for the new surface and completes the swap:
+The CLI is **non-interactive** — it never stops to ask a question. The new version can add or remove hooks, MCP server entries, or command modules. In that case `gsd_exec capability update <id>` **aborts** and does not swap. It prints the disclosed surface change and tells you to re-run with `--yes`. The current version stays fully in place. Re-running with `--yes` grants consent for the new surface and completes the swap:
 
 ```bash
 gsd_exec capability update <id> --yes

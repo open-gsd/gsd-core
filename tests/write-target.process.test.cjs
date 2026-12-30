@@ -206,7 +206,7 @@ describe('#7875 a target outside the allowed places', () => {
   test('a fixed-name write does not follow a link that leads out of the project', { skip: POSIX_ONLY }, () => {
     const box = sandbox();
     const target = write(path.join(box.outside, 'kept.json'), '{}\n');
-    fs.rmSync(path.join(box.cwd, '.planning', 'config.json'));
+    fs.unlinkSync(path.join(box.cwd, '.planning', 'config.json'));
     fs.symlinkSync(target, path.join(box.cwd, '.planning', 'config.json'));
     const result = run(box, ['config-set', 'mode', 'interactive']);
     assert.notEqual(result.exitCode, 0, result.stdout);

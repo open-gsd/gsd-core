@@ -15,8 +15,7 @@ Since v1.3.1, the installer pre-populates `~/.claude/settings.json` (or
       "Edit(.planning/*)",
       "Read(STATE.md)",
       "Edit(STATE.md)",
-      "Bash(gsd_run *)",
-      "Bash(gsd-tools *)"
+      "Bash(gsd_run *)"
     ]
   }
 }
@@ -27,12 +26,15 @@ merge is non-destructive — your existing permissions are preserved and GSD ent
 are only appended. Uninstalling GSD removes exactly these entries and preserves
 any others.
 
-**The launcher rules (#7875).** `Bash(gsd_run *)` and `Bash(gsd-tools *)` let
-Claude Code call the GSD command line without a prompt. No rule names `gsd_exec`,
-so Claude Code asks you before each command that runs a program or changes what
-GSD installed: `run-with-timeout`, `check predicate`,
-`check prohibition-enforcement`, `capability install` and `capability update`.
-The installer does not change your `deny` and `ask` rules, and a `deny` rule wins.
+**The launcher rule (#7875).** `Bash(gsd_run *)` lets Claude Code call the GSD
+command line without a prompt. No rule names `gsd_exec`, so Claude Code asks you
+before each command that runs a program or changes what GSD installed:
+`run-with-timeout`, `check predicate`, `check prohibition-enforcement`,
+`capability install` and `capability update`. No rule names `gsd-tools`, because
+an install puts no program with that name on `PATH`. `gsd_run` also writes only
+where GSD writes. See
+[Where `gsd_run` writes](security-model.md#where-gsd_run-writes). The installer
+does not change your `deny` and `ask` rules, and a `deny` rule wins.
 
 **The unscoped `npx gsd-core` rule is retired (#5054).** Earlier versions also
 wrote `Bash(npx gsd-core *)`. GSD is published as `@opengsd/gsd-core`, and the

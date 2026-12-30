@@ -116,7 +116,7 @@ All JSON files include a `_meta` object with `updated_at` (ISO timestamp) and `v
 }
 ```
 
-**exports constraint:** Array of ACTUAL exported symbol names extracted from `module.exports` or `export` statements. MUST be real identifiers (e.g., `"configLoad"`, `"stateUpdate"`), NOT descriptions (e.g., `"config operations"`). If an export string contains a space, it is wrong -- extract the actual symbol name instead. Use `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" intel extract-exports <file>` to get accurate exports.
+**exports constraint:** Array of ACTUAL exported symbol names extracted from `module.exports` or `export` statements. MUST be real identifiers (for example `"configLoad"`, `"stateUpdate"`), NOT descriptions (for example `"config operations"`). If an export string contains a space, it is wrong -- extract the actual symbol name instead. Use `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" intel extract-exports <file>` to get accurate exports.
 
 Types: `entry-point`, `module`, `config`, `test`, `script`, `type-def`, `style`, `template`, `data`.
 

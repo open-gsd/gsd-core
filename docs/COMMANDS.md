@@ -1946,7 +1946,10 @@ When the backup is non-empty, the update lists what it saved, flags anything
 that may no longer be compatible with the release just installed, and asks
 whether to restore. Declining leaves the backup untouched — it is never
 deleted — so you can restore later with
-`gsd-tools restore-custom-files --config-dir <config-dir> --apply`.
+`gsd-tools restore-custom-files --config-dir <config-dir> --apply`. This command
+restores to a configuration folder that the installer computes. It does not
+restore a settings file. For a different folder or a settings file, use
+`gsd_exec restore-custom-files`.
 
 ---
 
@@ -2375,6 +2378,8 @@ node gsd-tools.cjs effort sync --apply    # write the changes
 | `--dry-run` | Explicit dry run (the default) |
 | `--runtime <name>` | Override the runtime instead of reading it from config |
 | `--config-dir <path>` | Point at a specific runtime config directory |
+
+`gsd_run effort sync` accepts for `--config-dir` a configuration folder that the installer computes, or the temporary folder. For a different folder, use `gsd_exec effort sync`.
 
 **On `claude`** it re-syncs the `effort:` frontmatter of installed `gsd-*.md` agents.
 An explicit `--config-dir` takes precedence. Otherwise, a project-local Claude install uses its adjacent `.claude/agents/` directory; other installs use the global Claude agents directory. If the selected directory exists but has no `gsd-*.md` files, the report includes `reason: "no GSD agent files found"`.

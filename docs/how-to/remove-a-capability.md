@@ -8,7 +8,7 @@ This guide covers two distinct operations: **removing** a capability (deletes it
 
 ## Disable a first-party capability (reversible, files kept)
 
-`disable`/`enable`/`set` are for **first-party** capabilities only — the ones that ship inside GSD (for example `ui`, `code-review`, `research`). They validate `<id>` against GSD's **build-time** capability registry, so an **installed third-party overlay** (anything you added with `gsd_exec capability install …`) is **not** in that registry and is rejected with `unknown capability: "<id>"`. For an installed overlay there is no `disable`; the off-switch is `remove` (and you re-install to bring it back) — see [Remove a capability](#remove-a-capability) below.
+`disable`/`enable`/`set` are for **first-party** capabilities only — the ones that ship inside GSD (for example `ui`, `code-review`, `research`). They validate `<id>` against GSD's **build-time** capability registry. An **installed third-party overlay** (anything you added with `gsd_exec capability install …`) is **not** in that registry. These verbs reject it with `unknown capability: "<id>"`. For an installed overlay there is no `disable`; the off-switch is `remove` (and you re-install to bring it back) — see [Remove a capability](#remove-a-capability) below.
 
 If you want to stop a **first-party** capability from participating in the loop but may want it back later, disable it:
 

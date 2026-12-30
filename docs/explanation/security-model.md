@@ -389,11 +389,55 @@ GSD has two launchers. `gsd_run` reads and writes GSD's own files. `gsd_exec`
 runs the verbs that start a program or change what GSD installed, such as
 `run-with-timeout` and `capability install`. `gsd_run` refuses those verbs.
 
-For Claude Code, the installer adds `Bash(gsd_run *)` and `Bash(gsd-tools *)` to
-`permissions.allow`. It adds no rule for `gsd_exec`, so Claude Code asks you
-before each `gsd_exec` command. The installer does not change your `deny` and
-`ask` rules. Uninstall removes the two allow rules. See
+For Claude Code, the installer adds `Bash(gsd_run *)` to `permissions.allow`.
+It adds no rule for `gsd_exec`, so Claude Code asks you before each `gsd_exec`
+command. It adds no rule for `gsd-tools`. An install puts no program with that
+name on `PATH`, so the rule would allow a different program. The installer does
+not change your `deny` and `ask` rules. Uninstall removes the allow rule. See
 [Installer permissions](installer-permissions.md).
+
+### Where `gsd_run` writes
+
+A model that reads hostile text can call each `gsd_run` verb with each argument,
+and no prompt stops it. Some verbs take the place that they write to from the
+command line or from `.planning/config.json`. `gsd_run` checks that place before
+it writes. These places are permitted:
+
+- the `.planning` folder of the project;
+- the temporary folder;
+- the project instruction file, such as `CLAUDE.md`, for the verbs that write it;
+- `.claude/worktrees` in the project, for the worktree verbs;
+- a runtime configuration folder that the installer computes, for `--config-dir`;
+- the user profile file in that folder, for `write-profile`;
+- the fixed graph snapshot file beside the configured graph.
+
+For a place that the caller names, `gsd_run` refuses a `.git` folder, a settings
+file of the runtime, and the `hooks`, `agents`, `commands` and `skills` folders
+of the runtime. It follows each link before the decision, and it refuses a link
+that does not resolve and a path with `..`. It also refuses
+`commit-docs-guard enable` and `disable` and `worktree set-baseref`, because they
+write a git hook or a settings file. The refusal writes nothing and names the
+`gsd_exec` command. `gsd_exec` accepts the same command with each path.
+
+Verbs with their own fixed files keep them. For example, `effort sync` writes
+the agent files of GSD in the configuration folder.
+
+### What `gsd_run` still starts without a prompt
+
+- `git`, which runs the hooks and reads the configuration of your repository.
+  `gsd_run` sets `safe.bareRepository=explicit`, so a folder of ordinary files
+  that looks like a bare repository is not used as one.
+- the reviewer command-line tools of the review lanes.
+- `graphify` and `python3`.
+- the resolver program of a capability that you installed.
+- `grep` and `git`, for a `--replay` check.
+
+The limit checks the paths that a call names. It is not a sandbox for these
+programs.
+
+One limit of ADR-7874 stays: a GSD install in the folder of the project runs
+without a prompt. Claude Code asks you to trust that folder before it uses the
+settings and hooks of the folder, and the allow rule relies on that decision.
 
 ---
 

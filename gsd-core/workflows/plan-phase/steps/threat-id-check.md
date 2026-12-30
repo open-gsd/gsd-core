@@ -80,7 +80,7 @@ On the collision-only path, `prev_issue_count` resets to `Infinity` and only the
 
 ## After a bounce: commit
 
-Plan bounce runs this after § After planning. Set `GSD_WS`, `PHASE_DIR` and `padded_phase`: `GSD_WS` as § After planning does, `PHASE_DIR` as the phase directory in use (init's `phase_dir`, or `expected_phase_dir` when step 2 created it), `padded_phase` from init. Append this fence to the scan fence and run them together as one Bash invocation, only when the scan is clear and at least one bounced plan survives.
+Plan bounce runs this after § After planning. Set `GSD_WS`, `PHASE_DIR` and `padded_phase`: Set `GSD_WS` as § After planning does. `PHASE_DIR` is the phase directory in use: init's `phase_dir`, or `expected_phase_dir` when step 2 created it. `padded_phase` comes from init. Append this fence to the scan fence. Run them together as one Bash invocation, only when the scan is clear and at least one bounced plan survives.
 
 ```bash
 if [[ -z "${GSD_WS+x}" ]]; then

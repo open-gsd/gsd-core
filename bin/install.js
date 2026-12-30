@@ -192,9 +192,9 @@ const GSD_CLAUDE_ALLOW_PERMISSIONS = Object.freeze([
   'Edit(.planning/*)',
   'Read(STATE.md)',
   'Edit(STATE.md)',
-  // #7875: the launcher that only reads and writes GSD's own files. gsd_exec gets no rule.
+  // #7875: the launcher that writes only where GSD writes. gsd_exec gets no rule. gsd-tools gets none
+  // either: an install puts no program of that name on PATH, so the rule would allow a foreign one.
   'Bash(gsd_run *)',
-  'Bash(gsd-tools *)',
 ]);
 // #4221 \u2014 Retired deny rules. #768 wrote these three `Read()` deny rules
 // into settings.json; Claude Code 2.1.259 hardened the Bash-side enforcement

@@ -82,7 +82,7 @@ If you do not trust the source, type `N` or press Enter to cancel. The capabilit
 
 If the capability declares no executable surfaces (skills, agents, and prompt fragments only), GSD installs without a consent prompt.
 
-After initial consent, if you later run `gsd_exec capability update` and the updated version adds new executable surfaces that were not present when you first consented, GSD will prompt for consent again before applying the update.
+After initial consent, you can later run `gsd_exec capability update`. The new version can add executable surfaces that you did not consent to. GSD then asks for consent again before it applies the update.
 
 ---
 

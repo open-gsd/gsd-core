@@ -35,6 +35,18 @@ A launcher refuses a verb of the other launcher. It runs nothing, exits `2`, and
 
 The build gates, the test gates and `check predicate` run a command, so Claude Code asks for permission for each of them.
 
+`gsd_run` and `gsd-tools` also write only where GSD writes. A call that names a different place runs nothing, exits `2` with the reason `wrong_launcher`, and prints the `gsd_exec` call. `gsd_exec` accepts each of these verbs with each path. The list of permitted places is in [Where `gsd_run` writes](explanation/security-model.md#where-gsd_run-writes).
+
+| Verbs | Places that `gsd_run` accepts |
+| ----- | ----------------------------- |
+| `frontmatter set`, `frontmatter merge`, `intel patch-meta`, `prompt-budget --output-prompt` and `--output-metadata`, `review-lane invoke` and `dispatch-step --run-dir`, the `--manifest` of the worktree verbs | the `.planning` folder or the temporary folder |
+| `generate-claude-md`, `generate-claude-profile`, `generate-dev-preferences` (`--output`) | the same, or the project instruction file |
+| `write-profile` (`--output`, `--profile-path`) | the same, or the user profile file in a configuration folder |
+| `worktree create --path`, `worktree worker-record` and `worker-complete --path` | below `.claude/worktrees` of the project, or the temporary folder |
+| `capability set`, `enable`, `disable`, `effort sync`, `restore-custom-files` (`--config-dir`) | a configuration folder that the installer computes, or the temporary folder. `restore-custom-files` does not restore a settings file. |
+| `from-gsd2 --path` | a root whose `.planning` folder is in that root |
+| `commit-docs-guard enable` and `disable`, `worktree set-baseref` | none: use `gsd_exec` |
+
 **Global flags (CJS):**
 
 
@@ -2609,8 +2621,8 @@ Reads the phase section the way `roadmap get-phase` does and runs the determinis
 
 ```bash
 gsd-tools check-commit
-gsd-tools commit-docs-guard enable
-gsd-tools commit-docs-guard disable
+gsd_exec commit-docs-guard enable
+gsd_exec commit-docs-guard disable
 ```
 
 `check-commit` inspects the staged files and, when `.planning/` files are staged, allows the commit only if `commit_docs` resolves to `true` (phase-level or project-level); otherwise it exits with an error that lists the files and how to unstage them. It prints `{ allowed: true, reason }` with `reason` one of `phase_commit_docs_true`, `commit_docs_enabled` or `no_planning_files_staged`; `--raw` prints `allowed`.
@@ -2999,7 +3011,7 @@ node gsd-tools.cjs worktree base-check --observed-fork-base <sha>
 
 # Write worktree.baseRef:"head" into .claude/settings.local.json (no-clobber).
 # Returns JSON: { changed, skipped, previous, baseRef, file }
-node gsd-tools.cjs worktree set-baseref
+gsd_exec worktree set-baseref
 ```
 
 **`worktree base-check`** reads `worktree.baseRef` from a three-layer cascade — `.claude/settings.local.json`, then `.claude/settings.json`, then the user/global `settings.json` under `CLAUDE_CONFIG_DIR` (or `~/.claude`) — and compares the current `HEAD` SHA against `origin/HEAD`. Project-level settings take precedence over the user/global layer, so a machine-wide `worktree.baseRef:"head"` set via `/config` is honored when no project override exists. The result names the settings layer that produced the value in `baseRefLayer` (`runtime-local`, `runtime-shared`, `runtime-user`, or `null` when `worktree.baseRef` is set nowhere); a layer whose `baseRef` is not a string is skipped. The layer is provenance only: it does not change `shouldDegrade` or `reason`. A settings layer that cannot be read or parsed is skipped, and the resolver now writes its one-time unusable-config warning to stderr for it; stdout and the verdict are unaffected. The `shouldDegrade` field is `true` when the execute-phase orchestrator will fall back to sequential execution. `--mode` declares who creates the isolated worktree (#3659): `harness-worktree` (the default — the runtime harness forks it) or `orchestrator-worktree` (GSD itself runs `git worktree add` with an explicit start-point). `worktree.baseRef:"head"` is honored by the orchestrator by construction and by the Claude Code harness as measured from all three settings layers (#4588; the #48 finding that the harness did not read the setting predates upstream claude-code#54940); Cursor, the other `harness-worktree` host, is unmeasured. With `"head"` set the check does not compare in either mode unless `--observed-fork-base` is given (below), with one further exception under `harness-worktree` and no observation: when a Claude Code `WorktreeCreate` hook is configured in any of the same three settings files, or one of them does not parse, the hook creates the agent worktree and Claude Code does not apply `worktree.baseRef` to it, so the check compares `HEAD` against `origin/HEAD` as if the setting were absent (#4588). The #4868 prior-worktree observation is **not** consulted on that path: a worktree sitting at `HEAD` records nothing about which creator made it, so one the plain harness left there before the hook was configured would read as evidence for the hook (#4881). Pass `--observed-fork-base` for a trusted verdict on a hook host. Hooks from managed policy settings, a `--settings` file, plugins, agent frontmatter or SDK registrations are not visible to the check; the exit-42 guard remains the backstop for those. `--observed-fork-base <sha>` supplies the fork base a worktree created for a dispatch was actually measured to have (`git rev-parse HEAD` inside it, before any commit — a full 40- or 64-hex sha, case-insensitive; abbreviations are refused because the comparison is exact); when given, it replaces the `origin/HEAD` inference as the fork side of the comparison and `"head"` no longer short-circuits — the verdict then reports a measurement, and a mismatch under `"head"` means the worktree was not forked from HEAD despite the setting. Invalid values for either flag fail closed with an error. Possible `reason` values:
