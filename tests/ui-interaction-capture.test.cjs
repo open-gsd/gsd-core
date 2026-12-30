@@ -304,7 +304,7 @@ const oneForm = (file) => (process.platform === 'win32'
 /**
  * Run the interaction fence. `opts.chrome` puts a stub google-chrome on PATH;
  * `opts.env` is merged over the minimal environment. Returns stdout, the
- * driver invocation log (one argv line per call) and the final status value.
+ * driver invocation log (one argv line per call) and the printed status.
  */
 function runInteractionFence(t, opts = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-interaction-'));

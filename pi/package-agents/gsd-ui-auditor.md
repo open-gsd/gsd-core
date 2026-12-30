@@ -140,7 +140,7 @@ The static captures show only the first paint of `/`, yet Experience Design is s
 # Also for zsh/sh callers: bash (3.2 does) reads the script on fd 3, not stdin; values go by export.
 export INTERACTION_CAPTURE SCREENSHOT_DIR DEV_URL CHROME_BIN CHROME_DEVTOOLS_MCP_VERSION CHROME_DEVTOOLS_START_TIMEOUT CHROME_DEVTOOLS_STEP_TIMEOUT
 if ! command -v bash >/dev/null 2>&1; then
-  echo "Interaction capture: skipped — bash not found"
+  echo "Interaction capture: skipped (bash not found)"
 else
 bash /dev/fd/3 3<<'CDT_BASH' </dev/null
 INTERACTION_CAPTURE="${INTERACTION_CAPTURE:-false}"
@@ -179,13 +179,12 @@ cdt() {
 }
 
 if [ "$INTERACTION_CAPTURE" != "true" ]; then
-  echo "Interaction capture: off (workflow.ui_interaction_capture is false)"
+  :
 elif [ -z "${SCREENSHOT_DIR:-}" ] || [ ! -d "$SCREENSHOT_DIR" ]; then
   INTERACTION_STATUS="skipped (no dev server reached)"
-  echo "Interaction capture: skipped — static capture reached no dev server"
 elif [ -z "$CHROME_BIN" ]; then
   INTERACTION_STATUS="skipped (no Chrome binary resolved)"
-  echo "Interaction capture: skipped — no Chrome binary resolved (set CHROME_BIN)"
+  echo "Set CHROME_BIN to an installed Chrome."
 else
   DEV_URL="${DEV_URL:-http://localhost:3000}"
   # npx's folder: outside the project (.npmrc), the user's own (npm puts node_modules/.bin from above it on PATH;
@@ -268,8 +267,8 @@ else
   else
     INTERACTION_STATUS="not captured (driver or capture failure)"
   fi
-  echo "Interaction capture: $INTERACTION_STATUS"
 fi
+echo "Interaction capture: $INTERACTION_STATUS"
 CDT_BASH
 fi
 ```
