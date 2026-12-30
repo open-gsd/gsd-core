@@ -124,6 +124,15 @@ What is disclosed depends on how the lane is reached:
   because each project sets the host. The text also shows the full URL of the
   request. A request path must start with one `/`, and the character after it
   cannot be `/` or `\`. The validator and the run refuse another path.
+  The URL of each request must have the host and port of the configured host.
+  A host that is only a scheme, or has no hostname as a URL, does not. The run
+  refuses that lane, and the consent text says so.
+
+A spawned lane can also have an `http-reachable` probe. That probe sends a
+`GET` request with no plan data to a configured host. The text shows the host key,
+the host and the full URL. The record holds that host, and a run compares it
+before the probe sends a request. For an OpenAI-compatible lane, the text also
+shows the probe request and the models request.
 
 Both forms additionally name the **egress payload classes**, rather than an
 unhelpful "sends data to the tool".

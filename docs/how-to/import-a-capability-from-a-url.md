@@ -86,6 +86,8 @@ If you do not trust the source, do nothing more.
 A capability with no executable surface (for example, only skills and prompt fragments) installs without `--yes`.
 
 After the install, `gsd capability update` can find a version that adds or changes an executable surface. The update then stops and prints the summary. Run it again with `--yes` to accept the change.
+A project update also stops when the consent record of this machine does not cover it.
+It prints each reason before the summary.
 
 ---
 

@@ -125,11 +125,18 @@ Updates are **atomic**: GSD fully fetches and validates the new version before s
 
 The CLI is **non-interactive** — it never stops to ask a question. The new version can add, remove, or change an executable surface of the installed version. The surfaces are hooks, MCP server entries, command modules, reviewer lanes, gate commands, and task content resolvers. Then `gsd capability update <id>` **aborts** and does not swap. It prints the disclosed surface change and tells you to run it again with `--yes`. The current version stays in place. Re-running with `--yes` grants consent for the new surface and completes the swap:
 
+A project update also stops in these cases, with the same surface:
+This machine has no consent record for the installed bundle.
+A reviewer host differs from the consent record, or the record has no host.
+The message gives one sentence for each reason.
+`gsd capability update --all` gives the sentences in `consentReasons` of its JSON result.
+
 ```bash
 gsd capability update <id> --yes
 ```
 
-This re-consent is required every time the surface changes, scoped to the declared executable surface of a specific version, so a changed surface is always a fresh `--yes`. (A version whose executable surface is unchanged updates without `--yes`.)
+This re-consent is required every time the surface changes, scoped to the declared executable surface of a specific version, so a changed surface is always a fresh `--yes`.
+A version with an unchanged surface updates without `--yes` if the consent record covers it.
 
 ### When `engines.gsd` no longer matches
 
