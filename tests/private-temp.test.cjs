@@ -709,17 +709,50 @@ describe('workstream commands when the session pointer is refused', () => {
     assert.equal(cli(['config-get', 'mode', '--default', '-h'], project, tmp).success, false);
   });
 
+  // A help token that a global flag takes as its value, or removes, is not a help call.
+  const HELP_AS_VALUE = [['--pick', '-h'], ['--default', '--raw', '-h'], ['--default', '--pick', 'x', '-h']];
+  /** `state update` with `flags`, in a project with a root STATE.md and one of the workstream `alpha`. */
+  const stateUpdate = (t, mode, flags) => {
+    const { tmp, project, planning } = twoPointers(t, mode);
+    const states = [planning, path.join(planning, 'workstreams', 'alpha')].map((dir) => path.join(dir, 'STATE.md'));
+    for (const file of states) fs.writeFileSync(file, '# State\n\n**Status:** Planning\n');
+    const result = cli(['state', 'update', 'Status', 'Done', ...flags], project, tmp);
+    const [root, alpha] = states.map((file) => fs.readFileSync(file, 'utf8').includes('Done'));
+    return { result, root, alpha };
+  };
+  for (const flags of HELP_AS_VALUE) {
+    test(`state update with ${flags.join(' ')} writes to the workstream of the session`, (t) => {
+      if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+      const { root, alpha } = stateUpdate(t, 0o755, flags);
+      assert.deepEqual({ root, alpha }, { root: false, alpha: true });
+    });
+
+    test(`state update with ${flags.join(' ')} and a refused pointer ends with the pointer error`, (t) => {
+      if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+      const { result, root, alpha } = stateUpdate(t, 0o777, flags);
+      assert.equal(result.success, false);
+      assert.ok(result.error.startsWith('Error: GSD cannot use '), result.error);
+      assert.deepEqual({ root, alpha }, { root: false, alpha: false });
+    });
+  }
+
   /** Run the context monitor at a critical reading in a project whose pointer folder has `mode`. */
-  const criticalMonitor = (t, mode) => {
+  const criticalMonitor = (t, mode, { env = {}, preload } = {}) => {
     const { tmp, project, planning, folder } = twoPointers(t, mode);
     const session = 'ctx-7975-refused';
     fs.writeFileSync(path.join(planning, 'STATE.md'), '# State\n');
     fs.writeFileSync(path.join(tmp, `claude-ctx-${session}.json`), reading());
     const record = path.join(scratch(t), 'spawns.jsonl');
-    const result = runNode(['--require', SPAWN_RECORDER, MONITOR], {
+    const preloads = ['--require', SPAWN_RECORDER];
+    if (preload) {
+      const file = path.join(scratch(t), 'preload.cjs');
+      fs.writeFileSync(file, preload);
+      preloads.push('--require', file);
+    }
+    const result = runNode([...preloads, MONITOR], {
       input: JSON.stringify({ session_id: session, cwd: project, hook_event_name: 'PostToolUse' }),
       cwd: project,
-      env: { ...process.env, ...tmpEnv(tmp), GSD_SESSION_KEY: SESSION, GSD_WORKSTREAM: '', GSD_TEST_SPAWN_RECORD: record },
+      env: { ...process.env, ...tmpEnv(tmp), GSD_SESSION_KEY: SESSION, GSD_WORKSTREAM: '', GSD_TEST_SPAWN_RECORD: record, ...env },
     });
     assert.equal(result.exitCode, 0, result.stderr);
     const warned = JSON.parse(fs.readFileSync(path.join(tmp, 'gsd', `claude-ctx-${session}-warned.json`), 'utf8'));
@@ -742,6 +775,32 @@ describe('workstream commands when the session pointer is refused', () => {
     assert.equal(recorded.length, 1);
     assert.equal(warned.criticalRecorded, true);
     assert.equal(result.stderr, '');
+  });
+
+  test('GSD_WORKSTREAM of spaces is no value: the context monitor still checks the pointer', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const { warned, recorded } = criticalMonitor(t, 0o777, { env: { GSD_WORKSTREAM: '   ' } });
+    assert.deepEqual(recorded, []);
+    assert.equal(warned.criticalRecorded, undefined);
+  });
+
+  test('an error of the check that is no refusal does not stop the record', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const store = JSON.stringify(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'active-workstream-store.cjs'));
+    const preload = `require(${store}).peekActiveWorkstream = () => { throw new Error('other'); };\n`;
+    const { warned, recorded } = criticalMonitor(t, 0o755, { preload });
+    assert.equal(recorded.length, 1);
+    assert.equal(warned.criticalRecorded, true);
+  });
+
+  test('the check of the context monitor does not build the runtime', (t) => {
+    if (POSIX_ONLY) return t.skip(POSIX_ONLY);
+    const builds = path.join(scratch(t), 'builds');
+    const seam = JSON.stringify(path.join(ROOT, 'gsd-core', 'bin', 'ensure-runtime-build.cjs'));
+    const preload = `const seam = require(${seam});\n` +
+      `seam.ensureRuntimeBuild = () => require('node:fs').appendFileSync(${JSON.stringify(builds)}, 'build\\n');\n`;
+    criticalMonitor(t, 0o777, { preload });
+    assert.ok(!fs.existsSync(builds));
   });
 });
 
