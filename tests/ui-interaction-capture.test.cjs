@@ -347,7 +347,6 @@ function runInteractionFence(t, opts = {}) {
     ...fence.slice(0, opener + 1),
     ...(opener < 0 ? [] : strict),
     ...fence.slice(opener + 1, end),
-    'printf "FINAL_STATUS=%s\\n" "$INTERACTION_STATUS"',
     ...fence.slice(end),
     ...(opts.after || []),
     '',
@@ -371,7 +370,9 @@ function runInteractionFence(t, opts = {}) {
   const r = spawnSync(opts.shell || 'bash', [scriptPath],
     { encoding: 'utf8', timeout: FENCE_RUN_TIMEOUT_MS, env, cwd: tmp, input: opts.input });
   const calls = fs.readFileSync(log, 'utf8').split(/\r?\n/).filter(Boolean);
-  const status = (r.stdout.match(/^FINAL_STATUS=(.*)$/m) || [])[1];
+  // The auditor copies the text after the label, so the status is that text of the one printed line.
+  const printed = [...r.stdout.matchAll(/^Interaction capture: (.*?)\r?$/gm)].map((m) => m[1]);
+  const status = printed.length === 1 ? printed[0] : printed;
   const npxStarts = fs.readFileSync(cwdLog, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => {
     const [flag, cwd, manifest] = line.split('|');
     return { flag, cwd, manifest };
@@ -407,7 +408,6 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     const out = runInteractionFence(t, { chrome: true, env: { INTERACTION_CAPTURE: 'true' } });
     assert.deepEqual(out.calls, []);
     assert.equal(out.status, 'skipped (no dev server reached)');
-    assert.match(out.stdout, /reached no dev server/);
   });
 
   const HOST_HAS_FIXED_PATH_CHROME =
@@ -421,7 +421,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     const out = runInteractionFence(t, { chrome: false, env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: dir } });
     assert.deepEqual(out.calls, [], 'no Chrome means the driver is never fetched or started');
     assert.equal(out.status, 'skipped (no Chrome binary resolved)');
-    assert.match(out.stdout, /set CHROME_BIN/);
+    assert.match(out.stdout, /^Set CHROME_BIN [^\n]*\nInteraction capture: /m, 'the remedy has a line of its own');
   });
 
   test('chromeBinOverrideWinsOverDiscovery', (t) => {
@@ -547,7 +547,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
       shell: process.platform === 'win32' ? 'sh' : '/bin/sh',
       env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t) },
     });
-    assert.match(out.stdout, /^Interaction capture: skipped .*bash/m);
+    assert.equal(out.status, 'skipped (bash not found)', out.r.stderr);
     assert.deepEqual(out.calls, []);
   });
 
