@@ -278,7 +278,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
   // or Dimension 7 reports the old value, and the work itself has to sit in a plan that will run.
   test('a ruling that changes finished work goes in a plan that will run, and the finished plan is edited to agree', () => {
     const step4 = span(plannerRevision(), '### Step 4: Make Targeted Updates', /^### Step 5/m).replace(/\s+/g, ' ');
-    assert.match(step4, /\*\*A phase plan that has run:\*\* `gsd_run query phase-plan-index "\$PHASE"` reports it with `has_summary: true`\. It does not run again, so an edit to it changes no code\./);
+    assert.match(step4, /\*\*A phase plan that has run:\*\* `: "\$\{GSD_WS\?\}"; gsd_run query phase-plan-index \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} "\$PHASE"` reports it with `has_summary: true`\. It does not run again, so an edit to it changes no code\./);
     assert.match(step4, /When its built work already follows a ruling, cite the `D-NN` in the task that built it\./);
     assert.match(step4, /When a ruling or an issue changes that work, put the change in a task of a plan that has yet to run \(add one if none is left\), with the plan that ran in its `depends_on`\./);
     assert.match(step4, /Then edit the plan that ran so the two agree: in its `must_haves` and its tasks' `<action>`, `<verify>` and `<done>`, replace the old outcome with the ruled one, and name the `D-NN` and the task that makes the change\./);
@@ -306,7 +306,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     assert.match(resolve(), /in the template's bullet form `- \*\*D-NN:\*\* <ruling>`/);
     // Step 6 does not run when the re-spawn returns another conflict and the loop escalates, so the
     // recorded answer is committed where it is written.
-    assert.match(resolve(), /commit CONTEXT\.md at once \(`gsd_run query commit "docs\(\{phase\}\): record research rulings" --files \{context_path\}`\): the planner's Step 6 commit does not run when the loop escalates/);
+    assert.match(resolve(), /commit CONTEXT\.md at once \(`: "\$\{GSD_WS\?\}"; gsd_run query commit \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} "docs\(\{phase\}\): record research rulings" --files \{context_path\}`; `GSD_WS` is the `--ws <name>` this workflow parsed, `""` for the root\): the planner's Step 6 commit does not run when the loop escalates/);
     assert.match(resolve(), /The re-spawned planner cites it in RESEARCH\.md and in the `<action>` of the task that implements it/);
     assert.match(resolve(), /record each answer under the checker's CONTEXT\.md `<decisions>`, outside Claude's Discretion, as the next unused `D-NN`/);
     assert.match(resolve(), /`\/gsd:discuss-phase \{phase\} \$\{GSD_WS\}` or `\/gsd:plan-phase \{phase\} --research \$\{GSD_WS\}`/, 'leaving the loop stays open to the user, in the same workstream');
@@ -335,7 +335,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     // The close fence runs only when CONVERGENCE_ENABLED is "true", and nothing persists across fences, so the
     // export list it states must name it, or the close silently does nothing and the line stays open.
     const close = read('gsd-core/workflows/plan-phase.md').replace(/\s+/g, ' ');
-    assert.match(close, /close its record — nothing persists across fences, so export `REVIEWS_FILE`, `CONVERGENCE_ENABLED`, the `CONFLICT_DIMENSION`\/`CONFLICT_PLAN` that opened it, and `CONFLICT_RESOLUTION`/);
+    assert.match(close, /close its record — nothing persists across fences, so export `REVIEWS_FILE`, `CONVERGENCE_ENABLED` and the `CONFLICT_DIMENSION`\/`CONFLICT_PLAN` that opened it\. Set `CONFLICT_RESOLUTION`/);
   });
 
   // A re-spawn under --auto can only return the same conflict, and the cap gate has no --auto choice of its
@@ -369,7 +369,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     assert.match(chain, /Skill\(skill="gsd-plan-phase", args="\$\{PHASE\} --auto/);
     // An inline autonomous run asks at a research stop as it asks at every blocker.
     assert.match(read('gsd-core/workflows/autonomous.md'), /When any phase operation fails or a blocker is detected, present 3 options via AskUserQuestion/);
-    assert.match(read('gsd-core/workflows/discuss-phase-assumptions/steps/auto-advance-dispatch.md'), /Skill\(skill="gsd-plan-phase", args="\$\{PHASE\} --auto"\)/);
+    assert.match(read('gsd-core/workflows/discuss-phase-assumptions/steps/auto-advance-dispatch.md'), /Skill\(skill="gsd-plan-phase", args="\$\{PHASE\} --auto\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)/);
     assert.match(read('gsd-core/workflows/transition.md'), /\/gsd:plan-phase \[X\+1\] --auto/);
     const auto = read('gsd-core/workflows/autonomous.md');
     const withGapStep = `${auto}\n${read('gsd-core/workflows/autonomous/steps/gap-closure.md')}`;
@@ -452,22 +452,23 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     const mgr = read('gsd-core/workflows/manager.md').replace(/\s+/g, ' ');
     assert.match(mgr, /Symbols: `✓` done, `◆` active, `○` pending, `·` queued, `⚠` research ruling needed\./);
     // discuss-phase chains into plan-phase with --auto, so both discuss calls read the stop.
-    const discuss = 'Skill(skill="gsd-discuss-phase", args="{PHASE_NUM} {manager_flags.discuss}") ``` After discuss completes, if it printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), handle it as step 5 does; otherwise loop back to dashboard step.';
+    const ws = '${GSD_WS:+ ${GSD_WS}}'; // #7110: the workstream suffix every manager call carries
+    const discuss = 'Skill(skill="gsd-discuss-phase", args="{PHASE_NUM} {manager_flags.discuss}${GSD_WS:+ ${GSD_WS}}") ``` After discuss completes, if it printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), handle it as step 5 does; otherwise loop back to dashboard step.';
     assert.ok(mgr.includes(`Inline discuss: \`\`\` ${discuss}`), 'compound inline discuss');
     assert.ok(mgr.includes(`Run inline with any configured flags: \`\`\` ${discuss}`), 'Discuss Phase N');
-    assert.ok(mgr.includes('run `Skill(skill="gsd-verify-work", args="{PHASE_NUM}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does.'), 'inline verification');
-    assert.ok(mgr.includes('- "Verify work": `Skill(skill="gsd-verify-work")`. If it printed `PLANNING STOPPED`, handle it as step 5 does, {N} being the phase it verified. Then loop to dashboard.'), 'the all-complete menu');
+    assert.ok(mgr.includes('run `Skill(skill="gsd-verify-work", args="{PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does.'), 'inline verification');
+    assert.ok(mgr.includes('- "Verify work": `Skill(skill="gsd-verify-work", args="${GSD_WS}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does, {N} being the phase it verified. Then loop to dashboard.'), 'the all-complete menu');
     assert.match(mgr, /- A phase in this session's `RESEARCH_STOPPED` list \(step 5\) → `✓ ⚠ ·` `⚠ Research ruling needed`, whatever its disk_status; drop its execute recommendation from `recommended_actions`, since its plans failed the research gate/);
-    assert.match(mgr, /Skill\(skill="gsd-plan-phase", args="\{N\} --auto \{manager_flags\.plan\}"\) ``` Display while it runs: ``` ◆ Planning Phase \{N\}[^`]*``` If it printed `PLANNING STOPPED`, handle it as step 5 does; otherwise loop back to dashboard step\./);
+    assert.match(mgr, /Skill\(skill="gsd-plan-phase", args="\{N\} --auto \{manager_flags\.plan\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\) ``` Display while it runs: ``` ◆ Planning Phase \{N\}[^`]*``` If it printed `PLANNING STOPPED`, handle it as step 5 does; otherwise loop back to dashboard step\./);
     const bg = span(read('gsd-core/workflows/manager.md'), '<step name="background_completion">', /<\/step>/).replace(/\s+/g, ' ');
     const stop = bg.indexOf('**If a plan-phase result carries `PLANNING STOPPED`**');
     assert.ok(stop !== -1 && stop < bg.indexOf('Display a brief notification'), 'the stop is read before the success notification');
     assert.match(bg, /- "Leave it": the phase keeps its `⚠` status\. If the chosen run ran plan-phase and it ended without printing `PLANNING STOPPED`, remove \{N\} from `RESEARCH_STOPPED`\. Then loop back to dashboard step\. 1\. Read the result message/, 'the stop clause ends at the dashboard, never in the success notification');
-    const retry = 'Skill(skill="gsd-execute-phase", args="{N}")` if the failed action was execution. If the plan run printed `PLANNING STOPPED`, handle it as this step\'s stop clause does; otherwise loop to dashboard after.';
-    assert.ok(bg.includes(`"Run this phase inline instead": Dispatch the same action inline via the appropriate Skill — use \`Skill(skill="gsd-plan-phase", args="{N}")\` if the failed action was planning, or \`${retry}`), 'permission-error retry');
-    assert.ok(bg.includes(`"Run inline instead": Dispatch the action inline via the appropriate Skill — use \`Skill(skill="gsd-plan-phase", args="{N}")\` if the failed action was planning, or \`${retry}`), 'other-error retry');
+    const retry = 'Skill(skill="gsd-execute-phase", args="{N}${GSD_WS:+ ${GSD_WS}}")` if the failed action was execution. If the plan run printed `PLANNING STOPPED`, handle it as this step\'s stop clause does; otherwise loop to dashboard after.';
+    assert.ok(bg.includes(`"Run this phase inline instead": Dispatch the same action inline via the appropriate Skill — use \`Skill(skill="gsd-plan-phase", args="{N}${ws}")\` if the failed action was planning, or \`${retry}`), 'permission-error retry');
+    assert.ok(bg.includes(`"Run inline instead": Dispatch the action inline via the appropriate Skill — use \`Skill(skill="gsd-plan-phase", args="{N}${ws}")\` if the failed action was planning, or \`${retry}`), 'other-error retry');
     assert.match(bg, /add \{N\} to `RESEARCH_STOPPED`\. Its plans stay on disk but are not ready to execute\./);
-    assert.match(bg, /"Plan inline now": `Skill\(skill="gsd-plan-phase", args="\{N\} \{manager_flags\.plan\}"\)` with any `--auto` removed from the flags, so plan-phase asks each question\. - "Discuss the phase": `Skill\(skill="gsd-discuss-phase", args="\{N\}"\)`\./);
+    assert.match(bg, /"Plan inline now": `Skill\(skill="gsd-plan-phase", args="\{N\} \{manager_flags\.plan\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)` with any `--auto` removed from the flags, so plan-phase asks each question\. - "Discuss the phase": `Skill\(skill="gsd-discuss-phase", args="\{N\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)`\./);
   });
 
   // transition's mode: yolo hand-off runs plan-phase with --auto, so a research question stops that run. The chain
@@ -670,7 +671,7 @@ describe('verify-work\'s gap-closure checker and import\'s both run Dimension 11
     assert.ok(route > step.indexOf('**If the planner returns `## REVISION_CONFLICT`:**'), 'the route sits in the conflict handler');
     assert.ok(route < step.indexOf('**On any other return**'), 'and before the checker re-spawn');
     const flat = detail().replace(/\s+/g, ' ');
-    assert.match(flat, /its `\{context_path\}` is the `context_path` that `gsd_run query init\.phase-op \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} "\{phase\}"` returns/);
+    assert.match(flat, /its `\{context_path\}` is the `context_path` that `: "\$\{GSD_WS\?\}"; gsd_run query init\.phase-op \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} "\{phase\}"` returns/);
     assert.match(flat, /If the user leaves the loop instead, name the command, leave the fix plans on disk, print `PLANNING STOPPED: research questions need a user ruling` and stop before `present_ready`: `\/gsd:manager` and the `\/gsd:progress --next --auto` chain read that line and do not execute the fix plans\./);
   });
 
@@ -696,7 +697,7 @@ describe('verify-work\'s gap-closure checker and import\'s both run Dimension 11
     assert.match(step, /cite it on that question in the phase's RESEARCH\.md as `RESOLVED \(D-NN\): <ruling>` \(Dimension 11 reads the citation there\), and commit both files at once/);
     // The commit names the files init.phase-op resolved: a path built as {NN}-RESEARCH.md skips an unnumbered
     // RESEARCH.md, and query commit still reports committed: true, leaving the citation out of the commit.
-    assert.match(step, /at the `context_path` and `research_path` a fresh `gsd_run query init\.phase-op [^`]*"\{NN\}"` returns \(either file may be unnumbered\): `gsd_run query commit "docs\(\{NN\}\): record research rulings" --files "\$context_path" "\$research_path"`/);
+    assert.match(step, /at the `context_path` and `research_path` a fresh `: "\$\{GSD_WS\?\}"; gsd_run query init\.phase-op [^`]*'\{NN\}'` returns \(either file may be unnumbered\): `: "\$\{GSD_WS\?\}"; gsd_run query commit 'docs\(\{NN\}\): record research rulings' --files '\{context_path\}' '\{research_path\}' \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}`/);
     assert.doesNotMatch(step, /\{NN\}-(CONTEXT|RESEARCH)\.md/);
     assert.match(step, /With no CONTEXT\.md, the user runs `\/gsd:discuss-phase \{NN\} \$\{GSD_WS\}` first\. Then re-run this step/);
   });
@@ -964,7 +965,7 @@ describe('plan-phase binds the Conflict Return protocol and adds no rule of its 
     "- Record channel: `$REVIEWS_FILE`'s `## Plan-Revision Conflicts` section. plan-phase wrote the line, so plan-phase closes it; leaving the loop: close (fence below), then stop.",
     '- After re-spawning, return to this step, not the checker.',
     '- Escalates via the iteration cap on repeated `required_property`, and on the THIRD conflict return of this loop whatever property it names.',
-    '- Sanitize-then-insert is real shell; fields reach `awk` via `ENVIRON`, never `-v` (decodes literal `\\n` as a real newline). Export the row\'s `CONFLICT_DIMENSION/_PLAN/_PROPERTY/_CONSTRAINT/_ALTERNATIVES`, then run:',
+    '- Sanitize-then-insert is real shell; fields reach `awk` via `ENVIRON`, never `-v` (decodes literal `\\n` as a real newline). Set `CONFLICT_DIMENSION`, `CONFLICT_PLAN`, `CONFLICT_PROPERTY`, `CONFLICT_CONSTRAINT` and `CONFLICT_ALTERNATIVES` from the row, each single-quoted and each `\'` in it written `\'\\\'\'`, then run:',
   ];
   const HEAD = '**If the planner returns `## REVISION_CONFLICT`:** follow the shared Conflict Return protocol in `gsd-core/references/revision-loop.md`, with this workflow\'s bindings:';
   // The block ends at the next planner-return paragraph (`## PLANNING INCONCLUSIVE`, #6135) or at the revised-plans one.

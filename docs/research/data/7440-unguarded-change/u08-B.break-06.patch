@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/__main__.py b/src/unifi_scanner/__main__.py
+index bc762b3..eb0e329 100644
+--- a/src/unifi_scanner/__main__.py
++++ b/src/unifi_scanner/__main__.py
+@@ -324,7 +324,7 @@ def run_report_job() -> None:
+ 
+                 raw_ips_events = client.get_ips_events(
+                     site=site,
+-                    start=start_ms,
++                    start=None,
+                     end=end_ms,
+                 )
+ 

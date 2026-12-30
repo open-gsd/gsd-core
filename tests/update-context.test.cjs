@@ -334,3 +334,39 @@ describe('resolveUpdateContext: parity with the old inline bash (adversarial-rev
     assert.ok(sameDir(r.gsdDir, `${HOME}/.claude`), `gsdDir was ${r.gsdDir}`);
   });
 });
+
+describe('resolveUpdateContext: OPENCODE_CONFIG (#7019)', () => {
+  const env = { OPENCODE_CONFIG: '/run/1/opencode.json', XDG_CONFIG_HOME: '/xdg' };
+
+  test('an XDG install is found while OPENCODE_CONFIG is set', () => {
+    const fs = fakeFs({ [ver('/xdg/opencode')]: '1.40.0\n', [marker('/xdg/opencode')]: 'x' });
+    const r = resolveUpdateContext({ home: HOME, cwd: CWD, env, fs });
+    assert.ok(sameDir(r.gsdDir, '/xdg/opencode'), `gsdDir was ${r.gsdDir}`);
+  });
+
+  test('an install placed beside the OPENCODE_CONFIG file is still found', () => {
+    const fs = fakeFs({ [ver('/run/1')]: '1.39.0\n', [marker('/run/1')]: 'x' });
+    const r = resolveUpdateContext({ home: HOME, cwd: CWD, env, fs });
+    assert.ok(sameDir(r.gsdDir, '/run/1'), `gsdDir was ${r.gsdDir}`);
+  });
+
+  const noXdg = { OPENCODE_CONFIG: '/run/1/opencode.json' };
+  const real = `${HOME}/.config/opencode`;
+
+  test('~/.config/opencode wins over the folder beside the OPENCODE_CONFIG file', () => {
+    const fs = fakeFs({
+      [ver('/run/1')]: '1.39.0\n', [marker('/run/1')]: 'x',
+      [ver(real)]: '1.50.0\n', [marker(real)]: 'x',
+    });
+    const r = resolveUpdateContext({ home: HOME, cwd: CWD, env: noXdg, fs });
+    assert.equal(r.installedVersion, '1.50.0');
+    assert.ok(sameDir(r.gsdDir, real), `gsdDir was ${r.gsdDir}`);
+  });
+
+  test('only the old install, XDG unset: still found', () => {
+    const fs = fakeFs({ [ver('/run/1')]: '1.39.0\n', [marker('/run/1')]: 'x' });
+    const r = resolveUpdateContext({ home: HOME, cwd: CWD, env: noXdg, fs });
+    assert.equal(r.installedVersion, '1.39.0');
+    assert.ok(sameDir(r.gsdDir, '/run/1'), `gsdDir was ${r.gsdDir}`);
+  });
+});

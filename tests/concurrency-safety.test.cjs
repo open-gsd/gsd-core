@@ -587,6 +587,12 @@ must_haves:
       path.join(tmpDir, '.planning', 'STATE.md'),
       `# Project State\n\n**Current Phase:** 01\n**Current Plan:** 1\n**Total Plans in Phase:** 3\n`
     );
+    // #7460 promise 1: the position comes from the plan files; plan 1 of 3 is finished.
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-one');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    for (const file of ['01-01-PLAN.md', '01-02-PLAN.md', '01-03-PLAN.md', '01-01-SUMMARY.md']) {
+      fs.writeFileSync(path.join(phaseDir, file), '# plan\n');
+    }
 
     const result = runGsdTools('state advance-plan', tmpDir);
     assert.ok(result.success, `Command failed: ${result.error}`);

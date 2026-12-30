@@ -2496,9 +2496,10 @@ describe('#4623: parseFingerprintFileArgs — every --files form the issue tried
     assert.deepEqual(parseFingerprintFileArgs(['--files', 'a.rb', '--files', 'b.rb']), { files: ['a.rb', 'b.rb'] });
   });
 
-  test('forms mix freely, in order', () => {
+  // Covered files are a set (the digest canonicalizes them): the words come first, then the --files values.
+  test('forms mix freely', () => {
     assert.deepEqual(parseFingerprintFileArgs(['x', '--files', 'a,b', 'y', '--files=c']), {
-      files: ['x', 'a', 'b', 'y', 'c'],
+      files: ['x', 'y', 'a', 'b', 'c'],
     });
   });
 
@@ -3514,11 +3515,15 @@ describe('#4894 --project-dir reaches verification root resolution', () => {
   // drop the flag on this path.
   test('criterion 5: --project-dir reaches verification through the MCP server (gsd_invoke_command)', () => {
     const { handleMessage } = require('../gsd-core/bin/lib/mcp-server.cjs');
-    const invoke = (family, subcommand, args) => handleMessage(
+    // #7949: the project's `.planning` is a link to a store outside it, so the server configuration names the store.
+    const invoke = (family, subcommand, args, ctx = { cwd: base, planningStore: store }) => handleMessage(
       { jsonrpc: '2.0', id: 1, method: 'tools/call',
         params: { name: 'gsd_invoke_command', arguments: { family, subcommand, args } } },
-      { cwd: base },
+      ctx,
     ).result;
+
+    const unnamed = invoke('verification', 'fingerprint', [realPhaseDir, 'src/a.txt', '--project-dir', proj], { cwd: base });
+    assert.match(unnamed.content[0].text, /GSD_MCP_PLANNING_STORE/, 'the linked store of the named folder needs the setting');
 
     const reference = referenceDigest();
     const fp = invoke('verification', 'fingerprint', [realPhaseDir, 'src/a.txt', '--project-dir', proj]);
@@ -6333,7 +6338,7 @@ describe('#6096: parseAllSummarizedFacts', () => {
   });
 
   test('anything malformed is an error, never ignored', () => {
-    assert.match(parseAllSummarizedFacts(['--bogus']).error, /unknown option/);
+    assert.match(parseAllSummarizedFacts(['--bogus']).error, /unknown flag "--bogus"/);
     assert.match(parseAllSummarizedFacts(['--phase-marked']).error, /needs a value/);
     assert.match(parseAllSummarizedFacts(['--phase-marked', '--filter-active']).error, /needs a value/);
     assert.match(parseAllSummarizedFacts(['--plan-index']).error, /needs a value/);

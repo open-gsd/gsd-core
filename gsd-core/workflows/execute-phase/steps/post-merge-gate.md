@@ -16,15 +16,18 @@ runs, so change `workflow.use_worktrees` between phases, not during one. The dec
 reads an executor's SUMMARY. Each block below makes it for itself and prints a
 skip line naming the reason, so run both blocks as written.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 **Step A — Build gate:**
 
 ```bash
 _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
+: "${GSD_WS?}"
 # #5822: workflow.post_merge_gate=on_merge skips the whole gate, #6511's dependency install included, when
 # workflow.use_worktrees reads false (read the way execute-phase reads it) and HEAD^2 does not resolve.
 # post_merge_gate is read as JSON (no --raw), so a hand-edited array or a value with a trailing newline is not "on_merge".
-POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always 2>/dev/null || echo '"always"')
-GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")
+POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo '"always"')
+GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 if [ "$POST_MERGE_GATE_JSON" = '"on_merge"' ] && [ "$GATE_USE_WORKTREES" = "false" ] && ! git rev-parse -q --verify HEAD^2 >/dev/null 2>&1; then
   BUILD_EXIT=0
   echo "○ Post-merge build gate skipped (workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD^2 does not resolve"
@@ -56,10 +59,10 @@ if [ -n "$PRE_MERGE_HEAD" ] && [ -f package.json ] && git rev-parse --verify --q
   fi
 fi
 # gsd-handoff:end dependency-reconcile
-# Resolve build command: project config > Xcode > Makefile > language sniff
-BUILD_CMD=$(gsd_run query config-get workflow.build_command --default "" --raw 2>/dev/null || true)
+# Resolve build command: configured command > Xcode > Makefile > language sniff
+BUILD_CMD=$(gsd_run query config-get workflow.build_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
 if [ -z "$BUILD_CMD" ]; then
-  XCODEPROJ=$(find . -maxdepth 2 -name "*.xcodeproj" -not -path "*/node_modules/*" 2>/dev/null | head -1)
+  XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
   if [ -n "$XCODEPROJ" ]; then
     # Xcode project: get first scheme from xcodebuild -list -json
     XCODE_SCHEME=$(xcodebuild -list -json -project "$XCODEPROJ" 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('project',{}).get('schemes',[None])[0] or '')" 2>/dev/null || true)
@@ -100,7 +103,7 @@ if [ -z "$BUILD_CMD" ]; then
   elif [ -f "go.mod" ]; then
     BUILD_CMD="go build ./..."
   elif [ -f "pyproject.toml" ] || [ -f "requirements.txt" ]; then
-    BUILD_CMD="python -m py_compile $(find . -name '*.py' -not -path './.planning/*' -not -path './node_modules/*' | head -20 | tr '\n' ' ')"
+    BUILD_CMD="python -m py_compile $(git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -z -e '' -- ':(glob)**/*.py' ':(exclude,glob).planning/**' ':(exclude,glob)node_modules/**' 2>/dev/null | tr '\0' '\n' | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done | sed 's|^|./|' | head -20 | sed "s/'/'\\\\''/g; s/.*/'&'/" | tr '\n' ' ')"
   elif [ -f "package.json" ] && grep -q '"build"' package.json; then
     # #5346: the project's own package manager (packageManager field, then lockfile), npm if unresolved.
     BUILD_CMD=$(gsd_run query resolve-package-manager build --cwd . 2>/dev/null || echo "npm run build")
@@ -137,7 +140,7 @@ fi # #5822 post_merge_gate
 
 **If the dependency install failed (`✗ Post-merge dependency install failed`):** the block above recorded it in the wave-failure handoff file and skipped the build and test gates. Present the install output as its own failure — a lockfile or registry problem, not a code failure — and offer "Fix now" or "Continue" (same as step 5.8); do not present build or test output.
 
-**If `BUILD_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Build gate passed` → proceed to Test gate. (When the dependency install failed, the block printed `⚠ Post-merge build gate skipped` instead and no build ran: that is not a pass — the install failure above is the result.)
+**If `BUILD_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Build gate passed` → proceed to Test gate. (When the dependency install failed, the block printed `⚠ Post-merge build gate skipped` instead and no build ran: that is not a pass — the install failure above is the result. Nor is it a pass when the block printed `skipping build gate` or `skipping the Xcode build gate`.)
 
 **If `BUILD_EXIT` is 124 (timeout):** Log warning, treat as non-blocking, continue to Test gate.
 
@@ -146,17 +149,19 @@ fi # #5822 post_merge_gate
 **Step B — Test gate:**
 
 ```bash
+: "${GSD_WS?}"
 # #5822: Step A's check, made again here on a fresh read of both keys rather than read from a variable Step A set.
-POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always 2>/dev/null || echo '"always"')
-GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")
+POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo '"always"')
+GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 if [ "$POST_MERGE_GATE_JSON" = '"on_merge"' ] && [ "$GATE_USE_WORKTREES" = "false" ] && ! git rev-parse -q --verify HEAD^2 >/dev/null 2>&1; then
   TEST_EXIT=0
   echo "○ Post-merge test gate skipped (workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD^2 does not resolve"
 else
-# Resolve test command: project config > Xcode > Makefile > language sniff
-TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw 2>/dev/null || true)
+# Resolve test command: configured command > Xcode > Makefile > language sniff
+TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
+TEST_SKIP_REASON=""  # #7190: set by an arm with nothing to run; a skip is never reported as a pass
 if [ -z "$TEST_CMD" ]; then
-  XCODEPROJ=$(find . -maxdepth 2 -name "*.xcodeproj" -not -path "*/node_modules/*" 2>/dev/null | head -1)
+  XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
   if [ -n "$XCODEPROJ" ]; then
     # Xcode project: reuse scheme + simulator resolved above (or re-detect)
     if [ -z "${XCODE_SCHEME:-}" ]; then
@@ -170,6 +175,7 @@ if [ -z "$TEST_CMD" ]; then
     if [ -z "$XCODE_SIM" ]; then
       echo "⚠ No available iOS Simulator found — skipping the Xcode test gate. Set workflow.test_command to run it anyway."
       TEST_CMD=""
+      TEST_SKIP_REASON="no available iOS Simulator"
       XCODEPROJ=""
     else
       XCODE_DEST="id=$XCODE_SIM"
@@ -196,7 +202,7 @@ if [ -z "$TEST_CMD" ]; then
   elif [ -f "pyproject.toml" ] || [ -f "requirements.txt" ]; then
     TEST_CMD="python -m pytest -x -q --tb=short 2>&1 || uv run python -m pytest -x -q --tb=short"
   else
-    TEST_CMD="true"
+    TEST_SKIP_REASON="no test runner detected"
     echo "⚠ No test runner detected — skipping post-merge test gate"
   fi
 fi
@@ -204,13 +210,15 @@ fi
 # same shared normalize-test-command helper the regression gate uses, then bound
 # with the configured timeout so a watch-mode runner cannot hang the gate.
 TEST_CMD=$(gsd_run query normalize-test-command "$TEST_CMD" --cwd . 2>/dev/null || echo "$TEST_CMD")
-TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --raw 2>/dev/null || echo "600")
+TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "600")
 # gsd-handoff:begin test-gate-run
 _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "${TMPDIR:-/tmp}/gsd-$(pwd | cksum | cut -d' ' -f1)"; } )/gsd-handoff"
 TEST_EXIT=0
 if [ -f "$_GSD_HANDOFF/install-failed" ]; then
   # The dependency install failed (already tallied): running the tests would only describe the environment (#6511).
   echo "⚠ Post-merge test gate skipped — the dependency install failed (see above)"
+elif [ -n "${TEST_SKIP_REASON:-}" ]; then
+  echo "○ Post-merge test gate skipped (${TEST_SKIP_REASON})"
 else
   gsd_run run-with-timeout "$TEST_GATE_TIMEOUT" -- bash -c "$TEST_CMD" 2>&1
   TEST_EXIT=$?
@@ -232,7 +240,7 @@ fi # #5822 post_merge_gate
 
 **If the block printed the `○` skip line:** report the test gate as skipped, not passed. `TEST_EXIT` is 0, no tests ran, and nothing was recorded in the wave-failure handoff file → continue to orchestrator tracking update.
 
-**If `TEST_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Post-merge test gate: {N} tests passed — no cross-plan conflicts` → continue to orchestrator tracking update.
+**If `TEST_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Post-merge test gate: {N} tests passed — no cross-plan conflicts` → continue to orchestrator tracking update. (The dependency-install skip line is not a pass either.)
 
 **If `TEST_EXIT` is 124 (timeout):** The runner did not exit within the budget — surface the printed message clearly (watch/dev mode is the likely cause; #1857). Treated as non-blocking (a genuinely long suite may just need a larger `workflow.test_gate_timeout`), but it is NEVER silently ignored — the watch-mode cause is named so the user can fix it (one-shot command / `workflow.test_command` / larger timeout).
 

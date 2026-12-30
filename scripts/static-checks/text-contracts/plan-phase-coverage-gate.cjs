@@ -13,6 +13,8 @@
 // plan path printed to stderr when frontmatter.get answers with an error, and the exact-match rule of step 2.
 
 const PLAN = 'gsd-core/workflows/plan-phase.md';
+// #7290: the gate lives in a step file that plan-phase.md loads at step 13.
+const STEP = 'gsd-core/workflows/plan-phase/steps/requirements-coverage-gate.md';
 
 module.exports = {
   id: 'plan-phase-coverage-gate',
@@ -20,6 +22,9 @@ module.exports = {
   check(ctx) {
     ctx.doc(PLAN)
       .slice('## 13. Requirements Coverage Gate', '## 13a.')
+      .has('plan-phase/steps/requirements-coverage-gate.md` (sets `PLAN_REQS`); if it exits 1, surface the error and stop', 'step 13 must load the gate and stop when it could not read the plans');
+    ctx.doc(STEP)
+      .slice('## 13. Requirements Coverage Gate')
       .has('**Skip if:** `phase_req_ids` is null or TBD', 'step 13 must still skip a phase with no mapped requirements')
       .has('gsd_run query phase.list-plans', 'step 13 must read the live plan set from phase.list-plans (scanPhasePlans owns it)')
       .has(/gsd_run query frontmatter\.get "[^"\n]{1,80}" --field requirements/, "step 13 must read each plan's `requirements` field through frontmatter.get")
@@ -34,6 +39,8 @@ module.exports = {
       .lacks('requirements_addressed', 'step 13 must not read a field the plan format does not have')
       .lacks(/\bgrep\b/, "step 13 must not grep plan files' raw lines")
       .lacks('*-PLAN.md', 'step 13 must not glob root plan files (the live plan set comes from phase.list-plans)')
-      .has('only if it equals a `PLAN_REQS` line exactly', 'step 2 must count a requirement as covered only on an exact line match');
+      .has('only if it equals a `PLAN_REQS` line exactly', 'step 2 must count a requirement as covered only on an exact line match')
+      // #7290: step 14 would skip 13a-13e (decision coverage, STATE.md, ROADMAP, commit, post-planning gates).
+      .has('→ Proceed to step 13a.', 'a fully covered phase must go on with step 13a');
   },
 };

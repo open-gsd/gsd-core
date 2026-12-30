@@ -24,7 +24,6 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
 
 const {
   createTempDir,
@@ -33,7 +32,7 @@ const {
   TOOLS_PATH,
   TEST_ENV_BASE,
 } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runSeamAsync, assertSeamExit } = require('./helpers/process-seam.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const brokenWindowsLib = require('../gsd-core/bin/lib/broken-windows.cjs');
@@ -1823,27 +1822,17 @@ describe('#3780: parallel writers serialize on the ledger lock', () => {
 
   /**
    * The sync process seam cannot interleave two writers in one thread, and a
-   * concurrency regression needs genuinely concurrent children. Async spawn,
-   * bounded by the CLI-probe class timeout, env built exactly the way
+   * concurrency regression needs genuinely concurrent children. The async seam
+   * waits for the child's exit and sets no time limit (#7298: a 15 s kill timer
+   * ended the writers on a slow Windows runner). Env built exactly the way
    * runGsdTools builds it (process env + TEST_ENV_BASE).
    */
   function spawnAppend(tmp, description) {
-    return new Promise((resolve) => {
-      const child = spawn(
-        process.execPath,
-        [TOOLS_PATH, 'windows', 'append', '--kind', 'todo', '--phase', '1', '--description', description],
-        { cwd: tmp, env: { ...process.env, ...TEST_ENV_BASE } },
-      );
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (d) => { stdout += d; });
-      child.stderr.on('data', (d) => { stderr += d; });
-      const timer = setTimeout(() => child.kill('SIGKILL'), PROBE_TIMEOUT_MS);
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        resolve({ code, stdout, stderr });
-      });
-    });
+    return runSeamAsync(
+      process.execPath,
+      [TOOLS_PATH, 'windows', 'append', '--kind', 'todo', '--phase', '1', '--description', description],
+      { cwd: tmp, env: { ...process.env, ...TEST_ENV_BASE } },
+    );
   }
 
   function readEntries(tmp) {
@@ -1867,8 +1856,8 @@ describe('#3780: parallel writers serialize on the ledger lock', () => {
       spawnAppend(tmp, 'writer-B'),
     ]);
 
-    assert.equal(a.code, 0, `writer-A must exit 0, stderr: ${a.stderr}`);
-    assert.equal(b.code, 0, `writer-B must exit 0, stderr: ${b.stderr}`);
+    assertSeamExit(assert, a, 0, 'writer-A');
+    assertSeamExit(assert, b, 0, 'writer-B');
     assert.equal(JSON.parse(a.stdout).ok, true, 'writer-A must observe success');
     assert.equal(JSON.parse(b.stdout).ok, true, 'writer-B must observe success');
 
@@ -1880,6 +1869,19 @@ describe('#3780: parallel writers serialize on the ledger lock', () => {
       ['writer-A', 'writer-B'],
       'neither description may be lost',
     );
+  });
+
+  test('a writer that is killed fails the exit check with its name, how it ended and its stderr (#7298)', async () => {
+    const killed = await runSeamAsync(process.execPath, [
+      '-e', "require('node:fs').writeSync(2, 'last words'); process.kill(process.pid, 'SIGKILL')",
+    ]);
+    // Windows has no signals: a process that kills itself there ends with exit code 1.
+    assert.throws(() => assertSeamExit(assert, killed, 0, 'writer-A'), (err) => {
+      assert.match(err.message, /signal=SIGKILL|exitCode=1 /);
+      assert.match(err.message, /writer-A/);
+      assert.match(err.message, /last words/);
+      return true;
+    });
   });
 
   test('append refuses typed while another writer holds the ledger lock, and proceeds after release', (t) => {

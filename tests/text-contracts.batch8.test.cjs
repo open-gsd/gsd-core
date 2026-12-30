@@ -50,6 +50,13 @@ const yamlEdit = (edit) => (text) => {
   edit(workflow);
   return yaml.dump(workflow, { lineWidth: -1 });
 };
+const DEPENDABOT = '.github/workflows/dependabot-auto-merge.yml';
+const REVIEW_EVENT = '.github/workflows/reviewed-or-maintainer-review-event.yml';
+const RERUN = '.github/workflows/reviewed-or-maintainer-rerun.yml';
+const armingStep = (wf) => wf.jobs['auto-merge'].steps.find((step) => String(step.run).includes('gh pr merge --auto'));
+const stepRunning = (wf, text) => wf.jobs['auto-merge'].steps.find((step) => String(step.run).includes(text));
+const onlyJob = (wf) => Object.values(wf.jobs)[0];
+const checkoutOf = (wf) => onlyJob(wf).steps.find((step) => String(step.uses).startsWith('actions/checkout@'));
 
 describe('the batch 8 contracts hold on the real files, and fail when a contracted phrase goes', () => {
   // The files each contract reads, copied into a temporary root so one phrase can be removed.
@@ -59,9 +66,12 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     '.github/rulesets/release-branches.json',
     '.github/rulesets/tag-immutability.json',
     '.github/workflows/changeset-required.yml',
+    '.github/workflows/ci-timeout-report.yml',
     '.github/workflows/dependabot-auto-merge.yml',
     '.github/workflows/docs-required.yml',
     '.github/workflows/release.yml',
+    '.github/workflows/reviewed-or-maintainer-rerun.yml',
+    '.github/workflows/reviewed-or-maintainer-review-event.yml',
     '.github/workflows/reviewed-or-maintainer.yml',
     '.github/workflows/test.yml',
     'CONTEXT.md',
@@ -178,6 +188,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     'gsd-core/workflows/diagnose-issues.md',
     'gsd-core/workflows/discuss-phase.md',
     'gsd-core/workflows/execute-phase.md',
+    'gsd-core/workflows/execute-phase/steps/human-needed-uat.md',
     'gsd-core/workflows/execute-phase/steps/pre-execute-gate-hooks.md',
     'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md',
     'gsd-core/workflows/execute-phase/steps/wave-post-gate-hooks.md',
@@ -189,6 +200,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     'gsd-core/workflows/pause-work.md',
     'gsd-core/workflows/plan-phase.md',
     'gsd-core/workflows/plan-phase/steps/auto-advance-check.md',
+    'gsd-core/workflows/plan-phase/steps/plan-post-gates.md',
     'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md',
     'gsd-core/workflows/progress.md',
     'gsd-core/workflows/quick.md',
@@ -273,11 +285,122 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         ['the auto-merge command gone from the dependabot workflow (#5136)', '.github/workflows/dependabot-auto-merge.yml',
           swap('gh pr merge --auto --squash "$PR_URL"', 'gh pr merge --squash "$PR_URL"'), 'workflow-token-permissions', /dependabot-auto-merge\.yml must enable auto-merge/],
         ['a second auto-merge job in the dependabot workflow (#5136)', '.github/workflows/dependabot-auto-merge.yml',
-          yamlEdit((wf) => { wf.jobs.second = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'write', 'pull-requests': 'write' }, steps: [{ run: 'gh pr merge 1 --auto' }] }; }), 'workflow-token-permissions', /dependabot-auto-merge\.yml must enable auto-merge/],
+          yamlEdit((wf) => { const { if: guard, permissions, concurrency, steps } = wf.jobs['auto-merge']; wf.jobs.second = { if: guard, 'runs-on': 'ubuntu-latest', permissions, concurrency, steps: steps.filter((step) => String(step.run).includes('--auto')) }; }), 'workflow-token-permissions', /dependabot-auto-merge\.yml must enable auto-merge/],
         ['an auto-merge job without write permissions in another workflow (#5136)', '.github/workflows/test.yml',
           yamlEdit((wf) => { wf.jobs.sneaky = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'read' }, steps: [{ run: 'gh pr merge 7 --auto' }] }; }), 'workflow-token-permissions', /job "sneaky" must grant contents: write \(has "read"\)/],
         ['a wrapped gh pr merge --auto in another workflow, with no permissions (#5136)', '.github/workflows/test.yml',
           yamlEdit((wf) => { wf.jobs.wrapped = { 'runs-on': 'ubuntu-latest', steps: [{ run: 'gh pr merge 7 \\\n  --auto' }] }; delete wf.permissions; for (const job of Object.values(wf.jobs)) delete job.permissions; }), 'workflow-token-permissions', /job "wrapped" must declare explicit permissions/],
+
+        ['the arming step back on GITHUB_TOKEN (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { armingStep(wf).env.GH_TOKEN = '${{ secrets.GITHUB_TOKEN }}'; }), 'workflow-token-permissions', /job "auto-merge": GH_TOKEN must be/],
+        ['a GITHUB_TOKEN fallback on the arming step (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { armingStep(wf).env.GH_TOKEN = '${{ secrets.GSD_BOT_PR_TOKEN || secrets.GITHUB_TOKEN }}'; }), 'workflow-token-permissions', /job "auto-merge": GH_TOKEN must be/],
+        ['no token on the arming step (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { delete armingStep(wf).env.GH_TOKEN; }), 'workflow-token-permissions', /job "auto-merge": GH_TOKEN must be/],
+        ['an auto-merge step without the bot token in another workflow (#7944)', '.github/workflows/test.yml',
+          yamlEdit((wf) => { wf.jobs.sneaky = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'write', 'pull-requests': 'write' }, steps: [{ env: { GH_TOKEN: '${{ github.token }}' }, run: 'gh pr merge 7 --auto' }] }; }), 'workflow-token-permissions', /job "sneaky": GH_TOKEN must be/],
+        ['the ci-timeout-report fallback in another workflow (#7944)', '.github/workflows/test.yml',
+          yamlEdit((wf) => { wf.jobs.sneaky = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'write', 'pull-requests': 'write' }, steps: [{ env: { GH_TOKEN: '${{ secrets.GSD_BOT_PR_TOKEN || github.token }}', HAS_BOT_TOKEN: "${{ secrets.GSD_BOT_PR_TOKEN != '' }}" }, run: 'echo "$HAS_BOT_TOKEN"\ngh pr merge 7 --auto' }] }; }), 'workflow-token-permissions', /job "sneaky": GH_TOKEN must be/],
+        ['the ci-timeout-report fallback with its missing-token report gone (#7944)', '.github/workflows/ci-timeout-report.yml',
+          swap('if [ "$HAS_BOT_TOKEN" != "true" ]; then', 'if false; then'), 'workflow-token-permissions', /GH_TOKEN must be/],
+        ['the dependabot trigger back on pull_request (#7944)', DEPENDABOT,
+          swap('  pull_request_target:\n', '  pull_request:\n'), 'workflow-token-permissions', /must trigger on pull_request_target only/],
+        ['a second dependabot trigger (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { wf.on.pull_request = { branches: ['next'] }; }), 'workflow-token-permissions', /must trigger on pull_request_target only/],
+        ['a checkout in the dependabot workflow (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { wf.jobs['auto-merge'].steps.unshift({ uses: 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd' }); }), 'workflow-token-permissions', /must not check out code/],
+        ['an expression in a dependabot run script (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { stepRunning(wf, 'gh pr review --approve').run += 'echo "${{ github.event.pull_request.title }}"\n'; }), 'workflow-token-permissions', /may interpolate a/],
+        ['the actor condition gone from the dependabot job (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { wf.jobs['auto-merge'].if = "github.event.pull_request.user.login == 'dependabot[bot]'"; }), 'workflow-token-permissions', /must require both the actor and the PR author/],
+        ['the bot token on the approval step (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { wf.jobs['auto-merge'].steps.find((step) => String(step.run).includes('gh pr review')).env.GH_TOKEN = '${{ secrets.GSD_BOT_PR_TOKEN }}'; }), 'workflow-token-permissions', /only the step that enables auto-merge may name GSD_BOT_PR_TOKEN/],
+        ['the bot token in the job env (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { wf.jobs['auto-merge'].env = { TOKEN: '${{ secrets.GSD_BOT_PR_TOKEN }}' }; }), 'workflow-token-permissions', /only the step that enables auto-merge may name GSD_BOT_PR_TOKEN/],
+        ['a missing secret no longer fails the arming step (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const step = armingStep(wf); step.run = step.run.replace('exit 1', 'exit 0'); }), 'workflow-token-permissions', /must fail with an ::error::/],
+        ['the approval also for a major update (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { delete stepRunning(wf, 'gh pr review --approve').if; }), 'workflow-token-permissions', /approval step must run for patch and minor updates only/],
+        ['the arming also for a major update (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { armingStep(wf).if += " || steps.metadata.outputs.update-type == 'version-update:semver-major'"; }), 'workflow-token-permissions', /arming step must run for patch and minor updates only/],
+        ['the disarm step removed (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const job = wf.jobs['auto-merge']; job.steps = job.steps.filter((step) => !String(step.run).includes('--disable-auto')); }), 'workflow-token-permissions', /must disarm auto-merge/],
+        ['the disarm condition loses the minor clause (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const step = stepRunning(wf, '--disable-auto'); step.if = step.if.replace("!= 'version-update:semver-minor'", "!= 'x'"); }), 'workflow-token-permissions', /must disarm auto-merge/],
+        ['the disarm step ignores who armed the PR (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const step = stepRunning(wf, '--disable-auto'); step.run = step.run.replace('"github-actions"', '"anyone"'); }), 'workflow-token-permissions', /did not arm/],
+        ['the arming no longer matches the head commit (#7944)', DEPENDABOT,
+          swap(' --match-head-commit "$HEAD_SHA"', ''), 'workflow-token-permissions', /examined head commit only/],
+        ['an unpinned action in the dependabot workflow (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { wf.jobs['auto-merge'].steps[0].uses = 'dependabot/fetch-metadata@v3'; }), 'workflow-token-permissions', /pinned to a full commit sha/],
+        ['a fetch of PR code in the dependabot workflow (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { stepRunning(wf, 'gh pr review --approve').run += 'gh pr checkout "$PR_URL"\n'; }), 'workflow-token-permissions', /may fetch code/],
+        ['a git fetch in the dependabot workflow (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { stepRunning(wf, 'gh pr review --approve').run += 'git fetch origin\n'; }), 'workflow-token-permissions', /may fetch code/],
+        ['the disarm branch never taken (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const step = stepRunning(wf, '--disable-auto'); step.run = step.run.replace('if [ "$armed" = "true" ]; then', 'if false; then'); }), 'workflow-token-permissions', /the disarm step changed/],
+        ['the disarm query with or in place of and (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const step = stepRunning(wf, '--disable-auto'); step.run = step.run.replace('!= null and ', '!= null or '); }), 'workflow-token-permissions', /the disarm step changed/],
+        ['the disarm command commented out (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const step = stepRunning(wf, '--disable-auto'); step.run = step.run.replace('gh pr merge --disable-auto', '# gh pr merge --disable-auto'); }), 'workflow-token-permissions', /the disarm step changed/],
+        ['the metadata step may fail silently (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { wf.jobs['auto-merge'].steps[0]['continue-on-error'] = true; }), 'workflow-token-permissions', /must have the id metadata/],
+        ['the dependabot job may fail silently (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { wf.jobs['auto-merge']['continue-on-error'] = true; }), 'workflow-token-permissions', /job must not have continue-on-error/],
+        ['the dependabot group back at the workflow level (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const job = wf.jobs['auto-merge']; wf.concurrency = job.concurrency; delete job.concurrency; }), 'workflow-token-permissions', /at the job level/],
+        ['the rerun checkout switched off (#7945)', RERUN,
+          yamlEdit((wf) => { checkoutOf(wf).if = false; }), 'reviewed-or-maintainer-workflow', /rerun workflow may have if:/],
+        ['the rerun script step may fail silently (#7945)', RERUN,
+          yamlEdit((wf) => { onlyJob(wf).steps.find((step) => step.run)['continue-on-error'] = true; }), 'reviewed-or-maintainer-workflow', /rerun workflow may have if:/],
+        ['the review-event step switched off (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { onlyJob(wf).steps[0].if = false; }), 'reviewed-or-maintainer-workflow', /review-event workflow may have if:/],
+
+        // reviewed-or-maintainer-workflow
+        ['the review trigger back on the policy workflow (#7945)', '.github/workflows/reviewed-or-maintainer.yml',
+          yamlEdit((wf) => { wf.on.pull_request_review = { types: ['submitted', 'dismissed'] }; }), 'reviewed-or-maintainer-workflow', /a review run adds a second check/],
+        ['a permission on the review-event workflow (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { wf.permissions = { contents: 'read' }; }), 'reviewed-or-maintainer-workflow', /must have no permissions/],
+        ['a job permission on the review-event workflow (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { onlyJob(wf).permissions = { contents: 'read' }; }), 'reviewed-or-maintainer-workflow', /must have no permissions/],
+        ['a checkout in the review-event workflow (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { onlyJob(wf).steps.unshift({ uses: 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd' }); }), 'reviewed-or-maintainer-workflow', /must check out nothing/],
+        ['a review type dropped from the review-event workflow (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { wf.on.pull_request_review.types = ['submitted']; }), 'reviewed-or-maintainer-workflow', /on submitted and dismissed reviews only/],
+        ['the review-event job takes the check name (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { onlyJob(wf).name = 'Reviewed or maintainer'; }), 'reviewed-or-maintainer-workflow', /must not report a check named/],
+        ['the review-event workflow renamed (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { wf.name = 'Another name'; }), 'reviewed-or-maintainer-workflow', /listen for the name of the review-event workflow/],
+        ['the requested type back on the rerun workflow (#7945)', RERUN,
+          yamlEdit((wf) => { wf.on.workflow_run.types = ['requested', 'completed']; }), 'reviewed-or-maintainer-workflow', /listen for completed only/],
+        ['a branches filter on the rerun workflow (#7945)', RERUN,
+          yamlEdit((wf) => { wf.on.workflow_run.branches = ['next']; }), 'reviewed-or-maintainer-workflow', /no branches filter/],
+        ['the rerun job switched off (#7945)', RERUN,
+          yamlEdit((wf) => { onlyJob(wf).if = false; }), 'reviewed-or-maintainer-workflow', /skip a skipped review-event run/],
+        ['the review-event job switched off (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { onlyJob(wf).if = false; }), 'reviewed-or-maintainer-workflow', /skip a commented review/],
+        ['the commented-review condition gone (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { delete onlyJob(wf).if; }), 'reviewed-or-maintainer-workflow', /skip a commented review/],
+        ['a second trigger on the rerun workflow (#7945)', RERUN,
+          yamlEdit((wf) => { wf.on.workflow_dispatch = {}; }), 'reviewed-or-maintainer-workflow', /on workflow_run only/],
+        ['another permission on the rerun job (#7945)', RERUN,
+          yamlEdit((wf) => { onlyJob(wf).permissions['pull-requests'] = 'write'; }), 'reviewed-or-maintainer-workflow', /exactly actions: write and contents: read/],
+        ['the rerun job checks out the PR head (#7945)', RERUN,
+          yamlEdit((wf) => { checkoutOf(wf).with.ref = '${{ github.event.workflow_run.head_sha }}'; }), 'reviewed-or-maintainer-workflow', /never a PR ref/],
+        ['the rerun job persists credentials (#7945)', RERUN,
+          yamlEdit((wf) => { checkoutOf(wf).with['persist-credentials'] = true; }), 'reviewed-or-maintainer-workflow', /never a PR ref/],
+        ['an unpinned action in the rerun job (#7945)', RERUN,
+          yamlEdit((wf) => { onlyJob(wf).steps.unshift({ uses: 'actions/setup-node@v4' }); }), 'reviewed-or-maintainer-workflow', /pinned to a full commit sha/],
+        ['an expression in a rerun run script (#7945)', RERUN,
+          yamlEdit((wf) => { onlyJob(wf).steps.push({ run: 'echo "${{ github.event.workflow_run.head_branch }}"' }); }), 'reviewed-or-maintainer-workflow', /rerun workflow may interpolate/],
+        ['the head sha no longer passed to the script (#7945)', RERUN,
+          yamlEdit((wf) => { delete onlyJob(wf).steps.find((step) => step.run).env.HEAD_SHA; }), 'reviewed-or-maintainer-workflow', /head sha, repository and token from env/],
+        ['the rerun loop may be cancelled (#7945)', RERUN,
+          yamlEdit((wf) => { onlyJob(wf).concurrency['cancel-in-progress'] = true; }), 'reviewed-or-maintainer-workflow', /at the job level/],
+        ['the rerun group moved to the workflow level (#7945)', RERUN,
+          yamlEdit((wf) => { wf.concurrency = onlyJob(wf).concurrency; delete onlyJob(wf).concurrency; }), 'reviewed-or-maintainer-workflow', /at the job level/],
+        ['the rerun job timeout removed (#7945)', RERUN,
+          yamlEdit((wf) => { delete onlyJob(wf)['timeout-minutes']; }), 'reviewed-or-maintainer-workflow', /30 minute timeout/],
 
         // verifier-gsd-run-all-modes
         ['the resolver include gone from the verifier (#5004)', 'agents/gsd-verifier.md',
@@ -348,7 +471,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         ['planning-config stops documenting inline_plan_threshold (#3801)', 'gsd-core/references/planning-config.md',
           swap('workflow.inline_plan_threshold', 'workflow.other_threshold'), 'inline-plan-threshold-default', /planning-config\.md must document inline_plan_threshold and agree with the manifest's 2 \(no inline_plan_threshold row\)/],
         ['the execute-plan shell fallback drifted to 3 (#3801)', 'gsd-core/workflows/execute-plan.md',
-          swap('workflow.inline_plan_threshold --raw 2>/dev/null || echo "2")', 'workflow.inline_plan_threshold --raw 2>/dev/null || echo "3")'), 'inline-plan-threshold-default', /execute-plan\.md must fetch the key with a shell fallback that agrees with the manifest default/],
+          swap('workflow.inline_plan_threshold --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "2")', 'workflow.inline_plan_threshold --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "3")'), 'inline-plan-threshold-default', /execute-plan\.md must fetch the key with a shell fallback that agrees with the manifest default/],
         ['the execute-plan config-get line gone (#3801)', 'gsd-core/workflows/execute-plan.md',
           swap('config-get workflow.inline_plan_threshold', 'config-get workflow.other_threshold'), 'inline-plan-threshold-default', /no config-get workflow\.inline_plan_threshold line/],
         ['the execute-plan prose default drifted to 3 (#3801)', 'gsd-core/workflows/execute-plan.md',
@@ -592,23 +715,23 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         ['archived_debt gone from step 1.6 (#3782)', 'gsd-core/workflows/progress.md', within('**Step 1.6: Cross-phase health check**', '**Step 1.7:', eraseAll('archived_debt')), 'progress-debt-segmentation-guard', /archived debt must be tracked as its own value/],
         ['the archived-milestones label gone from step 1.6 (#3782)', 'gsd-core/workflows/progress.md', within('**Step 1.6: Cross-phase health check**', '**Step 1.7:', erase(/items still open in archived milestones\)/g)), 'progress-debt-segmentation-guard', /warning header must label the archived segment/],
         // execute-phase-human-needed-uat-merge
-        ['the Step A heading renamed in execute-phase (#5845)', 'gsd-core/workflows/execute-phase.md', eraseAll('**Step A: Persist human verification items'), 'execute-phase-human-needed-uat-merge', /marker .*Step A.* not found/],
-        ['the Step B heading renamed in execute-phase (#5845)', 'gsd-core/workflows/execute-phase.md', eraseAll('**Step B: Present to user**'), 'execute-phase-human-needed-uat-merge', /closing marker .* not found/],
-        ['the test -f check gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('test -f')), 'execute-phase-human-needed-uat-merge', /Step A must run a literal `test -f` existence check/],
-        ['the template gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('status: testing')), 'execute-phase-human-needed-uat-merge', /Step A must still carry the template/],
-        ['the template ahead of the existence check in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => step.replace('\n', '\nstatus: testing\n')), 'execute-phase-human-needed-uat-merge', /existence check must precede the create-from-template block/],
-        ['"keep every recorded result" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/keep every recorded result/gi)), 'execute-phase-human-needed-uat-merge', /must keep every recorded result/],
-        ['"Keep status and started unchanged" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/Keep `status` and `started` unchanged/g)), 'execute-phase-human-needed-uat-merge', /must keep status and started unchanged/],
-        ['"never reset/overwrite/replace" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/never (reset|overwrite|replace)/gi)), 'execute-phase-human-needed-uat-merge', /must never be reset, overwritten or replaced/],
-        ['"not already present" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/not already present/gi)), 'execute-phase-human-needed-uat-merge', /only items not already present are appended/],
-        ['"matched by description" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/matched by description/gi)), 'execute-phase-human-needed-uat-merge', /items must be matched by description/],
-        ['"result: [pending]" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/result: \[pending\]/g)), 'execute-phase-human-needed-uat-merge', /appended items must be pending/],
-        ['the Summary recompute gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/recompute the `## Summary` counts/gi)), 'execute-phase-human-needed-uat-merge', /Summary counts must be recomputed/],
-        ['the nothing-to-append rule gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/nothing to append[^.]{0,500}(no write|do not write|skip)[^.]{0,500}commit/gi)), 'execute-phase-human-needed-uat-merge', /nothing to append must mean no write or commit/],
-        ['"passed: 0" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/passed: 0/g)), 'execute-phase-human-needed-uat-merge', /still create the template with passed: 0/],
-        ['the original commit message gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('test({phase_num}): persist human verification items as UAT')), 'execute-phase-human-needed-uat-merge', /commit with the original message/],
-        ['a mv of the old file added to Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\nmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
-        ['"do not rename" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/do not rename/gi)), 'execute-phase-human-needed-uat-merge', /say not to rename the old file/],
+        ['the Step A heading renamed in execute-phase (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', eraseAll('**Step A: Persist human verification items'), 'execute-phase-human-needed-uat-merge', /marker .*Step A.* not found/],
+        ['the Step B heading renamed in execute-phase (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', eraseAll('**Step B: Present to user**'), 'execute-phase-human-needed-uat-merge', /closing marker .* not found/],
+        ['the test -f check gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('test -f')), 'execute-phase-human-needed-uat-merge', /Step A must run a literal `test -f` existence check/],
+        ['the template gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('status: testing')), 'execute-phase-human-needed-uat-merge', /Step A must still carry the template/],
+        ['the template ahead of the existence check in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => { const body = step.indexOf('\n') + 1; return `${step.slice(0, body)}status: testing\n${step.slice(body)}`; }), 'execute-phase-human-needed-uat-merge', /existence check must precede the create-from-template block/],
+        ['"keep every recorded result" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/keep every recorded result/gi)), 'execute-phase-human-needed-uat-merge', /must keep every recorded result/],
+        ['"Keep status and started unchanged" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/Keep `status` and `started` unchanged/g)), 'execute-phase-human-needed-uat-merge', /must keep status and started unchanged/],
+        ['"never reset/overwrite/replace" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/never (reset|overwrite|replace)/gi)), 'execute-phase-human-needed-uat-merge', /must never be reset, overwritten or replaced/],
+        ['"not already present" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/not already present/gi)), 'execute-phase-human-needed-uat-merge', /only items not already present are appended/],
+        ['"matched by description" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/matched by description/gi)), 'execute-phase-human-needed-uat-merge', /items must be matched by description/],
+        ['"result: [pending]" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/result: \[pending\]/g)), 'execute-phase-human-needed-uat-merge', /appended items must be pending/],
+        ['the Summary recompute gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/recompute the `## Summary` counts/gi)), 'execute-phase-human-needed-uat-merge', /Summary counts must be recomputed/],
+        ['the nothing-to-append rule gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/nothing to append[^.]{0,500}(no write|do not write|skip)[^.]{0,500}commit/gi)), 'execute-phase-human-needed-uat-merge', /nothing to append must mean no write or commit/],
+        ['"passed: 0" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/passed: 0/g)), 'execute-phase-human-needed-uat-merge', /still create the template with passed: 0/],
+        ['the original commit message gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('test({phase_num}): persist human verification items as UAT')), 'execute-phase-human-needed-uat-merge', /commit with the original message/],
+        ['a mv of the old file added to Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\nmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['"do not rename" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/do not rename/gi)), 'execute-phase-human-needed-uat-merge', /say not to rename the old file/],
         // secure-phase-single-writer
         ['Write added to the security auditor tools (#2119)', 'agents/gsd-security-auditor.md', (text) => text.replace('  - Read\n', '  - Read\n  - Write\n'), 'secure-phase-single-writer', /Write must not be in auditor tools/],
         ['Edit added to the security auditor tools (#2119)', 'agents/gsd-security-auditor.md', (text) => text.replace('  - Read\n', '  - Read\n  - Edit\n'), 'secure-phase-single-writer', /Edit must not be in auditor tools/],
@@ -706,10 +829,10 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         ['the workflow no longer valid YAML (#5607)', '.github/workflows/reviewed-or-maintainer.yml', (text) => `${text}\n- [`, 'reviewed-or-maintainer-workflow', /not valid YAML/],
         ['the reviewed-or-maintainer job gone (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { delete d.jobs['reviewed-or-maintainer']; d.jobs.other = { 'runs-on': 'ubuntu-latest', steps: [] }; }), 'reviewed-or-maintainer-workflow', /no reviewed-or-maintainer job/],
         ['the job renamed (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.jobs['reviewed-or-maintainer'].name = 'Reviewed'; }), 'reviewed-or-maintainer-workflow', /job must be named for the status context it reports/],
-        ['a push trigger added (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.push = {}; }), 'reviewed-or-maintainer-workflow', /must trigger on target, review and merge_group events only/],
-        ['the merge_group trigger gone (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { delete d.on.merge_group; }), 'reviewed-or-maintainer-workflow', /must trigger on target, review and merge_group events only/],
-        ['the review types narrowed (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.pull_request_review.types = ['submitted']; }), 'reviewed-or-maintainer-workflow', /must trigger on target, review and merge_group events only/],
-        ['the merge_group types changed (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.merge_group.types = ['destroyed']; }), 'reviewed-or-maintainer-workflow', /must trigger on target, review and merge_group events only/],
+        ['a push trigger added (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.push = {}; }), 'reviewed-or-maintainer-workflow', /must trigger on target and merge_group events only/],
+        ['the merge_group trigger gone (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { delete d.on.merge_group; }), 'reviewed-or-maintainer-workflow', /must trigger on target and merge_group events only/],
+        ['the review trigger back with one type (#7945)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.pull_request_review = { types: ['submitted'] }; }), 'reviewed-or-maintainer-workflow', /must trigger on target and merge_group events only/],
+        ['the merge_group types changed (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.merge_group.types = ['destroyed']; }), 'reviewed-or-maintainer-workflow', /must trigger on target and merge_group events only/],
         ['the plain pull_request trigger added (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.pull_request = {}; }), 'reviewed-or-maintainer-workflow', /plain pull_request trigger, whose workflow file the PR controls, must never be used/],
         ['a write scope added to the token (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.permissions.contents = 'write'; }), 'reviewed-or-maintainer-workflow', /token must be read-only/],
         ['a job-level permissions block added (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.jobs['reviewed-or-maintainer'].permissions = { contents: 'read' }; }), 'reviewed-or-maintainer-workflow', /token must be read-only/],
@@ -731,19 +854,19 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         ['the top-level permissions block gone (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { delete d.permissions; }), 'reviewed-or-maintainer-workflow', /no top-level permissions block/],
         ['a ruleset without a rules array (#5607)', '.github/rulesets/next-queue.json', () => '{}', 'reviewed-or-maintainer-workflow', /no rules array/],
         ['a required_status_checks rule without its checks list (#5607)', '.github/rulesets/next-queue.json', (text) => { const spec = JSON.parse(text); spec.rules.push({ type: 'required_status_checks' }); return JSON.stringify(spec, null, 2); }, 'reviewed-or-maintainer-workflow', /a required_status_checks rule without its checks list/],
-        ['a mv indented 60 spaces in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n${' '.repeat(60)}mv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
-        ['a git mv with 30 spaces after git in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\ngit${' '.repeat(30)}mv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['a mv indented 60 spaces in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n${' '.repeat(60)}mv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['a git mv with 30 spaces after git in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\ngit${' '.repeat(30)}mv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
         ['a Track outstanding_debt line with 50 spaces after Track: in step 1.6 (#3782)', 'gsd-core/workflows/progress.md', within('**Step 1.6: Cross-phase health check**', '**Step 1.7:', (step) => `${step}\nTrack:${' '.repeat(50)}\`outstanding_debt\`${' '.repeat(50)}\u2014${' '.repeat(50)}\`summary.total_items\`\n`), 'progress-debt-segmentation-guard', /outstanding_debt must not read the cross-population summary\.total_items/],
         ['an inline verification fence 300 whitespace characters after its label in the manager (#1523)', 'gsd-core/workflows/manager.md', within('### Compound Action', '### Discuss Phase N', (block) => `${block}\nInline verification:${' '.repeat(300)}\`\`\`\nSkill(skill="gsd-verify-work", args="{PHASE_NUM}")\n\`\`\`\n`), 'ui-review-next-guidance', /must not carry an inline verification fence/],
-        ['a null pull_request_review trigger (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.pull_request_review = null; }), 'reviewed-or-maintainer-workflow', /must trigger on target, review and merge_group events only \(pull_request_review has no configuration\)/],
-        ['a null merge_group trigger (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.merge_group = null; }), 'reviewed-or-maintainer-workflow', /must trigger on target, review and merge_group events only \(merge_group has no configuration\)/],
+        ['a null pull_request_review trigger (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.pull_request_review = null; }), 'reviewed-or-maintainer-workflow', /must trigger on target and merge_group events only .*pull_request_review/],
+        ['a null merge_group trigger (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { d.on.merge_group = null; }), 'reviewed-or-maintainer-workflow', /must trigger on target and merge_group events only .*\(merge_group has no configuration\)/],
         ['a collect step with no run script (#5607)', '.github/workflows/reviewed-or-maintainer.yml', yamlEdit((d) => { delete d.jobs['reviewed-or-maintainer'].steps.find((s) => s.name === 'Collect reviews and reviewer permissions').run; }), 'reviewed-or-maintainer-workflow', /reviewer bots must never be looked up for a role/],
         ['a ruleset that is JSON null (#5607)', '.github/rulesets/next-queue.json', () => 'null', 'reviewed-or-maintainer-workflow', /no rules array/],
         ['a null rule in a ruleset (#5607)', '.github/rulesets/next-queue.json', (text) => { const spec = JSON.parse(text); spec.rules.push(null); return JSON.stringify(spec, null, 2); }, 'reviewed-or-maintainer-workflow', /a rule that is not an object/],
         ['a null entry in a required checks list (#5607)', '.github/rulesets/next-queue.json', (text) => { const spec = JSON.parse(text); spec.rules.push({ type: 'required_status_checks', parameters: { required_status_checks: [null] } }); return JSON.stringify(spec, null, 2); }, 'reviewed-or-maintainer-workflow', /a required status check that is not an object/],
-        ['a mv after a form feed in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n\fmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
-        ['a mv after a vertical tab in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n\vmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
-        ['a git mv separated by a form feed in Step A (#5845)', 'gsd-core/workflows/execute-phase.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\ngit\fmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['a mv after a form feed in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n\fmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['a mv after a vertical tab in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\n\vmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
+        ['a git mv separated by a form feed in Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\ngit\fmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
         // ---- group 3: doc-writer-no-run-mode (both variants, every asserted phrase)
         ...['agents/gsd-doc-writer.md', 'agents/gsd-doc-writer.compact.md'].flatMap((rel) => [
           [`no standalone run mode gone from getting-started in ${rel} (#4928)`, rel, within('<template_getting_started>', '</template_getting_started>', erase(/no\s+standalone\s+run\s+mode/gi)), 'doc-writer-no-run-mode', /getting-started "First run" must fall back to an explicit/],
@@ -837,26 +960,21 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           [/every dispatch path/gi, 'every dispatch path', /discovery must exclude waiting plans beyond has_summary/],
         ].map(([pattern, sample, why]) => [`${pattern} only after a sibling ### heading of the manifest-schema section (#1165)`, 'docs/reference/planning-artifacts.md',
           (text) => within('### `.planning/async-jobs/<job>.json`', '\n## ', erase(pattern))(text).replace('\n## Naming conventions', `\n### Sibling\n${sample}\n\n## Naming conventions`), 'external-job-waiting', why]),
-        // ---- check-predicate-dispatch-phase-flags-4483
+        // ---- predicate-gate-dispatch-4483
         ...[
-          ['execute-phase/steps/verify-phase-goal.md', ['--phase-dir', '--phase-number']],
-          ['plan-phase.md', ['--phase-dir', '--phase-number', '--phase-req-ids']],
-          ['plan-phase/steps/plan-pre-dispatch.md', ['--phase-dir', '--phase-number', '--phase-req-ids']],
-          ['ship.md', ['--phase-dir', '--phase-number']],
-          ['verify-work.md', ['--phase-dir', '--phase-number']],
-          ['execute-phase/steps/wave-post-gate-hooks.md', ['--phase-dir', '--phase-number']],
-          ['execute-phase/steps/pre-execute-gate-hooks.md', ['--phase-dir', '--phase-number']],
-        ].flatMap(([file, flags]) => [
-          ...flags.map((flag) => [`${flag} dropped from the check predicate dispatch of ${file} (#4483)`, `gsd-core/workflows/${file}`,
-            (text) => text.split('\n').map((line) => (line.includes('gsd_run check predicate') ? line.split(`${flag} "`).join('--other "') : line)).join('\n'),
-            'check-predicate-dispatch-phase-flags-4483', ({ '--phase-dir': /dispatch omits --phase-dir "\$\{PHASE_DIR\}"/, '--phase-number': /dispatch omits --phase-number "\$\{PHASE_NUMBER\}"/, '--phase-req-ids': /dispatch omits --phase-req-ids "\$\{PHASE_REQ_IDS\}"/ })[flag]]),
-          [`every check predicate dispatch gone from ${file} (#4483)`, `gsd-core/workflows/${file}`, eraseAll('gsd_run check predicate'), 'check-predicate-dispatch-phase-flags-4483', /no check predicate dispatch line found/],
-        ]),
-        ['an unlisted workflow dispatches check predicate (#4483)', 'gsd-core/workflows/transition.md', append('gsd_run check predicate --id x'), 'check-predicate-dispatch-phase-flags-4483', /a new check predicate dispatch site must be added to DISPATCHES/],
-        ['verify-work no longer assigns PHASE_DIR (#5289)', 'gsd-core/workflows/verify-work.md', eraseAll('PHASE_DIR=$('), 'check-predicate-dispatch-phase-flags-4483', /PHASE_DIR must be assigned before the dispatch/],
-        ['verify-work assigns PHASE_DIR only after the dispatch (#5289)', 'gsd-core/workflows/verify-work.md',
-          (text) => `${eraseAll('PHASE_DIR=$(')(text)}\nPHASE_DIR=$(x)\n`, 'check-predicate-dispatch-phase-flags-4483', /PHASE_DIR must be assigned before the dispatch/],
-        ['verify-work no longer assigns PHASE_NUMBER from the init JSON (#5289)', 'gsd-core/workflows/verify-work.md', eraseAll("PHASE_NUMBER=$(printf '%s' \"$INIT\""), 'check-predicate-dispatch-phase-flags-4483', /PHASE_NUMBER must be assigned from the init JSON before the dispatch/],
+          'execute-phase/steps/verify-phase-goal.md',
+          'plan-phase/steps/plan-post-gates.md',
+          'plan-phase/steps/plan-pre-dispatch.md',
+          'ship.md',
+          'verify-work.md',
+          'execute-phase/steps/wave-post-gate-hooks.md',
+          'execute-phase/steps/pre-execute-gate-hooks.md',
+        ].map((file) => [`every check predicate dispatch gone from ${file} (#4483)`, `gsd-core/workflows/${file}`,
+          eraseAll('gsd_run check predicate'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/]),
+        ['the check predicate dispatch of ship.md commented out in its fence (#4483)', 'gsd-core/workflows/ship.md',
+          (text) => text.replace(/^.*gsd_run check predicate.*$/gm, '# $&'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/],
+        ['the check predicate dispatch of ship.md inside an HTML comment (#4483)', 'gsd-core/workflows/ship.md',
+          (text) => text.replace(/^.*gsd_run check predicate.*$/gm, '<!-- $& -->'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/],
         // ---- package-manifest
         ['hooks/dist back in package.json files (#1852)', 'package.json',
           (text) => { const pkg = JSON.parse(text); pkg.files.push('hooks/dist'); return JSON.stringify(pkg, null, 2); }, 'package-manifest', /"hooks\/dist" must not appear alone in package\.json "files"/],
@@ -1166,8 +1284,8 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         append('See .planning/todos/done/ <!-- gsd-allow-legacy-name -->'), 'todos-done-rename-guard');
       passes('installer-migrations.md, a historical record, is skipped by todos-done-rename-guard', 'docs/installer-migrations.md',
         append('The old layout archived to .planning/todos/done/.'), 'todos-done-rename-guard');
-      passes('a workflow with an auto-merge job granting both write scopes satisfies workflow-token-permissions', '.github/workflows/test.yml',
-        yamlEdit((wf) => { wf.jobs.fine = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'write', 'pull-requests': 'write' }, steps: [{ run: 'gh pr merge 7 --auto' }] }; }), 'workflow-token-permissions');
+      passes('a workflow with an auto-merge job granting both write scopes and using the bot token satisfies workflow-token-permissions', '.github/workflows/test.yml',
+        yamlEdit((wf) => { wf.jobs.fine = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'write', 'pull-requests': 'write' }, steps: [{ env: { GH_TOKEN: '${{ secrets.GSD_BOT_PR_TOKEN }}' }, run: 'gh pr merge 7 --auto' }] }; }), 'workflow-token-permissions');
       passes('a gh pr merge without --auto and without permissions satisfies workflow-token-permissions', '.github/workflows/test.yml',
         yamlEdit((wf) => { wf.jobs.plain = { 'runs-on': 'ubuntu-latest', steps: [{ run: 'gh pr merge 7 --squash' }] }; }), 'workflow-token-permissions');
       passes('a doc block reformatted but data-equal still satisfies prohibition-probe.docs-fixtures', 'gsd-core/references/prohibition-probe.md',
@@ -1216,8 +1334,9 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           yamlEdit((wf) => { wf.jobs.evader = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'read' }, steps: [{ run: `gh pr${' '.repeat(gap)}merge 7 --auto` }] }; }), 'workflow-token-permissions', 'job "evader" must grant contents: write');
       }
       for (const gap of [1999, 2000, 2001, 5000]) {
-        passes(`${gap} characters between merge and --auto still read as the auto-merge command in workflow-token-permissions`, '.github/workflows/dependabot-auto-merge.yml',
-          (text) => text.replace('gh pr merge --auto --squash "$PR_URL"', `gh pr merge ${'x'.repeat(gap - 2)} --auto --squash "$PR_URL"`), 'workflow-token-permissions');
+        // One finding, for the changed script (#7944): the command itself is still recognized.
+        findsOne(`${gap} characters between merge and --auto still read as the auto-merge command in workflow-token-permissions`, '.github/workflows/dependabot-auto-merge.yml',
+          (text) => text.replace('gh pr merge --auto --squash "$PR_URL"', `gh pr merge ${'x'.repeat(gap - 2)} --auto --squash "$PR_URL"`), 'workflow-token-permissions', 'the arming step changed');
         findsOne(`an under-permissioned job with ${gap} characters between merge and --auto is not hidden from workflow-token-permissions`, '.github/workflows/test.yml',
           yamlEdit((wf) => { wf.jobs.evader = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'read' }, steps: [{ run: `gh pr merge 7 ${'x'.repeat(gap - 2)} --auto` }] }; }), 'workflow-token-permissions', 'job "evader" must grant contents: write');
       }
@@ -1510,9 +1629,9 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
       const STEP_A = '**Step A: Persist human verification items';
       const STEP_B = '**Step B: Present to user**';
       const withoutNothingToAppend = (step) => step.replace(/nothing to append[^.]{0,500}(no write|do not write|skip)[^.]{0,500}commit/gi, '');
-      gapCases('"nothing to append" and "skip"', 'gsd-core/workflows/execute-phase.md', 'execute-phase-human-needed-uat-merge',
+      gapCases('"nothing to append" and "skip"', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md','execute-phase-human-needed-uat-merge',
         (text, gap) => within(STEP_A, STEP_B, (step) => `${withoutNothingToAppend(step)}\nnothing to append${'x'.repeat(gap)}skip y commit\n`)(text), 500, /nothing to append must mean no write or commit/);
-      gapCases('"skip" and "commit"', 'gsd-core/workflows/execute-phase.md', 'execute-phase-human-needed-uat-merge',
+      gapCases('"skip" and "commit"', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md','execute-phase-human-needed-uat-merge',
         (text, gap) => within(STEP_A, STEP_B, (step) => `${withoutNothingToAppend(step)}\nnothing to append skip${'y'.repeat(gap)}commit\n`)(text), 500, /nothing to append must mean no write or commit/);
 
       // init-debug-workflow-contract: `null` ... read this workflow in full, one gap.
@@ -1835,6 +1954,11 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
             if (fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8').includes('mcp__context7__resolve-library-id')) keep.add(rel);
           }
           // Any scan-surface file may go (only this contract runs here), except the ones the contract needs.
+          // Each scanned folder keeps one file, so that only the total count is at its bound.
+          const folderOf = (rel) => rel.split('/')[0];
+          for (const rel of scanSurface(root)) {
+            if (![...keep].some((kept) => folderOf(kept) === folderOf(rel))) keep.add(rel);
+          }
           const removable = scanSurface(root).filter((rel) => !keep.has(rel));
           const excess = scanSurface(root).length - surface;
           assert.ok(excess >= 0 && excess <= removable.length, 'the copy can be trimmed to the boundary');
@@ -2093,7 +2217,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     ['gsd-core/workflows/cleanup.md', 'close-phase-todos-stage-deletion'],
     ['gsd-core/workflows/add-todo.md', 'add-todo'],
     ['gsd-core/workflows/progress.md', 'progress-debt-segmentation-guard'],
-    ['gsd-core/workflows/execute-phase.md', 'execute-phase-human-needed-uat-merge'],
+    ['gsd-core/workflows/execute-phase/steps/human-needed-uat.md', 'execute-phase-human-needed-uat-merge'],
     ['agents/gsd-security-auditor.md', 'secure-phase-single-writer'],
     ['gsd-core/workflows/mvp-phase.md', 'mvp-phase-spidr'],
     ['agents/gsd-ui-researcher.md', 'ui-researcher-inventory-self-check'],
@@ -2111,11 +2235,13 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     ['gsd-core/workflows/manager.md', 'ui-review-next-guidance'],
     ['gsd-core/workflows/debug.md', 'debug-symptoms-prefilled-arguments'],
     ['.github/workflows/reviewed-or-maintainer.yml', 'reviewed-or-maintainer-workflow'],
+    ['.github/workflows/reviewed-or-maintainer-review-event.yml', 'reviewed-or-maintainer-workflow'],
+    ['.github/workflows/reviewed-or-maintainer-rerun.yml', 'reviewed-or-maintainer-workflow'],
     ['agents/gsd-doc-writer.md', 'doc-writer-no-run-mode'],
     ['agents/gsd-doc-writer.compact.md', 'doc-writer-no-run-mode'],
     ['.github/workflows/release.yml', 'release-finalize-notes-5922'],
-    ['gsd-core/workflows/ship.md', 'check-predicate-dispatch-phase-flags-4483'],
-    ['gsd-core/workflows/verify-work.md', 'check-predicate-dispatch-phase-flags-4483'],
+    ['gsd-core/workflows/ship.md', 'predicate-gate-dispatch-4483'],
+    ['gsd-core/workflows/verify-work.md', 'predicate-gate-dispatch-4483'],
     ['gsd-core/workflows/ship.md', 'ship-note'],
     ['package.json', 'package-manifest'],
     ['gsd-core/workflows/execute-plan.md', 'external-job-waiting'],

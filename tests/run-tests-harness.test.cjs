@@ -3474,19 +3474,24 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
   // the 600 s chunk timeout) into five parts priced at ~149000ms each in the
   // timings table. Each clears the ~120000ms bar, so each is isolated into its
   // own chunk with a fresh 600 s budget — the intended outcome of the split.
+  //
+  // #7299 refreshed the whole table from merge_group run 50716807840's CI
+  // artifacts (the reshard that ended shard 3/3's near-cap runs — 30m58s =
+  // 96.8% of cap on push run 50606904472 — and the cancelled post-merge push
+  // run of #7270). Under fresh measurements eight of
+  // the twelve pinned files fall below the ~120000ms bar: config
+  // (125512->2558), custom-phase-readers (183758->4860), phase (171369->23129),
+  // roadmap (140748->3523) and state (267296->9668) were phantom weights, and
+  // gsd-secret-read-guard (-part-4, -part-5) now measure 110309/117255/76573ms
+  // — just under the bar. hooks-crash-policy.test.cjs, priced 17843ms in the
+  // stale table, actually runs ~161s (161377ms) and crosses it. The pin follows
+  // the measurement, the same discipline #5805 and #7102 applied.
   const EXPECTED_ISOLATED_UNIT_FILES = [
-    'config.test.cjs',
-    'custom-phase-readers.test.cjs',
     'gsd-secret-read-guard-part-2.test.cjs',
     'gsd-secret-read-guard-part-3.test.cjs',
-    'gsd-secret-read-guard-part-4.test.cjs',
-    'gsd-secret-read-guard-part-5.test.cjs',
-    'gsd-secret-read-guard.test.cjs',
+    'hooks-crash-policy.test.cjs',
     'lint-gate-evidence-drift.test.cjs',
-    'phase.test.cjs',
-    'roadmap.test.cjs',
     'run-tests-harness.test.cjs',
-    'state.test.cjs',
   ].sort();
 
   function liveTableFixtures() {
@@ -3660,19 +3665,16 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
     );
   });
 
-  // Boundary coverage (limit / limit+1) that actually constrains the
-  // EXPORTED function, not just arithmetic on literals: the invariant is
-  // that the shipped win32 cap must be the LARGEST value satisfying
-  // `cap * MEASURED_WORST_MS_PER_FILE <= TARGET_MS`. Both rows call
-  // defaultMaxFilesPerChunk('win32') so a change to the shipped constant
-  // moves both assertions with it — lowering the cap unnecessarily fails
-  // the maximality check below, raising it fails the safety check.
+  // Both rows call defaultMaxFilesPerChunk('win32'), so a change to the shipped
+  // constant moves both assertions with it. The safety row bounds the cap from
+  // above, together with the row that prices it from the committed win32 table
+  // ('the win32 chunk budget, priced by the committed win32 table, ...').
   //
-  // A limit-1 (cap-1) row is intentionally omitted: `(cap-1) * RATE <=
-  // TARGET_MS` is implied by the maximality check already passing at `cap`
-  // (if cap clears the target, cap-1 trivially does too), so it cannot add
-  // coverage the other two rows don't already provide.
-  describe('the derived cap is the largest value that still clears the target', () => {
+  // The lower bound leaves one unit of slack on purpose: that table prices a unit
+  // a little above or below the rate here, so the cap may sit one under
+  // floor(TARGET_MS / rate). Without the slack, a routine update of either
+  // timing table could fail this row with nothing wrong.
+  describe('the derived cap is within one unit of the largest value that clears the target', () => {
     test('the shipped cap stays under the target (safety)', () => {
       const cap = defaultMaxFilesPerChunk('win32');
       const product = cap * MEASURED_WORST_MS_PER_FILE;
@@ -3682,12 +3684,12 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
       );
     });
 
-    test('one file over the shipped cap WOULD exceed the target (maximality)', () => {
+    test('two files over the shipped cap WOULD exceed the target (no needless slack)', () => {
       const cap = defaultMaxFilesPerChunk('win32');
-      const product = (cap + 1) * MEASURED_WORST_MS_PER_FILE;
+      const product = (cap + 2) * MEASURED_WORST_MS_PER_FILE;
       assert.ok(
         product > TARGET_MS,
-        `win32 cap+1=${cap + 1} x ${MEASURED_WORST_MS_PER_FILE}ms/file = ${product}ms must be > ${TARGET_MS}ms ` +
+        `win32 cap+2=${cap + 2} x ${MEASURED_WORST_MS_PER_FILE}ms/file = ${product}ms must be > ${TARGET_MS}ms ` +
           `(if this fails, the shipped cap has slack and could safely be raised)`,
       );
     });

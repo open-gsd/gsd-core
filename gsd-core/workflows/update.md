@@ -12,7 +12,7 @@ Read all files referenced by the invoking prompt's execution_context before star
 <step name="get_installed_version">
 Detect the installed GSD version, scope, runtime, and config dir.
 
-First, derive `PREFERRED_CONFIG_DIR` and `PREFERRED_RUNTIME` from the invoking prompt's `execution_context` path — this is the one input only the workflow knows:
+Set `PREFERRED_CONFIG_DIR` and `PREFERRED_RUNTIME`, single-quoted (each `'` written `'\''`) in each block that reads them, from the invoking prompt's `execution_context` path — this is the one input only the workflow knows:
 - If the path contains `/gsd-core/workflows/update.md`, strip that suffix and store the remainder as `PREFERRED_CONFIG_DIR`.
 - Infer `PREFERRED_RUNTIME` from the path: `/.claude/` -> `claude`; `/.codex/` -> `codex`; `/.gemini/antigravity-ide/`, `/.gemini/antigravity-cli/`, `/.gemini/antigravity/`, `/.agents/` or `/.agent/` -> `antigravity` (`.agents` is the canonical local Antigravity install dir (#791); `.agent` is the legacy form (#503); see bin/install.js `getDirName('antigravity')`); `/.windsurf/`, `/.devin/` -> `windsurf`; `/.config/kilo/` or `/.kilo/` -> `kilo`; `/.config/opencode/` or `/.opencode/` -> `opencode`; otherwise leave it empty.
 
@@ -428,10 +428,14 @@ elif [ -n "$XDG_CONFIG_HOME" ]; then
 fi
 if [ -n "$OPENCODE_CONFIG_DIR" ]; then
   CACHE_DIRS+=( "$(expand_home "$OPENCODE_CONFIG_DIR")" )
-elif [ -n "$OPENCODE_CONFIG" ]; then
-  CACHE_DIRS+=( "$(dirname "$(expand_home "$OPENCODE_CONFIG")")" )
-elif [ -n "$XDG_CONFIG_HOME" ]; then
-  CACHE_DIRS+=( "$(expand_home "$XDG_CONFIG_HOME")/opencode" )
+else
+  if [ -n "$XDG_CONFIG_HOME" ]; then
+    CACHE_DIRS+=( "$(expand_home "$XDG_CONFIG_HOME")/opencode" )
+  fi
+  # Not OpenCode's home, but installs made before #7019 still sit beside this file.
+  if [ -n "$OPENCODE_CONFIG" ]; then
+    CACHE_DIRS+=( "$(dirname "$(expand_home "$OPENCODE_CONFIG")")" )
+  fi
 fi
 if [ -n "$CODEX_HOME" ]; then
   CACHE_DIRS+=( "$(expand_home "$CODEX_HOME")" )

@@ -50,5 +50,5 @@ The fragment appears once, inside a `<capability_reviewer_rules>` block at the e
 
 ## See also
 
-- [Capability manifest reference — `review:pre`](../reference/capability-manifest.md#review-pre--reviewer-contributions-3997)
+- [Capability manifest reference — `review:pre`](../reference/capability-manifest.md#reviewpre--reviewer-contributions-3997)
 - [ADR-3997](../adr/3997-review-prompt-capability-contributions.md)

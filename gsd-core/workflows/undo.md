@@ -24,7 +24,7 @@ Display the stage banner:
 </step>
 
 <step name="parse_arguments">
-Parse $ARGUMENTS for the undo mode:
+Parse $ARGUMENTS for the undo mode. Set `COUNT`, `TARGET_PHASE` and `TARGET_PLAN` (whichever the mode uses) from its value in each block below that reads it: `COUNT` only digits, the others only if they match `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
 - `--last N` → MODE=last, COUNT=N (integer, default 10 if N missing)
 - `--phase NN` → MODE=phase, TARGET_PHASE=NN (two-digit phase number)
@@ -99,28 +99,18 @@ Phase ${TARGET_PHASE} not found in the active planning scope. Nothing to revert.
 Exit cleanly — do NOT fall back to an unbounded search.
 
 **Refuse an ARCHIVED resolution — it selects the wrong milestone, not merely too few
-commits.** `find-phase` searches the live `phases/` directory first, then every
-`milestones/v<X.Y>-phases/` directory in ascending version order, and its ambiguity check
-is scoped to a *single* directory — it does not span them (`cmdFindPhase`, `src/phase.cts`:
-the `matches.length > 1` test sits inside the per-`searchDir` loop). A phase number that is
-not live therefore resolves **silently to the oldest archived milestone that has one**,
-with no warning. Anchoring there is wrong in both directions at once: the oldest commit
-adding that path is the archival **move**, so the phase's real work predates the window and
-falls outside it, while the window runs forward from that archival through every later
-milestone — where the subject grep matches *their* same-numbered phase. Driven on a
-two-archived-milestone fixture, `--phase 03` selected v2.0's `feat(03-01): add search index`
-and excluded v1.0's own `feat(03-01): implement auth endpoint`. Feeding that to
-`git revert` is the cross-milestone contamination this workflow exists to close, so it
-fails closed.
-
-**Two archive layouts exist, and `find-phase` searches only one of them.** The phase locator
-(`listArchiveVersionDirs`, `src/phase-locator.cts`) enumerates both the flat
-`milestones/v<X.Y>-phases/<phase>/` archive and the workstream archive
-`milestones/ws-<name>-<date>/phases/<phase>/` that `workstream complete` writes. `cmdFindPhase`
-builds its own search list and admits only the first (`/^v\d+.*-phases$/`), so a phase that lives
-*only* in a `ws-*` archive resolves to nothing today and the not-found rule above fails closed.
-The refusal below still names both layouts, so it keeps holding if `find-phase` is ever taught the
-second one:
+commits.** `find-phase` answers a phase number that is not live from the milestone archives when
+exactly one archived directory holds it: `milestones/v<X.Y>-phases/<phase>/`, or
+`milestones/ws-<name>-<date>/phases/<phase>/`, which `workstream complete` writes. Anchoring there
+is wrong in both directions at once: the oldest commit adding that path is the archival **move**,
+so the phase's real work predates the window and falls outside it, while the window runs forward
+from that archival through every later milestone — where the subject grep matches *their*
+same-numbered phase. Driven on a fixture where v1.0's phase 03 is archived and v2.0's was removed,
+`--phase 03` selected v2.0's `feat(03-01): add search index` and excluded v1.0's own
+`feat(03-01): implement auth endpoint`. Feeding that to `git revert` is the cross-milestone
+contamination this workflow exists to close, so it fails closed. (A number that several archived
+directories hold names none of them, ADR-7241, so `PHASE_DIR` is empty and the not-found rule above
+applies.)
 
 ```bash
 # Match the ARCHIVE LAYOUTS, never the bare token `milestones`. A bare `*/milestones/*`
@@ -239,8 +229,10 @@ the old grep's `0*` tolerance for a digit-first id — never for a letter-first 
 (`PROJ-42`), where zero-padding would strip the meaningful prefix instead of matching it.
 
 ```bash
-COMMITS=$(gsd_run query select-revert-commits --phase "${TARGET_PHASE}" --range "${UNDO_RANGE}" --raw || true)
+COMMITS=$(gsd_run query select-revert-commits --phase "${TARGET_PHASE}" --range "${UNDO_RANGE}" --raw)
 ```
+
+If the command fails, show its error and stop.
 
 Use matching commits as COMMITS.
 
@@ -323,8 +315,10 @@ widening, not a preserved behavior; it makes an unpadded `--plan` argument match
 canonically-padded commit scope instead of silently matching nothing.
 
 ```bash
-COMMITS=$(gsd_run query select-revert-commits --plan "${TARGET_PLAN}" --range "${UNDO_RANGE}" --raw || true)
+COMMITS=$(gsd_run query select-revert-commits --plan "${TARGET_PLAN}" --range "${UNDO_RANGE}" --raw)
 ```
+
+If the command fails, show its error and stop.
 
 Use matching commits as COMMITS.
 
@@ -533,8 +527,9 @@ Exit immediately — do not proceed to any revert operations.
 
 Sort COMMITS in reverse chronological order (newest first). If commits came from git log (already newest-first), they are already in correct order.
 
-For each commit hash in COMMITS:
+For each commit hash in COMMITS. Set `HASH` to it in this block:
 ```bash
+case "$HASH" in ''|*[!0-9a-fA-F]*) echo "ERROR: not a commit hash" >&2; exit 1 ;; esac
 git revert --no-commit ${HASH}
 ```
 
@@ -561,20 +556,23 @@ If any revert fails (merge conflict or error):
    ```
 4. Exit with error.
 
-After all reverts are staged successfully, create a single commit:
+After all reverts are staged successfully, create a single commit. The reason is typed text: write it with the Write tool to a file made by `mktemp`, never into a block. Set `N` and `REASON_FILE` in its block: the number of commits reverted, and that file's path:
 
 For MODE=phase:
 ```bash
+REVERT_REASON=$(cat -- "$REASON_FILE"); rm -f -- "$REASON_FILE"
 git commit -m "revert(${TARGET_PHASE}): undo phase ${TARGET_PHASE} — ${REVERT_REASON}"
 ```
 
 For MODE=plan:
 ```bash
+REVERT_REASON=$(cat -- "$REASON_FILE"); rm -f -- "$REASON_FILE"
 git commit -m "revert(${TARGET_PLAN}): undo plan ${TARGET_PLAN} — ${REVERT_REASON}"
 ```
 
 For MODE=last:
 ```bash
+REVERT_REASON=$(cat -- "$REASON_FILE"); rm -f -- "$REASON_FILE"
 git commit -m "revert: undo ${N} selected commits — ${REVERT_REASON}"
 ```
 </step>

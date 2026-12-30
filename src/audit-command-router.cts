@@ -31,6 +31,8 @@ import io = require('./io.cjs');
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 
 const { routeHubCommandFamily } = cjsCommandRouterAdapter;
+import { readVerbArgs, specFor } from './cli-surface.cjs';
+import { positionalWords } from './command-arg-projection.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -79,13 +81,26 @@ interface RouteAuditOpenOptions {
   ctx?: unknown;
 }
 
+/**
+ * A file system error message holds the raw path, so it is escaped before it
+ * can reach the terminal (#7419).
+ */
+function withEscapedPathErrors(run: () => void): void {
+  try {
+    run();
+  } catch (err) {
+    if (err instanceof Error && typeof (err as NodeJS.ErrnoException).path === 'string') {
+      err.message = io.formatDiagnosticToken(err.message);
+    }
+    throw err;
+  }
+}
+
 // ─── routeAuditUat ────────────────────────────────────────────────────────────
 
 function routeAuditUat({ args, cwd, raw, error, ctx, _uat }: RouteAuditUatOptions): void {
-  // Suppress unused-variable warnings for args/error — this command has no
-  // subcommands and passes raw through directly to the uat module.
-  void args;
-  void error;
+  // The verb takes no flag; its one word is the subcommand, so the Hub still names an unknown one.
+  readVerbArgs(args, 'audit-uat', error, 1);
   // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment
   const u: UatModule = _uat ?? require('./uat.cjs');
 
@@ -100,7 +115,7 @@ function routeAuditUat({ args, cwd, raw, error, ctx, _uat }: RouteAuditUatOption
     subcommands: ['run'],
     defaultSubcommand: 'run',
     handlers: {
-      run: () => u.cmdAuditUat(ctx, raw),
+      run: () => withEscapedPathErrors(() => u.cmdAuditUat(ctx, raw)),
     },
     unknownMessage: (subcommand: string) =>
       `Unknown audit-uat subcommand: "${subcommand}". audit-uat takes no subcommands.`,
@@ -118,22 +133,28 @@ function routeAuditOpen({ args, cwd, raw, error, _audit, _core, ctx }: RouteAudi
   const c: CoreModule = _core ?? io;
 
   // Phase 2 (#1646): routes through the Hub for uniform observability.
-  // `--json` is a flag, not a subcommand — capture it in the closure and strip
-  // it from args before Hub dispatch so it isn't mistaken for a subcommand by
-  // the manifest check. The handler then branches on wantJson for the two
-  // output shapes (JSON object vs human-readable formatted report).
-  const wantJson = args.includes('--json');
-  const hubArgs = wantJson ? args.filter((arg) => arg !== '--json') : args;
+  // A flag is not a subcommand, so the Hub sees the words only and each verb reads its own flags from the
+  // whole argv. `run` then branches on --json for the two output shapes (JSON object vs formatted report).
+  const words = positionalWords(args, specFor('audit-open.acknowledge'), 1);
+  // An undeclared flag is named before an unknown subcommand: its value may be the word the Hub would see.
+  if (words[0] !== 'acknowledge') readVerbArgs(args, 'audit-open', error, 1);
+  // #7891: the audit record holds every typed word except the subcommand word. Its place is where the
+  // first positional word ends a prefix of argv, so a flag value of the same spelling stays.
+  const subcommandAt = args.findIndex(
+    (_, i) => i >= 1 && positionalWords(args.slice(0, i + 1), specFor('audit-open.acknowledge'), 1).length > 0,
+  );
 
   routeHubCommandFamily({
     family: 'audit-open',
-    args: hubArgs,
+    args: ['audit-open', ...words],
+    recordedArgs: args.filter((_, i) => i >= 1 && i !== subcommandAt),
     subcommands: ['run', 'acknowledge'],
     defaultSubcommand: 'run',
     handlers: {
       run: () => {
+        const { flags } = readVerbArgs(args, 'audit-open', error, 1);
         const result = a.auditOpenArtifacts(ctx);
-        if (wantJson) {
+        if (flags['json'] === true) {
           // io.output JSON-stringifies its first arg; pass the object directly.
           c.output(result, raw);
         } else {
@@ -144,11 +165,8 @@ function routeAuditOpen({ args, cwd, raw, error, _audit, _core, ctx }: RouteAudi
       },
       // #3458 follow-up (design point A4): `audit-open acknowledge --category
       // ... --milestone ...` writes/refreshes an `audit_acknowledged`
-      // suppression marker. `hubArgs.slice(2)` drops the family token and the
-      // `acknowledge` subcommand token itself, leaving just this
-      // subcommand's OWN `--flag value` pairs — the same slice
-      // `routeHubCommandFamily` itself passes to `hub.dispatch`'s `args`.
-      acknowledge: () => a.cmdAuditAcknowledge(ctx, hubArgs.slice(2), raw),
+      // suppression marker, reading the whole argv through its spec.
+      acknowledge: () => withEscapedPathErrors(() => a.cmdAuditAcknowledge(ctx, args, raw)),
     },
     unknownMessage: (subcommand: string) =>
       `Unknown audit-open subcommand: "${subcommand}". Available: run (default, use --json for JSON output), acknowledge.`,

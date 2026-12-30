@@ -1,0 +1,17 @@
+.github/workflows/handle-release.yml
+.github/workflows/schedule-digest.yml
+package.json
+src/actions/generate-digest.ts
+src/actions/handle-release.ts
+src/actions/send-email.ts
+src/cadence/detector.test.ts
+src/cadence/detector.ts
+src/cadence/index.ts
+src/config/schema.ts
+src/email/templates.ts
+src/releases/content.test.ts
+src/releases/content.ts
+src/releases/index.ts
+src/releases/types.ts
+src/types/config.ts
+src/types/state.ts

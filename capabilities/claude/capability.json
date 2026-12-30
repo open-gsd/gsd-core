@@ -1,7 +1,7 @@
 {
   "id": "claude",
   "role": "runtime",
-  "version": "1.25.0",
+  "version": "1.26.0",
   "title": "Claude Code",
   "description": "Anthropic Claude Code — primary development runtime; tier-1 support with full hook surface and skills-based global install.",
   "tier": "core",
@@ -91,6 +91,7 @@
         "background": true,
         "subagentToolkit": "full",
         "backgroundDispatch": false,
+        "backgroundSurvivesHeadless": false,
         "isolation": "harness-worktree",
         "maxConcurrency": 20
       },
@@ -117,10 +118,10 @@
       ],
       "ownsClaudePaths": true,
       "nativeModelAliases": true,
+      "embedsAgentReferences": true,
       "skillsGlobalOnboarding": true,
       "legacyCommandsGsdInstallMigration": true,
       "legacyCommandsGsdUninstall": "global",
-      "hyphenNameAgentBody": true,
       "omitBashRunnerOnWindows": true,
       "powershellHooksOnWindows": true,
       "specRootSkillPass": true,

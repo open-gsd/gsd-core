@@ -286,6 +286,105 @@ describe('#5867 plan unit across planning.sub_repos', () => {
     assert.deepEqual(scope.changedFiles, ['app/src/x.js', 'docs/plan.md']);
   });
 
+  test('[negative] a root whose .git entry git cannot use is unresolvable, not left out (#7317)', () => {
+    const ws = makeWorkspace(['app']);
+    commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    write(ws.root, '.git', 'not a gitfile\n');
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'unresolvable');
+    assert.equal(scope.reason, 'workspace-root-unreadable:git-failed:rev-parse');
+  });
+
+  test('[independence] a root repo without a commit contributes nothing (#7317)', () => {
+    const ws = makeWorkspace(['app'], { rootIsRepo: true });
+    const sha = commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
+  });
+
+  test('[regression] a `.bare` workspace root with worktrees as sub-repos resolves (#7317)', () => {
+    const ws = makeWorkspace([], { subRepos: ['main'] });
+    const seed = initRepo(path.join(ws.root, 'seed'));
+    const sha = commit(seed, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    const git = (...args) => gitOrThrow(args, { cwd: ws.root, env: { ...process.env, ...IDENTITY } });
+    git('clone', '-q', '--bare', 'seed', '.bare');
+    write(ws.root, '.git', 'gitdir: ./.bare\n');
+    git('worktree', 'add', '-q', './main', 'main');
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
+  });
+
+  test('[independence] a `.git` directory that is itself a bare repository still resolves (#7317)', () => {
+    const ws = makeWorkspace([], { subRepos: ['main'] });
+    const seed = initRepo(path.join(ws.root, 'seed'));
+    const sha = commit(seed, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    const git = (...args) => gitOrThrow(args, { cwd: ws.root, env: { ...process.env, ...IDENTITY } });
+    git('clone', '-q', '--bare', 'seed', '.git');
+    git('worktree', 'add', '-q', './main', 'main');
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
+  });
+
+  test('[negative] a dangling `.git` link at the root is unresolvable (#7317)', { skip: process.platform === 'win32' }, () => {
+    const ws = makeWorkspace(['app']);
+    commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    fs.symlinkSync('nowhere', path.join(ws.root, '.git'));
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'unresolvable');
+    assert.equal(scope.reason, 'workspace-root-unreadable:git-failed:rev-parse');
+  });
+
+  // Each makes `rev-parse --verify --quiet HEAD^{commit}` exit 1, as an unborn branch does.
+  const BROKEN_HEADS = {
+    'a garbage ref file': ['.git/refs/heads/main', 'garbage\n'],
+    'a ref to a missing object': ['.git/refs/heads/main', `${'1234567890'.repeat(4)}\n`],
+    'a detached HEAD on a missing object': ['.git/HEAD', `${'1234567890'.repeat(4)}\n`],
+  };
+
+  for (const [what, [file, content]] of Object.entries(BROKEN_HEADS)) {
+    test(`[negative] a sub-repo with ${what} is unresolvable, not a repo without commits (#7317)`, () => {
+      const ws = makeWorkspace(['api', 'web']);
+      commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);
+      commit(ws.repos.web, 'w.js', 'feat(01-01): green', 1_700_000_100);
+      write(ws.repos.api.dir, file, content);
+      const scope = planScope(ws, { commitsOnly: true });
+      assert.equal(scope.status, 'unresolvable');
+      assert.equal(scope.reason, 'sub-repo-unreadable:api:broken-head');
+    });
+  }
+
+  test('[negative] a root repo with a garbage ref file is unresolvable (#7317)', () => {
+    const ws = makeWorkspace(['app'], { rootIsRepo: true });
+    commit(ws.rootRepo, 'docs/x.md', 'docs(01-01): x', 1_700_000_000);
+    commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_100);
+    write(ws.root, '.git/refs/heads/main', 'garbage\n');
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'unresolvable');
+    assert.equal(scope.reason, 'workspace-root-unreadable:broken-head');
+  });
+
+  test('[boundary] an unborn branch whose ref path is a directory contributes nothing (#7317)', () => {
+    const ws = makeWorkspace(['api', 'web']);
+    commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
+    ws.repos.api.git('branch', '-m', 'feature/x');
+    ws.repos.api.git('symbolic-ref', 'HEAD', 'refs/heads/feature');
+    const sha = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
+  });
+
+  test('[independence] a sub-repo on an unborn branch contributes nothing (#7317)', () => {
+    const ws = makeWorkspace(['api', 'web']);
+    const sha = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_000);
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
+  });
+
   test('[independence] no sub_repos configured keeps the legacy unresolvable answer for a non-repo root', () => {
     const ws = makeWorkspace([], { subRepos: [] });
     const scope = planScope(ws, { commitsOnly: true });

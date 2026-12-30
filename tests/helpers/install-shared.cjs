@@ -28,6 +28,7 @@ const {
   resolveRuntimeArtifactLayout,
 } = require('../../gsd-core/bin/lib/runtime-artifact-layout.cjs');
 const { escapeRegex: escapeRegExp } = require('../../gsd-core/bin/lib/pattern.cjs');
+const { ARGS_TERMINATORS } = require('../../gsd-core/bin/lib/args-terminator.cjs');
 
 const INSTALL_SCRIPT = path.join(__dirname, '..', '..', 'bin', 'install.js');
 const MANIFEST_NAME = 'gsd-file-manifest.json';
@@ -222,6 +223,14 @@ const HOOK_CONFIG_RELATIVE_PATHS = new Set();
 // guarded + coverage-gated elsewhere; this harness asserts the CONVERTED artifact
 // output (skills/commands/agents) that the engine actually emits.
 const EXCLUDED_PREFIXES = ['gsd-core/bin/lib/'];
+
+/** Whether the install walk leaves `rel` (POSIX, relative to its emit root) out. */
+function isExcludedFromInstallWalk(rel) {
+  return VOLATILE_FILES.has(rel)
+    || HOOK_CONFIG_FILES.has(path.posix.basename(rel))
+    || HOOK_CONFIG_RELATIVE_PATHS.has(rel)
+    || EXCLUDED_PREFIXES.some((p) => rel.startsWith(p));
+}
 
 // ─── Helper functions ─────────────────────────────────────────────────────────
 
@@ -460,14 +469,11 @@ function collectNormalizedEmittedFiles(configDir, root, opts, callerName) {
     // Build POSIX-style relative path for cross-platform stability
     const rel = path.relative(relRoot, full).split(path.sep).join('/');
 
-    if (VOLATILE_FILES.has(rel)) continue;
+    if (isExcludedFromInstallWalk(rel)) continue;
     // Collision policy stated above: configDir owns the key first; a file in
     // an extra emit root with an already-claimed rel is the stale-leftover
     // case, not a second opinion.
     if (relRoot !== configDir && Object.prototype.hasOwnProperty.call(unsorted, rel)) continue;
-    if (HOOK_CONFIG_FILES.has(path.basename(rel))) continue;
-    if (HOOK_CONFIG_RELATIVE_PATHS.has(rel)) continue;
-    if (EXCLUDED_PREFIXES.some((p) => rel.startsWith(p))) continue;
 
     const content = fs.readFileSync(full);
     // Normalize every occurrence of the temp root so results are stable across runs.
@@ -502,11 +508,13 @@ function collectNormalizedEmittedFiles(configDir, root, opts, callerName) {
 
 /**
  * Fold the random typed-text heredoc terminator an install stamps into its
- * files (#5637, `GSD_ARGS_END_<32 hex>` and its quick-batch form) back to the
- * bare token, so two installs of one tree read the same.
+ * files (#5637, `<TERMINATOR>_<32 hex>` for every token of `ARGS_TERMINATORS`)
+ * back to the bare token, so two installs of one tree read the same. Every test
+ * that compares installs folds through here, so a new terminator needs no edit.
+ * `replacement` names what a stamped token folds to; `$1` is the bare token.
  */
-function foldInstallNonce(text) {
-  return text.replace(/\b(GSD_(?:QUICK_BATCH_)?ARGS_END)_[0-9a-f]{32}\b/g, '$1');
+function foldInstallNonce(text, replacement = '$1') {
+  return text.replace(new RegExp(`\\b(${ARGS_TERMINATORS.join('|')})_[0-9a-f]{32}\\b`, 'g'), replacement);
 }
 
 function buildParityManifest(configDir, root, opts = {}) {
@@ -969,7 +977,26 @@ function collectSkillBasenamesOnDisk(configDir, runtime, scope = 'global') {
   return out;
 }
 
+// Commits a core surface in `home` that keeps only skills that spawn no agent, so the next
+// Codex install resolves a profile that registers no agent roles.
+function commitAgentlessSurface(home) {
+  const { loadSkillsManifest, writeActiveProfile } = require('../../gsd-core/bin/lib/install-profiles.cjs');
+  const { writeSurface } = require('../../gsd-core/bin/lib/surface.cjs');
+  const manifest = loadSkillsManifest(path.join(__dirname, '..', '..', 'commands', 'gsd'));
+  const skills = [...manifest.keys()].filter((key) => !key.startsWith('_calls_agents_'));
+  const agentless = skills.filter((skill) => (manifest.get(`_calls_agents_${skill}`) || []).length === 0);
+  assert.ok(agentless.length > 0, 'fixture: at least one skill spawns no agent');
+  writeActiveProfile(home, 'core');
+  writeSurface(home, {
+    baseProfile: 'core',
+    disabledClusters: [],
+    explicitAdds: agentless,
+    explicitRemoves: skills.filter((skill) => !agentless.includes(skill)),
+  });
+}
+
 module.exports = {
+  commitAgentlessSurface,
   INSTALL_SCRIPT,
   MANIFEST_NAME,
   BUILD_SCRIPT,
@@ -985,6 +1012,7 @@ module.exports = {
   HOOK_CONFIG_FILES,
   HOOK_CONFIG_RELATIVE_PATHS,
   EXCLUDED_PREFIXES,
+  isExcludedFromInstallWalk,
   stripAnsi,
   walk,
   buildParityManifest,

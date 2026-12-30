@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/logs/collector.py b/src/unifi_scanner/logs/collector.py
+index d437494..46f1084 100644
+--- a/src/unifi_scanner/logs/collector.py
++++ b/src/unifi_scanner/logs/collector.py
+@@ -244,7 +244,7 @@ class LogCollector:
+ 
+         # If API succeeded (even with 0 entries), return what we got
+         # 0 entries is valid - may just be no events in the time window
+-        if api_succeeded or ws_events:
++        if api_succeeded:
+             logger.info(
+                 "log_collection_partial",
+                 sources=sources,

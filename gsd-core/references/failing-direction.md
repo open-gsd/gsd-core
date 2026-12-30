@@ -1,6 +1,6 @@
 # Check 8f — Stated Failing Direction (#3172)
 
-> Reference file for gsd-plan-checker agent. Loaded on-demand via `@` reference.
+> Reference file for gsd-plan-checker agent. Referenced by an `@` line.
 
 **Question:** For each runnable `<automated>` command, does the plan say what output constitutes
 failure?

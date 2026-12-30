@@ -122,10 +122,9 @@ NOTE: `status: clean` = reviewed, no issues. `status: skipped` = no reviewable f
 </step>
 
 <step name="review_by_depth">
-**depth=quick:** run every check from `<depth_levels>`:
+**depth=quick:** run every check from `<depth_levels>`.
+Set `FILE` per scoped path via `while IFS= read -r FILE`; never paste a name into code.
 ```bash
-# Set FILE per scoped path with: while IFS= read -r FILE (never paste a name into code).
-
 # Hardcoded secrets
 grep -n -E -- "(password|secret|api_key|token|apikey|api-key)\s*[=:]\s*['\"][^'\"]+['\"]" "$FILE"
 
@@ -215,7 +214,7 @@ Never merge these sections — structural substrate must stay distinguishable fr
 `files_reviewed_list` is REQUIRED — preserves exact file scope for downstream consumers (e.g. --auto re-review in code-review-fix workflow). List every reviewed file, one per YAML list line.
 
 **4. Body structure:**
-```markdown
+````markdown
 # Phase {X}: Code Review Report
 
 **Reviewed:** {timestamp}
@@ -269,7 +268,7 @@ Never merge these sections — structural substrate must stay distinguishable fr
 _Reviewed: {timestamp}_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: {depth}_
-```
+````
 
 **5. Return to orchestrator:** DO NOT commit — orchestrator handles commit.
 </step>
@@ -293,6 +292,8 @@ _Depth: {depth}_
 **DO use line numbers** — never "somewhere in the file".
 
 **DO consider project conventions** from CLAUDE.md — a violation in one project may be standard in another.
+
+**DO number from `id_seed`** (`CR=<n> BL=<n> WR=<n> IN=<n>`): each prefix starts at `<n>+1`; no seed or `0` starts at `01`.
 
 **Performance issues (O(n²), memory leaks) are out of v1 scope** — do NOT flag unless also correctness issues (e.g. infinite loop).
 

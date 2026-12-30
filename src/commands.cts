@@ -16,7 +16,8 @@ import { commitTimeoutMs } from './git-commit-timeout.cjs';
 import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
-import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, PathAcceptance } from './security.cjs';
+import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
+import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
@@ -79,7 +80,8 @@ import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, planningPaths, todosDir, resolvePhaseIdConvention } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-const { extractFrontmatter, agentScalarNeedsDoubleQuoting, escapeDoubleQuotedScalar, FRONTMATTER_UNPARSEABLE } = frontmatter;
+const { extractFrontmatter, stripFrontmatter, agentScalarNeedsDoubleQuoting, escapeDoubleQuotedScalar, FRONTMATTER_UNPARSEABLE } = frontmatter;
+import { maskFencedLines, stateFieldValue } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import modelProfiles = require('./model-profiles.cjs');
 const { MODEL_PROFILES, VALID_PHASE_TYPES } = modelProfiles;
@@ -487,7 +489,7 @@ function cmdHistoryDigest(ctx: ProjectContext, raw: boolean): void {
   if (fs.existsSync(phasesDir)) {
     try {
       const currentDirs = fs.readdirSync(phasesDir, { withFileTypes: true })
-        .filter(e => e.isDirectory())
+        .filter(e => e.isDirectory() && !coreUtilsMod.isRemovalLeftover(e.name))
         .map(e => e.name)
         .sort();
       for (const dir of currentDirs) {
@@ -968,7 +970,7 @@ function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: bool
   }
 
   if (runtime !== 'claude') {
-    output({ synced: 0, skipped: 0, changes: [], dry_run: dryRun, reason: `runtime '${runtime}' does not use effort: frontmatter` }, raw, '');
+    output({ synced: 0, skipped: 0, changes: [], dry_run: dryRun, reason: `runtime '${String(maskIfSecret('runtime', runtime))}' does not use effort: frontmatter` }, raw, '');
     return;
   }
 
@@ -2089,23 +2091,6 @@ function commitRefusal(
       return p;
     }
   };
-  // Nearest existing ancestor directory of an absolute path, realpath'd, with
-  // the not-yet-existing remainder re-appended (macOS /var <-> /private/var,
-  // Windows 8.3 short names like RUNNER~1).
-  const canonicalAbsolute = (abs: string): string => {
-    const rest: string[] = [path.basename(abs)];
-    let ancestor = path.dirname(abs);
-    for (;;) {
-      try {
-        return path.join(fs.realpathSync.native(ancestor), ...rest);
-      } catch {
-        const parent = path.dirname(ancestor);
-        if (parent === ancestor) return abs;
-        rest.unshift(path.basename(ancestor));
-        ancestor = parent;
-      }
-    }
-  };
   const norm = (p: string): string => {
     const slashed = p.replace(/\\/g, '/');
     return process.platform === 'win32' ? slashed.toLowerCase() : slashed;
@@ -2117,7 +2102,7 @@ function commitRefusal(
   const targets = declared.length > 0 ? declared : ['.planning/'];
   // Lexical against the canonical cwd: a `.planning` symlink component is not followed.
   const resolveTarget = (t: string): string =>
-    path.isAbsolute(t) ? canonicalAbsolute(path.resolve(t)) : path.resolve(realCwd, t);
+    path.isAbsolute(t) ? resolveThroughAncestor(path.resolve(t), fs.realpathSync.native) : path.resolve(realCwd, t);
   const escaping = !inside(realCwd, worktreeRoot)
     ? realCwd
     : targets.map(resolveTarget).find((abs) => !inside(abs, worktreeRoot));
@@ -2246,7 +2231,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       // token parsing (it is the single owner shared by the other 6 call sites
       // — see #2528 for the parallel drift problem in phase-locator/phase),
       // so this is the canonical path-segment-bound read, not a fourth copy.
-      const phaseNum = detectPhaseNumberFromFiles(files);
+      const phaseNum = detectPhaseNumberFromFiles(declaredPaths(files, filesRemoved));
       // #3734: a 999.x/0.x backlog sentinel is a parking-lot entry, not a real
       // phase — the phase arm must never branch-mutate for it (isSentinelPhaseId
       // is the invariant's single owner, src/phase-id.cts).
@@ -4252,11 +4237,11 @@ function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean)
   let lastActivity: string | null = null;
   const stateContent = platformReadSync(statePath);
   if (stateContent !== null) {
-    const activityMatch = stateContent.match(/^last_activity:\s*(.+)$/im)
-      || stateContent.match(/\*\*Last Activity:\*\*\s*(.+)/i)
-      || stateContent.match(/^Last Activity:\s*(.+)$/im)
-      || stateContent.match(/^Last activity:\s*(.+)$/im);
-    if (activityMatch) lastActivity = activityMatch[1].trim();
+    // The frontmatter value, else the body field as the sync reads it: at the
+    // start of a line and outside fences, never a mention inside other text.
+    const fm = extractFrontmatter(stateContent, statePath) as Record<string, unknown>;
+    const body = maskFencedLines(stripFrontmatter(stateContent));
+    lastActivity = stateFieldValue(fm, body, 'last_activity', 'Last Activity').value || null;
   }
 
   // Git stats

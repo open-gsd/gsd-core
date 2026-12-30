@@ -540,7 +540,6 @@ describe('contract-drift: typed surface', () => {
       'unknown_kind',
       'unknown_producer',
       'unmatched_consumer_token',
-      'unresolved_reference_include',
       'vestigial_marker',
     ]);
     assert.ok(Object.isFrozen(VIOLATION_KINDS));
@@ -1177,7 +1176,7 @@ describe('contract-drift: end-to-end via check-contract-drift.cjs --root', () =>
     assert.equal(r.exitCode, 1);
     assert.ok(r.report.violations.some((x) => x.kind === 'unclosed_fence'));
   });
-  // ─── #4930: reference includes resolve exactly, or are reported ──────────
+  // ─── #4930: a reference include is followed exactly, or not at all ───────
   // The issue's repro: gsd-alpha declares ALPHA COMPLETE but emits nothing of
   // its own; its only pointer names a path that does not exist but BEGINS
   // with a real file's name. The old checker read that real file and let it
@@ -1195,7 +1194,7 @@ describe('contract-drift: end-to-end via check-contract-drift.cjs --root', () =>
   });
   const MARKER_REFERENCE = '```markdown\n## ALPHA COMPLETE\n```\n';
 
-  test('#4930: a pointer continuing past a real name is reported and does not borrow that file', (t) => {
+  test('#4930: a pointer continuing past a real name does not borrow that file', (t) => {
     const verdicts = [];
     for (const present of [true, false]) {
       const dir = createTempDir('gsd-4930-prefix-');
@@ -1207,10 +1206,6 @@ describe('contract-drift: end-to-end via check-contract-drift.cjs --root', () =>
       });
       const r = runCheckJson(dir);
       assert.equal(r.exitCode, 1);
-      const v = r.report.violations.find((x) => x.kind === 'unresolved_reference_include');
-      assert.ok(v, `expected unresolved_reference_include, got: ${JSON.stringify(r.report.violations)}`);
-      assert.equal(v.agent, 'gsd-alpha');
-      assert.ok(v.detail.includes('tdd.md/xx/yy'), v.detail);
       assert.ok(
         r.report.violations.some((x) => x.kind === 'declared_marker_not_emitted' && x.marker === 'ALPHA COMPLETE'),
         `the marker must not be satisfied by the un-named file: ${JSON.stringify(r.report.violations)}`,
@@ -1220,68 +1215,12 @@ describe('contract-drift: end-to-end via check-contract-drift.cjs --root', () =>
     assert.deepEqual(verdicts[0], verdicts[1], 'the verdict must not depend on a file the agent text never names');
   });
 
-  // Every continuation spelling the issue drove (six, then seven more), plus a zero-width space.
-  // #4841's anchored grammar already refuses to FOLLOW each of them; what #4930 adds is that the
-  // refusal is REPORTED. One fixture carries all fourteen, so the assertion is over the whole set:
-  // exactly one violation per pointer, each naming the pointer as written.
-  const CONTINUATIONS = [
-    'tdd.md/xx/yy', 'tdd.md./xx', 'tdd.mdx/xx', 'tdd.md\\xx', 'tdd.md%2fxx', 'tdd.md\u2044xx',
-    'tdd.md\u2215xx', 'tdd.md\uFF0Fxx', 'tdd.md\u29F8xx', 'tdd.md\uFF3Cxx', 'tdd.md%252fxx',
-    'tdd.md%2e%2e', 'tdd.md\u0085xx', 'tdd.md\u200Bxx',
-    // Name-class characters are never stripped as prose punctuation, alone or ahead of it, so none
-    // of these can shorten to the real `tdd.md`.
-    'tdd.md_', 'tdd.md-', 'tdd.md_.', 'tdd.md._', 'tdd.md-)',
-  ];
-  // The detail is echoed through sanitizeEcho, which ESCAPES C1 controls (U+0085) and zero-width
-  // characters (U+200B) as `\u{X}` so a hostile pointer cannot forge or hide output a reader
-  // trusts, yet the spelling stays traceable as written. A literal backslash is escaped too
-  // (`\u{5C}`). Every other spelling is echoed verbatim.
-  // BS is a literal backslash built from its code point.
-  const BS = String.fromCharCode(0x5c);
-  const ECHOED_AS = new Map([
-    ['tdd.md\u0085xx', `tdd.md${BS}u{85}xx`],
-    ['tdd.md\u200Bxx', `tdd.md${BS}u{200B}xx`],
-    ['tdd.md\\xx', `tdd.md${BS}u{5C}xx`], // a literal backslash is escaped too, so spellings never collide
-  ]);
-
-  test('#4930: every continuation spelling is reported once, as written', (t) => {
-    const dir = createTempDir('gsd-4930-spellings-');
-    t.after(() => cleanup(dir));
-    writeFixture(dir, {
-      registryBody: CLEAN_REGISTRY,
-      agents: CLEAN_AGENTS,
-      extraFiles: { ...CLEAN_EXTRA, 'gsd-core/references/tdd.md': MARKER_REFERENCE },
-    });
-    fs.appendFileSync(
-      path.join(dir, 'agents', 'gsd-alpha.md'),
-      // Each pointer written TWICE: a pointer is reported once per agent, however often it recurs.
-      CONTINUATIONS.map((tail) => `See @~/.claude/gsd-core/references/${tail} here.\n`).join('').repeat(2),
-    );
-    const r = runCheckJson(dir);
-    assert.equal(r.exitCode, 1);
-    const details = r.report.violations
-      .filter((x) => x.kind === 'unresolved_reference_include')
-      .map((x) => x.detail);
-    assert.equal(details.length, CONTINUATIONS.length, JSON.stringify(details));
-    for (const tail of CONTINUATIONS) {
-      const echoed = ECHOED_AS.get(tail) ?? tail;
-      assert.ok(
-        details.some((d) => d.includes(`@~/.claude/gsd-core/references/${echoed} does not name a reference whole`)),
-        `${JSON.stringify(tail)} must be reported as written: ${JSON.stringify(details)}`,
-      );
-    }
-    for (const d of details) {
-      assert.ok(!['\u0085', String.fromCodePoint(0x200b)].some((ch) => d.includes(ch)), `an invisible character reached the echoed detail: ${JSON.stringify(d)}`);
-    }
-  });
-
-  // The other side of reporting: a decline is now a violation, so a follower that WRONGLY failed to
-  // parse would turn the lint red on a correct pointer. These are the closing-punctuation shapes the
-  // shipped agents/ corpus and ordinary prose use; every one must still delegate the marker cleanly.
+  // These are the closing-punctuation shapes the shipped agents/ corpus and ordinary prose use;
+  // every one must still delegate the marker.
   const FOLLOWERS = ['', ' next', '`', '**', ')', '.', '. Next', ',', '`.', ']', ':'];
 
   for (const follower of FOLLOWERS) {
-    test(`#4930: closing punctuation ${JSON.stringify(follower)} still includes the named file, unreported`, (t) => {
+    test(`#4930: closing punctuation ${JSON.stringify(follower)} still includes the named file`, (t) => {
       const dir = createTempDir('gsd-4930-follower-');
       t.after(() => cleanup(dir));
       writeFixture(dir, {
@@ -1297,12 +1236,12 @@ describe('contract-drift: end-to-end via check-contract-drift.cjs --root', () =>
 
   // #4888's ambiguity rule declines whenever the UNSTRIPPED token names something, whether or not the
   // stripped name also does — a raw-only `tdd.md)` is as much a second reading as a raw-plus-stripped
-  // pair. Both shapes are pinned, and the reason must not claim more than the check tested.
+  // pair. Both shapes are pinned.
   for (const [label, withStripped] of [
     ['and the stripped name also exists', true],
     ['and only the unstripped token exists', false],
   ]) {
-    test(`#4930: an unstripped token that names a file is reported as ambiguous, ${label}`, (t) => {
+    test(`#4930: an unstripped token that names a file is not followed, ${label}`, (t) => {
       const dir = createTempDir('gsd-4930-ambiguous-');
       t.after(() => cleanup(dir));
       writeFixture(dir, {
@@ -1335,9 +1274,6 @@ describe('contract-drift: end-to-end via check-contract-drift.cjs --root', () =>
       }
       const r = runCheckJson(dir);
       assert.equal(r.exitCode, 1);
-      const v = r.report.violations.find((x) => x.kind === 'unresolved_reference_include');
-      assert.ok(v, `expected unresolved_reference_include, got: ${JSON.stringify(r.report.violations)}`);
-      assert.match(v.detail, /tdd\.md\) is ambiguous — `tdd\.md\)` itself names something on disk, so stripping it to `tdd\.md`/);
       assert.ok(
         r.report.violations.some((x) => x.kind === 'declared_marker_not_emitted' && x.marker === 'ALPHA COMPLETE'),
         'neither reading may satisfy the marker',
@@ -1358,51 +1294,6 @@ describe('contract-drift: end-to-end via check-contract-drift.cjs --root', () =>
     assert.deepEqual(r.report.violations, []);
   });
 
-  test('#4930: an include naming a missing file is reported, not swallowed', (t) => {
-    const dir = createTempDir('gsd-4930-missing-');
-    t.after(() => cleanup(dir));
-    writeFixture(dir, { registryBody: CLEAN_REGISTRY, agents: CLEAN_AGENTS, extraFiles: CLEAN_EXTRA });
-    fs.appendFileSync(path.join(dir, 'agents', 'gsd-alpha.md'), 'See @~/.claude/gsd-core/references/absent.md\n');
-    const r = runCheckJson(dir);
-    assert.equal(r.exitCode, 1);
-    const v = r.report.violations.find((x) => x.kind === 'unresolved_reference_include');
-    assert.ok(v, `expected unresolved_reference_include, got: ${JSON.stringify(r.report.violations)}`);
-    assert.match(v.detail, /absent\.md does not exist/);
-  });
-
-  test('#4930: an include naming a directory is reported as not a regular file', (t) => {
-    const dir = createTempDir('gsd-4930-dir-');
-    t.after(() => cleanup(dir));
-    writeFixture(dir, { registryBody: CLEAN_REGISTRY, agents: CLEAN_AGENTS, extraFiles: CLEAN_EXTRA });
-    fs.mkdirSync(path.join(dir, 'gsd-core', 'references', 'dir.md'));
-    fs.appendFileSync(path.join(dir, 'agents', 'gsd-alpha.md'), 'See @~/.claude/gsd-core/references/dir.md\n');
-    const r = runCheckJson(dir);
-    assert.equal(r.exitCode, 1);
-    const v = r.report.violations.find((x) => x.kind === 'unresolved_reference_include');
-    assert.ok(v, `expected unresolved_reference_include, got: ${JSON.stringify(r.report.violations)}`);
-    assert.match(v.detail, /dir\.md is not a regular file/);
-  });
-
-  test('#4930: a dangling symlink under gsd-core/references/ is reported and not followed', (t) => {
-    const dir = createTempDir('gsd-4930-dangling-');
-    t.after(() => cleanup(dir));
-    writeFixture(dir, { registryBody: CLEAN_REGISTRY, agents: CLEAN_AGENTS, extraFiles: CLEAN_EXTRA });
-    try {
-      fs.symlinkSync(path.join(dir, 'nowhere', 'gone.md'), path.join(dir, 'gsd-core', 'references', 'gone.md'));
-    } catch (e) {
-      t.skip(`symlink unavailable on this host (${e.code})`);
-      return;
-    }
-    fs.appendFileSync(path.join(dir, 'agents', 'gsd-alpha.md'), 'See @~/.claude/gsd-core/references/gone.md\n');
-    const r = runCheckJson(dir);
-    assert.equal(r.exitCode, 1);
-    const v = r.report.violations.find((x) => x.kind === 'unresolved_reference_include');
-    assert.ok(v, `expected unresolved_reference_include, got: ${JSON.stringify(r.report.violations)}`);
-    // tryWithinRoot realpath-resolves, and a dangling link has no realpath, so it is refused as
-    // uncontained (a plain missing file, by contrast, resolves and then fails as `does not exist`).
-    assert.match(v.detail, /gone\.md does not resolve inside gsd-core\/references\//);
-  });
-
   test('#4930: an include whose realpath leaves gsd-core/references/ is not followed', (t) => {
     const dir = createTempDir('gsd-4930-escape-');
     t.after(() => cleanup(dir));
@@ -1419,13 +1310,42 @@ describe('contract-drift: end-to-end via check-contract-drift.cjs --root', () =>
     }
     const r = runCheckJson(dir);
     assert.equal(r.exitCode, 1);
-    const v = r.report.violations.find((x) => x.kind === 'unresolved_reference_include');
-    assert.ok(v, `expected unresolved_reference_include, got: ${JSON.stringify(r.report.violations)}`);
-    assert.match(v.detail, /does not resolve inside gsd-core\/references\//);
     assert.ok(
       r.report.violations.some((x) => x.kind === 'declared_marker_not_emitted' && x.marker === 'ALPHA COMPLETE'),
       'the escaped file must not satisfy the marker',
     );
+  });
+
+  // #6055: what such a pointer names is R5's finding now; the follower only has to survive it.
+  const NOTHING_FOLLOWED = ['declared_marker_not_emitted'];
+
+  test('#6055: an include that names a directory is followed to no text and no finding of its own', (t) => {
+    const dir = createTempDir('gsd-6055-dir-');
+    t.after(() => cleanup(dir));
+    writeFixture(dir, {
+      registryBody: CLEAN_REGISTRY,
+      agents: INCLUDE_ONLY_AGENT('dir.md'),
+      extraFiles: { ...CLEAN_EXTRA, 'gsd-core/references/dir.md/inner.md': MARKER_REFERENCE },
+    });
+    const r = runCheckJson(dir);
+    assert.equal(r.exitCode, 1, `stderr: ${r.stderr}`);
+    assert.deepEqual(r.report.violations.map((x) => x.kind), NOTHING_FOLLOWED);
+  });
+
+  test('#6055: a dangling link under references/ is followed to no text and no finding of its own', (t) => {
+    const dir = createTempDir('gsd-6055-dangling-');
+    t.after(() => cleanup(dir));
+    writeFixture(dir, { registryBody: CLEAN_REGISTRY, agents: INCLUDE_ONLY_AGENT('gone.md'), extraFiles: CLEAN_EXTRA });
+    fs.mkdirSync(path.join(dir, 'gsd-core', 'references'), { recursive: true });
+    try {
+      fs.symlinkSync(path.join(dir, 'nowhere', 'gone.md'), path.join(dir, 'gsd-core', 'references', 'gone.md'));
+    } catch (e) {
+      t.skip(`symlink unavailable on this host (${e.code})`);
+      return;
+    }
+    const r = runCheckJson(dir);
+    assert.equal(r.exitCode, 1, `stderr: ${r.stderr}`);
+    assert.deepEqual(r.report.violations.map((x) => x.kind), NOTHING_FOLLOWED);
   });
 });
 

@@ -33,6 +33,7 @@ const PRODUCER_SITES = Object.freeze([
   'gsd-core/workflows/execute-plan.md',
   'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md',
   'gsd-core/workflows/quick.md',
+  'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
 ]);
 
 const MARKDOWN_ROOTS = ['gsd-core/workflows', 'gsd-core/references'];
@@ -93,7 +94,7 @@ function codeLines(text) {
 
 // Spellings of "one or more whitespace" a hand-written regex can use.
 const SPACE_ALTERNATIVES_RE = /\\{1,2}s[+*]?|\[ \]\+?|\[\\{1,2}s\]\+?| +/g;
-const MARKER_SIGNATURE_RE = /gsd:dispatch/i;
+const MARKER_SIGNATURE_RE = /gsd(?::|-|\[(?::-|-:)\])dispatch/i;
 const PROSE_SIGNATURE_RE = /execute plan\b.*\bof phase\b|\bexecute plan\b/i;
 const REGEX_CONTEXT_RE = /\/(?:[^/\\\n]|\\.)+\/[a-z]*|RegExp\(/;
 

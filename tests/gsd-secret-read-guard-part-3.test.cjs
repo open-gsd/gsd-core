@@ -15,7 +15,8 @@ const {
   MAX_COMMAND_LENGTH,
   checkBashCommand,
   grammarScan,
-  countInChild,
+  countOnWorker,
+  runInWorker,
   grammarScanOnStack,
   hookEnv,
   runHook,
@@ -1119,18 +1120,18 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
   // The other two were quadratic outside any loop: a copy of the waiting
   // heredocs for each `((` read-ahead, and a flattening of the word being
   // built at each `@(`. The reader steps see neither, so each row also scans its
-  // command in a child process (countInChild) and bounds what that leaves:
+  // command on a worker thread (countOnWorker) and bounds what that leaves:
   // - A copy is made by an array builtin, so the first row bounds the array
   //   elements the builtins return or walk at 256 a character. The fixed hook
-  //   uses about 36; the copy put back through slice, concat, spread, Array.from,
-  //   flat, toSpliced or structuredClone reaches the bound.
+  //   uses about 67.8 (Node 22, 24 and 26); the copy put back through slice, concat,
+  //   spread, Array.from, flat, toSpliced or structuredClone reaches the bound.
   // - The flattening happens inside V8 when a character is read from a string
   //   built by `+=`, with no builtin call to count, but each one copies the whole
-  //   word. The second row bounds the bytes allocated at 4,096 a character: about
-  //   1,300 with the fix on Node 22 and 24 alike, and about 43,800 with the
-  //   flattening put back. Neither bound is a time. Both rows also hold the
-  //   verdict at the size cap, in process: a throw on either path, which the
-  //   hook would turn into an allow, still fails them.
+  //   word. The second row bounds the bytes allocated at 4,096 a character; with
+  //   the fix it measured about 3,600 to 3,720 on Node 22, 24 and 26. Neither bound is a time,
+  //   and the worker thread is awaited to its exit, with no spawn bound. Both
+  //   rows also hold the verdict at the size cap: a throw on either path, which
+  //   the hook would turn into an allow, still fails them.
   const waitingCommand = () => {
     // 38,000 heredocs waiting for a body, then 72,000 probes, just under the
     // command-size cap.
@@ -1142,24 +1143,44 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
   // as it is being built.
   const globCommand = () => `echo "$(echo ${'a@(x)'.repeat(209000)}; case x in x) cat .env;; esac)"`;
 
-  test('arithmetic probes behind waiting heredocs: blocks the read in the case after them, copying array elements linear in the command', () => {
+  test('arithmetic probes behind waiting heredocs: blocks the read in the case after them, copying array elements linear in the command', async () => {
     const cmd = waitingCommand();
     assert.ok(cmd.length <= MAX_COMMAND_LENGTH, `${cmd.length} characters`);
     // #5285's budget denies it whole, as on `next`; the readers are reached on a larger one.
     assert.deepEqual(checkBashCommand(cmd), { code: 'command-too-complex', text: '' });
     const cap = 256 * cmd.length;
-    const counted = countInChild(waitingCommand, cap);
+    const counted = await countOnWorker(waitingCommand, cap);
     assert.ok(!counted.capped && counted.elements <= cap, `${counted.elements} array elements for ${cmd.length} characters`);
     assert.deepEqual(counted.verdict, { code: 'secret-read', text: '.env' });
   });
 
-  test('a long word of extended-glob groups: blocks the read in the case after it, allocating bytes linear in the command', () => {
+  test('a long word of extended-glob groups: blocks the read in the case after it, allocating bytes linear in the command', async () => {
     const cmd = globCommand();
     assert.ok(cmd.length <= MAX_COMMAND_LENGTH, `${cmd.length} characters`);
     assert.deepEqual(checkBashCommand(cmd), { code: 'command-too-complex', text: '' });
-    const counted = countInChild(globCommand, 256 * cmd.length);
+    const counted = await countOnWorker(globCommand, 256 * cmd.length);
     assert.ok(counted.allocated <= 4096 * cmd.length, `${counted.allocated} bytes allocated for ${cmd.length} characters`);
     assert.deepEqual(counted.verdict, { code: 'secret-read', text: '.env' });
+  });
+
+  // The rows above lift every budget. This one keeps the work budget the hook ships with (#5492) and lifts the
+  // others, so only MAX_SCAN_WORK can stop it; without that bound the read at the end is what blocks.
+  test('shells named after an unknown command: the shipped work budget blocks them, and only it does', async () => {
+    const shellsCommand = () => `caffeinate ${'sh '.repeat(5000)}; cat .env`;
+    assert.deepEqual((await countOnWorker(shellsCommand, Infinity, true)).verdict, { code: 'command-too-complex', text: '' });
+    assert.deepEqual((await countOnWorker(shellsCommand, Infinity)).verdict, { code: 'secret-read', text: '.env' });
+  });
+
+  test('the measurement runs on a worker thread of this process, so no spawn bound applies (#7257)', async () => {
+    const r = await countOnWorker(() => 'echo hi', 1e6);
+    assert.equal(r.pid, process.pid);
+    assert.notEqual(r.threadId, 0);
+  });
+  test('a worker whose source throws rejects with the thrown message (#7257)', async () => {
+    await assert.rejects(runInWorker("throw new Error('boom-7257')"), /boom-7257/);
+  });
+  test('a worker that exits non-zero rejects naming the exit code (#7257)', async () => {
+    await assert.rejects(runInWorker('process.exit(3)'), /exit 3/);
   });
 
   const allows = [
@@ -1591,6 +1612,25 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     // the plain reading takes `'; mv a b` as an open quote and sees only `cat`.
     assertBlocked(run(bash(`cat ${pq} $'\\''; mv a b`)), "a $'…' span hiding mv", { tool: 'Bash', path: p });
     assertAllowed(run(bash(`cat ${pq} $'x'`)), "a $'…' word on a read-only line");
+  });
+
+  // A read-write redirect (`<>`) can write its target, so it withdraws the exemption whatever it opens, `/dev/null`
+  // included, as it did while `<>` was read as `<` then `>` (#5492).
+  test('a read-write redirect keeps the exemption withdrawn', () => {
+    listed('.env.production');
+    const p = abs('.env.production');
+    const pq = absq('.env.production');
+    assertBlocked(run(bash(`cat ${pq} <> /dev/null`)), 'cat with <> /dev/null', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} 3<>/dev/null`)), 'cat with 3<>/dev/null', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat <> ${pq}`)), 'cat <> the exempt file', { tool: 'Bash', path: p });
+  });
+
+  // `time X=1 cat` was read as the unknown command `X=1`, which withdraws the exemption; reading `X=1` as the
+  // prefix `time` takes (#5492) must not bring it back.
+  test('a time prefix holding an assignment keeps the exemption withdrawn', () => {
+    listed('.env.production');
+    const p = abs('.env.production');
+    assertBlocked(run(bash(`time X=1 cat ${absq('.env.production')}`)), 'time X=1 cat', { tool: 'Bash', path: p });
   });
 
   // #5267: the grammar scan does not grant the exemption. It reads a heredoc
@@ -2191,10 +2231,17 @@ describe('gsd-secret-read-guard: an xargs replace string inside an option cluste
     "echo x | xargs -0n 1 sh -c 'cat notes.txt'",
     "echo x | xargs --max-args 1 sh -c 'cat notes.txt'",
     // --max-lines takes its count attached, so `1` is the command.
-    "echo x | xargs --max-lines 1 sh -c 'cat .env'",
+    "echo x | xargs --max-lines 1 sh -c 'cat notes.txt'",
     // After `--`, `-0I` is the command GNU xargs runs, not an option.
-    "echo x | xargs -- -0I {} sh -c 'cat .env'",
+    "echo x | xargs -- -0I {} sh -c 'cat notes.txt'",
   ];
+  // The same two commands, `1` and `-0I`, are ones the guard has no rule for, so the shell among their operands is
+  // read as one they launch (#5492).
+  for (const cmd of ["echo x | xargs --max-lines 1 sh -c 'cat .env'", "echo x | xargs -- -0I {} sh -c 'cat .env'"]) {
+    test(`denies ${JSON.stringify(cmd)}`, () => {
+      assertBashBlocked(cmd, '.env');
+    });
+  }
   for (const cmd of ALLOWED) {
     test(`allows ${JSON.stringify(cmd)}`, () => {
       assertBashAllowed(cmd);
@@ -2202,7 +2249,7 @@ describe('gsd-secret-read-guard: an xargs replace string inside an option cluste
   }
 });
 
-describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", () => {
+describe("gsd-secret-read-guard: a shell's script after -c's options (#5779, #6202)", () => {
   // bash, dash and zsh take the first word past their options as the script:
   // `--` or a lone `-` ends them, `-o`/`-O` take a value, and the next word
   // read before (`--`, `-e`) is still read.
@@ -2269,6 +2316,11 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", (
     "bash -noprofile -ce 'cat .env'",
     "bash -verbose -ce 'cat .env'",
     "bash -noediting -ce 'cat .env'",
+    // bash takes `-restricted` as its long option and runs a file of the next word's name; a shell that takes it as
+    // a cluster holding `c` runs that word, so the guard, which reads both (#5492), denies it.
+    "bash -restricted 'cat .env'",
+    // Past the options after a `-c` that is not among the leading ones (#5492's reader of `su`).
+    "su root -c -- 'cat .env'",
     // A cluster -c read for xargs's shell scripts.
     "printf .e | xargs -I{} sh -ce 'cat {}nv'",
     // Pin next's verdicts, though neither reads anything when run: a -c ending a
@@ -2279,6 +2331,11 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", (
     // Pins next's verdict: the word right after -c is still read, though bash
     // refuses this line (`-;: invalid option`) and reads nothing.
     "bash -c '-x; cat .env'",
+    // #6202: ksh, options before -c, and the shell behind env or busybox.
+    "ksh -c -- 'cat .env'",
+    "bash -e -c -- 'cat .env'",
+    "env A=1 bash -c -- 'cat .env'",
+    "busybox sh -c -- 'cat .env'",
   ];
   for (const cmd of DENIED) {
     test(`denies ${JSON.stringify(cmd)}`, () => {
@@ -2290,6 +2347,16 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", (
     "bash -c -eo pipefail 'claude --agent gsd-debugger -p hi'",
     "bash -ce 'claude --agent gsd-debugger -p hi'",
     "bash -ce 'claude --agent gsd-debugger -p hi' -c",
+    // #6202: every shell, further options, and the shell behind env or busybox.
+    "sh -c -- 'claude --agent gsd-debugger -p x'",
+    "dash -c -- 'claude --agent gsd-debugger -p x'",
+    "zsh -c -- 'claude --agent gsd-debugger -p x'",
+    "ksh -c -- 'claude --agent gsd-debugger -p x'",
+    "bash -c -e 'claude --agent gsd-debugger -p x'",
+    "bash -c -o pipefail 'claude --agent gsd-debugger -p x'",
+    "bash -ec -- 'claude --agent gsd-debugger -p x'",
+    "env A=1 bash -c -- 'claude --agent gsd-debugger -p x'",
+    "busybox sh -c -- 'claude --agent gsd-debugger -p x'",
   ]) {
     test(`denies a debugger spawn: ${JSON.stringify(cmd)}`, () => {
       assertBlocked(runHook(bash(cmd)), cmd, { code: 'debugger-cli-spawn', tool: 'Bash' });
@@ -2317,9 +2384,9 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", (
     // A script file's arguments are not its shell's options, `c` or not.
     "bash notify.sh -channel 'do not commit .env'",
     "sh ./release.sh -commit 'stop reading .env'",
-    // bash takes a long option after one dash: `-restricted` is not a cluster,
-    // and bash runs a file of the next word's name.
-    "bash -restricted 'cat .env'",
+    // #6202: a word after the script is the script's argument, not a script.
+    "bash -c -- 'echo hi'",
+    "bash -c -- 'echo hi' 'cat .env'",
   ];
   for (const cmd of ALLOWED) {
     test(`allows ${JSON.stringify(cmd)}`, () => {

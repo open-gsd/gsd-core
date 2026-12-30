@@ -332,6 +332,8 @@ It also closes #2645's Goodhart hole from the opposite side. That issue's sympto
 3. **The numerator and the denominator come from the same scoped set.** A percentage inherits the `scope` of the counts that produced it.
 4. **A derivation whose scope is not `COMPLETE` does not render a percentage at all.**
 
+   *2026-12-22 (maintainer decision, #7266):* a `STATE.md` write keeps a percentage that is already stored while all four stored progress counters are unchanged. See Amendment 11.
+
 **Status.**
 
 - **Rules 1 and 2 — enforced.** Six sites migrated onto the owner, guarded by `scripts/lint-completion-ratio-drift.cjs`.
@@ -1375,3 +1377,35 @@ and this amendment records its limits so the reader is decided rather than impli
   Keying the check on disk status instead would repeat step 1 and let that failure through.
 
 The disk-strict rule of §7.4 is otherwise unchanged: the disk verdict stays the only completion authority.
+
+### Amendment 11 — 2026-12-22: an unchanged stored percentage survives a write on a non-`COMPLETE` scope (#7266)
+
+§7.6 rule 4 governs what a derivation renders. A write on a non-`COMPLETE` scope renders nothing, and
+it had also removed the percentage `STATE.md` already held, although the four counters beside it were
+carried over unchanged. Maintainer decision (2026-12-22, #7266):
+
+- **Kept.** The stored `progress.percent` stays, as spelled, when `total_phases`, `completed_phases`,
+  `total_plans` and `completed_plans` are all numerically equal to the stored ones (absent on both
+  sides counts as equal).
+- **Removed.** A write that changes any of the four counters leaves no percentage.
+- **Exception.** An explicit refresh of `Progress` (`state update Progress`, `state patch` naming
+  `Progress`) still removes it. Naming another progress field (`Total Plans in Phase`,
+  `Total Phases`) does not.
+- **Scope only.** A `COMPLETE` scope with nothing to count also renders no percentage; this
+  amendment does not apply to it. The older whole-block restore still does: a write that restores the
+  stored `progress` block keeps its percentage there (`state record-session` on stored 0/0/0/0 and
+  100 ends with 100), while `state sync` removes it.
+- **Body line.** On a non-`COMPLETE` scope a stored percentage that a write keeps, by either route,
+  does not rewrite the body `Progress:` line, and it is not reported as a preservation over a
+  disagreeing derivation.
+- **No phases directory.** Without `.planning/phases/` no disk scan runs and the scope is left as it
+  was. A write there leaves the body `Progress:` line as written when the percentage it persists is
+  numerically equal to the one the original document stored; any other persisted percentage is
+  written to the line. `state sync` writes nothing there.
+- **The two lifecycle commands get the same withheld counters as their report check.** The
+  per-invocation disk-scan cache is keyed on the phases directory, the phase-id convention and the
+  milestone values the caller passes, not on the four stored counters. The pre-write report check of
+  `phase complete` and `milestone complete` passes the same milestone values as the write, so it
+  cannot hand the write an unwithheld count.
+- **Never computed.** No percentage is derived from a non-`COMPLETE` scope. Rule 4 is otherwise
+  unchanged, and the read surfaces (`state json` and the others of Amendment 7) still omit it.

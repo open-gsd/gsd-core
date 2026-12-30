@@ -28,7 +28,7 @@
  * `commit_docs` conditional in the SAME fenced block, carries an exclude
  * pathspec naming `.planning`, or the line carries a tracked
  * `# gsd-scan-ignore: #NNN` declaration (shared machinery — see
- * tests/helpers/shipped-command-scan.cjs).
+ * scripts/lib/shipped-command-scan.cjs).
  *
  * ## Known limits
  *
@@ -61,7 +61,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   tokenize, bareCommandName, shellDashCPayloads, isDeclared, isUntrackedDeclaration,
-} = require('./shipped-command-scan.cjs');
+} = require('../../scripts/lib/shipped-command-scan.cjs');
 
 // A fenced code block opens/closes on a line whose TRIMMED form starts with
 // a run of 3+ backticks or 3+ tildes. Only content INSIDE such a block is

@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { escapeRegex } from './pattern.cjs';
 
 // ─── Path Traversal Prevention ──────────────────────────────────────────────
 
@@ -50,7 +51,34 @@ export function isContainedIn(
   pathImpl: { sep: string } = path,
 ): boolean {
   if (resolvedTarget === resolvedRoot) return true;
-  return (resolvedTarget + pathImpl.sep).startsWith(resolvedRoot + pathImpl.sep); // allow-handrolled-containment: this IS the canonical comparison every other site routes through
+  // A filesystem root (`/`, `C:\`) already ends in the separator.
+  const prefix = resolvedRoot.endsWith(pathImpl.sep) ? resolvedRoot : resolvedRoot + pathImpl.sep;
+  return (resolvedTarget + pathImpl.sep).startsWith(prefix); // allow-handrolled-containment: this IS the canonical comparison every other site routes through
+}
+
+/**
+ * A resolved path named through the real path of its nearest ancestor that exists, with the segments below that
+ * ancestor re-appended. The last segment is never followed. Two paths named this way cannot differ because of a
+ * link above a missing folder (macOS `/var` -> `/private/var`), however many leading folders are missing.
+ * `realpath` selects the form: `fs.realpathSync.native` also gives the letter case and long names the disk holds.
+ */
+export function resolveThroughAncestor(
+  missingPath: string,
+  realpath: (p: string) => string = fs.realpathSync,
+): string {
+  let ancestor = path.dirname(missingPath);
+  const remainder: string[] = [path.basename(missingPath)];
+  for (;;) {
+    try {
+      return path.join(realpath(ancestor), ...remainder);
+    } catch {
+      const parent = path.dirname(ancestor);
+      // No ancestor exists, not even the filesystem root: keep the path as it is.
+      if (parent === ancestor) return missingPath;
+      remainder.unshift(path.basename(ancestor));
+      ancestor = parent;
+    }
+  }
 }
 
 /**
@@ -71,7 +99,7 @@ function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute
   try {
     resolvedBase = fs.realpathSync(path.resolve(baseDir));
   } catch {
-    resolvedBase = path.resolve(baseDir);
+    resolvedBase = resolveThroughAncestor(path.resolve(baseDir));
   }
   let resolvedPath: string;
   if (path.isAbsolute(filePath)) {
@@ -104,38 +132,13 @@ function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute
       // lstat also threw — resolvedPath (and its would-be link) genuinely
       // doesn't exist. Fall through to ancestor resolution below.
     }
-    // Walk up to the nearest ancestor that exists and realpath THAT, then
-    // re-append the remaining (not-yet-created) segments. This canonicalizes
-    // resolvedPath the same way resolvedBase was canonicalized above,
-    // regardless of how many leading directories are missing — a single
-    // parent-only check would leave resolvedPath un-canonicalized whenever
-    // the parent is also missing, which breaks the startsWith comparison
-    // below on any non-canonical cwd (e.g. macOS /var/... vs
-    // /private/var/...).
-    let ancestor = path.dirname(resolvedPath);
-    const remainder: string[] = [path.basename(resolvedPath)];
-    for (;;) {
-      try {
-        const realAncestor = fs.realpathSync(ancestor);
-        resolvedPath = path.join(realAncestor, ...remainder);
-        break;
-      } catch {
-        const parent = path.dirname(ancestor);
-        if (parent === ancestor) {
-          // Reached filesystem root without finding an existing ancestor —
-          // keep resolvedPath as-is.
-          break;
-        }
-        remainder.unshift(path.basename(ancestor));
-        ancestor = parent;
-      }
-    }
+    resolvedPath = resolveThroughAncestor(resolvedPath);
   }
   if (!isContainedIn(resolvedPath, resolvedBase)) {
     return {
       safe: false,
       resolved: resolvedPath,
-      error: `Path escapes allowed directory: ${resolvedPath} is outside ${resolvedBase}`,
+      error: `Path escapes allowed directory: ${sanitizeLabel(resolvedPath)} is outside ${sanitizeLabel(resolvedBase)}`,
     };
   }
   return { safe: true, resolved: resolvedPath };
@@ -490,14 +493,16 @@ export function scanForInjection(text: unknown, opts: { strict?: boolean; file?:
 
   if (opts.strict) {
     // Check for suspicious Unicode that could hide instructions
-    // (zero-width chars, RTL override, homoglyph attacks)
-    if (/[\u200B-\u200F\u2028-\u202F\uFEFF\u00AD]/.test(text)) {
+    // (zero-width chars, RTL override, homoglyph attacks). Same definition the
+    // sanitizer strips: listInvisibleChars / stripInvisibleChars share one pattern.
+    const invisibles = listInvisibleChars(text);
+    if (invisibles.some(ch => !isTagBlockChar(ch))) {
       findings.push('Contains suspicious zero-width or invisible Unicode characters');
     }
 
     // Layer 1: Unicode tag block U+E0000–E007F (2025 supply-chain attack vector)
     // These characters are invisible and can embed hidden instructions
-    if (/[\uDB40\uDC00-\uDB40\uDC7F]/u.test(text) || /[\u{E0000}-\u{E007F}]/u.test(text)) {
+    if (invisibles.some(isTagBlockChar)) {
       findings.push('Contains Unicode tag block characters (U+E0000–E007F) — invisible instruction injection vector');
     }
 
@@ -513,6 +518,61 @@ export function scanForInjection(text: unknown, opts: { strict?: boolean; file?:
 }
 
 /**
+ * The one definition of "invisible character" shared by the strict scanner
+ * (scanForInjection) and the sanitizer (sanitizeForPrompt): every
+ * Default_Ignorable_Code_Point (zero-width and direction marks, U+2060-206F, soft
+ * hyphen, U+034F, Hangul/Khmer fillers, the Mongolian free variation selectors
+ * U+180B-180D and U+180F and vowel separator U+180E, BOM, the tag block
+ * U+E0000-E007F and the default-ignorable U+E0080-E0FFF) plus U+2028, U+2029, U+202F, EXCEPT the variation selectors
+ * (U+FE00-FE0F, U+E0100-E01EF) that carry emoji and CJK glyph selection. The three
+ * RGI subdivision flags (England, Scotland, Wales) are captured by group 1 and are
+ * not invisible characters; any other tag run is. A second rule
+ * (STRAY_VARIATION_SELECTOR_PATTERN) is applied after this pass. The two hooks read
+ * the same definition from hooks/lib/invisible-chars.js (a hook cannot require the
+ * compiled lib); tests/invisible-char-parity.test.cjs holds the two equal.
+ */
+export const INVISIBLE_CHAR_PATTERN =
+  '(\\u{1F3F4}\\u{E0067}\\u{E0062}(?:\\u{E0065}\\u{E006E}\\u{E0067}|\\u{E0073}\\u{E0063}\\u{E0074}|\\u{E0077}\\u{E006C}\\u{E0073})\\u{E007F})' +
+  '|(?![\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}])[\\p{Default_Ignorable_Code_Point}\\u2028\\u2029\\u202F]';
+
+/**
+ * A run of variation selectors after an ASCII character other than 0-9, # and *:
+ * ASCII letters and punctuation have no variant glyph, so a selector there only hides
+ * a marker such as [SYS<FE0F>TEM]. Keycaps keep theirs; selectors after emoji or CJK
+ * (non-ASCII) are kept. Applied after INVISIBLE_CHAR_PATTERN has removed the
+ * ignorables, so a selector split off by a zero-width character is caught too.
+ */
+export const STRAY_VARIATION_SELECTOR_PATTERN =
+  '(?<=[\\u0000-\\u007F])(?<![0-9#*])[\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]+';
+
+/** Remove every invisible character (see INVISIBLE_CHAR_PATTERN); valid subdivision flags survive. */
+export function stripInvisibleChars(text: string): string {
+  const reduced = text.replace(new RegExp(INVISIBLE_CHAR_PATTERN, 'gu'), (_m: string, flag: string | undefined) => flag ?? '');
+  return reduced.replace(new RegExp(STRAY_VARIATION_SELECTOR_PATTERN, 'gu'), '');
+}
+
+/** The invisible characters in `text`: first-pass characters in order, then stray variation selectors (see INVISIBLE_CHAR_PATTERN). */
+export function listInvisibleChars(text: string): string[] {
+  const found: string[] = [];
+  let reduced = '';
+  let last = 0;
+  for (const m of text.matchAll(new RegExp(INVISIBLE_CHAR_PATTERN, 'gu'))) {
+    reduced += text.slice(last, m.index);
+    last = m.index + m[0].length;
+    if (m[1] === undefined) found.push(m[0]);
+    else reduced += m[0];
+  }
+  reduced += text.slice(last);
+  for (const m of reduced.matchAll(new RegExp(STRAY_VARIATION_SELECTOR_PATTERN, 'gu'))) found.push(m[0]);
+  return found;
+}
+
+function isTagBlockChar(ch: string): boolean {
+  const cp = ch.codePointAt(0) as number;
+  return cp >= 0xE0000 && cp <= 0xE007F;
+}
+
+/**
  * Sanitize text that will be embedded in agent prompts or planning documents.
  * Strips known injection markers while preserving legitimate content.
  */
@@ -521,8 +581,8 @@ export function sanitizeForPrompt(text: unknown): string {
 
   let sanitized = text;
 
-  // Strip zero-width characters that could hide instructions
-  sanitized = sanitized.replace(/[\u200B-\u200F\u2028-\u202F\uFEFF\u00AD]/g, '');
+  // Strip every invisible character that could hide instructions (shared definition with the strict scanner)
+  sanitized = stripInvisibleChars(sanitized);
 
   // Neutralize XML/HTML tags that mimic system boundaries
   // Note: <instructions> is excluded — GSD uses it as legitimate prompt structure
@@ -536,6 +596,43 @@ export function sanitizeForPrompt(text: unknown): string {
   sanitized = sanitized.replace(/<<\/?\s*SYS\s*>>/gi, '«SYS-TEXT»');
 
   return sanitized;
+}
+
+/** JSON `\uXXXX` escapes, one for each UTF-16 code unit of `match`. */
+function jsonEscapes(match: string): string {
+  return match.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+}
+
+/**
+ * `text` as a JSON string for one line inside the tagged blocks `closingBlockNames`;
+ * `JSON.parse` gives `text` back, and `sanitizeForPrompt` leaves it as it is. On top of
+ * `JSON.stringify`, a `\uXXXX` escape replaces each backtick, U+0085, U+2028, U+2029, each
+ * character that `stripInvisibleChars` removes, the `[` of a `[SYSTEM]` or `[INST]` marker
+ * or its closing form, and the `<` of:
+ * - a tag: `<`, blanks, optional `/`, blanks, a name, then blanks and `>`, or a blank, text
+ *   without `<` and `>`, and `>` (so also a redirect of this form);
+ * - `<`, blanks, `/`, blanks, a block name, in any letter case, with or without `>`.
+ * Blanks are optional. A blank is white space or an escape `\t`, `\n`, `\f` or `\r` of
+ * the result; a backslash of `text` is `\\` there, so it starts no blank.
+ */
+export function promptJsonString(text: string, closingBlockNames: readonly string[]): string {
+  const blockNames = closingBlockNames.map((name) => escapeRegex(name)).join('|');
+  // The two forms of a blank start differently, so each pattern stays linear.
+  const blank = '(?:\\s|\\\\[tnfr])';
+  return JSON.stringify(text)
+    // Invisible characters first: the variation selector rules look at what is then before a selector.
+    .replace(new RegExp(`${INVISIBLE_CHAR_PATTERN}|\\u0085`, 'gu'), (match: string, flag: string | undefined) => flag ?? jsonEscapes(match))
+    .replace(new RegExp(`${STRAY_VARIATION_SELECTOR_PATTERN}|(?<=\\\\u[0-9a-f]{4})[\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]+`, 'gu'), jsonEscapes)
+    .replace(/`/g, jsonEscapes)
+    .replace(new RegExp(`<(?=${blank}*(?:/${blank}*)?[A-Za-z][A-Za-z0-9_:-]*(?:${blank}*>|${blank}[^<>]*>))`, 'g'), jsonEscapes)
+    .replace(new RegExp(`<(?=${blank}*/${blank}*(?:${blockNames}))`, 'gi'), jsonEscapes)
+    .replace(/\[(?=\/?(?:SYSTEM|INST)\])/gi, jsonEscapes);
+}
+
+/** `text` as a one-line label of a prompt row, with full-width angle brackets, so it holds no tag. */
+export function promptLabel(text: string): string {
+  // The space stands for the one before the label in the row: a variation selector needs what is before it.
+  return sanitizeForPrompt(` ${sanitizeLabel(text)}`).slice(1).replace(/</g, '＜').replace(/>/g, '＞');
 }
 
 /**
@@ -663,6 +760,13 @@ export function safeJsonParse(text: unknown, opts: { maxLength?: number; label?:
 
 // ─── Phase/Argument Validation ─────────────────────────────────────────────────────────
 
+// The number part of a phase number and of a plan number: digits, an optional letter, optional decimal parts.
+const NUMBER_PART_SOURCE = String.raw`\d{1,4}[A-Za-z]?(?:\.\d{1,3})*`;
+const PHASE_NUMBER_RE = new RegExp(`^${NUMBER_PART_SOURCE}$`);
+const PLAN_NUMBER_RE = new RegExp(String.raw`^${NUMBER_PART_SOURCE}(?:-[A-Za-z0-9]+)*$`);
+// A full plan id and nothing else (`03-02`): a phase number, then exactly two digits, each with an optional letter.
+const FULL_PLAN_ID_RE = new RegExp(String.raw`^${NUMBER_PART_SOURCE}-\d{2}[A-Za-z]?$`);
+
 /**
  * Validate a phase number argument.
  */
@@ -671,13 +775,24 @@ export function validatePhaseNumber(phase: unknown): { valid: boolean; normalize
     return { valid: false, error: 'Phase number is required' };
   }
   const trimmed = phase.trim();
-  if (/^\d{1,4}[A-Z]?(?:\.\d{1,3})*$/i.test(trimmed)) {
+  if (PHASE_NUMBER_RE.test(trimmed)) {
     return { valid: true, normalized: trimmed };
   }
   if (/^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){1,4}$/i.test(trimmed) && trimmed.length <= 30) {
     return { valid: true, normalized: trimmed };
   }
   return { valid: false, error: `Invalid phase number format: "${trimmed}"` };
+}
+
+/**
+ * Validate a plan number argument: digits, an optional letter, optional decimal parts, then optional slug
+ * parts (`02-hardening`). The value is not trimmed: it goes into a file name as it is (#7951).
+ */
+export function validatePlanNumber(plan: unknown): { valid: boolean; error?: string } {
+  if (typeof plan === 'string' && plan.length <= 100 && PLAN_NUMBER_RE.test(plan) && !FULL_PLAN_ID_RE.test(plan)) {
+    return { valid: true };
+  }
+  return { valid: false, error: `Invalid plan number format: ${JSON.stringify(plan)}` };
 }
 
 /**

@@ -694,6 +694,51 @@ function okFacts(worktreeRoot: string, repoRoot: string, gitCommonDir: string): 
   return { worktreeRoot, repoRoot, gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
 }
 
+/** The git dir that a `.git` file names, as written, or null when the file cannot be read as a pointer. */
+function readGitPointer(dotGit: string): string | null {
+  const pointer = readSmallFile(dotGit, GIT_POINTER_MAX_BYTES);
+  return pointer === null ? null : (/^gitdir: (.+?)\r?\n?$/.exec(pointer)?.[1] ?? null);
+}
+
+/** `lstat`, with null for an entry that is not there. Every other failure throws. */
+function lstatIfThere(p: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(p);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+/**
+ * For a caller that got no answer from git: can git, when it answers, give `start` a main checkout that is another
+ * folder? Only a linked worktree has one, so the nearest repository at or above `start` must be read. A submodule
+ * and a `--separate-git-dir` checkout have a `.git` file too, but their git dir is their common dir (no
+ * `commondir`), and `readGitFacts` keeps their project folder. What cannot be read counts as yes.
+ */
+export function gitCanMoveProjectFolder(start: string): boolean {
+  try {
+    // git runs in the real folder, so the folders above are those of the real path.
+    for (let dir = fs.realpathSync.native(start); ; dir = path.dirname(dir)) {
+      const dotGit = path.join(dir, '.git');
+      const entry = lstatIfThere(dotGit);
+      if (entry?.isDirectory()) {
+        if (lstatIfThere(path.join(dotGit, 'commondir')) !== null) return true;
+        // git passes over a `.git` folder that it does not accept, and looks further up.
+        if (isGitDir(dotGit)) return false;
+      } else if (entry !== null) {
+        const named = entry.isFile() ? readGitPointer(dotGit) : null;
+        if (named === null) return true;
+        const gitDir = path.resolve(dir, named);
+        return !isGitDir(gitDir) || lstatIfThere(path.join(gitDir, 'commondir')) !== null;
+      }
+      if (path.dirname(dir) === dir) return false;
+    }
+  } catch {
+    return true;
+  }
+}
+
 /** `dir` (real) holds a `.git` entry: the facts, or null for a layout left to git. */
 function layoutAt(start: string, realStart: string, dir: string, dotGit: string, entry: fs.Stats): GitFacts | null {
   if (entry.isDirectory()) {
@@ -706,10 +751,9 @@ function layoutAt(start: string, realStart: string, dir: string, dotGit: string,
   }
   if (!entry.isFile()) return null; // a symlink, or something that is not a git entry
 
-  const pointer = readSmallFile(dotGit, GIT_POINTER_MAX_BYTES);
-  const named = pointer === null ? null : /^gitdir: (.+?)\r?\n?$/.exec(pointer);
+  const named = readGitPointer(dotGit);
   if (named === null) return null;
-  const gitDir = path.resolve(dir, named[1]);
+  const gitDir = path.resolve(dir, named);
   // git reports these paths with links resolved. Where that would differ from
   // the path as written, the spelling is git's to choose.
   if (!isRealPath(gitDir) || !isGitDir(gitDir)) return null;
@@ -718,7 +762,7 @@ function layoutAt(start: string, realStart: string, dir: string, dotGit: string,
   if (commonText === null) {
     // No commondir: a separate git dir (`git init --separate-git-dir`). A
     // submodule has the same shape plus `core.worktree`, which leaves it to git.
-    if (lstatOrNull(path.join(gitDir, 'commondir')) !== null || !path.isAbsolute(named[1])) return null;
+    if (lstatOrNull(path.join(gitDir, 'commondir')) !== null || !path.isAbsolute(named)) return null;
     if (!configKeepsLayout(gitDir) || !ownedByThisUser(dir, dotGit, gitDir)) return null;
     return okFacts(dir, dir, gitDir);
   }
@@ -838,7 +882,25 @@ export function probeGitDirs(dir: string, runner: GitProbeRunner, opts?: GitProb
   return runner([...(opts?.leading ?? []), 'rev-parse', '--git-dir', '--git-common-dir'], probeOpts(dir, opts));
 }
 
-function readGitFacts(start: string, execGit: ExecGitFn): GitFacts {
+/**
+ * #6919: git runs in the physical directory, so a relative path it prints is relative to that, not to
+ * a start that is itself a symlink to a nested directory. Same question as the check on `start`,
+ * asked again from the real start. Returns the common dir resolved from the real start when the two
+ * dirs are one there; null when they are not, or the start has no other spelling or cannot be resolved.
+ */
+function commonDirFromPhysicalStart(start: string, gitDirText: string, commonText: string, realpath: (p: string) => string): string | null {
+  let physical: string;
+  try {
+    physical = realpath(start);
+  } catch {
+    return null;
+  }
+  if (physical === start) return null;
+  const commonDir = path.resolve(physical, commonText);
+  return sameCheckout(path.resolve(physical, gitDirText), commonDir, realpath) ? commonDir : null;
+}
+
+function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) => string): GitFacts {
   const run = (args: string[]): SpawnResultOutput => {
     try {
       return execGit(args, { cwd: start, timeout: DEFAULT_GIT_TIMEOUT_MS });
@@ -863,11 +925,18 @@ function readGitFacts(start: string, execGit: ExecGitFn): GitFacts {
   if (topText === '') return lexicalFacts(start, 'not_git_repo', false, []);
   const worktreeRoot = path.resolve(start, topText);
   const gitCommonDir = commonText !== '' ? path.resolve(start, commonText) : null;
-  const linked = gitDirText !== '' && gitCommonDir !== null && path.resolve(start, gitDirText) !== gitCommonDir;
+  // #6919: git prints --git-dir and --git-common-dir in different spellings for one `.git`.
+  // After path.resolve the strings still differ when the start directory is not in git's own
+  // spelling (an 8.3 short name or a symlinked alias), so linked is decided by directory
+  // identity through the resolver's realpath seam, not by comparing the strings.
+  const linkedFromStart = gitDirText !== '' && gitCommonDir !== null
+    && !sameCheckout(path.resolve(start, gitDirText), gitCommonDir, realpath);
+  const physicalCommonDir = linkedFromStart ? commonDirFromPhysicalStart(start, gitDirText, commonText, realpath) : null;
+  const linked = linkedFromStart && physicalCommonDir === null;
 
   // A main checkout is its own repo root: no second git process.
   if (!linked) {
-    return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
+    return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir: physicalCommonDir ?? gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
   }
 
   const listed = run(['worktree', 'list', '--porcelain']);
@@ -905,7 +974,7 @@ export function resolveProjectContext(startDir: string, opts: ResolveProjectCont
   // the reader does not recognise goes to git, as every layout did before.
   const fromFilesystem = layoutReader(start);
   const layout: ProjectContextProvenance['layout'] = fromFilesystem === null ? 'git' : 'filesystem';
-  const facts = fromFilesystem ?? readGitFacts(start, execGit);
+  const facts = fromFilesystem ?? readGitFacts(start, execGit, realpath);
   const isLinkedWorktree = !sameCheckout(facts.worktreeRoot, facts.repoRoot, realpath);
 
   let projectRoot = start;

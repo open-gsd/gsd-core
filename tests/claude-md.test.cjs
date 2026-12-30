@@ -138,6 +138,24 @@ describe('generate-claude-md', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, 'CLAUDE.md')), 'must NOT create a repo-root CLAUDE.md');
     assert.ok(fs.existsSync(path.join(tmpDir, '.claude', 'CLAUDE.md')), 'must create .claude/CLAUDE.md');
   });
+
+  test('copies fenced blocks of PROJECT.md unchanged (#7119)', () => {
+    const blocks = [
+      '```bash\n# build the service\n./gradlew build\n# run the tests\n./gradlew test\n```',
+      '```yaml\nnode:\n  - 22\n  - 24\nos: linux\n```',
+    ];
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'PROJECT.md'),
+      `# Demo Project\n\n## What This Is\n\nA demo service.\n\n## Constraints\n\nBuild and test with:\n\n${blocks[0]}\n\nCI matrix:\n\n${blocks[1]}\n`
+    );
+    const claudePath = path.join(tmpDir, '.claude', 'CLAUDE.md');
+    for (const run of ['first write', 'rewrite over the prior document']) {
+      const result = runGsdTools('generate-claude-md', tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      const content = fs.readFileSync(claudePath, 'utf-8');
+      for (const block of blocks) assert.ok(content.includes(block), `${run}: block changed in\n${content}`);
+    }
+  });
 });
 
 describe('new-project workflow includes CLAUDE.md generation', () => {
@@ -739,6 +757,78 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
     generate(tmpDir);
     editSection(tmpDir, 'stack', (body) => body.replace('- Kotlin 2.4', '- Kotlin 2.4  '));
     assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, ['stack']);
+  });
+
+  describe('#7219: project text goes outside the generated sections', () => {
+    const NOTICE = 'The text between the `GSD:` start and end marker comments in this file is generated and gets replaced, so project text goes outside them.';
+    const ROUTING = '- **Spike findings for demo** (implementation patterns) → `Skill("spike-findings-demo")`';
+    const count = (content, part) => content.split(part).length - 1;
+
+    // The workflow section body as written before #7219, spelled out here and not taken
+    // from the generator (fixture provenance, #2371).
+    const previousWorkflow = (prefix) => [
+      '## GSD Workflow Enforcement',
+      '',
+      'Before using Edit, Write, or other file-changing tools, start work through a GSD command so planning artifacts and execution context stay in sync.',
+      '',
+      'Use these entry points:',
+      `- \`${prefix}fast\` for a trivial task inline, with no subagents and no PLAN.md`,
+      `- \`${prefix}quick\` for small fixes, doc updates, and ad-hoc tasks`,
+      `- \`${prefix}debug\` for investigation and bug fixing`,
+      `- \`${prefix}execute-phase\` for planned phase work`,
+      '',
+      'Do not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.',
+    ].join('\n');
+
+    // Put the previous version's workflow body into a generated file, byte for byte as that version wrote it.
+    function writePreviousWorkflow(dir, prefix, flags = '') {
+      generate(dir, flags);
+      editSection(dir, 'workflow', () => `\n\n${previousWorkflow(prefix)}\n`);
+      assert.strictEqual(count(readClaude(dir), NOTICE), 0);
+    }
+
+    test('generated file says where project text belongs', () => {
+      generate(tmpDir);
+      const content = readClaude(tmpDir);
+      assert.strictEqual(count(content, NOTICE), 1);
+      assert.ok(sectionBody(content, 'workflow').trimEnd().endsWith(NOTICE));
+      assert.ok(!NOTICE.includes('<!-- GSD:'));
+    });
+
+    test('routing line outside the markers survives both modes', () => {
+      writeSources(tmpDir);
+      generate(tmpDir);
+      fs.appendFileSync(claudePath(tmpDir), `\n${ROUTING}\n`);
+      assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, []);
+      assert.strictEqual(count(readClaude(tmpDir), ROUTING), 1);
+      assert.deepStrictEqual(generate(tmpDir).sections_skipped, []);
+      assert.strictEqual(count(readClaude(tmpDir), ROUTING), 1);
+    });
+
+    for (const [runtime, prefix] of [['claude', '/gsd-'], ['codex', '$gsd-']]) {
+      test(`previous workflow text is not a hand edit (${runtime})`, () => {
+        writePlanning(tmpDir, 'config.json', JSON.stringify({ runtime }));
+        const out = `--output ${claudePath(tmpDir)}`;
+        fs.mkdirSync(path.dirname(claudePath(tmpDir)), { recursive: true });
+        writePreviousWorkflow(tmpDir, prefix, out);
+
+        assert.deepStrictEqual(generate(tmpDir, `${out} --auto`).sections_skipped, []);
+        const content = readClaude(tmpDir);
+        assert.strictEqual(count(content, NOTICE), 1);
+        assert.ok(content.includes(`${prefix}fast`));
+
+        assert.deepStrictEqual(generate(tmpDir, `${out} --auto`).sections_skipped, []);
+        assert.strictEqual(readClaude(tmpDir), content);
+      });
+    }
+
+    test('a hand edit of the previous workflow text is still skipped and kept', () => {
+      writePreviousWorkflow(tmpDir, '/gsd-');
+      editSection(tmpDir, 'workflow', (body) => `${body.trimEnd()}\n- team rule 7219\n`);
+      const edited = readClaude(tmpDir);
+      assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, ['workflow']);
+      assert.strictEqual(readClaude(tmpDir), edited);
+    });
   });
 
   describe('#7040: properties over generated source documents', () => {

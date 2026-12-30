@@ -22,9 +22,10 @@ provides:
 affects: [list of phase names or keywords that will need this context]
 
 # Actuals (#2632) — pairs with the plan's `estimate` to calibrate future estimates.
-# Same estimateTokens scale (chars/4 over the realized diff), never a harness token count.
+# Same estimateTokens scale (chars/4) and the same parts as the estimate, never a harness token count.
 actuals:
-  tokens: [chars/4 over files actually changed]
+  tokens: [chars/4 over the diff + the files each task read + the verification output]
+  basis: touched  # only if tokens counts all three parts; else delete this line
   tasks: [tasks completed]
   commits: [commits made]
 
@@ -48,8 +49,8 @@ patterns-established:
 requirements-completed: []  # REQUIRED — Copy ALL requirement IDs from this plan's `requirements` frontmatter field.
 
 # Coverage metadata (#1602) — one entry per shipped deliverable. Drives DETERMINISTIC UAT routing in verify-work.
-# OMIT this whole block for legacy/prose-only SUMMARYs — verify-work then falls back to the ## Accomplishments bullets
-# (byte-identical behavior for un-migrated phases). See <coverage_guidance> below for the contract.
+# Omit the `coverage:` block only when the SUMMARY lists no shipped deliverables (no `## Accomplishments` bullets); a SUMMARY that lists any deliverable carries the block, with `human_judgment: true` and a rationale for each deliverable whose coverage you cannot determine.
+# See <coverage_guidance> below for the contract.
 coverage:
   - id: D1
     description: "[deliverable in human-readable form — what would have been a prose ## Accomplishments bullet]"
@@ -195,7 +196,7 @@ None - no external service configuration required.
 - A deliverable auto-passes (no human prompt) **only** when `human_judgment: false` AND `verification` is non-empty AND every `verification[].status` is `pass`. This is the narrow, fully-proven case.
 - **Everything else is presented to a human** — `human_judgment: true`, an empty `verification:`, any non-`pass`/`unknown` status, or any schema error. A false-negative is a redundant prompt (the status quo); a false-positive ships a bug UAT existed to catch.
 - **Fail-safe default:** if you cannot determine coverage for a deliverable, you MUST set `human_judgment: true` with `rationale: "Coverage not determined at authoring time — verifier must classify"`. Never leave a deliverable's `human_judgment` empty, and never set it `false` just to skip the prompt — auto-pass additionally requires a passing `verification` entry, so the flag alone cannot skip the human.
-- `coverage: []` means "no deliverables to classify" (the single-confirmation path). OMITTING the block entirely means "legacy" — `verify-work` falls back to prose `## Accomplishments` extraction unchanged.
+- `coverage: []` means "no deliverables to classify" (the single-confirmation path). A SUMMARY with no `coverage:` block is classified "legacy" — `verify-work` falls back to prose `## Accomplishments` extraction, and reports `missing_block: true` when that SUMMARY lists deliverables.
 </coverage_guidance>
 
 <one_liner_rules>

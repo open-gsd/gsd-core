@@ -10,8 +10,8 @@
  * {ok,data|kind}; the two never mix (different modules).
  */
 
-import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
-import type { HeadingToken, Section } from './markdown-sectionizer.cjs';
+import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks, matchFenceDelimiter, listFenceStart } from './markdown-sectionizer.cjs';
+import type { HeadingToken, Section, FenceDelimiter } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 export type { Result } from './write-set.cjs';
@@ -194,11 +194,8 @@ export function parseMarkdownTable(sectionText: string): Result<MarkdownTable> {
       };
     }
 
-    const row: Record<string, string> = {};
-    columns.forEach((col, idx) => {
-      row[col] = cells[idx];
-    });
-    rows.push(row);
+    // Own properties whatever the header says: assigning `__proto__` would set the prototype instead.
+    rows.push(Object.fromEntries(columns.map((col, idx) => [col, cells[idx]])));
   }
 
   return { ok: true, value: { columns, rows } };
@@ -322,7 +319,7 @@ function unescapeCellText(raw: string): string {
  */
 export function updateTableCell(
   tableText: string,
-  match: (row: Record<string, string>, index: number) => boolean,
+  match: (row: Record<string, string>, index: number, cells: string[]) => boolean,
   column: string,
   newValue: string | ((current: string) => string),
 ): Result<string> {
@@ -388,7 +385,9 @@ export function updateTableCell(
       record[columns[c]] = unescapeCellText(tableText.slice(cellRanges[c].start, cellRanges[c].end));
     }
 
-    if (targetColIdx < cellRanges.length && match(record, dataRowIndex)) {
+    // The row's cells by POSITION (a record keeps one value per header name, so a duplicated header keeps only its last column).
+    const positional = cellRanges.map((r) => unescapeCellText(tableText.slice(r.start, r.end)));
+    if (targetColIdx < cellRanges.length && match(record, dataRowIndex, positional)) {
       selectedRange = cellRanges[targetColIdx];
       break;
     }
@@ -717,6 +716,9 @@ export function findTableWithColumns(text: string, required: string[]): Markdown
 export function escapeCell(value: string): string {
   return String(value)
     .replace(/\r?\n+/g, ' ')
+    // #7420: a lone CR, U+2028 or U+2029 ends a line too, and no control character belongs in a cell.
+    // TAB stays: a writer looks a raw cell up by `escapeCell(current)`.
+    .replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
     .replace(/\\/g, '\\\\') // escape the escape char FIRST (CodeQL js/incomplete-sanitization)
     .replace(/\|/g, '\\|')
     .trim();
@@ -1154,28 +1156,716 @@ export function leadingRequirementStatus(cell: string, accepted: readonly string
 /** The one Traceability heading rule shared by the write and the existence read. */
 const TRACEABILITY_HEADING_RE = /^Traceability(?:[ \t]+Status)?\b/i;
 
+/** Header names that identify a table's requirement-ID column, in any position. */
+const REQUIREMENT_ID_HEADER_RE = /^(?:requirement(?:[-\t ]*id)?|req[-\t ]?id|req(?:uirement)?[\t ]*#|id|req)$/i;
+
+/**
+ * `#` and `Key` head row counters, question lists and decision registers as often
+ * as requirement tables, so they name an ID column only weakly (`weakIdIndex`):
+ * beside a Status column, and only when a cell of that column is a requirement ID
+ * (`REQ-02`), never a bare row number.
+ */
+const WEAK_ID_HEADER_RE = /^(?:#|key)$/i;
+
+/**
+ * Per-line "inside fenced code" flags, over the sectionizer's one fence grammar
+ * (`scanFencedBlocks`, the one `tokenizeHeadings` applies): a line of inline code
+ * such as ` ```npm test``` ` opens nothing. A table inside a fence is example
+ * text, never a document table. An unclosed fence runs to the end of the text.
+ * Exported for the parity test.
+ */
+export function fencedLineFlags(lines: LineOffset[]): boolean[] {
+  const flags = lines.map(() => false);
+  for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(lines.map((l) => l.line))) {
+    flags.fill(true, openLineIdx, closeLineIdx === -1 ? lines.length : closeLineIdx + 1);
+  }
+  return flags;
+}
+
+/**
+ * Per-line "inside an HTML comment" flags: a line that starts inside a
+ * `<!-- ... -->` span, or whose first non-blank text opens one. A table there is
+ * commented-out text, never a document table. Fenced lines never open or close a
+ * comment (a `<!--` inside a code fence is example text), and a `<!--` in the
+ * middle of a prose or table-cell line opens nothing (#6651): only a line whose
+ * first non-blank text is `<!--` starts a comment, so an unclosed `<!--` quoted
+ * in prose cannot hide every later table.
+ */
+function htmlCommentLineFlags(lines: LineOffset[], fenced: boolean[]): boolean[] {
+  const flags: boolean[] = [];
+  let inComment = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (fenced[i]) {
+      flags.push(false);
+      continue;
+    }
+    const step = scanCommentLine(lines[i].line, inComment);
+    flags.push(step.commentLine);
+    inComment = step.inComment;
+  }
+  return flags;
+}
+
+/**
+ * The comment rule for one line outside a fence: whether it is a comment line, and whether a comment is still open
+ * after it. Shared by `htmlCommentLineFlags` and `hiddenLineStarts`.
+ */
+function scanCommentLine(line: string, inComment: boolean): { commentLine: boolean; inComment: boolean } {
+  const commentLine = inComment || line.trim().startsWith('<!--');
+  if (!commentLine) return { commentLine, inComment };
+  let open = inComment;
+  let pos = 0;
+  while (pos < line.length) {
+    const at = line.indexOf(open ? '-->' : '<!--', pos);
+    if (at === -1) break;
+    open = !open;
+    pos = at + (open ? 4 : 3);
+  }
+  return { commentLine, inComment: open };
+}
+
+/**
+ * #6643: the start offset of every line of `text` that is inside an HTML comment or a CLOSED code fence: example or
+ * removed text. One pass, so a fence delimiter inside a comment and a comment marker inside a fence mean nothing.
+ * A stray opener must not hide a real table below it: an unclosed fence ends the pass, and a comment that is never
+ * closed covers its own line only, so closed fences below it still count.
+ */
+export function hiddenLineStarts(text: string): Set<number> {
+  return readHiddenLines(text).hidden;
+}
+
+/**
+ * #7265: `hiddenLineStarts`, and whether the pass ended at a fence line outside comments that no line closes.
+ * `listMarkerOpeners`: a fence may also open after a list marker, as in `scanFencedBlocks`.
+ */
+export function readHiddenLines(text: string, { listMarkerOpeners = false }: { listMarkerOpeners?: boolean } = {}): { hidden: Set<number>; openFence: boolean } {
+  const lines = splitLinesWithOffsets(text);
+  const hidden = new Set<number>();
+  let inComment = false;
+  const lastCommentEnd = lines.reduce((last, { line }, i) => (line.includes('-->') ? i : last), -1);
+  for (let i = 0; i < lines.length; i++) {
+    const step = scanCommentLine(lines[i].line, inComment);
+    inComment = step.inComment && i < lastCommentEnd;
+    if (step.commentLine) {
+      hidden.add(lines[i].start);
+      continue;
+    }
+    const width = listMarkerOpeners ? listFenceStart(lines[i].line, null) : 0;
+    const opener = matchFenceDelimiter(lines[i].line.slice(width));
+    if (opener === null || !opener.canOpen) continue;
+    const closes = (line: string): boolean => matchFenceDelimiter(line.slice(listFenceStart(line, width)))?.closes(opener) === true;
+    let close = i + 1;
+    while (close < lines.length && !closes(lines[close].line)) close++;
+    if (close === lines.length) return { hidden, openFence: true };
+    for (; i < close; i++) hidden.add(lines[i].start);
+    hidden.add(lines[close].start);
+  }
+  return { hidden, openFence: false };
+}
+
+/**
+ * #7265: the view that `roadmap analyze` reads; the phase-table writers (`roadmap update-plan-progress`,
+ * `phase complete`, `phase add`, `phase add-batch`, `phase insert`) pass over the same examples (`exampleRanges`). A copy of `content` of the same length in which the lines of each
+ * example (see `exampleCloser`) are spaces and every other fence delimiter run is the letter `x`; `\r` and `\n` stay,
+ * so an offset in the view is an offset in `content`. No delimiter is left, so the heading reader hides nothing on
+ * the view. Only the run of a stray delimiter is replaced, so a `-->` or `<!--` beside it stays, and not by spaces,
+ * so the text after it does not become a heading, a list entry or a table row.
+ */
+export function blankFencedCode(content: string): string {
+  return typeof content === 'string' ? scanExamples(content).view : '';
+}
+
+/** The character range of each example in `content`, in order: from the opener's line to the end of the closer's. */
+export function exampleRanges(content: string): { start: number; end: number }[] {
+  const lines = content.split('\n');
+  const starts: number[] = [];
+  lines.reduce((at, line) => { starts.push(at); return at + line.length + 1; }, 0);
+  // The closer's line break (`\r\n` or `\n`) is not part of the range.
+  return scanExamples(content).examples.map(([first, last]) => ({ start: starts[first], end: starts[last] + lines[last].replace(/\r$/, '').length }));
+}
+
+/** The one scan for examples: the view, and the first and last line of each example. */
+function scanExamples(content: string): { view: string; examples: [number, number][] } {
+  const lines = content.split('\n');
+  const examples: [number, number][] = [];
+  const blank = (text: string): string => text.replace(/[^\r]/g, ' ');
+  const lastCommentEnd = lines.reduce((last, line, i) => (line.includes('-->') ? i : last), -1);
+  const fences: FenceLine[] = lines.flatMap((text, line) => {
+    const delimiter = matchFenceDelimiter(text);
+    return delimiter === null ? [] : [{ line, indent: text.search(/\S/), delimiter }];
+  });
+  const commentEndAfter = firstLineAfter(lines, (line) => line.includes('-->'));
+  // One finder per indent an opener has: the next line that starts left of it.
+  const dedentAfter = new Map<number, (at: number) => number>();
+  let inComment = false;
+  let k = 0;
+  for (let i = 0; i < lines.length; i++) {
+    while (k < fences.length && fences[k].line < i) k++;
+    const fence = fences[k]?.line === i ? fences[k] : null;
+    let close = -1;
+    if (fence?.delimiter.canOpen && !(inComment && lines[i].includes('-->'))) {
+      const { indent } = fence;
+      let dedent = dedentAfter.get(indent);
+      if (dedent === undefined) {
+        dedent = firstLineAfter(lines, (line) => { const left = line.search(/\S/); return left !== -1 && left < indent; });
+        dedentAfter.set(indent, dedent);
+      }
+      close = exampleCloser(fences, k, Math.min(dedent(i), inComment ? commentEndAfter(i) : lines.length));
+    }
+    if (close === -1) {
+      inComment = scanCommentLine(lines[i], inComment).inComment && i < lastCommentEnd;
+      if (fence !== null) lines[i] = lines[i].replace(/`{3,}|~{3,}/, (run) => 'x'.repeat(run.length));
+      continue;
+    }
+    examples.push([i, close]);
+    // Comment markers inside an example mean nothing, so `inComment` stands.
+    for (; i < close; i++) lines[i] = blank(lines[i]);
+    lines[close] = blank(lines[close]);
+  }
+  return { view: lines.join('\n'), examples };
+}
+
+/**
+ * #7265, what an example is: a pair of delimiter lines that is one block beyond doubt. The opener is indented 0 to
+ * 3 spaces; the closer is the next line that closes it at the same indent; no non-blank line between them starts
+ * left of that indent, and none is an opener with an info string of the same character and at least the same
+ * length. Both are outside HTML comments, or both inside the same one. In doubt (-1) the opener is no opener.
+ */
+function exampleCloser(fences: FenceLine[], k: number, stop: number): number {
+  const { indent, delimiter: opener } = fences[k];
+  // Only delimiter lines are looked at; `stop` is the first line left of the indent or, in a comment, ending it.
+  for (let j = k + 1; j < fences.length && fences[j].line < stop; j++) {
+    const { line, indent: left, delimiter } = fences[j];
+    if (left === indent && delimiter.closes(opener)) return line;
+    if (delimiter.canOpen && delimiter.trailing.trim() !== '' && delimiter.char === opener.char && delimiter.len >= opener.len) return -1;
+  }
+  return -1;
+}
+
+/** A delimiter line of a fence: its index, the column it starts at, and the delimiter. */
+interface FenceLine { line: number; indent: number; delimiter: FenceDelimiter }
+
+/** The first index after `at` whose line `matches`, else the line count. `at` must not decrease between calls. */
+function firstLineAfter(lines: string[], matches: (line: string) => boolean): (at: number) => number {
+  let found = -1;
+  return (at) => {
+    if (found <= at) {
+      found = at + 1;
+      while (found < lines.length && !matches(lines[found])) found++;
+    }
+    return found;
+  };
+}
+
+/** A requirement ID cell: one token with a digit (`REQ-02`, `AUTH-1`, `R2.1`), never a sentence. */
+const REQUIREMENT_ID_CELL_RE = /^(?=[^\s]*\d)[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * A requirement-ID cell as the readers compare it: trimmed, with the emphasis
+ * and code marks a hand-written table wraps an ID in (`**REQ-02**`, `` `REQ-02` ``)
+ * stripped. The ONE normalisation behind ID-shape detection, the row matchers
+ * of every `updateTraceabilityCell` caller and `traceabilityRowExists` (#6651),
+ * so a cell that binds a table also matches its row.
+ */
+export function normalizeRequirementIdCell(cell: string): string {
+  return stripEdgeMarks(String(cell).trim()).trim();
+}
+
+/**
+ * `text` without its leading and trailing runs of `*`, `_` and backtick, by two
+ * index scans (the alternation regex `/^[*_`]+|[*_`]+$/g` retries the trailing
+ * run from every start of a long mark run: quadratic, #6651). `onProbe`, when
+ * given, is called once per character inspected, so a test can count the work.
+ */
+export function stripEdgeMarks(text: string, onProbe?: () => void): string {
+  const isMark = (code: number): boolean => code === 42 || code === 95 || code === 96;
+  let from = 0;
+  let to = text.length;
+  while (from < to) {
+    onProbe?.();
+    if (!isMark(text.charCodeAt(from))) break;
+    from++;
+  }
+  while (to > from) {
+    onProbe?.();
+    if (!isMark(text.charCodeAt(to - 1))) break;
+    to--;
+  }
+  return text.slice(from, to);
+}
+
+/**
+ * The `updateTraceabilityCell` failure reason when the ID matches more than one row of a table whose column 0
+ * competes with its requirement-ID column (#6651): nothing is written and callers report the requirement as refused.
+ */
+export const AMBIGUOUS_REQUIREMENT_ROW = 'ambiguous requirement row';
+
+/** True when the traceability ID cell `cell` names requirement `id` (case-insensitive, marks stripped). */
+export function requirementIdMatches(cell: string, id: string): boolean {
+  return normalizeRequirementIdCell(cell).toLowerCase() === normalizeRequirementIdCell(id).toLowerCase();
+}
+
+/** True when `cell` (trimmed, emphasis/code marks stripped) is shaped like a requirement ID. */
+function isRequirementIdCell(cell: string): boolean {
+  return REQUIREMENT_ID_CELL_RE.test(normalizeRequirementIdCell(cell));
+}
+
+interface RequirementTable {
+  /** Char range of the table: header line start .. end of its last row line (incl. EOL). */
+  start: number;
+  end: number;
+  /** Header text of the requirement-ID column and its 0-based position. */
+  idColumn: string;
+  idIndex: number;
+  /** The columns, besides `idIndex`, that may hold the ID in a descriptive-only table (column 0 plus every bare `Requirement` / `Req` column, see `idColumnOf`): a row matches by any of these cells. Unset otherwise. */
+  altIdIndexes?: number[];
+  /** The ranking tier that bound the table (1 specific header, 2 generic header, 3 the column whose cells score highest as requirement IDs, the first column on a tie); set by `rankedRequirementTables`. */
+  tier?: 1 | 2 | 3;
+  /** The scanned table this range came from, so a reader never searches the scan for it again. */
+  scanned: ScannedTable;
+}
+
+/** A bare `ID` header names no domain: decision logs and risk registers carry it too. */
+const BARE_ID_HEADER_RE = /^id$/i;
+
+/** Requirement-ID headers that name no requirement domain (`ID`, `Req`): risk registers and decision logs use them too. */
+const GENERIC_ID_HEADER_RE = /^(?:id|req)$/i;
+
+/** One GFM table found outside fenced code and HTML comments, with its body rows read lazily. */
+interface ScannedTable {
+  start: number;
+  end: number;
+  columns: string[];
+  /** Body-row line range `[bodyFrom, bodyTo)` in the scan's `lines`. */
+  bodyFrom: number;
+  bodyTo: number;
+  rows?: string[][];
+  /** The requirement-ID column among the table's named candidates; -1 when it has none. Computed once. */
+  idIndex?: number;
+  /** The `#` / `Key` column that holds a requirement ID, -1 when none does. Computed once. */
+  weakIdIndex?: number;
+  /** The columns, besides the primary, that also claim the ID in a descriptive-only table (see `idColumnOf`); unset otherwise. */
+  altIdIndexes?: number[];
+}
+
+interface TableScan {
+  text: string;
+  lines: LineOffset[];
+  tables: ScannedTable[];
+}
+
+/**
+ * Every table OUTSIDE fenced code and HTML comments in `text`, in document
+ * order. Pure in `text`: each public entry scans once and passes the scan down
+ * to the rankers and readers, so one call never re-derives the line split,
+ * fence and comment flags or table discovery.
+ */
+function scanTables(text: string): TableScan {
+  const lines = splitLinesWithOffsets(text);
+  const fencedOnly = fencedLineFlags(lines);
+  const commented = htmlCommentLineFlags(lines, fencedOnly);
+  const fenced = fencedOnly.map((f, k) => f || commented[k]);
+  const tables: ScannedTable[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (fenced[i]) continue;
+    const trimmed = lines[i].line.trim();
+    if (!trimmed.startsWith('|') || trimmed.indexOf('|', 1) === -1) continue;
+    const next = lines[i + 1];
+    if (next === undefined || fenced[i + 1] || !next.line.trim().startsWith('|')) continue;
+    const columns = splitTableRowRanges(lines[i].line, lines[i].start).map((r) => unescapeCellText(text.slice(r.start, r.end)));
+    const delimiterCells = splitTableRow(next.line);
+    if (!isDelimiterRow(delimiterCells) || delimiterCells.length !== columns.length) continue;
+    let j = i + 2;
+    while (j < lines.length && !fenced[j] && lines[j].line.trim().startsWith('|')) j++;
+    tables.push({ start: lines[i].start, end: j < lines.length ? lines[j].start : text.length, columns, bodyFrom: i + 2, bodyTo: j });
+    // The body rows belong to this table; none of them opens another.
+    i = j - 1;
+  }
+  return { text, lines, tables };
+}
+
+/** The table's body rows as cell arrays (a repeated delimiter row is not data). */
+function bodyRowsOf(scan: TableScan, table: ScannedTable): string[][] {
+  if (table.rows === undefined) {
+    table.rows = scan.lines
+      .slice(table.bodyFrom, table.bodyTo)
+      .map((l) => splitTableRow(l.line))
+      .filter((cells) => !isDelimiterRow(cells));
+  }
+  return table.rows;
+}
+
+/**
+ * How much a cell looks like a requirement ID: a cell with a letter and a digit
+ * (`KNOWN-01`) scores 2, a bare number (a row counter) 1, anything else (`TBD`,
+ * `[REQ-ID]`, `—`, a sentence) 0.
+ */
+function requirementIdCellScore(cell: string): number {
+  if (!isRequirementIdCell(cell)) return 0;
+  return /[A-Za-z]/.test(normalizeRequirementIdCell(cell)) ? 2 : 1;
+}
+
+/** A candidate ID column's body cells: how many score 2 (`REQ-02`) and how many score 1 (a bare row number). */
+function idCellCounts(rows: string[][], i: number): [number, number] {
+  let strong = 0;
+  let bare = 0;
+  for (const r of rows) {
+    const score = requirementIdCellScore(r[i] ?? '');
+    if (score === 2) strong++;
+    else if (score === 1) bare++;
+  }
+  return [strong, bare];
+}
+
+/** A bare `Requirement` / `Req` header may head a description column; every other named header (`ID`, `REQ-ID`, `Req #`, `#`, `Key`) heads the ID itself. */
+const DESCRIPTIVE_ID_HEADER_RE = /^(?:requirement|req)$/i;
+
+/** How strongly a header names the ID, lower first: `ID` / `REQ-ID` 0, bare `Requirement` / `Req` 1, `#` / `Key` 2, no name 3. */
+function idHeaderRank(table: ScannedTable, i: number): number {
+  const header = table.columns[i].trim();
+  if (WEAK_ID_HEADER_RE.test(header)) return 2;
+  if (DESCRIPTIVE_ID_HEADER_RE.test(header)) return 1;
+  return REQUIREMENT_ID_HEADER_RE.test(header) ? 0 : 3;
+}
+
+/**
+ * The best ID column among `candidates` (#6651): the one with the most
+ * requirement-ID cells (`REQ-02`), then the most bare row numbers, then the
+ * strongest naming header (`idHeaderRank`), then the leftmost. Real IDs rank
+ * before any count of row numbers, so a row counter never outranks them.
+ */
+function bestIdColumn(table: ScannedTable, rows: string[][], candidates: number[]): number {
+  let best = -1;
+  let bestKey: number[] = [];
+  for (const i of [...candidates].sort((a, b) => a - b)) {
+    const [strong, bare] = idCellCounts(rows, i);
+    const key = [strong, bare, -idHeaderRank(table, i)];
+    const at = key.findIndex((v, k) => v !== bestKey[k]);
+    if (best === -1 || key[at] > bestKey[at]) {
+      best = i;
+      bestKey = key;
+    }
+  }
+  return best;
+}
+
+/**
+ * The `#` / `Key` column of `table` that holds requirement IDs: of its `#` /
+ * `Key` columns with a requirement ID cell (`REQ-02`; a bare row number is not
+ * one), the `bestIdColumn`; -1 when none has one. The one choice `weakIdIndex`
+ * and `idColumnOf` share.
+ */
+function weakColumnOf(scan: TableScan, table: ScannedTable): number {
+  if (table.weakIdIndex === undefined) {
+    const rows = bodyRowsOf(scan, table);
+    const weak = table.columns.map((_, i) => i).filter((i) => WEAK_ID_HEADER_RE.test(table.columns[i].trim()) && idCellCounts(rows, i)[0] > 0);
+    table.weakIdIndex = weak.length === 0 ? -1 : bestIdColumn(table, rows, weak);
+  }
+  return table.weakIdIndex;
+}
+
+/**
+ * The `#` / `Key` ID column of a table with no named requirement-ID header and
+ * a `column` (`Status`) column (`weakColumnOf`): a numbered question list or
+ * decision log is not a requirement table (#6651). -1 otherwise, and always -1
+ * when the caller reads tables without a Status column (`column` null).
+ */
+function weakIdIndex(scan: TableScan, table: ScannedTable, column: string | null): number {
+  if (column === null || !table.columns.includes(column)) return -1;
+  return weakColumnOf(scan, table);
+}
+
+/**
+ * The requirement-ID column of `table` among its named candidates (header
+ * matches `REQUIREMENT_ID_HEADER_RE`), or -1: `bestIdColumn` of the named
+ * columns, so one placeholder row cannot push the choice onto a description
+ * column and row numbers never outrank real IDs (#6651). The `#` / `Key`
+ * column `weakColumnOf` picks competes too, and so does an unnamed column 0
+ * holding a requirement ID (`| | ID | Status |`), last on ties.
+ * When every named column is a bare `Requirement` / `Req` (which may head a
+ * description), no score can say which cell holds the ID: the claimants are
+ * column 0 (named or not: `Ref`, `Code`, `Phase`) and every named column,
+ * `table.altIdIndexes` is those minus the column the score picks as
+ * primary (a `#` / `Key` column between them can win, then all are alternates),
+ * and a row belongs to a requirement when ANY of those cells holds the ID
+ * (`rowIdCells`), decided per row; more than one such row is ambiguous.
+ */
+function idColumnOf(scan: TableScan, table: ScannedTable): number {
+  if (table.idIndex !== undefined) return table.idIndex;
+  const allIndexes = table.columns.map((_, i) => i);
+  const named = allIndexes.filter((i) => REQUIREMENT_ID_HEADER_RE.test(table.columns[i].trim()));
+  if (named.length === 0) {
+    table.idIndex = -1;
+    return -1;
+  }
+  const descriptiveOnly = named.every((i) => DESCRIPTIVE_ID_HEADER_RE.test(table.columns[i].trim()));
+  const rows = bodyRowsOf(scan, table);
+  const weak = weakColumnOf(scan, table);
+  const unnamedFirst = !named.includes(0) && weak !== 0 && idCellCounts(rows, 0)[0] > 0;
+  // One column that names the ID and nothing else shaped like one beside it: nothing to choose between.
+  const candidates = [...named, ...(weak !== -1 ? [weak] : []), ...(unnamedFirst ? [0] : [])];
+  const best = candidates.length === 1 ? candidates[0] : bestIdColumn(table, rows, candidates);
+  // The claimants (column 0 and every bare `Requirement` / `Req` column, column 0 included when it is one) minus the
+  // winner are the alternates, so the any-cell rule holds per row whichever column the score picks (a score decides
+  // nothing about which cell carries the ID, #6651 r25, r27, r29).
+  if (descriptiveOnly) {
+    const alts = [...new Set([0, ...named])].filter((i) => i !== best);
+    if (alts.length > 0) table.altIdIndexes = alts;
+  }
+  table.idIndex = best;
+  return best;
+}
+
+/**
+ * The cells of `cells` that may hold the row's requirement ID: the primary ID column, then each alternate column
+ * whose cell is itself shaped like an ID (`Phase 1` in a `Phase | Requirement` table is not one, #6651 r17).
+ */
+function rowIdCells(cells: string[], table: RequirementTable): string[] {
+  const out = [cells[table.idIndex] ?? ''];
+  for (const alt of table.altIdIndexes ?? []) if (isRequirementIdCell(cells[alt] ?? '')) out.push(cells[alt] ?? '');
+  return out;
+}
+
+/**
+ * Whether a row of a ranked table may supply a requirement's row (#6651 r17), the ONE rule the write and the
+ * reads share: while a specific-header (tier 1) table with a Status column exists in the scope, a generic-header
+ * (tier 2) `ID` / `Req` table (a risk or decisions register) supplies a row only under an explicit Traceability
+ * heading and only for an ID the document lists as a `- [ ] **ID**` checkbox requirement (`text` is the whole
+ * document: the checkboxes sit outside the heading's slice). With no tier-1 table, every ranked row counts.
+ */
+function rowAdmission(ranked: RequirementTable[], headed: boolean, text: string): (table: RequirementTable, idCells: string[]) => boolean {
+  if (!ranked.some((t) => t.tier === 1)) return () => true;
+  let known: Set<string> | null = null;
+  return (table, idCells) => {
+    if (table.tier !== 2) return true;
+    if (!headed) return false;
+    known ??= checkboxRequirementIds(text);
+    const ids = known;
+    return idCells.some((cell) => ids.has(normalizeRequirementIdCell(cell).toLowerCase()));
+  };
+}
+
+/**
+ * Tiers (1) (`generic: false`) and (2) (`generic: true`) of the ranking: the
+ * table's ID column when it has a named requirement-ID header of that tier (a
+ * table with any SPECIFIC header is tier 1, else tier 2), and `column` when one
+ * is required; -1 otherwise.
+ */
+function namedIdIndex(scan: TableScan, table: ScannedTable, column: string | null, headed: boolean, generic: boolean): number {
+  const named = table.columns.filter((c) => REQUIREMENT_ID_HEADER_RE.test(c.trim()));
+  if (named.length === 0) return generic ? weakIdIndex(scan, table, column) : -1;
+  if (named.every((c) => GENERIC_ID_HEADER_RE.test(c.trim())) !== generic) return -1;
+  if (column !== null && !table.columns.includes(column)) return -1;
+  const idIndex = idColumnOf(scan, table);
+  if (generic && !headed && BARE_ID_HEADER_RE.test(table.columns[idIndex].trim()) && !table.columns.includes(column ?? 'Status')) return -1;
+  return idIndex;
+}
+
+/**
+ * The ID column of a table under `## Traceability` with no named requirement-ID
+ * header (tier 3): the column whose body cells score highest as IDs
+ * (`requirementIdCellScore`), column 0 on a tie (including no ID-shaped cell at
+ * all). A `| Done | Item | Phase | Status |` table with `☐ | REQ-01 |` rows binds
+ * `Item`, not the checkbox column (#2203). The one choice every read and write shares.
+ */
+function unnamedIdIndex(scan: TableScan, table: ScannedTable): number {
+  const rows = bodyRowsOf(scan, table);
+  let best = 0;
+  let bestScore = -1;
+  for (let i = 0; i < table.columns.length; i++) {
+    const score = rows.reduce((n, r) => n + requirementIdCellScore(r[i] ?? ''), 0);
+    if (score > bestScore) {
+      best = i;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function asRequirementTable(table: ScannedTable, idIndex: number): RequirementTable {
+  const alts = table.altIdIndexes;
+  return { start: table.start, end: table.end, idColumn: table.columns[idIndex], idIndex, ...(alts !== undefined ? { altIdIndexes: alts } : {}), scanned: table };
+}
+
+/**
+ * The ONE traceability-table ranking every read and write goes through (#6651),
+ * best first, outside fenced code and HTML comments, for tables with `column`
+ * (`Status`): (1) a SPECIFIC requirement-ID header (Requirement / Requirement-ID /
+ * REQ-ID / Req #, any position); (2) a generic `ID` / `Req` header (a bare `ID`
+ * unheaded counts only beside `column`), or a `#` / `Key` header beside `column`
+ * whose cells include a requirement ID (`weakIdIndex`); (3) only when `headed` (the
+ * text is the slice under an explicit `## Traceability` heading), any table with
+ * `column`, the ID in the column whose cells score highest as IDs, the first
+ * column on a tie (`unnamedIdIndex`: `Item`, `Feature`). The ID column within a
+ * named table is `idColumnOf`'s pick. A caller holding a requirement ID binds the FIRST ranked
+ * table admitted by `rowAdmission` whose ID column holds it, so a Status-less `| Requirement | Description |`
+ * catalog above the `| ID | Phase | Status |` table cannot take the write away.
+ */
+function rankedRequirementTables(scan: TableScan, column: string, headed: boolean): RequirementTable[] {
+  const ranked: RequirementTable[] = [];
+  for (const generic of [false, true]) {
+    for (const table of scan.tables) {
+      const idIndex = namedIdIndex(scan, table, column, headed, generic);
+      if (idIndex !== -1) ranked.push({ ...asRequirementTable(table, idIndex), tier: generic ? 2 : 1 });
+    }
+  }
+  if (headed) {
+    const rankedStarts = new Set(ranked.map((r) => r.start));
+    for (const table of scan.tables) {
+      if (table.columns.includes(column) && !rankedStarts.has(table.start)) ranked.push({ ...asRequirementTable(table, unnamedIdIndex(scan, table)), tier: 3 });
+    }
+  }
+  return ranked;
+}
+
+/**
+ * The tables `hasRequirementTable` (its only consumer) looks in: the ranked
+ * tables WITH a Status column of the best tier present (a lower-tier `ID` /
+ * `Req` risk or decision register does not make the document "have a table"
+ * while a better-tier requirement table exists); else, when the text has
+ * none, the first named requirement-ID table without one (#5844: a row there is
+ * still a row). A Status-less catalog is NOT consulted once a Status table
+ * exists: it does not make the document "have a table" and does not stand in
+ * for a Status table. The row reads (`traceabilityRowExists`,
+ * `traceabilityRowIds`) go through `traceabilityRowIdCells`, which walks the
+ * ranked tables through `rowAdmission` and then the first Status-less table.
+ */
+function traceabilityTables(scan: TableScan, headed: boolean, admit?: (table: RequirementTable) => boolean): RequirementTable[] {
+  const withStatus = rankedRequirementTables(scan, 'Status', headed).filter((t) => admit === undefined || admit(t));
+  if (withStatus.length > 0) return withStatus.filter((t) => t.tier === withStatus[0].tier);
+  return statuslessRequirementTables(scan, headed).filter((t) => admit === undefined || admit(t)).slice(0, 1);
+}
+
+/**
+ * The lower-cased IDs of the `- [ ] **ID**` / `- [x] **ID**` checkbox
+ * requirements in `text`: the requirement evidence a generic-header table needs
+ * outside a `## Traceability` section. Lines inside fenced code or HTML comments
+ * are example or commented-out text and name nothing.
+ */
+function checkboxRequirementIds(text: string): Set<string> {
+  const ids = new Set<string>();
+  const lines = splitLinesWithOffsets(text);
+  const fenced = fencedLineFlags(lines);
+  const commented = htmlCommentLineFlags(lines, fenced);
+  for (let i = 0; i < lines.length; i++) {
+    if (fenced[i] || commented[i]) continue;
+    const m = /^[ \t]*-[ \t]*\[[ xX]\][ \t]*\*\*([^*\n]+)\*\*/.exec(lines[i].line);
+    if (m !== null) ids.add(normalizeRequirementIdCell(m[1]).toLowerCase());
+  }
+  return ids;
+}
+
+/** The named requirement-ID tables WITHOUT a Status column, tier 1 before tier 2, in document order. */
+function statuslessRequirementTables(scan: TableScan, headed: boolean): RequirementTable[] {
+  const found: RequirementTable[] = [];
+  for (const generic of [false, true]) {
+    for (const table of scan.tables) {
+      if (table.columns.includes('Status')) continue;
+      const idIndex = namedIdIndex(scan, table, null, headed, generic);
+      if (idIndex !== -1) found.push({ ...asRequirementTable(table, idIndex), tier: generic ? 2 : 1 });
+    }
+  }
+  return found;
+}
+
+/**
+ * The text a traceability read or write is scoped to: the slice under
+ * REQUIREMENTS.md's first `## Traceability` (or `## Traceability Status`)
+ * heading when there is one, else the whole text.
+ */
+function traceabilityScope(text: string): { headed: boolean; scoped: string; rewrite: (edit: (slice: string) => string) => string } {
+  const headings = tokenizeHeadings(text);
+  const index = headings.findIndex((h) => h.level === 2 && TRACEABILITY_HEADING_RE.test(h.text));
+  if (index === -1) return { headed: false, scoped: text, rewrite: (edit) => edit(text) };
+  const range = headingSliceRange(text, headings, index, 2);
+  let scoped = text;
+  editHeadingSlice(text, range, (slice) => {
+    scoped = slice;
+    return slice;
+  });
+  return { headed: true, scoped, rewrite: (edit) => editHeadingSlice(text, range, edit) };
+}
+
+/**
+ * True when `text` has a traceability table: the binding `updateTraceabilityCell`
+ * and `traceabilityRowExists` use, scoped by the same Traceability heading rule.
+ * Requirement evidence (#6651, so a document that never had a requirement table
+ * keeps the answer it had): under a `## Traceability` heading the heading is the
+ * evidence; elsewhere a table headed by a SPECIFIC requirement-ID header counts,
+ * and a generic one (`ID`, `Req`, `#`, `Key`) counts only when one of its ID
+ * cells names a `- [ ] **ID**` checkbox requirement in the same text, so a
+ * decisions, risk or question table with a Status column is not a requirement table.
+ */
+export function hasRequirementTable(text: string): boolean {
+  const { headed, scoped } = traceabilityScope(text);
+  const scan = scanTables(scoped);
+  if (headed) return traceabilityTables(scan, true).length > 0;
+  let checkboxIds: Set<string> | null = null;
+  const evidenced = (table: RequirementTable): boolean => {
+    if (table.tier === 1) return true;
+    checkboxIds ??= checkboxRequirementIds(scoped);
+    const known = checkboxIds;
+    return bodyRowsOf(scan, table.scanned).some((cells) => rowIdCells(cells, table).some((cell) => known.has(normalizeRequirementIdCell(cell).toLowerCase())));
+  };
+  return traceabilityTables(scan, false, evidenced).length > 0;
+}
+
 /**
  * `updateTableCell` scoped to REQUIREMENTS.md's `## Traceability` (or
- * `## Traceability Status`) section (#2245 F1, #5762): `updateTableCell` binds
- * to the first table it finds, and the shipped template puts an `## Out of
- * Scope` table (`Feature | Reason`, no `Status` column) before Traceability, so
- * an unscoped call never reaches the real rows. The ONE copy of this slice
- * (it used to live in both milestone.cts and phase.cts); the heading rule is
- * the Progress owner's — first level-2 heading outside fenced code, running to
- * the next level-1/2 heading. No such heading: the whole text, as before.
+ * `## Traceability Status`) section (#2245 F1, #5762): the shipped template puts
+ * an `## Out of Scope` table (no `Status` column) before Traceability, so an
+ * unscoped call never reaches the real rows. The ONE copy of this slice; the
+ * heading rule is the Progress owner's (first level-2 heading outside fenced
+ * code, to the next level-1/2 heading). No such heading: the whole text.
+ * #6651: the write takes the first `rankedRequirementTables` table, admitted by
+ * `rowAdmission`, with a row `match` accepts (a risk register, summary or fenced example never does; a
+ * Status-less catalog above it does not block); none with `column` fails with
+ * `no requirement table with column: <column>`. `match` gets each row with its
+ * candidate ID cell as the third argument; compare it with `requirementIdMatches`. When column 0 or a named column competes
+ * with the ID column (`altIdIndexes`), a `match` accepting more than one row
+ * writes nothing and fails with `AMBIGUOUS_REQUIREMENT_ROW`.
  */
 export function updateTraceabilityCell(
   text: string,
-  match: (row: Record<string, string>, index: number) => boolean,
+  match: (row: Record<string, string>, index: number, idCell: string) => boolean,
   column: string,
   newValue: string | ((current: string) => string),
 ): Result<string> {
-  const headings = tokenizeHeadings(text);
-  const index = headings.findIndex((h) => h.level === 2 && TRACEABILITY_HEADING_RE.test(h.text));
-  if (index === -1) return updateTableCell(text, match, column, newValue);
+  const apply = (scoped: string, headed: boolean): Result<string> => {
+    const tables = rankedRequirementTables(scanTables(scoped), column, headed);
+    if (tables.length === 0) return { ok: false, reason: `no requirement table with column: ${column}` };
+    const admitted = rowAdmission(tables, headed, text);
+    let firstFailure: Result<string> | null = null;
+    // The first ranked table, admitted by `rowAdmission`, whose ID column holds a row `match` accepts takes the write.
+    for (const table of tables) {
+      // `match` gets the candidate ID cell as its third argument, read by cell POSITION (the same `rowIdCells` the
+      // reads use, so a duplicated header cannot make the write and the reads disagree): the primary ID column's cell
+      // first, then each ID-shaped alternate's (column 0 / a bare `Requirement` or `Req` column).
+      const hasAlternates = (table.altIdIndexes ?? []).some((a) => a !== table.idIndex);
+      const matchesRow = (row: Record<string, string>, i: number, cells: string[]): boolean => {
+        const idCells = rowIdCells(cells, table);
+        if (!admitted(table, idCells)) return false;
+        return idCells.some((cell) => match(row, i, cell));
+      };
+      const slice = scoped.slice(table.start, table.end);
+      if (hasAlternates) {
+        // Column 0 competes with the requirement-ID column in this table: more than one row the ID could belong to
+        // (two rows by either cell, or one by the ID column and another by column 0) is ambiguous and writes nothing (#6651).
+        let matched = 0;
+        updateTableCell(slice, (row, i, cells) => { if (matchesRow(row, i, cells)) matched += 1; return false; }, column, newValue);
+        if (matched > 1) return { ok: false, reason: AMBIGUOUS_REQUIREMENT_ROW };
+      }
+      const result = updateTableCell(slice, matchesRow, column, newValue);
+      if (result.ok) return { ok: true, value: scoped.slice(0, table.start) + result.value + scoped.slice(table.end) };
+      firstFailure ??= result;
+    }
+    return firstFailure ?? { ok: false, reason: 'no matching row' };
+  };
+  const scope = traceabilityScope(text);
+  if (!scope.headed) return apply(text, false);
   let result: Result<string> = { ok: false, reason: 'no matching row' };
-  const edited = editHeadingSlice(text, headingSliceRange(text, headings, index, 2), (scoped) => {
-    result = updateTableCell(scoped, match, column, newValue);
+  const edited = scope.rewrite((scoped) => {
+    result = apply(scoped, true);
     return result.ok ? result.value : scoped;
   });
   return result.ok ? { ok: true, value: edited } : result;
@@ -1183,36 +1873,58 @@ export function updateTraceabilityCell(
 
 /**
  * Row-existence READ for REQUIREMENTS.md's Traceability section (#5844): true
- * when any table row in the section has `id` (case-insensitive) as its first
- * cell, whatever the table's columns. `updateTraceabilityCell(..., 'Status', …)`
- * answers "is there a row" only for tables that HAVE a Status column; this
- * answers it for every table. Scoping mirrors `updateTraceabilityCell`: the
- * same heading rule, and only the FIRST table of the scoped text (with no
- * Traceability heading that is the first table in the file), so a table
- * elsewhere whose first cell equals the ID is not a Traceability row.
+ * when any row of the traceability table has `id` (case-insensitive) in its
+ * requirement-ID column, whatever the table's other columns. The Status write
+ * answers "is there a row" only for tables with a Status column; this answers
+ * it for every table. Scoping mirrors `updateTraceabilityCell` (#6651): the
+ * same heading rule, the same ranked rows (`rowAdmission`: beside a tier-1
+ * table a generic `ID` / `Req` table counts only for a checkbox requirement,
+ * under the heading), then the first table without a Status column (a named
+ * one, else under the heading the first at tier 3), and the same ID-cell
+ * comparison (`requirementIdMatches`), so a table elsewhere that merely mentions
+ * the ID is not a row. An ID matching several rows of a column-0-competing
+ * table (`AMBIGUOUS_REQUIREMENT_ROW`) still has rows: true.
  */
 export function traceabilityRowExists(text: string, id: string): boolean {
-  const headings = tokenizeHeadings(text);
-  const index = headings.findIndex((h) => h.level === 2 && TRACEABILITY_HEADING_RE.test(h.text));
-  let scoped = text;
-  if (index !== -1) {
-    editHeadingSlice(text, headingSliceRange(text, headings, index, 2), (slice) => {
-      scoped = slice;
-      return slice;
-    });
+  return traceabilityRowIdCells(text).some((cell) => requirementIdMatches(cell, id));
+}
+
+/**
+ * The ID-column cells of the Traceability section's rows (marks stripped, case as written, empty cells dropped),
+ * read through the same ranking as `traceabilityRowExists` and the Status write (#6651): the tables a row for an
+ * ID can bind, and in each the primary ID column and the alternate first column of a column-0-competing table.
+ * A cell is returned as written whether or not it is shaped like a requirement ID: a table whose ID column is
+ * a description column (the either-cell case) contributes its descriptions. A table elsewhere that merely
+ * mentions an ID contributes nothing.
+ */
+export function traceabilityRowIds(text: string): Set<string> {
+  return new Set(traceabilityRowIdCells(text).map((cell) => normalizeRequirementIdCell(cell)).filter((cell) => cell !== ''));
+}
+
+/** The ID cells (as written) of every row of the tables `traceabilityRowExists` and `traceabilityRowIds` read. */
+function traceabilityRowIdCells(text: string): string[] {
+  const { headed, scoped } = traceabilityScope(text);
+  const scan = scanTables(scoped);
+  const found: string[] = [];
+  // Every ranked table row the Status write can bind (`rankedRequirementTables` through `rowAdmission`, the same list, in the same order),
+  // then the FIRST Status-less table: a named requirement-ID one, else (under a Traceability heading) the first one at tier 3.
+  const ranked = rankedRequirementTables(scan, 'Status', headed);
+  const admitted = rowAdmission(ranked, headed, text);
+  const statusless = statuslessRequirementTables(scan, headed).slice(0, 1);
+  if (statusless.length === 0 && headed) {
+    const first = scan.tables.find((table) => !table.columns.includes('Status'));
+    if (first !== undefined) statusless.push({ ...asRequirementTable(first, 0), tier: 3 });
   }
-  const wanted = id.trim().toLowerCase();
-  let inTable = false;
-  for (const line of scoped.split(/\r?\n/)) {
-    if (!line.trim().startsWith('|')) {
-      if (inTable) return false;
-      continue;
+  for (const [tables, admit] of [[ranked, admitted], [statusless, () => true]] as const) {
+    for (const table of tables) {
+      for (const cells of bodyRowsOf(scan, table.scanned)) {
+        if (cells.length <= table.idIndex) continue;
+        const idCells = rowIdCells(cells, table);
+        if (admit(table, idCells)) found.push(...idCells);
+      }
     }
-    inTable = true;
-    const cells = splitTableRow(line);
-    if (cells.length > 0 && cells[0].trim().toLowerCase() === wanted) return true;
   }
-  return false;
+  return found;
 }
 
 // Consumers: require('../gsd-core/bin/lib/markdown-table.cjs')

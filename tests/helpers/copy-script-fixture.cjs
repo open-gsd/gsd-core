@@ -25,27 +25,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const espree = require('espree');
+const { parseModule, walk } = require('./require-reader.cjs');
 
 /** Relative specifiers — the only kind that resolves inside the fixture tree. */
 const RELATIVE_SPEC_RE = /^\.{1,2}[\\/]/;
-
-/**
- * Parse attempts tried in order by `extractRequires`. `globalReturn: true` is
- * required on the `script` attempt because Node wraps every CommonJS module
- * body in an implicit function, which makes a top-level `return` legal there
- * even though it is not legal in a bare ECMAScript Program — `espree` without
- * the flag rejects it with "'return' outside of function". A real shipped
- * script relies on exactly this (`scripts/check-coverage-gate.cjs` has a
- * top-level `return`), so dropping the flag silently breaks the #2858
- * packaging guard that scans it. Do not remove this without re-verifying
- * every shipped `scripts/**`, `bin/**`, and `gsd-core/bin/**` .cjs/.js file
- * still parses.
- */
-const PARSE_ATTEMPTS = [
-  { ecmaVersion: 'latest', sourceType: 'script', ecmaFeatures: { globalReturn: true } },
-  { ecmaVersion: 'latest', sourceType: 'module' },
-];
 
 /**
  * Extract every static `require('...')` string-literal call from a CJS or ESM
@@ -68,25 +51,12 @@ const PARSE_ATTEMPTS = [
  * @returns {string[]} specifiers, in source order, duplicates included
  */
 function extractRequires(source) {
-  let ast = null;
-  for (const options of PARSE_ATTEMPTS) {
-    try {
-      ast = espree.parse(source, options);
-      break;
-    } catch {
-      /* try next */
-    }
-  }
+  const ast = parseModule(source);
   if (ast === null) {
     throw new Error('extractRequires: source did not parse as script or module');
   }
   const found = [];
-  (function walk(node) {
-    if (node === null || typeof node !== 'object') return;
-    if (Array.isArray(node)) {
-      node.forEach(walk);
-      return;
-    }
+  walk(ast, (node) => {
     if (
       node.type === 'CallExpression' &&
       node.callee &&
@@ -98,8 +68,7 @@ function extractRequires(source) {
     ) {
       found.push(node.arguments[0].value);
     }
-    for (const key of Object.keys(node)) walk(node[key]);
-  })(ast);
+  });
   return found;
 }
 

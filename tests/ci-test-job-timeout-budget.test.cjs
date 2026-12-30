@@ -79,25 +79,31 @@ const LANE_COSTS = [
     // timestamp is still real elapsed time: >=21 minutes, so 21 is the
     // honest floor and the budget moves 21 -> 32 (1.5x headroom).
     measuredMinutes: 21,
-    // Sharded three ways as of #2952, so this is ONE shard's cost, not the
-    // whole unit suite. Shard 1 is the long pole because the unsharded aux
-    // suites (integration/security/install/slow) ride on it — #4070 fixed the
-    // LPT unit-test packer to reserve shard 1's aux-suite cost
+    // Sharded four ways as of #7299 (three ways as of #2952), so this is ONE
+    // shard's cost, not the whole unit suite. Shard 1 carries the unsharded aux
+    // suites (integration/security/install/slow) — #4070 fixed the LPT
+    // unit-test packer to reserve shard 1's aux-suite cost
     // (RUN_TESTS_SHARD_RESERVE, see .github/workflows/test.yml and
     // tests/ci-full-lane-sharding.test.cjs) so shard 1 gets a smaller
-    // unit-test share than shards 2/3. Before sharding the same lane cost
+    // unit-test share than the other shards. Before sharding the same lane cost
     // 15m20s and blew a 15-minute cap (#2952).
     //
-    // This one `timeout-minutes` also covers the `scope: windows` matrix
-    // entries — GitHub applies a single job-level budget across every matrix
-    // combination, not one per entry. That lane is now sharded three ways too
-    // (#3057), but no post-sharding per-shard measurement exists yet: its only
-    // recorded cost is the PRE-sharding whole-suite run that hit 15m05s and was
-    // CANCELLED on PR #3094. Each of its three shards should now cost roughly a
-    // third of that (~5m), comfortably under what this entry requires — so no
-    // separate LANE_COSTS entry is added on a number that has not actually
-    // been measured. Replace this estimate with a real measured shard cost
-    // once one exists, the same discipline every other entry here follows.
+    // #7299 re-measured the long pole under the three-way shape: shard 3/3 ran
+    // 30m58s — 96.8% of this cap — on push run 50606904472, and the post-merge
+    // push run 50719363638 was CANCELLED at the cap on a ~1.66x-slower runner
+    // (the same commit the merge queue passed in 20m38s). That pole was a
+    // partitioning artifact, not the suite's inherent cost: the timing table
+    // priced five files 126-267s that actually ran 2.6-23.1s, and their
+    // phantom weight concentrated the genuinely heavy (serial, isolated) files
+    // onto one shard. #7299's refresh + fourth shard removes the cause; 21
+    // stays this entry's floor until a post-change run measures the new pole,
+    // and the cap is NOT raised to absorb the old one — #2952's rule (raising
+    // the cap treats the symptom) and #7299's done-when (headroom by
+    // rebalancing, no tests removed) both point the same way.
+    //
+    // The `scope: windows` matrix entries this budget used to also cover were
+    // deleted by #4641 (test-conformance is the sole Windows selector), so this
+    // one job-level budget now covers the ubuntu rows alone.
     evidence: 'run 33278340189 — 13m48s completed; run 33285384930 — CANCELLED at ~14m51s (#4070)',
   },
   {

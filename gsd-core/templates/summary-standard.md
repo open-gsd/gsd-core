@@ -7,7 +7,8 @@ provides:
   - [bullet list of what was built/delivered]
 affects: [list of phase names or keywords]
 actuals:
-  tokens: [chars/4 over files actually changed]
+  tokens: [chars/4 over the diff + the files each task read + the verification output]
+  basis: touched  # only if tokens counts all three parts; else delete this line
   tasks: [tasks completed]
   commits: [commits made]
 tech-stack:
@@ -18,10 +19,11 @@ key-files:
   modified: [important files modified]
 key-decisions:
   - "Decision 1"
-# coverage: (#1602) optional per-deliverable UAT-routing block — see templates/summary.md <coverage_guidance>.
+# coverage: (#1602) per-deliverable UAT-routing block — see templates/summary.md <coverage_guidance>.
 #   Add live `coverage:` entries (id/description/verification[]/human_judgment[/rationale]) to enable
-#   deterministic UAT routing in verify-work; OMIT for legacy prose-only SUMMARYs. When coverage is
-#   uncertain, default human_judgment: true with a rationale — never auto-skip the human.
+#   deterministic UAT routing in verify-work. When coverage is uncertain, default human_judgment: true
+#   with a rationale — never auto-skip the human.
+# Omit the `coverage:` block only when the SUMMARY lists no shipped deliverables (no `## Accomplishments` bullets); a SUMMARY that lists any deliverable carries the block, with `human_judgment: true` and a rationale for each deliverable whose coverage you cannot determine.
 duration: Xmin
 completed: YYYY-MM-DD
 status: complete

@@ -11,6 +11,13 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const WORKFLOWS_DIR = path.join(__dirname, '..', 'gsd-core', 'workflows');
 
@@ -32,10 +39,64 @@ describe('quick workflow commit boundary (#1503)', () => {
 
   test('Step 8 explicitly stages artifacts with git add before commit', () => {
     assert.ok(
-      content.includes('git add ${file_list}'),
+      content.includes('git add "${file_list[@]}"'),
       'Step 8 should explicitly git add the file list before gsd-tools commit'
     );
   });
+
+  // #7474: `file_list` is an array, so each path reaches git as one argument in zsh too.
+  const step8Fence = () => {
+    const lines = splitLines(fs.readFileSync(quickPath, 'utf-8'));
+    const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+      .filter((body) => body.includes('file_list[@]'));
+    assert.equal(hit.length, 1, 'one fence stages the file list');
+    return hit[0];
+  };
+  const zshSkip = posixBashSkip() || (process.platform !== 'darwin'
+    ? platformSkip('zsh behavior tests run on the macOS lane')
+    : createSkipUnless()('zsh'));
+  for (const [interpreter, skip] of [['bash', posixBashSkip()], ['zsh', zshSkip]]) {
+    for (const commitDocs of [true, false]) {
+      test(`Step 8 passes each file as one argument, commit_docs ${commitDocs} (${interpreter})`, { skip }, () => {
+        const dir = createTempDir('gsd-7474-');
+        try {
+          const planFile = '.planning/quick/260101-abc-x/260101-abc-PLAN.md';
+          const spaced = 'notes/a b.md';
+          for (const file of [planFile, spaced]) {
+            fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+            fs.writeFileSync(path.join(dir, file), 'x\n');
+          }
+          fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ commit_docs: commitDocs }));
+          const source = [
+            'git init -q && git commit -q --allow-empty -m base || exit 9',
+            'gsd_run() { node "$TOOLS" "$@"; }',
+            'quick_id=260101-abc DESCRIPTION=x',
+            `file_list=("${planFile}" "${spaced}")`,
+            step8Fence(),
+            commitDocs
+              ? 'git -c core.quotepath=false show --name-only --format= HEAD > listed.txt'
+              : 'git -c core.quotepath=false diff --cached --name-only > listed.txt',
+          ].join('\n');
+          const res = runHook('-c', [source], {
+            interpreter,
+            cwd: dir,
+            env: isolatedEnv({ home: dir, override: {
+              TOOLS: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'),
+              GSD_WS: '',
+              GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
+              GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
+            } }),
+          });
+          assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+          const listed = splitLines(fs.readFileSync(path.join(dir, 'listed.txt'), 'utf-8')).filter(Boolean).sort();
+          assert.deepEqual(listed, commitDocs ? [planFile, spaced] : [spaced], res.stdout);
+        } finally {
+          cleanup(dir);
+        }
+      });
+    }
+  }
 
   test('Step 8 includes PLAN.md in file list', () => {
     assert.ok(
@@ -247,6 +308,9 @@ describe('quick.md pre-dispatch PLAN.md commit (#2432)', () => {
  */
 
 'use strict';
+
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
@@ -487,6 +551,245 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
       git(dir, 'commit', '-m', 'chore: unrelated later commit');
       const { parent } = runStep(dir);
       assert.equal(parent, before, 'the alternate must follow the commit that added PLAN.md, not HEAD^');
+    });
+  });
+}
+
+// #6687: step 5.6 committed the plan before step 6 asked worktree.base-check, so a run that step 6
+// degraded to sequential kept a plan-only commit. Runs step 5.6 and then step 6's degrade fence as
+// shipped, in one shell, against the real CLI.
+{
+  const { describe, test } = require('node:test');
+  const assert = require('node:assert/strict');
+  const fs = require('fs');
+  const path = require('path');
+  const { runHook } = require('./helpers/process-seam.cjs');
+  const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+  const { createTempGitProject, cleanup, homeSandboxEnv, readFileNormalized, TEST_ENV_BASE } = require('./helpers.cjs');
+
+  const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+  const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+  const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+  const fenceWith = (rel, needle) => {
+    const lines = splitLines(readFileNormalized(path.join(__dirname, '..', 'gsd-core', 'workflows', rel)));
+    return scanFencedBlocks(lines)
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+      .find((body) => body.includes(needle));
+  };
+
+  const git = (dir, ...args) => gitOrThrow(args, { cwd: dir }).trim();
+
+  /** A claude-runtime repo whose origin/HEAD is the current HEAD, with an untracked plan. */
+  function project(t, { commitDocs = true, baseRefHead = false, ahead = false } = {}) {
+    const dir = createTempGitProject('gsd-6687-');
+    t.after(() => cleanup(dir));
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude', commit_docs: commitDocs }));
+    if (baseRefHead) {
+      fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.claude', 'settings.local.json'), JSON.stringify({ worktree: { baseRef: 'head' } }));
+    }
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    if (ahead) git(dir, 'commit', '--allow-empty', '-q', '-m', 'feat: unpushed work');
+    fs.mkdirSync(path.join(dir, '.planning', 'quick'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.planning', 'quick', '261021-abc-PLAN.md'), '# Plan\n');
+    return dir;
+  }
+
+  const GSD_RUN = 'gsd_run() { "$NODE_BIN" "$GSD_TOOLS_BIN" "$@"; }';
+  const preDispatchFence = () => {
+    const step = fenceWith('quick/steps/worktree-pre-dispatch-commit.md', 'QUICK_PLAN_PARENT=""');
+    return step.slice(step.indexOf('QUICK_PLAN_PARENT=""'));
+  };
+  const step6Fence = () => fenceWith('quick.md', '_QUICK_SHOULD_DEGRADE=');
+
+  /** One tool call: a fresh bash in `dir` with the gate's values as its variables. */
+  function shell(dir, body, { useWorktrees = 'true', isolation = 'harness-worktree' } = {}) {
+    const r = runHook('-c', [body.join('\n')], {
+      interpreter: 'bash',
+      cwd: dir,
+      env: {
+        ...process.env,
+        ...TEST_ENV_BASE,
+        ...homeSandboxEnv(dir),
+        CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user'),
+        NODE_BIN: process.execPath,
+        GSD_TOOLS_BIN: GSD_TOOLS,
+        USE_WORKTREES: useWorktrees,
+        ISOLATION: isolation,
+        QUICK_DIR: '.planning/quick',
+        quick_id: '261021-abc',
+        DISCUSS_MODE: 'false',
+        RESEARCH_MODE: 'false',
+        DESCRIPTION: 'fix thing',
+      },
+    });
+    assert.equal(r.exitCode, 0, `script failed: ${r.stderr}`);
+    return r;
+  }
+
+  function run(dir, { baseCheckBroken = false, ...gate } = {}) {
+    const before = git(dir, 'rev-parse', 'HEAD');
+    const r = shell(dir, [
+      baseCheckBroken
+        ? 'gsd_run() { case "$*" in *worktree.base-check*) return 1;; esac; "$NODE_BIN" "$GSD_TOOLS_BIN" "$@"; }'
+        : GSD_RUN,
+      preDispatchFence(),
+      step6Fence(),
+      'printf "PARENT=%s\\nPLAN=%s\\nUSE=%s\\nISO=%s\\n" "$QUICK_PLAN_PARENT" "$QUICK_PLAN_COMMIT" "$USE_WORKTREES" "$ISOLATION"',
+    ], gate);
+    const lines = r.stdout.split(/\r?\n/);
+    const pick = (key) => (lines.find((l) => l.startsWith(`${key}=`)) || `${key}=<missing>`).slice(key.length + 1);
+    return {
+      commits: Number(git(dir, 'rev-list', '--count', `${before}..HEAD`)),
+      parent: pick('PARENT'),
+      plan: pick('PLAN'),
+      useWorktrees: pick('USE'),
+      isolation: pick('ISO'),
+    };
+  }
+
+  const SEQUENTIAL = { commits: 0, parent: '', plan: '', useWorktrees: 'false', isolation: 'none' };
+
+  describe('quick step 5.6 makes no plan commit for a run that degrades to sequential (#6687)', () => {
+    test('HEAD ahead of the fork base: no commit, empty plan values, sequential at dispatch', (t) => {
+      assert.deepEqual(run(project(t, { ahead: true })), SEQUENTIAL);
+    });
+
+    test('no degrade: exactly one plan commit and a non-empty alternate base', (t) => {
+      const dir = project(t, { baseRefHead: true });
+      const before = git(dir, 'rev-parse', 'HEAD');
+      const r = run(dir);
+      assert.deepEqual(r, {
+        commits: 1, parent: before, plan: git(dir, 'rev-parse', 'HEAD'), useWorktrees: 'true', isolation: 'harness-worktree',
+      });
+    });
+
+    test('commit_docs=false and use_worktrees=false still skip the commit', (t) => {
+      const off = run(project(t, { commitDocs: false, baseRefHead: true }));
+      assert.equal(off.commits, 0);
+      assert.equal(off.parent, '');
+      assert.deepEqual(run(project(t), { useWorktrees: 'false', isolation: 'none' }), SEQUENTIAL);
+    });
+
+    test('HEAD at the fork base without baseRef=head: the commit would force sequential, so none is made', (t) => {
+      const dir = project(t);
+      assert.deepEqual(run(dir), SEQUENTIAL);
+      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
+      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
+      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
+    });
+
+    test('fork from HEAD observed on a prior agent worktree: the commit would void it, so none is made', (t) => {
+      const dir = project(t, { ahead: true });
+      git(dir, 'worktree', 'add', '-q', '--detach', path.join(dir, '.claude', 'worktrees', 'agent-x'), 'HEAD');
+      const env = { ...process.env, ...TEST_ENV_BASE, ...homeSandboxEnv(dir), CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user') };
+      const reason = runHook(GSD_TOOLS, ['query', 'worktree.base-check', '--pick', 'reason'], { cwd: dir, env });
+      assert.equal(reason.stdout.trim(), 'fork-from-head-observed', reason.stderr);
+      assert.deepEqual(run(dir), SEQUENTIAL);
+      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
+      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
+      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
+    });
+
+    const commitPlan = (dir) => {
+      git(dir, 'add', '.planning/quick/261021-abc-PLAN.md');
+      git(dir, 'commit', '-q', '-m', 'docs(261021-abc): create phase plan');
+    };
+    const baseReason = (dir) => {
+      const env = { ...process.env, ...TEST_ENV_BASE, ...homeSandboxEnv(dir), CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user') };
+      const r = runHook(GSD_TOOLS, ['query', 'worktree.base-check', '--pick', 'reason'], { cwd: dir, env });
+      assert.equal(r.exitCode, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    /** The plan is in HEAD already: no new commit, and the worktree dispatch stays. */
+    const assertKeepsWorktree = (dir, reason) => {
+      assert.equal(baseReason(dir), reason);
+      const head = git(dir, 'rev-parse', 'HEAD');
+      assert.deepEqual(run(dir), {
+        commits: 0, parent: git(dir, 'rev-parse', 'HEAD^'), plan: head, useWorktrees: 'true', isolation: 'harness-worktree',
+      });
+    };
+
+    test('plan already committed at the fork base (head-matches-fork): the worktree dispatch stays', (t) => {
+      const dir = project(t);
+      commitPlan(dir);
+      git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      assertKeepsWorktree(dir, 'head-matches-fork');
+    });
+
+    test('plan already committed with an observed fork from HEAD: the worktree dispatch stays', (t) => {
+      const dir = project(t, { ahead: true });
+      commitPlan(dir);
+      git(dir, 'worktree', 'add', '-q', '--detach', path.join(dir, '.claude', 'worktrees', 'agent-x'), 'HEAD');
+      assertKeepsWorktree(dir, 'fork-from-head-observed');
+    });
+
+    test('status.showUntrackedFiles=no does not hide the untracked plan: no commit, sequential', (t) => {
+      const dir = project(t);
+      git(dir, 'config', 'status.showUntrackedFiles', 'no');
+      assert.deepEqual(run(dir), SEQUENTIAL);
+    });
+
+    test('worktree.baseRef already "head" under a WorktreeCreate hook: the warning does not advise setting it', (t) => {
+      const dir = project(t, { baseRefHead: true });
+      fs.writeFileSync(path.join(dir, '.claude', 'settings.local.json'), JSON.stringify({
+        worktree: { baseRef: 'head' },
+        hooks: { WorktreeCreate: [{ hooks: [{ type: 'command', command: 'true' }] }] },
+      }));
+      const r = shell(dir, [GSD_RUN, preDispatchFence()]);
+      assert.match(r.stderr, /would move HEAD past the worktree fork base/);
+      assert.doesNotMatch(r.stderr, /worktree\.baseRef/);
+    });
+
+    test('step 6 in its own shell, restoring the values the step warned about, stays sequential', (t) => {
+      const dir = project(t);
+      const first = shell(dir, [GSD_RUN, preDispatchFence()]);
+      const named = /USE_WORKTREES=(\w+) and ISOLATION=([\w-]+) replace/.exec(first.stderr);
+      assert.ok(named, `the warning names no replacement values: ${first.stderr}`);
+      assert.match(first.stderr, /worktree\.baseRef: "head"/);
+      const second = shell(
+        dir,
+        [GSD_RUN, step6Fence(), 'printf "ISO=%s\\n" "$ISOLATION"'],
+        { useWorktrees: named[1], isolation: named[2] },
+      );
+      assert.match(second.stdout, /^ISO=none$/m);
+      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
+      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
+      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
+    });
+
+    test('the step records isolation none itself when it falls back to sequential', (t) => {
+      const dir = project(t);
+      shell(dir, [GSD_RUN, preDispatchFence()]);
+      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
+      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
+      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
+    });
+
+    test('HEAD at the fork base with commit_docs=false: nothing moves HEAD, the run stays in its worktree', (t) => {
+      const dir = project(t, { commitDocs: false });
+      const head = git(dir, 'rev-parse', 'HEAD');
+      assert.deepEqual(run(dir), {
+        commits: 0, parent: '', plan: head, useWorktrees: 'true', isolation: 'harness-worktree',
+      });
+    });
+
+    test('a failing base-check leaves the commit as it was', (t) => {
+      assert.equal(run(project(t, { baseRefHead: true }), { baseCheckBroken: true }).commits, 1);
+    });
+
+    test('the degraded run still re-records isolation none over an earlier harness-worktree record', (t) => {
+      const dir = project(t);
+      const env = { ...process.env, ...TEST_ENV_BASE, ...homeSandboxEnv(dir), CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user') };
+      const seeded = runHook(GSD_TOOLS, ['query', 'dispatch-isolation', '--raw'], { cwd: dir, env });
+      assert.equal(seeded.exitCode, 0, seeded.stderr);
+      git(dir, 'commit', '--allow-empty', '-q', '-m', 'feat: unpushed work');
+      run(dir);
+      // quick keys its record to the run (#6596): that keyed slot is what the executor's guard reads.
+      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
+      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
+      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
     });
   });
 }

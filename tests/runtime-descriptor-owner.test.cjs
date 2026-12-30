@@ -245,7 +245,11 @@ describe('content rewrite profiles — declared by the descriptor, handled by th
       const profile = hostBehaviorsFor(id).contentRewriteProfile;
       if (!profile || profile === 'attribution-only') continue;
       const out = rewrite(id);
-      assert.ok(out.includes('$HOME/.prefix/gsd-core/x'), `${id} (${profile}) must rewrite ~/.claude/`);
+      // #6979: this profile writes the tilde form in text an agent reads.
+      const tildeProse = profile === 'slash-lookahead-tilde-prose';
+      const expected = tildeProse ? '~/.prefix/gsd-core/x' : '$HOME/.prefix/gsd-core/x';
+      assert.ok(out.includes(expected), `${id} (${profile}) must rewrite ~/.claude/`);
+      if (tildeProse) assert.ok(!out.includes('$HOME/.prefix/'), `${id} (${profile}) must not leave $HOME/.prefix/ in prose`);
       assert.ok(!out.includes('~/.claude/'), `${id} (${profile}) must not leave ~/.claude/ behind`);
       covered += 1;
     }

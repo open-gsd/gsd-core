@@ -188,6 +188,9 @@ function createFixture(options = {}) {
     gitOrThrow(['config', 'user.email', 'test@test.com'], gitOpts);
     gitOrThrow(['config', 'user.name', 'Test'], gitOpts);
     gitOrThrow(['config', 'commit.gpgsign', 'false'], gitOpts);
+    // #6088: a commit starts a detached `git maintenance` run; its lock file vanishes under a copy of the repository.
+    gitOrThrow(['config', 'maintenance.auto', 'false'], gitOpts);
+    gitOrThrow(['config', 'gc.auto', '0'], gitOpts);
     gitOrThrow(['add', '-A'], gitOpts);
     // `--allow-empty`: a fixture with `git: true, planning: false,
     // projectDoc: false` (e.g. a "greenfield" starting world) stages nothing,

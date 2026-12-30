@@ -53,8 +53,8 @@ Write `[UNVALIDATABLE: <reason>]` with a specific reason, for example `no SQL Se
 `target created by task 2`. The command then behaves exactly as before: the failing direction is the only
 record. A placeholder reason (`TBD`, `N/A`, `none`, `?`, `-`) is a BLOCKER, because it is not a considered answer.
 
-A command inherited verbatim from `prior_verify_commands` takes `[VALIDATED: prior_verify_commands]`: it
-already ran in a prior phase.
+A command inherited verbatim from a `prior_verify_commands` entry with `ran: true` takes
+`[VALIDATED: prior_verify_commands]`: its plan completed in a prior phase.
 
 ## Read the checker's verdicts
 

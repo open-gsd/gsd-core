@@ -31,6 +31,7 @@
  */
 const { ERROR_REASON, getJsonErrorMode } = require('./io.cjs');
 const { ExitError } = require('./cli-exit.cjs');
+const { readVerbArgs } = require('./cli-surface.cjs');
 
 /**
  * Interpret a rejection from an async pipeline call: an
@@ -67,25 +68,23 @@ function _handlePipelineRejection(e, error) {
 
 // ─── Pipeline phase commands ───────────────────────────────────────────────────
 
+/** The flags of a profile verb, read as the registry declares them; `args[0]` is the verb. */
+function flagsOf(args, verb, error) {
+  return readVerbArgs(args, verb, error, 1).flags;
+}
+
 function routeScanSessions({ args, cwd, raw, error, _pipeline }) {
-  void cwd; void error;
+  const flags = flagsOf(args, 'scan-sessions', error);
+  void cwd;
   const p = _pipeline ?? require('./profile-pipeline.cjs');
-  const pathIdx = args.indexOf('--path');
-  const sessionsPath = pathIdx !== -1 ? args[pathIdx + 1] : null;
-  const verboseFlag = args.includes('--verbose');
-  const jsonFlag = args.includes('--json');
   // cmdScanSessions is synchronous — call directly.
-  p.cmdScanSessions(sessionsPath, { verbose: verboseFlag, json: jsonFlag }, raw);
+  p.cmdScanSessions(flags.path, { verbose: flags.verbose, json: flags.json }, raw);
 }
 
 function routeExtractMessages({ args, cwd, raw, error, _pipeline }) {
+  const flags = flagsOf(args, 'extract-messages', error);
   const p = _pipeline ?? require('./profile-pipeline.cjs');
-  const sessionIdx = args.indexOf('--session');
-  const sessionId = sessionIdx !== -1 ? args[sessionIdx + 1] : null;
-  const limitIdx = args.indexOf('--limit');
-  const limit = limitIdx !== -1 ? parseInt(args[limitIdx + 1], 10) : null;
-  const pathIdx = args.indexOf('--path');
-  const sessionsPath = pathIdx !== -1 ? args[pathIdx + 1] : null;
+  const limit = flags.limit ? parseInt(flags.limit, 10) : null;
   // args[0] = 'extract-messages' (family name), args[1] = project positional
   const projectArg = args[1];
   if (!projectArg || projectArg.startsWith('--')) {
@@ -94,80 +93,66 @@ function routeExtractMessages({ args, cwd, raw, error, _pipeline }) {
   }
   // cmdExtractMessages is async. The promise returned here never rejects.
   void cwd;
-  return p.cmdExtractMessages(projectArg, { sessionId, limit }, raw, sessionsPath)
+  return p.cmdExtractMessages(projectArg, { sessionId: flags.session, limit }, raw, flags.path)
     .catch(e => { _handlePipelineRejection(e, error); });
 }
 
 function routeProfileSample({ args, cwd, raw, error, _pipeline }) {
-  void cwd; void error;
+  const flags = flagsOf(args, 'profile-sample', error);
+  void cwd;
   const p = _pipeline ?? require('./profile-pipeline.cjs');
-  const pathIdx = args.indexOf('--path');
-  const sessionsPath = pathIdx !== -1 ? args[pathIdx + 1] : null;
-  const limitIdx = args.indexOf('--limit');
-  const limit = limitIdx !== -1 ? parseInt(args[limitIdx + 1], 10) : 150;
-  const maxPerIdx = args.indexOf('--max-per-project');
-  const maxPerProject = maxPerIdx !== -1 ? parseInt(args[maxPerIdx + 1], 10) : null;
-  const maxCharsIdx = args.indexOf('--max-chars');
-  const maxChars = maxCharsIdx !== -1 ? parseInt(args[maxCharsIdx + 1], 10) : 500;
+  const number = (value, fallback) => (value ? parseInt(value, 10) : fallback);
+  const limit = number(flags.limit, 150);
+  const maxPerProject = number(flags['max-per-project'], null);
+  const maxChars = number(flags['max-chars'], 500);
   // cmdProfileSample is async. The promise returned here never rejects.
-  return p.cmdProfileSample(sessionsPath, { limit, maxPerProject, maxChars }, raw)
+  return p.cmdProfileSample(flags.path, { limit, maxPerProject, maxChars }, raw)
     .catch(e => { _handlePipelineRejection(e, error); });
 }
 
 // ─── Output phase commands ─────────────────────────────────────────────────────
 
 function routeWriteProfile({ args, raw, error, _output, ctx }) {
+  const flags = flagsOf(args, 'write-profile', error);
   const o = _output ?? require('./profile-output.cjs');
-  const inputIdx = args.indexOf('--input');
-  const inputPath = inputIdx !== -1 ? args[inputIdx + 1] : null;
-  if (!inputPath) {
+  if (!flags.input) {
     error('--input <analysis-json-path> is required', ERROR_REASON.USAGE);
     return;
   }
-  const outputIdx = args.indexOf('--output');
-  const outputPath = outputIdx !== -1 ? args[outputIdx + 1] : null;
-  o.cmdWriteProfile(ctx, { input: inputPath, output: outputPath }, raw);
+  // #6747: `--profile-path` is the path the profile workflow passes (the install root's
+  // USER-PROFILE.md). Unlike a user-typed `--output` it never opts into writing a device or FIFO in place.
+  const profilePath = flags['profile-path'];
+  // A missing value would write a file named after a flag.
+  if (profilePath === '') {
+    error('--profile-path requires a path', ERROR_REASON.USAGE);
+    return;
+  }
+  o.cmdWriteProfile(ctx, { input: flags.input, output: flags.output, profilePath }, raw);
 }
 
 function routeProfileQuestionnaire({ args, cwd, raw, error, _output }) {
-  void cwd; void error;
+  const { answers } = flagsOf(args, 'profile-questionnaire', error);
+  void cwd;
   const o = _output ?? require('./profile-output.cjs');
-  const answersIdx = args.indexOf('--answers');
-  const answers = answersIdx !== -1 ? args[answersIdx + 1] : null;
   o.cmdProfileQuestionnaire({ answers }, raw);
 }
 
 function routeGenerateDevPreferences({ args, raw, error, _output, ctx }) {
-  void error;
+  const { analysis, output, stack } = flagsOf(args, 'generate-dev-preferences', error);
   const o = _output ?? require('./profile-output.cjs');
-  const analysisIdx = args.indexOf('--analysis');
-  const analysisPath = analysisIdx !== -1 ? args[analysisIdx + 1] : null;
-  const outputIdx = args.indexOf('--output');
-  const outputPath = outputIdx !== -1 ? args[outputIdx + 1] : null;
-  const stackIdx = args.indexOf('--stack');
-  const stack = stackIdx !== -1 ? args[stackIdx + 1] : null;
-  o.cmdGenerateDevPreferences(ctx, { analysis: analysisPath, output: outputPath, stack }, raw);
+  o.cmdGenerateDevPreferences(ctx, { analysis, output, stack }, raw);
 }
 
 function routeGenerateClaudeProfile({ args, raw, error, _output, ctx }) {
-  void error;
+  const { analysis, output, global } = flagsOf(args, 'generate-claude-profile', error);
   const o = _output ?? require('./profile-output.cjs');
-  const analysisIdx = args.indexOf('--analysis');
-  const analysisPath = analysisIdx !== -1 ? args[analysisIdx + 1] : null;
-  const outputIdx = args.indexOf('--output');
-  const outputPath = outputIdx !== -1 ? args[outputIdx + 1] : null;
-  const globalFlag = args.includes('--global');
-  o.cmdGenerateClaudeProfile(ctx, { analysis: analysisPath, output: outputPath, global: globalFlag }, raw);
+  o.cmdGenerateClaudeProfile(ctx, { analysis, output, global }, raw);
 }
 
 function routeGenerateClaudeMd({ args, raw, error, _output, ctx }) {
-  void error;
+  const { output, auto, force } = flagsOf(args, 'generate-claude-md', error);
   const o = _output ?? require('./profile-output.cjs');
-  const outputIdx = args.indexOf('--output');
-  const outputPath = outputIdx !== -1 ? args[outputIdx + 1] : null;
-  const autoFlag = args.includes('--auto');
-  const forceFlag = args.includes('--force');
-  o.cmdGenerateClaudeMd(ctx, { output: outputPath, auto: autoFlag, force: forceFlag }, raw);
+  o.cmdGenerateClaudeMd(ctx, { output, auto, force }, raw);
 }
 
 module.exports = {

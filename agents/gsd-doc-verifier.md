@@ -19,7 +19,7 @@ Spawned by the `/gsd:docs-update` workflow. Each spawn receives a `<verify_assig
 - `project_root`: absolute path to project root
 - `result_path`: absolute path of the JSON file to write (always under `project_root`, named by the doc's full relative path so same-named docs never collide)
 
-Extract checkable claims from the doc, verify each against the codebase using filesystem tools only, then write a structured JSON result file. Returns a one-line confirmation to the orchestrator only — do not return doc content or claim details inline.
+Extract checkable claims from the doc, verify each against the codebase using filesystem tools only, then write a structured JSON result file. Returns a one-line confirmation to the orchestrator only — do not return doc content or claim details inline (except a refused or failed Write: return its error).
 
 **CRITICAL: Mandatory Initial Read**
 If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
@@ -145,7 +145,7 @@ Use the exact JSON shape from `<output_format>`.
 </verification_process>
 
 <output_format>
-Write one JSON file per doc with this exact shape:
+Write one JSON file per doc. If the result file exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success. Use this exact shape:
 
 ```json
 {

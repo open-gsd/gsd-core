@@ -447,8 +447,8 @@ including a shell `git log --grep`). A third-party hook is outside that scan, so
 contract, not a check.
 
 - **What makes the id appear.** Today only `/gsd-quick`'s own commits are sure to name it: the
-  pre-dispatch artifact commit of an isolated run (`docs(<quick_id>): …`,
-  `quick/steps/worktree-pre-dispatch-commit.md:42-45`) and the final commit
+  pre-dispatch artifact commit of an isolated run (`docs(<quick_id>): …`, the block of
+  `quick/steps/worktree-pre-dispatch-commit.md` that runs `git commit`) and the final commit
   (`docs(quick-<quick_id>): …`, `quick.md:738`). The executor prompts say only "commit each task
   atomically" (`quick.md:527`, `quick-batch/steps/worktree-dispatch.md:114`), and the isolated merge
   commit is `chore: merge executor worktree (<branch>)` (`src/worktree-safety.cts:1502`).

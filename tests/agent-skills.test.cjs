@@ -780,6 +780,22 @@ describe('agent-skills global: prefix', () => {
     assert.ok(r.success, `Command failed: ${r.error}`);
     assert.strictEqual(r.ir.block, '', 'block must be empty for empty global: prefix');
   });
+
+  // #7019: a host such as OpenChamber points OPENCODE_CONFIG at its own run folder.
+  test('OpenCode global: skill resolves when OPENCODE_CONFIG points elsewhere (#7019)', () => {
+    const skillDir = path.join(fakeHome, '.config', 'opencode', 'skills', 'tdd');
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# tdd\n');
+    writeConfig(tmpDir, { agent_skills: { 'gsd-planner': ['global:tdd'] } });
+
+    const r = runAgentSkillsJson(['agent-skills', 'gsd-planner'], tmpDir, {
+      ...isolatedEnv({ home: fakeHome }),
+      GSD_RUNTIME: 'opencode',
+      OPENCODE_CONFIG: path.join(fakeHome, 'run', 'instances', '1', 'opencode.managed.json'),
+    });
+    assert.ok(r.success, `Command failed: ${r.error}`);
+    assert.ok(r.ir.block.includes('tdd/SKILL.md'), `block must reference the global skill: ${JSON.stringify(r.ir)}`);
+  });
 });
 
 // ─── loadTrustedGlobalRoots unit tests (#52) ──────────────────────────────────
@@ -2008,14 +2024,16 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   // one checkout cannot cross-read each other's workstream. (new-milestone.md
   // predates this and keeps its own persisted GSD_WS_ARG file; its calls are
   // held to the same forwarding rule through the `viaFile` branch below.)
-  // #6218: the name may follow one double or single quote. The closing quote needs no match of its own: the
-  // trailing `.*` consumes it, as it consumes anything after a bare name. (A backreference to the opening
-  // quote is not an option: the macOS sed mishandles one against an optional empty group.)
-  const WS_NAME = '[A-Za-z0-9][A-Za-z0-9._-]*';
-  const CANONICAL_PARSE = String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?(${WS_NAME}).*/--ws \1/p' | head -1)`;
+  // #6218: a quoted name selects like a bare one: quotes around one word are removed first.
+  // #7474: a --ws whose value cannot be read stops the block; going on would read the root roadmap.
+  // #6968: `echo -E`, since zsh's plain echo rewrites backslashes.
+  const CANONICAL_LINE = String.raw`GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')`;
+  const CANONICAL_STOP = String.raw`[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac`;
+  const CANONICAL_PARSE = `${CANONICAL_LINE}\n${CANONICAL_STOP}`;
+  const PARSE_START_RE = /^GSD_WS=\$\(echo -E " \$GSD_ARGS "/;
   // The single-token call-site expansion: `--ws=<name>` or nothing. One token
   // is what makes it safe under zsh, which does not word-split `$GSD_WS`.
-  const FLAG_EXPANSION = '${GSD_WS:+--ws=${GSD_WS##* }}';
+  const { FLAG_EXPANSION, unforwardedCalls: unforwardedIn } = require('./helpers/gsd-run-calls.cjs');
 
   // Project / workspace lifecycle workflows: no workstream exists yet, or the
   // workflow manages workspaces themselves. (update.md is root-scoped too but
@@ -2050,25 +2068,12 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     return out;
   }
 
-  /** Every fenced agent-skills / init.* call that does not carry a defined workstream flag. */
-  function unforwardedCalls(markdown) {
-    const bad = [];
-    for (const fence of fences(markdown)) {
-      const calls = fence.lines.filter((l) => CALL_RE.test(l.text) && !/^\s*#/.test(l.text));
-      for (const call of calls) {
-        const viaFile = call.text.includes('GSD_WS_ARG');
-        const expected = viaFile ? FLAG_EXPANSION.split('GSD_WS').join('GSD_WS_ARG') : FLAG_EXPANSION;
-        if (!call.text.includes(expected)) {
-          bad.push(`line ${call.no}: call does not carry ${expected}: ${call.text.trim()}`);
-          continue;
-        }
-        const defined = fence.lines.some((l) => (viaFile ? /^\s*GSD_WS_ARG=/ : /^\s*GSD_WS=/).test(l.text));
-        if (!defined) {
-          bad.push(`line ${call.no}: fence never assigns ${viaFile ? 'GSD_WS_ARG' : 'GSD_WS'} before using it: ${call.text.trim()}`);
-        }
-      }
-    }
-    return bad;
+  // #7117: the verbs that add, insert and remove phases are held to the same rule.
+  const PHASE_WRITE_RE = /\bgsd_run (?:query )?phase\.(?:add|insert|remove)(?![A-Za-z0-9.-])/;
+
+  /** Every fenced call matching `callRe` that does not carry a defined workstream flag. */
+  function unforwardedCalls(markdown, callRe = CALL_RE) {
+    return unforwardedIn(fences(markdown), callRe);
   }
 
   const corpus = listMarkdown(WORKFLOWS_DIR).concat(EXTRA_FILES);
@@ -2082,6 +2087,19 @@ describe('regressions: workflows forward the started workstream to agent-skills 
       }
     }
     assert.deepStrictEqual(failures, []);
+  });
+
+  test('[#7117] every fenced phase.add / phase.insert / phase.remove in a --ws-parsing workflow forwards GSD_WS', () => {
+    const failures = [];
+    let seen = 0;
+    for (const file of corpus) {
+      const text = fs.readFileSync(file, 'utf-8');
+      if (!splitLines(text).some((l) => PARSE_START_RE.test(l))) continue;
+      seen += fences(text).flatMap((f) => f.lines).filter((l) => PHASE_WRITE_RE.test(l.text)).length;
+      for (const msg of unforwardedCalls(text, PHASE_WRITE_RE)) failures.push(`${path.relative(REPO_ROOT, file)} ${msg}`);
+    }
+    assert.deepStrictEqual(failures, []);
+    assert.ok(seen >= 4, `add, insert, remove and remove --force are scanned, saw ${seen}`);
   });
 
   test('[regression #6218] no workflow expands the persisted $GSD_WS_ARG unquoted: zsh does not word-split it', () => {
@@ -2119,14 +2137,14 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     const variants = new Map();
     for (const file of corpus) {
       for (const line of splitLines(fs.readFileSync(file, 'utf-8'))) {
-        if (line.startsWith('GSD_WS=$(echo " $GSD_ARGS"')) {
+        if (PARSE_START_RE.test(line)) {
           // A trailing ` # ...` note is allowed (Read-loaded files, and disjointness from their spine).
           const key = line.replace(/ # .*$/, '');
           variants.set(key, (variants.get(key) || []).concat(path.relative(REPO_ROOT, file)));
         }
       }
     }
-    assert.deepStrictEqual([...variants.keys()], [CANONICAL_PARSE]);
+    assert.deepStrictEqual([...variants.keys()], [CANONICAL_LINE]);
     assert.ok([...variants.values()][0].length >= 30, 'the canonical parse must be used across the workflow corpus');
   });
 
@@ -2164,6 +2182,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
         env: { ...process.env, GSD_ARGS: `1 --ws ${name}` },
       });
       assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
+      assert.strictEqual(r.exitCode, 1, `${name} must be refused`);
       assert.strictEqual(r.stdout, '', `${name} must not be captured`);
     }
   });
@@ -2198,13 +2217,15 @@ describe('regressions: workflows forward the started workstream to agent-skills 
         }
       });
 
-      test('[boundary #6218] a quote with no name behind it selects nothing; a stray quote after the name is read past', () => {
-        for (const args of ['--ws ""', '--ws "-x"', '--ws "', '--ws \'']) {
-          assert.strictEqual(expand(args), '0|', args);
-        }
-        // the name ends at its first character outside the name set, exactly as for the bare form
-        for (const args of ['--ws "feature', '--ws \'feature"', '--ws "feature x"', '--ws feature"x']) {
-          assert.strictEqual(expand(args), '1|--ws=feature', args);
+      const refused = (args) => {
+        const r = runShellScript(sh, CANONICAL_PARSE, { env: { ...process.env, GSD_ARGS: args } });
+        assertSeamExit(assert, r, 1, args);
+        assert.match(r.stderr, /--ws needs a workstream name/, args);
+      };
+
+      test('[boundary #6218] a --ws value that is no single name stops the block', () => {
+        for (const args of ['--ws ""', '--ws "-x"', '--ws "', '--ws \'', '--ws "feature', '--ws "feature x"', '--ws feature"x']) {
+          refused(args);
         }
       });
 
@@ -2212,7 +2233,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
         const stripLines = [];
         for (const file of corpus) {
           for (const line of splitLines(fs.readFileSync(file, 'utf-8'))) {
-            if (/^[A-Z_]+=\$\(echo "\$GSD_ARGS" \| (?:tr -d '\\r' \| )?sed -E 's\/--ws\[\[:space:\]\]/.test(line)) stripLines.push(line);
+            if (/^(?:[A-Z_]+=\$\(echo|MILESTONE_ARG=\$\(printf '%s\\n') "\$GSD_ARGS" \| (?:tr -d '\\r' \| )?sed -E 's\/[^ ]*--ws/.test(line)) stripLines.push(line);
           }
         }
         assert.ok(stripLines.length > 0, 'the corpus has arg-stripping lines');
@@ -2223,26 +2244,43 @@ describe('regressions: workflows forward the started workstream to agent-skills 
             ['12 --ws feature --auto', '--ws feature', '12 --auto'],
             ['12 --ws "feature" --auto', '--ws feature', '12 --auto'],
             ['12 --ws \'feature\' --auto', '--ws feature', '12 --auto'],
-            ['12 --ws "my team"', '--ws my', '12'],
-            ['12 --ws -x', '', '12'],
+            // #7474: every spelling the workstream line reads.
+            ['12 --ws=feature --auto', '--ws feature', '12 --auto'],
+            ['12 "--ws=feature" --auto', '--ws feature', '12 --auto'],
+            ['12 \'--ws=feature\' --auto', '--ws feature', '12 --auto'],
+            ['12 "--ws" feature --auto', '--ws feature', '12 --auto'],
+            // null: the parse refuses the value, so the strip line is run alone.
+            ['12 --ws "my team"', null, '12'],
+            ['12 --ws -x', null, '12'],
             ['12', '', '12'],
           ]) {
-            const r = runShellScript(sh, `${CANONICAL_PARSE}\n${line}\nprintf '%s|%s' "$GSD_WS" "$${name}"`, { env: { ...process.env, GSD_ARGS: input } });
+            const parse = selected === null ? 'GSD_WS=' : CANONICAL_PARSE;
+            const r = runShellScript(sh, `${parse}\n${line}\nprintf '%s|%s' "$GSD_WS" "$${name}"`, { env: { ...process.env, GSD_ARGS: input } });
             assertSeamExit(assert, r, 0, r.stderr);
             // The strip leaves the spaces the removed pair stood in (#6684 no longer pipes through xargs): compare the text, not its padding.
             const [got, ...rest] = r.stdout.split('|');
-            assert.strictEqual(`${got}|${rest.join('|').replace(/\s+/g, ' ').trim()}`, `${selected}|${left}`, `${line} on ${input}`);
+            assert.strictEqual(`${got}|${rest.join('|').replace(/\s+/g, ' ').trim()}`, `${selected ?? ''}|${left}`, `${line} on ${input}`);
           }
         }
       });
 
-      test('no --ws (or a malformed one) expands to zero tokens, never a stray empty argument', () => {
+      test('no --ws expands to zero tokens, never a stray empty argument; a --ws with no name stops', () => {
         assert.strictEqual(expand('2'), '0|');
         assert.strictEqual(expand(''), '0|');
-        assert.strictEqual(expand('2 --ws'), '0|');
         assert.strictEqual(expand('2 --wsx foo'), '0|');
-        assert.strictEqual(expand('2 --ws --auto'), '0|');
-        assert.strictEqual(expand('2 --ws -x'), '0|');
+        for (const args of ['2 --ws', '2 --ws --auto', '2 --ws -x']) refused(args);
+      });
+
+      test('[#7474] a quoted argument that starts with --ws stops the milestone block before the name is read', () => {
+        const body = splitLines(fs.readFileSync(path.join(WORKFLOWS_DIR, 'new-milestone.md'), 'utf-8'))
+          .filter((l) => /^(GSD_WS=|\[ "\$GSD_WS" \]|MILESTONE_ARG=)/.test(l));
+        assert.strictEqual(body.length, 3);
+        const r = runShellScript(sh, `${body.join('\n')}\nprintf 'read %s' "$MILESTONE_ARG"`, {
+          env: { ...process.env, GSD_ARGS: '"--ws foo Big Name"' },
+        });
+        assertSeamExit(assert, r, 1, r.stderr);
+        assert.match(r.stderr, /--ws needs a workstream name/);
+        assert.strictEqual(r.stdout, '');
       });
     });
   }

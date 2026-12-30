@@ -24,7 +24,7 @@ To keep concurrent sessions in one working tree from sharing a single active-wor
 | Runtime | Variables (first set wins) | Default directory |
 |---------|----------------------------|-------------------|
 | Claude Code | `CLAUDE_CONFIG_DIR` | `~/.claude` |
-| OpenCode | `OPENCODE_CONFIG_DIR`, then `OPENCODE_CONFIG` (a config file; its directory is used), then `XDG_CONFIG_HOME` | `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` |
+| OpenCode | `OPENCODE_CONFIG_DIR`, then `XDG_CONFIG_HOME` (`OPENCODE_CONFIG` names an extra config file and does not move the directory) | `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` |
 | Kilo | `KILO_CONFIG_DIR`, then `KILO_CONFIG` (a config file; its directory is used), then `XDG_CONFIG_HOME` | `$XDG_CONFIG_HOME/kilo` or `~/.config/kilo` |
 | Codex | `CODEX_HOME` | `~/.codex` |
 | Kimi CLI | `KIMI_CONFIG_DIR` selects the skills root; `KIMI_SHARE_DIR` selects the directory holding the native `config.toml` | skills: `~/.config/agents`; `config.toml`: `~/.kimi` |
@@ -50,8 +50,8 @@ The two Kimi variables are scoped to their own product: `KIMI_SHARE_DIR` does no
 |----------|---------|--------|
 | `GSD_RUNTIME` | agent isolation guard, Cursor subagent hook, agent install check | Runtime identity the hooks use. The value is normalized and mapped to its canonical runtime name (aliases are accepted). |
 | `GSD_OPENCODE_GENERATION` | OpenCode version detection | `1` or `2` forces the OpenCode generation and skips the probe. |
-| `GSD_HOOK_RUNTIME` | OpenCode and Kilo plugins, Pi extension | Executable that runs the JavaScript hooks. Without it: the host's own executable when the host is Node or Bun, otherwise `node` from `PATH`. |
-| `GSD_HOOK_SHELL` | OpenCode plugin, Pi extension | Shell that runs the `.sh` hooks. Default: `bash`. |
+| `GSD_HOOK_RUNTIME` | OpenCode and Kilo plugins, OpenCode status line, Pi extension | Executable that runs the JavaScript hooks. Without it: the host's own executable when the host is Node or Bun, otherwise `node` from `PATH`. The status line always takes `node` from `PATH` without it. On Windows, give a full path (drive letter or UNC) or a program name with no folder. For other values, the hooks do not run, and the status line is empty. |
+| `GSD_HOOK_SHELL` | OpenCode plugin, Pi extension | Shell that runs the `.sh` hooks. Default: `bash`. On Windows, the same rule as for `GSD_HOOK_RUNTIME` applies. |
 | `GSD_BASH_PATH` | hook command projection (Windows) | First candidate for the `bash` executable that runs managed shell hooks, tried before the Git for Windows locations. |
 | `GSD_NODE_RUNNER_NO_FALLBACKS` | `gsd-node-runner.sh` | `1` makes the runner try only the node path given as its first argument and skip the `PATH` and well-known-location fallbacks. A diagnostic switch. |
 
@@ -74,12 +74,18 @@ See [Installer flags](installer-flags.md) for the flags.
 | `GSD_JSON_ERRORS` | `--json-errors` | `1` selects JSON error mode. See [JSON error mode](../json-errors.md). |
 | `GSD_EXIT_CONTRACT` | `--exit-contract=<v>` | `v1` (default) or `v2`. The flag wins over the variable; an empty variable counts as unset; any other value throws. See [Exit code reference](exit-codes.md). |
 | `GSD_AUDIT` | none | `1` turns on the dispatch observability logger (a stderr line on error, plus the opt-in file audit). `audit.enabled` in the project config also turns it on. |
-| `GSD_AUDIT_ARGS` | none | `1` includes command arguments in the audit record; the default omits them. |
+| `GSD_AUDIT_ARGS` | none | `1` includes command arguments, as typed, in the audit record and in the stderr error line; the default omits them. An argument that is a password, a token or another secret is then in both. In a git repository, the audit record gets the arguments only if git ignores the audit file; if not, GSD writes a warning and leaves them out. |
 | `GSD_DISPATCH_MAX_CONCURRENCY` | none | A positive integer sets the dispatch capacity. When unset or invalid, the runtime's declared capacity applies, and 1 when the runtime declares none. |
 | `GSD_WEBSEARCH_TIMEOUT_MS` | none | Web search timeout in milliseconds; a positive integer, default `10000`. |
 | `GSD_SKIP_SCHEMA_CHECK` | `--skip` on `verify schema-drift` | `true` bypasses the schema-drift gate. |
 | `GSD_MODEL_CATALOG` | none | Adds a path to the candidates tried for `model-catalog.json`, after the co-located catalog. |
 | `GSD_SECTION_MANIFEST` | none | Replaces the path of the shipped `section-manifest.json`. |
+
+## Companion MCP server
+
+| Variable | Read by | Effect |
+|----------|---------|--------|
+| `GSD_MCP_PLANNING_STORE` | `gsd-mcp-server` | Full path of the planning store outside the project that `.planning` links to. The two state tools apply it to `<cwd>/.planning`. `gsd_invoke_command` applies it to the `.planning` of the project folder that the call names with `--project-dir`, or else of the one that it finds. A `run-with-timeout` call that names a folder gets the check for both. Without the variable, the MCP tools refuse such a link. Set it in the server configuration. See [How to connect a host to the GSD companion MCP server](../how-to/connect-gsd-mcp-server.md#a-planning-store-outside-the-project). |
 
 ## Hook safety switches
 
@@ -104,7 +110,7 @@ GSD reads these but does not expect you to set them.
 |----------|---------|--------|
 | `CLAUDE_ENV_FILE` | `gsd-path-export.js`, Pi extension | File to which the hook appends the installed `gsd-core/bin` directory so later Bash calls find `gsd_run`. No effect when unset. |
 | `CLAUDE_PLUGIN_ROOT` | plugin hook commands, `gsd-ensure-canonical-path.js` | Root of the Claude Code plugin install. |
-| `CLAUDE_PROJECT_DIR` | local-install hook commands | Project directory that local hook paths are anchored on. |
+| `CLAUDE_PROJECT_DIR` | local-install hook commands, the autopause hooks and the context monitor's autopause wording | Project directory that local hook paths are anchored on. The autopause hooks and the context monitor's autopause wording act on it when the session's current directory is no autopause-enabled project and this one is. |
 | `CLAUDE_CODE_DISABLE_WORKFLOWS` | Claude orchestration capability | Claude Code's workflow kill switch, read together with the `disableWorkflows` and `enableWorkflows` settings keys to decide whether the workflow backend is available. |
 | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | teams status | Claude Code's agent-teams switch, read to report teams status. |
 | `GEMINI_API_KEY` | context monitor | Detected to switch the hook event name. |
@@ -123,4 +129,5 @@ GSD reads these but does not expect you to set them.
 | `gsd-install-state.json` | runtime config directory | JSON object with `schemaVersion` (1) and `appliedMigrations`, a list of `{ id, appliedAt, journal, checksum }`. |
 | `.gsd-surface.json` | runtime config directory | JSON object with `baseProfile`, `disabledClusters`, `explicitAdds` and `explicitRemoves`, written by `/gsd-surface`. |
 | `defaults.json` | `$GSD_HOME/.gsd/` | User-level config defaults. A non-Claude install sets `runtime` and `resolve_model_ids: "omit"` here. |
+| `defaults.json.bak` (`.bak.1`, `.bak.2`, …) | `$GSD_HOME/.gsd/` | Copy of a `defaults.json` that was not a valid JSON object, kept by a non-Claude install before it wrote a fresh one. GSD does not read or delete it. |
 | `defaults-provenance.json` | `$GSD_HOME/.gsd/` | JSON object with `version` and `keys`; each key an installer set records its `setValue` and the `runtimes` that set it. |

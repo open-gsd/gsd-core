@@ -1,0 +1,13 @@
+diff --git a/src/platforms/executor.ts b/src/platforms/executor.ts
+index 5ccbfcd..36e5ba9 100644
+--- a/src/platforms/executor.ts
++++ b/src/platforms/executor.ts
+@@ -94,7 +94,7 @@ export async function postToAllPlatforms(
+     } catch (error) {
+       // Catch any unexpected throws from Ghost plugin
+       results.push({
+-        platform: ghostPlugin.name,
++        platform: 'unknown',
+         success: false,
+         error: error instanceof Error ? error.message : String(error),
+       });

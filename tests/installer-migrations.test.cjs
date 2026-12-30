@@ -150,6 +150,34 @@ test('records a first-time baseline while preserving user-owned artifacts', () =
   }
 });
 
+// #6747: the install engine and the first-time baseline each keep a list of user-owned files
+// under gsd-core/; a file the engine preserves across a reinstall must not be classified as
+// anything else by the baseline.
+test('every USER_OWNED_ARTIFACTS file is a known user-owned path of the first-time baseline (#6747)', () => {
+  const { USER_OWNED_ARTIFACTS } = require('../gsd-core/bin/lib/install-engine.cjs');
+  assert.ok(USER_OWNED_ARTIFACTS.length >= 2, 'the profile and its backup are user-owned');
+  const configDir = createTempInstall();
+  try {
+    for (const name of USER_OWNED_ARTIFACTS) writeFile(configDir, `gsd-core/${name}`, 'user bytes\n');
+    const actions = firstTimeBaselineMigration.plan({
+      configDir,
+      runtime: 'claude',
+      baselineScan: true,
+      classifyArtifact: () => ({ classification: 'unknown' }),
+    });
+    assert.deepEqual(
+      actions.map((action) => ({ type: action.type, relPath: action.relPath, classification: action.classification })),
+      USER_OWNED_ARTIFACTS.map((name) => ({
+        type: 'baseline-preserve-user',
+        relPath: `gsd-core/${name}`,
+        classification: 'user-owned',
+      })).sort((a, b) => a.relPath.localeCompare(b.relPath)),
+    );
+  } finally {
+    cleanup(configDir);
+  }
+});
+
 test('preserves unknown files discovered in known install surfaces by default', () => {
   const configDir = createTempInstall();
   try {
@@ -2531,6 +2559,7 @@ const {
   runInstallerMigrations,
 } = require('../gsd-core/bin/lib/installer-migrations.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -2551,25 +2580,6 @@ function writeLockFile(dir, pid, acquiredAt) {
     JSON.stringify({ pid, acquiredAt: acquiredAt || new Date().toISOString() }) + '\n',
     'utf8'
   );
-}
-
-/**
- * Find a PID that is guaranteed to be dead on this host.
- * We probe a set of high candidate PIDs (far outside the running set) and
- * pick the first one for which process.kill(pid, 0) throws ESRCH.
- * Falls back to 99999 if the probe loop exhausts (extremely unlikely).
- */
-function findDeadPid() {
-  // Avoid process.pid ± small numbers — those could be live siblings.
-  for (let candidate = 600000; candidate < 700000; candidate += 1000) {
-    try {
-      process.kill(candidate, 0);
-      // Still alive (or permission denied but exists) — try next
-    } catch (err) {
-      if (err.code === 'ESRCH') return candidate;
-    }
-  }
-  return 99999; // fallback: extremely unlikely to be a live PID
 }
 
 // ---------------------------------------------------------------------------
@@ -2609,8 +2619,7 @@ test('T2: reclaims stale lock whose PID is no longer alive', (t) => {
   const configDir = createTempDir();
   t.after(() => cleanup(configDir));
 
-  const deadPid = findDeadPid();
-  writeLockFile(configDir, deadPid);
+  writeLockFile(configDir, NEVER_LIVE_PID);
 
   const result = runInstallerMigrations({
     configDir,

@@ -11,7 +11,7 @@ import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from
 import { join } from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtils = require('./core-utils.cjs');
-const { countMatchedSummaries } = coreUtils;
+const { countMatchedSummaries, findUnsummarizedPlans } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 const { extractFrontmatter } = frontmatterMod;
@@ -21,6 +21,9 @@ const { SCOPE } = planningScopeMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
 const { isSummaryFileBlocked } = planDependencyGraphMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7392: CommonJS import of the shared escape set
+import ioMod = require('./io.cjs');
+const { INVISIBLE_OR_BIDI_RE, escapeInvisible } = ioMod;
 
 // Excluded derivative files
 const PLAN_OUTLINE_RE = /-OUTLINE\.md$/i;
@@ -190,7 +193,8 @@ function scanPhasePlans(phaseDir: string): PhaseScanResult {
   let scope: planningScopeMod.Scope = SCOPE.COMPLETE;
 
   const nestedDir = join(phaseDir, 'plans');
-  if (existsSync(nestedDir)) {
+  // #7392: listed but not there is a link that leads nowhere: a directory that cannot be listed.
+  if (existsSync(nestedDir) || rootFiles.includes('plans')) {
     try {
       const nestedFiles = readdirSync(nestedDir);
       nestedPlanFiles = nestedFiles.filter(isNestedPlanFile).map((file) => `plans/${file}`);
@@ -274,14 +278,77 @@ function scanPhasePlans(phaseDir: string): PhaseScanResult {
   };
 }
 
+/**
+ * The plans execution schedules: the live plan set narrowed to canonical names, sorted. `phase-plan-index`
+ * and the verify-command readers list plans through this, so they cannot disagree (#7291).
+ */
+function scheduledPlanFiles(scan: PhaseScanResult, includeSuperseded = false): string[] {
+  return (includeSuperseded ? scan.allPlanFiles : scan.planFiles).filter(isCanonicalPlanFile).sort();
+}
+
+/**
+ * #7392: which of `planFiles` have no completion record, for every reader that lists or gates on
+ * them. A SUMMARY that declares `status: blocked` is not a completion record; `status: halted` is.
+ * Each SUMMARY is read once per call. `blockedPlans` are the incomplete plans whose SUMMARY is the
+ * blocked one, so a message can say that and not "no SUMMARY".
+ */
+function planCompletion(
+  phaseDir: string,
+  planFiles: string[],
+  summaryFiles: string[],
+): { completionSummaries: string[]; incompletePlans: string[]; blockedPlans: string[] } {
+  const completionSummaries: string[] = [];
+  const blockedSummaries: string[] = [];
+  for (const file of summaryFiles) {
+    (isSummaryFileBlocked(join(phaseDir, file)) ? blockedSummaries : completionSummaries).push(file);
+  }
+  const incompletePlans = findUnsummarizedPlans(planFiles, completionSummaries);
+  const withoutSummary = new Set(findUnsummarizedPlans(incompletePlans, blockedSummaries));
+  const blockedPlans = incompletePlans.filter((plan) => !withoutSummary.has(plan));
+  return { completionSummaries, incompletePlans, blockedPlans };
+}
+
+/**
+ * A file or directory name as a message prints it. Names come raw from readdirSync and are repository
+ * content: a C0 control or DEL could spoof the terminal (#2648) and reads `?`; a C1 control, line or
+ * paragraph separator, or invisible or bidi mark could hide or reorder the text and reads `\uXXXX`.
+ */
+function printableName(name: string): string {
+  return name
+    .replace(/[\u0000-\u001f\u007f]/g, '?')
+    .replace(INVISIBLE_OR_BIDI_RE, escapeInvisible);
+}
+
+/** #7392: what every refusal over an unlistable plan directory says, with the repair for each cause. */
+function unlistablePlansAdvice(phaseDir: string): string {
+  return `The plan directory ${printableName(phaseDir)} (or its plans/) could not be listed, so its plans are not known. `
+    + 'Restore read access; or, if plans is a broken link or not a directory, repair or remove it '
+    + '(removing it drops any plans it was meant to hold). Then retry.';
+}
+
+/**
+ * #7521: whether `file`, a `/`-separated path inside a phase folder at any depth, is named as a summary,
+ * for a guard that must not delete a record of finished work: a `.md` name with "summary" in it, in any
+ * case. A plan whose slug says "summary" is named so too. What the scan counts as a plan or as a finished
+ * one is not decided here.
+ */
+function isNamedAsSummary(file: string): boolean {
+  return /summary.*\.md$/is.test(file.slice(file.lastIndexOf('/') + 1));
+}
+
 // CJS callers do: const scanPhasePlans = require('./plan-scan.cjs')
 // and also destructure named exports — support both call styles.
 // Using export = with extra properties attached.
 export = Object.assign(scanPhasePlans, {
+  planCompletion,
+  printableName,
+  unlistablePlansAdvice,
+  scheduledPlanFiles,
   scanPhasePlans,
   isRootPlanFile,
   isNestedPlanFile,
   isRootSummaryFile,
   isNestedSummaryFile,
   isCanonicalPlanFile,
+  isNamedAsSummary,
 });

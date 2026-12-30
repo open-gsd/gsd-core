@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #5822: `workflow.post_merge_gate` (`always` | `on_merge`, default `always`).
  *
@@ -211,6 +214,86 @@ describe('#5822: the gate-off path skips #6511\'s dependency install', () => {
   }
 });
 
+describe('#7190: a skipped test gate is reported as skipped, never as passed', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject('gsd-pmg-skip-'); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const PASS = '✓ Post-merge test gate passed';
+  // The lines Step B printed, without the exit-variable probe runBlock appends.
+  const lines = (out) => out.split(/\r?\n/).filter((l) => l && !l.startsWith('GATE-RESULT'));
+  const tallied = () => fs.existsSync(path.join(tmpDir, '.git', 'gsd-handoff', 'wave-failures'));
+
+  // Shell functions replacing the Xcode tools, loaded through BASH_ENV as stubNpm's is.
+  function stubNoSimulator(dir) {
+    const file = path.join(dir, '.xcode-stub.sh');
+    fs.writeFileSync(file, 'xcrun() { :; }\nxcodebuild() { :; }\n');
+    return { BASH_ENV: file };
+  }
+
+  for (const [label, prepare, reason] of [
+    ['no recognised runner', () => ({}), 'no test runner detected'],
+    ['an Xcode project with no available simulator', () => {
+      fs.mkdirSync(path.join(tmpDir, 'App.xcodeproj'));
+      return stubNoSimulator(tmpDir);
+    }, 'no available iOS Simulator'],
+  ]) {
+    test(`${label} ends on a skip line naming the reason and prints no pass line`, () => {
+      writeWorkflowConfig(tmpDir, { test_command: undefined });
+      const r = runGate(tmpDir, prepare());
+      assert.equal(lines(r.test).at(-1), `○ Post-merge test gate skipped (${reason})`, r.test);
+      assert.ok(!r.test.includes(PASS), r.test);
+      assert.ok(r.test.includes('GATE-RESULT TEST_EXIT=0'), r.test);
+      assert.equal(tallied(), false, 'a skip records no wave failure');
+    });
+  }
+
+  for (const [exit, verdict, failure] of [
+    [0, PASS, false],
+    [1, '✗ Post-merge test gate failed (exit code 1)', true],
+    [124, '⚠ POST-MERGE TEST GATE TIMED OUT', false],
+  ]) {
+    test(`a configured command exiting ${exit} keeps its verdict (control)`, () => {
+      writeWorkflowConfig(tmpDir, { test_command: `exit ${exit}` });
+      const r = runGate(tmpDir);
+      assert.ok(r.test.includes(verdict), r.test);
+      assert.ok(!r.test.includes('gate skipped'), r.test);
+      assert.equal(tallied(), failure);
+    });
+  }
+
+  test('a detected runner exiting 0 prints the pass line (control)', () => {
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify({ packageManager: 'npm@10.0.0' }));
+    writeWorkflowConfig(tmpDir, { test_command: undefined });
+    const r = runGate(tmpDir, stubNpm(tmpDir));
+    assert.equal(r.installs, 'test\n', r.test);
+    assert.ok(r.test.includes(PASS), r.test);
+  });
+
+  test('a configured command that is literally `true` ran, so it passes (control)', () => {
+    writeWorkflowConfig(tmpDir, { test_command: 'true' });
+    const r = runGate(tmpDir);
+    assert.ok(r.test.includes(PASS), r.test);
+  });
+
+  test('a stale TEST_SKIP_REASON in the environment does not skip a configured command (control)', () => {
+    writeWorkflowConfig(tmpDir, { test_command: 'exit 0' });
+    const r = runGate(tmpDir, { TEST_SKIP_REASON: 'stale' });
+    assert.ok(r.test.includes(PASS), r.test);
+    assert.ok(!r.test.includes('gate skipped'), r.test);
+  });
+
+  test('a failed dependency install keeps its own skip line (control)', () => {
+    writeWorkflowConfig(tmpDir, {});
+    changeLockfileAcrossWave(tmpDir);
+    const file = path.join(tmpDir, '.npm-fail.sh');
+    fs.writeFileSync(file, 'npm() { return 3; }\n');
+    const r = runGate(tmpDir, { BASH_ENV: file });
+    assert.equal(lines(r.test).at(-1), '⚠ Post-merge test gate skipped — the dependency install failed (see above)', r.test);
+    assert.equal(r.tested, false, 'the test command must not run');
+  });
+});
+
 describe('#5822: workflow.post_merge_gate config key', () => {
   let tmpDir;
   beforeEach(() => { tmpDir = createTempGitProject('gsd-pmg-cfg-'); });
@@ -262,5 +345,15 @@ describe('#5822: the gate reads workflow.use_worktrees the way execute-phase doe
       if (inExecutePhase > 0) stampedRuntimes += 1;
     }
     assert.ok(stampedRuntimes > 0, 'at least one runtime must stamp the read, or this row checks nothing');
+  });
+
+  test('#6053: the stamped reads keep the forwarded workstream', () => {
+    for (const forward of ['', ' ${GSD_WS:+--ws=${GSD_WS##* }}', ' ${GSD_WS:+--ws=${GSD_WS##*[[:space:]]}}']) {
+      const read = (key, fallback) => `X=$(gsd_run query config-get ${key} --raw${forward} 2>/dev/null || echo "${fallback}")`;
+      assert.equal(conversion._stampNonClaudeRuntimeDefaults(read('workflow.use_worktrees', 'true'), 'windsurf'),
+        read('workflow.use_worktrees --default false', 'false'));
+      assert.equal(conversion._stampNonClaudeRuntimeDefaults(read('runtime --default claude', 'claude'), 'windsurf'),
+        read('runtime --default windsurf', 'windsurf'));
+    }
   });
 });

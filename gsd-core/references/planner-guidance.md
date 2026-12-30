@@ -92,6 +92,18 @@ For each external service, determine:
 
 Record in `user_setup` frontmatter. Only include what Claude literally cannot do. Do NOT surface in planning output — execute-plan handles presentation.
 
+```yaml
+user_setup:
+  - service: stripe
+    why: "Payment processing"
+    env_vars:
+      - name: STRIPE_SECRET_KEY
+        source: "Stripe Dashboard -> Developers -> API keys"
+    dashboard_config:
+      - task: "Create webhook endpoint"
+        location: "Stripe Dashboard -> Developers -> Webhooks"
+```
+
 ---
 
 ## Building the Dependency Graph
@@ -177,7 +189,7 @@ Gap-closure completion has **no completion marker**: nothing consumes one. The r
 
 ## Checkpoint Reached / Revision Complete
 
-Follow templates in checkpoints and revision_mode sections respectively.
+Follow the checkpoints section for a checkpoint; for a revision, follow the `revision` mode (`gsd-core/references/planner-revision.md`, Step 7).
 
 ---
 

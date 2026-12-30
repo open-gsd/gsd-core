@@ -114,7 +114,7 @@ controls — so a retry loop here delays the wave and changes nothing.
 
 <output-contract>
 
-Write `{phase_dir}/{phase_num}-DOM-VERIFY.md`:
+Write `{phase_dir}/{phase_num}-DOM-VERIFY.md`. If DOM-VERIFY.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 ```
 ---
