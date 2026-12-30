@@ -771,6 +771,87 @@ test('reconcile: a linked capability folder is not rolled back, and a warning na
   assert.ok(report.warnings.some((w) => w.includes(link)), report.warnings.join('\n'));
 });
 
+// The global store is the user's own: a link below the runtime folder, to a folder that is also
+// below it, is how a user keeps `.gsd` with the dotfiles.
+const userLinks = [['.gsd'], ['.gsd', 'capabilities'], ['.gsd', 'capabilities', '.staging']];
+
+/** A link at `linked` below `dir` to a folder of `dir` that the user keeps elsewhere. */
+function userLink(dir, linked) {
+  const target = path.join(dir, 'dotfiles', linked.join('-'));
+  const link = path.join(dir, ...linked);
+  fs.mkdirSync(target, { recursive: true });
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, 'junction');
+  return link;
+}
+
+for (const linked of userLinks) {
+  test(`reconcile, global scope: a link at ${linked.join('/')} is swept and rolled back`, () => {
+    const dir = runtime();
+    const link = userLink(dir, linked);
+    const orphan = path.join(dir, '.gsd', 'capabilities', '.staging', 'old-entry');
+    fs.mkdirSync(orphan, { recursive: true });
+    fs.utimesSync(orphan, agedTime(), agedTime());
+    seedCapDir(dir, 'f', declarativeCap('f'));
+    recordPending(dir, 'f', '1.0.0', { kind: 'install', backupName: null, sharedFiles: [] });
+
+    const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' });
+
+    assert.deepStrictEqual(report.warnings, []);
+    assert.deepStrictEqual(report.rolledBack, ['f']);
+    assert.deepStrictEqual(report.orphansRemoved, ['old-entry']);
+    assert.strictEqual(capManifestVersion(dir, 'f'), null);
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'the link of the user stays');
+  });
+}
+
+for (const linked of [['.gsd'], ['.gsd', 'capabilities'], ['.gsd', 'capability-data']]) {
+  test(`remove, global scope: a link at ${linked.join('/')} does not stop the removal of the capability and its data`, () => {
+    const dir = runtime();
+    userLink(dir, linked);
+    seedCapDir(dir, 'c', declarativeCap('c'));
+    const data = path.join(dir, '.gsd', 'capability-data', 'c');
+    fs.mkdirSync(data, { recursive: true });
+    installed(dir, ['.gsd/capabilities/c']);
+
+    const result = lifecycle.removeCapability('c', { runtimeDir: dir, scope: 'global', removeData: true });
+
+    assert.strictEqual(result.status, 'removed');
+    assert.strictEqual(capManifestVersion(dir, 'c'), null);
+    assert.ok(!fs.existsSync(data));
+  });
+}
+
+test('remove, global scope: the entry must still name only the folder of the capability', () => {
+  const dir = runtime();
+  userLink(dir, ['.gsd']);
+  const kept = path.join(dir, 'src', 'keep.txt');
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.writeFileSync(kept, 'keep', 'utf8');
+  installed(dir, ['src/keep.txt']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir, scope: 'global' }).status, 'blocked');
+  assert.ok(fs.existsSync(kept));
+});
+
+test('reconcile, global scope: an old link inside .staging is unlinked and never followed', () => {
+  const dir = runtime();
+  const outside = runtime();
+  fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep', 'utf8');
+  const stagingRoot = path.join(dir, '.gsd', 'capabilities', '.staging');
+  fs.mkdirSync(stagingRoot, { recursive: true });
+  const link = path.join(stagingRoot, 'link-1');
+  fs.symlinkSync(outside, link, 'junction');
+  fs.lutimesSync(link, agedTime(), agedTime());
+  const before = treeOf(outside);
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' });
+
+  assert.deepStrictEqual(report.orphansRemoved, ['link-1']);
+  assert.strictEqual(fs.lstatSync(link, { throwIfNoEntry: false }), undefined);
+  assert.deepStrictEqual(treeOf(outside), before);
+});
+
 test('reconcile H1: a crashed FRESH install (intent kind=install) is rolled back — dir, edits, and entry removed', () => {
   const dir = runtime();
   // Simulate: install promoted the dir + wrote a hook into settings.json, then crashed before commit.
