@@ -396,4 +396,5 @@ tests/worktree-safety.test.cjs	baseline (#6551)
 tests/worktree-subdir-effective-root-4885.test.cjs	baseline (#6551)
 tests/worktree.test.cjs	baseline (#6551)
 tests/write-target.process.test.cjs	#7875: joins the tier: it runs the launchers over real links, real temp folders and a planted git layout, symlink, mode-bit and path resolution behavior only a real OS lane proves
+tests/write-target.test.cjs	#7875: joins the tier: it reads the Windows short name of a path through the native resolver seam
 tests/zsh-joined-flag-expansion.test.cjs	baseline (#6551)
