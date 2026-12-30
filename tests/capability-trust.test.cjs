@@ -1137,8 +1137,8 @@ test('#7971: an args value that is not an array and each field with no line of i
     [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> tool', '        args (not an array): "-x y"'],
   );
   assert.deepStrictEqual(
-    mcpLines({ command: 'node', args: ['s.js'], timeout: 5, 'a\nb': 1 }),
-    [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> node s.js', '        other fields: timeout, a\\u000ab'],
+    mcpLines({ command: 'node', args: ['s.js'], note: 'other', 'a\nb': 1 }),
+    [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> node s.js', '        other fields: note, a\\u000ab'],
   );
 });
 
