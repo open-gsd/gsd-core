@@ -259,6 +259,7 @@ module.exports = {
   "tests/npm-audit-baseline.test.cjs",
   "tests/npm-integrity-gate.test.cjs",
   "tests/nsegment-phase-grammar.test.cjs",
+  "tests/observability/logger.platform.test.cjs",
   "tests/opencode-advisory-stderr.test.cjs",
   "tests/opencode-command-dir-plural.test.cjs",
   "tests/opencode-generations.smoke.test.cjs",

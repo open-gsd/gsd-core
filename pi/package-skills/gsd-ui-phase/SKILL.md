@@ -24,7 +24,7 @@ Create a UI design contract (`UI-SPEC.md`) for a frontend phase. This command or
 </execution_context>
 
 <context>
-Phase number: the `<arguments>` block (optional; automatically detects the next unplanned phase if omitted).
+Phase number: the `<arguments>` block (optional, automatically detects the next unplanned phase if omitted).
 </context>
 
 <process>

@@ -34,9 +34,9 @@ This command serves as the user entry point for MVP-mode phase planning.
 
 
 <context>
-Phase number: the `<arguments>` block (required; an integer or decimal such as `2.1`).
+Phase number: the `<arguments>` block (required, an integer or decimal such as `2.1`).
 
-The phase must already exist in `ROADMAP.md` (created via `/skill:gsd-new-project`, `/skill:gsd-phase`, or `/skill:gsd-phase --insert`). This command does not create new phases; it converts an existing phase to MVP mode.
+The phase must already exist in `ROADMAP.md` (created via `/skill:gsd-new-project`, `/skill:gsd-phase`, or `/skill:gsd-phase --insert`). This command does not create new phases. It converts an existing phase to MVP mode.
 </context>
 
 <process>

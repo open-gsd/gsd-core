@@ -21,6 +21,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
     parseFlags,
@@ -46,23 +47,31 @@ function fakeRegistry() {
 // ─── parseFlags ───────────────────────────────────────────────────────────────
 
 test('parseFlags collects --key value pairs and a `--` rest array', () => {
-    const f = parseFlags(['--plan', '3.1', '--phase', '3', '--', 'sbatch', '--parsable', './run.sh']);
+    const f = parseFlags('submit', ['--plan', '3.1', '--phase', '3', '--', 'sbatch', '--parsable', './run.sh']);
     assert.strictEqual(f.plan, '3.1');
     assert.strictEqual(f.phase, '3');
     assert.deepStrictEqual(f['--'], ['sbatch', '--parsable', './run.sh']);
-    assert.deepStrictEqual(f._, []);
 });
 
-test('parseFlags collects positional args into _', () => {
-    const f = parseFlags(['submit', '--job', '123']);
-    assert.deepStrictEqual(f._, ['submit']);
-    assert.strictEqual(f.job, '123');
+test('parseFlags refuses a positional word before `--`', () => {
+    assert.throws(
+        () => parseFlags('show', ['stray', '--job', '123']),
+        (e) => e instanceof ExitError && e.code === 1 && e.message.includes('unexpected positional argument'),
+    );
 });
 
-test('parseFlags handles a missing `--` rest gracefully (no rest array)', () => {
-    const f = parseFlags(['--job', '123']);
+test('parseFlags gives an empty rest array when there is no `--`', () => {
+    const f = parseFlags('show', ['--job', '123']);
     assert.strictEqual(f.job, '123');
-    assert.strictEqual(f['--'], undefined);
+    assert.deepStrictEqual(f['--'], []);
+});
+
+test('parseFlags property: any non-empty value that does not start with `--` round-trips (#7892)', () => {
+    const value = fc.string({ minLength: 1 }).filter((v) => !v.startsWith('--'));
+    const flag = fc.constantFrom('plan', 'phase', 'expected', 'verify', 'resume', 'ws');
+    fc.assert(fc.property(flag, value, (name, v) => {
+        assert.strictEqual(parseFlags('submit', ['--' + name, v])[name], v);
+    }));
 });
 
 // ─── findPlanningDir ──────────────────────────────────────────────────────────

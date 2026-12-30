@@ -28,7 +28,7 @@ Two modes:
 - **Idea mode** (default): describe a design idea to sketch.
 - **Frontier mode** (no argument or `frontier`): analyze the existing sketch landscape and propose consistency and frontier sketches.
 
-Prior new-project setup is not required; `.planning/sketches/` is created automatically if needed.
+Prior new-project setup is not required. `.planning/sketches/` is created automatically if needed.
 </objective>
 
 <execution_context>

@@ -239,6 +239,7 @@ module.exports = {
   "tests/no-unguarded-nonportable-exec.rule.test.cjs",
   "tests/node-compile-cache.test.cjs",
   "tests/observability/event.test.cjs",
+  "tests/observability/logger.platform.test.cjs",
   "tests/onboard-command.test.cjs",
   "tests/opencode-advisory-stderr.test.cjs",
   "tests/opencode-generations.smoke.test.cjs",

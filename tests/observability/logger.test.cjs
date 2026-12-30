@@ -545,3 +545,206 @@ describe('resolveDispatchLogger — config audit.enabled opt-in gate (#4975)', (
     );
   });
 });
+
+// ─── #7891: the trail stays out of git ────────────────────────────────────────
+// The cases that need a file system link or a FIFO are in logger.platform.test.cjs.
+
+describe('audit trail file: git exclusion (#7891)', () => {
+  const { createTempDir, createTempGitProject, runGsdTools, runGsdToolsCaptured } = require('../helpers.cjs');
+  const { gitOrThrow } = require('../helpers/git-fixture.cjs');
+
+  const TRAIL = '.gsd-trace.jsonl';
+  const AUDIT_ON = JSON.stringify({ audit: { enabled: true } });
+
+  let savedEnv;
+  let dirs;
+
+  beforeEach(() => {
+    savedEnv = Object.entries(process.env).filter(([key]) => key.startsWith('GSD_'));
+    for (const [key] of savedEnv) delete process.env[key];
+    dirs = [];
+  });
+
+  afterEach(() => {
+    for (const key of Object.keys(process.env)) {
+      if (key.startsWith('GSD_')) delete process.env[key];
+    }
+    for (const [key, value] of savedEnv) process.env[key] = value;
+    for (const dir of dirs.reverse()) cleanup(dir);
+  });
+
+  function track(dir) {
+    dirs.push(dir);
+    return dir;
+  }
+
+  function auditOn(planningDir) {
+    fs.mkdirSync(planningDir, { recursive: true });
+    fs.writeFileSync(path.join(planningDir, 'config.json'), AUDIT_ON);
+    // `state get` needs it; without it the command stops through error() and writes no record.
+    fs.writeFileSync(path.join(planningDir, 'STATE.md'), '# State\n');
+  }
+
+  function gitProject() {
+    const dir = track(createTempGitProject('gsd-7891-git-'));
+    auditOn(path.join(dir, '.planning'));
+    return dir;
+  }
+
+  const trailOf = (dir) => path.join(dir, '.planning', TRAIL);
+  const tracked = (cwd) => gitOrThrow(['ls-files'], { cwd }).split(/\r?\n/).filter(Boolean);
+
+  function stagedByAddOfPlanning(cwd, folder = '.planning/') {
+    gitOrThrow(['add', folder], { cwd });
+    return tracked(cwd);
+  }
+
+  test('gsd-tools commit without --files leaves the trail out', () => {
+    const project = gitProject();
+
+    runGsdTools(['phases', 'list'], project);
+    runGsdTools(['commit', 'm'], project);
+
+    assert.equal(fs.existsSync(trailOf(project)), true);
+    const files = tracked(project);
+    assert.ok(files.includes('.planning/config.json'), 'control: the commit staged .planning/');
+    assert.equal(files.includes(`.planning/${TRAIL}`), false);
+  });
+
+  test('git add .planning/ leaves the trail out', () => {
+    const project = gitProject();
+
+    runGsdTools(['phases', 'list'], project);
+
+    const files = stagedByAddOfPlanning(project);
+    assert.ok(files.includes('.planning/config.json'), 'control: the add staged .planning/');
+    assert.equal(files.includes(`.planning/${TRAIL}`), false);
+  });
+
+  test('a trail that existed and was not ignored is left out after a run with GSD_AUDIT_ARGS=1', () => {
+    const project = gitProject();
+    fs.writeFileSync(trailOf(project), '{}\n');
+
+    runGsdTools(['phases', 'list'], project, { GSD_AUDIT_ARGS: '1' });
+
+    assert.equal(stagedByAddOfPlanning(project).includes(`.planning/${TRAIL}`), false);
+  });
+
+  const readTrail = (dir) => fs.readFileSync(trailOf(dir), 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+  const SECRET = 'hunter2';
+  const runWithSecret = (dir) => runGsdToolsCaptured(['state', 'get', SECRET], dir, { GSD_AUDIT_ARGS: '1' });
+  const warnings = (result) => result.stderr.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+  const warning = (message) => ({ level: 'warn', source: 'DispatchLogger', message });
+  const DROPPED = 'audit record written without args, but other fields can quote a typed word:';
+  const NOT_IGNORED = `${DROPPED} git does not ignore the audit file (a .gitignore rule or a tracked copy)`;
+  const NO_ANSWER = `${DROPPED} git could not say whether it ignores the audit file`;
+
+  function assertRecordWithoutArgs(project, result, message) {
+    assert.deepEqual(warnings(result), [warning(message)]);
+    assert.equal(readTrail(project).length >= 1, true);
+    assert.equal('args' in readTrail(project).at(-1), false);
+    assert.equal(fs.readFileSync(trailOf(project), 'utf8').includes(SECRET), false);
+  }
+
+  test('a normal project keeps args in the record', () => {
+    const project = gitProject();
+
+    const result = runWithSecret(project);
+
+    assert.equal(result.stderr, '');
+    assert.deepEqual(readTrail(project).map((event) => event.args), [[SECRET]]);
+  });
+
+  test('a .gitignore rule that takes .planning/ back leaves args out of the record', () => {
+    const project = gitProject();
+    fs.writeFileSync(path.join(project, '.gitignore'), '!.planning/**\n');
+
+    const result = runWithSecret(project);
+
+    assertRecordWithoutArgs(project, result, NOT_IGNORED);
+  });
+
+  test('a trail that git tracks receives no args', () => {
+    const project = gitProject();
+    fs.writeFileSync(trailOf(project), '{}\n');
+    gitOrThrow(['add', '-f', `.planning/${TRAIL}`], { cwd: project });
+
+    const result = runWithSecret(project);
+
+    assertRecordWithoutArgs(project, result, NOT_IGNORED);
+  });
+
+  test('a repository where git fails receives no args', () => {
+    const project = gitProject();
+    fs.writeFileSync(path.join(project, '.git', 'config'), '[');
+
+    const result = runWithSecret(project);
+
+    assertRecordWithoutArgs(project, result, NO_ANSWER);
+  });
+
+  test('outside a git repository the trail keeps args and nothing is printed on stderr', () => {
+    const project = track(createTempDir('gsd-7891-nogit-'));
+    auditOn(path.join(project, '.planning'));
+
+    const result = runWithSecret(project);
+
+    assert.equal(result.stderr, '');
+    assert.deepEqual(readTrail(project).map((event) => event.args), [[SECRET]]);
+  });
+
+  test('a folder at the trail path is refused and the command ends as before', () => {
+    const project = track(createTempDir('gsd-7891-folder-'));
+    auditOn(path.join(project, '.planning'));
+    const plain = runGsdToolsCaptured(['phases', 'list'], project);
+    fs.unlinkSync(trailOf(project));
+    fs.mkdirSync(trailOf(project));
+
+    const refused = runGsdToolsCaptured(['phases', 'list'], project);
+
+    assert.equal(refused.exitCode, plain.exitCode);
+    assert.equal(refused.stdout, plain.stdout);
+    assert.deepEqual(warnings(refused), [warning('audit file write failed: audit file is not a regular file')]);
+  });
+
+  test('a linked worktree leaves its trail out', () => {
+    const main = gitProject();
+    const worktree = path.join(track(createTempDir('gsd-7891-wt-')), 'linked');
+    gitOrThrow(['worktree', 'add', '-q', '-b', 'linked', worktree], { cwd: main });
+    auditOn(path.join(worktree, '.planning'));
+
+    runGsdTools(['phases', 'list'], worktree);
+
+    assert.equal(fs.existsSync(trailOf(worktree)), true);
+    const files = stagedByAddOfPlanning(worktree);
+    assert.ok(files.includes('.planning/config.json'), 'control: the add staged .planning/');
+    assert.equal(files.includes(`.planning/${TRAIL}`), false);
+  });
+
+  test('a trail from before git init is excluded at the next record', () => {
+    const project = track(createTempDir('gsd-7891-preinit-'));
+    auditOn(path.join(project, '.planning'));
+    runGsdTools(['phases', 'list'], project);
+    assert.equal(fs.existsSync(trailOf(project)), true, 'control: the trail is older than the repository');
+    gitOrThrow(['init', '-q'], { cwd: project });
+
+    runGsdTools(['phases', 'list'], project);
+
+    const files = stagedByAddOfPlanning(project);
+    assert.ok(files.includes('.planning/config.json'), 'control: the add staged .planning/');
+    assert.equal(files.includes(`.planning/${TRAIL}`), false);
+  });
+
+  test('the stderr error line keeps args while the file record of the same dispatch has none', () => {
+    const project = gitProject();
+    fs.writeFileSync(path.join(project, '.gitignore'), '!.planning/**\n');
+
+    const result = runGsdToolsCaptured(['phases', 'bogus', SECRET], project, { GSD_AUDIT_ARGS: '1' });
+
+    const lines = result.stderr.split(/\r?\n/).filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+    assert.deepEqual(lines.filter((line) => line.level === 'warn'), [warning(NOT_IGNORED)]);
+    assert.deepEqual(lines.filter((line) => line.level !== 'warn').map((line) => line.args), [[SECRET]]);
+    assert.equal(readTrail(project).length, 1);
+    assert.equal('args' in readTrail(project)[0], false);
+  });
+});

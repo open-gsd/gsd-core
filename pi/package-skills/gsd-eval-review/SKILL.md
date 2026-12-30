@@ -25,7 +25,7 @@ This command checks whether the evaluation strategy from `AI-SPEC.md` was implem
 </execution_context>
 
 <context>
-Phase: see the `<arguments>` block (optional; defaults to the last completed phase).
+Phase: see the `<arguments>` block (optional, defaults to the last completed phase).
 </context>
 
 <process>

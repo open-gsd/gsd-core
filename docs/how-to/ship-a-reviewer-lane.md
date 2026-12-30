@@ -79,7 +79,7 @@ Most lanes are `transport: "spawn"` — GSD runs a binary and reads its output. 
 Four fields decide whether the lane works at all, so get these right first:
 
 - **`invoke.args`** carries the `{{model}}`, `{{prompt}}`, `{{effort}}`, and `{{output}}` placeholders. GSD substitutes them; anything else is passed through literally.
-- **`promptChannel`** says how GSD's review prompt reaches the tool — `stdin` when it reads a pipe, `argv` or `argv-file-ref` when it takes the prompt path as an argument, `none` when the tool reads the working tree itself (as CodeRabbit does); `/gsd-code-review` refuses `none`, so an installed lane needs one of the other channels.
+- **`promptChannel`** says how GSD's review prompt reaches the tool. Use `stdin` when the tool reads its standard input. GSD connects the prompt file itself, so the tool must not require a pipe. Use `argv` or `argv-file-ref` when the tool takes the prompt path as an argument. Use `none` when the tool reads the working tree itself, as CodeRabbit does. `/gsd-code-review` refuses `none`, so an installed lane needs one of the other channels.
 - **`outputChannel`** is `stdout`, or `file-arg` when the tool writes to a path you name (then also declare `invoke.outputArg`, as `codex` does with `-o`).
 - **`timeoutFloorMs`** is the measured wall-clock floor for *your* tool. Lane divergence here is expected and correct — the descriptor exists to declare divergence in one place, not to impose one number on every lane.
 

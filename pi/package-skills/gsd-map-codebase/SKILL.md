@@ -36,7 +36,7 @@ Output: a `.planning/codebase/` folder containing 7 structured documents about t
 Arguments: see the `<arguments>` block above.
 
 Parse the first token of the `<arguments>` block:
-- If it is `--fast`, strip the flag, then read and execute `__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/scan.md` (passing any remaining arguments, including an optional `--focus`). Load it on demand here; it is deliberately omitted from `<execution_context>` so the common full-map path does not pay for it.
+- If it is `--fast`, strip the flag, then read and execute `__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/scan.md` (passing any remaining arguments, including an optional `--focus`). Load it on demand here. It is deliberately omitted from `<execution_context>` so the common full-map path does not pay for it.
 - If it is `--query`, strip the flag and run the `intel` workflow (passing the remaining arguments as the subcommand).
 - Otherwise, pass the entire `<arguments>` block as the focus area to the `map-codebase` workflow.
 
@@ -73,7 +73,7 @@ Check for `{planning_root}/STATE.md` to load context if the project is already i
 4. Wait for all agents to complete and collect confirmations (not document contents).
 5. Verify that all 7 documents exist with line counts.
 6. Commit the codebase map.
-7. Check whether a Stack, Conventions, or Architecture section of the project instruction file holds only its placeholder while the matching map document has content. If so, ask whether to fill it (other unedited sections are refreshed, hand edits stay, and uncommitted edits are committed). On yes, refresh and commit; report the commit result if nothing was committed.
+7. Check for a Stack, Conventions, or Architecture section of the project instruction file that holds only its placeholder. Count a section only when the matching map document has content. If a section counts, ask whether to fill it (other unedited sections are refreshed, hand edits stay, and uncommitted edits are committed). On yes, refresh and commit. Report the commit result if nothing was committed.
 8. Offer next steps (typically `/skill:gsd-onboard`, `/skill:gsd-new-project`, or `/skill:gsd-plan-phase`).
 </process>
 

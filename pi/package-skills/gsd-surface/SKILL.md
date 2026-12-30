@@ -22,7 +22,7 @@ Sub-commands: `list`, `status`, `profile`, `disable`, `enable`, and `reset`.
 
 ## Setup
 
-Run this setup first, once per invocation. Every snippet below reuses the values it defines (`runtime`, `scope`, `runtimeConfigDir`, `layout`, `manifest`, `CLUSTERS`, `registry`); none of them is defined anywhere else. Stop if it throws: an empty manifest means the install source is missing. `applySurface` refuses to run on an empty manifest, so nothing is staged, copied, pruned, or written.
+Run this setup first, once per invocation. Every snippet below reuses the values it defines (`runtime`, `scope`, `runtimeConfigDir`, `layout`, `manifest`, `CLUSTERS`, `registry`). None of them is defined anywhere else. Stop if it throws: an empty manifest means the install source is missing. `applySurface` refuses to run on an empty manifest, so nothing is staged, copied, pruned, or written.
 
 ```js
 // surface-setup
@@ -103,7 +103,7 @@ materialization succeeds. Pass `null` to reset to the install-time profile.
 
 ## profile \<name\>
 
-1. Read the current surface; if there is none, seed it from the install profile. Here, `name` is the profile the user typed:
+1. Read the current surface. If there is none, seed it from the install profile. Here, `name` is the profile the user typed:
 ```js
 const surfaceState = readSurface(runtimeConfigDir) ?? {
   baseProfile: readActiveProfile(runtimeConfigDir) || 'full',
@@ -113,7 +113,7 @@ const surfaceState = readSurface(runtimeConfigDir) ?? {
 };
 surfaceState.baseProfile = name;
 ```
-2. Keep the new state in memory; do not write it directly.
+2. Keep the new state in memory. Do not write it directly.
 3. Re-apply the surface (using `layout` and `manifest` from Setup):
 ```js
 applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceState });
@@ -148,7 +148,7 @@ applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceSt
 
 ## enable \<cluster\>
 
-1. Read the surface state; if it is `null`, there is nothing to enable, so print "No surface delta active." and stop.
+1. Read the surface state. If it is `null`, there is nothing to enable, so print "No surface delta active." and stop.
 2. Remove the cluster from `surfaceState.disabledClusters`. Here, `cluster` is the name the user typed:
 ```js
 const surfaceState = readSurface(runtimeConfigDir); // null: nothing to enable, stop
@@ -166,7 +166,7 @@ applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceSt
 
 1. Check whether `.gsd-surface.json` exists.
 2. Do not delete it directly.
-3. Re-apply with `{ surfaceState: null }`; the state file is removed only after the install-time profile materializes successfully:
+3. Re-apply with `{ surfaceState: null }`. The state file is removed only after the install-time profile materializes successfully:
 ```js
 applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceState: null });
 ```
@@ -202,7 +202,7 @@ All paths can be overridden by reading the `CLAUDE_CONFIG_DIR` env var if set.
 
 - If the cluster name is unknown, list the valid cluster names and exit without writing.
 - If the profile name is unknown, list the known profiles (`core`, `standard`, `full`) and exit.
-- If Setup throws (no skill manifest, or `applySurface` refuses an empty one), stop; nothing was changed. If `surface.cjs` is missing, prompt: "Run `npm i -g @opengsd/gsd-core` to reinstall GSD."
+- If Setup throws (no skill manifest, or `applySurface` refuses an empty one), stop. Nothing was changed. If `surface.cjs` is missing, prompt: "Run `npm i -g @opengsd/gsd-core` to reinstall GSD."
 
 <execution_context>
 Surface state file: `__GSD_PI_ENGINE_ROOT__/.gsd-surface.json`

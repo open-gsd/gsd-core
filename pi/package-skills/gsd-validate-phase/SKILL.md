@@ -28,7 +28,7 @@ Output: an updated `VALIDATION.md` and generated test files.
 </execution_context>
 
 <context>
-Phase: the `<arguments>` block (optional; defaults to the last completed phase).
+Phase: the `<arguments>` block (optional, defaults to the last completed phase).
 </context>
 
 <process>
