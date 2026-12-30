@@ -60,6 +60,7 @@ function routePlanningCommand({ args, ctx, raw, error, _planningInspect }: Route
 
   routeCjsCommandFamily({
     args,
+    cwd: ctx.projectRoot,
     subcommands: PLANNING_SUBCOMMANDS,
     unsupported: {},
     error,
