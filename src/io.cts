@@ -493,6 +493,8 @@ const ERROR_REASON = Object.freeze({
   REVIEW_SCOPE_APPEND_REFUSED: 'review_scope_append_refused',
   // review-scope append (#4863): the checks passed but REVIEWS.md could not be written back.
   REVIEW_SCOPE_WRITE_FAILED: 'review_scope_write_failed',
+  // The verb belongs to the other launcher (#7875, ADR-7874 D7).
+  WRONG_LAUNCHER: 'wrong_launcher',
   // generic
   USAGE: 'usage',
   UNKNOWN: 'unknown',
@@ -634,6 +636,7 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.SDK_MISSING_ARG]: 'USAGE',
   [ERROR_REASON.GRAPHIFY_INVALID_QUERY]: 'USAGE',
   [ERROR_REASON.USAGE]: 'USAGE',
+  [ERROR_REASON.WRONG_LAUNCHER]: 'USAGE',
   [ERROR_REASON.PHASE_ID_COLLISION]: 'USAGE',
   [ERROR_REASON.AMBIGUOUS_PHASE_OWNER]: 'USAGE',
   [ERROR_REASON.PHASE_NAMING_NOT_CUSTOM]: 'USAGE',
@@ -731,13 +734,20 @@ function writeUsageRefusal(write: (s: string) => void, text: string): void {
   write(getJsonErrorMode() ? formatJsonErrorEnvelope(ERROR_REASON.USAGE, text) : text);
 }
 
-function error(message: string, reason: ErrorReasonValue = ERROR_REASON.UNKNOWN, extra?: Record<string, unknown>): never {
+function error(
+  message: string,
+  reason: ErrorReasonValue = ERROR_REASON.UNKNOWN,
+  extra?: Record<string, unknown>,
+  exitStatus?: number,
+): never {
   if (getJsonErrorMode()) {
     const payload = JSON.stringify({ ok: false, reason, message, ...(extra || {}) }) + '\n';
     writeAllSync(2, payload);
   } else {
     writeAllSync(2, 'Error: ' + message + '\n');
   }
+  // A refusal with a status of its own has it in each contract version (WRONG_LAUNCHER exits 2).
+  if (exitStatus !== undefined) throw new ExitError(exitStatus);
   // #3912 (ADR-3889 §4): the declaration is version-gated HERE, not inside
   // projectOutcome — registered names are version-invariant there, so
   // routing every reason through it unconditionally would change v1 exit

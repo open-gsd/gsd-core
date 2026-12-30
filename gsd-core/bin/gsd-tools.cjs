@@ -5840,7 +5840,7 @@ function asyncHostCommandNames() {
 // workflow/agent files: stock macOS ships neither `timeout` nor `gtimeout`, so
 // those calls exited 127 ("command not found") and a passing build/test was
 // misreported as a FAILURE. The resolution lives here ONCE — every call site
-// invokes `gsd_run run-with-timeout <secs> [--] <cmd> [args…]` instead of
+// invokes `gsd_exec run-with-timeout <secs> [--] <cmd> [args…]` instead of
 // hand-rolling a `command -v timeout` probe per file.
 //
 // Exit-code contract (kept identical to GNU `timeout` so the existing per-site
@@ -5857,14 +5857,14 @@ function asyncHostCommandNames() {
 // The wrapped command's argv is OPAQUE: this executes BEFORE gsd-tools' own
 // global-flag parsing (see main()), so a wrapped `--raw`/`--cwd`/`--pick` passes
 // through verbatim rather than being consumed by this dispatcher. stdio is
-// inherited so shell pipes (`echo x | gsd_run run-with-timeout …`) and redirects
+// inherited so shell pipes (`echo x | gsd_exec run-with-timeout …`) and redirects
 // keep working. No shell is spawned (argv array) — no injection surface beyond
 // the old `timeout … bash -c "$CMD"`.
 function runWithTimeout(argv) {
   const { spawn, spawnSync } = require('node:child_process');
   const os = require('node:os');
 
-  const USAGE = 'Usage: gsd_run run-with-timeout <seconds> [--] <command> [args...]';
+  const USAGE = 'Usage: gsd_exec run-with-timeout <seconds> [--] <command> [args...]';
   const usageError = (msg) => new ExitError(2, `run-with-timeout: ${msg}\n${USAGE}`);
 
   const rawSecs = argv[0];
@@ -6077,7 +6077,65 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   '  --json-errors      Emit structured JSON error objects on stderr (or set GSD_JSON_ERRORS=1)\n' +
   '  --exit-contract=<v>  Exit-code contract version: v1 (default) or v2 (or set GSD_EXIT_CONTRACT)\n\n' +
   'For command-specific argument requirements, invoke the command without args ' +
-  '(e.g. `gsd-tools phase add`) — the resulting error lists what is required.';
+  '(e.g. `gsd-tools phase add`) — the resulting error lists what is required.\n\n' +
+  'The verbs that run a command of the caller, or that install executable code, run only through `gsd_exec`; see `gsd_exec --help`.';
+
+// ─── Launchers (#7875, ADR-7874 D7) ───────────────────────────────────────────
+
+// `run-with-timeout`, `check.predicate`, … as the words of a call.
+const EXEC_VERBS = Object.keys(CLI_SURFACE)
+  .filter((verb) => CLI_SURFACE[verb].launcher === 'gsd_exec')
+  .map((verb) => verb.replace('.', ' '));
+
+const EXEC_USAGE = 'Usage: gsd_exec <command> [args]\n' +
+  'gsd_exec runs the verbs that run a command of the caller, or that install executable code. ' +
+  'Claude Code asks for your permission for a gsd_exec call.\n' +
+  `Commands: ${EXEC_VERBS.join(', ')}\n\n` +
+  'Use `gsd_run` for each other command.';
+
+/** The registry key of a resolved call: `family.sub` when that verb is declared, else the family. */
+function launcherVerb(command, sub) {
+  // The check router reads a dot in its gate name as a hyphen (`check prohibition.enforcement`).
+  const name = command === 'check' && typeof sub === 'string' ? sub.replace(/\./g, '-') : sub;
+  const two = `${command}.${name}`;
+  return Object.hasOwn(CLI_SURFACE, two) ? two : command;
+}
+
+function shellWord(word) {
+  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * The one refusal of a verb that the launcher of this process does not own. It runs on the resolved
+ * verb, so each spelling gets the same answer, and nothing has run yet. `args` are the words after
+ * the global flags.
+ */
+function refuseWrongLauncher(launcher, args) {
+  const verb = launcherVerb(args[0], args[1]);
+  const owner = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb].launcher : 'gsd_run';
+  if (owner === launcher) return;
+  const words = verb.split('.');
+  const call = [owner, ...words, ...args.slice(words.length).map(shellWord)].join(' ');
+  error(
+    `\`${launcher}\` does not run \`${words.join(' ')}\`. Keep the global flags of the call and use:\n  ${call}`,
+    ERROR_REASON.WRONG_LAUNCHER,
+    undefined,
+    2,
+  );
+}
+
+/** The version of this install, for a message about a verb that it does not have. */
+function installedVersion() {
+  try {
+    return fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf8').trim();
+  } catch {
+    try {
+      return require('../../package.json').version;
+    } catch {
+      return '0.0.0';
+    }
+  }
+}
 
 // Multi-repo guard: resolve project root for commands that read/write .planning/.
 // Skip for pure-utility commands that don't touch .planning/ to avoid unnecessary
@@ -6199,7 +6257,9 @@ function captureTranslatingVerificationStatus(run) {
 // it dispatched did, so a synchronous command finishes before it returns.
 // `commandStartedAt` (#7521), in ms since the epoch: when this command started, for a command that must
 // tell what was changed under it since. The entry points below give it; the moment of the call otherwise.
-function main(commandStartedAt = Date.now()) {
+// `launcher` (#7875) is given by the entry file alone, never read from argv or the environment: gsd-exec.cjs
+// passes `gsd_exec`, and each other caller (this file, runCli, runCliSync) is `gsd_run`.
+function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   let args = process.argv.slice(2);
 
   // #4863: a verb whose spec declares `passthroughAfter: '--'` (review-scope select, review-lane explicit-from-argv)
@@ -6299,7 +6359,8 @@ function main(commandStartedAt = Date.now()) {
     let rwt = args;
     if (rwt[0] === 'query') rwt = rwt.slice(1);
     if (rwt[0] === 'run-with-timeout') {
-      refuseAsyncInSyncCall('run-with-timeout', true);
+      // runCli and runCliSync are gsd_run, so no in-process call gets past this line.
+      refuseWrongLauncher(launcher, rwt.concat(passthrough));
       // Return the child's exit code; runMain() maps it to process.exitCode.
       return runWithTimeout(rwt.slice(1).concat(passthrough));
     }
@@ -6486,8 +6547,9 @@ function main(commandStartedAt = Date.now()) {
   // extraction so a dash-led value cannot be swallowed before route validation.
   rejectConfigMutationValueFlags(command);
 
+  const usage = launcher === 'gsd_exec' ? EXEC_USAGE : TOP_LEVEL_USAGE;
   if (!command) {
-    error(TOP_LEVEL_USAGE);
+    error(usage);
   }
 
   // #3019: a `--help` / `-h` flag in argv must render the top-level usage
@@ -6498,7 +6560,7 @@ function main(commandStartedAt = Date.now()) {
   // better UX than the old short-circuit that printed unrelated usage text.
   const HELP_FLAGS = new Set(GLOBAL_FLAGS.helpTokens);
   if (args.some((a) => HELP_FLAGS.has(a))) {
-    process.stdout.write(TOP_LEVEL_USAGE + '\n');
+    process.stdout.write(usage + '\n');
     return;
   }
 
@@ -6517,6 +6579,9 @@ function main(commandStartedAt = Date.now()) {
 
   // #4863: the verb's own parser sees `--` and its tail unchanged; no global-flag scan runs after this.
   args.push(...passthrough);
+
+  // #7875: before any dispatch, so a refused verb runs nothing.
+  refuseWrongLauncher(launcher, args);
 
   // #3881: an explicit --project-dir already IS the resolved project root
   // (validated above); the resolver reports it as `explicit` without a walk.
@@ -6695,7 +6760,10 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
             const rest = originalCommand.slice(dotIdx + 1);
             suggestion = ` — did you mean: "${head} ${rest}"?`;
           }
-          error(`Unknown command: ${command}${suggestion}`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
+          error(
+            `Unknown command: ${command}${suggestion} (gsd-core ${installedVersion()})`,
+            ERROR_REASON.SDK_UNKNOWN_COMMAND,
+          );
         },
       );
     }
@@ -6763,6 +6831,8 @@ function hostCommandNames() {
 
 module.exports = {
   formatPickedValue,
+  // #7875: the body of both entry files; gsd-exec.cjs passes its launcher.
+  main,
   runCli,
   runCliSync,
   asyncHostCommandNames,
