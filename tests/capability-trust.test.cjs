@@ -1119,7 +1119,7 @@ test('#7971: cwd, url, the lane hosts and the probe program are shown complete',
     },
   }, () => long('https://r/'));
   has(lane, `    - s -> [openai-http] review.host => ${long('https://r/')}`);
-  has(lane, `        fallback destination declared by this capability: ${long('https://d/')} (defaultHost)`);
+  has(lane, `        possible destination when no value is set: ${long('https://d/')} (defaultHost)`);
   has(lane, `        probes for the presence of: ${long('/p/')} (no process is started)`);
 });
 
@@ -1268,7 +1268,7 @@ test('#7971: the lane text shows the full URL of the request', () => {
   const has = (lines, line) => assert.ok(lines.includes(line), `${line}\n${lines.join('\n')}`);
   has(renderLines(lane('/api/chat', 'http://d:1/'), () => 'https://r'), '        request URL: https://r/api/chat');
   has(renderLines(lane(undefined, 'http://d:1/'), () => 'https://r'), '        request URL: https://r/v1/chat/completions');
-  has(renderLines(lane('/api/chat', 'http://d:1/'), () => ''), '        request URL with the fallback: http://d:1/api/chat');
+  has(renderLines(lane('/api/chat', 'http://d:1/')), '          request URL: http://d:1/api/chat');
   has(renderLines(lane('/api/chat', undefined)), '        request path: /api/chat');
 });
 
@@ -1332,7 +1332,7 @@ test('#7971: a newline and the text of its escape give different text', () => {
     shows(url(value), `    - s -> [http] ${text}`);
     shows(cwd(value), `        cwd: ${text}`);
     shows(lane(value), `    - s -> [openai-http] review.host => https://r/`, () => 'https://r/');
-    shows(lane(value), `        fallback destination declared by this capability: ${text} (defaultHost)`, () => 'https://r/');
+    shows(lane(value), `        possible destination when no value is set: ${text} (defaultHost)`, () => 'https://r/');
     shows(lane('https://d/'), `    - s -> [openai-http] review.host => ${text}`, () => value);
   }
   // A backslash before an escaped character cannot make the escape look like quoted text.
@@ -1500,15 +1500,67 @@ test('#7971: the declared entry of each config key that a reviewer lane names is
 
 const USERINFO_NOTE_LINE_7971 = '        the user name and password in the configured URL are not shown';
 
-test('#7971: the default that the resolver gives is the fallback, with no user name or password', () => {
-  const secret = 'http://user:pw@entry.test:2';
-  const manifest = { ...KEYED_LANE_7971, config: { 's.host': configEntry(secret) } };
-  const lines = renderLines(manifest, () => ({ host: '', keyDefault: secret }));
-  assert.ok(lines.includes('        setting: s.host (default: http://entry.test:2)'), lines.join('\n'));
-  assert.ok(lines.includes('        fallback destination: http://entry.test:2 (the default of the key)'), lines.join('\n'));
-  assert.ok(lines.includes('        request URL with the fallback: http://entry.test:2/v1/chat'), lines.join('\n'));
-  assert.strictEqual(lines.filter((line) => line === USERINFO_NOTE_LINE_7971).length, 1, lines.join('\n'));
-  assert.ok(lines.every((line) => !line.includes('user:pw')), lines.join('\n'));
+// The lines of the possible destinations of a lane: between its header and its next field.
+const possibleLines = (lines) => lines.filter((line) => /^ {8}possible destination |^ {10}/.test(line));
+
+test('#7971: each host that the manifest can give is listed with its URL, and only a local one is tagged', () => {
+  const manifest = {
+    ...KEYED_LANE_7971,
+    config: {
+      s: configEntry({ host: 'http://localhost:2' }),
+      's.host': configEntry('http://a.test:1'),
+    },
+  };
+  assert.deepStrictEqual(possibleLines(renderLines(manifest)), [
+    '        possible destination when no value is set: http://a.test:1 (default of s.host)',
+    '          request URL: http://a.test:1/v1/chat',
+    '        possible destination when no value is set: http://localhost:2 (default of s) [local]',
+    '          request URL: http://localhost:2/v1/chat',
+    '        possible destination when no value is set: http://localhost:11434 (defaultHost) [local]',
+    '          request URL: http://localhost:11434/v1/chat',
+  ]);
+  // A local configured host does not tag a host that is not local.
+  const configured = renderLines({ ...KEYED_LANE_7971, config: { 's.host': configEntry('http://a.test:1') } }, () => 'http://localhost:9');
+  assert.ok(configured.includes('    - s -> [openai-http] s.host => http://localhost:9 [local]'), configured.join('\n'));
+  assert.ok(configured.includes('        possible destination when no value is set: http://a.test:1 (default of s.host)'), configured.join('\n'));
+  // Equal hosts are listed one time.
+  const equal = renderLines({ ...KEYED_LANE_7971, config: { 's.host': configEntry('http://localhost:11434/') } });
+  assert.strictEqual(equal.filter((line) => line.startsWith('        possible destination ')).length, 1, equal.join('\n'));
+});
+
+test('#7971: a default that gives no URL is listed as declared', () => {
+  const lane = (value) => ({
+    id: 'x',
+    reviewer: { slug: 's', transport: 'openai-http', invoke: { hostConfigKey: 's.host' } },
+    config: { 's.host': configEntry(value) },
+  });
+  for (const value of ['null', '   ']) {
+    assert.deepStrictEqual(possibleLines(renderLines(lane(value))), [
+      `        possible destination when no value is set: ${value} (default of s.host)`,
+    ], value);
+  }
+  assert.deepStrictEqual(possibleLines(renderLines(lane('text'))), [
+    '        possible destination when no value is set: text (default of s.host)',
+    '          a run with this host refuses the lane: the host must be an http or https URL with the host of the request URL',
+  ]);
+});
+
+test('#7971: the work of the overlap search grows with the number of declared names', (t) => {
+  const work = (count) => {
+    const config = Object.fromEntries(Array.from({ length: count }, (_, i) => [`p.k${i}`, configEntry(true)]));
+    const manifest = { id: 'x', config, gates: [commandGate('true', { when: 'p' })] };
+    const startsWith = t.mock.method(String.prototype, 'startsWith');
+    const split = t.mock.method(String.prototype, 'split');
+    try {
+      assert.strictEqual(trust.disclosureRows(disclose(manifest)).filter((r) => r.field === 'related').length, count);
+      return startsWith.mock.callCount() + split.mock.callCount();
+    } finally {
+      startsWith.mock.restore();
+      split.mock.restore();
+    }
+  };
+  const small = work(400);
+  assert.ok(work(800) < 3 * Math.max(small, 100), String(small));
 });
 
 test('#7971: each shown default of a host has the note about a removed user name and password', () => {
@@ -1525,18 +1577,19 @@ test('#7971: each shown default of a host has the note about a removed user name
   }
 });
 
-test('#7971: with no resolver the lane text shows defaultHost and no URL', () => {
-  const lines = renderLines({
-    ...KEYED_LANE_7971,
-    reviewer: {
-      ...KEYED_LANE_7971.reviewer,
-      probe: { kind: 'http-reachable', hostConfigKey: 's.host', path: '/up' },
-    },
-    config: { 's.host': configEntry('http://entry.test:2') },
-  });
-  assert.ok(lines.includes('        fallback destination declared by this capability: http://localhost:11434 (defaultHost)'), lines.join('\n'));
-  assert.ok(lines.includes('        setting: s.host (default: http://entry.test:2)'), lines.join('\n'));
-  assert.ok(!lines.some((line) => /request URL|GET http/.test(line)), lines.join('\n'));
+test('#7971: the probe of each lane follows the list of possible destinations', () => {
+  const probe = { kind: 'http-reachable', hostConfigKey: 's.host', path: '/up' };
+  const config = { 's.host': configEntry('http://entry.test:2') };
+  const http = renderLines({ ...KEYED_LANE_7971, reviewer: { ...KEYED_LANE_7971.reviewer, probe }, config });
+  for (const host of ['http://entry.test:2', 'http://localhost:11434']) {
+    assert.ok(http.includes(`          probe request (no plan data): GET ${host}/up`), http.join('\n'));
+  }
+  // The probe of a spawn lane has no defaultHost.
+  const spawn = renderLines({ id: 'x', reviewer: { slug: 's', transport: 'spawn', invoke: { binary: 's-cli' }, probe }, config });
+  assert.deepStrictEqual(possibleLines(spawn), [
+    '        possible destination when no value is set: http://entry.test:2 (default of s.host)',
+    '          probe request (no plan data): GET http://entry.test:2/up',
+  ]);
 });
 
 test('#7971: a host key with no declared entry is marked', () => {

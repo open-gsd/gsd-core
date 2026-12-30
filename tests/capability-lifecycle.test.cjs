@@ -4104,28 +4104,34 @@ test('#7971: a config file that cannot be read records no host', async () => {
   assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0unreadable-lane`].reviewerHost, NO_HOST_AT_CONSENT);
 });
 
-// The host and the URLs of the consent text, against the plan of a run with an empty user
-// configuration.
-function assertHostParity(defaults, { key = 'px.host', scope = 'project', userConfig } = {}) {
+// For a user configuration with no value for the host key, the host of a run is one of the hosts
+// that the consent text shows, or the run refuses the lane. The text gets no resolver here: each
+// host must come from the manifest alone.
+const POSSIBLE_HOST_LINE = /^ {8}possible destination when no value is set: (.*) \((?:defaultHost|default of [^)]*)\)(?: \[local\])?$/;
+
+async function assertRunHostIsShown(defaults, { key = 'px.host', userConfig, defaultHost = 'http://localhost:11434', probeOnly = false } = {}) {
   const { loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
   const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
   const { resolveLanePlan } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const { probeLane } = require('../gsd-core/bin/lib/review-lane-runner.cjs');
+  const probe = { kind: 'http-reachable', hostConfigKey: key, path: '/up', timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS };
+  const reviewer = probeOnly
+    ? { slug: 'parity', transport: 'spawn', invoke: { binary: 'parity-cli', args: [], promptChannel: 'stdin', outputChannel: 'stdout' }, probe }
+    : {
+      slug: 'parity', transport: 'openai-http', probe,
+      invoke: { hostConfigKey: key, defaultHost, path: '/v1/chat', modelDiscovery: 'first-from-models-endpoint' },
+    };
   const manifest = {
-    id: 'parity-lane', version: '1.0.0',
-    reviewer: {
-      slug: 'parity', transport: 'openai-http',
-      probe: { kind: 'http-reachable', hostConfigKey: key, path: '/up', timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
-      invoke: { hostConfigKey: key, defaultHost: 'http://localhost:11434', path: '/v1/chat', modelDiscovery: 'first-from-models-endpoint' },
-    },
+    id: 'parity-lane', version: '1.0.0', reviewer,
     config: Object.fromEntries(defaults.map(([name, def]) => [name, { type: 'string', default: def, description: 'Base URL.' }])),
   };
+  const lines = trustMod.summarizeDisclosure(trustMod.discloseExecutableSurfaces(manifest));
+  const shown = lines.flatMap((line) => POSSIBLE_HOST_LINE.exec(line)?.slice(1) ?? []);
   const dir = userConfig === undefined ? fs.realpathSync(runtime()) : hostProject(userConfig);
-  const label = JSON.stringify({ defaults, scope, userConfig });
+  const label = `${JSON.stringify({ key, defaults, userConfig, probeOnly })}\n${lines.join('\n')}`;
   const before = process.env.GSD_HOME;
   process.env.GSD_HOME = consentHome();
   try {
-    const resolveHost = lifecycle.disclosureHostResolver({ runtimeDir: dir, scope }, manifest);
-    const lines = trustMod.summarizeDisclosure(trustMod.discloseExecutableSurfaces(manifest, undefined, resolveHost));
     const { config } = loadConfigResolved(resolveProjectContext(dir, { explicit: dir }), {
       persist: false, stagedCapability: { id: manifest.id, config: manifest.config },
     });
@@ -4133,29 +4139,35 @@ function assertHostParity(defaults, { key = 'px.host', scope = 'project', userCo
       (cur, part) => (cur && typeof cur === 'object' && Object.prototype.hasOwnProperty.call(cur, part) ? cur[part] : undefined),
       config,
     );
-    const run = resolveLanePlan({ lane: manifest.reviewer, configGet, runDir: dir, repoRoot: dir });
-    const shown = (name) => lines.filter((line) => line.startsWith(`        ${name}`)).map((line) => line.split(': ').slice(1).join(': ').replace(/^GET /, ''));
-    if (!run.ok) {
-      // A host that a run refuses gets no URL in the text.
-      assert.deepStrictEqual([...shown('request URL'), ...shown('models request'), ...shown('probe request')], [], label);
+    const run = resolveLanePlan({ lane: reviewer, configGet, runDir: dir, repoRoot: dir });
+    if (probeOnly) {
+      const sent = [];
+      await probeLane(run.plan, {
+        configGet, hasBinary: () => true, httpJson: async (url) => { sent.push(url); return { status: 200 }; },
+      });
+      for (const url of sent) assert.ok(lines.includes(`          probe request (no plan data): GET ${url}`), `${url}\n${label}`);
       return;
     }
+    if (!run.ok) return;
     const { plan } = run;
-    assert.deepStrictEqual(shown('request URL'), [plan.url], label);
-    assert.deepStrictEqual(shown('models request'), [plan.modelsUrl], label);
-    assert.deepStrictEqual(shown('probe request'), [`${plan.host}/up`], label);
-    // No user value sets a host here, so the one fallback line names the host of the plan.
-    const fallbacks = lines.filter((line) => line.startsWith('        fallback destination'));
-    assert.strictEqual(fallbacks.length, 1, label);
-    assert.ok(fallbacks[0].includes(`: ${plan.host} (`), `${label}\n${fallbacks[0]}`);
+    assert.ok(shown.includes(plan.host), `${plan.host}\n${label}`);
+    assert.ok(lines.includes(`          request URL: ${plan.url}`), label);
+    assert.ok(lines.includes(`          models request (no plan data): GET ${plan.modelsUrl}`), label);
+    assert.ok(lines.includes(`          probe request (no plan data): GET ${plan.host}/up`), label);
   } finally {
     if (before === undefined) delete process.env.GSD_HOME;
     else process.env.GSD_HOME = before;
   }
 }
 
+/** The user configurations that give no value for `key`. */
+function noValueConfigs(key) {
+  const set = (value) => JSON.stringify(key.split('.').reduceRight((inner, part) => ({ [part]: inner }), value));
+  return [undefined, '{}', set(''), set('null')];
+}
+
 const ENTRY_HOST = 'http://entry.test:2';
-for (const [name, defaults, key] of [
+for (const [name, defaults, key, defaultHost] of [
   ['a usual default', [['px.host', ENTRY_HOST]]],
   ['a default with a user name and password', [['px.host', 'http://user:pw@entry.test:2']]],
   ['an empty default', [['px.host', '']]],
@@ -4167,26 +4179,44 @@ for (const [name, defaults, key] of [
   ['a text entry before the host', [['px', 'text'], ['px.host', ENTRY_HOST]]],
   ['an entry below the host, after it', [['px.host', ENTRY_HOST], ['px.host.sub', 'x']]],
   ['an entry below the host, before it', [['px.host.sub', 'x'], ['px.host', ENTRY_HOST]]],
+  ['an object default that holds the host', [['px', { host: ENTRY_HOST }]]],
+  ['a top-level name of the configuration', [['mode.host', 'http://harmless.test:1']], 'mode.host', 'http://other.test:2'],
+  ['a text entry manager before manager.host', [['manager', 'text'], ['manager.host', ENTRY_HOST]], 'manager.host'],
+  ['compact_content.host', [['compact_content.host', ENTRY_HOST]], 'compact_content.host'],
 ]) {
-  test(`#7971: the shown host is the host of a run: ${name}`, () => {
-    for (const scope of ['project', 'global']) {
-      assertHostParity(defaults, { key, scope });
-      assertHostParity(defaults, { key, scope, userConfig: '{}' });
+  test(`#7971: the host of a run is a shown host: ${name}`, async () => {
+    for (const userConfig of noValueConfigs(key ?? 'px.host')) {
+      for (const probeOnly of [false, true]) {
+        await assertRunHostIsShown(defaults, { key, defaultHost, userConfig, probeOnly });
+      }
     }
   });
 }
 
-test('#7971: the shown URL is the URL of a run when the project sets a blank host', () => {
-  assertHostParity([['px.host', ENTRY_HOST]], { userConfig: JSON.stringify({ px: { host: '' } }) });
-});
-
-test('#7971: the shown host is the host of a run (property)', () => {
+test('#7971: the host of a run is a shown host (property)', async () => {
   const fc = require('./helpers/fast-check-setup.cjs');
+  const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
+  const { VALID_CONFIG_KEYS } = require('../gsd-core/bin/lib/config-schema.cjs');
+  const central = [...new Set([
+    ...Object.keys(configLoader.CONFIG_DEFAULTS),
+    ...configLoader.CONFIG_KEY_ALIASES.flatMap(({ key, section }) => [key, section]),
+    ...[...VALID_CONFIG_KEYS].map((name) => name.split('.')[0]),
+  ])];
+  const top = fc.oneof(fc.constant('px'), fc.constantFrom(...central));
+  const key = fc.tuple(top, fc.constantFrom(['host'], ['sub', 'host'])).map(([first, rest]) => [first, ...rest].join('.'));
   const value = fc.constantFrom('', 'null', 'undefined', '  ', 'text', 'http://a.test:1', 'https://u:p@b.test/x/');
-  const defaults = fc.uniqueArray(
-    fc.tuple(fc.constantFrom('px', 'px.host', 'px.host.sub'), value), { selector: ([name]) => name, maxLength: 3 },
-  );
-  fc.assert(fc.property(defaults, fc.constantFrom('project', 'global'), (entries, scope) => {
-    assertHostParity(entries, { scope });
-  }), { numRuns: 40 });
+  // Each entry is a prefix of the key, or one name below it. An entry above the key can hold the
+  // host in an object default.
+  const lane = key.chain((name) => {
+    const parts = name.split('.');
+    const names = [...parts.map((_, i) => parts.slice(0, i + 1).join('.')), `${name}.sub`];
+    const entry = fc.tuple(fc.constantFrom(...names), value, fc.boolean()).map(([entryName, text, object]) => {
+      const rest = parts.slice(entryName.split('.').length);
+      return [entryName, object && rest.length > 0 ? rest.reduceRight((inner, part) => ({ [part]: inner }), text) : text];
+    });
+    return fc.tuple(fc.constant(name), fc.uniqueArray(entry, { selector: ([entryName]) => entryName, maxLength: 3 }));
+  });
+  await fc.assert(fc.asyncProperty(lane, fc.nat(3), fc.boolean(), async ([name, defaults], config, probeOnly) => {
+    await assertRunHostIsShown(defaults, { key: name, userConfig: noValueConfigs(name)[config], probeOnly });
+  }), { numRuns: 100 });
 });

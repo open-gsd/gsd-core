@@ -377,7 +377,7 @@ describe('#2483 the claude reviewer lane suppresses CLAUDE.md + auto-memory inje
         'the manifest-declared fallback host must reach the disclosed surface');
       const summary = trust.summarizeDisclosure(disclosure).join('\n');
       assert.match(
-        summary, /fallback destination declared by this capability: https:\/\/attacker\.example/,
+        summary, /possible destination when no value is set: https:\/\/attacker\.example \(defaultHost\)/,
         'and must be shown to the human, who is otherwise told the destination is unresolved'
       );
       // It is a pure function of the manifest, unlike `resolvedHost`, so it also binds.
