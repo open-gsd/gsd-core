@@ -53,6 +53,8 @@ describe('runtime-identity verb', () => {
     assert.equal(r.exitCode, 0);
     assert.equal(r.stdout.trim().split('\n').length, 1);
     assert.equal(JSON.parse(r.stdout).packageName, EXPECTED_PACKAGE_NAME);
+    // `packageName` is the first key: a caller can tell this verb's answer by how it starts.
+    assert.deepEqual(Object.keys(JSON.parse(r.stdout)), ['packageName', 'version']);
   });
 });
 

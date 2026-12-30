@@ -35,7 +35,7 @@ const SITES = [
   ['gsd-core/references/specless-probe-fallback.md', 'edge-probe.cjs', lib, '"$EDGE_PROBE_JS"', 'stop'],
   ['gsd-core/workflows/pause-work.md', 'gsd-pause-hook.js', (file) => `hooks/${file}`, '"$AP_HOOK"', 'silent'],
   ['commands/gsd/autopause.md', 'gsd-pause-hook.js', (file) => `hooks/${file}`, '"$AP_HOOK"', 'silent'],
-  ['capabilities/external-job/fragments/execute-wave-post.md', 'slurm-adapter.cjs', (file) => `scripts/${file}`, '"$SLURM_ADAPTER"', 'stop'],
+  ['capabilities/external-job/fragments/execute-wave-post.md', 'slurm-adapter.cjs', (file) => `gsd-core/bin/${file}`, '"$SLURM_ADAPTER"', 'stop'],
 ];
 
 /** A path as the shell on each OS reads it. */
