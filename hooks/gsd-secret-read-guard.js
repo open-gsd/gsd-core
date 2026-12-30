@@ -450,11 +450,15 @@ function sortOptionIsSafe(t) {
 }
 
 // Per-command options that write a file or run a program, so the command is
-// not read-only: `sort -o f`, `sort --compress-program`, `rg --pre`.
-function readOnlyOptionsOnly(base, operands) {
+// not read-only: `sort -o f`, `sort --compress-program`, `rg --pre`. `word` is the command as written: `sort.exe`
+// is Windows' sort, whose switches start with `/` (`/O file` writes); the path of a secret file is no switch.
+const WINDOWS_SWITCH_RE = /^\/\/?[A-Za-z]/;
+function readOnlyOptionsOnly(base, operands, word) {
+  const windowsSort = writtenName(word) === 'sort.exe';
   let positional = 0;
   for (const w of operands) {
     const t = w.text;
+    if (windowsSort && WINDOWS_SWITCH_RE.test(t) && !namesSecretByName(t)) return false;
     if (base === 'sort' && !sortOptionIsSafe(t)) return false;
     if (base === 'rg' && /^--(pre|pre-glob|hostname-bin)(=|$)/.test(t)) return false;
     if (base === 'uniq' && !t.startsWith('-')) positional++;
@@ -531,7 +535,7 @@ function lineIsReadOnlyUnder(command, reading) {
     if (cmds.length === 0) return false;
     for (const cmd of cmds) {
       if (!READ_ONLY_COMMANDS.has(cmd.base)) return false;
-      if (!readOnlyOptionsOnly(cmd.base, cmd.operands)) return false;
+      if (!readOnlyOptionsOnly(cmd.base, cmd.operands, cmd.word)) return false;
     }
   }
   return true;
@@ -562,27 +566,12 @@ function isExemptSecret(tok) {
 // `.env.<suffix>` names that are templates, not secrets (case-insensitive).
 const NON_SECRET_ENV_SUFFIXES = new Set(['example', 'sample', 'template', 'dist']);
 
-// Command-prefix wrappers to look through when locating the command word at
-// the head of a segment (#5627). Each wrapper runs the words that follow its
-// own options, so the table records what resolveCommand must step over:
-//   short    letters of short options that take a value (`-n 5`, `-n5`)
-//   long     long options that take a SEPARATE value word (`--adjustment 5`);
-//            `--opt=value` is one word and needs no entry
-//   assigns  leading `VAR=value` words belong to the wrapper (env, sudo, time)
-//   reads    letters of short options whose value is a file the wrapper reads
-//            (`sshpass -f <file>`), checked like an operand
-//   split    the option whose value is itself a command line: `env -S STRING`
-//            splits STRING into words that are read in its place (#5514)
-//   operands positional words after the options (timeout's DURATION)
-// Taken from sudo(8), doas(1), env(1), nice(1), time(1), timeout(1),
-// stdbuf(1), setsid(1), sshpass(1) and bash's `command`/`exec`. A wrong entry fails open
-// (the option's value becomes the command word), so keep it to the man pages.
-
 // Every table below and every literal comparison holds one name per program, the name canonicalName gives.
 
-// Container runtimes (#4639) and package runners: Windows also installs these as `.cmd` or `.bat` scripts.
+// Container runtimes (#4639), package runners and the debugger CLI: Windows also installs these as `.cmd` or `.bat`
+// scripts.
 const CONTAINER_RUNTIME_NAMES = ['docker', 'docker-compose', 'podman', 'nerdctl'];
-const SCRIPT_SUFFIX_NAMES = new Set([...CONTAINER_RUNTIME_NAMES, 'npx', 'npm', 'pnpm', 'pnpx', 'pnx', 'yarn']);
+const SCRIPT_SUFFIX_NAMES = new Set([...CONTAINER_RUNTIME_NAMES, 'npx', 'npm', 'pnpm', 'pnpx', 'pnx', 'yarn', 'claude']);
 
 // Other names for a program the tables hold. Homebrew and others install GNU coreutils, findutils, grep, diffutils,
 // sed, tar, time and awk under a `g` name. The list is closed: `git`, `gzip` or `gdb` keep their own name.
@@ -605,6 +594,21 @@ function canonicalName(segment) {
 const writtenName = (text) => lastSegment(text).toLowerCase();
 const programName = (text) => canonicalName(writtenName(text));
 
+// Command-prefix wrappers to look through when locating the command word at
+// the head of a segment (#5627). Each wrapper runs the words that follow its
+// own options, so the table records what resolveCommand must step over:
+//   short    letters of short options that take a value (`-n 5`, `-n5`)
+//   long     long options that take a SEPARATE value word (`--adjustment 5`);
+//            `--opt=value` is one word and needs no entry
+//   assigns  leading `VAR=value` words belong to the wrapper (env, sudo, time)
+//   reads    letters of short options whose value is a file the wrapper reads
+//            (`sshpass -f <file>`), checked like an operand
+//   split    the option whose value is itself a command line: `env -S STRING`
+//            splits STRING into words that are read in its place (#5514)
+//   operands positional words after the options (timeout's DURATION)
+// Taken from sudo(8), doas(1), env(1), nice(1), time(1), timeout(1),
+// stdbuf(1), setsid(1), sshpass(1) and bash's `command`/`exec`. A wrong entry fails open
+// (the option's value becomes the command word), so keep it to the man pages.
 const WRAPPERS = new Map([
   ['sudo', { short: 'aCcDghpRrTtUu', long: ['--auth-type', '--close-from', '--login-class', '--chdir', '--group', '--host', '--prompt', '--chroot', '--role', '--command-timeout', '--type', '--other-user', '--user'],
     // No-value long options, so an exact one never prefix-matches a longer
@@ -9573,8 +9577,12 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
       const requestItem = requestItemSecretRead(requestCommand.base, requestCommand.operands);
       if (requestItem !== null) return secretRead(requestItem);
 
-      const opened = optionSecretRead(base, READING_OPTIONS.has(base) ? withPrintedWords(operands, ctx) : operands);
+      const opened = optionSecretRead(base, operands);
       if (opened !== null) return secretRead(opened);
+      // The same checks on the words as an echo or printf span fills them (`dd if=$(echo .env)`).
+      const filled = readsByForm(base) ? withPrintedWords(operands, ctx) : operands;
+      const printedRead = filled === operands ? null : programReadsSecret(base, filled);
+      if (printedRead !== null) return secretRead(printedRead);
       if (NON_READING_COMMANDS.has(base)) continue;
 
       const nameOnly = nameOnlyOperandIndices(base, operands);
@@ -10612,11 +10620,13 @@ function scanXargsSub(resolvedSub, operands, { subIdx, argFile, replaceStr, deli
         noSearchCarveOut = inherited;
       }
     }
+    const filled = argFile === null ? xargsFilledRead(subBase, subOperands, replaceStr, s, bySeg, sepAfter, ctx) : null;
+    if (filled) return filled;
     // The exemption stays keyed on the word as written: a wrapper in front (`xargs sudo ls`) does not make a
     // command that reads nothing exempt where it was not before, so nothing denied earlier is allowed now.
     if (NON_READING_COMMANDS.has(writtenBase) && !addedWordsAreRead(subBase, subOperands, [replaceStr])) return null;
 
-    const sub ={ resolvedSub, subBase, subOperands, subIsShell, subLaunches };
+    const sub = { resolvedSub, subBase, subOperands, subIsShell, subLaunches };
     // #6282's stdin model first, then #5492's walk of the stages piped in (only without `-a`, whose words are not
     // the pipe's), then the stdin model's checks that must come after every other.
     let lastChecks = null;
@@ -11105,24 +11115,6 @@ function pipedStdin(s, ctx) {
   return result;
 }
 
-// The words xargs adds may themselves be a reading option and its value (`echo -f.env | xargs file`): the block for
-// one among its here-string, heredoc and piped words, or null. The other words stay names.
-function fedOptionRead(base, subOperands, s, bySeg, sepAfter, ctx) {
-  if (!READING_OPTIONS.has(base)) return null;
-  const { hereWords, bodyWords } = ownFeedWords(s, bySeg);
-  const words = [...hereWords, ...bodyWords];
-  const { op, prevSeg } = xargsPrecedingOp(s, bySeg, sepAfter);
-  const prevCmd = (op === '|' || op === '|&') && prevSeg >= 0 ? upstreamCommand(prevSeg, bySeg) : null;
-  if (prevCmd) {
-    const printed = prevCmd.base === 'echo' || prevCmd.base === 'printf' ? printedText(prevCmd) : null;
-    for (const w of prevCmd.operands) words.push(w);
-    for (const text of printed || []) for (const piece of text.split(XARGS_BLANKS_RE)) words.push({ text: piece });
-  }
-  charge(ctx, TOKEN_WORK * (words.length + subOperands.length));
-  const named = optionSecretRead(base, [...subOperands, ...words]);
-  return named === null ? null : secretRead(named);
-}
-
 // #5779: the words a printf, echo, tee or bare cat in front of xargs feeds it, and the curl it runs. Each xargs
 // call site runs this after the main xargs scan and blocks on either's hit.
 function scanXargsPipeWords(operands, s, bySeg, sepAfter, depth, _reading, ctx) {
@@ -11153,7 +11145,7 @@ function xargsPipeWordsRead(operands, { subIdx, argFile }, resolvedSub, s, bySeg
   // The exemption stays keyed on the word as written: a wrapper in front (`xargs sudo ls`) does not make a
   // command that reads nothing exempt where it was not before, so nothing denied earlier is allowed now.
   if (curl === null && NON_READING_COMMANDS.has(writtenBase) && !addedWordsAreRead(subBase, subOperands, xargsReplaceStrs(operands, subIdx))) {
-    return fedOptionRead(subBase, subOperands, s, bySeg, sepAfter, ctx);
+    return null;
   }
   // The words xargs reads on stdin: every one is a candidate file name — the NON_READING exemption is bypassed for it,
   // but the `.env.example|…` suffix exemption in isSecretBasename still holds.
@@ -12120,27 +12112,55 @@ function printedText(cmd) {
   return rendered ? [out] : null;
 }
 
-// What the `$( )` or backtick span `body` puts in a word, as the texts it may be, or null when it is not one echo or
-// printf the guard can render (printedText).
-function printedBySpan(body, ctx) {
-  charge(ctx, TOKEN_WORK * body.length + 1);
-  const { tokens, nested, unreadable } = tokenizeCharged(body, false);
-  if (nested.length > 0 || unreadable || tokens.some((t) => t.kind !== 'word' || expands(t))) return null;
-  const cmd = tokens.length > 0 ? resolveCommand(tokens) : null;
-  if (cmd === null || (cmd.base !== 'echo' && cmd.base !== 'printf')) return null;
-  const texts = printedText(cmd);
-  return texts === null ? null : texts.map((text) => text.replace(/\n+$/, ''));
+// The texts an echo or printf writes, as the sibling readings decode them (printedText for echo, printfOutput for
+// printf, without printf's own `--`); null for another command, or a printf with an option.
+function printerTexts(cmd, ctx) {
+  if (cmd.base === 'echo') return printedText(cmd);
+  if (cmd.base !== 'printf') return null;
+  const words = cmd.operands.map((w) => w.text);
+  // Past `--` a format may start with `-`.
+  if (words[0] === '--') words.shift();
+  else if (words.length > 0 && words[0].startsWith('-')) return null;
+  if (words.length === 0) return null;
+  charge(ctx, words.reduce((n, t) => n + t.length, 0));
+  return [printfOutput(words, (n) => charge(ctx, n + 1))];
 }
 
-// The words bash may make of a word written as `raw` once its echo and printf spans are replaced by what they print
-// (`.e$(echo nv)` is `.env`): quotes removed, and what an unquoted span prints split at blanks. Two renderings, one
-// per reading of echo's escapes. [] for a word holding any other expansion, or a span the guard cannot render.
-function printedFields(raw, ctx) {
+// What the `$( )` or backtick span `body` puts in a word: { texts } when it is one echo or printf the guard renders
+// (its other redirects aside), else { texts: null, mentioned }, the secret name the text of a span with an echo or
+// printf mentions, or null.
+function printedBySpan(body, ctx) {
+  if (!/echo|printf/.test(body.replace(/["'\\]/g, ''))) return { texts: null, mentioned: null };
+  charge(ctx, TOKEN_WORK * body.length + 1);
+  const { tokens, nested, unreadable } = tokenizeCharged(body, false);
+  const plain = nested.length === 0 && !unreadable && stdoutGoes(tokens) === null
+    && tokens.every((t) => t.kind === 'op' || (t.kind === 'word' && !expands(t)));
+  const cmd = plain ? resolveCommand(commandWords(tokens)) : null;
+  const texts = cmd === null ? null : printerTexts(cmd, ctx);
+  if (texts === null) return { texts, mentioned: mentionedSecret(body) };
+  return { texts: texts.map((text) => text.replace(/\n+$/, '')), mentioned: null };
+}
+
+// What bash may make of a word once its echo and printf spans are replaced by what they print (`.e$(echo nv)` is
+// `.env`): { fields, mentioned }. Quotes are removed, what an unquoted span prints is split at blanks, and the text
+// around an expansion the guard does not know is kept, the expansion itself as written or as `$_`. Quoted text with a
+// blank or a newline is a message, not one path, so it is unknown too. Two renderings, one per reading of echo's
+// escapes. `fields` is [] when no span renders; `mentioned` is as printedBySpan gives it. Read once per word.
+const NOTHING_PRINTED = Object.freeze({ fields: NO_WORDS, mentioned: null });
+const printedByWord = new WeakMap();
+function printedFields(word, ctx) {
+  if (word.raw === undefined) return NOTHING_PRINTED;
+  let found = printedByWord.get(word);
+  if (found === undefined) printedByWord.set(word, (found = readPrintedFields(word.raw, ctx)));
+  return found;
+}
+function readPrintedFields(raw, ctx) {
   chargeReader(raw.length);
   const fields = ['', ''];
   const add = (a, b = a) => { fields[0] += a; fields[1] += b; };
   let quoted = false;
   let spans = 0;
+  let mentioned = null;
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
     if (ch === '\\') {
@@ -12150,7 +12170,7 @@ function printedFields(raw, ctx) {
       quoted = !quoted;
     } else if (ch === "'" && !quoted) {
       const close = raw.indexOf("'", i + 1);
-      if (close === -1) return [];
+      if (close === -1) return NOTHING_PRINTED;
       add(raw.slice(i + 1, close));
       i = close;
     } else if (ch === '`' || (ch === '$' && raw[i + 1] === '(' && raw[i + 2] !== '(')) {
@@ -12161,40 +12181,93 @@ function printedFields(raw, ctx) {
       } else {
         close = findParenClose(raw, i + 2, false);
       }
-      if (close >= raw.length) return [];
+      if (close >= raw.length) return NOTHING_PRINTED;
       const body = ch === '`' ? raw.slice(i + 1, close).replace(/\\([`\\$])/g, '$1') : raw.slice(i + 2, close);
-      const texts = printedBySpan(body, ctx);
-      if (texts === null) return [];
-      const [a, b = a] = texts.map((text) => (quoted ? text : text.replace(/[ \t\n]+/g, '\0')));
-      add(a, b);
-      spans++;
+      const span = printedBySpan(body, ctx);
+      mentioned = mentioned || span.mentioned;
+      if (span.texts === null || (quoted && span.texts.some((text) => /[ \t\n]/.test(text)))) {
+        add('$_');
+      } else {
+        const [a, b = a] = span.texts.map((text) => {
+          const written = text.replaceAll('\0', '');
+          return quoted ? written : written.replace(/[ \t\n]+/g, '\0');
+        });
+        add(a, b);
+        spans++;
+      }
       i = close;
-    } else if (ch === '$') {
-      return [];
     } else {
       add(ch);
     }
   }
-  return spans === 0 ? [] : [...new Set(fields.flatMap((field) => field.split('\0')))].filter((field) => field !== '');
+  if (spans === 0) return { fields: NO_WORDS, mentioned };
+  return { fields: [...new Set(fields.flatMap((field) => field.split('\0')))].filter((field) => field !== ''), mentioned };
 }
 
-// The word an echo or printf span leaves in operand or input redirect `word` of command `base` that names a secret, or
-// null: judged as that operand, and as curl's value under curl.
+// The commands whose file operands a span that stays unrendered is judged by its mention; '' is an input redirect.
+const FILE_READERS = new Set([...READ_ONLY_COMMANDS, '', '.', 'source', 'awk', 'base64', 'cp', 'dd', 'less', 'more',
+  'mv', 'sed', 'strings', 'tac', 'xxd']);
+
+// The secret an echo or printf span leaves in operand or input redirect `word` of command `base`, or null: each word it
+// becomes is judged as that operand, and as curl's value under curl.
 function printedSecret(base, word, ctx) {
-  if (word.raw === undefined) return null;
-  for (const field of printedFields(word.raw, ctx)) {
+  const { fields, mentioned } = printedFields(word, ctx);
+  for (const field of fields) {
     const named = operandSecretMatch(field);
     if (named !== null) return named;
     if (CURL_COMMANDS.has(base) && curlWordOpensSecret(field)) return curlOpened;
   }
-  return null;
+  return FILE_READERS.has(base) || (CURL_COMMANDS.has(base) && word.text.includes('@')) ? mentioned : null;
 }
 
-// `words` with each one that holds such a span replaced by the words it becomes.
-const withPrintedWords = (words, ctx) => words.flatMap((w) => {
-  const fields = w.raw === undefined ? [] : printedFields(w.raw, ctx);
-  return fields.length === 0 ? [w] : fields.map((text) => ({ text }));
-});
+// `words` with each one that holds such a span replaced by the words it becomes; `words` itself when none does.
+function withPrintedWords(words, ctx) {
+  if (!words.some((w) => printedFields(w, ctx).fields.length > 0)) return words;
+  return words.flatMap((w) => {
+    const { fields } = printedFields(w, ctx);
+    return fields.length === 0 ? [w] : fields.map((text) => ({ text }));
+  });
+}
+
+// The file a program reads through the form of its words (`dd if=`, a `gh api` field or httpie item, an option of
+// READING_OPTIONS) that names a secret, or null. Run on words as filled: by a span, by xargs, for find's `{}`.
+function programReadsSecret(base, operands) {
+  if (DD_NAMES.has(base)) {
+    const input = operands.find((w) => ddInputNamesSecret(w.text));
+    if (input !== undefined) return input.text;
+  }
+  return requestItemSecretRead(base, operands) ?? optionSecretRead(base, operands);
+}
+const readsByForm = (base) => DD_NAMES.has(base) || READING_OPTIONS.has(base) || base === 'gh' || base === 'http' || base === 'https';
+
+// The block for the words xargs gives such a program, put into its operands as xargs puts them (at the replace string,
+// else after them), or null. The words are what the stdin model, the printers piped in (also through `cat` and `tee`)
+// and the here-strings and heredocs write, unquoted as xargs hands them on.
+function xargsFilledRead(base, subOperands, replaceStr, s, bySeg, sepAfter, ctx) {
+  if (!readsByForm(base) || replaceStr === '') return null;
+  const texts = [...(resolvedStdin(xargsStdinFrom) || NO_STDIN).texts];
+  for (const words of pipeSources(s, bySeg, sepAfter, ctx)) {
+    const { feeds } = STAGE_OF.get(words);
+    for (const cmd of commandReadings(words)) {
+      const written = cmd.base === 'cat' || cmd.base === 'tee' ? scriptsWritten(cmd, ctx, feeds) : printerTexts(cmd, ctx);
+      for (const text of written || []) texts.push(text);
+    }
+  }
+  const size = subOperands.reduce((n, w) => n + w.text.length + XARGS_WORD_WORK, 0);
+  for (const text of new Set(texts)) {
+    chargeScan(XARGS_WORD_WORK * (text.length + 1));
+    const words = xargsUnquoted(text.replaceAll('\0', ' ')).split(XARGS_BLANKS_RE).filter(Boolean);
+    chargeScan(size * (replaceStr === null ? 1 : words.length));
+    const filled = replaceStr === null
+      ? [[...subOperands, ...words.map((word) => ({ text: word }))]]
+      : words.map((word) => subOperands.map((w) => ({ text: w.text.split(replaceStr).join(word) })));
+    for (const operands of filled) {
+      const named = programReadsSecret(base, operands);
+      if (named !== null) return secretRead(named);
+    }
+  }
+  return null;
+}
 
 // What echo prints for `text` when it reads escapes (bash's -e, zsh, dash): the single-character escapes, `\0NNN`
 // octal, `\xHH`, `\uHHHH` and `\UHHHHHHHH`; `\c`, which ends the output, is read as nothing, so what follows is
@@ -12345,13 +12418,24 @@ function findActionCommands(operands) {
   }
   return actions;
 }
+// The file a program reads through the form of its words once `{}` is filled with a piece of a protected name, or null.
+function formReadsFilled(base, operands) {
+  if (!readsByForm(base) || !operands.some((w) => w.text.includes('{}'))) return null;
+  chargeScan(NAME_FRAGMENTS.length * operands.reduce((n, w) => n + w.text.length + XARGS_WORD_WORK, 0));
+  for (const piece of NAME_FRAGMENTS) {
+    const named = programReadsSecret(base, operands.map((w) => ({ text: w.text.split('{}').join(piece) })));
+    if (named !== null) return named;
+  }
+  return null;
+}
 // find puts each path it matches for `{}`, so a word that joins a protected name's start or end to it may name that
 // file (`cat {}env`, `sh -c 'cat .{}'`); the path itself being one is not covered. A command that only takes names
 // reads none of its words.
 function findHeldRead(action, depth, ctx) {
   for (const cmd of commandReadings(action)) {
     if (NON_READING_COMMANDS.has(cmd.base) && !addedWordsAreRead(cmd.base, cmd.operands, ['{}'])) continue;
-    const held = heldSecretName(SHELL_INTERPRETERS.has(cmd.base), cmd.operands, '{}', depth, ctx);
+    const held = heldSecretName(SHELL_INTERPRETERS.has(cmd.base), cmd.operands, '{}', depth, ctx)
+      ?? formReadsFilled(cmd.base, cmd.operands);
     if (held !== null) return secretRead(held);
   }
   return null;
@@ -12407,8 +12491,7 @@ function scanLaunched(cmd, s, bySeg, sepAfter, depth, reading, ctx, heredocs, he
     if (cmd.base === 'parallel' || cmd.base === 'sem') return scanParallel(cmd.operands, s, bySeg, sepAfter, depth, reading, ctx);
     if (cmd.base === 'xargs') {
       return scanXargsPipe(cmd.operands, s, bySeg, sepAfter, depth, reading, ctx, heredocs, hereStrings)
-        || scanXargsPipeWords(cmd.operands, s, bySeg, sepAfter, depth, reading, ctx)
-        || null; // LAUNCHING_BASES
+        || scanXargsPipeWords(cmd.operands, s, bySeg, sepAfter, depth, reading, ctx);
     }
     return RESCAN_WORDS;
   } finally {
