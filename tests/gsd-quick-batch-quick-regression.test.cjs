@@ -326,6 +326,8 @@ function isInlineCallSweepLine(sign, body, addedBodies, removedBodies) {
 // differs in the name and nothing else, so any OTHER edit still trips row 48.
 const BARE_CALL_7875 = 'gsd-tools query ';
 const LAUNCHER_CALL_7875 = 'gsd_run query ';
+const LAUNCHER_STOP_7875 =
+  'command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }';
 function isLauncherNameSweepLine(sign, body, addedBodies, removedBodies) {
   if (sign === '+' && body.includes(LAUNCHER_CALL_7875)) {
     return removedBodies.has(body.split(LAUNCHER_CALL_7875).join(BARE_CALL_7875));
@@ -423,6 +425,9 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
     if (isLauncherNameSweepLine(line[0], body, addedBodies, removedBodies)) return false;
+    // #7875: the launcher stop that each block with a write now holds, added only.
+    if (file === 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md'
+      && line[0] === '+' && body === LAUNCHER_STOP_7875) return false;
     if (body === '' || body === INLINE_RESPONSE_LANGUAGE_DIRECTIVE) return false;
     if (looksLikeLauncherPreambleLine(body)) return false;
     // #4780 fourth mechanical-sweep carve-out: the labeled-arguments sweep adds
