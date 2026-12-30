@@ -423,10 +423,10 @@ should vendor their dependencies or ship a lockfile.
 ### Auto-update off by default, re-consent on executable-set change
 
 When auto-update is enabled for a third-party capability, each update is
-checked against the ledger's record of the capability's executable surfaces. If
-the set of hooks, command modules, MCP servers, reviewer lanes, gate commands,
-or task content resolvers has changed — even if the
-update is otherwise benign — auto-update halts and re-prompts. The user is
+checked against the ledger's record of the capability's executable surfaces. These
+are hooks, command modules, MCP servers, reviewer lanes, gate commands and task
+content resolvers. If one of these sets has changed — even if the update is
+otherwise benign — auto-update halts and re-prompts. The user is
 shown which surfaces were added or removed and must consent before the update
 applies.
 

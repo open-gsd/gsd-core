@@ -81,7 +81,7 @@ gsd capability update [<id> | --all] [--scope global|project] [--yes] [--shared-
 
 **Behaviour**
 
-Re-resolves the capability's **recorded source** (the `source` stored in its ledger entry at install time) and performs an atomic stage-then-swap, also when the version is the same: the new bundle is fully staged, verified, and validated before the ledger write commits the swap. A crash during staging leaves the previous version intact; a crash after the ledger write leaves the new version intact, and a reconciliation sweep on the next run resolves any orphaned files.
+Re-resolves the capability's **recorded source**, which is the `source` of its ledger entry from the install. Then it performs an atomic stage-then-swap, also when the version is the same. The new bundle is fully staged, verified, and validated before the ledger write commits the swap. A crash during staging leaves the previous version intact. A crash after the ledger write leaves the new version intact. A reconciliation sweep on the next run resolves any orphaned files.
 
 This applies to third-party capabilities. The executable set is hooks, command modules, MCP servers, reviewer lanes, gate commands, and task content resolvers. A new version can have a set that differs from the consented set. Then the swap requires `--yes`. Without it, the update is aborted and the old version stays intact.
 
