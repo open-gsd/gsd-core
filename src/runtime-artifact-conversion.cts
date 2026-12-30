@@ -915,7 +915,7 @@ function buildPiLoopSkillBody(skillName: string, loop: PiLoopSkill, commandBody:
     '**Finish.** For a terminal return, or a stop the user chose, commit as the session manager does: stage only the files the fix touched, write the commit message ("fix: " and a one-line description) to a file with your write tool, and run ' +
     '`git diff --cached --quiet || git commit -F <message file>`; never place text derived from the user, the debug file or a role return inside a shell-quoted string. ' +
     'Then commit the session file with `gsd_run query commit`: `"docs(debug): resolve <slug> session" --files {debug_dir}/resolved/<slug>.md` when the debugger archived it, ' +
-    'otherwise (Plan fix, Manual fix, `--diagnose`, abandoned) `"docs(debug): checkpoint <slug> session" --files {debug_dir}/<slug>.md`, in the same bash call as the section 0 preamble so `gsd_run` is defined. ' +
+    'otherwise (Plan fix, Manual fix, `--diagnose`, abandoned) `"docs(debug): checkpoint <slug> session" --files {debug_dir}/<slug>.md`. ' +
     'Then print the compact summary: Session, Root Cause, Fix, Cycles, TDD, Specialist review: none, Prevention, and for a stop `Status: ABANDONED`. ' +
     '**Specialist skill review is not run on Pi:** the specialist skills the session manager invokes are Claude skills with no Pi counterpart.\n\n' +
     `Never run ${role}'s investigation yourself and never perform the debugger's steps inline: this session only classifies returns, asks, and dispatches.\n\n` +
