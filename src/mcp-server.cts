@@ -110,7 +110,12 @@ export interface McpContext {
    * files the installer already wrote (#5338, ADR-5331).
    */
   prompts?: boolean;
+  /** Full path of the one folder outside the project that `<cwd>/.planning` may link to (#7949). */
+  planningStore?: string;
 }
+
+/** The variable of the server configuration that sets {@link McpContext.planningStore}. */
+export const PLANNING_STORE_ENV = 'GSD_MCP_PLANNING_STORE';
 
 export interface JsonRpcRequest {
   jsonrpc?: string;
@@ -203,6 +208,31 @@ function wirePrompt(entry: { name: string; title: string; description: string })
 
 const STATE_PATH_REJECTED = 'state path must be inside .planning/';
 
+const PLANNING_STORE_REFUSED = 'The .planning folder of this project is a link to a folder outside the project. '
+  + `To use it, set ${PLANNING_STORE_ENV} in the configuration of the MCP server to the full path of that folder, and start the server again.`;
+
+/**
+ * #7949: the tools use a `.planning` folder that is in the project, or the one folder outside it that the server
+ * configuration names. Folders are compared by real path; a `.planning` entry that does not resolve is not used.
+ */
+function planningStoreAllowed(cwd: string, store: string | undefined): boolean {
+  const planning = path.join(cwd, '.planning');
+  try {
+    fs.lstatSync(planning);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+  try {
+    // The native form also gives the letter case that the disk holds.
+    const real = fs.realpathSync.native(planning);
+    const fromProject = path.relative(fs.realpathSync.native(cwd), real);
+    if (fromProject !== '..' && !fromProject.startsWith(`..${path.sep}`) && !path.isAbsolute(fromProject)) return true;
+    return store !== undefined && path.isAbsolute(store) && path.relative(fs.realpathSync.native(store), real) === '';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Dispatch-edge confinement (#6146): resolve a tool path against the server cwd and
  * return it only if it stays inside `<cwd>/.planning`; the filesystem state adapter
@@ -217,6 +247,9 @@ function statePathOrNull(cwd: string, p: string): string | null {
 function callTool(name: string, args: unknown, ctx: McpContext): { content: Array<{ type: string; text: string }>; isError?: boolean } {
   const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
   const cwd = asString(ctx.cwd) || process.cwd();
+  const storeRefusal = () => (planningStoreAllowed(cwd, ctx.planningStore)
+    ? null
+    : { isError: true, content: [{ type: 'text', text: PLANNING_STORE_REFUSED }] });
   try {
     if (name === 'gsd_invoke_command') {
       const family = asString(a.family);
@@ -227,6 +260,8 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       if (a.subcommand !== undefined && subcommand === null) {
         return { isError: true, content: [{ type: 'text', text: 'gsd_invoke_command requires string "subcommand" when provided.' }] };
       }
+      const refused = storeRefusal();
+      if (refused) return refused;
       const res = dispatchGsdCommand({ family, subcommand: subcommand ?? undefined, args: Array.isArray(a.args) ? (a.args as string[]) : [], cwd });
       if (!res.ok) {
         return { isError: true, content: [{ type: 'text', text: res.stderr || res.stdout || `dispatch failed (exit ${res.code})` }] };
@@ -236,6 +271,8 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
     if (name === 'gsd_read_state') {
       const p = asString(a.path);
       if (!p) return { isError: true, content: [{ type: 'text', text: 'gsd_read_state requires string "path".' }] };
+      const refused = storeRefusal();
+      if (refused) return refused;
       const target = statePathOrNull(cwd, p);
       if (!target) return { isError: true, content: [{ type: 'text', text: STATE_PATH_REJECTED }] };
       const io = stateIo.createStateIO({ io: 'filesystem' }, { root: path.join(cwd, '.planning') });
@@ -245,6 +282,8 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       const p = asString(a.path);
       const content = asString(a.content);
       if (!p || content === null) return { isError: true, content: [{ type: 'text', text: 'gsd_write_state requires string "path" and "content".' }] };
+      const refused = storeRefusal();
+      if (refused) return refused;
       const target = statePathOrNull(cwd, p);
       if (!target) return { isError: true, content: [{ type: 'text', text: STATE_PATH_REJECTED }] };
       const io = stateIo.createStateIO({ io: 'filesystem' }, { root: path.join(cwd, '.planning') });
