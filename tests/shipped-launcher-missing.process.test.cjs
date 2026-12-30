@@ -48,6 +48,17 @@ const BLOCKS = [
   [step('regression-gate-run.md'), 'workflow.test_command'],
   [step('tdd-gate-split-dispatch.md'), 'TDD_PLAN_TYPE=$(gsd_run'],
   [workflow('execute-phase/detail/elaboration.md'), 'CROSS_AI_ENABLED=$(gsd_run'],
+  [workflow('execute-phase.md'), 'EXECUTOR_STALL_INTERVAL_MINUTES=$(gsd_run'],
+  [workflow('execute-phase.md'), 'SKIP_HOOKS=$(gsd_run'],
+  [workflow('execute-phase.md'), 'GL_ENABLED=$(gsd_run'],
+  [workflow('execute-plan.md'), 'INLINE_THRESHOLD=$(gsd_run'],
+  [workflow('execute-plan.md'), 'NODE_REPAIR=$(gsd_run'],
+  [step('code-review-disposition.md'), 'COMMIT_DOCS=$(gsd_run'],
+  [workflow('plan-phase.md'), 'MVP_MODE_CFG=$(gsd_run'],
+  [workflow('plan-phase/detail/elaboration.md'), 'BOUNCE_SCRIPT=$(gsd_run'],
+  [workflow('pr-branch.md'), 'PR_STRICT=$(gsd_run'],
+  [workflow('pr-branch.md'), 'SUB_REPOS_JSON=$(gsd_run'],
+  [workflow('ui-review.md'), 'INTERACTION_CAPTURE=$(gsd_run'],
   [step('per-plan-executor-routing.md'), 'EXECUTOR_TYPE=$(gsd_run'],
   [workflow('plan-phase/steps/auto-advance-check.md'), 'workflow._auto_chain_active false'],
   [workflow('discuss-phase/modes/chain.md'), 'workflow._auto_chain_active false'],
@@ -161,12 +172,15 @@ function run(box, script) {
   );
 }
 
-/** The shipped blocks of `text` that call `launcher` and hold `words`. */
+/**
+ * The shipped blocks of `text` that call `launcher` and hold `words`. The line that takes the typed
+ * arguments gets a phase number, so a block does not stop before its launcher call.
+ */
 function blocksOf(text, launcher, words) {
   const blocks = shellFences(fs.readFileSync(path.join(ROOT, text), 'utf8'))
     .filter((fence) => fence.body.includes(`${launcher} `) && fence.body.includes(words));
   assert.ok(blocks.length > 0, `${text} has no block with ${words}`);
-  return blocks.map((fence) => fence.body);
+  return blocks.map((fence) => fence.body.replace(/^\$ARGUMENTS$/m, '1'));
 }
 
 describe('#7875 a block stops before it reads the result of a missing launcher', () => {
