@@ -50,8 +50,8 @@ The two Kimi variables are scoped to their own product: `KIMI_SHARE_DIR` does no
 |----------|---------|--------|
 | `GSD_RUNTIME` | agent isolation guard, Cursor subagent hook, agent install check | Runtime identity the hooks use. The value is normalized and mapped to its canonical runtime name (aliases are accepted). |
 | `GSD_OPENCODE_GENERATION` | OpenCode version detection | `1` or `2` forces the OpenCode generation and skips the probe. |
-| `GSD_HOOK_RUNTIME` | OpenCode and Kilo plugins, Pi extension | Executable that runs the JavaScript hooks. Without it: the host's own executable when the host is Node or Bun, otherwise `node` from `PATH`. |
-| `GSD_HOOK_SHELL` | OpenCode plugin, Pi extension | Shell that runs the `.sh` hooks. Default: `bash`. |
+| `GSD_HOOK_RUNTIME` | OpenCode and Kilo plugins, OpenCode status line, Pi extension | Executable that runs the JavaScript hooks. Without it: the host's own executable when the host is Node or Bun, otherwise `node` from `PATH`. The status line always takes `node` from `PATH` without it. On Windows, give a full path (drive letter or UNC) or a program name with no folder. For other values, the hooks do not run, and the status line is empty. |
+| `GSD_HOOK_SHELL` | OpenCode plugin, Pi extension | Shell that runs the `.sh` hooks. Default: `bash`. On Windows, the same rule as for `GSD_HOOK_RUNTIME` applies. |
 | `GSD_BASH_PATH` | hook command projection (Windows) | First candidate for the `bash` executable that runs managed shell hooks, tried before the Git for Windows locations. |
 | `GSD_NODE_RUNNER_NO_FALLBACKS` | `gsd-node-runner.sh` | `1` makes the runner try only the node path given as its first argument and skip the `PATH` and well-known-location fallbacks. A diagnostic switch. |
 
@@ -80,6 +80,12 @@ See [Installer flags](installer-flags.md) for the flags.
 | `GSD_SKIP_SCHEMA_CHECK` | `--skip` on `verify schema-drift` | `true` bypasses the schema-drift gate. |
 | `GSD_MODEL_CATALOG` | none | Adds a path to the candidates tried for `model-catalog.json`, after the co-located catalog. |
 | `GSD_SECTION_MANIFEST` | none | Replaces the path of the shipped `section-manifest.json`. |
+
+## Companion MCP server
+
+| Variable | Read by | Effect |
+|----------|---------|--------|
+| `GSD_MCP_PLANNING_STORE` | `gsd-mcp-server` | Full path of the planning store outside the project that `.planning` links to. The two state tools apply it to `<cwd>/.planning`. `gsd_invoke_command` applies it to the `.planning` of the project folder that the call names with `--project-dir`, or else of the one that it finds. A `run-with-timeout` call that names a folder gets the check for both. Without the variable, the MCP tools refuse such a link. Set it in the server configuration. See [How to connect a host to the GSD companion MCP server](../how-to/connect-gsd-mcp-server.md#a-planning-store-outside-the-project). |
 
 ## Hook safety switches
 

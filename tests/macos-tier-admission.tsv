@@ -147,6 +147,7 @@ tests/graphify-query.test.cjs	baseline (#6551)
 tests/graphify-visualization.test.cjs	baseline (#6551)
 tests/gsd-agent-isolation-guard.test.cjs	baseline (#6551)
 tests/gsd-hook-call.test.cjs	#7539: hook paths are compared with the install folder through symlinks, and the macOS temp folder is itself behind one (/var -> /private/var)
+tests/gsd-mcp-server-bin.test.cjs	#7949: joins the tier: starts the server with a planning folder that is a link (a junction on Windows)
 tests/gsd-mcp-server.test.cjs	#6146: joins the tier: its confinement cases create file, directory, dangling and symlinked-root links, real macOS signal for the realpath containment (/var vs /private/var temp roots)
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the `ps` host-process lookup and creates a real directory symlink, behavior only a real macOS lane proves
@@ -234,6 +235,7 @@ tests/no-phantom-issue-refs.test.cjs	baseline (#6551)
 tests/no-posix-mode-bit-assert.rule.test.cjs	baseline (#6551)
 tests/no-private-binary-resolution.rule.test.cjs	baseline (#6551)
 tests/no-unguarded-nonportable-exec.rule.test.cjs	baseline (#6551)
+tests/node-chain-parity.process.test.cjs	#7974: joins the tier: runs the hook node chain and the runner script in zsh, ksh and bash --posix, shells that the macOS lane has
 tests/node-compile-cache.test.cjs	baseline (#6551)
 tests/observability/event.test.cjs	baseline (#6551)
 tests/observability/logger.platform.test.cjs	#7891: the audit trail must not follow a file or folder link, block on a FIFO or write info/exclude through a planted link; these are real file system behaviors
@@ -261,6 +263,7 @@ tests/phase.platform.test.cjs	baseline (#6551)
 tests/phase.process.test.cjs	#5995: executes the shipped threat-ID gate through the real shell
 tests/phase.test.cjs	baseline (#6551)
 tests/pi-dispatch.test.cjs	baseline (#6551)
+tests/pi-hook-bridge.test.cjs	#7966: the new rows set the platform and PATH and start a real hook
 tests/pi-package.test.cjs	baseline (#6551)
 tests/plan-authoring-verification-gaps.test.cjs	baseline (#6551)
 tests/plan-count-single-owner.test.cjs	baseline (#6551)
@@ -356,6 +359,7 @@ tests/state.test.cjs	baseline (#6551)
 tests/structural-pre-pass-fence.test.cjs	#7473: runs the shipped structural pre-pass fence under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/sub-repos-evaluation-scope-5867.test.cjs	baseline (#6551)
 tests/tdd-gate-model-overrides.test.cjs	baseline (#6551)
+tests/template.test.cjs	#7951: joins the tier: the tests put a linked file at the plan path and check that the link target is not written
 tests/text-contracts.test.cjs	baseline (#6551)
 tests/timeout-evidence-from-ci.test.cjs	baseline (#6551)
 tests/timeout-evidence.test.cjs	baseline (#6551)

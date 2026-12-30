@@ -28,9 +28,9 @@
       "reductionPct": 12.68
     },
     "plan-phase": {
-      "offTokens": 31979,
-      "onTokens": 27267,
-      "reductionPct": 14.73
+      "offTokens": 31971,
+      "onTokens": 27259,
+      "reductionPct": 14.74
     },
     "verify-work": {
       "offTokens": 17089,

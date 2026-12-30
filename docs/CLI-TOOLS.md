@@ -2049,6 +2049,8 @@ node gsd-tools.cjs template fill <type> --phase N [--plan M] [--name "..."] [--t
 
 Template types for `fill`: `summary`, `plan`, `verification`
 
+The value of `--plan` is a plan number. It starts with one to four digits, then an optional letter and optional decimal parts of one to three digits. Optional slug parts can follow. A slug part is `-` and ASCII letters or digits. The value has a maximum of 100 characters. A full plan id with nothing after it, such as `03-02`, is not correct. That form is digits, an optional letter and optional decimal parts, then `-`, two digits and an optional letter. The command adds a zero to a first number of one digit. Thus `3-hardening` becomes `03-hardening`. For example, `3`, `12A`, `01.1`, `02-hardening` and `02-3d-viewer` are correct. If `--plan` is absent or empty, the command uses `01`. For all other values, the command gives a usage error and does not write a file.
+
 ---
 
 ## Frontmatter Commands
@@ -2469,7 +2471,7 @@ The current runtime is resolved in this order: `GSD_RUNTIME`, `runtime` in the c
 | `--renew-held <ms>` | With `--force-isolation none`, marks the write as a dispatch following a held degrade and carries that decision's own `decidedAt`. |
 | `--cwd-target <path>` | The worktree path the orchestrator will run in. `exec` (the resolved `{ command, args, cwd }`, plus `stdinFile` when the host reads the prompt from stdin) is returned only for `orchestrator-worktree`, and only when this is given. |
 | `--prompt <text>` | Prompt bound into `exec` when `--cwd-target` is given. |
-| `--prompt-file <path>` | The same prompt, read from a file; not with `--prompt`. A missing, unreadable or empty file is a usage error. For a host that reads the prompt from stdin (codex), `exec.args` ends in `-` and `exec.stdinFile` names the file to redirect in. Other hosts get the prompt in `exec.args`; on Linux, over 131071 bytes, `exec` is `null` and stderr says why. |
+| `--prompt-file <path>` | The same prompt, read from a file; not with `--prompt`. A missing, unreadable or empty file is a usage error. The file must be in the project folder, or in the root of the git worktree that the command runs in. `--cwd` and `--project-dir` set where the command runs. A relative path starts at the project folder. The command follows a link, so it refuses a file whose real location is outside the two folders, also through a linked folder. For a host that reads the prompt from stdin (codex), `exec.args` ends in `-` and `exec.stdinFile` names the file to redirect in. Other hosts get the prompt in `exec.args`; on Linux, over 131071 bytes, `exec` is `null` and stderr says why. |
 | `--json` | Print the object above instead of the bare mode. |
 
 **`inspect-dispatch-isolation`** resolves the same answer without writing the sentinel, for diagnostics such as `/gsd-health` and `/gsd-settings`. It accepts `--cwd-target`, `--prompt`, `--prompt-file` and `--json`; `--force-isolation`, `--phase` and `--plan` are recording-only and are refused with a usage error.
