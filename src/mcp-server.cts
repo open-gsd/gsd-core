@@ -113,7 +113,8 @@ export interface McpContext {
   prompts?: boolean;
   /**
    * Full path of the one folder outside the project that `.planning` may link to (#7949): `<cwd>/.planning` for the
-   * state tools, and for `gsd_invoke_command` the `.planning` of the project folder that it finds.
+   * state tools, and for `gsd_invoke_command` the `.planning` of the project folder that the call names with
+   * `--project-dir`, or else of the one that it finds.
    */
   planningStore?: string;
 }
@@ -221,11 +222,36 @@ const PLANNING_ENTRY_UNRESOLVED = 'The .planning entry of this project does not 
 const PROJECT_FOLDER_UNKNOWN = 'The project folder of the MCP server is not known, because git did not answer or gave an error. '
   + 'Make sure that git works in that folder, and try again.';
 
-const PROJECT_FLAG_REFUSED = 'A call must not give --cwd or --project-dir. The MCP server uses its own project folder.';
+const CWD_FLAG_REFUSED = 'A call must not give --cwd. The MCP server runs each command from its own folder.';
+const PROJECT_DIR_MISPLACED = 'Give --project-dir in args only, not as family or subcommand.';
+const PROJECT_DIR_TWICE = 'Give --project-dir one time only.';
+const PROJECT_DIR_AFTER_DASHES = 'Give --project-dir before a bare -- in the call.';
+const PROJECT_DIR_NO_VALUE = 'Missing value for --project-dir.';
 
-/** The words that `gsd-tools` reads, anywhere in its argument list, as the folder of the project. */
-function namesProjectFolder(word: string): boolean {
-  return ['--cwd', '--project-dir'].some((flag) => word === flag || word.startsWith(`${flag}=`));
+type CallFolder = { refusal: string } | { folder: string | null; words: string[] };
+
+/**
+ * #7949: the project folder that a call names with `--project-dir` (#4894), read as `gsd-tools` main() reads it.
+ * The server takes the flag out of `args` and puts it back at their start with the absolute path, so that the
+ * command line uses the folder whose store was checked. `gsd-tools` reads both folder flags anywhere in its
+ * argument list, so no other spelling of a folder gets past: not `--cwd`, and not a second flag.
+ */
+function readCallFolder(family: string, subcommand: string | null, args: string[], cwd: string): CallFolder {
+  const call = [family, ...(subcommand ? [subcommand] : []), ...args];
+  const gives = (word: string, flag: string) => word === flag || word.startsWith(`${flag}=`);
+  if (call.some((word) => gives(word, '--cwd'))) return { refusal: CWD_FLAG_REFUSED };
+  const at = call.findIndex((word) => gives(word, '--project-dir'));
+  if (at === -1) return { folder: null, words: args };
+  const first = at - (call.length - args.length);
+  if (first < 0) return { refusal: PROJECT_DIR_MISPLACED };
+  if (call.filter((word) => gives(word, '--project-dir')).length > 1) return { refusal: PROJECT_DIR_TWICE };
+  if (call.slice(0, at).includes('--')) return { refusal: PROJECT_DIR_AFTER_DASHES };
+  const twoWords = args[first] === '--project-dir';
+  const value = twoWords ? args[first + 1] : args[first].slice('--project-dir='.length).trim();
+  if (!value || (twoWords && value.startsWith('--'))) return { refusal: PROJECT_DIR_NO_VALUE };
+  const folder = path.resolve(cwd, value);
+  // The two-word form, because `gsd-tools` trims the value of the `=` form.
+  return { folder, words: ['--project-dir', folder, ...args.slice(0, first), ...args.slice(first + (twoWords ? 2 : 1))] };
 }
 
 type PlanningStoreState = 'allowed' | 'outside' | 'unresolved';
@@ -297,12 +323,10 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
         return { isError: true, content: [{ type: 'text', text: 'gsd_invoke_command requires string "subcommand" when provided.' }] };
       }
       // The process gets each element as text, so the check reads that text and the process gets the same.
-      const words = Array.isArray(a.args) ? a.args.map(String) : [];
-      if ([family, subcommand ?? '', ...words].some(namesProjectFolder)) {
-        return { isError: true, content: [{ type: 'text', text: PROJECT_FLAG_REFUSED }] };
-      }
-      // The command line finds its own project folder, above `cwd` or in the main checkout.
-      const context = resolveProjectContext(cwd);
+      const named = readCallFolder(family, subcommand, Array.isArray(a.args) ? a.args.map(String) : [], cwd);
+      if ('refusal' in named) return { isError: true, content: [{ type: 'text', text: named.refusal }] };
+      // Without a named folder the command line finds its own, above `cwd` or in the main checkout.
+      const context = resolveProjectContext(cwd, { explicit: named.folder });
       // With no answer from git, `projectRoot` is only the start folder: in a linked worktree the command can find
       // another one. An unclear `.git` entry counts as one.
       if (context.provenance.degraded && context.provenance.source === 'none' && gitCanMoveProjectFolder(cwd)) {
@@ -310,7 +334,7 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       }
       const refused = storeRefusal(() => context.projectRoot);
       if (refused) return refused;
-      const res = dispatchGsdCommand({ family, subcommand: subcommand ?? undefined, args: words, cwd });
+      const res = dispatchGsdCommand({ family, subcommand: subcommand ?? undefined, args: named.words, cwd });
       if (!res.ok) {
         return { isError: true, content: [{ type: 'text', text: res.stderr || res.stdout || `dispatch failed (exit ${res.code})` }] };
       }
