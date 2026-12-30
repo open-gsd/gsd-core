@@ -522,12 +522,18 @@ function namesRelativeFile(pkgSpec: string): boolean {
   const at = pkgSpec.indexOf('@', 1);
   const name = at > 0 ? pkgSpec.slice(0, at) : pkgSpec;
   let spec = '';
-  if (url.test(pkgSpec) || /^[^@]+@[^:.]+\.[^:]+:.+$/.test(pkgSpec)) spec = pkgSpec;
+  // `git@host:owner/repo.git` is the short form of git for an ssh address.
+  if (!url.test(pkgSpec) && /^[^@]+@[^:.]+\.[^:]+:.+$/.test(pkgSpec)) return false;
+  if (url.test(pkgSpec)) spec = pkgSpec;
   else if (!name.startsWith('@') && pathLike.test(name)) spec = pkgSpec;
   else if (at > 0) spec = pkgSpec.slice(at + 1);
   else if (name.startsWith('.') || (pathLike.test(name) && !/^@[^\\/]+[\\/][^\\/]+$/.test(name))) spec = pkgSpec;
   const rooted = /^(?:[\\/]|~[\\/]|[a-z]:[\\/])/i;
-  if (/^file:/i.test(spec)) return !rooted.test(spec.slice('file:'.length));
+  if (/^file:/i.test(spec)) {
+    const rest = spec.slice('file:'.length);
+    // npm reads `file://x` as `file:///x`, and a `.` or `..` part right after the slashes from its folder.
+    return !rooted.test(rest) || /^\/{1,3}\.\.?(?:\/|$)/.test(rest.replace(/^\/\/(?=[^/])/, '///'));
+  }
   if (rooted.test(spec)) return false;
   if (/^(?:\.|[a-z]:)/i.test(spec)) return true;
   if (url.test(spec) || /^[^./@:#][^/@:#]*\/[^/@:#]+(?:#.*)?$/.test(spec)) return false;
@@ -1204,7 +1210,7 @@ function resolveNpm(
     // lifecycle scripts by default, which would EXECUTE fetched code — so we pass
     // --ignore-scripts to guarantee copy-only. NEVER npm install.
     const packResult = inNpmFolder((cwd) => execNpm(
-      ['pack', '--ignore-scripts', '--silent', '--pack-destination', tmpPackDir, '--', parsed.target],
+      ['pack', '--ignore-scripts', '--silent', '--pack-destination', tmpPackDir, '--workspaces=false', '--', parsed.target],
       { cwd, timeout: 60_000 }
     ));
     if (packResult.exitCode !== 0) {
@@ -1682,8 +1688,9 @@ function peekLatestVersion(
         // Mirrors scripts/check-latest-version.cjs (checkLatestVersion): `npm view <spec> version` reports
         // the matching version(s). parsed.target is the npm package spec (parseSpec asserted it is free of
         // shell metacharacters) and is passed UNCHANGED — for a range npm prints every matching version,
-        // for a bare name the single latest. `--` terminates options.
-        r = inNpmFolder((cwd) => execNpm(['view', '--', parsed.target, 'version'], { cwd, timeout: PEEK_NPM_TIMEOUT_MS }));
+        // for a bare name the single latest. `--` terminates options. `--workspaces=false` keeps a
+        // parent `package.json` with `workspaces` from becoming the project of npm (as for `npm pack`).
+        r = inNpmFolder((cwd) => execNpm(['view', '--workspaces=false', '--', parsed.target, 'version'], { cwd, timeout: PEEK_NPM_TIMEOUT_MS }));
       } catch (err) {
         return { status: 'unknown', version: null, reason: `npm view error: ${(err as Error).message}` };
       }
