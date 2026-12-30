@@ -33,6 +33,21 @@ node scripts/slurm-adapter.cjs submit \
   -- sbatch --parsable --output=Artifacts/jobs/%j/out.log ./train.sh
 ```
 
+`--resume` is optional. If you do not give it, the adapter stores the command
+that resumes the phase in the form of your runtime. For phase 3:
+
+| Runtime | Default `resume_command` |
+|---|---|
+| Runtimes with `/gsd-` commands (for example, Claude Code, and the default when no runtime is set) | `/gsd-execute-phase 3` |
+| Codex | `$gsd-execute-phase 3` |
+| Runtimes with `/skill:gsd-` commands (for example, Kimi) | `/skill:gsd-execute-phase 3` |
+
+The adapter reads `GSD_RUNTIME` first, and then `runtime` in the project
+configuration.
+
+A flag without a value, an unknown flag, or a repeated flag stops the call before
+the job starts. A word before `--` that is not a flag or a value also stops it.
+
 What happens:
 - `sbatch` runs with a **bounded** subprocess timeout
   (`GSD_SLURM_SUBMIT_TIMEOUT_MS`, default 30 s).

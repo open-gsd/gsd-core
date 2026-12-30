@@ -87,6 +87,23 @@ before trusting a manifest: recognized `version`, `plan_id` matches the plan
 under reconciliation, and `status` is one of the closed enum values. On a
 malformed manifest or multiple manifests for one `plan_id`, **fail closed**.
 
+### Submit arguments of the SLURM adapter
+
+`--resume` is optional. If you do not give it, the adapter stores the command
+that resumes the phase in the form of your runtime. For phase 3:
+
+| Runtime | Default `resume_command` |
+|---|---|
+| Runtimes with `/gsd-` commands (for example, Claude Code, and the default when no runtime is set) | `/gsd-execute-phase 3` |
+| Codex | `$gsd-execute-phase 3` |
+| Runtimes with `/skill:gsd-` commands (for example, Kimi) | `/skill:gsd-execute-phase 3` |
+
+The adapter reads `GSD_RUNTIME` first, and then `runtime` in the project
+configuration.
+
+A flag without a value, an unknown flag, or a repeated flag stops the call before
+the job starts. A word before `--` that is not a flag or a value also stops it.
+
 ## 6. Scheduler pluggability
 
 SLURM is the first backend. The design does not hardcode a cluster, account,
