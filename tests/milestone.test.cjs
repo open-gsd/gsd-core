@@ -3620,13 +3620,17 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
     const env = { PHASE_DIR: phaseDir, PHASE: '5', PLAN: '1', REQ_IDS: '' };
     const bashProbe = [
       'case $- in *e*) echo ERREXIT=on;; *) echo ERREXIT=off;; esac',
-      'set -o | grep -q "^pipefail[[:space:]]*on" && echo PIPEFAIL=on || echo PIPEFAIL=off',
+      'case ":$SHELLOPTS:" in *:pipefail:*) echo PIPEFAIL=on;; *) echo PIPEFAIL=off;; esac',
     ].join('\n');
     const bashRes = runExtractedExecutorBash(tmpDir, env, 'set -o pipefail; set -e', 'bash', bashProbe);
     assertShellExit(bashRes, bashRes.stderr || bashRes.stdout);
     assert.match(bashRes.stdout, /ERREXIT=on/);
     assert.match(bashRes.stdout, /PIPEFAIL=on/);
     assert.match(bashRes.stdout, /05-01-PLAN\.md/);
+    const bashOff = runExtractedExecutorBash(tmpDir, env, 'set +o pipefail; set -e', 'bash', bashProbe);
+    assertShellExit(bashOff, bashOff.stderr || bashOff.stdout);
+    assert.match(bashOff.stdout, /ERREXIT=on/);
+    assert.match(bashOff.stdout, /PIPEFAIL=off/, 'the probe must read off when the caller left pipefail off');
     if (skipIfNoZsh(t)) return;
     const zshProbe = [
       '[[ -o errexit ]] && echo ERREXIT=on || echo ERREXIT=off',
