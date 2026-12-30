@@ -734,20 +734,23 @@ describe('validatePlanNumber', () => {
     assert.equal(validatePlanNumber('1.1234').valid, false, '4 decimal digits');
   });
 
-  // The first slug part does not have the form of a plan number: `03-02` is a full plan id.
-  const VALID_SLUG_FORMS = ['02-hardening', '02-2fa', '02-api-2024', '02-2024-report', '02-123'];
-  const PLAN_ID_FORMS = ['03-02', '3-2', '03-02A', '03-2A', '03-02-hardening', '02-3d'];
+  // A value that is a full plan id and nothing else (`03-02`) is not a plan number.
+  const VALID_SLUG_FORMS = [
+    '02-hardening', '02-2fa', '02-api-2024', '02-2024-report', '02-123', '02-3d', '02-3d-viewer', '02-10x-speedup',
+    '02-2-factor-auth', '02-20-items', '03-02-hardening', '3-2', '03-2A',
+  ];
+  const PLAN_ID_FORMS = ['03-02', '03-02A', '3-02', '02-20', '12A-02b'];
 
-  test('a slug does not start with a part that has the form of a plan number', () => {
+  test('refuses a value that is a full plan id and nothing else', () => {
     for (const value of VALID_SLUG_FORMS) assert.equal(validatePlanNumber(value).valid, true, value);
     for (const value of PLAN_ID_FORMS) assert.equal(validatePlanNumber(value).valid, false, value);
   });
 
-  test('the reader does not take the first slug part of an accepted value as a plan number', () => {
-    const slugPart = fc.stringMatching(/^\d{1,4}[A-Za-z]?$/);
-    fc.assert(fc.property(slugPart, fc.constantFrom('', '-report'), (part, tail) => {
-      if (!validatePlanNumber(`02-${part}${tail}`).valid) return;
-      assert.notEqual(extractCanonicalPlanId(`03-${part}-x-PLAN.md`), `03-${part}`);
+  test('two digits after the number make a full plan id only when nothing follows', () => {
+    const part = fc.stringMatching(/^\d{2}[A-Za-z]?$/);
+    fc.assert(fc.property(part, part, (number, second) => {
+      assert.equal(validatePlanNumber(`${number}-${second}`).valid, false);
+      assert.equal(validatePlanNumber(`${number}-${second}-items`).valid, true);
     }));
   });
 
