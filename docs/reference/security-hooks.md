@@ -19,6 +19,10 @@ The secret-read guard also applies these rules (#7978):
 - A second `xargs` behind an `xargs` takes the piped words as a shell does.
 - A printer span is a `$( )` or backtick span of `echo`, `printf`, `true` and `:`, in order. The guard reads it as the text that it prints.
 - The guard first checks the command as written. It then makes all checks on the text with the spans filled, inside the same work budget.
+- The guard fills the spans two times. The first fill follows the quotes, comments and heredocs of the command.
+- The second fill does not read the text before a span. It also fills a span in single quotes, in a comment or in a heredoc. Thus `cat '$(echo .env)'` is blocked, as `cat '.env'` is.
+- The second fill writes a printed text as an unquoted word. Thus the guard blocks some assignments, such as `export NOTE=$(echo update the .env docs)`.
+- The guard checks the second text when it is different from the first.
 - A command with a printer span can thus be `command-too-complex` at a smaller size than a plain command.
 - A printed text gets the verdict of the same text typed in its place, also in a message.
 - Thus `git commit -m "$(echo 'see config/.env')"` is blocked, as `git commit -m 'see config/.env'` is.
@@ -35,7 +39,6 @@ The guard does not follow these forms:
 - A span that goes through a heredoc of another program, such as `$(cat <<EOF … EOF)`.
 - A function substitution, `${ cmd; }`.
 - A name that only variables or escapes spell in a span that does not render.
-- The debugger start check on a script in single quotes, such as `bash -c 'claude --agent $(echo …)'`.
 - The decompressors that `rg -z` starts under an exemption.
 
 Git configuration and the commands Git and other launchers run get the same bounded shell analysis (#5045, #5492), also behind a shell keyword, a wrapper such as `noglob` or a subscripted assignment (#5779):
