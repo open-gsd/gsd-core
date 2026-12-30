@@ -317,7 +317,7 @@ function toHookResult(result, hookFile, reportNotStarted) {
   }
   const stdout = (result.stdout || "").trim();
   const hasStatus = typeof result.status === "number";
-  const timedOut = code === "ETIMEDOUT" || ((hasStatus || !err) && result.signal === "SIGTERM");
+  const timedOut = code === "ETIMEDOUT" || result.signal === "SIGTERM";
   const answer = { stdout, exitCode: hasStatus ? result.status : 0, timedOut };
   if (hasStatus && !(result.status === 0 && code === "ETIMEDOUT")) return answer;
   if (printsBlock(stdout)) return answer;
