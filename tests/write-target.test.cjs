@@ -20,6 +20,8 @@ function envOf(pathImpl, root, home, temp, more = {}) {
     resolve: (file) => pathImpl.resolve(file),
     hasPlanningMarker: () => false,
     holdsProject: () => false,
+    isFolder: () => true,
+    isTrackedLink: () => false,
     roots: [root],
     systemTempDirs: [],
     inUserTemp: () => false,
@@ -106,10 +108,13 @@ describe('#7875 decideWriteTarget', () => {
     check(envOf(path.posix, '/w/proj', '/home/u', '/home'), [['scratch', '/home/u/.zshenv', 'outside']]);
   });
 
-  test('a temp folder of the system counts when it holds the home folder, and beside TMPDIR', () => {
+  test('a temp folder of the system counts beside TMPDIR, and not for the files of a home folder below it', () => {
     const system = { systemTempDirs: ['/tmp'], inUserTemp: (file) => file.startsWith('/private/var/folders/a/b/T/') };
     check(envOf(path.posix, '/tmp/box/proj', '/tmp/box/proj', '/srv/scratch', system), [
-      ['scratch', 'out.md', 'ok'],
+      ['scratch', 'out.md', 'outside'],
+      ['scratch', '/tmp/box/proj/.claude/notes.txt', 'outside'],
+      ['scratch', '.planning/a.md', 'ok'],
+      ['document', 'CLAUDE.md', 'ok'],
       ['scratch', '/tmp/x', 'ok'],
       ['scratch', '/srv/scratch/x', 'ok'],
       ['scratch', '/private/var/folders/a/b/T/x', 'ok'],
@@ -129,6 +134,39 @@ describe('#7875 decideWriteTarget', () => {
       ['document', 'packages/app/CLAUDE.md', 'outside'],
     ]);
     check(envOf(path.posix, '/home', '/home/u', '/var/tmp/s'), [['markdown', 'notes.md', 'outside']]);
+    check(envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', { isFolder: () => false }), [
+      ['markdown', 'notes.md', 'outside'],
+      ['markdown', 'CLAUDE.md', 'ok'],
+    ]);
+  });
+
+  test('markdown takes the instruction file alone inside a configuration folder of a runtime', () => {
+    check(POSIX, [
+      ['markdown', '.claude/CLAUDE.md', 'ok'],
+      ['markdown', '.claude/notes.md', 'outside'],
+      ['markdown', '.codex/deep/notes.md', 'outside'],
+      ['markdown', '.github/notes.md', 'outside'],
+    ]);
+    // A checkout below .claude/worktrees is no configuration when it is the root of the call.
+    check(envOf(path.posix, '/w/proj/.claude/worktrees/w1', '/home/u', '/var/tmp/s'), [
+      ['markdown', 'notes.md', 'ok'],
+      ['markdown', '.claude/notes.md', 'outside'],
+    ]);
+  });
+
+  test('a linked planning folder that the project tracks is no store', () => {
+    const env = envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', {
+      resolve: (file) => file.replace(/^\/w\/proj\/\.planning(?=\/|$)/, '/w/store'),
+      hasPlanningMarker: () => true, isTrackedLink: () => true,
+    });
+    check(env, [['scratch', '.planning/a.md', 'linked_store']]);
+  });
+
+  test('a configuration folder of a project that leads out of it is none', () => {
+    const env = envOf(path.posix, '/w/proj', '/home/u', '/var/tmp/s', {
+      resolve: (file) => file.replace(/^\/w\/proj\/\.claude(?=\/|$)/, '/w/elsewhere'),
+    });
+    check(env, [['config-dir', '/w/proj/.claude', 'outside'], ['config-dir', '/home/u/.claude', 'ok']]);
   });
 
   test('a linked planning folder is a store only with a planning file and no project manifest', () => {

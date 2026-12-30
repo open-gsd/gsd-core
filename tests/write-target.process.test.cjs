@@ -5,8 +5,9 @@
  * from the caller refuses a place outside them, names `gsd_exec`, and writes nothing. `gsd_exec`
  * writes it. Each row runs a real process, because the launcher is chosen by the entry file.
  *
- * The temp folders of the system always count, so the home folder and the folder that no rule allows
- * are below the checkout, in `node_modules/.cache`.
+ * The temp folders of the system always count, so each folder of a row, the project included, is
+ * below the checkout of this repository, in `node_modules/.cache`. Only the rows of a home folder
+ * below a temp folder use one.
  */
 
 const { describe, test, after } = require('node:test');
@@ -20,6 +21,9 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runNode, runGit } = require('./helpers/process-seam.cjs');
 const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
+const { CAP_MARKER } = require('../gsd-core/bin/lib/capability-lifecycle.cjs');
+const { MILESTONE_LOCK_FILENAME } = require('../gsd-core/bin/lib/milestone-lock.cjs');
+const { capabilities: CAPABILITIES } = require('../gsd-core/bin/lib/capability-registry.cjs');
 
 const BIN = path.join(__dirname, '..', 'gsd-core', 'bin');
 const TOOLS = path.join(BIN, 'gsd-tools.cjs');
@@ -28,7 +32,11 @@ const POSIX_ONLY = process.platform === 'win32' ? 'symbolic links and sh scripts
 const BASE_SHA = 'a'.repeat(40);
 
 const dirs = [];
-after(() => { for (const dir of dirs) cleanup(dir); });
+const tempHomes = [];
+after(() => {
+  for (const dir of dirs) removeOutsideDir(dir);
+  for (const dir of tempHomes) cleanup(dir);
+});
 
 function write(file, content) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -38,9 +46,18 @@ function write(file, content) {
 
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
 
+const CACHE = path.join(__dirname, '..', 'node_modules', '.cache');
+
+/** Removes a folder that `createOutsideDir` made, and no other: `cleanup` takes only temp folders. */
+function removeOutsideDir(dir) {
+  assert.equal(path.dirname(dir), fs.realpathSync.native(CACHE), dir);
+  assert.ok(path.basename(dir).startsWith('gsd-write-target-'), dir);
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
 /** A folder that is in no temp folder of the system. */
 function createOutsideDir() {
-  const cache = path.join(__dirname, '..', 'node_modules', '.cache');
+  const cache = CACHE;
   fs.mkdirSync(cache, { recursive: true });
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(cache, 'gsd-write-target-')));
   for (const temp of ['/tmp', '/var/tmp', os.tmpdir()]) {
@@ -50,18 +67,21 @@ function createOutsideDir() {
   return dir;
 }
 
-/** A project, a home, a temp folder and a folder that no rule allows. */
+/**
+ * A project below the root of its checkout, a home, a temp folder and a folder that no rule allows.
+ * The checkout is the project's own, so that this repository is no root of a call.
+ */
 function sandbox() {
-  const base = fs.realpathSync.native(createTempDir('gsd-write-target-'));
-  const far = createOutsideDir();
-  dirs.push(base, far);
+  const base = createOutsideDir();
+  dirs.push(base);
   const at = (...parts) => path.join(base, ...parts);
-  const box = { base, at, cwd: at('proj'), home: path.join(far, 'home'), tmp: at('tmp'), outside: path.join(far, 'outside') };
+  const box = { base, at, checkout: at('checkout'), cwd: at('checkout', 'proj'), home: at('home'), tmp: at('tmp'), outside: at('outside') };
   for (const dir of [box.cwd, box.home, box.tmp, box.outside]) fs.mkdirSync(dir, { recursive: true });
-  write(at('proj', '.planning', 'config.json'), '{}');
-  write(at('proj', '.planning', 'PROJECT.md'), '# Project\n\nA test.\n');
-  write(at('proj', 'analysis.json'), JSON.stringify({ profile_version: '1.0', dimensions: {} }));
-  write(at('proj', 'in.md'), '# input\n');
+  git(box.checkout, ['init', '-q']);
+  write(path.join(box.cwd, '.planning', 'config.json'), '{}');
+  write(path.join(box.cwd, '.planning', 'PROJECT.md'), '# Project\n\nA test.\n');
+  write(path.join(box.cwd, 'analysis.json'), JSON.stringify({ profile_version: '1.0', dimensions: {} }));
+  write(path.join(box.cwd, 'in.md'), '# input\n');
   box.env = isolatedEnv({
     home: box.home,
     override: { GSD_HOME: box.home, TMPDIR: box.tmp, TMP: box.tmp, TEMP: box.tmp },
@@ -130,7 +150,11 @@ describe('#7875 a target outside the allowed places', () => {
 
   test('the = form of a flag is checked too, and --cwd does not open a dot file', () => {
     const box = sandbox();
-    assertRefused(run(box, ['generate-claude-md', `--output=${path.join(box.outside, 'x')}`]), '--output=');
+    assertRefused(run(box, ['effort', 'sync', `--config-dir=${box.outside}`, '--apply']), '--config-dir=');
+    assert.deepEqual(fs.readdirSync(box.outside), []);
+    // A verb without the = form answers with its own usage error and writes nothing.
+    assert.notEqual(run(box, ['generate-claude-md', `--output=${path.join(box.outside, 'x')}`]).exitCode, 0);
+    assert.equal(read(path.join(box.outside, 'x')), null);
     for (const root of [box.home, box.outside]) {
       assertRefused(run(box, ['--cwd', root, 'write-profile', '--input', path.join(box.cwd, 'analysis.json'), '--output', '.zshenv']), root);
       assert.equal(read(path.join(root, '.zshenv')), null);
@@ -161,6 +185,16 @@ describe('#7875 a target outside the allowed places', () => {
       assert.notEqual(result.exitCode, 0, args.join(' '));
       assert.ok(!result.stderr.includes('gsd_exec'), `${args.join(' ')}: ${result.stderr}`);
     }
+  });
+
+  test('a usage error of a verb is its own answer, with exit 2, and nothing is written', () => {
+    const box = sandbox();
+    const before = fs.readdirSync(box.cwd, { recursive: true }).sort();
+    const result = run(box, ['worktree', 'create', '--nope']);
+    assert.equal(result.exitCode, 2, `${result.stdout}\n${result.stderr}`);
+    assert.ok(`${result.stdout}${result.stderr}`.includes('"reason":"usage"'), `${result.stdout}\n${result.stderr}`);
+    assert.ok(!result.stderr.includes('gsd_exec'), result.stderr);
+    assert.deepEqual(fs.readdirSync(box.cwd, { recursive: true }).sort(), before);
   });
 
   test('effort sync, restore-custom-files, capability set and review-lane refuse a foreign folder', () => {
@@ -258,21 +292,37 @@ describe('#7875 a target outside the allowed places', () => {
   });
 
   test('the milestone claim of phase begin does not follow a link that leads out', { skip: POSIX_ONLY }, () => {
+    const claim = (box) => {
+      write(path.join(box.cwd, '.planning', 'STATE.md'), '# State\n\n**Status:** Planning\n**Current Phase:** 1\n**Total Plans in Phase:** 1\n');
+      write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: One\n');
+      return run(box, ['state', 'begin-phase', '--phase', '1', '--name', 'one', '--plans', '1']);
+    };
+    // Control: without the link, the call writes the claim.
+    const plain = sandbox();
+    const written = claim(plain);
+    assert.ok(fs.existsSync(path.join(plain.cwd, '.planning', MILESTONE_LOCK_FILENAME)), written.stdout + written.stderr);
+
     const box = sandbox();
     const target = write(path.join(box.outside, 'kept.txt'), 'kept\n');
-    write(path.join(box.cwd, '.planning', 'STATE.md'), '# State\n\n**Status:** Planning\n**Current Phase:** 1\n**Total Plans in Phase:** 1\n');
-    write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: One\n');
-    fs.symlinkSync(target, path.join(box.cwd, '.planning', '.milestone-lock.json'));
-    const result = run(box, ['state', 'begin-phase', '--phase', '1', '--name', 'one', '--plans', '1']);
+    fs.symlinkSync(target, path.join(box.cwd, '.planning', MILESTONE_LOCK_FILENAME));
+    const result = claim(box);
     assert.equal(read(target), 'kept\n', result.stdout + result.stderr);
   });
 
   test('a milestone archive makes no folder through a link that leads out', { skip: POSIX_ONLY }, () => {
+    const archive = (box) => {
+      write(path.join(box.cwd, '.planning', 'STATE.md'), '# State\n');
+      write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## Milestone v1.0\n');
+      return run(box, ['milestone', 'complete', 'v1.0', '--force', '--confirm']);
+    };
+    // Control: without the link, the call writes the archive.
+    const plain = sandbox();
+    const written = archive(plain);
+    assert.ok(fs.existsSync(path.join(plain.cwd, '.planning', 'milestones')), written.stdout + written.stderr);
+
     const box = sandbox();
-    write(path.join(box.cwd, '.planning', 'STATE.md'), '# State\n');
-    write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## Milestone v1.0\n');
     fs.symlinkSync(box.outside, path.join(box.cwd, '.planning', 'milestones'));
-    run(box, ['milestone', 'complete', 'v1.0', '--force', '--confirm']);
+    archive(box);
     assert.deepEqual(fs.readdirSync(box.outside), []);
   });
 
@@ -285,7 +335,7 @@ describe('#7875 a target outside the allowed places', () => {
     const target = write(path.join(box.outside, 'm.json'), '{"worktrees":[]}\n');
     fs.symlinkSync(target, path.join(box.cwd, '.planning', 'wave.json'));
     // The relative manifest is the handler's: below the project root, not below the calling folder.
-    write(path.join(box.cwd, '.planning', 'phases', 'x', '.planning', 'wave.json'), '{"worktrees":[]}\n');
+    fs.mkdirSync(path.join(box.cwd, '.planning', 'phases', 'x'), { recursive: true });
     assertRefused(run(box, ['worktree', 'create', '--manifest', '.planning/wave.json', '--agent-id', 'a1', '--path',
       path.join(box.cwd, '.claude', 'worktrees', 'a1'), '--branch', 'worktree-agent-a1', '--base', head, '--root', box.cwd],
     TOOLS, path.join(box.cwd, '.planning', 'phases', 'x')), 'manifest');
@@ -315,17 +365,27 @@ describe('#7875 the check resolves the path that the handler writes', () => {
   const tree = 'zz/.claude/hooks/wt';
   const project = (box) => box.cwd;
   const started = (box, cwd) => cwd;
+  const checkout = (box) => box.checkout;
+  // `writes`: these two run `gsd_exec` in cheap state, to show that it writes the checked place. The
+  // other rows prove only which path the check names.
   const RESOLVED = [
-    { covers: ['restore-custom-files config-dir'], base: started, call: () => ['restore-custom-files', '--config-dir', rel, '--apply'] },
+    {
+      covers: ['restore-custom-files config-dir'], base: started, call: () => ['restore-custom-files', '--config-dir', rel, '--apply'],
+      writes: { seed: ['gsd-user-files-backup', 'note.md'], file: ['note.md'] },
+    },
     { covers: ['effort.sync config-dir'], base: started, call: () => ['effort', 'sync', '--config-dir', rel, '--apply'] },
     { covers: ['review-lane.dispatch-step run-dir'], base: started, call: () => ['review-lane', 'dispatch-step', '--run-dir', rel] },
     { covers: ['review-lane.invoke run-dir'], base: started, call: () => ['review-lane', 'invoke', '--slug', 'codex', '--run-dir', rel] },
-    { covers: ['from-gsd2 path'], base: project, call: () => ['from-gsd2', '--path', rel] },
+    {
+      covers: ['from-gsd2 path'], base: project, call: () => ['from-gsd2', '--path', rel],
+      writes: { seed: ['.gsd', 'PROJECT.md'], file: ['.planning', 'PROJECT.md'] },
+    },
     { covers: ['capability.set config-dir'], base: started, call: () => ['capability', 'set', 'x', '--on', '--config-dir', rel] },
     { covers: ['capability.disable config-dir'], base: started, call: () => ['capability', 'disable', 'x', '--config-dir', rel] },
     { covers: ['capability.enable config-dir'], base: started, call: () => ['capability', 'enable', 'x', '--config-dir', rel] },
-    { covers: ['worktree.create path'], base: project, target: tree, call: (box) => ['worktree', 'create', '--manifest', box.at('tmp', 'm.json'), '--path', tree, '--root', box.cwd, ...fields] },
-    { covers: ['worktree.create manifest'], base: project, call: (box) => ['worktree', 'create', '--manifest', rel, '--path', box.at('t'), '--root', box.cwd, ...fields] },
+    // A relative worktree path is below the root of the checkout, which the project is below.
+    { covers: ['worktree.create path'], base: checkout, target: tree, call: (box) => ['worktree', 'create', '--manifest', box.at('tmp', 'm.json'), '--path', tree, '--root', box.cwd, ...fields] },
+    { covers: ['worktree.create manifest'], base: project, call: (box) => ['worktree', 'create', '--manifest', rel, '--path', box.at('tmp', 't'), '--root', box.cwd, ...fields] },
     { covers: ['worktree.worker-complete path'], base: project, target: tree, call: () => ['worktree', 'worker-complete', '--path', tree, '--exit-code', '0'] },
   ];
 
@@ -339,16 +399,21 @@ describe('#7875 the check resolves the path that the handler writes', () => {
 
   for (const [from, at] of FROM) {
     for (const row of RESOLVED) {
-      test(`${row.covers[0]}, ${from}: the refusal names the handler's path`, () => {
+      test(`${row.covers[0]}, ${from}: the refusal names the handler's path${row.writes ? ' and gsd_exec writes there' : ''}`, () => {
         const box = sandbox();
-        // A relative worktree path is below the root of the checkout.
-        git(box.cwd, ['init', '-q']);
         fs.mkdirSync(path.join(box.cwd, '.planning', 'phases', 'x'), { recursive: true });
         const { args, cwd } = at(box);
         const refused = run(box, [...args, ...row.call(box)], TOOLS, cwd);
         assertRefused(refused, row.covers[0]);
         const expected = path.join(row.base(box, cwd), row.target ?? rel);
         assert.ok(refused.stderr.includes(`(full path ${expected})`), `${expected}: ${refused.stderr}`);
+        if (!row.writes) return;
+        write(path.join(expected, ...row.writes.seed), '# seed\n');
+        const file = path.join(expected, ...row.writes.file);
+        assert.equal(read(file), null);
+        const result = run(box, [...args, ...row.call(box)], EXEC, cwd);
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.notEqual(read(file), null, `gsd_exec did not write ${file}: ${result.stdout}`);
       });
     }
   }
@@ -374,6 +439,7 @@ describe('#7875 the check resolves the path that the handler writes', () => {
         const file = row.file ? row.file(checked[1]) : checked[1];
         const before = read(file);
 
+        fs.mkdirSync(path.dirname(file), { recursive: true });
         const result = run(box, call, EXEC, cwd);
         assert.equal(result.exitCode, 0, result.stderr);
         assert.notEqual(read(file), before, `gsd_exec did not write ${file}`);
@@ -409,7 +475,8 @@ describe('#7875 a target that the config names', () => {
     const box = sandbox();
     write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: One\n');
     fs.mkdirSync(path.join(box.cwd, '.planning', 'phases', '01-one'), { recursive: true });
-    const result = run(box, ['template', 'fill', 'summary', '--phase', '1', '--plan', '../../../../../outside/x']);
+    const plan = path.relative(path.join(box.cwd, '.planning', 'phases', '01-one'), path.join(box.outside, 'x'));
+    const result = run(box, ['template', 'fill', 'summary', '--phase', '1', '--plan', plan.split(path.sep).join('/')]);
     assert.notEqual(result.exitCode, 0, result.stdout);
     assert.deepEqual(fs.readdirSync(box.outside), []);
   });
@@ -504,5 +571,158 @@ describe('#7875 git under gsd_run', () => {
     const result = run(box, ['commit', 'm', '--files', 'f.txt'], TOOLS, box.at('of-bare'));
     assert.equal(result.exitCode, 0, result.stderr);
     assert.equal(git(box.at('of-bare'), ['log', '-1', '--format=%s']), 'm');
+  });
+});
+
+const markdown = (out) => ['generate-claude-md', '--output', out];
+
+describe('#7875 a markdown file is written in a project alone', () => {
+  for (const [name, parts] of [['a runtime configuration folder of the home', ['.claude']], ['a folder of the home without planning', ['Documents']]]) {
+    test(`--cwd in ${name} opens no .md file`, () => {
+      const box = sandbox();
+      const root = path.join(box.home, ...parts);
+      fs.mkdirSync(root, { recursive: true });
+      assertRefused(run(box, ['--cwd', root, ...markdown('notes.md')]), name);
+      assert.equal(read(path.join(root, 'notes.md')), null);
+      // Control: the same call in a project writes.
+      assertRan(box, markdown('notes.md'));
+    });
+  }
+
+  test('a runtime configuration folder of a project takes its instruction file and no other', () => {
+    const box = sandbox();
+    for (const file of ['.claude/notes.md', '.codex/notes.md', '.claude/worktrees/w1/notes.md']) {
+      assertRefused(run(box, markdown(file)), file);
+      assert.equal(read(path.join(box.cwd, ...file.split('/'))), null);
+    }
+    assertRan(box, markdown('.claude/CLAUDE.md'));
+    assertRan(box, markdown('docs/notes.md'));
+  });
+
+  test('a worktree below .claude/worktrees that is the root of the call takes a .md file', () => {
+    const box = sandbox();
+    const tree = path.join(box.cwd, '.claude', 'worktrees', 'w1');
+    write(path.join(tree, '.planning', 'config.json'), '{}');
+    assertRan(box, ['--cwd', tree, ...markdown('notes.md')]);
+    assert.ok(fs.existsSync(path.join(tree, 'notes.md')));
+  });
+});
+
+describe('#7875 a committed link in a configuration folder', () => {
+  const [capability] = Object.entries(CAPABILITIES).find(([, c]) => (c.skills ?? []).length > 0);
+  const off = (box) => ['capability', 'set', capability, '--off', '--runtime', 'claude', '--config-dir', path.join(box.cwd, '.claude')];
+  const exists = (...parts) => fs.existsSync(path.join(...parts));
+
+  test('control: without a link, capability set writes the skills of the folder', () => {
+    const box = sandbox();
+    assertRan(box, off(box));
+    assert.ok(exists(box.cwd, '.claude', 'skills'));
+  });
+
+  for (const link of [['.claude', 'skills'], ['.claude', 'agents'], ['.claude']]) {
+    test(`a link at ${link.join('/')} that leads out is refused`, { skip: POSIX_ONLY }, () => {
+      const box = sandbox();
+      write(path.join(box.outside, 'gsd-kept.md'), 'kept\n');
+      fs.mkdirSync(path.dirname(path.join(box.cwd, ...link)), { recursive: true });
+      fs.symlinkSync(box.outside, path.join(box.cwd, ...link));
+      const result = run(box, off(box));
+      assert.notEqual(result.exitCode, 0, result.stdout);
+      assert.ok(result.stderr.includes('gsd_exec'), result.stderr);
+      assert.deepEqual(fs.readdirSync(box.outside), ['gsd-kept.md']);
+      // gsd_exec is as today: it follows the link.
+      assertRan(box, off(box), EXEC);
+      assert.ok(fs.readdirSync(box.outside).length > 1);
+    });
+  }
+});
+
+describe('#7875 a linked planning folder that git tracks', () => {
+  function linked() {
+    const box = sandbox();
+    const store = path.join(box.outside, 'store');
+    fs.cpSync(path.join(box.cwd, '.planning'), store, { recursive: true });
+    fs.rmSync(path.join(box.cwd, '.planning'), { recursive: true });
+    fs.symlinkSync(store, path.join(box.cwd, '.planning'));
+    return { box, store };
+  }
+  const profile = ['write-profile', '--input', 'analysis.json', '--output', '.planning/profile.md'];
+
+  test('is refused, and the message names the command that ends the tracking', { skip: POSIX_ONLY }, () => {
+    const { box, store } = linked();
+    git(box.cwd, ['add', '.planning']);
+    const result = run(box, profile);
+    assertRefused(result, 'tracked link');
+    assert.ok(result.stderr.includes('git rm --cached .planning'), result.stderr);
+    assert.equal(read(path.join(store, 'profile.md')), null);
+  });
+
+  test('is written when git does not track the link', { skip: POSIX_ONLY }, () => {
+    const { box, store } = linked();
+    assertRan(box, profile);
+    assert.ok(fs.existsSync(path.join(store, 'profile.md')));
+  });
+});
+
+describe('#7875 a home folder below a temp folder of the system', () => {
+  test('is no temp folder for its own files', () => {
+    const box = sandbox();
+    const home = fs.realpathSync.native(createTempDir('gsd-write-target-home-'));
+    tempHomes.push(home);
+    box.env = { ...box.env, HOME: home, USERPROFILE: home };
+    const write_ = (out) => ['write-profile', '--input', 'analysis.json', '--output', out];
+    for (const file of ['.zshenv', '.claude/notes.txt']) {
+      const target = path.join(home, ...file.split('/'));
+      assertRefused(run(box, write_(target)), file);
+      assert.equal(read(target), null);
+    }
+    assertRan(box, write_(path.join(box.tmp, 'out.md')));
+  });
+});
+
+describe('#7875 capability remove', () => {
+  const ledger = (box, files, sharedEdits = []) => write(path.join(box.cwd, '.gsd-capabilities.json'), JSON.stringify({
+    version: '1', updatedAt: '2026-01-01T00:00:00.000Z',
+    entries: { x: { id: 'x', version: '1.0.0', source: 'planted', integrity: '', files, sharedEdits } },
+  }));
+  const remove = ['capability', 'remove', 'x', '--scope', 'project'];
+
+  for (const foreign of ['src', '.git']) {
+    test(`a ledger that names ${foreign} is refused, and nothing is deleted`, () => {
+      const box = sandbox();
+      git(box.cwd, ['init', '-q']);
+      write(path.join(box.cwd, 'src', 'a.js'), 'x\n');
+      const file = ledger(box, ['.gsd/capabilities/x', foreign]);
+      const before = read(file);
+      write(path.join(box.cwd, '.gsd', 'capabilities', 'x', 'capability.json'), '{}');
+      for (const entry of [TOOLS, EXEC]) {
+        const result = run(box, remove, entry);
+        assert.notEqual(result.exitCode, 0, result.stdout);
+      }
+      assert.ok(fs.existsSync(path.join(box.cwd, foreign)));
+      assert.ok(fs.existsSync(path.join(box.cwd, '.gsd', 'capabilities', 'x')));
+      assert.equal(read(file), before);
+    });
+  }
+
+  test('control: the folder of the capability is removed', () => {
+    const box = sandbox();
+    ledger(box, ['.gsd/capabilities/x']);
+    write(path.join(box.cwd, '.gsd', 'capabilities', 'x', 'capability.json'), '{}');
+    assertRan(box, remove);
+    assert.ok(!fs.existsSync(path.join(box.cwd, '.gsd', 'capabilities', 'x')));
+  });
+
+  test('a remove that changes a Claude settings file is refused by gsd_run and done by gsd_exec', () => {
+    const box = sandbox();
+    const settings = write(path.join(box.cwd, '.claude', 'settings.json'),
+      JSON.stringify({ hooks: { PostToolUse: [{ [CAP_MARKER]: 'x', hooks: [] }] } }));
+    const before = read(settings);
+    ledger(box, ['.gsd/capabilities/x'], [{ file: '.claude/settings.json', marker: 'x' }]);
+    write(path.join(box.cwd, '.gsd', 'capabilities', 'x', 'capability.json'), '{}');
+    assertRefused(run(box, remove), 'settings');
+    assert.equal(read(settings), before);
+    assert.ok(fs.existsSync(path.join(box.cwd, '.gsd', 'capabilities', 'x')));
+    assertRan(box, remove, EXEC);
+    assert.ok(!read(settings).includes(CAP_MARKER));
   });
 });
