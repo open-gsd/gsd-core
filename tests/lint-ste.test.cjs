@@ -374,6 +374,7 @@ describe('lint-ste #7903: the section 8 word count', () => {
       ['Use 5 % of it.', 4],
       ['Heat it to 20 °C now.', 5],
       ['Read part No. 1 now.', 4],
+      ['Read the U.S. rules now.', 5],
       ['Show "the file is done" to the user.', 5],
       ['Show “the file is done” to the user.', 5],
       ['Run `npm run lint:ci` first.', 3],
@@ -683,6 +684,38 @@ describe('lint-ste #7903: containers', () => {
 
   test('a token that ends in punctuation is not an include', () => {
     assert.deepEqual(rules(['Install', '@opengsd/gsd-core;']), ['2:ste/no-semicolon']);
+  });
+
+  test('a list item stays open after a blockquote inside it', () => {
+    const found5 = ['5:ste/unapproved-word'];
+    assert.deepEqual(rules(['- Item.', '  > Note.', '', '    We utilize it.']), ['4:ste/unapproved-word']);
+    assert.deepEqual(rules(['- Item.', '  - Sub.', '    > Note.', '', '      We utilize it.']), found5);
+    assert.deepEqual(rules(['- Item.', '  > Note.', '  - Sub.', '', '      We utilize it.']), found5);
+    assert.deepEqual(rules(['10. Step.', '    > Note.', '', '        We utilize it.']), ['4:ste/unapproved-word']);
+  });
+
+  test('a blockquote at the margin closes the list before it', () => {
+    assert.deepEqual(rules(['- Item.', '', '> Quote.', '', '    a; b']), []);
+  });
+
+  test('a lazy line keeps the quote of its paragraph', () => {
+    assert.deepEqual(rules(['> A', 'lazy', '>     We utilize it.']), ['3:ste/unapproved-word']);
+  });
+
+  test('a number after #, an autolink and an inline tag do not close a list item', () => {
+    for (const line of ['#123', '<https://example.com> end.', '<b>bold</b> end.']) {
+      assert.deepEqual(rules(['- Item.', '', '  Text', line, '', '    We utilize it.']), ['6:ste/unapproved-word'], line);
+    }
+  });
+
+  test('a backtick after a backslash does not open a code span', () => {
+    assert.deepEqual(rules(['Write \\` then a; b and `code`.']), ['1:ste/no-semicolon']);
+  });
+
+  test('a name in the diff that is not valid UTF-8 is a usage error', () => {
+    const name = '"b/a\\377.md"';
+    const diff = [`diff --git ${name} ${name}`, `+++ ${name}`, '@@ -0,0 +1 @@', '+x'].join('\n');
+    assert.throws(() => parseDiffAddedLines(diff), { code: 2, message: /not valid UTF-8: a\uFFFD\.md/ });
   });
 
   test('a path from the diff keeps its backslashes', { skip: process.platform === 'win32' }, (t) => {
