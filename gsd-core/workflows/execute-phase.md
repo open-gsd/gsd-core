@@ -867,13 +867,13 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    PROGRESS, not total runtime. Before treating an executor as stalled — and before sending it
    any message — read and execute `execute-phase/steps/executor-progress-policy.md`.
 
-5. **Post-wave hook validation (parallel mode only):** Hooks run on every executor commit by default (#2924); this post-wave run only fires when `workflow.worktree_skip_hooks=true` opted out of per-commit hooks:
+5. **Post-wave hook validation (parallel mode only):** Executor commits run hooks by default (#2924). This is only for `workflow.worktree_skip_hooks=true`:
    ```bash
    : "${GSD_WS?}"
    command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
    SKIP_HOOKS=$(gsd_run query config-get workflow.worktree_skip_hooks --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
    if [ "$SKIP_HOOKS" = "true" ]; then
-     # Stash uncommitted changes under a named ref so we always pop (bare `git stash` strands them on hook/script failure). #3542: `refs/stash` is shared across worktrees, so this helper runs ONLY in the orchestrator's main checkout after all wave worktrees have been merged + removed; executors are forbidden from running any `git stash` subcommand (see `<destructive_git_prohibition>` in `agents/gsd-executor.md`).
+     # Named stash, so a failed hook strands nothing. #3542: `refs/stash` is shared across worktrees: run this ONLY in the main checkout, after all wave worktrees are merged and removed. Executors never run `git stash`.
      STASHED=false
      if (! git diff --quiet || ! git diff --cached --quiet) && git stash push -u -m "gsd-post-wave-hook-$$" >/dev/null 2>&1; then STASHED=true; fi
      git hook run pre-commit 2>&1 || echo "⚠ Pre-commit hooks failed — review before continuing"
@@ -884,13 +884,13 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
 5.5. **Worktree cleanup (when `isolation="worktree"` was used):**
 
-   **Standard wave contract:** Each wave's worktrees merge to main via the templated path below before the next wave's worktrees fork. The cleanup loop runs once per wave at the end of the wave lifecycle. Worktrees created in wave N must be fully removed before wave N+1 forks new ones.
+   **Standard wave contract:** Each wave's worktrees merge to main and are removed via the templated path below before the next wave's worktrees fork. The cleanup loop runs once at the end of each wave.
 
-   **Cross-wave dependency deviation (supported execution mode):** Custom inter-worktree merges (cross-wave plan dependencies) do NOT re-enter the cleanup loop below, leaving `worktree-agent-*` directories. Use the **cleanup-tail snippet** below to remove them after such a deviation.
+   **Cross-wave dependency deviation (supported execution mode):** Custom inter-worktree merges (cross-wave plan dependencies) do NOT re-enter the cleanup loop below, leaving `worktree-agent-*` directories. Then remove them with the **cleanup-tail snippet** below.
 
-   When executor agents ran in worktree isolation, their commits land on temporary branches in separate working trees. After the wave completes, merge these changes back and clean up:
+   After the wave completes, merge the temporary branches of the executors back and clean up:
 
-   **Manifest source of truth (#3384):** Cleanup consumes the `WAVE_WORKTREE_MANIFEST` created and populated during executor dispatch in step 3. Do not recreate or truncate it here.
+   **Manifest source of truth (#3384):** Cleanup consumes the `WAVE_WORKTREE_MANIFEST` that step 3 created and populated. Do not recreate or truncate it here.
 
    Prefer the bounded helper, which validates branch identity, expected base, deletion
    diffs, merge result, and worktree removal before deleting the temporary branch.
