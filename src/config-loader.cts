@@ -1727,11 +1727,21 @@ function loadConfig(ctx: ProjectContext, options: Record<string, unknown> = {}):
   return loadConfigResolved(ctx, options).config;
 }
 
+/**
+ * #7971: the configuration with no user settings: the built-in defaults and each declared default,
+ * `options.stagedCapability` included. A resolution with no config file gives the same.
+ */
+function loadDeclaredDefaults(ctx: ProjectContext, options: Record<string, unknown> = {}): Record<string, unknown> {
+  requireProjectContext(ctx, 'loadDeclaredDefaults');
+  return _applyFederatedOverlay(CONFIG_DEFAULTS, {}, ctx, options['stagedCapability']);
+}
+
 export = {
   BLOCKED_SECTION_PROJECTIONS,
   BARRIER_FAIL_SAFE_PROJECTIONS,
   loadConfig,
   loadConfigResolved,
+  loadDeclaredDefaults,
   CONFIG_REASON,
   CONFIG_MAX_BYTES,
   readConfigFileBounded,

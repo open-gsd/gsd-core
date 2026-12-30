@@ -265,6 +265,21 @@ export function normalizeHost(raw: string): string {
   return `${scheme}//${host}${port ? `:${port}` : ''}${pathPart}`;
 }
 
+/** #7971: the note that the consent text shows with a host that `normalizeHost` shortens. */
+export const USERINFO_REMOVED_NOTE = 'the user name and password in the configured URL are not shown';
+
+/** #7971: true when `normalizeHost` removes a user name or password from `raw`. */
+export function hasUserInfo(raw: string): boolean {
+  const trimmed = String(raw ?? '').trim();
+  try {
+    const u = new URL(trimmed);
+    if (u.hostname) return !!(u.username || u.password);
+  } catch {
+    // Text that is not a URL: `verbatimHost` removes all up to its last `@`.
+  }
+  return trimmed.includes('@');
+}
+
 /** Text that is not a URL: as it is, without all up to its last `@` and without trailing slashes. */
 function verbatimHost(text: string): string {
   return text.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[\s\S]*@/i, '$1').replace(/\/+$/, '');

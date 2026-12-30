@@ -119,8 +119,10 @@ What is disclosed depends on how the lane is reached:
   and its updates show the host that the project configuration gives. This
   includes a key that only the new capability declares, and the default of that
   key. GSD does not show or store a user name and password. If GSD finds no value,
-  the text says that the host is unresolved, and shows the fallback of the
-  capability on its own line. A global install does not show a host of one folder,
+  the text says that the host is unresolved. One line shows the fallback that a
+  run uses, and says where it comes from: the default of the key, or
+  `defaultHost`. The configuration loader of a run gives the default of the key. A
+  global install does not show a host of one folder,
   because each project sets the host. The text also shows the full URL of the
   request. A request path must start with one `/`, which no `/` or `\` can
   follow. The path `/` is permitted. The validator and the run refuse another
@@ -269,13 +271,19 @@ not stop a task content resolver. It runs for each task that names its tracker.
 The same rule applies to each config key that a reviewer lane names. These keys
 are `hostConfigKey`, the `hostConfigKey` of its probe, `modelConfigKey`,
 `timeoutConfigKey`, `effortConfigKey`, `contextWindowConfigKey` and
-`promptBudgetKey`. The declared default of a host key is the fallback host, before
+`promptBudgetKey`. The default of a host key is the fallback host, before
 `defaultHost`.
+
+A lane can name a key that has no `config` entry in this manifest. Another
+capability can declare a default for that key. That default is not part of this
+consent. The summary marks such a host key with `not declared by this
+capability`.
 
 Declared names can overlap, for example `a.run` and `a.run.sub`. The entry of one
 name then changes the value of the other. Thus the consent also covers each entry
-whose name is a dotted prefix of a named key, or starts with that key. It covers
-the declared order of these names.
+whose name is a dotted prefix of a named key, or starts with that key. It also
+covers each entry that overlaps a covered entry in this way. It covers the
+declared order of these names.
 
 A `config` entry that no such name covers is not part of this consent. A value
 that you set in `config.json` is also not part of it. A `when` can name a key that

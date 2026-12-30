@@ -212,10 +212,12 @@ interface McpServerSurface {
  * MUST NOT throw is not required of the caller — `collectReviewerLaneSurfaces` treats any thrown
  * error or non-string/empty host as "could not resolve" and falls back to the marker. The object form
  * adds a `note` that the consent text shows below the destination, and `notUrl` for text that is not
- * a URL, which never gets the `[local]` tag (#7971).
+ * a URL, which never gets the `[local]` tag (#7971). `keyDefault` is what the key gives a run when
+ * the user sets nothing, or '' when a run then uses `defaultHost`. This module does not read a
+ * configuration: with no answer it shows `defaultHost` and no URL.
  */
-type ReviewerHostResolver =
-  (hostConfigKey: string) => string | { host: string; note?: string; noteCode?: string; notUrl?: boolean } | undefined;
+type ReviewerHostResolver = (hostConfigKey: string) =>
+  string | { host: string; keyDefault?: string; note?: string; noteCode?: string; notUrl?: boolean } | undefined;
 
 /**
  * ADR-2782 D5 (#2796): the reviewer-lane executable surface. A capability manifest carries AT MOST
@@ -253,6 +255,9 @@ interface ReviewerLaneSurface {
   hostNote?: string;
   /** #7971: the code of `hostNote`, so that a caller does not read its text. */
   hostNoteCode?: string;
+  /** #7971: the resolver answered for the invoke host, and its `keyDefault`. Excluded from the signature. */
+  hostAnswered?: boolean;
+  keyDefault?: string;
   /** #7971: the declared entry of each config key that the lane names. Absent when there is none. */
   declaredConfig?: DeclaredConfig;
   /** #7971: openai-http: the path the run appends to the host. The signature has it in `residualInvoke`. */
@@ -384,7 +389,7 @@ interface SurfaceRow {
   surface: 'gate' | 'resolver' | 'lane';
   item: number;
   field: 'point' | 'when' | 'command' | 'blocking' | 'onError' | 'runsWhen' | 'related' | 'timeout'
-    | 'other' | 'trackerPrefix' | 'binary' | 'args' | 'activationKey' | 'setting';
+    | 'other' | 'trackerPrefix' | 'binary' | 'args' | 'activationKey' | 'setting' | 'undeclared';
   /** The value as declared. For a config key: its declared default. */
   value: unknown;
   /** The config key, or the name of another field. */
@@ -799,6 +804,8 @@ interface ShownHost {
   resolvedHost: string;
   hostNote?: string;
   hostNoteCode?: string;
+  hostAnswered?: boolean;
+  keyDefault?: string;
   isLocalDestination: boolean;
 }
 
@@ -815,10 +822,13 @@ function showHost(key: string, resolveHost?: ReviewerHostResolver): ShownHost {
   const resolvedHost = typeof resolved === 'string' && resolved ? resolved : UNRESOLVED_HOST_MARKER;
   const hostNote = asString(detail?.note);
   const hostNoteCode = asString(detail?.noteCode);
+  const keyDefault = asString(detail?.keyDefault);
   return {
     resolvedHost,
     ...(hostNote ? { hostNote } : {}),
     ...(hostNoteCode ? { hostNoteCode } : {}),
+    ...(answer === undefined ? {} : { hostAnswered: true }),
+    ...(keyDefault ? { keyDefault } : {}),
     isLocalDestination:
       resolvedHost !== UNRESOLVED_HOST_MARKER && detail?.notUrl !== true && isLocalHostValue(resolvedHost),
   };
@@ -978,6 +988,8 @@ function collectReviewerLaneSurfaces(
       resolvedHost,
       ...(hostNote ? { hostNote } : {}),
       ...(invokeHost?.hostNoteCode ? { hostNoteCode: invokeHost.hostNoteCode } : {}),
+      ...(invokeHost?.hostAnswered ? { hostAnswered: true } : {}),
+      ...(invokeHost?.keyDefault ? { keyDefault: invokeHost.keyDefault } : {}),
       ...(Object.keys(declaredConfig.config).length > 0 ? { declaredConfig } : {}),
       ...(hasHttpShape ? { requestPath: asString(invoke['path']) || laneMod.DEFAULT_REQUEST_PATH } : {}),
       ...(probeKind === 'http-reachable' ? { probePath: asString((probeRaw as Record<string, unknown>)['path']) } : {}),
@@ -1171,10 +1183,27 @@ function isDottedPrefix(a: string, b: string): boolean {
 }
 
 /**
+ * The names of `declared` that `keys` holds or that overlap one of them, and each name that overlaps
+ * a name already found, in the order of `declared`.
+ */
+function overlapClosure(declared: string[], keys: string[]): string[] {
+  const found = new Set<string>();
+  let search = keys;
+  while (search.length > 0) {
+    search = declared.filter(
+      (name) => !found.has(name) && search.some((key) => name === key || isDottedPrefix(name, key)),
+    );
+    for (const name of search) found.add(name);
+  }
+  return declared.filter((name) => found.has(name));
+}
+
+/**
  * #7971: the declared `config` entry of each key that `names` holds, for a gate, a resolver and a
  * lane. The config loader writes each declared default into one tree, so an entry whose name is a
  * dotted prefix of a named key, or has a named key as its dotted prefix, also changes the value that
- * the run reads. Such an entry is taken too, and the declared order of names that overlap is kept.
+ * the run reads. Such an entry is taken too, with each name that overlaps it, and the declared order
+ * of names that overlap is kept.
  */
 function collectDeclaredConfig(manifest: CapabilityManifest, names: unknown[]): DeclaredConfig {
   return safeCollect<DeclaredConfig>(() => {
@@ -1182,9 +1211,7 @@ function collectDeclaredConfig(manifest: CapabilityManifest, names: unknown[]): 
     const config: Record<string, unknown> = {};
     if (typeof declared !== 'object' || declared === null) return { config };
     const keys = names.filter((n): n is string => typeof n === 'string' && n !== '');
-    const taken = Object.keys(declared).filter(
-      (name) => name !== '__proto__' && keys.some((key) => name === key || isDottedPrefix(name, key)),
-    );
+    const taken = overlapClosure(Object.keys(declared).filter((name) => name !== '__proto__'), keys);
     for (const name of taken) config[name] = declared[name];
     const order = taken.filter((name) => taken.some((other) => isDottedPrefix(name, other)));
     return order.length > 0 ? { config, order } : { config };
@@ -1873,10 +1900,8 @@ function disclosureRows(disclosure: Disclosure): SurfaceRow[] {
   // The entries that have no line of their own, but overlap a key that the surface names.
   const related = (add: ReturnType<typeof adder>, keys: unknown[]): void => {
     const named = keys.filter((k): k is string => typeof k === 'string' && k !== '');
-    for (const name of Object.keys(activation?.config || {})) {
-      if (!named.includes(name) && named.some((key) => isDottedPrefix(name, key))) {
-        add('related', declaredDefault(activation, name), { name });
-      }
+    for (const name of overlapClosure(Object.keys(activation?.config || {}), named)) {
+      if (!named.includes(name)) add('related', declaredDefault(activation, name), { name });
     }
   };
   const others = (add: ReturnType<typeof adder>, fields: Record<string, unknown> | undefined, prefix = ''): void => {
@@ -1915,6 +1940,13 @@ function disclosureRows(disclosure: Disclosure): SurfaceRow[] {
   });
   (disclosure.reviewerLanes || []).forEach((l, item) => {
     const add = adder('lane', item);
+    // A host key with no declared entry here: its default, if it has one, is from another capability.
+    const hostKeys = [l.requestPath === undefined ? '' : l.hostConfigKey, l.probeDestination?.hostConfigKey];
+    for (const name of new Set(hostKeys)) {
+      if (name && !Object.prototype.hasOwnProperty.call(l.declaredConfig?.config || {}, name)) {
+        add('undeclared', undefined, { name });
+      }
+    }
     for (const name of Object.keys(l.declaredConfig?.config || {})) {
       add('setting', declaredDefault(l.declaredConfig, name), { name });
     }
@@ -1933,6 +1965,7 @@ function renderSurfaceRow(r: SurfaceRow): string {
     }
     case 'related': return `        related setting: ${key()} (default: ${value()})`;
     case 'setting': return `        setting: ${key()} (default: ${value()})`;
+    case 'undeclared': return `        setting: ${key()} (not declared by this capability)`;
     case 'activationKey': return `        activationKey: ${key()} (default: ${value()})`;
     case 'timeout': return `        ${r.unit === 'milliseconds' ? 'timeoutMs' : 'timeout'}: ${value()} ${r.unit}`;
     case 'other': return `        other field ${renderArgumentText(r.name)}: ${renderArgumentText(r.value)}`;
@@ -2236,6 +2269,12 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       // understating the disclosure precisely when it matters. Disclosure runs
       // BEFORE validation, so a non-canonical transport does reach this code.
       const slug = l.slug ? renderValueForPrompt(l.slug) : '(slug?)';
+      // #7971: one note for the lane when a shown host had a user name or password.
+      const laneStart = lines.length;
+      const noteRemovedUserInfo = (host: string): void => {
+        const note = `        ${laneMod.USERINFO_REMOVED_NOTE}`;
+        if (laneMod.hasUserInfo(host) && !lines.includes(note, laneStart)) lines.push(note);
+      };
       if (l.transport === 'openai-http' || (!l.binary && l.hostConfigKey)) {
         const localTag = l.isLocalDestination ? ' [local]' : '';
         const hostConfigKey = l.hostConfigKey ? renderValueForPrompt(l.hostConfigKey) : '(hostConfigKey?)';
@@ -2247,16 +2286,21 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         // shipping the egress payload classes below to an address the manifest chose. That is the
         // understating-the-disclosure failure the branch test one comment up already refuses.
         // Escaped like every other rendered value (#3248): it is manifest-supplied by the same route.
-        if (l.defaultHost) {
-          lines.push(`        fallback destination declared by this capability: ${renderExactText(l.defaultHost)}`);
+        // #7971: the one fallback of the lane. The resolver gives the default of the key, by the
+        // rules of a run. This module does not read a configuration.
+        const effective = l.keyDefault || l.defaultHost;
+        if (effective) {
+          const [label, from] = l.keyDefault
+            ? ['fallback destination', 'the default of the key']
+            : ['fallback destination declared by this capability', 'defaultHost'];
+          lines.push(`        ${label}: ${renderExactText(laneMod.normalizeHost(effective))} (${from})`);
+          noteRemovedUserInfo(effective);
         }
-        // #7971: the URL the run sends to, built by the same function.
+        // #7971: the URL the run sends to, built by the same function. With no answer from a
+        // resolver, a URL can be wrong, so none is shown.
         const path = l.requestPath || laneMod.DEFAULT_REQUEST_PATH;
-        // #7971: with no configured value, a run reads the declared default of the key before
-        // `defaultHost`.
-        const entryDefault = declaredDefault(l.declaredConfig, l.hostConfigKey);
-        const fallback = typeof entryDefault === 'string' && entryDefault ? entryDefault : l.defaultHost;
-        const url =(host: string): string | null => laneMod.requestUrl(laneMod.normalizeHost(host), path);
+        const fallback = l.hostAnswered ? effective : '';
+        const url = (host: string): string | null => laneMod.requestUrl(laneMod.normalizeHost(host), path);
         if (!laneMod.isRequestPath(path)) {
           lines.push(`        request path (the run refuses it): ${renderExactText(path)}`);
         } else if (l.resolvedHost === UNRESOLVED_HOST_MARKER && !fallback) {
@@ -2287,10 +2331,8 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
           const localTag = probe.isLocalDestination ? ' [local]' : '';
           lines.push(`        probe host: ${renderValueForPrompt(probe.hostConfigKey)} => ${renderExactText(probe.resolvedHost)}${localTag}`);
           if (probe.hostNote) lines.push(`        ${renderValueForPrompt(probe.hostNote)}`);
-          const probeDefault = declaredDefault(l.declaredConfig, probe.hostConfigKey);
-          lines.push(requestLine(
-            'probe request', l.probePath ?? '', probe.resolvedHost, typeof probeDefault === 'string' ? probeDefault : '',
-          ));
+          lines.push(requestLine('probe request', l.probePath ?? '', probe.resolvedHost, probe.keyDefault ?? ''));
+          noteRemovedUserInfo(probe.keyDefault ?? '');
         }
       }
       if (l.handler) lines.push(`        handler: ${renderValueForPrompt(l.handler)}`);
@@ -2331,6 +2373,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       for (const r of rows.filter((x) => x.surface === 'lane' && x.item === item)) {
         const isHost = (r.name === l.hostConfigKey || r.name === probeKey) && typeof r.value === 'string' && r.value;
         lines.push(renderSurfaceRow(isHost ? { ...r, value: laneMod.normalizeHost(r.value as string) } : r));
+        if (isHost) noteRemovedUserInfo(r.value as string);
       }
       lines.push(`        sends: ${l.egressPayloadClasses.join(', ')}`);
     }
