@@ -157,7 +157,7 @@ fi
 # Floor, not a pin (--workspace needs 1.9.0); -y answers npx's prompt. --sessionId (hex/dashes) keys the
 # daemon socket; concurrent audits need their own: BASHPID not $$ (subshells share $$) + $RANDOM.
 CDT_SESSION="$(date +%s)-${BASHPID:-$$}-$RANDOM"
-CDT="npx -y -p chrome-devtools-mcp@${CHROME_DEVTOOLS_MCP_VERSION:-^1.9.0} chrome-devtools --sessionId $CDT_SESSION"
+CDT="npx --workspaces=false -y -p chrome-devtools-mcp@${CHROME_DEVTOOLS_MCP_VERSION:-^1.9.0} chrome-devtools --sessionId $CDT_SESSION"
 # cdt <ceiling-s> <verb> [args...]: every driver call is bounded (no timeout(1) on macOS) by a watchdog killing the
 # job's process group at the ceiling (TERM, KILL 2 s later; npm forwards SIGTERM only to its direct child). It is an
 # exec'd bash (a subshell keeps the caller's stdio open) polling the GROUP (a child can outlive the leader holding
@@ -166,7 +166,7 @@ CDT_T_START="${CHROME_DEVTOOLS_START_TIMEOUT:-180}"
 CDT_T_STEP="${CHROME_DEVTOOLS_STEP_TIMEOUT:-60}"
 cdt() {
   local ceiling="$1" pid wd rc=0; shift
-  set -m; $CDT "$@" & pid=$!; set +m   # -m: job = own process group
+  set -m; ( cd "${CDT_DIR:?}" && exec $CDT "$@" ) & pid=$!; set +m   # -m: job = own process group
   "${BASH:-bash}" -c 'n=$(($1 * 10)); while kill -0 -- "-$2" 2>/dev/null; do [ "$n" -gt 0 ] || { kill -TERM -- "-$2" 2>/dev/null; sleep 2; kill -0 -- "-$2" 2>/dev/null && kill -KILL -- "-$2" 2>/dev/null; exit 0; }; sleep 0.1 || exit 0; n=$((n - 1)); done' _ "$ceiling" "$pid" >/dev/null 2>&1 & wd=$!
   wait "$pid" || rc=$?
   wait "$wd" 2>/dev/null || true
@@ -183,7 +183,12 @@ elif [ -z "$CHROME_BIN" ]; then
   echo "Interaction capture: skipped — no Chrome binary resolved (set CHROME_BIN)"
 else
   DEV_URL="${DEV_URL:-http://localhost:3000}"
-  INTERACTION_DIR="$SCREENSHOT_DIR/interaction"
+  # npm reads the `.npmrc` of the folder that npx starts in: a new folder, never the project.
+  # Thus every path that the driver gets is absolute (`pwd -W`: the Windows form on Git Bash).
+  HERE=$(pwd -W 2>/dev/null || pwd)
+  case "$SCREENSHOT_DIR" in /*|?:*) INTERACTION_DIR="$SCREENSHOT_DIR/interaction" ;; *) INTERACTION_DIR="$HERE/$SCREENSHOT_DIR/interaction" ;; esac
+  case "$CHROME_BIN" in /*|?:*) ;; *) CHROME_BIN="$HERE/$CHROME_BIN" ;; esac
+  CDT_DIR=$(mktemp -d) && printf '{}\n' > "$CDT_DIR/package.json"
   mkdir -p "$INTERACTION_DIR"
   ICAPTURED=0
   IFAILED=0
@@ -202,12 +207,18 @@ else
     fi
   }
 
-  # cdt_stop: owed once after a successful start; trapped on EXIT, flag-deduped, installing shell only (never a subshell copy).
-  cdt_stop() { [ "$CDT_STARTED" = 1 ] && [ "$(cdt_me)" = "$CDT_SHELL" ] || return 0; CDT_STARTED=0; cdt "$CDT_T_STEP" stop >/dev/null 2>&1 || true; }
+  # cdt_stop: trapped on EXIT, installing shell only (never a subshell copy). It stops the daemon once after a
+  # successful start, then removes the folder of npx.
+  cdt_stop() {
+    [ "$(cdt_me)" = "$CDT_SHELL" ] || return 0
+    if [ "$CDT_STARTED" = 1 ]; then CDT_STARTED=0; cdt "$CDT_T_STEP" stop >/dev/null 2>&1 || true; fi
+    [ -z "$CDT_DIR" ] || rm -rf "$CDT_DIR"; CDT_DIR=""
+  }
+  trap cdt_stop EXIT
 
   # --isolated: throwaway profile. --workspace: writes under the capture dir only (--allowUnrestrictedPaths is deprecated).
   if cdt "$CDT_T_START" start -e "$CHROME_BIN" --isolated --workspace "$INTERACTION_DIR" --usageStatistics=false >/dev/null 2>&1; then
-    CDT_STARTED=1; trap cdt_stop EXIT
+    CDT_STARTED=1
     # new_page marks the page `[selected]`: the pageId every later verb takes. --timeout (ms) bounds the navigation; tr: CRLF.
     PAGE_ID=""
     if NEW_PAGE_OUT=$(cdt "$CDT_T_STEP" new_page "$DEV_URL" --timeout 30000 2>/dev/null); then
@@ -241,10 +252,10 @@ else
     else
       echo "  new_page FAILED: $DEV_URL"
     fi
-    cdt_stop
   else
     echo "  start FAILED (npx fetch, Chrome at $CHROME_BIN, or the ${CDT_T_START}s ceiling)"
   fi
+  cdt_stop
 
   if [ "$ICAPTURED" -gt 0 ]; then
     INTERACTION_STATUS="captured ($ICAPTURED state(s), $IFAILED failed) in $INTERACTION_DIR"
