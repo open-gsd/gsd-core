@@ -589,10 +589,13 @@ files. Codex, Cursor and Windsurf keep absolute paths with or without it. For th
 hooks, script paths are emitted `$HOME`-relative, and every managed JavaScript hook command
 resolves its node binary at hook-fire time instead of depending on whichever machine ran
 the installer (#3662): portable installs route through a staged
-`hooks/gsd-node-runner.sh` resolver (the install-time node path first, then `command -v
-node`, then the well-known layouts); non-portable installs carry an equivalent inline
-fallback chain. The install-time path is always tried first, so GUI launches with a
-minimal `PATH` keep working, and a bare `node` lookup is never depended on. Re-running
+`hooks/gsd-node-runner.sh` resolver; non-portable installs carry an inline chain with the
+same rule. The two select the install-time node path first, then the first `node` in an
+absolute `PATH` entry, then the mise and volta shims, the Homebrew path,
+`/usr/local/bin/node` and `/usr/bin/node`. They do not use a relative or empty `PATH`
+entry. The install-time path is always tried first, so GUI launches with a minimal `PATH`
+keep working, and a bare `node` lookup is never depended on. An install over a hook command
+with an older chain writes the current chain in its place. Re-running
 install or update from any of the environments converges stale runner paths, for the calls
 whose script is there on that machine — no mixed state where some hooks work in one
 environment and the rest in another. A portable global install rewrites every one of GSD's
