@@ -191,8 +191,8 @@ rather than a real marker.
 
 - **`command not found: gsd-mcp-server`** — invoke via `npx` as shown above, or
   install the package globally first (`npm i -g @opengsd/gsd-core`).
-- **`gsd_read_state` / `gsd_write_state` fail with a "state path validation
-  failed" error** — the tools only reach files under `<cwd>/.planning`, where
+- **`gsd_read_state` / `gsd_write_state` fail with a "state path must be inside
+  .planning/" error** — the tools only reach files under `<cwd>/.planning`, where
   `cwd` is the server's working directory. Pass an absolute path under it, or a
   path relative to `cwd` such as `.planning/STATE.md`. Absolute paths elsewhere,
   `..` segments and symlinks that leave `.planning/` are rejected. An ENOENT means
