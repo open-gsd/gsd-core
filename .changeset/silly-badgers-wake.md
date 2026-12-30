@@ -2,4 +2,4 @@
 type: Fixed
 pr: 0
 ---
-**`/gsd-undo --phase` and `--plan` work in an installed copy** — the commit selection uses the header rule in the installed library. A local or global install needs no file from the source repository. (#7950)
+**`/gsd-undo --phase` and `--plan` select commits in an installed copy** — the commit selection stopped with an error and showed no commits. It now uses only installed files. If the selection fails, the command shows the error and stops. (#7950)
