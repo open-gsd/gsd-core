@@ -4,8 +4,8 @@
  * `local/no-raw-fs-write` (#7875, ADR-7874 D7). `gsd_run` runs without a permission prompt. A write,
  * rename, delete, link or mkdir that it reaches goes through src/shell-command-projection.cts
  * (`platformWriteSync`, `platformAppendSync`, `platformEnsureDir`, `retryRenameSync`), which refuses a
- * link that leads out of the project. A call that stays raw stands in the allowlist, by file and
- * function, with its count and a reason.
+ * link that leads out of the project. A call that stays raw stands in the allowlist, by file and `fs`
+ * function (not by the function that holds the call), with its count and a reason.
  *
  * Not seen: a call through a value that was passed in under another name, such as `deps.write(...)`.
  */
@@ -64,15 +64,19 @@ module.exports = {
     const imported = new Map();
     const calls = [];
 
+    /** The property that a member expression names, as `.a` or `['a']`, or null. */
+    const keyOf = (member) => (!member.computed ? member.property.name
+      : typeof member.property.value === 'string' ? member.property.value : null);
+
     /** The fs function that a call names, or null. */
     function nameOf(callee) {
       const target = bare(callee);
       if (target.type === 'Identifier') return imported.get(target.name) ?? null;
-      if (target.type !== 'MemberExpression' || target.computed) return null;
+      if (target.type !== 'MemberExpression') return null;
       let object = bare(target.object);
-      if (object.type === 'MemberExpression' && object.property.name === 'promises') object = bare(object.object);
+      if (object.type === 'MemberExpression' && keyOf(object) === 'promises') object = bare(object.object);
       const isFs = isFsRequire(object) || (object.type === 'Identifier' && fsObjects.has(object.name));
-      return isFs ? target.property.name : null;
+      return isFs ? keyOf(target) : null;
     }
 
     function writes(node, name) {

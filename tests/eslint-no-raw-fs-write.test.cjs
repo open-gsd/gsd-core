@@ -36,6 +36,7 @@ describe('#7875 local/no-raw-fs-write', () => {
       "const fs = require('node:fs'); fs.openSync('a', 'wx');",
       "const fs = require('node:fs'); fs.openSync('a', fs.constants.O_WRONLY);",
       "const fs = opts.fs; fs.appendFileSync('a', '');",
+      "const fs = require('node:fs'); fs['writeFileSync']('a', '');",
     ]) assert.deepEqual(lint(code), ['raw'], code);
   });
 
