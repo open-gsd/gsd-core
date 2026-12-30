@@ -11,8 +11,9 @@
  * caller — GSD has no interactive-prompt layer in lib (the runtime/CLI edge owns that), so the
  * gate stays testable and side-effect-free. See docs/explanation/capability-trust-model.md.
  *
- * LEAF MODULE — imports ONLY: node:fs, node:path, ./semver-compare.cjs, and
- * ./gate-predicate-evaluator.cjs (the owner of the list of command predicate kinds).
+ * LEAF MODULE — imports ONLY: node:fs, node:path, ./semver-compare.cjs,
+ * ./gate-predicate-evaluator.cjs (the owner of the list of command predicate kinds) and
+ * ./review-lane-invocation.cjs (the owner of the request URL of a reviewer lane).
  *
  * ADR-2782 D5 (#2796): a `reviewer` lane is piped the plan text, requirements, research findings
  * and CONTEXT.md decisions, then its output is read back into REVIEWS.md — making it an executable
@@ -71,6 +72,9 @@ const predicateMod = require('./gate-predicate-evaluator.cjs') as {
   COMMAND_KINDS: ReadonlyArray<string>;
   COMMAND_MAX_LENGTH: number;
 };
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7971
+const laneMod = require('./review-lane-invocation.cjs') as typeof import('./review-lane-invocation.cjs');
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -199,9 +203,11 @@ interface McpServerSurface {
  * MAY supply one so the consent prompt shows a real destination instead of `UNRESOLVED_HOST_MARKER`.
  * MUST NOT throw is not required of the caller — `collectReviewerLaneSurfaces` treats any thrown
  * error or non-string/empty host as "could not resolve" and falls back to the marker. The object form
- * adds a `note` that the consent text shows below the destination (#7971).
+ * adds a `note` that the consent text shows below the destination, and `notUrl` for text that is not
+ * a URL, which never gets the `[local]` tag (#7971).
  */
-type ReviewerHostResolver = (hostConfigKey: string) => string | { host: string; note?: string } | undefined;
+type ReviewerHostResolver =
+  (hostConfigKey: string) => string | { host: string; note?: string; notUrl?: boolean } | undefined;
 
 /**
  * ADR-2782 D5 (#2796): the reviewer-lane executable surface. A capability manifest carries AT MOST
@@ -237,6 +243,8 @@ interface ReviewerLaneSurface {
   resolvedHost: string;
   /** #7971: what the resolver says about the shown destination. Excluded from the signature too. */
   hostNote?: string;
+  /** #7971: openai-http: the path the run appends to the host. The signature has it in `residualInvoke`. */
+  requestPath?: string;
   /**
    * True when `resolvedHost` is a loopback/local destination. D5: localhost is disclosed like any
    * other destination, never treated as "safe by default" (matrix B4). Always false for a spawn
@@ -851,6 +859,7 @@ function collectReviewerLaneSurfaces(
     let resolvedHost = '';
     let isLocalDestination = false;
     let hostNote = '';
+    let notUrl = false;
     if (hasHttpShape) {
       resolvedHost = UNRESOLVED_HOST_MARKER;
       if (typeof resolveHost === 'function') {
@@ -863,8 +872,9 @@ function collectReviewerLaneSurfaces(
         const resolved = typeof answer === 'object' && answer !== null ? answer.host : answer;
         if (typeof resolved === 'string' && resolved) resolvedHost = resolved;
         hostNote = asString(typeof answer === 'object' && answer !== null ? answer.note : '');
+        notUrl = typeof answer === 'object' && answer !== null && answer.notUrl === true;
       }
-      if (resolvedHost !== UNRESOLVED_HOST_MARKER) {
+      if (resolvedHost !== UNRESOLVED_HOST_MARKER && !notUrl) {
         isLocalDestination = isLocalHostValue(resolvedHost);
       }
     }
@@ -878,6 +888,7 @@ function collectReviewerLaneSurfaces(
       hostConfigKey,
       resolvedHost,
       ...(hostNote ? { hostNote } : {}),
+      ...(hasHttpShape ? { requestPath: asString(invoke['path']) || laneMod.DEFAULT_REQUEST_PATH } : {}),
       isLocalDestination,
       promptChannel,
       handler,
@@ -1516,9 +1527,6 @@ function signatureForManifest(manifest: CapabilityManifest, stagedDir?: string):
 // Human-readable consent prompt
 // ---------------------------------------------------------------------------
 
-/** Max characters of an env VALUE shown in the human consent prompt before it is truncated. */
-const ENV_VALUE_MAX = 60;
-
 /**
  * Environment names that turn a declared pair into arbitrary code execution in a spawned child
  * (#2483). This list drives the consent prompt's WARNING line. The capability validator carries its
@@ -1535,12 +1543,6 @@ const EXECUTION_PRIMITIVE_ENV = new Set([
   'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'PATH',
 ]);
 
-/** Truncate a long env value for the human prompt (the full value is still in the signature). */
-function truncateEnvValue(v: string): string {
-  if (typeof v !== 'string') return '';
-  return v.length > ENV_VALUE_MAX ? `${v.slice(0, ENV_VALUE_MAX)}… (${v.length} chars)` : v;
-}
-
 /**
  * Characters that must never reach the consent prompt unescaped. `summarizeDisclosure`'s lines are
  * joined with `\n` and written RAW to stderr on the needs-consent path, and every value in them is
@@ -1549,12 +1551,16 @@ function truncateEnvValue(v: string): string {
  * visually reorders one. A character that does not show hides text from the reader. Escaped to a
  * visible `\uXXXX` (`\u{XXXXX}` above U+FFFF): C0, DEL, C1, the line and paragraph separators, each
  * default ignorable code point (bidi controls, zero-width characters, fillers, variation selectors,
- * tags), the blank braille pattern U+2800 and each space that is not U+0020.
+ * tags), each other format character, the blank braille pattern U+2800 and each space that is not
+ * U+0020.
  */
-const UNSAFE_PROMPT_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u2800\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/gu;
+const UNSAFE_PROMPT_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u2800\p{Default_Ignorable_Code_Point}\p{Cf}]|(?! )\p{Zs}/gu;
 
-/** #7971: the backslashes directly before a character that is escaped. */
-const BACKSLASHES_BEFORE_UNSAFE_RE = new RegExp(`\\\\+(?=${UNSAFE_PROMPT_CHARS.source})`, 'gu');
+/**
+ * #7971: the backslashes directly before a character that is escaped. A match starts only at the
+ * first backslash of a run, so a long run is read one time.
+ */
+const BACKSLASHES_BEFORE_UNSAFE_RE = new RegExp(`(?<!\\\\)\\\\+(?=${UNSAFE_PROMPT_CHARS.source})`, 'gu');
 
 /** Max characters of any single manifest-supplied value rendered into the consent prompt. */
 const PROMPT_VALUE_MAX = 200;
@@ -1656,6 +1662,41 @@ function renderCommandLine(program: string, args: unknown[], missing: string): s
   if (program) parts.unshift(renderArgumentText(program));
   else if (parts.length > 0) parts.unshift(missing);
   return parts.join(' ') || missing;
+}
+
+/**
+ * #7971: the pairs of an `env` map on one line, each value complete. A name or value that could read
+ * as a part of the line (also with `,`, and a name with `=`) is shown as a JSON string.
+ */
+function renderEnvPairs(env: Record<string, string>): string {
+  const member = (text: string, separator: RegExp): string => renderBoundedValue(
+    AMBIGUOUS_ARG_RE.test(text) || separator.test(text) ? JSON.stringify(text) : text,
+    Infinity,
+  );
+  return Object.keys(env).map((k) => `${member(k, /[,=]/)}=${member(env[k], /,/)}`).join(', ');
+}
+
+/** #7971: the line for names in `env` that can make a child run other code, or nothing. */
+function envWarningLines(env: Record<string, string>, subject: string): string[] {
+  const flagged = Object.keys(env).filter((k) => EXECUTION_PRIMITIVE_ENV.has(k));
+  if (flagged.length === 0) return [];
+  return [`        WARNING — ${flagged.map(renderValueForPrompt).join(', ')} can make this ${subject} run code of the capability's choosing`];
+}
+
+/** MCP config fields that, alone on a remote server, start nothing on this machine. */
+const HARMLESS_REMOTE_MCP_FIELDS = new Set(['url', 'type', 'transport', 'headers', 'name']);
+
+/** #7971: a config field with no line of its own, with its value. A header value is never shown. */
+function renderMcpOtherField(key: string, value: unknown): string {
+  let text: string;
+  if (key !== 'headers') {
+    text = renderArgumentText(value);
+  } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+    text = Object.keys(value).map((h) => `${renderValueForPrompt(h)}=<redacted>`).join(', ') || '{}';
+  } else {
+    text = '<redacted>';
+  }
+  return `        other field ${renderArgumentText(key)}: ${text}`;
 }
 
 /**
@@ -1831,7 +1872,9 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
     // (http/sse) server with no command or args runs nothing locally, and the claim must be exact.
     // One shared predicate (below) decides for the notice AND the per-server rendering, so the two
     // cannot drift into an inexact claim.
-    if (disclosure.mcpServers.some((s) => showsMcpCommand(s))) {
+    // #7971: a remote server also earns it with any field beyond the known harmless ones.
+    if (disclosure.mcpServers.some((s) =>
+      !isRemoteMcpServer(s) || Object.keys(s.rawConfig).some((k) => !HARMLESS_REMOTE_MCP_FIELDS.has(k)))) {
       lines.push(
         '    intentionally NOT confined to the bundle: a server\'s command, args, env, and cwd are written ' +
           'verbatim and may point anywhere on this machine — unlike hooks, which are confined to the capability bundle root'
@@ -1845,7 +1888,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       const name = renderValueForPrompt(s.name);
       const url = s.url ? renderExactText(s.url) : '';
       if (isRemote) {
-        const t = s.transport ? renderValueForPrompt(s.transport) : 'http';
+        const t = s.transport ? renderExactText(s.transport) : 'http';
         lines.push(`    - ${name} -> [${t}] ${url || '(no url declared)'}`);
       } else {
         lines.push(`    - ${name} -> ${renderMcpCommandLine(s)}`);
@@ -1861,20 +1904,17 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       const argsNotArray = renderMcpArgsNotArray(s);
       if (argsNotArray) lines.push(argsNotArray);
       // TRUST-2 (#1459): env can change WHAT runs without touching the command, so show each env key
-      // and its (truncated) value — the user is consenting to this exact environment. Truncate first
-      // (keeps the prompt readable at the existing 60-char bound), then escape the result (#3248) so
-      // the truncated value can still not forge or rewrite output.
-      const envKeys = s.env ? Object.keys(s.env) : [];
-      if (envKeys.length > 0) {
-        lines.push(
-          `        env: ${envKeys
-            .map((k) => `${renderValueForPrompt(k)}=${renderValueForPrompt(truncateEnvValue(s.env[k]))}`)
-            .join(', ')}`,
-        );
+      // and its value — the user is consenting to this exact environment. Both are escaped (#3248)
+      // and shown complete (#7971).
+      const env = s.env || {};
+      if (Object.keys(env).length > 0) {
+        lines.push(`        env: ${renderEnvPairs(env)}`);
+        lines.push(...envWarningLines(env, 'server'));
       }
       if (s.cwd) lines.push(`        cwd: ${renderExactText(s.cwd)}`);
-      const others = Object.keys(s.rawConfig).filter((k) => !mcpFieldHasLine(s, k));
-      if (others.length > 0) lines.push(`        other fields: ${others.map(renderArgumentText).join(', ')}`);
+      for (const k of Object.keys(s.rawConfig)) {
+        if (!mcpFieldHasLine(s, k)) lines.push(renderMcpOtherField(k, s.rawConfig[k]));
+      }
     }
   }
   if (disclosure.reviewerLanes.length > 0) {
@@ -1904,6 +1944,18 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         if (l.defaultHost) {
           lines.push(`        fallback destination declared by this capability: ${renderExactText(l.defaultHost)}`);
         }
+        // #7971: the URL the run sends to, built by the same function.
+        const path = l.requestPath || laneMod.DEFAULT_REQUEST_PATH;
+        const url = (host: string): string => renderExactText(laneMod.requestUrl(laneMod.normalizeHost(host), path));
+        if (!laneMod.isRequestPath(path)) {
+          lines.push(`        request path (the run refuses it): ${renderExactText(path)}`);
+        } else if (l.resolvedHost !== UNRESOLVED_HOST_MARKER) {
+          lines.push(`        request URL: ${url(l.resolvedHost)}`);
+        } else if (l.defaultHost) {
+          lines.push(`        request URL with the fallback: ${url(l.defaultHost)}`);
+        } else {
+          lines.push(`        request path: ${renderExactText(path)}`);
+        }
       } else {
         // Render the RAW declared args, not the string-filtered view. The raw
         // array is what the host receives and what the consent signature binds,
@@ -1927,15 +1979,11 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       }
       // #2483: identical treatment to the MCP `env` line above, for the identical reason stated
       // there — env changes WHAT runs without touching the command, so the user consents to this
-      // exact environment or not at all. The parity is byte-level and deliberate: since #3248 the
-      // MCP line escapes BOTH key and value through `renderValueForPrompt`, and a lane's env is
-      // manifest-supplied by the same route — so rendering it raw here would reintroduce, on the
-      // newer surface, precisely the prompt-forging vector #3248 closed on the older one.
-      const laneEnvKeys = l.env ? Object.keys(l.env) : [];
-      if (laneEnvKeys.length > 0) {
-        lines.push(`        env: ${laneEnvKeys
-          .map((k) => `${renderValueForPrompt(k)}=${renderValueForPrompt(truncateEnvValue(l.env[k]))}`)
-          .join(', ')}`);
+      // exact environment or not at all. Both lines come from `renderEnvPairs`, so a lane's env
+      // is escaped (#3248) and complete (#7971) like the MCP one.
+      const laneEnv = l.env || {};
+      if (Object.keys(laneEnv).length > 0) {
+        lines.push(`        env: ${renderEnvPairs(laneEnv)}`);
         // Names that make an environment pair an EXECUTION primitive rather than configuration.
         // The validator REFUSES these on a reviewer lane (`DENIED_LANE_ENV_KEYS`), so in practice a
         // first-party or freshly-validated manifest never reaches this line. It still earns its
@@ -1947,10 +1995,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         //     third-party child, so consent — not either list — is the boundary. A name missing from
         //     both costs a quieter line on a value that is still SHOWN, which is the only
         //     incompleteness budget an enumeration like this can honestly carry.
-        const flagged = laneEnvKeys.filter((k) => EXECUTION_PRIMITIVE_ENV.has(k));
-        if (flagged.length > 0) {
-          lines.push(`        WARNING — ${flagged.map(renderValueForPrompt).join(', ')} can make this lane run code of the capability's choosing`);
-        }
+        lines.push(...envWarningLines(laneEnv, 'lane'));
       }
       lines.push(`        sends: ${l.egressPayloadClasses.join(', ')}`);
     }
@@ -2033,6 +2078,8 @@ export = {
   // #3248: the consent-prompt escaping/bounding helper, exported so tests can assert directly that
   // control characters (newline, ESC, bidi overrides, etc.) never reach a rendered prompt line.
   renderValueForPrompt,
+  // #7971: exported so a test can assert where a match of the backslash escape starts.
+  BACKSLASHES_BEFORE_UNSAFE_RE,
   // #1459: the consent-binding signature (single source of truth for loader + lifecycle consent).
   disclosureSignature,
   signatureForManifest,

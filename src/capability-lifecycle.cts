@@ -69,6 +69,8 @@ const consentMod = require('./capability-consent.cjs') as {
   revokeProjectConsent: (args: { gsdHome?: string; projectRoot: string; id: string }) => void;
   /** #1459 CB-1/CB-2: recompute the full-bundle content hash (the consent security binding). */
   bundleContentHash: (capDir: string) => string;
+  /** #7971: the reviewer host that the record of this project holds. */
+  readConsentedReviewerHost: (args: { gsdHome?: string; projectRoot: string; id: string }) => string | undefined;
   /** #1459 IC-05/WIN-2: resolve the consent store path for an unwritable-store warning message. */
   consentStorePath: (gsdHome?: string) => string;
 };
@@ -957,34 +959,25 @@ function warnIfConsentSkipped(opts: LifecycleOptions, id: string): void {
 }
 
 /**
- * Record a project-scope user consent for `id` AFTER its ledger commit (#1459). The consent is bound
- * to the RECOMPUTED full-bundle content hash of the INSTALLED bundle (capDir) — the security binding
- * (CB-1/CB-2) — plus `integrity` + `disclosureSignature` (kept for the disclosure/re-consent UX). The
- * loader recomputes `bundleContentHash(capDir)` at load and re-activates exactly this bundle on THIS
- * machine; a forged/cloned project ledger without this record (or whose on-disk bundle differs from
- * the consented content) stays inactive.
- *
- * The content hash MUST be computed from the bundle as it now lives on disk (capDir(runtimeDir, id)),
- * NOT the staged dir — the loader hashes the installed capDir, so the two must agree.
- *
- * Best-effort: a consent-store write failure must not turn a successful install/upgrade into a
- * failure (the bundle is already committed) — it is surfaced as a warning, not a throw.
+ * The value that `key` has for the project at `opts.runtimeDir`, or ''. The one lookup for the consent
+ * record and for the consent text (#7971). The `config` entry of the staged manifest counts, as it
+ * does in a run after the consent. It writes nothing, and throws when the configuration cannot be read.
  */
-/**
- * The value that `key` has in the configuration of the project at `opts.runtimeDir`, trimmed, or ''.
- * The one lookup for the consent record and for the consent text (#7971). Throws when the
- * configuration cannot be read.
- */
-function readConfiguredHost(opts: LifecycleOptions, key: string): string {
+function readConfiguredHost(opts: LifecycleOptions, key: string, manifest: Record<string, unknown>): string {
   if (!key) return '';
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const cfgLoader = require('./config-loader.cjs') as {
-    loadConfigResolved?: (ctx: import('./project-context.cjs').ProjectContext) => { config?: Record<string, unknown> };
+    loadConfigResolved?: (
+      ctx: import('./project-context.cjs').ProjectContext,
+      options: { persist: boolean; stagedCapability: { id: unknown; config: unknown } },
+    ) => { config?: Record<string, unknown> };
   };
   const root = projectRootMod.consentProjectRoot(opts.runtimeDir);
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6934 lazy like the config-loader require above: this module keeps its top-level imports to leaf modules
   const { resolveProjectContext } = require('./project-context.cjs') as typeof import('./project-context.cjs');
-  const cfg = cfgLoader.loadConfigResolved ? (cfgLoader.loadConfigResolved(resolveProjectContext(root, { explicit: root })).config ?? {}) : {};
+  const stagedCapability = { id: manifest['id'], config: manifest['config'] };
+  const ctx = resolveProjectContext(root, { explicit: root });
+  const cfg = cfgLoader.loadConfigResolved?.(ctx, { persist: false, stagedCapability }).config ?? {};
   let cur: unknown = cfg;
   for (const part of key.split('.')) {
     if (cur === null || typeof cur !== 'object') { cur = undefined; break; }
@@ -992,23 +985,25 @@ function readConfiguredHost(opts: LifecycleOptions, key: string): string {
       ? (cur as Record<string, unknown>)[part]
       : undefined;
   }
-  return typeof cur === 'string' ? cur.trim() : '';
+  return laneInvocation().configString(cur) ?? '';
+}
+
+/** #7971: the module that reads and normalizes reviewer hosts for the run. */
+function laneInvocation(): typeof import('./review-lane-invocation.cjs') {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: top-level imports stay leaf modules
+  return require('./review-lane-invocation.cjs') as typeof import('./review-lane-invocation.cjs');
 }
 
 /** The normal form of a reviewer host, the same as the invocation path uses. */
 function normalizeReviewerHost(host: string): string {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { normalizeHost } = require('./review-lane-invocation.cjs') as {
-    normalizeHost: (s: string) => string;
-  };
-  return normalizeHost(host);
+  return laneInvocation().normalizeHost(host);
 }
 
 /**
- * #7971: a configured URL without its user name and password. `normalizeHost` removes them from a
- * URL that it can parse, but returns other text as it is, so that text is cut up to its last `@`.
+ * #7971: a configured host for the consent text, without a user name and password, which
+ * `normalizeHost` removes. `notUrl` marks text that is not a URL, so it gets no `[local]` tag.
  */
-function withoutUserInfo(configured: string): { host: string; note?: string } {
+function withoutUserInfo(configured: string): { host: string; note?: string; notUrl?: boolean } {
   let parsed: URL | null = null;
   try {
     parsed = new URL(configured);
@@ -1017,9 +1012,11 @@ function withoutUserInfo(configured: string): { host: string; note?: string } {
   }
   const isUrl = !!parsed?.hostname;
   const removed = isUrl ? !!(parsed?.username || parsed?.password) : configured.includes('@');
-  if (!removed) return { host: normalizeReviewerHost(configured) };
-  const rest = isUrl ? configured : configured.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[\s\S]*@/i, '$1');
-  return { host: normalizeReviewerHost(rest), note: 'the user name and password in the configured URL are not shown' };
+  return {
+    host: normalizeReviewerHost(configured),
+    ...(removed ? { note: 'the user name and password in the configured URL are not shown' } : {}),
+    ...(configured && !isUrl ? { notUrl: true } : {}),
+  };
 }
 
 /**
@@ -1027,12 +1024,15 @@ function withoutUserInfo(configured: string): { host: string; note?: string } {
  * project; a key with no value shows the marker, and the declared fallback keeps its own line. A
  * global capability runs in many projects, so no value of one folder is shown.
  */
-function disclosureHostResolver(opts: LifecycleOptions): (key: string) => { host: string; note?: string } {
+function disclosureHostResolver(
+  opts: LifecycleOptions,
+  manifest: Record<string, unknown>,
+): (key: string) => { host: string; note?: string; notUrl?: boolean } {
   return (key) => {
     if (opts.scope === 'global') {
       return { host: '', note: 'a global install: each project sets this host in its own configuration' };
     }
-    return withoutUserInfo(readConfiguredHost(opts, key));
+    return withoutUserInfo(readConfiguredHost(opts, key, manifest));
   };
 }
 
@@ -1045,7 +1045,8 @@ function disclosureHostResolver(opts: LifecycleOptions): (key: string) => { host
  * would guarantee a mismatch on the very first review.
  *
  * Non-throwing: consent binding is best-effort and must never turn a successful install into a
- * failure. An unresolvable host simply records nothing, which reads as "not bound" and allows.
+ * failure. A lane with no host, or with a configuration that cannot be read, records
+ * `NO_HOST_AT_CONSENT`, so a host that is set later needs a new consent (#7971).
  */
 function resolveReviewerEgressHost(
   opts: LifecycleOptions,
@@ -1062,12 +1063,44 @@ function resolveReviewerEgressHost(
     const key = typeof inv['hostConfigKey'] === 'string' ? inv['hostConfigKey'] : '';
     const fallback = typeof inv['defaultHost'] === 'string' ? inv['defaultHost'] : '';
 
-    const resolved = normalizeReviewerHost(readConfiguredHost(opts, key) || fallback);
-    return resolved || undefined;
+    const { NO_HOST_AT_CONSENT } = laneInvocation();
+    try {
+      return normalizeReviewerHost(readConfiguredHost(opts, key, manifest) || fallback) || NO_HOST_AT_CONSENT;
+    } catch {
+      return NO_HOST_AT_CONSENT;
+    }
   } catch {
     return undefined;
   }
 }
+
+/**
+ * #7971: true when the consent record of this project has a reviewer host and the manifest now
+ * resolves another one. A record with no host stays permitted (ADR-2782 D4).
+ */
+function reviewerHostChanged(opts: LifecycleOptions, id: string, manifest: Record<string, unknown>): boolean {
+  if (!shouldBindConsent(opts)) return false;
+  const projectRoot = projectRootMod.consentProjectRoot(opts.runtimeDir);
+  const stored = consentMod.readConsentedReviewerHost({ gsdHome: opts.consentStoreDir, projectRoot, id });
+  if (!stored) return false;
+  const now = resolveReviewerEgressHost(opts, manifest);
+  return now !== undefined && normalizeReviewerHost(stored) !== now;
+}
+
+/**
+ * Record a project-scope user consent for `id` AFTER its ledger commit (#1459). The consent is bound
+ * to the RECOMPUTED full-bundle content hash of the INSTALLED bundle (capDir) — the security binding
+ * (CB-1/CB-2) — plus `integrity` + `disclosureSignature` (kept for the disclosure/re-consent UX). The
+ * loader recomputes `bundleContentHash(capDir)` at load and re-activates exactly this bundle on THIS
+ * machine; a forged/cloned project ledger without this record (or whose on-disk bundle differs from
+ * the consented content) stays inactive.
+ *
+ * The content hash MUST be computed from the bundle as it now lives on disk (capDir(runtimeDir, id)),
+ * NOT the staged dir — the loader hashes the installed capDir, so the two must agree.
+ *
+ * Best-effort: a consent-store write failure must not turn a successful install/upgrade into a
+ * failure (the bundle is already committed) — it is surfaced as a warning, not a throw.
+ */
 
 function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: string, manifest: Record<string, unknown>): void {
   // #1459 IC-07: a project-scope op WITHOUT a consent store cannot bind — warn (then nothing to do).
@@ -1205,7 +1238,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
       strictKnownRegistries,
       hostVersion,
       integrityPin: resolveIntegrityPin(opts.integrity, parsedPre),
-      resolveHost: disclosureHostResolver(opts),
+      resolveHost: disclosureHostResolver(opts, manifest),
     });
 
     if (!verdict.allowed) {
@@ -1415,17 +1448,19 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       strictKnownRegistries,
       hostVersion,
       integrityPin: resolveIntegrityPin(opts.integrity, parsedPre),
-      resolveHost: disclosureHostResolver(opts),
+      resolveHost: disclosureHostResolver(opts, newManifest),
     });
     if (!verdict.allowed) {
       return { status: 'blocked', disclosure: verdict.disclosure, blockReasons: verdict.blockReasons };
     }
 
-    // Re-consent only when the executable surface set changed between versions.
+    // Re-consent only when the executable surface set, or the reviewer host of the record, changed.
     const finalDir = capDir(runtimeDir, resolved.id);
     const oldManifest = readManifest(finalDir) ?? {};
     const oldDisclosure = trustMod.discloseExecutableSurfaces(oldManifest);
-    if (trustMod.executableSetChanged(oldDisclosure, verdict.disclosure) && !consentGranted) {
+    const askAgain = trustMod.executableSetChanged(oldDisclosure, verdict.disclosure)
+      || reviewerHostChanged(opts, resolved.id, newManifest);
+    if (askAgain && !consentGranted) {
       return { status: 'aborted', disclosure: verdict.disclosure, requiresConsent: true };
     }
 

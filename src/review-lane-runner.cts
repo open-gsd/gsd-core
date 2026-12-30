@@ -33,6 +33,7 @@ import {
   normalizeHost,
   fileRefPrompt as fileRefPromptText,
   configString,
+  NO_HOST_AT_CONSENT,
 } from './review-lane-invocation.cjs';
 import path from 'node:path';
 import { MAX_PLAN_BYTES, MAX_TOTAL_PLAN_BYTES, planPathsFromPrompt, readCheckInstruction, runReadCheck, stampIncompleteRead, type ReadCheck } from './review-read-check.cjs';
@@ -1595,7 +1596,7 @@ export async function runOpenAiCompatible(
 export async function runLane(
   plan: LanePlan,
   deps: RunnerDeps,
-  opts: { consentedHost?: unknown; explicitlyRequested?: boolean; repoRoot: string },
+  opts: { consentedHost?: unknown; capabilityId?: string; explicitlyRequested?: boolean; repoRoot: string },
 ): Promise<LaneRunResult> {
   // Nothing ran for either early exit below, so there is nothing to attribute a model to (#2295).
   const base = { slug: plan.slug, stubbed: false, model: UNRESOLVED_MODEL };
@@ -1603,10 +1604,14 @@ export async function runLane(
   if (plan.transport === 'openai-http') {
     const egress = checkEgressHost(opts.consentedHost, plan.host);
     if (!egress.allowed) {
-      const detail =
-        `lane '${plan.slug}' was consented to send plans to ${egress.consentedHost} but ` +
-        `${plan.hostConfigKey} now resolves to ${egress.currentHost}. Re-consent to allow the new ` +
-        `destination — this lane will not run against a host you did not approve.`;
+      const detail = egress.consentedHost === NO_HOST_AT_CONSENT
+        // #7971: the command that asks again shows the destination before it records it.
+        ? `lane '${plan.slug}' was consented when no host was set, and ${plan.hostConfigKey} now resolves to ` +
+          `${egress.currentHost}. Run \`gsd capability update ${opts.capabilityId ?? '<id>'} --scope project\` ` +
+          `to see this destination and consent to it — this lane will not run against a host you did not approve.`
+        : `lane '${plan.slug}' was consented to send plans to ${egress.consentedHost} but ` +
+          `${plan.hostConfigKey} now resolves to ${egress.currentHost}. Re-consent to allow the new ` +
+          `destination — this lane will not run against a host you did not approve.`;
       deps.warn(detail);
       return { ...base, ok: false, reason: LANE_UNAVAILABLE.EGRESS_HOST_CHANGED, detail };
     }

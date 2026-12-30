@@ -1106,6 +1106,10 @@ const DENIED_LANE_ENV_KEYS = new Set([
 // lane is invoked from data, an unset host with no declared default would POST to a garbage URL.
 const HTTP_ONLY_INVOKE_FIELDS  = ['hostConfigKey', 'defaultHost', 'path', 'modelDiscovery', 'fallbackModel'];
 
+// #7971: a request path is appended to the host and must not change it. The same rule as
+// `isRequestPath` in review-lane-invocation; a parity test holds the two together.
+const REQUEST_PATH_RE = /^\/[^/\\]/;
+
 // Feature-only fields are as forbidden on a lane-only capability as on a runtime
 // one; a `role: "reviewer"` capability owns no artefacts and wires no loop point.
 const FEATURE_FIELDS_FORBIDDEN_ON_REVIEWER = ['skills', 'agents', 'steps', 'contributions', 'gates', 'hooks', 'activationKey', 'taskContentResolver'];
@@ -2695,6 +2699,8 @@ function validateLaneProbe(ctx, probe) {
     }
     if (typeof probe.path !== 'string' || probe.path.length === 0) {
       errors.push(ctx + ' reviewer.probe.path must be a non-empty string for kind "http-reachable"');
+    } else if (!REQUEST_PATH_RE.test(probe.path)) {
+      errors.push(ctx + ' reviewer.probe.path must start with one "/" and then a character that is not "/" or "\\"');
     }
   } else {
     if (probe.hostConfigKey !== undefined) {
@@ -2904,6 +2910,8 @@ function validateHttpInvoke(ctx, invoke) {
 
   if (typeof invoke.path !== 'string' || invoke.path.length === 0) {
     errors.push(ctx + ' reviewer.invoke.path must be a non-empty string for transport "openai-http" (e.g. "/v1/chat/completions")');
+  } else if (!REQUEST_PATH_RE.test(invoke.path)) {
+    errors.push(ctx + ' reviewer.invoke.path must start with one "/" and then a character that is not "/" or "\\"');
   }
 
   errors.push(...validateEnumField(ctx, 'reviewer.invoke.modelDiscovery', invoke.modelDiscovery, VALID_MODEL_DISCOVERY));
