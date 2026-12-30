@@ -756,7 +756,7 @@ const {
   runInstallerMigrations,
 } = require(path.join(_gsdLibDir, 'installer-migrations.cjs'));
 const { setJsoncValue, removeJsoncValue, hasJsoncFeatures, parseJsonc } = require(path.join(_gsdLibDir, 'jsonc-edit.cjs'));
-const { isGsdMcpEntry, GSD_MCP_NO_PROMPTS_FLAG } = require(path.join(_gsdLibDir, 'opencode-mcp-entry.cjs'));
+const { isGsdMcpEntry, isGsdMcpServerEntry, nextGsdMcpCommand } = require(path.join(_gsdLibDir, 'opencode-mcp-entry.cjs'));
 const {
   assertInstallerMigrationsUnblocked,
   resolveInstallerMigrationPromptsForNonTty,
@@ -10407,7 +10407,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     // removed — any other user-configured MCP servers are preserved.
     if (hostBehaviorsFor(runtime).mcpCompanion === 'settings-json' &&
       settings.mcpServers && typeof settings.mcpServers === 'object' &&
-      settings.mcpServers.gsd !== undefined) {
+      isGsdMcpServerEntry(settings.mcpServers.gsd)) {
       delete settings.mcpServers.gsd;
       if (Object.keys(settings.mcpServers).length === 0) {
         delete settings.mcpServers;
@@ -10532,7 +10532,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     if (fs.existsSync(mcpConfigPath)) {
       try {
         const mcpConfig = JSON.parse(fs.readFileSync(mcpConfigPath, 'utf8'));
-        if (mcpConfig && typeof mcpConfig === 'object' && mcpConfig.mcpServers && mcpConfig.mcpServers.gsd !== undefined) {
+        if (mcpConfig && typeof mcpConfig === 'object' && mcpConfig.mcpServers && isGsdMcpServerEntry(mcpConfig.mcpServers.gsd)) {
           delete mcpConfig.mcpServers.gsd;
           if (Object.keys(mcpConfig.mcpServers).length === 0) {
             delete mcpConfig.mcpServers;
@@ -10798,21 +10798,30 @@ function configureOpencodePermissions(isGlobal = true, configDir = null) {
 
   // ADR-1239 Phase D / #1682 — register the companion MCP server (Phase 4) so
   // OpenCode connects to GSD's command (point 1) + state-IO (point 5) surface
-  // with NO bespoke plugin. Idempotent + non-clobbering: only added when
-  // `mcp.gsd` is absent (a user-defined `mcp.gsd` is respected — Hyrum's Law).
+  // with NO bespoke plugin. Non-clobbering: added when `mcp.gsd` is absent, and an
+  // entry that GSD wrote takes the current form; a user's `gsd` entry is respected.
   // Local-stdio schema per OpenCode config (packages/core/src/config/mcp.ts).
-  // `-p @opengsd/gsd-core` resolves the `gsd-mcp-server` bin from this package
-  // (bin name != package name) regardless of global-install state.
+  // #7875: a global entry starts the installed server with node, so npm reads no
+  // configuration of the folder that OpenCode starts in.
   if (canTakeEntries(config, 'mcp', configFile)) {
-    config.mcp = config.mcp || {};
-    if (config.mcp.gsd === undefined) {
-      config.mcp.gsd = {
-        type: 'local',
-        command: ['npx', '-y', '-p', PACKAGE_NAME, 'gsd-mcp-server', GSD_MCP_NO_PROMPTS_FLAG],
-        enabled: true,
-      };
-      edits.push({ path: ['mcp', 'gsd'], value: config.mcp.gsd });
-      modified = true;
+    const target = { isGlobal, installed: installedGsdMcpCommand(opencodeConfigDir), noPrompts: true };
+    if (config.mcp?.gsd === undefined) {
+      const command = nextGsdMcpCommand(null, target);
+      if (command) {
+        config.mcp = config.mcp || {};
+        config.mcp.gsd = { type: 'local', command, enabled: true };
+        edits.push({ path: ['mcp', 'gsd'], value: config.mcp.gsd });
+        modified = true;
+      }
+    }
+    for (const [holder, at] of [[config.mcp, ['mcp']], [config.mcp?.servers, ['mcp', 'servers']]]) {
+      if (!holder || !isGsdMcpEntry(holder.gsd)) continue;
+      const command = nextGsdMcpCommand(holder.gsd.command, target);
+      if (command) {
+        holder.gsd = { ...holder.gsd, command };
+        edits.push({ path: [...at, 'gsd', 'command'], value: command });
+        modified = true;
+      }
     }
   }
 
@@ -11070,9 +11079,9 @@ function configureAntigravityPermissions(isGlobal = true, configDir = null) {
  * consistent with the configDir-relative convention every other GSD
  * permission writer (kilo/opencode) already uses.
  *
- * Non-destructive + idempotent: only adds mcpServers.gsd when entirely absent;
- * any other user-configured mcpServers entries (or a user's OWN "gsd" override)
- * are preserved untouched (Hyrum's Law — mirrors OpenCode's config.mcp.gsd guard).
+ * Non-destructive + idempotent: adds mcpServers.gsd when absent and gives an
+ * entry that GSD wrote the current form; any other user-configured mcpServers
+ * entries (or a user's OWN "gsd" override) are preserved untouched (Hyrum's Law).
  *
  * @param {boolean} isGlobal - Whether this is a global or local install
  * @param {string|null} configDir - Resolved config directory when already known
@@ -11099,16 +11108,10 @@ function configureAntigravityMcpConfig(isGlobal = true, configDir = null) {
   }
 
   if (!canTakeEntries(config, 'mcpServers', 'mcp_config.json')) return;
+  const entry = nextGsdMcpServerEntry(config.mcpServers?.gsd, isGlobal, antigravityConfigDir);
+  if (!entry) return; // Current, a user-owned override, or no installed server file.
   config.mcpServers = config.mcpServers || {};
-
-  if (config.mcpServers.gsd !== undefined) {
-    return; // Already configured (or a user-owned override) — never clobber.
-  }
-
-  config.mcpServers.gsd = {
-    command: 'npx',
-    args: ['-y', '-p', PACKAGE_NAME, 'gsd-mcp-server'],
-  };
+  config.mcpServers.gsd = entry;
 
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
   console.log(`  ${green}✓${reset} Configured Antigravity MCP companion server (gsd)`);
@@ -11122,16 +11125,33 @@ function configureAntigravityMcpConfig(isGlobal = true, configDir = null) {
  * mcpServers.gsd, preserving any user-defined servers (a user's own `gsd` override
  * is respected — Hyrum's Law).
  * @param {object} settings - the in-memory settings object finishInstall will write
+ * @param {boolean} isGlobal - Whether this is a global or local install
+ * @param {string} configDir - The config directory of the install
  */
-function mergeGsdMcpServerIntoSettings(settings) {
+function mergeGsdMcpServerIntoSettings(settings, isGlobal, configDir) {
   if (!canTakeEntries(settings, 'mcpServers', 'settings.json')) return;
+  const entry = nextGsdMcpServerEntry(settings.mcpServers?.gsd, isGlobal, configDir);
+  if (!entry) return;
   settings.mcpServers = settings.mcpServers || {};
-  if (settings.mcpServers.gsd === undefined) {
-    settings.mcpServers.gsd = {
-      command: 'npx',
-      args: ['-y', '-p', PACKAGE_NAME, 'gsd-mcp-server'],
-    };
-  }
+  settings.mcpServers.gsd = entry;
+}
+
+/** `[node, server file]` of the install in `configDir`, or null where it has no server file (#7875). */
+function installedGsdMcpCommand(configDir) {
+  const server = path.resolve(configDir, 'gsd-core', 'bin', 'gsd-mcp-server.cjs');
+  const runner = resolveNodeRunner();
+  return runner && fs.existsSync(server) ? [JSON.parse(runner), server.replace(/\\/g, '/')] : null;
+}
+
+/** The `mcpServers.gsd` entry an install must write over `existing`, or null when it must write nothing (#7875). */
+function nextGsdMcpServerEntry(existing, isGlobal, configDir) {
+  if (existing !== undefined && !isGsdMcpServerEntry(existing)) return null;
+  const command = nextGsdMcpCommand(existing === undefined ? null : [existing.command, ...existing.args], {
+    isGlobal: Boolean(isGlobal),
+    installed: isGlobal ? installedGsdMcpCommand(configDir) : null,
+    noPrompts: false,
+  });
+  return command ? { ...existing, command: command[0], args: command.slice(1) } : null;
 }
 
 /**
@@ -15429,7 +15449,7 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
   // #2097 UPGRADE 3 (transport:mcp): companion MCP server for runtimes that host
   // MCP in settings.json (Augment). settings.json is golden-excluded, so no golden change.
   if (hostBehaviorsFor(runtime).mcpCompanion === 'settings-json' && settings && plan.writesSharedSettings) {
-    mergeGsdMcpServerIntoSettings(settings);
+    mergeGsdMcpServerIntoSettings(settings, isGlobal, configDir);
   }
 
   // Write settings when runtime supports settings.json.
