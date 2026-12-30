@@ -28,9 +28,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { redactEvent } from './redaction.cjs';
+import { redactEvent, shouldIncludeArgs } from './redaction.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('../planning-workspace.cjs');
+import { excludeFromGit } from '../git-info-exclude.cjs';
 
 const AUDIT_FILE_NAME = '.gsd-trace.jsonl';
 const PLANNING_DIR = '.planning';
@@ -92,6 +93,10 @@ function _toStderrRecord(event: Record<string, unknown>): Record<string, unknown
  * Append one JSON line to the audit file.
  * Creates .planning/ directory if it does not exist.
  *
+ * #7891: the trail is per-machine state that can hold typed words. A new trail, and
+ * any trail that receives arguments, goes into git's `info/exclude` before the write.
+ * A trail that is a symbolic link is refused: the append would write to its target.
+ *
  * Uses synchronous fs API (crash-safe for v1 — dispatch is synchronous).
  */
 function _appendAuditLine(cwd: string, event: Record<string, unknown>): void {
@@ -101,6 +106,12 @@ function _appendAuditLine(cwd: string, event: Record<string, unknown>): void {
     fs.mkdirSync(planningDir, { recursive: true });
   }
   const auditPath = path.join(planningDir, AUDIT_FILE_NAME);
+  const existing = fs.lstatSync(auditPath, { throwIfNoEntry: false });
+  if (existing?.isSymbolicLink()) {
+    throw new Error('audit file is a symbolic link');
+  }
+  // Best-effort: the result does not matter to the command.
+  if (!existing || shouldIncludeArgs()) excludeFromGit(planningDir, AUDIT_FILE_NAME);
   fs.appendFileSync(auditPath, _safeStringify(event) + '\n', 'utf8');
 }
 

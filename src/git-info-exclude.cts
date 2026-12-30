@@ -42,12 +42,15 @@ export function excludeFromGit(dir: string, filename: string): boolean {
     // gitignore cannot express a line break in a pattern (what follows it would be a second pattern),
     // and git's line output could not be split.
     if (/[\r\n]/.test(dir) || /[\r\n]/.test(filename)) return false;
+    // #7891: git answers relative to the real folder. Through a linked `dir`, a `../` in that
+    // answer would resolve against the link's parent, which is another folder.
+    const realDir = fs.realpathSync(dir);
     // The prefix goes last: stdout is trimmed, and a non-empty prefix ends in `/`, so only an
     // empty prefix (dir is the git root) loses its line; a leading space survives.
     const revParse = execGit(['rev-parse', '--git-path', 'info/exclude', '--show-prefix'], { cwd: dir });
     const [excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
     if (revParse.exitCode !== 0 || !excludeRel) return false;
-    const exclude = path.resolve(dir, excludeRel);
+    const exclude = path.resolve(realDir, excludeRel);
     // git drops a trailing space unless it is escaped.
     const name = escapeGitignore(filename).replace(/ +$/, (spaces) => '\\ '.repeat(spaces.length));
     const entry = `/${escapeGitignore(prefix)}${name}`;

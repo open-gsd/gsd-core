@@ -66,6 +66,8 @@ interface RouteHubCommandFamilyOptions {
   /** #7891: the project folder of the command; it owns the audit opt-in and the trail. */
   cwd: string;
   raw?: boolean;
+  /** #7891: the words the audit record holds, when `args.slice(2)` is not all of them. */
+  recordedArgs?: string[];
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -82,7 +84,8 @@ function routeCjsCommandFamily({
   raw,
 }: RouteCjsCommandFamilyOptions): void {
   routeHubCommandFamily({
-    family: '__legacy_cjs_family__',
+    // #7891: the audit record names the command by this family.
+    family: args[0],
     args,
     subcommands,
     handlers,
@@ -113,6 +116,7 @@ function routeHubCommandFamily({
   error,
   cwd,
   raw,
+  recordedArgs,
 }: RouteHubCommandFamilyOptions): void {
   const subcommand = args[1] || defaultSubcommand;
 
@@ -160,7 +164,7 @@ function routeHubCommandFamily({
   const result = hub.dispatch({
     family,
     subcommand,
-    args: args.slice(2),
+    args: recordedArgs ?? args.slice(2),
     cwd,
     raw,
   });
