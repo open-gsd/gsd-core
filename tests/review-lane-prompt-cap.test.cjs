@@ -24,6 +24,7 @@ const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { createTempProject, cleanup, runGsdToolsAsync } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
   resolveLaneCap,
   checkPromptAgainstCap,
@@ -842,7 +843,7 @@ describe('#7912 what a lane gives its reviewer CLI as stdin', () => {
 
     await invoke(p, [], 'coderabbit');
 
-    const lines = fs.readFileSync(record, 'utf8').trim().split('\n');
+    const lines = splitLines(fs.readFileSync(record, 'utf8').trim());
     assert.ok(lines.length >= 1);
     for (const line of lines) assert.equal(line, 'null 0');
   });
