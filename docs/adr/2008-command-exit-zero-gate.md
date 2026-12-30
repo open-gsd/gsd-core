@@ -220,7 +220,7 @@ The amendment of 2026-10-14 passes the phase values as environment data, so a va
 
 The evaluator throws (`unevaluable`) unless every `GSD_GATE_PHASE_*` variable is provably in plain double quotes, in an allowed position. It also throws for a used phase variable whose value starts with `-`, because the command would read it as an option.
 
-The check reads no quote and no escape. It cuts each `"$GSD_GATE_PHASE_DIR"` out of the text. A path may stand beside the variable inside its quotes. The check judges what remains by one list of bytes. The list holds letters, digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. Any other byte refuses the whole text, for example a backslash, a quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` or `&>`. Four Major bypasses in one round (`'..'"| sh"`, `\>&`, `\||`, `$0`) came from reading quotes and escapes by hand, so none is read.
+The check reads no quote and no escape. It cuts each `"$GSD_GATE_PHASE_DIR"` out of the text. A path may stand beside the variable inside its quotes. The check judges what remains by one list of bytes. The list holds letters, digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. Any other byte refuses the whole text. Examples are a backslash, a quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` or `&>`. Four Major bypasses in one round (`'..'"| sh"`, `\>&`, `\||`, `$0`) came from reading quotes and escapes by hand, so none is read.
 
 A variable name alone counts as a use, because `$((NAME))` reads the value by name and bash runs code from it. `<` and `>` must start their word. `>&` and `<&` take only digits or `-`, because `eval>f` and `>& f` split where the byte list does not.
 
