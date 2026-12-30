@@ -227,7 +227,7 @@ describe('#7875 decideWriteTarget', () => {
   });
 
   test('a root in a configuration folder of its checkout takes no free Markdown', () => {
-    const at = (root, checkout) => envOf(path.posix, root, '/home/u', '/var/tmp/s', { checkoutOf: () => checkout });
+    const at = (root, checkout) => envOf(path.posix, root, '/home/u', '/var/tmp/s', { checkoutOf: () => checkout, hasGitEntry: () => true });
     for (const [root, checkout, expected] of [
       ['/w/proj', '/w/proj', 'ok'],
       ['/w/proj/sub', '/w/proj', 'ok'],
@@ -245,6 +245,29 @@ describe('#7875 decideWriteTarget', () => {
       assert.equal(reason(at(root, checkout), 'markdown', 'notes.md'), expected, `${root} of ${checkout}`);
     }
   });
+
+  // With a `.git` entry the checkout is the root itself unless a row says more; without one, no
+  // folder says where the checkout starts. Controls: the rows of the nested worktree that are refused,
+  // `.claude/proj` with `.git`, `.github`, the worktrees and `plain`.
+  for (const [root, git, expected, checkout = root] of [
+    ['/w/.claude', false, 'outside'],
+    ['/w/.claude', true, 'outside'],
+    ['/w/.codex', true, 'outside'],
+    ['/w/.claude/proj', false, 'outside'],
+    ['/w/.claude/proj', true, 'ok'],
+    ['/w/.github', true, 'ok'],
+    ['/w/proj/.claude/worktrees/x', false, 'ok'],
+    ['/w/proj/.claude/worktrees/x', true, 'ok'],
+    ['/w/plain', false, 'ok'],
+    ['/w/top/proj/.claude/worktrees/w1', true, 'ok', '/w/top'],
+    ['/w/top/proj/.claude/worktrees/w1/.codex', true, 'outside', '/w/top'],
+    ['/w/top/proj/.claude/worktrees', true, 'outside', '/w/top'],
+  ]) {
+    test(`free Markdown at the root ${root} of ${checkout}, ${git ? 'with' : 'without'} a .git entry: ${expected}`, () => {
+      const env = envOf(path.posix, root, '/home/u', '/var/tmp/s', { checkoutOf: () => checkout, hasGitEntry: () => git });
+      assert.equal(reason(env, 'markdown', 'notes.md'), expected);
+    });
+  }
 
   test('the standard streams are no file, and a plain name has no separator', () => {
     check(POSIX, [
