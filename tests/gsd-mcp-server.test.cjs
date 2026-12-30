@@ -763,6 +763,58 @@ test('with a git error, a .git folder that git passes over does not hide the .gi
   assert.match(res.content[0].text, FOLDER_UNKNOWN_RE);
 });
 
+test('with a git error, a .git folder with an empty HEAD does not hide the .git file above it (#7949)', (t) => {
+  const { base, worktreeSub } = makeWorktreeProject(t);
+  for (const name of ['objects', 'refs']) fs.mkdirSync(path.join(worktreeSub, '.git', name), { recursive: true });
+  fs.writeFileSync(path.join(worktreeSub, '.git', 'HEAD'), '');
+  failGit(t, 'git_error', base);
+  const res = timestamp(worktreeSub);
+  assert.strictEqual(res.isError, true, res.content[0].text);
+  assert.match(res.content[0].text, FOLDER_UNKNOWN_RE);
+});
+
+/** A submodule of the project, and a checkout whose git dir is in another folder. Both have a `.git` file. */
+function makeGitFileCheckouts(t) {
+  const { base, repo } = makeGitProject(t);
+  const source = path.join(base, 'source');
+  const separate = path.join(base, 'separate');
+  fs.mkdirSync(source);
+  gitOrThrow(['init', '-q'], { cwd: source });
+  gitOrThrow(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'source'], { cwd: source });
+  gitOrThrow(['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'vendored'], { cwd: repo });
+  gitOrThrow(['init', '-q', `--separate-git-dir=${path.join(base, 'separate.git')}`, separate], { cwd: base });
+  const checkouts = [path.join(repo, 'vendored'), separate];
+  for (const dir of checkouts) {
+    assert.ok(fs.lstatSync(path.join(dir, '.git')).isFile(), dir);
+    fs.mkdirSync(path.join(dir, 'inner'));
+  }
+  return { base, folders: checkouts.flatMap((dir) => [dir, path.join(dir, 'inner')]) };
+}
+
+for (const reason of ['git_timed_out', 'git_unavailable', 'git_error']) {
+  test(`with ${reason}, a command goes on in a submodule and in a --separate-git-dir checkout (#7949)`, (t) => {
+    const { base, folders } = makeGitFileCheckouts(t);
+    failGit(t, reason, base);
+    for (const cwd of folders) {
+      const res = timestamp(cwd);
+      assert.notStrictEqual(res.isError, true, `${cwd}: ${res.content[0].text}`);
+    }
+  });
+}
+
+test('with a git error, a .git file that leads to no git dir refuses the command (#7949)', (t) => {
+  const { base } = makeGitProject(t);
+  const plain = path.join(base, 'plain');
+  fs.mkdirSync(plain);
+  failGit(t, 'git_error', base);
+  for (const pointer of [`gitdir: ${path.join(base, 'nowhere')}\n`, 'not a pointer\n']) {
+    fs.writeFileSync(path.join(plain, '.git'), pointer);
+    const res = timestamp(plain);
+    assert.strictEqual(res.isError, true, `${pointer}: ${res.content[0].text}`);
+    assert.match(res.content[0].text, FOLDER_UNKNOWN_RE);
+  }
+});
+
 // ─── gsd_invoke_command does not take a project folder from the client (#7949) ──
 
 const FLAG_REFUSED_RE = /A call must not give --cwd or --project-dir\. The MCP server uses its own project folder\./;
