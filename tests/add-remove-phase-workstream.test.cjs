@@ -103,7 +103,8 @@ function runStub(workflow, step, verb, args, { nth = 0, env = {} } = {}) {
 const addArgv = (args) => runStub('add-phase.md', 'add_phase', 'phase.add', args, { env: { description: args } }).argv;
 
 const add = (args) => runReal('add-phase.md', 'add_phase', args, { env: { description: 'new thing' } });
-const remove = (args, nth) => runReal('remove-phase.md', 'execute_removal', args, { nth, env: { target: '3' } });
+// #7474: the fences read the phase number from the typed arguments, so none is preset here.
+const remove = (args, nth) => runReal('remove-phase.md', 'execute_removal', args, { nth });
 
 describe('#7117: adding and removing a phase stays in the named workstream', () => {
   test('--ws foo adds to foo only', () => {
@@ -161,17 +162,19 @@ describe('#7117: adding and removing a phase stays in the named workstream', () 
           'echo x > .planning/unrelated.md; echo x >> .planning/workstreams/bar/STATE.md',
           script('gsd_run() { node "$TOOLS" "$@"; }', stepFence('remove-phase.md', 'execute_removal'), args),
           script('gsd_run() { node "$TOOLS" "$@"; }', stepFence('remove-phase.md', 'commit'), args)
-            .replaceAll('{target}', target).replace('{original-phase-name}', 'c'),
+            .replace('{original-phase-name}', 'c'),
           'git -c core.quotepath=false show --name-only --format= HEAD > committed.txt',
+          'git log -1 --format=%s > subject.txt',
         ].join('\n');
         const res = sh(source, dir, {
-          TOOLS, target,GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
+          TOOLS, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
           GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
         });
         assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
         const committed = splitLines(fs.readFileSync(path.join(dir, 'committed.txt'), 'utf-8')).filter(Boolean);
         assert.ok(committed.length > 0, res.stdout);
         assert.ok(committed.every((f) => expected.some((prefix) => f.startsWith(prefix))), committed.join(' '));
+        assert.equal(fs.readFileSync(path.join(dir, 'subject.txt'), 'utf-8').trim(), `chore: remove phase ${target} (c)`);
         if (args === '3') assert.ok(committed.includes('.planning/unrelated.md'), committed.join(' '));
       } finally {
         cleanup(dir);
@@ -186,8 +189,7 @@ describe('#7117: adding and removing a phase stays in the named workstream', () 
       try {
         const log = path.join(dir, 'argv.log');
         const stub = 'gsd_run() { shift 2; printf \'%s\\0\' "$@" > "$ARGV"; }';
-        const fence = stepFence('remove-phase.md', 'commit').replaceAll('{target}', '3')
-          .replace('{original-phase-name}', () => name);
+        const fence = stepFence('remove-phase.md', 'commit').replace('{original-phase-name}', () => name);
         const res = sh(script(stub, fence, '3'), dir, { ARGV: log }, interpreter);
         assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
         assert.equal(fs.readFileSync(log, 'utf-8').split('\0')[0], `chore: remove phase 3 (${name})`);
@@ -207,11 +209,57 @@ describe('#7117: adding and removing a phase stays in the named workstream', () 
   test('a --ws without a name is refused before removal writes anything', () => {
     for (const args of ['3 --ws=', '3 --ws']) {
       for (const nth of [0, 1]) {
-        const { before, after } = runReal('remove-phase.md', 'execute_removal', args, { nth, env: { target: '3' }, exitCode: 1 });
+        const { before, after } = runReal('remove-phase.md', 'execute_removal', args, { nth, exitCode: 1 });
         assert.deepEqual(after, before, `${args} fence ${nth}`);
       }
     }
   });
+
+  // #7474: the number comes out of the typed text only when it is shaped like one.
+  for (const [interpreter, skip] of [['bash', posixBashSkip()], ['zsh', ZSH_SKIP]]) {
+    test(`remove-phase reads the phase number from the arguments and refuses anything else (${interpreter})`, { skip }, () => {
+      const stub = `gsd_run() { if [ "$2" = phase.remove ]; then shift 2; printf '%s\\0' "$@" > "$ARGV"; fi; echo '{}'; }`;
+      const removal = (args, nth) => {
+        const dir = createTempDir('gsd-7474-');
+        try {
+          const log = path.join(dir, 'argv.log');
+          const res = sh(script(stub, stepFence('remove-phase.md', 'execute_removal', nth), args), dir, { ARGV: log }, interpreter);
+          const argv = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').split('\0').slice(0, -1) : undefined;
+          return { res, argv, files: fs.readdirSync(dir) };
+        } finally {
+          cleanup(dir);
+        }
+      };
+      for (const nth of [0, 1]) {
+        const force = nth === 1 ? ['--force'] : [];
+        for (const [args, expected] of [
+          ['3', ['3']],
+          ['16.1', ['16.1']],
+          ['--force 3', ['3']],
+          ['3 --ws foo', ['--ws=foo', '3']],
+          ['--ws=foo 3', ['--ws=foo', '3']],
+          ['"3"', ['3']],
+          ["'3'", ['3']],
+        ]) {
+          const { res, argv } = removal(args, nth);
+          assert.equal(res.exitCode, 0, `${args}: ${res.stderr}`);
+          assert.deepEqual(argv, [...expected, ...force], `${args} fence ${nth}`);
+        }
+        // No word left: the number is required. A word of another shape is named in the error.
+        for (const [args, shown] of [
+          ['', 'ERROR: Phase number required'], ['--ws foo', 'ERROR: Phase number required'],
+          ['#5', '#5'], ['5,', '5,'], ['5: do it', '5:'], ['5$(touch pwned)', '5$(touch'],
+          ['5`touch pwned`', '5`touch'], ['5;touch pwned', '5;touch'], ['../3', '../3'],
+        ]) {
+          const { res, argv, files } = removal(args, nth);
+          assert.equal(res.exitCode, 1, `${args} fence ${nth}: ${res.stdout}`);
+          assert.ok(res.stderr.includes(shown), `${args}: ${res.stderr}`);
+          assert.equal(argv, undefined, args);
+          assert.deepEqual(files, [], args);
+        }
+      }
+    });
+  }
 
   test('a --ws typed inside the quotes leaves no stray quote', () => {
     for (const args of ['"new thing --ws foo"', "'new thing --ws foo'"]) {

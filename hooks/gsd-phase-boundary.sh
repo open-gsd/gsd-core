@@ -8,9 +8,37 @@
 # Enable with: "hooks": { "community": true } in .planning/config.json
 set -euo pipefail
 
-# Check opt-in config — exit silently if not enabled
+# #6810: this hook parses JSON with `node`, resolved through the one candidate
+# list gsd-node-runner.sh owns (--resolve-only). With no runtime resolvable the
+# opt-in config cannot be read, so the hook is a silent no-op (exit 0), never 127.
+# The whole resolver runs only inside the config gate and reaches no PATH-resolved
+# external (dirname, bash, ...) before it: a non-GSD repo forks nothing, and a
+# repo-planted ./dirname, ./bash or gsd-node-runner.sh never runs.
 if [ -f .planning/config.json ]; then
-  ENABLED=$(node -e "try{const c=require('./.planning/config.json');process.stdout.write(c.hooks?.community===true?'1':'0')}catch{process.stdout.write('0')}" 2>/dev/null)
+  _gsd_hook_src=${BASH_SOURCE[0]:-$0}
+  # Only a win32 hook path (`D:\...`, `\\host\...`) uses `\` as a separator; a
+  # POSIX path may legally contain a backslash and is left alone.
+  case "$_gsd_hook_src" in
+    [A-Za-z]:\\*|\\\\*) _gsd_hook_src=${_gsd_hook_src//\\//} ;;
+  esac
+  # The runner is only ever looked up beside this script, never in the cwd: an
+  # unresolvable dir is a silent no-op. `%/*` is the dirname builtin (empty -> `/`).
+  case "$_gsd_hook_src" in */*) ;; *) exit 0 ;; esac
+  _gsd_hook_dir=${_gsd_hook_src%/*}
+  [ -n "$_gsd_hook_dir" ] || _gsd_hook_dir=/
+  # CDPATH= so a CDPATH entry cannot make `cd` print a second line.
+  _gsd_hook_dir=$(CDPATH= cd -P -- "$_gsd_hook_dir" >/dev/null 2>&1 && pwd) || exit 0
+  [ -n "$_gsd_hook_dir" ] || exit 0
+  # The runner is sourced in a subshell by the shell running this hook (bash, sh,
+  # zsh or ksh), never executed through a PATH-resolved or environment-named
+  # interpreter: no PATH lookup of `bash` and no use of $BASH or $BASH_VERSION, so
+  # an exported BASH has no effect. dash exits 2 at `set -o pipefail`, before this
+  # point, as it did before #6810.
+  NODE=$( . "$_gsd_hook_dir/gsd-node-runner.sh" --resolve-only 2>/dev/null ) || exit 0
+  case "$NODE" in /*|[A-Za-z]:/*) ;; *) exit 0 ;; esac
+
+  # Check opt-in config — exit silently if not enabled
+  ENABLED=$("$NODE" -e "try{const c=require('./.planning/config.json');process.stdout.write(c.hooks?.community===true?'1':'0')}catch{process.stdout.write('0')}" 2>/dev/null) || ENABLED=0
   if [ "$ENABLED" != "1" ]; then exit 0; fi
 else
   exit 0
@@ -31,7 +59,7 @@ INPUT=$(cat)
 # via an upstream normalizeKimiPayload step (copies path→file_path before any guard
 # reads); this shell hook parses tool_input once, raw, so it applies the precedence
 # directly at the read site.
-FILE=$(printf '%s' "$INPUT" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const i=JSON.parse(d).tool_input||{};process.stdout.write((typeof i.path==='string'&&i.path)||(typeof i.file_path==='string'&&i.file_path)||'')}catch{}})" 2>/dev/null | LC_ALL=C tr -d '\000')
+FILE=$(printf '%s' "$INPUT" | "$NODE" -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const i=JSON.parse(d).tool_input||{};process.stdout.write((typeof i.path==='string'&&i.path)||(typeof i.file_path==='string'&&i.file_path)||'')}catch{}})" 2>/dev/null | LC_ALL=C tr -d '\000') || FILE=""
 
 # Emit a structured JSON envelope (#2974). additionalContext carries the
 # user-visible reminder text; the typed `planning_modified` boolean and
@@ -52,7 +80,7 @@ if [ "$PLANNING_MODIFIED" = "true" ]; then
   # a dash-led one (`--require=./.planning/x.cjs`) would run as a node option, a
   # `/`-led one is rewritten to a Windows path by MSYS2 (Git Bash) when a native
   # executable starts, and a path above the OS argv limit fails E2BIG (#6816).
-  printf '%s' "$FILE" | node -e '
+  printf '%s' "$FILE" | "$NODE" -e '
     // No encoding argument: Node 24.21-24.24 can overflow the heap in the utf8 fd read (nodejs/node#66939).
     const file = require("fs").readFileSync(0).toString("utf8");
     const additionalContext = ".planning/ file modified: " + file + "\n" +
@@ -65,7 +93,7 @@ if [ "$PLANNING_MODIFIED" = "true" ]; then
         file_path: file,
       },
     }));
-  '
+  ' || true
 fi
 
 exit 0

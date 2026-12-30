@@ -120,13 +120,14 @@ Each `ArtifactKind` names its per-runtime body converter (e.g. `convertClaudeCom
 
 ```
 hooksSurface: 'settings-json' | 'codex-hooks-json' | 'cursor-hooks-json'
-            | 'copilot-inline' | 'cline-rules' | 'none',
+            | 'copilot-inline' | 'cline-rules' | 'none'
+            | 'antigravity-hooks-json',  // added by #6648
 hookEvents?: 'claude'   // SessionStart/PreToolUse/PostToolUse
-           | 'gemini'   // BeforeTool/AfterTool (gemini, antigravity)
+           | 'gemini'   // BeforeTool/AfterTool (gemini; antigravity until #6648)
            | 'opencode-subset'  // settings-json surface but SessionStart/PostToolUse skipped
 ```
 
-`settings-json` covers claude, gemini, antigravity, augment, qwen, hermes, codebuddy; the event-name and registration-subset differences ride on `hookEvents` rather than splitting the surface enum. `none` = windsurf, trae, kimi, kilo, opencode — these five runtimes register **zero** managed lifecycle hooks today; `opencode-subset` is reserved ADR vocabulary with no current consumer (opencode and kilo write a `settings.json` for config/permissions, which is the `configFormat` axis, not the hook-registration axis).
+`settings-json` covers claude, gemini, antigravity, augment, qwen, hermes, codebuddy; the event-name and registration-subset differences ride on `hookEvents` rather than splitting the surface enum. (Amended 2026-12-22, #6648: Antigravity never loads `settings.json` `hooks`, so it is no longer covered by `settings-json`; its `hooksSurface` is `antigravity-hooks-json`, written to `~/.gemini/config/hooks.json` or `.agents/hooks.json` with `PreToolUse`/`PostToolUse`/`SessionStart` events. Its descriptor keeps `hookEvents: 'gemini'`, which that writer does not read.) `none` = windsurf, trae, kimi, kilo, opencode — these five runtimes register **zero** managed lifecycle hooks today; `opencode-subset` is reserved ADR vocabulary with no current consumer (opencode and kilo write a `settings.json` for config/permissions, which is the `configFormat` axis, not the hook-registration axis).
 
 ### 6. `sandboxTier` — the agent-sandbox primitive (closed enum)
 

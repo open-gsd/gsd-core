@@ -90,5 +90,5 @@ All repair actions must appear in SUMMARY.md under "## Deviations from Plan":
 - REPAIR_BUDGET defaults to 2 per task. Configurable via config.json `workflow.node_repair_budget`.
 - Never modify PLAN.md on disk — decomposed sub-tasks are in-memory only.
 - DECOMPOSE sub-tasks must be more specific than the original, not synonymous rewrites.
-- If config.json `workflow.node_repair` is `false`, skip directly to verification_failure_gate (user retains original behavior).
+- If `workflow.node_repair` is `false`, skip directly to verification_failure_gate (user retains original behavior).
 </constraints>

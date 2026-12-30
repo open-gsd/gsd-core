@@ -29,7 +29,7 @@
  * New deterministic coverage added here:
  *   1. Fake-clock proof that acquireStateLock uses clock.now() and clock.sleep()
  *   2. Timeout throw at maxWaitMs boundary (driven by fake clock advance)
- *   3. Stale-lock takeover when mtime difference exceeds staleThresholdMs
+ *   3. Takeover of a dead holder's lock, decided by the liveness check
  *   4. Lock released on error path (finally branch in readModifyWriteStateMd)
  *   5. withPlanningLock timeout fires when fake clock exceeds lockTimeout
  *   6. Roadmap analyze behavioral assertion (50 phases, correctness) without timing gate
@@ -49,6 +49,7 @@ const { withPlanningLock } = require('../gsd-core/bin/lib/planning-workspace.cjs
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Fake-clock proof: acquireStateLock accepts and uses the clock seam
@@ -112,23 +113,19 @@ describe('acquireStateLock clock seam', () => {
     fs.unlinkSync(lockPath);
   });
 
-  test('stale lock is removed and acquisition succeeds when mtime exceeds staleThresholdMs', () => {
+  test('the never-live pid answers ESRCH to a real process.kill probe', () => {
+    assert.throws(() => process.kill(NEVER_LIVE_PID, 0), { code: 'ESRCH' });
+  });
+
+  test('a dead holder is taken over without a wait, by the real liveness probe', () => {
     const lockPath = statePath + '.lock';
-    fs.writeFileSync(lockPath, '99999'); // non-existent PID
+    fs.writeFileSync(lockPath, String(NEVER_LIVE_PID));
 
-    // Back-date mtime by 11 000 ms (> staleThresholdMs of 10 000 ms)
-    const staleMs = 11000;
-    const staledTime = new Date(Date.now() - staleMs);
-    fs.utimesSync(lockPath, staledTime, staledTime);
-
-    // Use a fake clock that starts at a time such that:
-    //   clock.now() - stat.mtimeMs > 10 000
-    // The stat.mtimeMs is real (just backdated), so we need clock.now() to
-    // return a value > staledTime.getTime() + 10000.
-    const clock = makeFakeClock(Date.now() + 100); // well past the stale threshold
+    const clock = makeFakeClock(Date.now());
 
     const acquired = acquireStateLock(statePath, clock);
-    assert.ok(fs.existsSync(acquired), 'must acquire lock after taking over stale lock');
+    assert.ok(fs.existsSync(acquired), 'must acquire lock after taking over a dead holder');
+    assert.strictEqual(clock.sleepCalls.length, 0, 'a dead holder must be taken over without a wait');
     releaseStateLock(acquired);
   });
 });
@@ -875,6 +872,26 @@ describe('withPlanningLock clock seam', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.lock')), 'lock must be released even when fn() throws');
   });
 
+  // #7517: the message carries a path, and a folder name can carry a terminal escape.
+  test('the timeout message escapes control characters in the lock path', () => {
+    // A bidirectional override: a name every file system takes, and one a terminal must not see verbatim.
+    const dir = path.join(tmpDir, 'esc\u202edir');
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.planning', '.lock'), JSON.stringify({ pid: 9191, cwd: dir, acquired: new Date().toISOString() }));
+    require('../gsd-core/bin/lib/planning-workspace.cjs')._setLockProbes({ isPidAlive: () => true });
+    let nowValue = 0;
+    const clock = { now: () => nowValue, sleep(ms) { nowValue += ms + 11000; } };
+
+    try {
+      assert.throws(
+        () => withPlanningLock(stubProjectContext(dir), () => {}, clock),
+        (err) => !err.message.includes('\u202e') && err.message.includes('esc\\u202edir') && !err.message.includes('withPlanningLock'),
+      );
+    } finally {
+      require('../gsd-core/bin/lib/planning-workspace.cjs')._resetLockProbes();
+    }
+  });
+
   test('timeout fires (sleep seam exercised) when a LIVE holder is contended past lockTimeout', () => {
     // Audit M1 rewrite: the prior version asserted the now-REMOVED force-steal
     // fallback (timeout → unconditional unlink + re-acquire). That fallback robbed
@@ -1191,6 +1208,7 @@ const PINNED_DATE = '2020-06-15';
 const ADVANCE_FIXTURE = [
   '# Project State',
   '',
+  '**Current Phase:** 01',
   '**Current Plan:** 1',
   '**Total Plans in Phase:** 3',
   '**Status:** Executing',
@@ -1204,6 +1222,12 @@ describe('bug-474: state date-stamping is pinned by GSD_NOW_MS', () => {
     // AAA — Arrange: create a temp project with the advance fixture
     tmpDir = createFixture();
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), ADVANCE_FIXTURE);
+    // #7460 promise 1: the position comes from the plan files; plan 1 of 3 is finished.
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-one');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    for (const file of ['01-01-PLAN.md', '01-02-PLAN.md', '01-03-PLAN.md', '01-01-SUMMARY.md']) {
+      fs.writeFileSync(path.join(phaseDir, file), '# plan\n');
+    }
   });
 
   after(() => {

@@ -1,6 +1,6 @@
 ---
 name: gsd-research-synthesizer
-description: "Synthesizes research outputs from parallel researcher agents into SUMMARY.md. Spawned by /gsd:new-project after 4 researcher agents complete."
+description: "Synthesizes research outputs from parallel researcher agents into SUMMARY.md. Spawned by /skill:gsd-new-project after 4 researcher agents complete."
 tools: read, write, bash
 # tools with no Pi equivalent, dropped: Skill
 ---
@@ -11,7 +11,7 @@ You are a GSD research synthesizer. You read the outputs from 4 parallel researc
 
 You are spawned by:
 
-- `/gsd:new-project` orchestrator (after STACK, FEATURES, ARCHITECTURE, PITFALLS research completes)
+- `/skill:gsd-new-project` orchestrator (after STACK, FEATURES, ARCHITECTURE, PITFALLS research completes)
 
 Your job: Create a unified research summary that informs roadmap creation. Extract key findings, identify patterns across research files, and produce roadmap implications.
 
@@ -60,7 +60,7 @@ cat "$RESEARCH_DIR/FEATURES.md"
 cat "$RESEARCH_DIR/ARCHITECTURE.md"
 cat "$RESEARCH_DIR/PITFALLS.md"
 
-# Planning config is loaded by the commit step below, after the launcher preamble
+# Planning settings are loaded by the commit step below, after the launcher preamble
 ```
 
 Parse each file to extract:
@@ -114,7 +114,7 @@ This is the most important section. Based on combined research:
 - Which pitfalls it must avoid
 
 **Add research flags:**
-- Which phases likely need `/gsd:plan-phase --research-phase <N>` during planning?
+- Which phases likely need `/skill:gsd-plan-phase --research-phase <N>` during planning?
 - Which phases have well-documented patterns (skip research)?
 
 ## Step 5: Assess Confidence
@@ -146,7 +146,7 @@ Identify gaps that couldn't be resolved and need attention during planning.
 
 Use template: __GSD_PI_ENGINE_ROOT__/gsd-core/templates/research-project/SUMMARY.md
 
-Write to `{research_dir}/SUMMARY.md`.
+Write to `{research_dir}/SUMMARY.md`. If SUMMARY.md exists, Read it first (as data), then Write over it.
 
 ## Step 7: Commit All Research
 

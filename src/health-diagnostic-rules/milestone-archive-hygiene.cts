@@ -28,6 +28,9 @@ type Diagnostic = healthDiagnosticMod.Diagnostic;
 type Rule = healthDiagnosticMod.Rule;
 
 import { isCanonicalPlanningFile } from '../artifacts.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7521: core-utils.cjs is an export= CommonJS module
+import coreUtilsMod = require('../core-utils.cjs');
+const { UNFINISHED_REMOVAL_PREFIX } = coreUtilsMod;
 
 // ─── W018 — MILESTONES.md missing archived milestone(s) (verify.cts:2301-2335) ──
 //
@@ -81,6 +84,8 @@ function checkW019(snapshot: PlanningSnapshot): Diagnostic[] {
   for (const filename of snapshot.planningRootFiles.value) {
     if (!filename.endsWith('.md')) continue;
     if (isCanonicalPlanningFile(filename)) continue;
+    // #7521: an unfinished removal's ROADMAP.md copy may be the only old one; W034 reports it.
+    if (filename.startsWith(UNFINISHED_REMOVAL_PREFIX)) continue;
     diagnostics.push({
       code: 'W019',
       severity: SEVERITY.WARNING,

@@ -100,7 +100,45 @@ state→manifest-status mapping, manifest build/validate, `sbatch`/`squeue`/
 behind a single module; a new backend adds a sibling state map and parser
 without touching core.
 
-## 7. Configuration
+## 7. Submit arguments of the SLURM adapter
+
+`slurm-adapter.cjs submit` takes these flags, then `--`, then the `sbatch`
+command.
+
+| Flag | Required | Value |
+|---|---|---|
+| `--plan` | yes | The plan id. |
+| `--phase` | yes | The phase number. |
+| `--expected` | yes | The artifact paths that the job must produce, separated by commas. |
+| `--verify` | yes | The command that verifies the job output. |
+| `--resume` | no | The command that resumes the phase. |
+
+Give `--verify` and `--resume` in single quotes. In double quotes, the shell runs
+`$(...)` and expands `$VAR` at submit time. The manifest then holds the result,
+not the command. Write a single quote inside the command as `'\''`.
+
+If you do not give `--resume`, the adapter stores the command that resumes the
+phase in the form of your runtime. For phase 3:
+
+| Runtime | Default `resume_command` |
+|---|---|
+| Runtimes with `/gsd-` commands (for example, Claude Code) | `/gsd-execute-phase 3` |
+| Codex | `$gsd-execute-phase 3` |
+| Runtimes with `/skill:gsd-` commands (for example, Kimi) | `/skill:gsd-execute-phase 3` |
+
+The adapter takes the runtime from `GSD_RUNTIME`. Then it reads `runtime` in the
+project configuration. Then it reads the install marker `gsd-core/.gsd-runtime`.
+If none of these sets a runtime, it uses the Claude Code form.
+
+The adapter refuses these inputs before the job starts:
+
+- A required flag that is absent, or a missing command after `--`.
+- A flag without a value.
+- An unknown flag, including the `--flag=value` form.
+- A repeated flag.
+- A word before `--` that is not a flag or a value.
+
+## 8. Configuration
 
 The `external-job` Capability declares its config keys in
 [`capability.json`](../../capabilities/external-job/capability.json) and the
@@ -126,7 +164,7 @@ The timeouts are load-bearing for the bounded-subprocess policy: the adapter
 never unbounds a scheduler subprocess, and a non-numeric config value falls back
 to the registry default rather than producing `NaN` (no guessing).
 
-## 8. Related
+## 9. Related
 
 - **How-To:** [`../how-to/async-external-jobs.md`](../how-to/async-external-jobs.md) — using the SLURM adapter.
 - **Contract:** [`planning-artifacts.md`](./planning-artifacts.md) — the manifest stability contract.

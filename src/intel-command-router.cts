@@ -49,6 +49,8 @@ import path = require('path');
 import commandRoutingHub = require('./command-routing-hub.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
+import cliSurface = require('./cli-surface.cjs');
 
 const { ERROR_REASON } = io;
 const { makeInvalidArgs } = commandRoutingHub;
@@ -94,6 +96,11 @@ function routeIntelCommand({ args, cwd, raw, error, _intel, _core }: RouteIntelC
   // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment
   const intel: IntelModule = _intel ?? require('./intel.cjs');
   const c: CoreModule = _core ?? _defaultCore;
+
+  // #6090: a flag or word the subcommand does not take is refused before it runs; an unknown
+  // subcommand keeps the router's own answer.
+  const verb = `intel.${args[1]}`;
+  if (Object.hasOwn(cliSurface.CLI_SURFACE, verb)) cliSurface.readVerbArgs(args, verb, error);
 
   // Phase 2 (#1646): routes through the Command Routing Hub per ADR-959 §III(B)
   // line 75. Validation handlers return `makeInvalidArgs(...)` Results; the

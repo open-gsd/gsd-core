@@ -136,13 +136,15 @@ zero — the matrix is the durable subtraction record.
 
 ## Tuning
 
-- **Disable entirely:** set `workflow.api_coverage_gate: false` in
+- **Disable entirely:** the user sets `workflow.api_coverage_gate: false` in
   `.planning/config.json` (the gate unregisters from `verify:pre`).
 - **Widen the trigger vocabulary:** the detector accepts `--verbs` / `--nouns`
   overrides (see `capabilities/ai-integration/fragments/api-coverage-plan-pre.md`).
   The default vocabulary is additive-only.
 
 ## Detector CLI
+
+Set `PHASE_SCOPE` and `API_COVERAGE_BIN` to the phase's scope text (single-quoted, each `'` written `'\''`) and the detector path below.
 
 ```bash
 echo "$PHASE_SCOPE" | node "$API_COVERAGE_BIN" --json

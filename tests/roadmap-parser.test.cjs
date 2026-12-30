@@ -4188,8 +4188,8 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
 
     t3('#3577: roadmap analyze counts table-declared phases', () => {
       writeRoadmap3(tmpDir, TABLE_ROADMAP);
-      const r = rgt3(['roadmap', 'analyze', 'json'], tmpDir);
-      a3.ok(r.success, `roadmap analyze json failed: ${r.error}`);
+      const r = rgt3(['roadmap', 'analyze'], tmpDir);
+      a3.ok(r.success, `roadmap analyze failed: ${r.error}`);
       const out = JSON.parse(r.output);
       a3.ok(Array.isArray(out.phases), `expected phases array; got ${r.output.slice(0, 200)}`);
       a3.strictEqual(out.phases.length, 2, `both table phases counted; got ${out.phases.length}`);
@@ -4251,7 +4251,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
         '| 1 | done |',
         '',
       ].join('\n'));
-      const r = rgt3(['roadmap', 'analyze', 'json'], tmpDir);
+      const r = rgt3(['roadmap', 'analyze'], tmpDir);
       a3.ok(r.success, `analyze failed: ${r.error}`);
       const out = JSON.parse(r.output);
       a3.strictEqual(out.phase_count, 0, `status rows are not declarations; got ${r.output}`);
@@ -4296,7 +4296,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
         '| 999 | icebox row |',
         '',
       ].join('\n'));
-      const r = rgt3(['roadmap', 'analyze', 'json'], tmpDir);
+      const r = rgt3(['roadmap', 'analyze'], tmpDir);
       a3.ok(r.success, `analyze failed: ${r.error}`);
       const out = JSON.parse(r.output);
       const nums = out.phases.map((p) => p.phase_number || p.number).sort();
@@ -5099,5 +5099,63 @@ describe('#5726: isClosedMilestoneHeading', () => {
 
   test('a long run of open parentheses after a check mark is classified closed', () => {
     assert.strictEqual(isClosedMilestoneHeading('\u{2705} ' + '('.repeat(60000)), true);
+  });
+});
+
+// #7459 (#4316): a placeholder in the name's place is no name. The scope is what the heading gives today.
+describe('#7459 rows 2 and 3: the placeholder rule of getMilestoneInfo', () => {
+  /** The identity of a project whose STATE.md names v3.0.0 under the heading `## v3.0.0 <form>`. */
+  function infoFor(dir, form) {
+    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), '---\nmilestone: v3.0.0\n---\n');
+    fs.writeFileSync(path.join(dir, '.planning', 'ROADMAP.md'), `# Roadmap\n\n## v3.0.0 ${form}\n\n### Phase 1: One\n`);
+    return getMilestoneInfo(resolveProjectContext(dir));
+  }
+  function project(t) {
+    const dir = createTempProject('gsd-7459-');
+    t.after(() => cleanup(dir));
+    return dir;
+  }
+
+  const slots = ['[Name]', '{Name}', '[Milestone Name]', '{Milestone Name}', '{{MILESTONE_NAME}}'];
+  const openForms = [
+    'milestone', 'Milestone', 'MILESTONE', 'milestone.', '**milestone** (ACTIVE)', '_milestone_',
+    'milestone (a) [b] 🚧', 'milestone — ACTIVE', 'milestone (a (b) c)', 'milestone (Phases 20-22) — ACTIVE',
+    'milestone ACTIVE', 'milestone CURRENT', 'milestone NEXT', 'milestone PLANNED', 'milestone IN PROGRESS',
+    'milestone COMPLETE',
+    ...slots, ...slots.map((slot) => `${slot} (In Progress)`), '**[Name]** (In Progress)',
+  ];
+  for (const form of openForms) {
+    test(`#7459 row 2: "${form}" -> name null, version and scope kept`, (t) => {
+      assert.deepStrictEqual(infoFor(project(t), form),
+        { value: { version: 'v3.0.0', name: null }, scope: SCOPE.COMPLETE });
+    });
+  }
+
+  // These two words close a heading, which already yields no name, under the truncated scope.
+  for (const form of ['milestone CLOSED', 'milestone SHIPPED']) {
+    test(`#7459 row 2: "${form}" -> name null`, (t) => {
+      assert.strictEqual(infoFor(project(t), form).value.name, null);
+    });
+  }
+
+  const real = [
+    'milestone-tracking', 'Milestones API', 'Milestone Tracking', 'milestone 3.0', 'Milestone: Payments',
+    'milestone — Payments', 'milestone (beta) rollout', '[Beta]', '[Payments](x.md)', '(Payments)',
+  ];
+  for (const form of real) {
+    test(`#7459 row 3: "${form}" -> a name`, (t) => {
+      assert.deepStrictEqual(infoFor(project(t), form), { value: { version: 'v3.0.0', name: form }, scope: SCOPE.COMPLETE });
+    });
+  }
+
+  test('#7459 row P3: a word that is not `milestone` or a status, outside the brackets, is never a placeholder', (t) => {
+    const dir = project(t);
+    const word = fc.constantFrom('payments', 'beta', 'Name', 'tracking', 'milestones', 'v2', '7', 'ünï');
+    const decoration = fc.constantFrom('', ' (ACTIVE)', ' [x]', ' — NEXT', ' (In Progress)', '.');
+    const lead = fc.constantFrom('', 'milestone ', 'Milestone: ', '[Name] ');
+    fc.assert(fc.property(lead, word, decoration, (before, core, after) => {
+      const form = `${before}${core}${after}`;
+      assert.notStrictEqual(infoFor(dir, form).value.name, null, form);
+    }), { seed: 7459, numRuns: 100 });
   });
 });

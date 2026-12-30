@@ -1,6 +1,6 @@
 ---
 name: gsd-debug
-description: "Systematic debugging with persistent state across context resets"
+description: "Run systematic debugging with persistent state across context resets"
 ---
 **Runs on Pi with the loop in this session.** `/skill:gsd-debug` runs every form on Pi. The workflow below hands the loop to `gsd-debug-session-manager`, which dispatches `gsd-debugger`; a dispatched role cannot dispatch, so that nesting cannot run on Pi. Never dispatch `gsd-debug-session-manager`: run the loop below in this session instead, and dispatch only `gsd-debugger`.
 

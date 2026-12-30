@@ -224,10 +224,10 @@ node gsd-tools.cjs validate consistency
 node gsd-tools.cjs validate health [--repair]
 
 # ステータスライン / フック呼び出し元向けのコンテキストウィンドウ使用率をプローブ（v1.40.0）
-node gsd-tools.cjs validate context
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n>
 
 # 型付き JSON サーフェスとしてのコンテキスト使用率（#455）
-node gsd-tools.cjs validate context --json
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n> --json
 ```
 
 `validate context` は `utilization`、`status`（60% / 70% の閾値で `ok` / `warn` / `critical`）、および `suggestion` 文字列を含む構造化エンベロープを出力します。同じデータが `/gsd-health --context` を支えます。
@@ -358,11 +358,14 @@ node gsd-tools.cjs agent-skills <agent-type> --json
 コマンド読み込みを高速化するためのスキル検出の事前計算とキャッシュ。
 
 ```bash
-# スキルマニフェストを生成（.claude/skill-manifest.json に書き込む）
+# スキルマニフェストを出力
 node gsd-tools.cjs skill-manifest
 
-# カスタム出力パスで生成
-node gsd-tools.cjs skill-manifest --output <path>
+# マニフェストを計画ディレクトリの skill-manifest.json にも書き込む
+node gsd-tools.cjs skill-manifest --write
+
+# 1 つのディレクトリだけを一覧表示
+node gsd-tools.cjs skill-manifest --skills-dir <path>
 ```
 
 利用可能なすべての GSD スキルとそのメタデータ（名前、説明、ファイルパス、引数ヒント）の JSON マッピングを返します。インストーラとセッション開始フックが繰り返しのファイルシステムスキャンを避けるために使用します。
@@ -413,11 +416,11 @@ node gsd-tools.cjs audit-open [--json]
 node gsd-tools.cjs from-gsd2 [--path <dir>] [--force] [--dry-run]
 
 # 設定チェック付き git コミット
-node gsd-tools.cjs commit <message> [--files f1 f2] [--amend] [--no-verify] [--respect-staged]
+node gsd-tools.cjs commit <message> [--files f1 f2] [--amend] [--no-verify]
 ```
 
 > `--no-verify`: プリコミットフックをスキップします。ウェーブベース実行時に並列エグゼキューターエージェントがビルドロックの競合（例: Rust プロジェクトでの cargo ロック競合）を避けるために使用します。オーケストレーターは各ウェーブ完了後にフックを一度実行します。順次実行時には `--no-verify` を使用せず、フックを通常通り実行してください。
-> `--files <paths>` **ステージング動作**: デフォルトでは、`--files` はコミット前に各指定ファイルに対して `git add -- <path>` を実行します。これにより `git add -p` で設定したハンク単位のステージングが上書きされます。`git add` ステップをスキップして指定パス内のステージング済みファイルのみをコミットするには `--respect-staged` を渡してください。そのスコープ内でステージングされたファイルがない場合、コマンドはエラーなしで `{ committed: false, reason: 'nothing staged' }` を返します。コミット時の末尾 `-- <paths>` パス指定は両モードで適用されるため、`--files` スコープ外でステージングされたファイルは決して含まれません（#3061 不変条件）。
+> `--files <paths>` **ステージング動作**: デフォルトでは、`--files` はコミット前に各指定ファイルに対して `git add -- <path>` を実行します。これにより `git add -p` で設定したハンク単位のステージングが上書きされます。コミットの末尾には `-- <paths>` パス指定が付くため、`--files` スコープ外でステージングされたファイルは決して含まれません（#3061 不変条件）。
 
 # Web 検索（Brave API キーが必要）
 node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
@@ -434,7 +437,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 node gsd-tools.cjs graphify build
 
 # グラフで用語を検索
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # グラフの鮮度と統計を表示
 node gsd-tools.cjs graphify status
@@ -442,8 +445,8 @@ node gsd-tools.cjs graphify status
 # 前回のビルドからの変更を表示
 node gsd-tools.cjs graphify diff
 
-# 現在のグラフの名前付きスナップショットを書き込む
-node gsd-tools.cjs graphify snapshot [name]
+# 現在のグラフのスナップショットを書き込む
+node gsd-tools.cjs graphify build snapshot
 ```
 
 ユーザー向けエントリーポイント: `/gsd-graphify`（[コマンドリファレンス](COMMANDS.md#gsd-graphify) を参照）。
@@ -493,7 +496,7 @@ node gsd-tools.cjs config-set review.models.claude   ""   # クリア — セッ
 
 ## シークレット処理
 
-`/gsd-settings` で設定された API キー（`brave_search`、`firecrawl`、`exa_search`）は `.planning/config.json` に平文で書き込まれますが、`config-set` / `config-get` のすべての出力、確認テーブル、インタラクティブプロンプトでは（`****<last-4>` として）マスクされます。マスキングの実装は `gsd-core/bin/lib/secrets.cjs` を参照してください。`config.json` ファイル自体がセキュリティ境界です — ファイルシステムのパーミッションで保護し、git には含めないようにしてください（`.planning/` はデフォルトで gitignore されます）。
+検索 API キー（`brave_search`、`firecrawl`、`exa_search`、`tavily_search`、`ref_search`、`perplexity`、`jina`、`serply_search`、`keenable_search`）は `config-set` で設定します。`/gsd-config --integrations` が尋ねるのは `brave_search`、`firecrawl`、`exa_search` です。これらは `.planning/config.json` に平文で書き込まれますが、`config-set` / `config-get` のすべての出力、確認テーブル、インタラクティブプロンプトでは（`****<last-4>` として）マスクされます。マスキングの実装は `gsd-core/bin/lib/secrets.cjs` を参照してください。`config.json` ファイル自体がセキュリティ境界です — ファイルシステムのパーミッションで保護し、git には含めないようにしてください（`.planning/` はデフォルトで gitignore されます）。
 
 ---
 

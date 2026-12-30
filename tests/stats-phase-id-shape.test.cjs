@@ -32,8 +32,8 @@ function statsJson(tmpDir) {
 }
 
 function analyzeJson(tmpDir) {
-  const result = runGsdTools('roadmap analyze json', tmpDir);
-  assert.ok(result.success, `roadmap analyze json failed: ${result.error}`);
+  const result = runGsdTools('roadmap analyze', tmpDir);
+  assert.ok(result.success, `roadmap analyze failed: ${result.error}`);
   return JSON.parse(result.output);
 }
 

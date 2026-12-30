@@ -109,7 +109,7 @@ A failure (non-zero exit, error on stderr, no JSON) → report the error verbati
 </step>
 
 <step name="extract_per_type">
-Read the source per classified doc; extract per-type content; write per-type intel files to `INTEL_DIR`. Every entry needs `source: {path}` for provenance.
+Read the source per classified doc; extract per-type content; write per-type intel files to `INTEL_DIR`. Every entry needs `source: {path}` for provenance. If an intel file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 
 - **ADRs** → `decisions.md` — one entry per ADR: title, source, status (locked/proposed), decision statement, scope. Preserve each decision separately.
 - **PRDs** → `requirements.md` — one entry per requirement: ID (`REQ-{slug}`), source PRD, description, acceptance criteria, scope. One PRD → usually multiple requirements.
@@ -138,7 +138,7 @@ Severity mapping: `unresolved-blockers` → [BLOCKER] (gates workflow); `competi
 Absent fields → mark absent, never fabricate. LOCKED-vs-LOCKED → always BLOCKER, never auto-resolve. `CONFLICTS_PATH` must have exactly three sections: `### BLOCKERS`, `### WARNINGS`, `### INFO`.
 
 <step name="write_conflicts_report">
-Write `CONFLICTS_PATH` per `gsd-core/references/doc-conflict-engine.md` format. Three buckets, plain text, no tables.
+Write `CONFLICTS_PATH` per `gsd-core/references/doc-conflict-engine.md` format. Three buckets, plain text, no tables. If INGEST-CONFLICTS.md exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 
 ```
 ## Conflict Detection Report
@@ -167,7 +167,7 @@ Every entry requires `source:` references for every claim.
 </step>
 
 <step name="write_synthesis_summary">
-Write `INTEL_DIR/SYNTHESIS.md` — human-readable summary: doc counts by type; decisions locked (count + sources); requirements extracted (count, IDs); constraints (count + type breakdown); context topics (count); conflicts (N blockers/variants/auto-resolved); pointers to `CONFLICTS_PATH` and per-type intel files. `gsd-roadmapper`'s single entry point. Use the Write tool, never heredoc.
+Write `INTEL_DIR/SYNTHESIS.md` — human-readable summary: doc counts by type; decisions locked (count + sources); requirements extracted (count, IDs); constraints (count + type breakdown); context topics (count); conflicts (N blockers/variants/auto-resolved); pointers to `CONFLICTS_PATH` and per-type intel files. `gsd-roadmapper`'s single entry point. Use the Write tool, never heredoc. If SYNTHESIS.md exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 </step>
 
 <step name="return_confirmation">

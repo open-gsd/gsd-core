@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #5822: `workflow.post_merge_gate` (`always` | `on_merge`, default `always`).
  *
@@ -342,5 +345,15 @@ describe('#5822: the gate reads workflow.use_worktrees the way execute-phase doe
       if (inExecutePhase > 0) stampedRuntimes += 1;
     }
     assert.ok(stampedRuntimes > 0, 'at least one runtime must stamp the read, or this row checks nothing');
+  });
+
+  test('#6053: the stamped reads keep the forwarded workstream', () => {
+    for (const forward of ['', ' ${GSD_WS:+--ws=${GSD_WS##* }}', ' ${GSD_WS:+--ws=${GSD_WS##*[[:space:]]}}']) {
+      const read = (key, fallback) => `X=$(gsd_run query config-get ${key} --raw${forward} 2>/dev/null || echo "${fallback}")`;
+      assert.equal(conversion._stampNonClaudeRuntimeDefaults(read('workflow.use_worktrees', 'true'), 'windsurf'),
+        read('workflow.use_worktrees --default false', 'false'));
+      assert.equal(conversion._stampNonClaudeRuntimeDefaults(read('runtime --default claude', 'claude'), 'windsurf'),
+        read('runtime --default windsurf', 'windsurf'));
+    }
   });
 });

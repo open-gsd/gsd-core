@@ -224,10 +224,10 @@ node gsd-tools.cjs validate consistency
 node gsd-tools.cjs validate health [--repair]
 
 # Verifica utilização da janela de contexto para linha de status / chamadores de hook (v1.40.0)
-node gsd-tools.cjs validate context
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n>
 
 # Utilização de contexto como superfície JSON tipada (#455)
-node gsd-tools.cjs validate context --json
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n> --json
 ```
 
 `validate context` emite um envelope estruturado com `utilization`, `status`
@@ -360,11 +360,14 @@ A flag `--json` retorna um objeto IR tipado adequado para consumo estruturado e 
 Pré-computa e armazena em cache a descoberta de habilidades para carregamento mais rápido de comandos.
 
 ```bash
-# Gera manifesto de habilidades (grava em .claude/skill-manifest.json)
+# Imprime o manifesto de habilidades
 node gsd-tools.cjs skill-manifest
 
-# Gera com caminho de saída personalizado
-node gsd-tools.cjs skill-manifest --output <path>
+# Também grava em skill-manifest.json no diretório de planejamento
+node gsd-tools.cjs skill-manifest --write
+
+# Lista apenas um diretório
+node gsd-tools.cjs skill-manifest --skills-dir <path>
 ```
 
 Retorna mapeamento JSON de todas as habilidades GSD disponíveis com seus metadados (nome, descrição, caminho de arquivo, dicas de argumentos). Usado pelo instalador e hooks de início de sessão para evitar varreduras repetidas do sistema de arquivos.
@@ -415,11 +418,11 @@ node gsd-tools.cjs audit-open [--json]
 node gsd-tools.cjs from-gsd2 [--path <dir>] [--force] [--dry-run]
 
 # Commit git com verificações de configuração
-node gsd-tools.cjs commit <message> [--files f1 f2] [--amend] [--no-verify] [--respect-staged]
+node gsd-tools.cjs commit <message> [--files f1 f2] [--amend] [--no-verify]
 ```
 
 > `--no-verify`: Ignora hooks de pré-commit. Usado por agentes executores paralelos durante a execução baseada em ondas para evitar contenção de bloqueio de build (ex.: conflitos de cargo lock em projetos Rust). O orquestrador executa os hooks uma vez após cada onda ser concluída. Não use `--no-verify` durante a execução sequencial — deixe os hooks rodarem normalmente.
-> `--files <paths>` **comportamento de staging**: por padrão, `--files` executa `git add -- <path>` para cada arquivo nomeado antes de commitar. Isso sobrescreve qualquer staging por hunk configurado via `git add -p`. Passe `--respect-staged` para ignorar o passo `git add` e commitar apenas o que já está no índice dentro do pathspec solicitado. Se nada estiver staged nesse escopo, o comando retorna `{ committed: false, reason: 'nothing staged' }` sem erro. O `-- <paths>` pathspec final no commit é aplicado em ambos os modos, portanto arquivos staged fora do escopo `--files` nunca são incluídos (invariante #3061).
+> `--files <paths>` **comportamento de staging**: por padrão, `--files` executa `git add -- <path>` para cada arquivo nomeado antes de commitar. Isso sobrescreve qualquer staging por hunk configurado via `git add -p`. O commit termina com um pathspec `-- <paths>`, portanto arquivos staged fora do escopo `--files` nunca são incluídos (invariante #3061).
 
 ```bash
 # Busca na web (requer chave de API do Brave)
@@ -437,7 +440,7 @@ Constrói, consulta e inspeciona o grafo de conhecimento do projeto em `.plannin
 node gsd-tools.cjs graphify build
 
 # Pesquisa um termo no grafo
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # Exibe atualidade e estatísticas do grafo
 node gsd-tools.cjs graphify status
@@ -445,8 +448,8 @@ node gsd-tools.cjs graphify status
 # Exibe alterações desde a última construção
 node gsd-tools.cjs graphify diff
 
-# Grava um snapshot nomeado do grafo atual
-node gsd-tools.cjs graphify snapshot [name]
+# Grava um snapshot do grafo atual
+node gsd-tools.cjs graphify build snapshot
 ```
 
 Ponto de entrada para o usuário: `/gsd-graphify` (consulte a [Referência de Comandos](COMMANDS.md#gsd-graphify)).
@@ -496,7 +499,7 @@ Os slugs são validados contra `[a-zA-Z0-9_-]+`; slugs vazios ou contendo caminh
 
 ## Tratamento de Segredos
 
-As chaves de API configuradas via `/gsd-settings` (`brave_search`, `firecrawl`, `exa_search`) são gravadas em texto simples em `.planning/config.json`, mas são mascaradas (`****<last-4>`) em toda saída de `config-set` / `config-get`, tabela de confirmação e prompt interativo. Consulte `gsd-core/bin/lib/secrets.cjs` para a implementação do mascaramento. O próprio arquivo `config.json` é o limite de segurança — proteja-o com permissões do sistema de arquivos e mantenha-o fora do git (`.planning/` está no gitignore por padrão).
+As chaves de API de busca (`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`) são definidas com `config-set`; `/gsd-config --integrations` pergunta por `brave_search`, `firecrawl` e `exa_search`. Elas são gravadas em texto simples em `.planning/config.json`, mas são mascaradas (`****<last-4>`) em toda saída de `config-set` / `config-get`, tabela de confirmação e prompt interativo. Consulte `gsd-core/bin/lib/secrets.cjs` para a implementação do mascaramento. O próprio arquivo `config.json` é o limite de segurança — proteja-o com permissões do sistema de arquivos e mantenha-o fora do git (`.planning/` está no gitignore por padrão).
 
 ---
 

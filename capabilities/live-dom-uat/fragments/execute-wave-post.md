@@ -62,6 +62,7 @@ Never invent a criterion. If the plan states no UI acceptance criteria, that is
 
 <output>
 Write to: {phase_dir}/{phase_num}-DOM-VERIFY.md
+If DOM-VERIFY.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 Frontmatter carries scalars only, so a reader can get the verdict without parsing prose:
 

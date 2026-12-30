@@ -1,0 +1,13 @@
+diff --git a/src/email/templates.ts b/src/email/templates.ts
+index 5f522e3..0587282 100644
+--- a/src/email/templates.ts
++++ b/src/email/templates.ts
+@@ -36,7 +36,7 @@ function getSubjectLine(data: ApprovalEmailData): string {
+   }
+ 
+   if (periodType === 'daily' || periodType === 'weekly') {
+-    const period = periodType === 'daily' ? 'Daily' : 'Weekly';
++    const period = 'Daily';
+     const repoList = repos && repos.length > 0 ? repos.join(', ') : 'your repos';
+     return `${period} Update: ${repoList}`;
+   }

@@ -34,6 +34,7 @@ import path from 'node:path';
 import { execGit as defaultExecGit, isSpawnTimeout } from './shell-command-projection.cjs';
 import { tryWithinRoot, safeJsonParse } from './security.cjs';
 import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
+import { specFor } from './cli-surface.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -498,16 +499,9 @@ export function createReleaseTags(
  */
 export function cmdMilestoneReleaseTags(ctx: ProjectContext, args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdMilestoneReleaseTags');
-  const parsed = parseNamedArgsOrExit(
-    args,
-    { valueFlags: ['map'], booleanFlags: ['dry-run'], positionals: 2 },
-    error,
-  );
-  const mapArg = parsed['map'];
-  if (typeof mapArg !== 'string' || mapArg === '') {
-    error('--map <path-to-json-file> required for milestone release-tags', ERROR_REASON.USAGE);
-    return;
-  }
+  const parsed = parseNamedArgsOrExit(args, specFor('milestone.release-tags'), error);
+  // The spec requires --map, so it is a non-empty string here.
+  const mapArg = parsed['map'] as string;
   // A relative --map is relative to the shell's working directory, not the project root.
   const mapPath = path.resolve(process.cwd(), mapArg);
 

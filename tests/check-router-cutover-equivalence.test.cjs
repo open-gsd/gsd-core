@@ -36,6 +36,9 @@
  * code: the record path used to be read uncontained, and a path escaping the
  * project directory is now the usage failure every sibling gate raises.
  *
+ * `prohibition-enforcement-json-flag-without-value` was changed by #6089: a
+ * `--json` without a value is refused as `Missing value for --json`.
+ *
  * The E10 phase-number arm migrates to the ADR-2008 environment contract (#5318);
  * its successful payload remains identical to the captured pre-move result.
  *
@@ -48,6 +51,9 @@
  * The `tdd-review-checkpoint-red-only` and `tdd-review-checkpoint-mixed-violation`
  * goldens were re-captured for #5274: the `Expected commit pattern:` hint now ends
  * `or fix(<plan>): ...`. Verdicts, stderr and exit codes are unchanged.
+ *
+ * The `codebase-drift` goldens that compare stdout were re-captured for #6053: every answer that looked for the
+ * codebase map names the folder in `codebase_dir`. Verdicts, stderr and exit codes are unchanged.
  */
 
 const { describe, test, after } = require('node:test');
@@ -297,13 +303,11 @@ describe('R1 router export surface', () => {
     'cmdTddRedEvidence',
     'cmdCheckPredicate',
     'buildPredicateDeps',
-    'parsePredicateFlags',
-    'partitionPredicateArgs',
     'readPhaseScope',
   ];
 
-  test('there are exactly 15 exports and every one is a function', () => {
-    assert.strictEqual(EXPECTED.length, 15);
+  test('there are exactly 13 exports and every one is a function', () => {
+    assert.strictEqual(EXPECTED.length, 13);
     for (const name of EXPECTED) {
       assert.strictEqual(typeof router[name], 'function', `${name} is a function`);
     }

@@ -54,6 +54,16 @@ function runAdvance(cwd) {
   return runGsdTools(['state', 'advance-plan'], cwd);
 }
 
+// #7460 promise 1: the position comes from the plan files.
+function seedPlans(tmpDir, phase, total, done) {
+  const dir = path.join(tmpDir, '.planning', 'phases', `${phase}-some-phase`);
+  fs.mkdirSync(dir, { recursive: true });
+  for (let i = 1; i <= total; i += 1) {
+    fs.writeFileSync(path.join(dir, `${phase}-0${i}-PLAN.md`), '# plan\n');
+    if (i <= done) fs.writeFileSync(path.join(dir, `${phase}-0${i}-SUMMARY.md`), '# summary\n');
+  }
+}
+
 describe('#3807: advance-plan refuses an ambiguous multi-entry Current Position', () => {
   test('#3807: two Phase: entries under Current Position → ambiguous error, no mutation', (t) => {
     const tmpDir = createTempProject('gsd-3807-amb-');
@@ -90,6 +100,7 @@ describe('#3807: advance-plan refuses an ambiguous multi-entry Current Position'
       'Last activity: 2026-08-24 — working',
       '',
     ].join('\n'));
+    seedPlans(tmpDir, '03', 8, 3);
 
     const r = runAdvance(tmpDir);
     const out = JSON.parse(r.output);
@@ -155,6 +166,7 @@ describe('#3807: advance-plan refuses an ambiguous multi-entry Current Position'
       '',
       ...HYBRID_ENTRY('03.1 of 8 (some-phase)', '04 of 06'),
     ].join('\n'));
+    seedPlans(tmpDir, '03.1', 6, 4);
 
     const r = runAdvance(tmpDir);
     const out = JSON.parse(r.output);

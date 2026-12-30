@@ -20,9 +20,15 @@ half-state:
 2. **Submit via the scheduler adapter** (default `external_job.backend: slurm`):
    ```bash
    node scripts/slurm-adapter.cjs submit \
-     --plan <plan_id> --phase <phase> -- sbatch --parsable \
+     --plan <plan_id> --phase <phase> \
+     --expected "<path>[,<path>]" --verify '<command>' \
+     -- sbatch --parsable \
      --output=Artifacts/jobs/%j/out.log ./run.sh
    ```
+   The adapter refuses the call without `--expected` and `--verify`.
+   Keep `--verify` in single quotes. In double quotes, the shell runs `$(...)`
+   and expands `$VAR` at submit time. The manifest then holds the result, not
+   the command. Write a single quote inside the command as `'\''`.
    The helper writes `.planning/async-jobs/<job>.json` (the versioned stability
    contract — `docs/reference/planning-artifacts.md`) and refuses to create a
    second non-terminal manifest for a `plan_id` that already has one

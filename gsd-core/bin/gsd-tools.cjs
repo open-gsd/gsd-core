@@ -344,7 +344,7 @@ function warnOnCliSkew(ctx) {
 }
 
 const { resolveActiveWorkstream, applyResolvedWorkstreamEnv, peekActiveWorkstream } = require('./lib/active-workstream-store.cjs');
-const { specFor, GLOBAL_FLAGS, CLI_SURFACE } = require('./lib/cli-surface.cjs');
+const { specFor, GLOBAL_FLAGS, CLI_SURFACE, withoutIgnoredFlags } = require('./lib/cli-surface.cjs');
 
 // #5865: every ./lib module below is required on first use instead of here, so
 // a command loads only the modules it runs. The requires above stay eager:
@@ -443,9 +443,9 @@ const routeVerificationCommand = lazyFn('./lib/verification-command-router.cjs',
 const routePlanningCommand = lazyFn('./lib/planning-command-router.cjs', 'routePlanningCommand');
 const verification = lazyModule('./lib/verification.cjs');
 const routeInitCommand = lazyFn('./lib/init-command-router.cjs', 'routeInitCommand');
-// Stale-bake guard (#1688): warns once when model config changed since agents
-// were last baked on static-frontmatter runtimes (codex/opencode). Invoked
-// from case 'init' below.
+// Stale-bake guard (#1688): warns once when a model config file is newer than the
+// baked agent files on static-frontmatter runtimes (codex/opencode/kilo).
+// Invoked from case 'init' below.
 const warnIfStaleBake = lazyFn('./lib/stale-bake-guard.cjs', 'warnIfStaleBake');
 const loopResolver = lazyModule('./lib/loop-resolver.cjs');
 const brokenWindows = lazyModule('./lib/broken-windows.cjs');
@@ -470,31 +470,7 @@ const cmdGitBaseBranch = lazyFn('./lib/git-base-branch.cjs', 'cmdGitBaseBranch')
 const getEffectiveAuthority = lazyFn('./lib/plan-drift-guard.cjs', 'getEffectiveAuthority');
 const classifyDriftSeverity = lazyFn('./lib/plan-drift-guard.cjs', 'classifyDriftSeverity');
 const comparePhaseStatus = lazyFn('./lib/plan-drift-guard.cjs', 'comparePhaseStatus');
-
-/**
- * Free positional words from `args[from..]` for a spec that sets `freePositionals`: every
- * non-flag token that is not the value of a declared value flag. The walk mirrors the seam's
- * own advance (a value flag takes the next token unless that is flag-shaped; an eq-form token
- * takes none), so a word is never mistaken for a flag value or the reverse. Flag names come
- * from the spec, never from literals.
- */
-function positionalWords(args, spec, from = 1) {
-  const valued = new Set([...(spec.valueFlags ?? []), ...(spec.optionalValueFlags ?? [])]);
-  const eq = new Set(spec.eqFlags ?? []);
-  const words = [];
-  for (let i = from; i < args.length; i++) {
-    const tok = args[i];
-    if (!isFlagToken(tok)) {
-      words.push(tok);
-      continue;
-    }
-    const eqAt = tok.indexOf('=');
-    if (eqAt > 2 && eq.has(tok.slice(2, eqAt))) continue;
-    const next = args[i + 1];
-    if (valued.has(tok.slice(2)) && next !== undefined && !isFlagToken(next)) i += 1;
-  }
-  return words;
-}
+const positionalWords = lazyFn('./lib/command-arg-projection.cjs', 'positionalWords');
 
 // ─── Bridge collapsed (Phase 4) ────────────────────────────────────────────────
 // Non-family commands now run through their CJS handlers directly. Keep the
@@ -642,7 +618,7 @@ function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, r
     _result = fn({ args, cwd, raw, error, ctx });
   } catch (e) {
     if (e instanceof ExitError) throw e; // intentional structured error from the router (honors --json-errors) — propagate untouched
-    if (isVerificationStatusError(e)) throw e; // #5118: translated once, centrally, by main()
+    if (isVerificationStatusError(e) || isLockUnavailableError(e)) throw e; // #5118, #7517: translated by main()
     error(
       'capability command "' + command + '" router "' + entry.router + '" in module "' + entry.module + '" threw: ' + (e && e.message ? e.message : String(e)),
       ERROR_REASON.SDK_FAIL_FAST,
@@ -761,7 +737,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     _result = fn({ args, cwd, raw, error });
   } catch (e) {
     if (e instanceof ExitError) throw e;
-    if (isVerificationStatusError(e)) throw e; // #5118: translated once, centrally, by main()
+    if (isVerificationStatusError(e) || isLockUnavailableError(e)) throw e; // #5118, #7517: translated by main()
     error(
       'capability command "' + command + '" router "' + entry.router + '" in module "' + entry.module + '" threw: ' + (e && e.message ? e.message : String(e)),
       ERROR_REASON.SDK_FAIL_FAST,
@@ -911,7 +887,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (!handled) config.cmdConfigSetModelProfile(ctx, args[1], raw);
   }
 
-  function routeConfigGet({ args, cwd, raw, defaultValue, ctx }) {
+  function routeConfigGet({ args, cwd, raw, defaultValue, workstreamContext, ctx }) {
+    // #7417: `--all` prints the whole config with the search API keys masked. It takes no key and no default.
+    if (parseNamedArgsOrExit(args, specFor('config-get'), error).all) {
+      if (args.length !== 2 || defaultValue !== undefined) {
+        error('Usage: config-get --all (takes no key and no --default)', ERROR_REASON.USAGE);
+      }
+      config.cmdConfigGetAll(ctx, raw, workstreamContext);
+      return;
+    }
     const configGetSdkArgs = defaultValue !== undefined
       ? [args[1], '--default', defaultValue]
       : args.slice(1);
@@ -956,6 +940,16 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error(`Unexpected argument for config-new-project: ${positionals[1]}. Usage: config-new-project [choices-json] [--dry-run]`, ERROR_REASON.USAGE);
     }
     config.cmdConfigNewProject(ctx, positionals[0], raw, { dryRun: parsed['dry-run'] });
+  }
+
+  // #5681: merge the chosen settings into the global defaults store. One JSON
+  // positional, no flags — the settings workflow is the only caller.
+  function routeConfigSaveDefaults({ args, raw, ctx }) {
+    parseNamedArgsOrExit(args, specFor('config-save-defaults'), error);
+    if (args[1] === undefined) {
+      error('Usage: config-save-defaults <settings-json>', ERROR_REASON.USAGE);
+    }
+    config.cmdConfigSaveDefaults(ctx, args[1], raw);
   }
 
   function routeConfigPath({ args, cwd, raw, workstreamContext, ctx }) {
@@ -1439,6 +1433,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeGenerateSlug({ args, cwd, raw, error }) {
+    parseNamedArgsOrExit(args, specFor('generate-slug'), error);
     // Phase 6 (#3575): dispatch via SDK executeForCjs when available.
           // SDK handler: generateSlug in sdk/src/query/utils.ts.
           const handled = _dispatchNonFamily({
@@ -1828,7 +1823,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error('review-scope carry: ' + read.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
       return;
     }
-    const block = lib.buildPriorReviewBlock(read.text);
+    const block = lib.buildPriorReviewBlock(read.text, { projectDir: cwd });
     output({ carried: block !== '', block }, raw, block);
   }
 
@@ -1934,19 +1929,33 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         // from the same resolver, so probe and spawn must agree on the exact file.
         const { projectSpawnInvocation } = require('./lib/shell-command-projection.cjs');
         const { command: spawnBinary, args: spawnArgv, windowsVerbatimArguments } = projectSpawnInvocation(binary, argv);
-        const r = cp.spawnSync(spawnBinary, spawnArgv, {
-          input: opts.input,
-          encoding: 'utf8',
-          timeout: opts.timeoutMs,
-          killSignal: 'SIGKILL',
-          maxBuffer: 64 * 1024 * 1024,
-          shell: false, // argv array only — never a shell string (no interpolation of config values)
-          // #2483: a lane's declared env pairs merged OVER this process's environment, for this
-          // child only. Passing a fresh object leaves `process.env` untouched, so nothing leaks
-          // into the orchestrating session or into the next lane.
-          ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
-          ...(windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-        });
+        // #7912: the child's stdin is the file itself, or the null device. `input` sends the text
+        // through a socket whose only end is a half-close, which a reader on macOS can miss
+        // (nodejs/node#67280); then both processes wait. Opened right before the spawn, so
+        // nothing in between can leak it.
+        const stdinFd = opts.stdinPath ? fs.openSync(opts.stdinPath, 'r') : undefined;
+        let r;
+        try {
+          // POSIX opens a folder without an error, and the child would then report a failed read of its own.
+          if (stdinFd !== undefined && fs.fstatSync(stdinFd).isDirectory()) {
+            throw Object.assign(new Error(`EISDIR: the prompt is a folder, not a file: ${opts.stdinPath}`), { code: 'EISDIR' });
+          }
+          r = cp.spawnSync(spawnBinary, spawnArgv, {
+            stdio: [stdinFd ?? 'ignore', 'pipe', 'pipe'],
+            encoding: 'utf8',
+            timeout: opts.timeoutMs,
+            killSignal: 'SIGKILL',
+            maxBuffer: 64 * 1024 * 1024,
+            shell: false, // argv array only — never a shell string (no interpolation of config values)
+            // #2483: a lane's declared env pairs merged OVER this process's environment, for this
+            // child only. Passing a fresh object leaves `process.env` untouched, so nothing leaks
+            // into the orchestrating session or into the next lane.
+            ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+            ...(windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+          });
+        } finally {
+          if (stdinFd !== undefined) fs.closeSync(stdinFd);
+        }
         return {
           status: r.status,
           stdout: r.stdout || '',
@@ -4128,6 +4137,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
   function routeRequirements({ args, raw, error, ctx }) {
     const subcommand = args[1];
+    // #6090: a flag is refused before any id is written.
+    if (Object.hasOwn(CLI_SURFACE, `requirements.${subcommand}`)) {
+      parseNamedArgsOrExit(args, specFor(`requirements.${subcommand}`), error);
+    }
           if (subcommand === 'mark-complete') {
             milestone.cmdRequirementsMarkComplete(ctx, args.slice(2), raw);
           } else if (subcommand === 'ready-ids') {
@@ -4178,18 +4191,21 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (releaseMap !== null && releaseMap.trim() === '') {
               error('--release-map requires a file path (a JSON array of release-map entries)');
             }
-            milestone.cmdMilestoneComplete(ctx, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
+            // The version is the first word wherever the flags stand, so `--dry-run v1.0` reads too.
+            const version = positionalWords(args, specFor('milestone.complete'), 2)[0];
+            milestone.cmdMilestoneComplete(ctx, version, { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
           } else if (subcommand === 'archive-quick') {
             // #2142 escalation: narrow archival-only entry point (does NOT
             // touch ROADMAP/REQUIREMENTS/MILESTONES.md, runs no completion
             // guards) — safe to call against an already-completed milestone,
             // unlike `milestone complete --archive-quick`.
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.archive-quick'), error);
-            milestone.cmdQuickArchive(ctx, args[2], { dryRun: parsed['dry-run'] }, raw);
+            const version = positionalWords(args, specFor('milestone.archive-quick'), 2)[0];
+            milestone.cmdQuickArchive(ctx, version, { dryRun: parsed['dry-run'] }, raw);
           } else if (subcommand === 'next-step') {
             // #6724: the one milestone-end routing rule (audit | gap-closure | close).
             parseNamedArgsOrExit(args, specFor('milestone.next-step'), error);
-            milestoneNextStep.cmdMilestoneNextStep(ctx, args[2], raw);
+            milestoneNextStep.cmdMilestoneNextStep(ctx, positionalWords(args, specFor('milestone.next-step'), 2)[0], raw);
           } else if (subcommand === 'release-tags') {
             // #5705 (epic #3628 Phase 1): repository-scoped annotated release tags.
             milestoneReleaseTags.cmdMilestoneReleaseTags(ctx, args, raw);
@@ -4348,6 +4364,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'complete') {
             workstream.cmdWorkstreamComplete(ctx, args[2], {}, raw);
           } else if (subcommand === 'set') {
+            // #6090: `--clear` stands where the name does; after a name it would be ignored.
+            // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: position check on a flag the seam has already read
+            if (parsed.clear && args[2] !== '--clear') {
+              error('--clear takes no name: workstream set <name> | workstream set --clear', ERROR_REASON.USAGE);
+            }
             workstream.cmdWorkstreamSet(ctx, args[2], raw);
           } else if (subcommand === 'get') {
             workstream.cmdWorkstreamGet(ctx, raw);
@@ -4358,6 +4379,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
+  /** A refused `worktree` call exits 2, as the family's own usage errors do. */
+  function refuseWorktreeUsage(message) {
+    require('./lib/io.cjs').writeUsageRefusal((s) => process.stderr.write(s), `${message}\n`);
+    process.exitCode = 2;
+  }
+
   function routeWorktree({ args, ctx, raw, error }) {
     const subcommand = args[1];
           const worktreeSafety = require('./lib/worktree-safety.cjs');
@@ -4366,6 +4393,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'record-agent') {
             worktreeSafety.cmdWorktreeRecordAgent(ctx, args.slice(2));
           } else if (subcommand === 'reap-orphans') {
+            const read = require('./lib/cli-surface.cjs').readHandlerFlags(args.slice(2), 'worktree.reap-orphans');
+            if ('refusal' in read) return refuseWorktreeUsage(read.refusal);
             worktreeSafety.cmdWorktreeReapOrphans(ctx);
           } else if (subcommand === 'worker-record') {
             worktreeSafety.cmdWorktreeWorkerRecord(ctx, args.slice(2));
@@ -4373,10 +4402,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             worktreeSafety.cmdWorktreeWorkerStatus(ctx, args.slice(2));
           } else if (subcommand === 'worker-complete') {
             worktreeSafety.cmdWorktreeWorkerComplete(ctx, args.slice(2));
-          } else if (subcommand === 'base-check') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(ctx, args.slice(2));
-          } else if (subcommand === 'set-baseref') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(ctx, args.slice(2));
+          } else if (subcommand === 'base-check' || subcommand === 'set-baseref') {
+            const baseRef = require('./lib/worktree-base-ref.cjs');
+            const run = subcommand === 'base-check' ? baseRef.cmdWorktreeBaseCheck : baseRef.cmdWorktreeSetBaseRef;
+            try {
+              run(ctx, args.slice(2));
+            } catch (err) {
+              if (!(err instanceof baseRef.BaseRefUsageError)) throw err;
+              refuseWorktreeUsage(err.message);
+            }
           } else if (subcommand === 'create') {
             worktreeSafety.cmdWorktreeCreate(ctx, args.slice(2));
           } else {
@@ -4385,6 +4419,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeDocsInit({ args, cwd, raw, error, ctx }) {
+    parseNamedArgsOrExit(args, specFor('docs-init'), error);
     // Phase 6 (#3575): dispatch via SDK executeForCjs when available.
           // SDK handler: docsInit in sdk/src/query/docs-init.ts.
           const handled = _dispatchNonFamily({
@@ -4431,6 +4466,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const rest = args.slice(2);
     try {
       if (subcommand === 'status') {
+        parseNamedArgsOrExit(args, specFor('windows.status'), (message) => error(message, 'windows_usage'));
         brokenWindows.cmdWindowsStatus(ctx, { raw });
       } else if (subcommand === 'append') {
         brokenWindows.cmdWindowsAppend(ctx, rest, { raw });
@@ -4816,7 +4852,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
     const missingCommands = new Set();
     for (const match of content.match(RESTORE_SLASH_COMMAND_RE) || []) {
-      const verb = match.slice('/gsd:'.length);
+      const verb = match.slice(match.indexOf(':') + 1);
       if (!fs.existsSync(path.join(configDir, 'commands', 'gsd', `${verb}.md`))) {
         missingCommands.add(match);
       }
@@ -5590,7 +5626,10 @@ const HOST_COMMAND_ROUTERS = {
   // Phase-effort estimation (#2630, ADR-2629). A PAIR of verbs, so leaves
   // rather than a family — ADR-2346 promotes to a family only at >=3.
   'estimate-check': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCheck(ctx, args.slice(1), raw),
-  'estimate-calibration': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCalibration(ctx, args.slice(1), raw),
+  'estimate-calibration': ({ args, cwd, raw, ctx }) => {
+    parseNamedArgsOrExit(args, specFor('estimate-calibration'), error);
+    estimateCli.cmdEstimateCalibration(ctx, args.slice(1), raw);
+  },
   // #3418: writes `last_mapped_commit` into every codebase-map document that
   // exists, closing the loop drift.cjs was built for. A LEAF verb rather than a
   // `verify` subcommand on purpose -- the verify family is read-only by
@@ -5606,8 +5645,12 @@ const HOST_COMMAND_ROUTERS = {
       : undefined;
     verify.cmdStampCodebaseMap(ctx, raw, only);
   },
-  'estimate-calibrate': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCalibrate(ctx, args.slice(1), raw),
+  'estimate-calibrate': ({ args, cwd, raw, ctx }) => {
+    parseNamedArgsOrExit(args, specFor('estimate-calibrate'), error);
+    estimateCli.cmdEstimateCalibrate(ctx, args.slice(1), raw);
+  },
   'config-new-project': routeConfigNewProject,
+  'config-save-defaults': routeConfigSaveDefaults,
   'config-path': routeConfigPath,
   'migrate-config': routeMigrateConfig,
   'research-store': routeResearchStore,
@@ -5704,7 +5747,7 @@ const HOST_COMMAND_ROUTERS = {
 // through. Prototype-pollution-safe: own-property lookup rejects
 // `__proto__`/`constructor`/`prototype` command keys (same guard as
 // dispatchCapabilityCommand).
-function dispatchHostCommand({ command, args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx }) {
+function dispatchHostCommand({ command, args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx, commandStartedAt }) {
   if (
     command === '__proto__' ||
     command === 'constructor' ||
@@ -5731,7 +5774,7 @@ function dispatchHostCommand({ command, args, cwd, raw, error, defaultValue, wor
   // `ctx` (#6043): the ProjectContext main() resolved once; routers that take a
   // named root (commit, project-context) read it, the rest ignore it.
   refuseAsyncInSyncCall(command, isAsyncHostCommand(command));
-  const routed = router({ args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx });
+  const routed = router({ args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx, commandStartedAt });
   if (isThenable(routed)) {
     if (syncOnlyCall) {
       // A router that is not on the async list returned a promise during a
@@ -6030,7 +6073,7 @@ function runWithTimeout(argv) {
 const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <field>] [--cwd <path>] [--project-dir <path>] [--ws <name>] [--json-errors] [--exit-contract=<v>]\n' +
   'The config-ensure-section, config-set-model-profile and migrate-config commands reject --pick and --default.\n' +
   'Commands: agent, agent-skills, assumption-delta, audit-open, audit-uat, check, check-commit, commit, commit-docs-guard, commit-to-subrepo, pr-subrepo, project-context, ' +
-  'config-ensure-section, config-get, config-new-project, config-path, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
+  'config-ensure-section, config-get, config-new-project, config-path, config-save-defaults, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
   'context-predicates, current-timestamp, detect-custom-files, docs-init, drift-guard, effort, extract-messages, find-phase, ' +
   'from-gsd2, frontmatter, gap-analysis, generate-claude-md, generate-claude-profile, ' +
   'generate-dev-preferences, generate-slug, graphify, history-digest, ingest-docs, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +
@@ -6144,9 +6187,16 @@ function isVerificationStatusError(err) {
   return err instanceof verification.VerificationStatusError;
 }
 
+// #7517: a `.planning` lock that could not be taken is a refusal, not a crash: its own message, no stack. Every
+// writer takes the lock inside a command, so it is translated here, once.
+function isLockUnavailableError(err) {
+  return err instanceof require('./lib/planning-workspace.cjs').LockUnavailableError;
+}
+
 // Returns the captured text, or a promise of it when `run` returned a promise.
 function captureTranslatingVerificationStatus(run) {
   const translate = (err) => {
+    if (isLockUnavailableError(err)) error(err.message, ERROR_REASON.LOCK_UNAVAILABLE);
     if (isVerificationStatusError(err)) verification.failOnVerificationStatusError(err);
     throw err;
   };
@@ -6161,7 +6211,9 @@ function captureTranslatingVerificationStatus(run) {
 
 // Not an `async function` (#6333): it returns a promise only when the command
 // it dispatched did, so a synchronous command finishes before it returns.
-function main() {
+// `commandStartedAt` (#7521), in ms since the epoch: when this command started, for a command that must
+// tell what was changed under it since. The entry points below give it; the moment of the call otherwise.
+function main(commandStartedAt = Date.now()) {
   let args = process.argv.slice(2);
 
   // #4863: a verb whose spec declares `passthroughAfter: '--'` (review-scope select, review-lane explicit-from-argv)
@@ -6276,6 +6328,7 @@ function main() {
   if (cwdEqArg) {
     const value = cwdEqArg.slice('--cwd='.length).trim();
     if (!value) error('Missing value for --cwd', ERROR_REASON.USAGE);
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: removes the global flag token main() found above, declared in GLOBAL_FLAGS
     args.splice(args.indexOf(cwdEqArg), 1);
     cwd = path.resolve(value);
   } else if (cwdIdx !== -1) {
@@ -6305,6 +6358,7 @@ function main() {
   if (projectDirEqArg) {
     projectDirValue = projectDirEqArg.slice('--project-dir='.length).trim();
     if (!projectDirValue) error('Missing value for --project-dir', ERROR_REASON.USAGE);
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: removes the global flag token main() found above, declared in GLOBAL_FLAGS
     args.splice(args.indexOf(projectDirEqArg), 1);
   } else if (projectDirIdx !== -1) {
     projectDirValue = args[projectDirIdx + 1];
@@ -6366,14 +6420,18 @@ function main() {
     error(err.message || String(err));
   }
 
-  // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
-  const rawIndex = args.indexOf('--raw');
-  const raw = rawIndex !== -1;
-  if (rawIndex !== -1) args.splice(rawIndex, 1);
+  // Every --raw is global and idempotent. The tail after `--` was split off above, so it is not read.
+  let raw = false;
+  for (let i = args.length - 1; i >= 0; i--) {
+    // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
+    if (args[i] === '--raw') {
+      args.splice(i, 1);
+      raw = true;
+    }
+  }
 
   // Closed mutation verbs do not consume output selectors or config-get defaults.
   // Refuse them before global value extraction can hide an unsupported flag.
-  const closedConfigMutations = Object.keys(CLI_SURFACE).filter((verb) => CLI_SURFACE[verb].rejectedGlobalFlags);
   // eslint-disable-next-line local/named-args-spec-from-registry -- main preserves global flags declared by GLOBAL_FLAGS before extraction; rejection policy comes from CLI_SURFACE (#5286)
   const originalGlobalValueFlags = GLOBAL_FLAGS.valueFlags.filter((flag) => args.includes(`--${flag}`));
   function rejectConfigMutationValueFlags(verb) {
@@ -6441,12 +6499,6 @@ function main() {
   // A global value flag may precede the verb. Its original presence survives
   // extraction so a dash-led value cannot be swallowed before route validation.
   rejectConfigMutationValueFlags(command);
-  if (closedConfigMutations.includes(command)) {
-    // Idempotent global --raw is consumed before the declared migrate-config
-    // router, just as it is for the other two config routers (#5286).
-    // eslint-disable-next-line local/named-args-spec-from-registry -- global raw is declared in GLOBAL_FLAGS and normalized in main, not a verb-local flag (#5286)
-    args = args.filter((arg) => arg !== '--raw');
-  }
 
   if (!command) {
     error(TOP_LEVEL_USAGE);
@@ -6474,6 +6526,9 @@ function main() {
     }
   }
 
+  // #6088: no handler sees a flag its verb accepts and ignores. The tail after `--` is literal, so it comes later.
+  args = withoutIgnoredFlags(args);
+
   // #4863: the verb's own parser sees `--` and its tail unchanged; no global-flag scan runs after this.
   args.push(...passthrough);
 
@@ -6490,7 +6545,7 @@ function main() {
   // payloads (io.cjs output() writes these for JSON > 50KB) are not
   // themselves JSON text, so resolving late would make every large result a
   // false "output was not JSON" (negative space N8).
-  const runIt = () => runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext, invokingDir, ctx);
+  const runIt = () => runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext, invokingDir, ctx, commandStartedAt);
 
   if (pickField) {
     return afterMaybe(captureTranslatingVerificationStatus(runIt), (captured) => {
@@ -6609,7 +6664,7 @@ function extractField(obj, fieldPath) {
 }
 
 // Returns a promise only when the dispatched router did (#6333).
-function runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext = null, invokingCwd, ctx) {
+function runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext = null, invokingCwd, ctx, commandStartedAt) {
   switch (command) {
 
     default: {
@@ -6634,7 +6689,7 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
       // a hardcoded `case` arm. Tried after capability/overlay dispatch and
       // before the unknown-command error.
       return afterMaybe(
-        dispatchHostCommand({ command, args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx }),
+        dispatchHostCommand({ command, args, cwd, raw, error, defaultValue, workstreamContext, invokingCwd, ctx, commandStartedAt }),
         (consumed) => {
           if (consumed) return;
 
@@ -6664,7 +6719,9 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
 
 // ─── CLI entry point ──────────────────────────────────────────────────────────
 if (require.main === module) {
-  runMain(main);
+  // The command of its own process started with it: that covers the time Node needs to load.
+  const processStartedAt = Date.now() - process.uptime() * 1000;
+  runMain(() => main(processStartedAt));
 }
 
 /**
@@ -6678,7 +6735,8 @@ if (require.main === module) {
  */
 function runCli(options = {}) {
   const { runInProcess } = require('./lib/in-process-cli.cjs');
-  return runInProcess(main, { ...options, scriptPath: __filename });
+  const calledAt = Date.now();
+  return runInProcess(() => main(calledAt), { ...options, scriptPath: __filename });
 }
 
 /**
@@ -6696,10 +6754,11 @@ function runCliSync(options = {}) {
   // A synchronous call cannot be entered twice (the seam refuses a nested one
   // as busy before main runs), so the flag is restored to what it was.
   const before = syncOnlyCall;
+  const calledAt = Date.now();
   try {
     return runInProcessSync(() => {
       syncOnlyCall = true;
-      return main();
+      return main(calledAt);
     }, { ...options, scriptPath: __filename, asyncRefusalKey: SYNC_REFUSED_KEY });
   } finally {
     syncOnlyCall = before;
