@@ -1230,6 +1230,13 @@ describe('#7854 the CLI\'s parser judges a shipped call (matrix 1-12)', () => {
     }
     assert.deepEqual(findings(t, ['Run `gsd_run query phase add x` and `gsd_run query phase add y`.',
       fence('gsd_run query phase "$SUB"; gsd_run query phase add x')].join('\n\n')), []);
+    // A second word that goes on in a quote, a brace list or a backtick is not the word as written.
+    const unknown = (line) => findings(t, fence(line)).filter((f) => f.reason === 'unknown_verb');
+    for (const line of ['gsd_run query check auto-"$M"', 'gsd_run query check auto-"mode"', 'gsd_run query phase next-"$S"',
+      'gsd_run query phase ad{d,x} y', 'gsd_run query phase a"dd" x', 'gsd_run query phase ad`echo d` x']) {
+      assert.deepEqual(unknown(line), [], line);
+    }
+    assert.equal(unknown('gsd_run query phase nope"x" x').length, 1);
   });
 
   test('R1 judges in plain prose only a name with a dot', (t) => {

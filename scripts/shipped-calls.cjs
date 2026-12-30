@@ -1091,7 +1091,9 @@ const WRITTEN_NAME_RE = /(?:\bgsd_run|\bgsd-tools(?:\.cjs)?["']?|\bGSD_TOOLS\}?[
 const OPEN_NAME_RE = /^(?:[<{$*[]|…|\.\.)/;
 /** The second word of a name: a subcommand, where the name has no dot. */
 const SECOND_WORD_RE = /^(?:[ \t]|\\\n)+([A-Za-z0-9][\w.-]*)/;
-const CODE_TAG_RE = /<code\b[^>]*>[\s\S]*?<\/code>/g;
+/** What continues a word: not `</code>`, a closing quote or backtick, or an escaped line end or quote of a string. */
+const GOES_ON_RE = /^(?:[${]|<(?!\/)|["'`](?=[\w$-])|\\(?![nrt"'`]))/;
+const CODE_TAG_RE =/<code\b[^>]*>[\s\S]*?<\/code>/g;
 
 /** `inCode(offset)`: whether a fence, a code span or `<code>` holds it. `text` has \n line ends. */
 function codeIn(text) {
@@ -1140,9 +1142,9 @@ function judgeWritten(source, read) {
     const line = text.slice(0, match.index).split('\n').length;
     const name = match[1].replace(/[.-]+$/, '');
     const word = name === match[1] && !name.includes('.') ? SECOND_WORD_RE.exec(after) : null;
-    // What goes on as a variable or a placeholder is not the word as written.
+    // What goes on as a variable, a placeholder, a brace list or a glued quote is not the word as written.
     const rest = word ? after.slice(word[0].length) : '';
-    const open = rest.startsWith('$') || (/[._-]$/.test(word?.[1] ?? '') && OPEN_NAME_RE.test(rest));
+    const open = GOES_ON_RE.test(rest) ||(/[._-]$/.test(word?.[1] ?? '') && OPEN_NAME_RE.test(rest));
     const second = word && !open ? nameWord(word[1]) : null;
     if (readAt(line, name, second)) return [];
     // `<verb>` never matches; `init.<workflow>`, `init.*` and `init...` name no verb either.
