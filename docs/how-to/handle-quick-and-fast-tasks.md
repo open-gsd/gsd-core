@@ -87,7 +87,7 @@ not resumed: start it again.
 ### Capability hooks in quick tasks
 
 Installed capabilities can run inside a quick task. A hook whose manifest lists `"quick"` in
-`executionContexts` runs at two points, whatever flags you passed. At `plan:pre`, steps and gates run
+`executionContexts` runs at the point it declares, whatever flags you passed. At `plan:pre`, steps and gates run
 before the planner, and planner contributions go into its prompt. At `execute:post`, steps and gates
 run after every successful executor run, and after the merge-back when the task runs in a worktree. Hooks without the field
 behave as before. When such a hook is scheduled, GSD writes `{quick_id}-TASK.json` in the task
