@@ -6812,6 +6812,8 @@ if (require.main === module) {
   // program. No git child of a gsd_run process takes such a folder for a repository.
   const { withGitConfig } = require('./lib/read-only-git-env.cjs');
   Object.assign(process.env, withGitConfig(process.env, 'safe.bareRepository', 'explicit'));
+  // git before 2.38 does not read that key. It does obey this one, which only makes `git status` slower.
+  Object.assign(process.env, withGitConfig(process.env, 'core.fsmonitor', 'false'));
   runMain(() => main(processStartedAt));
 }
 

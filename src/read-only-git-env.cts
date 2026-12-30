@@ -66,13 +66,13 @@ export function withGitConfig(env: Record<string, string | undefined>, key: stri
 }
 
 /**
- * True when each entry is `safe.bareRepository`, which `gsd_run` sets for its own git children (#7875). It
- * changes no discovery that starts outside a bare repository.
+ * True when each entry is one that `gsd_run` sets for its own git children (#7875): `safe.bareRepository`
+ * and `core.fsmonitor`. Neither changes discovery that starts outside a bare repository.
  */
 export function onlyBareRepositoryConfig(env: Record<string, string | undefined>): boolean {
   const count = gitConfigCount(env);
   return count > 0 && Array.from({ length: count }, (_, i) => env[`GIT_CONFIG_KEY_${i}`])
-    .every((key) => key?.toLowerCase() === 'safe.barerepository');
+    .every((key) => ['safe.barerepository', 'core.fsmonitor'].includes(key?.toLowerCase() ?? ''));
 }
 
 /** Copy of `env` without the repo-location vars; case-insensitive (Windows keeps `Git_Dir` casing). */
