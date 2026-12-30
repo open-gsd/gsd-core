@@ -232,18 +232,15 @@ classifier.
 **Runtime coverage compute — resolve and invoke edge-probe.cjs:**
 
 ```bash
-# Resolve the compiled edge-probe.cjs against the GSD install dir via RUNTIME_DIR (#448)
-# — NOT the consuming project's git root — falling back to git toplevel / $HOME/.claude.
-# Mirrors the ui-safety-gate.cjs resolution idiom at autonomous.md:290 / plan-phase.md:631.
-_GSD_RT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-EDGE_PROBE_JS=$(for _c in \
-  "$_GSD_RT/gsd-core/bin/lib/edge-probe.cjs" \
-  "$_GSD_RT/bin/lib/edge-probe.cjs" \
-  "$_GSD_RT/.claude/bin/lib/edge-probe.cjs" \
-  "$HOME/.claude/gsd-core/bin/lib/edge-probe.cjs" \
-  "$HOME/.claude/bin/lib/edge-probe.cjs"; do
-  [ -f "$_c" ] && { echo "$_c"; break; }
-done)
+# gsd-resolve-lib begin edge-probe.cjs (#7875): load it from beside gsd_run, never from the current directory (ADR-7874 D7)
+_gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
+case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
+_gsd_bin=""
+[ -n "$_gsd_gr" ] && _gsd_bin="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")"
+# The root of the install that holds gsd_run; a GSD source checkout can build there.
+_GSD_RT="${_gsd_bin:+$_gsd_bin/../..}"
+EDGE_PROBE_JS=""
+[ -n "$_gsd_bin" ] && [ -f "$_gsd_bin/lib/edge-probe.cjs" ] && EDGE_PROBE_JS="$_gsd_bin/lib/edge-probe.cjs"
 
 # Graceful degradation — never silent skip (RR-04). Build ONLY when $_GSD_RT is a verified
 # GSD source checkout (has tsconfig.build.json + src/edge-probe.cts), and pin npm to it with
@@ -251,22 +248,16 @@ done)
 # codegen/migrations/writes) during a spec workflow. Real installs ship the compiled .cjs via
 # prepublishOnly, so this build path only matters in a GSD dev checkout (review High).
 if [ -z "$EDGE_PROBE_JS" ]; then
-  if [ -f "$_GSD_RT/tsconfig.build.json" ] && [ -f "$_GSD_RT/src/edge-probe.cts" ]; then
+  if [ -n "$_GSD_RT" ] && [ -f "$_GSD_RT/tsconfig.build.json" ] && [ -f "$_GSD_RT/src/edge-probe.cts" ]; then
     npm --prefix "$_GSD_RT" run build:lib 2>/dev/null || true
-    EDGE_PROBE_JS=$(for _c in \
-      "$_GSD_RT/gsd-core/bin/lib/edge-probe.cjs" \
-      "$_GSD_RT/bin/lib/edge-probe.cjs" \
-      "$_GSD_RT/.claude/bin/lib/edge-probe.cjs" \
-      "$HOME/.claude/gsd-core/bin/lib/edge-probe.cjs" \
-      "$HOME/.claude/bin/lib/edge-probe.cjs"; do
-      [ -f "$_c" ] && { echo "$_c"; break; }
-    done)
+    [ -f "$_gsd_bin/lib/edge-probe.cjs" ] && EDGE_PROBE_JS="$_gsd_bin/lib/edge-probe.cjs"
   fi
   if [ -z "$EDGE_PROBE_JS" ]; then
-    echo "ERROR: edge-probe.cjs not found — reinstall GSD or run \`npm run build:lib\` in your GSD checkout." >&2
+    echo "ERROR: edge-probe.cjs not found in the lib folder beside gsd_run (${_gsd_bin:-gsd_run is not on PATH}) — reinstall GSD or run \`npm run build:lib\` in your GSD checkout." >&2
     exit 1
   fi
 fi
+# gsd-resolve-lib end
 
 # Write the Requirements gathered in THIS spec session to a temp JSON, then invoke the
 # canonical coverage compute. Populate the heredoc from the SPEC's Requirements — one object

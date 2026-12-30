@@ -365,40 +365,31 @@ author an explicit `elements` array on that element instead of relying on the pr
 **Runtime coverage compute — resolve and invoke ui-consideration-probe.cjs:**
 
 ```bash
-# Resolve the compiled ui-consideration-probe.cjs against the GSD install dir via RUNTIME_DIR
-# (#448) — NOT the consuming project's git root — falling back to git toplevel / $HOME/.claude.
-# Mirrors spec-phase.md Step 5.5's edge-probe resolution idiom verbatim (same candidate paths).
-_GSD_RT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-UI_PROBE_JS=$(for _c in \
-  "$_GSD_RT/gsd-core/bin/lib/ui-consideration-probe.cjs" \
-  "$_GSD_RT/bin/lib/ui-consideration-probe.cjs" \
-  "$_GSD_RT/.claude/bin/lib/ui-consideration-probe.cjs" \
-  "$HOME/.claude/gsd-core/bin/lib/ui-consideration-probe.cjs" \
-  "$HOME/.claude/bin/lib/ui-consideration-probe.cjs"; do
-  [ -f "$_c" ] && { echo "$_c"; break; }
-done)
+# gsd-resolve-lib begin ui-consideration-probe.cjs (#7875): load it from beside gsd_run, never from the current directory (ADR-7874 D7)
+_gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
+case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
+_gsd_bin=""
+[ -n "$_gsd_gr" ] && _gsd_bin="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")"
+# The root of the install that holds gsd_run; a GSD source checkout can build there.
+_GSD_RT="${_gsd_bin:+$_gsd_bin/../..}"
+UI_PROBE_JS=""
+[ -n "$_gsd_bin" ] && [ -f "$_gsd_bin/lib/ui-consideration-probe.cjs" ] && UI_PROBE_JS="$_gsd_bin/lib/ui-consideration-probe.cjs"
 
 # Graceful degradation — never a silent skip. Build ONLY when $_GSD_RT is a verified GSD source
 # checkout (has tsconfig.build.json + src/ui-consideration-probe.cts), pinned with --prefix so we
 # never trigger the CONSUMING project's own build during a ui-phase. Real installs ship the
 # compiled .cjs via prepublishOnly, so this path only matters in a GSD dev checkout.
 if [ -z "$UI_PROBE_JS" ]; then
-  if [ -f "$_GSD_RT/tsconfig.build.json" ] && [ -f "$_GSD_RT/src/ui-consideration-probe.cts" ]; then
+  if [ -n "$_GSD_RT" ] && [ -f "$_GSD_RT/tsconfig.build.json" ] && [ -f "$_GSD_RT/src/ui-consideration-probe.cts" ]; then
     npm --prefix "$_GSD_RT" run build:lib 2>/dev/null || true
-    UI_PROBE_JS=$(for _c in \
-      "$_GSD_RT/gsd-core/bin/lib/ui-consideration-probe.cjs" \
-      "$_GSD_RT/bin/lib/ui-consideration-probe.cjs" \
-      "$_GSD_RT/.claude/bin/lib/ui-consideration-probe.cjs" \
-      "$HOME/.claude/gsd-core/bin/lib/ui-consideration-probe.cjs" \
-      "$HOME/.claude/bin/lib/ui-consideration-probe.cjs"; do
-      [ -f "$_c" ] && { echo "$_c"; break; }
-    done)
+    [ -f "$_gsd_bin/lib/ui-consideration-probe.cjs" ] && UI_PROBE_JS="$_gsd_bin/lib/ui-consideration-probe.cjs"
   fi
   if [ -z "$UI_PROBE_JS" ]; then
-    echo "ERROR: ui-consideration-probe.cjs not found — reinstall GSD or run \`npm run build:lib\` in your GSD checkout." >&2
+    echo "ERROR: ui-consideration-probe.cjs not found in the lib folder beside gsd_run (${_gsd_bin:-gsd_run is not on PATH}) — reinstall GSD or run \`npm run build:lib\` in your GSD checkout." >&2
     exit 1
   fi
 fi
+# gsd-resolve-lib end
 
 # Element extraction (MANUAL BY DESIGN — not an oversight): the agent reads the researcher-authored
 # UI-SPEC prose (the described surfaces — the Design System / Copywriting rows and any element the

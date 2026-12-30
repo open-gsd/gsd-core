@@ -75,7 +75,7 @@ echo "session=${SESSION_ID:-none} role_id=${ROLE_ID:-none} handoff=${HANDOFF_FIL
 <step name="autopause">
 ## Autopause (Claude Code, opt-in)
 
-`--request-now` and `--keep-session` are flags, matched as whole words in the arguments before any `--role` (everything after `--role` is role text, never a flag). The arming and status calls go to the staged `gsd-pause-hook.js` (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks`, then the project's `.claude/hooks`), run from the project root of the current directory (the Stop hook reads the record in the session's project and, when the session stands elsewhere, under its current directory), which prints one JSON line. With the hook not staged (any other runtime) this step prints `autopause=unavailable` and changes nothing. The same newline rule as the identify step applies.
+`--request-now` and `--keep-session` are flags, matched as whole words in the arguments before any `--role` (everything after `--role` is role text, never a flag). The arming and status calls go to the staged `gsd-pause-hook.js` (the `hooks` folder of the install that holds `gsd_run`), run from the project root of the current directory (the Stop hook reads the record in the session's project and, when the session stands elsewhere, under its current directory), which prints one JSON line. With the hook not staged (any other runtime) this step prints `autopause=unavailable` and changes nothing. The same newline rule as the identify step applies.
 
 ```bash
 # fence=pause-autopause-arm
@@ -96,13 +96,15 @@ if [ "$AP_REQUEST" = yes ] && [ "$AP_KEEP" = yes ]; then
 else
   AP_ROOT=$(gsd_run query project-context --raw 2>/dev/null) || AP_ROOT=""
   [ -n "$AP_ROOT" ] || AP_ROOT=$PWD
+  # gsd-resolve-lib begin gsd-pause-hook.js (#7875): the hook of the install beside gsd_run, never one of the current directory (ADR-7874 D7)
+  _gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
+  case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
   AP_HOOK=""
-  AP_HOME_HOOKS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks"
-  if [ -f "$AP_HOME_HOOKS/gsd-pause-hook.js" ]; then
-    AP_HOOK="$AP_HOME_HOOKS/gsd-pause-hook.js"
-  elif [ -f "$AP_ROOT/.claude/hooks/gsd-pause-hook.js" ]; then
-    AP_HOOK="$AP_ROOT/.claude/hooks/gsd-pause-hook.js"
+  if [ -n "$_gsd_gr" ]; then
+    _gsd_bin="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")"
+    [ -f "$_gsd_bin/../../hooks/gsd-pause-hook.js" ] && AP_HOOK="$_gsd_bin/../../hooks/gsd-pause-hook.js"
   fi
+  # gsd-resolve-lib end
   if [ -z "$AP_HOOK" ]; then
     echo "autopause=unavailable mode=$AP_MODE"
   elif [ "$AP_MODE" = none ]; then
