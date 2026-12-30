@@ -2987,6 +2987,30 @@ test('install (GLOBAL scope): writes NO consent record (global is trusted as tod
   assert.deepStrictEqual(Object.keys(store.records), [], 'global install records no consent');
 });
 
+// #7971: the loader binds consent to the bundle content, so a record stored before the gate command
+// class existed (its signature names no gate) stays valid.
+test('#7971: a stored project consent with the earlier signature stays active', async () => {
+  const { loadRegistry } = require('../gsd-core/bin/lib/capability-loader.cjs');
+  const dir = fs.realpathSync(runtime());
+  fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+  const home = consentHome();
+  const cap = declarativeCap('proj-gate');
+  cap.gates = [{ point: 'verify:pre', check: { predicate: { kind: 'command-exit-zero', command: 'true' } }, blocking: true, onError: 'halt' }];
+  const res = await lifecycle.installCapability('./pg', {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true,
+    _resolve: fakeResolve(cap, { integrity: 'sha512-pg' }),
+  });
+  assert.strictEqual(res.status, 'installed');
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'proj-gate', integrity: 'sha512-pg',
+    disclosureSignature: '[[],[],[]]', contentHash: installedContentHash(dir, 'proj-gate'),
+  });
+  const load = () => loadRegistry({ includeInstalled: true, gsdHome: home, cwd: dir, hostVersion: '1.6.0' });
+  assert.ok(load().capabilities['proj-gate'], 'the stored consent still activates the capability');
+  consentMod.revokeProjectConsent({ gsdHome: home, projectRoot: dir, id: 'proj-gate' });
+  assert.ok(!load().capabilities['proj-gate'], 'the activation comes from the consent record');
+});
+
 test('remove (project scope): revokes the consent record', async () => {
   const dir = fs.realpathSync(runtime());
   const home = consentHome();

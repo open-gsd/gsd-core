@@ -812,3 +812,188 @@ test('#3515: boundary server shapes — no command and no url renders as spawned
   // An http-transport server WITH a command is remote by declared shape (transport wins).
   assert.ok(/\[http\]/.test(joined));
 });
+
+// ---------------------------------------------------------------------------
+// #7971 — gate commands and task content resolvers are executable surfaces.
+// ---------------------------------------------------------------------------
+
+const fc = require('./helpers/fast-check-setup.cjs');
+const { COMMAND_MAX_LENGTH } = require('../gsd-core/bin/lib/gate-predicate-evaluator.cjs');
+
+function commandGate(command = 'npm run check', extra = {}) {
+  return {
+    point: 'verify:pre',
+    when: 'workflow.demo_gate',
+    check: { predicate: { kind: 'command-exit-zero', command } },
+    blocking: true,
+    onError: 'halt',
+    ...extra,
+  };
+}
+
+function resolverBody(invoke = {}) {
+  return {
+    trackerPrefix: 'demo',
+    invoke: { binary: 'demo-cli', args: ['show', '{{id}}'], timeoutMs: 1000, ...invoke },
+  };
+}
+
+const disclose = (manifest) => trust.discloseExecutableSurfaces(manifest);
+const changed = (a, b) => trust.executableSetChanged(disclose(a), disclose(b));
+
+test('#7971: a command gate is an executable surface and the install asks for consent', () => {
+  const verdict = trust.evaluateInstallTrust({
+    parsed: { kind: 'local', raw: '.', target: '.' },
+    manifest: { id: 'x', gates: [commandGate()] },
+    hostVersion: '1.6.0',
+  });
+  assert.strictEqual(verdict.disclosure.hasExecutable, true);
+  assert.strictEqual(verdict.requiresConsent, true);
+  assert.deepStrictEqual(verdict.disclosure.gateCommands, [{
+    point: 'verify:pre',
+    when: 'workflow.demo_gate',
+    command: 'npm run check',
+    predicate: { kind: 'command-exit-zero', command: 'npm run check' },
+  }]);
+});
+
+test('#7971: the consent text shows the point, the when key and the full command', () => {
+  const lines = trust.summarizeDisclosure(disclose({ id: 'x', gates: [commandGate()] }));
+  assert.ok(lines.includes('  gate commands (1): run in a shell at a loop point'), lines.join('\n'));
+  assert.ok(lines.includes('    - verify:pre [when: workflow.demo_gate] -> npm run check'), lines.join('\n'));
+  const bare = trust.summarizeDisclosure(disclose({ id: 'x', gates: [commandGate('true', { when: undefined })] }));
+  assert.ok(bare.includes('    - verify:pre -> true'), bare.join('\n'));
+});
+
+test('#7971: a gate command is shown in full up to the evaluator limit', () => {
+  const render = (command) => trust.summarizeDisclosure(disclose({ id: 'x', gates: [commandGate(command, { when: undefined })] }));
+  for (const length of [200, 201, COMMAND_MAX_LENGTH - 1, COMMAND_MAX_LENGTH]) {
+    const command = 'a'.repeat(length);
+    assert.ok(render(command).includes(`    - verify:pre -> ${command}`), `length ${length}`);
+  }
+  const over = 'a'.repeat(COMMAND_MAX_LENGTH + 1);
+  assert.ok(render(over).includes(
+    `    - verify:pre -> ${'a'.repeat(COMMAND_MAX_LENGTH)}… (${COMMAND_MAX_LENGTH + 1} chars)`,
+  ));
+  // A command inside the limit is not cut when its escaped form is longer than the limit.
+  const multiline = `${'\n'.repeat(COMMAND_MAX_LENGTH - 3)}end`;
+  assert.ok(render(multiline).includes(`    - verify:pre -> ${'\\u000a'.repeat(COMMAND_MAX_LENGTH - 3)}end`));
+});
+
+test('#7971: control characters in a gate command are escaped', () => {
+  const lines = trust.summarizeDisclosure(disclose({ id: 'x', gates: [commandGate('a\u001b[2K\nb\u202ec', { when: undefined })] }));
+  assert.ok(lines.includes('    - verify:pre -> a\\u001b[2K\\u000ab\\u202ec'), lines.join('|'));
+});
+
+test('#7971: a changed or added command gate changes the signature; key order does not', () => {
+  const base = { id: 'x', gates: [commandGate()] };
+  const variants = {
+    command: [commandGate('npm run other')],
+    point: [commandGate('npm run check', { point: 'ship:pre' })],
+    when: [commandGate('npm run check', { when: 'workflow.other_gate' })],
+    timeout: [commandGate('x', { check: { predicate: { kind: 'command-exit-zero', command: 'npm run check', timeout: 9 } } })],
+    added: [commandGate(), commandGate('npm run other')],
+    removed: [],
+  };
+  for (const [name, gates] of Object.entries(variants)) {
+    assert.strictEqual(changed(base, { id: 'x', gates }), true, name);
+  }
+  const reordered = commandGate('x', { check: { predicate: { command: 'npm run check', kind: 'command-exit-zero' } } });
+  assert.strictEqual(changed(base, { id: 'x', gates: [reordered] }), false);
+  const two = [commandGate(), commandGate('npm run other')];
+  assert.strictEqual(changed({ id: 'x', gates: two }, { id: 'x', gates: [...two].reverse() }), false);
+});
+
+test('#7971: a read-only gate, a query gate and an agent verdict are not executable surfaces', () => {
+  const gate = (check) => ({ point: 'verify:pre', check, blocking: false, onError: 'skip' });
+  const manifest = {
+    id: 'x',
+    gates: [
+      gate({ predicate: { kind: 'artifact-frontmatter-equals', artifact: 'X.md', field: 'status', equals: 'ok' } }),
+      gate({ query: 'ui.plan-gate' }),
+      gate({ agentVerdict: 'gsd-verifier' }),
+    ],
+  };
+  const d = disclose(manifest);
+  assert.strictEqual(d.hasExecutable, false);
+  assert.deepStrictEqual(d.gateCommands, []);
+  assert.strictEqual(trust.signatureForManifest(manifest), '[[],[],[]]');
+});
+
+const SIGNED_BASE_7971 = {
+  id: 'g',
+  hooks: [{ event: 'PostToolUse', script: 'hooks/x.js' }],
+  commands: [{ family: 'demo', module: 'demo.cjs', router: 'run' }],
+  mcpServers: { srv: { command: 'node', args: ['s.js'] } },
+};
+
+test('#7971: a manifest without the two classes keeps its signature byte for byte', () => {
+  assert.strictEqual(
+    trust.signatureForManifest(SIGNED_BASE_7971),
+    "[[\"[\\\"hook\\\",\\\"PostToolUse\\\",\\\"hooks/x.js\\\"]\"],[\"[\\\"mod\\\",\\\"demo\\\",\\\"demo.cjs\\\",\\\"run\\\"]\"],[\"[\\\"mcp\\\",\\\"srv\\\",\\\"\\\",\\\"node\\\",[\\\"s.js\\\"],\\\"\\\",{},{},\\\"\\\",{\\\"args\\\":[\\\"s.js\\\"],\\\"command\\\":\\\"node\\\"}]\"]]",
+  );
+  const reviewer = { slug: 'a', transport: 'spawn', invoke: { binary: 'x', args: ['-p'], promptChannel: 'stdin' } };
+  assert.strictEqual(
+    trust.signatureForManifest({ ...SIGNED_BASE_7971, reviewer }),
+    "[[\"[\\\"hook\\\",\\\"PostToolUse\\\",\\\"hooks/x.js\\\"]\"],[\"[\\\"mod\\\",\\\"demo\\\",\\\"demo.cjs\\\",\\\"run\\\"]\"],[\"[\\\"mcp\\\",\\\"srv\\\",\\\"\\\",\\\"node\\\",[\\\"s.js\\\"],\\\"\\\",{},{},\\\"\\\",{\\\"args\\\":[\\\"s.js\\\"],\\\"command\\\":\\\"node\\\"}]\"],[\"[\\\"lane\\\",\\\"a\\\",\\\"spawn\\\",\\\"x\\\",[\\\"-p\\\"],\\\"\\\",\\\"stdin\\\",\\\"\\\"]\"]]",
+  );
+});
+
+test('#7971: a gate with no lane and a lane with no gate never share a signature (property)', () => {
+  fc.assert(fc.property(fc.string({ minLength: 1 }), (text) => {
+    const gateOnly = trust.signatureForManifest({ id: 'x', gates: [commandGate(text)] });
+    const laneOnly = trust.signatureForManifest({
+      id: 'x', reviewer: { slug: text, transport: 'spawn', invoke: { binary: text } },
+    });
+    assert.notStrictEqual(gateOnly, laneOnly);
+    assert.notStrictEqual(gateOnly, '[[],[],[]]');
+    // The fourth element of the lane form is an array; the new classes are never one.
+    assert.strictEqual(Array.isArray(JSON.parse(laneOnly)[3]), true);
+    assert.strictEqual(Array.isArray(JSON.parse(gateOnly)[3]), false);
+  }));
+});
+
+test('#7971: a malformed gate does not throw and does not hide a good gate', () => {
+  const throwing = { get check() { throw new Error('boom'); } };
+  const d = disclose({ id: 'x', gates: [null, [], 'text', 7, {}, { check: null }, throwing, commandGate()] });
+  assert.deepStrictEqual(d.gateCommands.map((g) => g.command), ['npm run check']);
+  for (const manifest of [null, 'x', { gates: 'x' }, { get gates() { throw new Error('boom'); } }]) {
+    assert.deepStrictEqual(trust.collectGateCommandSurfaces(manifest), []);
+    assert.deepStrictEqual(trust.collectTaskResolverSurfaces(manifest), []);
+  }
+  const noCommand = disclose({ id: 'x', gates: [commandGate('', { check: { predicate: { kind: 'command-exit-zero' } } })] });
+  assert.strictEqual(noCommand.hasExecutable, true, 'a command kind is a surface also with no command text');
+});
+
+test('#7971: a task content resolver is disclosed with its binary and args, and a change asks again', () => {
+  const base = { id: 'x', taskContentResolver: resolverBody() };
+  const d = disclose(base);
+  assert.strictEqual(d.hasExecutable, true);
+  assert.deepStrictEqual(d.taskResolvers, [{
+    trackerPrefix: 'demo',
+    binary: 'demo-cli',
+    rawArgs: ['show', '{{id}}'],
+    invoke: { binary: 'demo-cli', args: ['show', '{{id}}'], timeoutMs: 1000 },
+  }]);
+  const lines = trust.summarizeDisclosure(d);
+  assert.ok(lines.includes('  task content resolver (1): started once for each task that names its tracker'), lines.join('\n'));
+  assert.ok(lines.includes('    - demo -> demo-cli show {{id}}'), lines.join('\n'));
+  for (const invoke of [{ binary: 'other' }, { args: ['rm', '{{id}}'] }, { timeoutMs: 2000 }]) {
+    assert.strictEqual(changed(base, { id: 'x', taskContentResolver: resolverBody(invoke) }), true, JSON.stringify(invoke));
+  }
+  assert.strictEqual(changed(base, { id: 'x' }), true);
+  // The resolver module trims the binary and the tracker prefix before it uses them.
+  const padded = { trackerPrefix: ' demo ', invoke: { ...resolverBody().invoke, binary: ' demo-cli ' } };
+  assert.deepStrictEqual(disclose({ id: 'x', taskContentResolver: padded }).taskResolvers, d.taskResolvers);
+  for (const taskContentResolver of [null, [], 'x', {}, { invoke: null }, { invoke: [] }]) {
+    assert.deepStrictEqual(disclose({ id: 'x', taskContentResolver }).taskResolvers, []);
+  }
+});
+
+test('#7971: a disclosure without the new fields still renders', () => {
+  assert.ok(trust.summarizeDisclosure({ hasExecutable: false }).length > 0);
+  const partial = { hooks: [], commandModules: [], mcpServers: [], reviewerLanes: [], hasExecutable: true, missingArtifacts: [] };
+  assert.strictEqual(trust.summarizeDisclosure(partial).length, 1);
+  assert.strictEqual(trust.executableSetChanged(partial, partial), false);
+  assert.doesNotThrow(() => trust.summarizeDisclosure({}));
+});
