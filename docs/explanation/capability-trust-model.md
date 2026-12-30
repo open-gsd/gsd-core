@@ -116,10 +116,14 @@ What is disclosed depends on how the lane is reached:
   disclosure that matters. A `localhost` destination is still disclosed, and is
   distinguished from a remote one. A lane pointed at a local port is an egress
   channel too, and the port may not be what the user assumes. A project install
-  and its updates show the host that the project configuration gives, without a
-  user name and password. If GSD finds no value, the text says that the host is
-  unresolved, and shows the fallback of the capability on its own line. A global
-  install does not show a host of one folder, because each project sets the host.
+  and its updates show the host that the project configuration gives. This
+  includes a key that only the new capability declares, and the default of that
+  key. GSD does not show or store a user name and password. If GSD finds no value,
+  the text says that the host is unresolved, and shows the fallback of the
+  capability on its own line. A global install does not show a host of one folder,
+  because each project sets the host. The text also shows the full URL of the
+  request. A request path must start with one `/`, and the character after it
+  cannot be `/` or `\`. The validator and the run refuse another path.
 
 Both forms additionally name the **egress payload classes**, rather than an
 unhelpful "sends data to the tool".
@@ -137,6 +141,14 @@ check — unlike every other consent-bound value, all of which come from the
 SHA-pinned manifest. Consent therefore binds the **resolved host**, not merely
 the config key, so that a later edit redirecting a consented lane to a different
 destination is detectable rather than silent.
+
+A run finds the record by the id of the capability, not by the name of the lane.
+An update asks for consent when the host is not the host in the record. If a lane
+had no host at the consent, the record says so. A host that you set later then
+needs a new consent. To give it, run
+`gsd capability update <id> --scope project`. The message of the blocked lane
+names this command. A record from an earlier version, with no host, stays
+permitted.
 
 SLSA provenance (the `provenance` field in `capability.json`) provides a
 machine-checkable link from a capability bundle back to a specific commit in a
@@ -210,7 +222,8 @@ commands and task content resolvers). For each gate command it shows the loop
 extension point, the `when` key and the full command. For each task content
 resolver it shows the tracker prefix, the binary and the arguments. For
 each MCP server the summary also shows the `env` of the process (each
-key and its — truncated — value) and the `cwd` of the process. The reason is
+key and its complete value) and the `cwd` of the process. It shows the value of
+each other field of the server, but not a header value. The reason is
 that an environment variable can change *what* a command does. For example,
 `NODE_OPTIONS=--require /tmp/evil.js` does this and leaves the command and its
 arguments as they are. Declining aborts the install cleanly. Accepting records the consent
@@ -229,7 +242,8 @@ One asymmetry the summary now names explicitly
 That is intentional — most real MCP servers legitimately resolve to global
 or `npx` installs outside the bundle, and confining them would break every
 such server — so the prompt says "intentionally NOT confined to the bundle"
-for every spawned server rather than letting the asymmetry go unstated. The
+for every spawned server, and for a remote server with a field that can do more
+than connect, rather than letting the asymmetry go unstated. The
 re-consent signature covers this surface completely: any change to a
 server's command, argv, env, cwd, or any other declared field forces
 re-consent (above).
