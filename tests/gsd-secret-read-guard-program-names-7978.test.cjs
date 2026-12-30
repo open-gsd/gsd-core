@@ -311,9 +311,10 @@ describe('#7978 the words xargs reads fill the options of file, dd and gh', () =
 });
 
 describe('#7978 property: a printed span has the verdict of the printed text in plain form', () => {
-  // `%` is the word; the second value says whether the template takes a double-quoted word.
+  // `%` is the word; the second value says whether the template takes a double-quoted word. No template puts it in
+  // single quotes: the outer shell does not read a span there, and a quote in the span would end them.
   const COMMANDS = [
-    ['cat %', true], ['dd if=%', true], ['eval cat %', true], ['bash -c "cat %"', false], ["sh -c 'cat %'", true],
+    ['cat %', true], ['dd if=%', true], ['eval cat %', true], ['bash -c "cat %"', false],
     ['echo x | xargs dd if=%', true], ['find . -maxdepth 0 -exec dd if=% \\;', true], ['{ cat %; }', true],
     ['curl -d@% x', true], ['file -f %', true], ['gh api x -F k=@%', true], ['cp % out', true], ['ls %', true],
   ];
