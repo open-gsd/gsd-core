@@ -70,22 +70,31 @@ number for every author, so it cannot say "required unless the author is a
 maintainer", and the sole maintainer cannot approve their own PR, which pushed
 merges onto `--admin`.
 
-The workflow checks out the **base** sha and runs the policy script and reads
-`MAINTAINERS` from there, so a PR cannot add its own author to the list. (The
-workflow *file* is loaded from the default branch on `pull_request_target`, but
-from the PR's merge ref on `pull_request_review`; see the promotion note
-below.) The check is **advisory**:
-it is not a required context on any ruleset and `next`'s one-review classic
-protection is unchanged. It is promoted only after it has been observed on real
-PRs, because whether a check run created by a `pull_request_review` event
-attaches to the PR head like a `pull_request_target` one is unverified.
+The workflow checks out the **base** sha. It runs the policy script and reads
+`MAINTAINERS` from there. Thus a PR cannot add its own author to the list. The
+workflow *file* is loaded from the default branch, because the workflow runs on
+`pull_request_target`. The check is **advisory**: it is not a required context
+on any ruleset and `next`'s one-review classic protection is unchanged.
+
+**One result for each commit (#7945).** GitHub keeps one check for each workflow
+run. A second run for a review would add a second check, and the old result
+would stay. Thus the workflow has no review trigger. A review or a dismissal
+goes through two more workflows:
+
+1. `reviewed-or-maintainer-review-event.yml` runs on `pull_request_review`. It
+   has no permissions and checks out nothing.
+2. `reviewed-or-maintainer-rerun.yml` runs on `workflow_run` from the default
+   branch. It reruns the `pull_request_target` runs of that commit, one at a
+   time. Each rerun replaces the check of its run.
+
+GitHub can refuse a rerun, for example when a run is more than 30 days old. Then
+the rerun workflow fails and names the run. Push a commit, or close and reopen
+the PR.
 
 Apps and bots (for example `github-actions[bot]`) never count as approvers. The
-head commit is read live, not from the event payload. **Before making it
-required:** on `pull_request_review` for a fork PR the workflow file is loaded
-from the PR's merge ref, so a fork author could emit a passing job with this
-name. Evaluate only on `pull_request_target` (re-triggered on review events from
-a base-branch workflow) before requiring it.
+head commit is read live, not from the event payload. **Before you make it
+required:** a PR can add a job with the same name to a `pull_request` workflow.
+Examine how the ruleset identifies the check.
 
 ## Self-test report (advisory check, #5612)
 
@@ -133,14 +142,28 @@ other PR values through `env:`, and has a read-only token. The check is **adviso
 required context on any ruleset. CI re-running the named failing-first test, and
 generating the report from a `gsd-test` verdict, are possible later steps.
 
+## Dependabot auto-merge needs the bot token (#7944)
+
+`.github/workflows/dependabot-auto-merge.yml` approves a patch or minor
+Dependabot PR and enables auto-merge. It enables auto-merge with the secret
+`GSD_BOT_PR_TOKEN`, because `GITHUB_TOKEN` cannot add a PR to a merge queue.
+Such a PR merges without a person when the required checks and the queue pass.
+If the secret is empty, the step fails and names the secret. Then add the PR to
+the queue by hand.
+
 ## `pull_request_target` needs an Actions event policy (#6253)
 
-Nine workflows run on `pull_request_target`: `auto-close-unsolicited-prs`,
-`close-draft-prs`, `close-draft-prs-sweep`, `pr-target-validator`,
-`pr-template-format`, `pr-title-validator`, `require-issue-link`,
-`reviewed-or-maintainer` and `self-test-report`. Three of them produce required
-checks on `next`: `validate-target`, `Issue link required` and
-`Pull request template format`.
+Eleven workflows run on `pull_request_target`: `auto-close-unsolicited-prs`,
+`close-draft-prs`, `close-draft-prs-sweep`, `dependabot-auto-merge`,
+`fix-next-rerun`, `pr-target-validator`, `pr-template-format`,
+`pr-title-validator`, `require-issue-link`, `reviewed-or-maintainer` and
+`self-test-report`. Three of them produce required checks on `next`:
+`validate-target`, `Issue link required` and `Pull request template format`.
+
+The repository policies select workflows by file path. Add a new
+`pull_request_target` workflow to the `workflow_path` list of a policy.
+`dependabot-auto-merge.yml` must be in that list (#7944). If it is not, GitHub
+blocks its runs, and no Dependabot PR gets an approval or auto-merge.
 
 GitHub's default Actions event policy blocks `pull_request_target` in public
 repositories. It has run in scheduled brownout windows (each blocked run ends
@@ -154,7 +177,8 @@ passes PR data through `env:`, runs no pull-request code and does not use
 `allow-unsafe-pr-checkout`, which is the safe shape GitHub describes. They need
 `pull_request_target` for two reasons: a write token on fork PRs (closing,
 commenting, labeling, posting statuses), and workflow code loaded from the
-default branch. Under `pull_request` a fork author could edit the workflow file
+default branch. `dependabot-auto-merge.yml` uses it for a third reason: a run
+that Dependabot starts on `pull_request` gets no Actions secrets. Under `pull_request` a fork author could edit the workflow file
 and emit a passing required check. Moving them would weaken the trust model, so
 the fix is an event policy that explicitly allows the event.
 

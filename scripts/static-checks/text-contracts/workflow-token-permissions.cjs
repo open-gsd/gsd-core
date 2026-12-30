@@ -123,7 +123,7 @@ const onDependabot = (fn) => (text) => {
 const jobsOf = (workflow) => Object.values(workflow.jobs).filter(isMapping);
 
 // The places outside an arming step that name the bot token. The arming step's GH_TOKEN and HAS_BOT_TOKEN are the two
-// that may; everything else (another step, a job or workflow `env`, a `with:`) is a leak.
+// that may (its `run:` names the secret in its message); everything else (another step, a job or workflow `env`, a `with:`) is a leak.
 function botTokenElsewhere(workflow) {
   const allowed = JSON.parse(JSON.stringify(workflow));
   let armed = false;
@@ -131,6 +131,7 @@ function botTokenElsewhere(workflow) {
     armed = true;
     delete envOf(step).GH_TOKEN;
     delete envOf(step).HAS_BOT_TOKEN;
+    delete step.run; // its ::error:: names the secret; it cannot read it, since run: may not interpolate
   }
   // With no arming step the job count check reports the workflow.
   return armed && JSON.stringify(allowed).includes('GSD_BOT_PR_TOKEN');
