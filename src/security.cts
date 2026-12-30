@@ -50,7 +50,9 @@ export function isContainedIn(
   pathImpl: { sep: string } = path,
 ): boolean {
   if (resolvedTarget === resolvedRoot) return true;
-  return (resolvedTarget + pathImpl.sep).startsWith(resolvedRoot + pathImpl.sep); // allow-handrolled-containment: this IS the canonical comparison every other site routes through
+  // A filesystem root (`/`, `C:\`) already ends in the separator.
+  const prefix = resolvedRoot.endsWith(pathImpl.sep) ? resolvedRoot : resolvedRoot + pathImpl.sep;
+  return (resolvedTarget + pathImpl.sep).startsWith(prefix); // allow-handrolled-containment: this IS the canonical comparison every other site routes through
 }
 
 /**

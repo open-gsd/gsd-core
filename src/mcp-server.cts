@@ -36,6 +36,7 @@ const { dispatchGsdCommand } = shellCommandProjection;
 import fs from 'node:fs';
 import path from 'node:path';
 import { isContainedIn, tryWithinRoot, PathAcceptance } from './security.cjs';
+import { resolveProjectContext } from './project-context.cjs';
 import {
   buildCatalog,
   readResource,
@@ -211,24 +212,38 @@ const STATE_PATH_REJECTED = 'state path must be inside .planning/';
 const PLANNING_STORE_REFUSED = 'The .planning folder of this project is a link to a folder outside the project. '
   + `To use it, set ${PLANNING_STORE_ENV} in the configuration of the MCP server to the full path of that folder, and start the server again.`;
 
+const PLANNING_ENTRY_UNRESOLVED = 'The .planning entry of this project does not resolve to a folder. '
+  + 'Make sure that the folder is there and that the server can read it.';
+
+type PlanningStoreState = 'allowed' | 'outside' | 'unresolved';
+
 /**
  * #7949: the tools use a `.planning` folder that is in the project, or the one folder outside it that the server
- * configuration names. Folders are compared by real path; a `.planning` entry that does not resolve is not used.
+ * configuration names. A folder that is not a link is in the project; a link is compared by real path, and a link
+ * that does not resolve is not used.
  */
-function planningStoreAllowed(cwd: string, store: string | undefined): boolean {
-  const planning = path.join(cwd, '.planning');
+function planningStoreState(projectFolder: string, store: string | undefined): PlanningStoreState {
+  const planning = path.join(projectFolder, '.planning');
   try {
-    fs.lstatSync(planning);
+    if (fs.lstatSync(planning).isDirectory()) return 'allowed';
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT';
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'allowed' : 'unresolved';
   }
+  let real: string;
+  let project: string;
   try {
     // The native form also gives the letter case that the disk holds.
-    const real = fs.realpathSync.native(planning);
-    if (isContainedIn(real, fs.realpathSync.native(cwd))) return true;
-    return store !== undefined && path.isAbsolute(store) && path.relative(fs.realpathSync.native(store), real) === '';
+    real = fs.realpathSync.native(planning);
+    project = fs.realpathSync.native(projectFolder);
   } catch {
-    return false;
+    return 'unresolved';
+  }
+  if (isContainedIn(real, project)) return 'allowed';
+  if (store === undefined || !path.isAbsolute(store)) return 'outside';
+  try {
+    return path.relative(fs.realpathSync.native(store), real) === '' ? 'allowed' : 'outside';
+  } catch {
+    return 'outside';
   }
 }
 
@@ -246,9 +261,18 @@ function statePathOrNull(cwd: string, p: string): string | null {
 function callTool(name: string, args: unknown, ctx: McpContext): { content: Array<{ type: string; text: string }>; isError?: boolean } {
   const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
   const cwd = asString(ctx.cwd) || process.cwd();
-  const storeRefusal = () => (planningStoreAllowed(cwd, ctx.planningStore)
-    ? null
-    : { isError: true, content: [{ type: 'text', text: PLANNING_STORE_REFUSED }] });
+  // `projectFolder` is the folder whose `.planning` the tool is about to use.
+  const storeRefusal = (projectFolder: () => string) => {
+    let state: PlanningStoreState;
+    try {
+      state = planningStoreState(projectFolder(), ctx.planningStore);
+    } catch {
+      state = 'unresolved';
+    }
+    if (state === 'allowed') return null;
+    const text = state === 'outside' ? PLANNING_STORE_REFUSED : PLANNING_ENTRY_UNRESOLVED;
+    return { isError: true, content: [{ type: 'text', text }] };
+  };
   try {
     if (name === 'gsd_invoke_command') {
       const family = asString(a.family);
@@ -259,7 +283,8 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       if (a.subcommand !== undefined && subcommand === null) {
         return { isError: true, content: [{ type: 'text', text: 'gsd_invoke_command requires string "subcommand" when provided.' }] };
       }
-      const refused = storeRefusal();
+      // The command line finds its own project folder, above `cwd` or in the main checkout.
+      const refused = storeRefusal(() => resolveProjectContext(cwd).projectRoot);
       if (refused) return refused;
       const res = dispatchGsdCommand({ family, subcommand: subcommand ?? undefined, args: Array.isArray(a.args) ? (a.args as string[]) : [], cwd });
       if (!res.ok) {
@@ -270,7 +295,7 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
     if (name === 'gsd_read_state') {
       const p = asString(a.path);
       if (!p) return { isError: true, content: [{ type: 'text', text: 'gsd_read_state requires string "path".' }] };
-      const refused = storeRefusal();
+      const refused = storeRefusal(() => cwd);
       if (refused) return refused;
       const target = statePathOrNull(cwd, p);
       if (!target) return { isError: true, content: [{ type: 'text', text: STATE_PATH_REJECTED }] };
@@ -281,7 +306,7 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       const p = asString(a.path);
       const content = asString(a.content);
       if (!p || content === null) return { isError: true, content: [{ type: 'text', text: 'gsd_write_state requires string "path" and "content".' }] };
-      const refused = storeRefusal();
+      const refused = storeRefusal(() => cwd);
       if (refused) return refused;
       const target = statePathOrNull(cwd, p);
       if (!target) return { isError: true, content: [{ type: 'text', text: STATE_PATH_REJECTED }] };
