@@ -230,26 +230,20 @@ function criticalStoppedAt(usedPct) {
 
 /**
  * Whether `state record-session` would end on a refused session pointer (#7975). Nobody reads the output of that
- * detached command, so the same read runs here first: it writes its error to stderr, then throws. A library that
- * cannot be loaded refuses nothing.
+ * detached command, so the same read runs here first. A refusal writes its error to stderr and throws ExitError.
+ * Any other failure refuses nothing. The check builds no runtime: with no library, the detached command builds it.
  */
 function sessionPointerRefused(cwd) {
-  if (process.env.GSD_WORKSTREAM) return false;
-  let store;
-  let projects;
+  if ((process.env.GSD_WORKSTREAM || '').trim()) return false;
+  let ExitError;
   try {
-    const { ensureRuntimeBuild } = require('../gsd-core/bin/ensure-runtime-build.cjs');
-    ensureRuntimeBuild();
-    store = require('../gsd-core/bin/lib/active-workstream-store.cjs');
-    projects = require('../gsd-core/bin/lib/project-context.cjs');
-  } catch {
+    ({ ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs'));
+    const { peekActiveWorkstream } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+    const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+    peekActiveWorkstream(resolveProjectContext(cwd));
     return false;
-  }
-  try {
-    store.peekActiveWorkstream(projects.resolveProjectContext(cwd));
-    return false;
-  } catch {
-    return true;
+  } catch (err) {
+    return ExitError !== undefined && err instanceof ExitError;
   }
 }
 
