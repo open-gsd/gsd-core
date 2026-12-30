@@ -45,6 +45,9 @@ One command cannot be correct for both scopes. Write the command for one scope,
 and tell your users to install with that scope. Do not make a global gate try the
 project path first, because a project can hold its own file at that path.
 
+A command with a project path, installed with the global scope, runs the file
+that each project has at that path.
+
 Read loop context from the namespaced environment variables provided to the
 child. Quote their shell expansion so each value is passed as literal data:
 

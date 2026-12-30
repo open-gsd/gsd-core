@@ -154,12 +154,11 @@ export interface OverlayMeta {
    * for, which validates cleanly and so would otherwise surface nowhere at all.
    */
   diagnostics: string[];
-  /** Skipped capabilities that declared a gate — the loop must fail CLOSED for these. */
+  /** Skipped capabilities that declared a gate — the loop resolver warns for these (#2009). */
   incompatibleGateCapIds: string[];
   /**
-   * Per-point fail-closed records: for each gate a skipped capability declared at
-   * a known loop point, the loop resolver must inject a blocking gate at that
-   * point rather than proceeding as if the gate had passed.
+   * One record for each loop point at which a skipped capability declared a gate. The loop
+   * resolver injects no gate there: it warns that the gate is not enforced (#2009).
    */
   blockedGates: BlockedGate[];
   /**
@@ -611,7 +610,7 @@ function withOverlayMeta(reg: Registry, meta: OverlayMeta): Registry {
  * non-object `cap`, a non-array `cap.gates` (e.g. `gates: {}` / `gates: null`), or a malformed gate
  * ENTRY (`gates: [null]` / `gates: ["x"]` / a gate with a non-string `point`) must NEVER throw: it
  * returns only the extractable `point` strings, filtering null/non-object/malformed entries. A
- * `null` gate has no extractable point, so it contributes nothing (no spurious fail-closed block).
+ * `null` gate has no extractable point, so it contributes nothing (no spurious warning).
  */
 function gatePointsOf(cap: unknown): string[] {
   if (!cap || typeof cap !== 'object') return [];
@@ -631,7 +630,7 @@ function gatePointsOf(cap: unknown): string[] {
  *
  * @returns the registry object (same shape as `capability-registry.cjs`). When
  *   overlays are considered, an `_overlay` field carries skip warnings and the
- *   fail-closed gate list. With `includeInstalled` falsy, the frozen first-party
+ *   list of gates that are not enforced. With `includeInstalled` falsy, the frozen first-party
  *   registry is returned unchanged (identity-stable).
  */
 export function loadRegistry(options: LoadRegistryOptions = {}): Registry {
@@ -750,8 +749,8 @@ export function loadRegistry(options: LoadRegistryOptions = {}): Registry {
         continue;
       }
 
-      // Points at which this capability declares a gate — used to fail CLOSED if
-      // the capability is skipped (a skipped deploy gate must block, not pass).
+      // Points at which this capability declares a gate. If the capability is skipped, the loader
+      // records them and the loop resolver warns that each gate is not enforced (#2009).
       const gatePoints: string[] = gatePointsOf(cap);
       const declaresGate = gatePoints.length > 0;
       const skip = (reason: string): void => {
@@ -771,7 +770,7 @@ export function loadRegistry(options: LoadRegistryOptions = {}): Registry {
       // (loop-resolver, config-loader, surface, capability-state, gsd-tools). ADR-1244 D2 mandates a
       // malformed overlay is SKIPPED with a warning, never crashes the loop. Wrapping the whole body
       // (manifest already parsed above) means ANY throw from ANY validator/step becomes a structured
-      // `skip()` + continue to the next candidate — which ALSO fail-closes a declared gate (the `skip`
+      // `skip()` + continue to the next candidate — which ALSO records a declared gate (the `skip`
       // closure records incompatibleGateCapIds/blockedGates for the extractable gate points). The
       // existing structured skip/continue paths inside are unchanged; this is a fail-safe BACKSTOP for
       // a validator/step that THROWS rather than returning errors. `continue` inside this try simply
@@ -979,9 +978,9 @@ export function loadRegistry(options: LoadRegistryOptions = {}): Registry {
       } catch (e) {
         // #1461 finding 1 (HIGH): ANY throw from ANY validator/step in the per-candidate body lands
         // here — drop just THIS candidate with a structured skip-warning and continue with the rest of
-        // the overlay set (the loop is never crashed). `skip()` ALSO fail-closes the candidate's
-        // declared gates (incompatibleGateCapIds/blockedGates) so a malformed gate-declaring overlay
-        // blocks rather than silently passing. Remove any half-committed acceptedMap entry so the
+        // the overlay set (the loop is never crashed). `skip()` ALSO records the candidate's
+        // declared gates (incompatibleGateCapIds/blockedGates), so the loop resolver warns that a
+        // gate of a malformed overlay is not enforced. Remove any half-committed acceptedMap entry so the
         // partially-processed candidate cannot leak into the final buildRegistry compose.
         acceptedMap.delete(id);
         skip('overlay processing error: ' + errMessage(e));

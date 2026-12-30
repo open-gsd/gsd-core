@@ -71,8 +71,15 @@ The same summary is also printed to standard output as JSON. The executable surf
 If you trust the source and accept each line of the summary, run the command again with `--yes`:
 
 ```bash
-gsd capability install <spec> --yes
+gsd capability install <spec> --scope project --yes
 ```
+
+The gate command in the example above has a path in the project. Thus the capability needs the project scope. The default scope is global. For a capability with no such path, you can omit `--scope project`.
+
+The run with `--yes` gets the source again, and the source can change between the two runs. Pin the source before the first run:
+
+- For a Git repository, use a commit: `<url>.git#sha:<commit>`, with the complete commit ID.
+- For a tarball or an npm package, give `--integrity sha512-<hash>` in the two runs.
 
 If you do not trust the source, do nothing more.
 
@@ -127,11 +134,15 @@ In this case, upgrade GSD with `gsd update` and try again, or install an older v
 
 ---
 
-## Handle a blocked install (strictKnownRegistries)
+## Handle a blocked install (strict_known_registries)
 
-If your organisation has set `strictKnownRegistries` to a non-empty allowlist in your GSD config, installs from sources outside that allowlist will be refused:
+Your organisation can set `capabilities.strict_known_registries` in your GSD config to a list of permitted sources. GSD then refuses an install from each other source. The message names the setting. With a list that has entries, a source outside the list gives this message:
 
-The message names the setting. With an empty list, it is:
+```
+Error: capability install blocked: source host "github.com" is not in capabilities.strict_known_registries
+```
+
+With an empty list, GSD refuses each external source, and the message is:
 
 ```
 Error: capability install blocked: capabilities.strict_known_registries is [] — all external capability installs are disabled. Install from a local path, or add an allowed host to the list.
