@@ -148,7 +148,13 @@ had no host at the consent, the record says so. A host that you set later then
 needs a new consent. To give it, run
 `gsd capability update <id> --scope project`. The message of the blocked lane
 names this command. A record from an earlier version, with no host, stays
-permitted.
+permitted for a review run. The next project update asks one time, and then the
+record has a host.
+
+A project update also asks when this machine has no consent for the installed
+bundle. This applies to each capability with something executable, for example
+one that came with a clone. A record for other bundle content, or a consent store
+that GSD cannot read, is no consent. A global update does not use a record.
 
 SLSA provenance (the `provenance` field in `capability.json`) provides a
 machine-checkable link from a capability bundle back to a specific commit in a
