@@ -4933,13 +4933,17 @@ describe('#5640 helper modules resolve from the installed runtime', { skip: !HAS
     }
   });
 
-  test('a global install resolves from the default home, for every site (#5640)', (t) => {
+  /** PATH with the folder of the installed `gsd_run` first. */
+  const launcherPath = (binDir = path.dirname(installedLib())) => ({ PATH: binDir + path.delimiter + minimalPath });
+  const sameDir = (actual, expected, message) => assert.equal(fs.realpathSync(actual), fs.realpathSync(expected), message);
+
+  test('a global install resolves through its gsd_run, for every site (#5640, #7875)', (t) => {
     before_(t);
     {
       for (const site of RESOLVER_SITES) {
-        const r = runBlock(resolverFor(site), {}, '', '', installHome);
+        const r = runBlock(resolverFor(site), launcherPath(), '', '', installHome);
         assert.equal(r.status, 0, site.module + ': ' + r.stderr);
-        assert.equal(r.stdout, installedLib(), site.module);
+        sameDir(r.stdout, installedLib(), site.module);
       }
     }
   });
@@ -4949,7 +4953,7 @@ describe('#5640 helper modules resolve from the installed runtime', { skip: !HAS
     {
       const site = RESOLVER_SITES[0];
       const read = "\nnode -e \"const { parseCodeReviewFlags } = require(require('path').join(process.env.GSD_LIB_DIR, 'code-review-flags.cjs')); process.stdout.write(JSON.stringify(parseCodeReviewFlags(process.argv.slice(1))));\" -- 03 --fix";
-      const r = runBlock(resolverFor(site), {}, '\necho\n' + read.trimStart(), '', installHome);
+      const r = runBlock(resolverFor(site), launcherPath(), '\necho\n' + read.trimStart(), '', installHome);
       assert.equal(r.status, 0, r.stderr);
       const flags = JSON.parse(r.stdout.slice(r.stdout.indexOf('\n') + 1));
       assert.equal(flags.fix, true, 'the --fix flag reaches the review');
@@ -4971,39 +4975,37 @@ describe('#5640 helper modules resolve from the installed runtime', { skip: !HAS
     }
   });
 
-  test('a local install resolves from RUNTIME_DIR (#5640)', (t) => {
+  test('a miss names gsd_run and the one folder that was read (#5640, #7875)', (t) => {
     before_(t);
     {
-      const r = runBlock(resolverFor(RESOLVER_SITES[1]), { RUNTIME_DIR: path.join(installHome, '.claude') });
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout, installedLib());
-    }
-  });
-
-  test('a missing runtime names the searched locations (#5640)', (t) => {
-    before_(t);
-    {
+      const empty = path.join(sandbox, 'empty-install');
+      fs.mkdirSync(empty);
+      fs.copyFileSync(path.join(ROOT, 'gsd-core', 'bin', 'gsd_run'), path.join(empty, 'gsd_run'));
+      fs.chmodSync(path.join(empty, 'gsd_run'), 0o755);
       for (const site of RESOLVER_SITES) {
-        const r = runBlock(resolverFor(site), {});
-        const home = path.join(emptyHome, '.claude', 'gsd-core', 'bin', 'lib');
-        assert.equal(r.stderr.includes(home), true, site.module + ': the error names ' + home + ', got ' + r.stderr);
-        assert.equal(r.stderr.includes(site.module), true, 'the error names the missing module');
-        assert.equal(r.stdout, '', 'nothing is exported for a miss');
-        if (site.fatal) assert.notEqual(r.status, 0, site.module + ': a miss stops the step');
-        else assert.equal(r.status, 0, site.module + ': the fallow normalizer warns and keeps its raw-report fallback');
+        for (const [env, named] of [[{}, 'gsd_run is not on PATH'], [launcherPath(empty), path.join('empty-install', 'lib')]]) {
+          const r = runBlock(resolverFor(site), env);
+          assert.equal(r.stderr.includes(named), true, site.module + ': the error names ' + named + ', got ' + r.stderr);
+          assert.equal(r.stderr.includes(site.module), true, 'the error names the missing module');
+          assert.equal(r.stdout, '', 'nothing is exported for a miss');
+          if (site.fatal) assert.notEqual(r.status, 0, site.module + ': a miss stops the step');
+          else assert.equal(r.status, 0, site.module + ': the fallow normalizer warns and keeps its raw-report fallback');
+        }
       }
     }
   });
 
-  test('a local install under .claude or .codex resolves from the project root (#5640)', (t) => {
+  test('a local install under .claude or .codex resolves through its gsd_run (#5640, #7875)', (t) => {
     before_(t);
     for (const dir of ['.claude', '.codex']) {
-      const root = path.join(sandbox, 'local-' + dir.slice(1));
-      fs.mkdirSync(path.join(root, dir, 'gsd-core', 'bin'), { recursive: true });
-      fs.symlinkSync(installedLib(), path.join(root, dir, 'gsd-core', 'bin', 'lib'));
-      const r = runBlock(resolverFor(RESOLVER_SITES[1]), { RUNTIME_DIR: root });
+      const bin = path.join(sandbox, 'local-' + dir.slice(1), dir, 'gsd-core', 'bin');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.symlinkSync(installedLib(), path.join(bin, 'lib'));
+      fs.copyFileSync(path.join(ROOT, 'gsd-core', 'bin', 'gsd_run'), path.join(bin, 'gsd_run'));
+      fs.chmodSync(path.join(bin, 'gsd_run'), 0o755);
+      const r = runBlock(resolverFor(RESOLVER_SITES[1]), launcherPath(bin));
       assert.equal(r.status, 0, dir + ': ' + r.stderr);
-      assert.equal(r.stdout, path.join(root, dir, 'gsd-core', 'bin', 'lib'), dir);
+      sameDir(r.stdout, path.join(bin, 'lib'), dir);
     }
   });
 
@@ -5018,15 +5020,12 @@ describe('#5640 helper modules resolve from the installed runtime', { skip: !HAS
   });
 
   test('every site carries the same resolver (#5640)', () => {
-    // A site without the gsd_run candidate (its file's launcher line comes after this block) compares with the
-    // shim lines and the shim candidate removed from every site.
+    // Only the line that reports a miss differs: the normalizer step warns and continues.
     const shape = (site) => resolverFor(site).text
       .split(site.module).join('<module>')
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => !line.startsWith('if [ -z "$GSD_LIB_DIR" ]'))
-      .filter((line) => !/^(_gsd_gr=|case "\$_gsd_gr"|\[ -n "\$_gsd_gr" \])/.test(line))
-      .map((line) => line.split(' "$_gsd_gr"').join(''))
       .join('\n');
     const shapes = RESOLVER_SITES.map(shape);
     for (const s of shapes) assert.equal(s, shapes[0], 'a site drifted from the shared resolver');

@@ -342,6 +342,7 @@ module.exports = {
   "tests/shell-command-projection-dispatch.test.cjs",
   "tests/shell-command-projection-md-normalize.test.cjs",
   "tests/shipped-find-replacements.test.cjs",
+  "tests/shipped-lib-beside-launcher.process.test.cjs",
   "tests/shipped-markdown.test.cjs",
   "tests/shipped-reference-cites.test.cjs",
   "tests/skill-manifest.test.cjs",
