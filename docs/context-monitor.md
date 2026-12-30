@@ -31,8 +31,9 @@ A private folder is a real folder of the current user that other users cannot
 write to. GSD sets its mode to `0700`. The statusline writes the metrics file
 with mode `0600`, and it does not write through a link.
 
-GSD does not use a temporary directory that other users can write to and that
-has no sticky bit. With no folder to use, the monitor gives no warning.
+GSD does not use a temporary directory that all users can write to and that has
+no sticky bit. It does not check group access to the temporary directory, and it
+does not check the owner. With no folder to use, the monitor gives no warning.
 
 A statusline of an earlier version writes into the temporary directory itself.
 The monitor and the pause hook read that file when it is a regular file of the

@@ -155,10 +155,11 @@ const STATE_TABLE = [
   { label: 'a file of another owner', setup: (file) => fs.writeFileSync(file, ''), otherOwner: true, expected: 'other' },
 ];
 
-/** The temporary directory itself: `refused` when others can write to it and it has no sticky bit. */
+/** The temporary directory itself: `refused` when all users can write to it and it has no sticky bit. */
 const PARENT_TABLE = [
   { mode: 0o700, refused: false },
   { mode: 0o755, refused: false },
+  { mode: 0o775, refused: false },
   { mode: 0o1777, refused: false },
   { mode: 0o777, refused: true },
 ];
