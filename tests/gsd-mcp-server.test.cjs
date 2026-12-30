@@ -815,42 +815,129 @@ test('with a git error, a .git file that leads to no git dir refuses the command
   }
 });
 
-// ─── gsd_invoke_command does not take a project folder from the client (#7949) ──
+// ─── gsd_invoke_command and the folder that a call names (#7949, #4894) ──────
 
-const FLAG_REFUSED_RE = /A call must not give --cwd or --project-dir\. The MCP server uses its own project folder\./;
+const FLAG_REFUSALS = {
+  cwd: 'A call must not give --cwd. The MCP server runs each command from its own folder.',
+  place: 'Give --project-dir in args only, not as family or subcommand.',
+  twice: 'Give --project-dir one time only.',
+  afterDashes: 'Give --project-dir before a bare -- in the call.',
+  noValue: 'Missing value for --project-dir.',
+};
 
-test('a call that names a project folder is refused, in each form and place (#7949)', (t) => {
-  for (const link of [true, false]) {
-    const { base, project, store } = makeLinkedStore(t, { link });
-    const forms = [['--cwd', base], [`--cwd=${base}`], ['--project-dir', base], [`--project-dir=${base}`]];
-    for (const [flag, ...value] of forms) {
-      const calls = [
-        { family: flag, args: value },
-        { family: 'query', subcommand: flag, args: value },
-        { family: 'query', subcommand: 'config-set', args: ['workflow.research', 'true', flag, ...value] },
-        // The process gets each element as text, so a list that holds the flag is the flag.
-        { family: 'query', subcommand: 'config-set', args: ['workflow.research', 'true', [flag], ...value] },
-      ];
-      for (const call of calls) {
-        for (const planningStore of [undefined, store]) {
-          const res = toolCall('gsd_invoke_command', call, { cwd: project, planningStore });
-          const text = res.content[0].text;
-          assert.strictEqual(res.isError, true, `${JSON.stringify(call)}: ${text}`);
-          assert.match(text, FLAG_REFUSED_RE);
-          assert.ok(!text.includes(base), text);
-        }
-      }
-    }
-    assert.strictEqual(fs.readFileSync(path.join(store, 'config.json'), 'utf-8'), STORE_CONFIG);
+/** Project `own` has a `.planning` folder; project `linked` has a link to a store outside it. */
+function makeTwoProjects(t) {
+  const { base, project: linked, store } = makeLinkedStore(t);
+  const own = path.join(base, 'own');
+  const ownConfig = path.join(own, '.planning', 'config.json');
+  fs.mkdirSync(path.join(own, '.planning'), { recursive: true });
+  fs.writeFileSync(ownConfig, STORE_CONFIG);
+  return { base, own, ownConfig, linked, store, storeConfig: path.join(store, 'config.json') };
+}
+
+const invoke = (call, cwd, planningStore) => toolCall('gsd_invoke_command', call, { cwd, planningStore });
+const configSet = (...extra) => ({ family: 'query', subcommand: 'config-set', args: ['workflow.research', 'true', ...extra] });
+const configGet = (...extra) => ({ family: 'query', subcommand: 'config-get', args: ['workflow.research', ...extra] });
+const folderForms = (dir) => [['--project-dir', dir], [`--project-dir=${dir}`]];
+
+function assertDone(res) {
+  assert.notStrictEqual(res.isError, true, res.content[0].text);
+  return res.content[0].text;
+}
+
+test('--project-dir: the store check reads the folder that the flag names (#7949)', (t) => {
+  const { own, ownConfig, linked, store, storeConfig } = makeTwoProjects(t);
+  const relative = path.relative(own, linked);
+  for (const flag of [...folderForms(linked), ...folderForms(relative), [['--project-dir'], linked]]) {
+    for (const call of [configSet(...flag), configGet(...flag)]) assertStoreRefused(invoke(call, own));
   }
+  assert.strictEqual(fs.readFileSync(storeConfig, 'utf-8'), STORE_CONFIG);
+
+  for (const flag of [...folderForms(own), ...folderForms(path.relative(linked, own))]) {
+    assert.strictEqual(JSON.parse(assertDone(invoke(configGet(...flag), linked))), false, flag.join(' '));
+  }
+  assertDone(invoke(configSet('--project-dir', own), linked));
+  assert.strictEqual(JSON.parse(fs.readFileSync(ownConfig, 'utf-8')).workflow.research, true);
+
+  // With the setting the command uses the named folder, not the server folder.
+  assertDone(invoke(configSet(`--project-dir=${relative}`), own, store));
+  assert.strictEqual(JSON.parse(fs.readFileSync(storeConfig, 'utf-8')).workflow.research, true);
+});
+
+test('--project-dir is read for a verb in args and for a family with no subcommand (#7949)', (t) => {
+  const { own, linked } = makeTwoProjects(t);
+  const calls = [
+    { family: 'query', args: ['config-get', 'workflow.research', '--project-dir', own] },
+    { family: 'config-get', args: ['--project-dir', own, 'workflow.research'] },
+  ];
+  for (const call of calls) assert.strictEqual(JSON.parse(assertDone(invoke(call, linked))), false, call.family);
+});
+
+test('--project-dir: the folder that is checked is the folder that is used, a space at its end included (#7949)', {
+  skip: process.platform === 'win32' ? 'Windows drops a space at the end of a folder name' : false,
+}, (t) => {
+  const { base, own, ownConfig, linked, store, storeConfig } = makeTwoProjects(t);
+  // `own ` has the linked store, and `own` beside it has its own folder.
+  fs.mkdirSync(`${own} `);
+  fs.symlinkSync(store, path.join(`${own} `, '.planning'), 'junction');
+  assertStoreRefused(invoke(configSet('--project-dir', `${own} `), base));
+  assert.strictEqual(fs.readFileSync(storeConfig, 'utf-8'), STORE_CONFIG);
+  // `linked ` has its own folder, and `linked` beside it has the linked store.
+  const spaced = path.join(`${linked} `, '.planning');
+  fs.mkdirSync(spaced, { recursive: true });
+  fs.writeFileSync(path.join(spaced, 'config.json'), STORE_CONFIG);
+  assertDone(invoke(configSet('--project-dir', `${linked} `), base));
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(spaced, 'config.json'), 'utf-8')).workflow.research, true);
+  assert.strictEqual(fs.readFileSync(storeConfig, 'utf-8'), STORE_CONFIG);
+  assert.strictEqual(fs.readFileSync(ownConfig, 'utf-8'), STORE_CONFIG);
+});
+
+test('a flag that names a folder in another way is refused, and shows no path (#7949)', (t) => {
+  const { base, own, ownConfig, linked, store, storeConfig } = makeTwoProjects(t);
+  const cases = [
+    [FLAG_REFUSALS.cwd, { family: '--cwd', args: [own] }],
+    [FLAG_REFUSALS.cwd, { family: `--cwd=${own}` }],
+    [FLAG_REFUSALS.cwd, { family: 'query', subcommand: '--cwd', args: [own] }],
+    [FLAG_REFUSALS.cwd, configSet('--cwd', own)],
+    [FLAG_REFUSALS.cwd, configSet(`--cwd=${own}`)],
+    [FLAG_REFUSALS.cwd, configSet([`--cwd=${own}`])],
+    [FLAG_REFUSALS.cwd, configSet('--project-dir', own, '--cwd', own)],
+    [FLAG_REFUSALS.place, { family: '--project-dir', args: [own] }],
+    [FLAG_REFUSALS.place, { family: `--project-dir=${own}` }],
+    [FLAG_REFUSALS.place, { family: 'query', subcommand: '--project-dir', args: [own] }],
+    [FLAG_REFUSALS.twice, configSet('--project-dir', own, '--project-dir', linked)],
+    [FLAG_REFUSALS.twice, configSet(`--project-dir=${own}`, `--project-dir=${linked}`)],
+    [FLAG_REFUSALS.afterDashes, configSet('--', '--project-dir', own)],
+    [FLAG_REFUSALS.afterDashes, { family: 'current-timestamp', subcommand: '--', args: ['--project-dir', own] }],
+    [FLAG_REFUSALS.noValue, configSet('--project-dir')],
+    [FLAG_REFUSALS.noValue, configSet('--project-dir', '')],
+    [FLAG_REFUSALS.noValue, configSet('--project-dir', '--raw')],
+    [FLAG_REFUSALS.noValue, configSet('--project-dir', '--', own)],
+    [FLAG_REFUSALS.noValue, configSet('--project-dir=  ')],
+  ];
+  for (const [text, call] of cases) {
+    const res = invoke(call, linked, store);
+    assert.strictEqual(res.isError, true, `${JSON.stringify(call)}: ${res.content[0].text}`);
+    assert.strictEqual(res.content[0].text, text, JSON.stringify(call));
+    assert.ok(!res.content[0].text.includes(base));
+  }
+  assert.strictEqual(fs.readFileSync(storeConfig, 'utf-8'), STORE_CONFIG);
+  assert.strictEqual(fs.readFileSync(ownConfig, 'utf-8'), STORE_CONFIG);
 });
 
 test('a value that only contains a flag name is passed to the command (#7949)', (t) => {
   const { project } = makeLinkedStore(t, { link: false });
   for (const value of ['x--cwd', '--cwd-target', 'x--project-dir', '--project-directory=x', 7]) {
-    const res = toolCall('gsd_invoke_command', { family: 'current-timestamp', args: [value] }, { cwd: project });
-    assert.doesNotMatch(res.content[0].text, FLAG_REFUSED_RE);
+    const res = invoke({ family: 'current-timestamp', args: [value] }, project);
+    assert.ok(!Object.values(FLAG_REFUSALS).includes(res.content[0].text), res.content[0].text);
   }
+});
+
+test('with a git error in a linked worktree, a call that names its project folder runs (#7949)', (t) => {
+  const { base, repo, worktree } = makeWorktreeProject(t);
+  fs.mkdirSync(path.join(repo, '.planning'));
+  failGit(t, 'git_error', base);
+  assertDone(invoke({ family: 'current-timestamp', args: ['--project-dir', repo] }, worktree));
 });
 
 test('a refusal of a linked planning store shows no path of the machine (#7949)', (t) => {
