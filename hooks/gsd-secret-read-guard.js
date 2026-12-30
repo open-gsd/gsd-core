@@ -247,9 +247,12 @@
 //   each made under one fixed reading. The first follows the quotes, comments
 //   and heredocs of the command. The second reads no text before a span: it
 //   fills each span that a scan from its own `$(` or backtick closes, also in a
-//   quote, a comment or a heredoc, writes the text as an unquoted word (as one
-//   word where it is the value of an assignment), and is judged after the first
-//   where the two differ. An escaped `\$(` opens no span there. A fill changes
+//   quote, a comment or a heredoc, writes the text as an unquoted word, and is
+//   judged after the first where the two differ. A span directly after `NAME=`
+//   is one word there, with `_` for each character that could end a word or a
+//   quote. An escaped `\$(` is text in the command where it stands. A shell
+//   that gets the text of an unquoted heredoc reads it one escape level later,
+//   and so does the guard (heredocTexts). A fill changes
 //   no verdict of the command as written; one that cannot finish makes a
 //   command that nothing else blocks `command-too-complex`. The words xargs
 //   gives fill the options of file, dd, gh and httpie. Not followed: words
@@ -259,8 +262,9 @@
 //   variables or escapes spell in an unrendered span; the decompressors `rg -z`
 //   starts under an exemption. Also not followed, forms only zsh runs: a zsh
 //   group that is only a part of a span body, and, after a quoted expansion
-//   that bash and dash reject, a span body or an assignment that only the first
-//   fill could read.
+//   that bash and dash reject, what only the first fill could read: a span
+//   body, a span after an argument with `=`, or a backtick body that starts on
+//   its next line.
 //   Git (#5045, #5492): scanGitInvocation scans what a git command line runs
 //   — the command-valued `-c` keys, the alias it invokes (with the words
 //   after it, through other aliases, bounded by alias hops rather than

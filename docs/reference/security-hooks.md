@@ -21,8 +21,10 @@ The secret-read guard also applies these rules (#7978):
 - The guard first checks the command as written. It then makes all checks on the text with the spans filled, inside the same work budget.
 - The guard fills the spans two times. The first fill follows the quotes, comments and heredocs of the command.
 - The second fill does not read the text before a span. It also fills a span in single quotes, in a comment or in a heredoc. Thus `cat '$(echo .env)'` is blocked, as `cat '.env'` is.
-- The second fill writes a printed text as an unquoted word. Where the span is the value of an assignment, it writes the text as one word.
-- An escaped `\$(` is text. The second fill does not read it as a span.
+- The second fill writes a printed text as an unquoted word.
+- A span directly after `NAME=` is one word in the second fill. An underscore replaces each character that could end a word or a quote.
+- An escaped `\$(` is text in the command where it stands. The second fill does not read it as a span.
+- A shell that gets the text of an unquoted heredoc reads it one escape level later. The guard reads that text too, so `cat \$(echo .env)` there is blocked.
 - The guard checks the second text when it is different from the first.
 - A command with a printer span can thus be `command-too-complex` at a smaller size than a plain command.
 - A printed text gets the verdict of the same text typed in its place, also in a message.
@@ -42,7 +44,7 @@ The guard does not follow these forms:
 - A name that only variables or escapes spell in a span that does not render.
 - The decompressors that `rg -z` starts under an exemption.
 - A zsh group that is only a part of a span body. Only zsh runs this form.
-- Some forms that only zsh runs, after a quoted expansion that bash and dash reject. Examples are a `case` pattern or a heredoc in a span body, and an assignment whose place is not certain.
+- Some forms that only zsh runs, after a quoted expansion that bash and dash reject. Examples are a `case` pattern or a heredoc in a span body. Others are a span after an argument with `=` and a backtick body that starts on its next line.
 
 Git configuration and the commands Git and other launchers run get the same bounded shell analysis (#5045, #5492), also behind a shell keyword, a wrapper such as `noglob` or a subscripted assignment (#5779):
 
