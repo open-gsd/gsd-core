@@ -350,15 +350,17 @@ async function stoppedAtCommit(t, run) {
  * `e` in an interrupted upgrade whose hook is in the settings file, which no `sharedEdits` names.
  * With `held`, recovery runs and leaves it: the first version has a hook and no consent record.
  * Without, recovery would end it, so the operation gets the state as the stop left it.
+ *
+ * `recorded` is the `sharedEdits` of the first version: the stopped upgrade does not change it.
  */
-async function heldWithHook(t, first, held) {
+async function heldWithHook(t, first, held, recorded = []) {
   const dir = runtime();
   const opts = { runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true };
   assert.strictEqual((await lifecycle.installCapability('./e', { ...opts, ...first })).status, 'installed');
   await stoppedAtCommit(t, () => lifecycle.upgradeCapability('./e', {
     ...opts, sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '2.0.0')),
   }));
-  assert.deepStrictEqual(readLedgerEntry(dir, 'e').sharedEdits, []);
+  assert.deepStrictEqual(readLedgerEntry(dir, 'e').sharedEdits, recorded);
   assert.strictEqual(readSettings(dir).hooks.PostToolUse.length, 1);
   if (held) assert.strictEqual(lifecycle.reconcileCapabilities({ runtimeDir: dir }).warnings.length, 1);
   assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent is there');
@@ -4494,9 +4496,14 @@ const bundleVersion = (dir, name) => JSON.parse(
 const leftovers = (dir) => fs.readdirSync(path.join(dir, '.gsd', 'capabilities'))
   .filter((n) => /\.(upgrading|discard)-/.test(n));
 
+// The first version names its settings file and has a hook, so its install records that edit.
+const heldFirstVersion = (t) => heldWithHook(
+  t, { sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '1.0.0')) }, true,
+  [{ file: 'settings.json', marker: 'e' }]);
+
 for (const [verb, run] of [['install', lifecycle.installCapability], ['upgrade', lifecycle.upgradeCapability]]) {
   test(`an ${verb} that fails on a held upgrade keeps the backup of the committed version`, async (t) => {
-    const dir = await heldWithHook(t, { sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '1.0.0')) }, true);
+    const dir = await heldFirstVersion(t);
     const backup = readLedgerEntry(dir, 'e')._pending.backupName;
     assert.strictEqual(bundleVersion(dir, backup), '1.0.0');
 
@@ -4508,7 +4515,7 @@ for (const [verb, run] of [['install', lifecycle.installCapability], ['upgrade',
   });
 
   test(`an ${verb} that commits on a held upgrade leaves no backup`, async (t) => {
-    const dir = await heldWithHook(t, { sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '1.0.0')) }, true);
+    const dir = await heldFirstVersion(t);
 
     const result = await run('./e', { ...nextCap(), runtimeDir: dir });
 
