@@ -17,7 +17,8 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
-const RUNNER = path.join(REPO_ROOT, 'hooks', 'gsd-node-runner.sh');
+// With `/`: bash searches PATH for a sourced name that has no `/`.
+const RUNNER = path.join(REPO_ROOT, 'hooks', 'gsd-node-runner.sh').replace(/\\/g, '/');
 const POSIX_ONLY = process.platform === 'win32' ? 'POSIX shell execution lane' : false;
 
 /** A temporary tree of stand-in Node.js programs. None of them runs: both forms only select one. */
@@ -118,7 +119,20 @@ const SHELLS = [
   { label: 'ksh', name: 'ksh', flags: [] },
 ];
 
-describe('#7974 one rule to find Node.js for a hook', () => {
+describe('#7974 one rule to find Node.js for a hook, run in real shells because the rule is shell text', () => {
+  test('Git Bash: a good drive-letter baked path wins over a node in PATH, in the chain and the runner',
+    { skip: process.platform === 'win32' ? false : 'win32 only: the baked path has a drive letter' }, (t) => {
+      const root = createTempDir('gsd7974-win');
+      t.after(() => cleanup(root));
+      const stubs = path.join(root, 'stubs');
+      fs.mkdirSync(stubs);
+      fs.writeFileSync(path.join(stubs, 'node'), '#!/bin/sh\n');
+      const baked = process.execPath.replace(/\\/g, '/');
+      const got = selections({ label: 'Git Bash', program: 'bash', flags: [] }, { cwd: root, none: path.join(root, 'none') },
+        { baked, searchPath: `${stubs}${path.delimiter}${process.env.PATH}`, home: path.join(root, 'none') });
+      assert.deepStrictEqual(got, { chain: baked, runner: baked });
+    });
+
   for (const spec of SHELLS) {
     /** Skip an optional shell that is absent; a required one has to be there. */
     const shellFor = (t) => {

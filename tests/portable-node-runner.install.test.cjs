@@ -561,7 +561,7 @@ describe('#3662 runtime-resolving managed hook runners', () => {
 const OLDER_CHAIN_TAIL = '" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${n#/}" != "$n" ] || [ "${n#?:}" != "$n" ]; } && printf \'%s\' "$n" && break; done)"';
 
 describe('#7974 one rule to find Node.js for a hook', () => {
-  // The parity of the chain and the runner is in tests/node-chain-parity.test.cjs.
+  // The parity of the chain and the runner is in tests/node-chain-parity.process.test.cjs.
   describe('an older chain gets the new form', () => {
     before(() => ensureHooksDist());
 

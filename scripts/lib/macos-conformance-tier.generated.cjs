@@ -238,7 +238,7 @@ module.exports = {
   "tests/no-posix-mode-bit-assert.rule.test.cjs",
   "tests/no-private-binary-resolution.rule.test.cjs",
   "tests/no-unguarded-nonportable-exec.rule.test.cjs",
-  "tests/node-chain-parity.test.cjs",
+  "tests/node-chain-parity.process.test.cjs",
   "tests/node-compile-cache.test.cjs",
   "tests/observability/event.test.cjs",
   "tests/observability/logger.platform.test.cjs",
