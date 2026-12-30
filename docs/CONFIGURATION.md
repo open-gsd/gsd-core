@@ -2217,11 +2217,11 @@ The global file is the lowest file layer of the precedence ladder, and it merges
 
 ## Observability
 
-The Command Routing Hub emits a structured `DispatchEvent` after every dispatch — including capability commands (`graphify`, `intel`, `audit-uat`, `audit-open`) since #1646. Default behaviour is **silent on success** and **one structured JSON line to stderr on error**.
+The Command Routing Hub emits a structured `DispatchEvent` after every dispatch — including capability commands (`graphify`, `intel`, `audit-uat`, `audit-open`) since #1646. By default, the observability layer writes nothing. When the audit opt-in is on (`GSD_AUDIT=1` or `audit.enabled`, see below), it records each dispatch in the audit file and writes **one structured JSON line to stderr on error**. The opt-in and the file belong to the project of the command: the folder that `--cwd` names, or else the project root of the current folder.
 
 ### Stderr error format
 
-When a dispatch fails, one JSON line is emitted to stderr:
+When the audit opt-in is on and a dispatch fails, one JSON line is emitted to stderr:
 
 ```json
 { "kind": "HandlerFailure", "traceId": "...", "command": "plan", "timestamp": "...", "message": "..." }
@@ -2264,8 +2264,12 @@ Each line is a full `DispatchEvent` JSON object containing both `traceId` (a uni
 By default, command args are **omitted** from all emitted events (both stderr errors and the audit file). To include args verbatim:
 
 ```bash
-GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd plan --tdd
+GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd-tools phases list --type plans
 ```
+
+The `args` field of the record holds the words after the subcommand (here `["--type", "plans"]`). Only the value `1` sets the field.
+
+The words are stored as typed. If a word is a password, a token or another secret, the record holds that secret. Set the variable only when the audit file and stderr can safely hold these words.
 
 `GSD_AUDIT_ARGS` applies to both the stderr error line and the audit file simultaneously.
 
