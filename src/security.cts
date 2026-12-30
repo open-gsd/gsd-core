@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { escapeRegex } from './pattern.cjs';
 
 // ─── Path Traversal Prevention ──────────────────────────────────────────────
 
@@ -593,6 +594,18 @@ export function sanitizeForPrompt(text: unknown): string {
   sanitized = sanitized.replace(/<<\/?\s*SYS\s*>>/gi, '«SYS-TEXT»');
 
   return sanitized;
+}
+
+/**
+ * Sanitize a shell command that a prompt holds inside the tagged block `blockName`.
+ * On top of `sanitizeForPrompt`, each closing tag, and each start of the block's own
+ * closing tag, takes full-width angle brackets. Redirects such as `</dev/null` and
+ * `<in >out` stay as written.
+ */
+export function sanitizeCommandForPrompt(text: string, blockName: string): string {
+  return sanitizeForPrompt(text)
+    .replace(/<(\s*\/\s*[A-Za-z][A-Za-z0-9_:-]*\s*)>/g, '＜$1＞')
+    .replace(new RegExp(`<(?=\\s*/\\s*${escapeRegex(blockName)})`, 'gi'), '＜');
 }
 
 /**

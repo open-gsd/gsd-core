@@ -56,7 +56,7 @@ import { readRecordedPlanTotal } from './state-transition.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveReportedRuntime } from './host-runtime-detection.cjs';
 import { advisorNoticeFor } from './session-advisor.cjs';
-import { tryWithinRoot, loadTrustedGlobalRoots, sanitizeForPrompt, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, loadTrustedGlobalRoots, sanitizeForPrompt, sanitizeCommandForPrompt, PathAcceptance } from './security.cjs';
 import { getGlobalSkillDir, getGlobalSkillDisplayPath, getGlobalSkillsBase, getGlobalConfigDir } from './runtime-homes.cjs';
 import { resolveRuntimeNameFromCandidates, UnknownRuntimeError } from './runtime-name-policy.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
@@ -1444,6 +1444,8 @@ function cmdInitPlanPhase(
   // #7291: `prior_verify_commands_read_error` carries why the list may miss commands.
   let priorVerifyCommands: unknown[] = [];
   let priorVerifyReadError: string | null = null;
+  // For text the planner prompt holds in a tagged block: no `<` or `>` is left, so it holds no tag.
+  const withoutTags = (text: string): string => sanitizeForPrompt(text).replace(/</g, '＜').replace(/>/g, '＞');
   try {
     // #2401 review fix: harvestPriorVerifyCommands accepts a phase-id token
     // (string) directly, so a decimal phase like '2.1' is no longer silently
@@ -1458,7 +1460,11 @@ function cmdInitPlanPhase(
         beforePhase: phaseNumberPlan,
         tracker: taskContentResolution.createTrackerResolver(ctx),
       });
-      priorVerifyCommands = harvest.commands;
+      priorVerifyCommands = harvest.commands.map((entry) => ({
+        ...entry,
+        task: withoutTags(entry.task),
+        command: sanitizeCommandForPrompt(entry.command, 'prior_verify_commands'),
+      }));
       priorVerifyReadError = harvest.readError;
     }
   } catch (err) {
@@ -1466,11 +1472,12 @@ function cmdInitPlanPhase(
     priorVerifyReadError = err instanceof Error ? err.message : String(err);
   }
   result['prior_verify_commands'] = priorVerifyCommands;
-  // The planner prompt holds this text in a tagged block. Every part of it (tracker output, names, fs and
-  // registry messages) passes here, so none can close that block.
+  // The planner prompt holds the list and this text in tagged blocks. The task names and every part of this text
+  // (tracker output, names, fs and registry messages) lose each `<` and `>`; a command, which the planner may run
+  // again, keeps its redirects and loses only its closing tags.
   result['prior_verify_commands_read_error'] = priorVerifyReadError === null
     ? null
-    : sanitizeForPrompt(priorVerifyReadError).replace(/</g, '＜').replace(/>/g, '＞');
+    : withoutTags(priorVerifyReadError);
 
   addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
