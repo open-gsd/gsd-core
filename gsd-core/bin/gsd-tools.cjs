@@ -6796,9 +6796,9 @@ function runCli(options = {}) {
 /**
  * runCli for a command that finishes synchronously (#6333, ADR-6315 item 15):
  * returns `{ exitCode, stdout, stderr }` directly. A command whose router is
- * async (asyncHostCommandNames()), and `run-with-timeout`, cannot be served
- * this way: the call throws an error with code `in_process_async_command`
- * and the command's name as `command`. Use runCli for those.
+ * async (asyncHostCommandNames()) cannot be served this way: the call throws
+ * an error with code `in_process_async_command` and the command's name as
+ * `command`. Use runCli for those.
  *
  * @param {{ argv?: readonly string[], cwd?: string, env?: Record<string, string | undefined> }} [options]
  * @returns {{ exitCode: number, stdout: string, stderr: string }}

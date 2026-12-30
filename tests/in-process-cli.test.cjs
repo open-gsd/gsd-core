@@ -1438,7 +1438,7 @@ test('runGsdTools runs the command in this process (#6333)', async (t) => {
 
   await t.test('a command that finishes asynchronously is refused by name, pointed at runGsdToolsAsync, and not spawned', (t2) => {
     const seam = watchSeam(t2);
-    for (const command of [...asyncHostCommandNames(), 'extract-messages', 'profile-sample', 'run-with-timeout']) {
+    for (const command of [...asyncHostCommandNames(), 'extract-messages', 'profile-sample']) {
       assert.throws(
         () => runGsdTools([command, '--flag'], tempDir(t2)),
         (error) => error.message.includes(`"${command}"`) && error.message.includes('runGsdToolsAsync')

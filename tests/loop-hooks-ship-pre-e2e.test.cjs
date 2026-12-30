@@ -408,7 +408,7 @@ describe('ship:pre gate dispatch contract (#3559)', () => {
 
     assert.match(
       region,
-      /gsd_run check predicate --predicate/,
+      /gsd_exec check predicate --predicate/,
       'preflight must dispatch predicate gates through the generic evaluator CLI (ADR-2008/#2008), ' +
       'not re-implement each capability\'s predicate inline',
     );
@@ -428,7 +428,7 @@ describe('ship:pre gate dispatch contract (#3559)', () => {
     // Adversarial-review finding: asserting only that the shared loop phrase and the
     // evaluator substrings CO-OCCUR somewhere in the region is too weak. A partial
     // regression that keeps the loop phrase but deletes the default arm — leaving prose
-    // that merely name-drops `gsd_run check predicate` and the onError/blocking words —
+    // that merely name-drops `gsd_exec check predicate` and the onError/blocking words —
     // would satisfy those assertions while silently reintroducing #3559. The load-bearing
     // structure is a distinguishable DEFAULT branch, positioned after every named one.
     const catchAll = region.search(/\*\*Every other `capId`\*\*/);
@@ -450,7 +450,7 @@ describe('ship:pre gate dispatch contract (#3559)', () => {
 
     // The catch-all is the arm that must reach the generic evaluator; a default branch that
     // does not evaluate anything is the bug wearing a different shape.
-    const evaluatorAt = region.search(/gsd_run check predicate --predicate/);
+    const evaluatorAt = region.search(/gsd_exec check predicate --predicate/);
     assert.ok(
       evaluatorAt > catchAll,
       'the generic predicate evaluator must be invoked from inside the catch-all arm, not merely ' +

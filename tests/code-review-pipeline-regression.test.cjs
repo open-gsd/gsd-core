@@ -934,8 +934,8 @@ function extractFallowDerivation() {
   const fence = fenceContaining(src, 'FALLOW_SCOPE_JSON=$(gsd_run check evaluation-scope');
   const scopeStart = fence.indexOf('FALLOW_SCOPE_ARGS=()');
   assert.ok(scopeStart !== -1, 'fallow fence must define FALLOW_SCOPE_ARGS=()');
-  const cut = fence.indexOf('gsd_run run-with-timeout');
-  assert.ok(cut !== -1, 'fallow fence must contain the gsd_run run-with-timeout call');
+  const cut = fence.indexOf('gsd_exec run-with-timeout');
+  assert.ok(cut !== -1, 'fallow fence must contain the gsd_exec run-with-timeout call');
   assert.ok(scopeStart < cut, 'FALLOW_SCOPE_ARGS must precede the gsd_run invocation');
   return fence.slice(scopeStart, cut).replace(/\\"/g, '"');
 }

@@ -24,8 +24,12 @@ function fence(marker) {
 const GSD_RUN = [
   'gsd_run() {',
   '  case "$1" in',
-  '    run-with-timeout) shift 3; "$@" ;;',
   '    check) printf \'{\\n  "rangeBase": "abc123"\\n}\\n\' ;;',
+  '  esac',
+  '}',
+  'gsd_exec() {',
+  '  case "$1" in',
+  '    run-with-timeout) shift 3; "$@" ;;',
   '  esac',
   '}',
 ].join('\n');

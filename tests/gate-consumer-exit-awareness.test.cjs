@@ -375,9 +375,9 @@ describe('capture-and-continue consumers: a verdict is read under set -e, the st
     ['execute-phase wave-post gate dispatch', 'gsd-core/workflows/execute-phase/steps/wave-post-gate-hooks.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
     ['execute-phase verify-phase-goal gate dispatch', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
     ['ship gate dispatch (named query)', 'gsd-core/workflows/ship.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
-    ['ship gate dispatch (predicate)', 'gsd-core/workflows/ship.md', 'GATE_RESULT=$(gsd_run check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
+    ['ship gate dispatch (predicate)', 'gsd-core/workflows/ship.md', 'GATE_RESULT=$(gsd_exec check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
     ['plan-phase gate dispatch (named query)', 'gsd-core/workflows/plan-phase/steps/plan-post-gates.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
-    ['plan-phase gate dispatch (predicate)', 'gsd-core/workflows/plan-phase/steps/plan-post-gates.md', 'GATE_RESULT=$(gsd_run check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
+    ['plan-phase gate dispatch (predicate)', 'gsd-core/workflows/plan-phase/steps/plan-post-gates.md', 'GATE_RESULT=$(gsd_exec check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
     ['discuss-phase decision format check', 'gsd-core/references/decision-format-check.md', 'CHECK_RESULT=$(gsd_run query check.decision-format', 'CHECK_RESULT', 'CHECK_EXIT'],
   );
 

@@ -7561,12 +7561,13 @@ describe('Gap 1 (end-to-end CLI): installed capability install uses the real hos
     fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), '{}');
     const src = writeProbeCapability({ gsd: `>=${HOST_MAJOR}.0.0` });
     try {
-      const installedTools = path.join(dir, 'gsd-core', 'bin', 'gsd-tools.cjs');
+      // #7875: capability install runs only through gsd_exec.
+      const installedExec = path.join(dir, 'gsd-core', 'bin', 'gsd-exec.cjs');
       const env = { ...process.env, GSD_HOME: home, GSD_WORKSTREAM: '', GSD_PROJECT: '', GSD_SESSION_KEY: '', CLAUDE_SESSION_ID: '' };
       delete env.GSD_TEST_MODE;
       const res = spawnSync(
         process.execPath,
-        [installedTools, 'capability', 'install', src, '--scope', 'global', '--yes'],
+        [installedExec, 'capability', 'install', src, '--scope', 'global', '--yes'],
         { cwd, env, encoding: 'utf8', timeout: CAPABILITY_INSTALL_TIMEOUT_MS },
       );
       const combined = `${res.stdout || ''}\n${res.stderr || ''}`;

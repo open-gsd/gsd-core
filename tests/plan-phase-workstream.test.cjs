@@ -78,12 +78,12 @@ const SUGGESTION_EXEMPT = [
   ['running `/gsd:debug`', 'a debug session is not phase-scoped'],
 ];
 
-const ANY_CALL = /\bgsd_run(?=\s+[^\s)(])/;
+const ANY_CALL = /\bgsd_(?:run|exec)(?=\s+[^\s)(])/;
 const SET_RE = /^\s*GSD_WS=/;
 const SHIM_RE = /^\s*_GSD_SHIM_NAME=/;
 
 const exemption = (command) => EXEMPT.findIndex(([re]) => re.test(command));
-const commandOf = (text) => text.slice(text.search(ANY_CALL) + 'gsd_run'.length).trimStart();
+const commandOf = (text) => text.slice(text.search(ANY_CALL)).replace(ANY_CALL, '').trimStart();
 
 /** plan-phase.md and every file under plan-phase/ that it, or a step it loads, names. */
 function loadedFiles() {
@@ -235,14 +235,15 @@ const STUB = `gsd_run() {
     *" --pick "*) echo 1 ;;
     *) echo '{}' ;;
   esac
-}`;
+}
+gsd_exec() { gsd_run "$@"; }`;
 
 // Values the orchestrator binds before these fences run. A fence gets no value it sets itself: one that reads the
 // phase number gets no PHASE, and one that assigns (or fills when empty) the phase directory or the requirement ids
 // starts with them unset.
 const BOUND = { PHASE: '1', MVP_MODE: 'true', padded_phase: '01' };
 const SET_BY_SOME = { PHASE_DIR: '.', PHASE_REQ_IDS: 'TBD' };
-const GATE_RE = /gsd_run check (?:\$\{hook\.check\.query\}|predicate)/;
+const GATE_RE = /gsd_run check \$\{hook\.check\.query\}|gsd_exec check predicate/;
 function bound(source) {
   const { PHASE, ...rest } = BOUND;
   const unset = Object.entries(SET_BY_SOME).filter(([name]) => !new RegExp(`^${name}=`, 'm').test(source));

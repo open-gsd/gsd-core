@@ -1195,6 +1195,11 @@ describe('#3912: gsd-tools dispatcher splices --exit-contract=<v> regardless of 
     return toLegacyResult(runNode([GSD_TOOLS_BIN, ...args], { ...options }));
   }
 
+  /** #7875: run-with-timeout runs only through gsd_exec. */
+  function runExec(args) {
+    return toLegacyResult(runNode([path.resolve(__dirname, '../gsd-core/bin/gsd-exec.cjs'), ...args], {}));
+  }
+
   // Fixture: a temp dir with a `.planning/` directory but no `STATE.md`, so
   // `state-snapshot` takes the "STATE.md not found" branch — which the
   // outcome cell resolves to exit 80 under v2 and exit 0 under v1. Pinning
@@ -1292,7 +1297,7 @@ describe('#3912: gsd-tools dispatcher splices --exit-contract=<v> regardless of 
   });
 
   test('leading --exit-contract=v2 does not break run-with-timeout dispatch (#3912 P1 regression)', () => {
-    const r = run(['--exit-contract=v2', 'run-with-timeout', '5', '--', 'node', '-e', 'process.exit(0)']);
+    const r = runExec(['--exit-contract=v2', 'run-with-timeout', '5', '--', 'node', '-e', 'process.exit(0)']);
     assert.equal(r.status, 0, `child must run and exit 0, not die with Unknown command; stderr: ${r.stderr}`);
     assert.ok(
       !/Unknown command/.test(r.stderr),
@@ -1301,7 +1306,7 @@ describe('#3912: gsd-tools dispatcher splices --exit-contract=<v> regardless of 
   });
 
   test('leading --json-errors does not break run-with-timeout dispatch (#3912 P1 regression)', () => {
-    const r = run(['--json-errors', 'run-with-timeout', '5', '--', 'node', '-e', 'process.exit(0)']);
+    const r = runExec(['--json-errors', 'run-with-timeout', '5', '--', 'node', '-e', 'process.exit(0)']);
     assert.equal(r.status, 0, `child must run and exit 0, not die with Unknown command; stderr: ${r.stderr}`);
     assert.ok(
       !/Unknown command/.test(r.stderr),

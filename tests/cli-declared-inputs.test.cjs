@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { runNode, runGit, requireExited } = require('./helpers/process-seam.cjs');
-const { TOOLS_PATH } = require('./helpers/gsd-tools-cli.cjs');
+const { entryFor } = require('./helpers/launcher-entry.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { buildManifest: manifest } = require('../scripts/gen-cli-surface-manifest.cjs');
@@ -53,7 +53,7 @@ function makeProject(t, { workstream = false } = {}) {
 }
 
 function cli(project, args) {
-  const r = requireExited(runNode([TOOLS_PATH, ...args], { cwd: project.dir, env: project.env }), args.join(' '));
+  const r = requireExited(runNode([entryFor(args), ...args], { cwd: project.dir, env: project.env }), args.join(' '));
   return { exitCode: r.exitCode, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
 }
 
