@@ -115,7 +115,7 @@ Gates check a condition at a loop extension point and optionally block progressi
 | Form | Shape | Blocking permitted | Notes |
 |---|---|---|---|
 | Query | `{ "query": "<gsd_run query>" }` | Yes | Deterministic first-party code. |
-| Predicate | `{ "predicate": { "kind": "command-exit-zero" \| "artifact-frontmatter-equals", … } }` | Yes | See [Gate predicates](gate-predicates.md). `command-exit-zero` runs a shell command, and the install needs consent for it. `artifact-frontmatter-equals` only reads a file. |
+| Predicate | `{ "predicate": { "kind": "command-exit-zero" \| "artifact-frontmatter-equals", … } }` | Yes | See [Gate predicates](gate-predicates.md). `command-exit-zero` runs a shell command, and the install needs consent for it. The install shows `point`, `when`, the command, `blocking`, `onError`, `timeout` in seconds, each other declared field and the default of each config key that the gate names. `artifact-frontmatter-equals` only reads a file. |
 | Agent verdict | `{ "agentVerdict": { "ref": …, "prompt": … } }` | No (forced advisory) | LLM evaluation; non-deterministic checks may not halt the loop. |
 
 ### `taskContentResolver`
@@ -133,7 +133,7 @@ for the authoring walkthrough.
 
 The resolved `verify` holds `<automated>` and, where the direction is checked, `<fails_when>`, as in a plan. A non-blank `verify` without an `<automated>` block leaves the verify-command checks incomplete.
 
-A resolver is an executable surface. The install shows the tracker prefix, the binary and the arguments, and needs consent. An update that changes the resolver needs consent again.
+A resolver is an executable surface. The install shows the tracker prefix, the binary, the arguments, `timeoutMs`, each other declared field and the `activationKey` with its default. It needs consent. An update that changes the resolver needs consent again.
 
 | Sub-field | Type | Required | Description |
 |---|---|---|---|

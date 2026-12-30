@@ -263,13 +263,42 @@ content resolver runs. This is the `activationKey` of the capability. It is also
 the declared `config` entry of each key that `activationKey`, a `when` or a
 `pointFrom` names. An update that changes the `activationKey`, or a field of one
 of these entries, asks for consent again. The summary shows each of these keys
-with its declared default, but not the other fields of the entry. A `config` entry
-that no such key names is not part of this consent. A value that you set in
-`config.json` is also not part of it. A `when` can name a key that the manifest
-does not declare, for example a key of GSD or of another capability. The default
-of that key is not in this manifest. Thus it is not part of this consent. These
-settings do not stop a task content resolver. It runs for each task that names its
-tracker.
+with its declared default, but not the other fields of the entry. These settings do
+not stop a task content resolver. It runs for each task that names its tracker.
+
+The same rule applies to each config key that a reviewer lane names. These keys
+are `hostConfigKey`, the `hostConfigKey` of its probe, `modelConfigKey`,
+`timeoutConfigKey`, `effortConfigKey`, `contextWindowConfigKey` and
+`promptBudgetKey`. The declared default of a host key is the fallback host, before
+`defaultHost`.
+
+Declared names can overlap, for example `a.run` and `a.run.sub`. The entry of one
+name then changes the value of the other. Thus the consent also covers each entry
+whose name is a dotted prefix of a named key, or starts with that key. It covers
+the declared order of these names.
+
+A `config` entry that no such name covers is not part of this consent. A value
+that you set in `config.json` is also not part of it. A `when` can name a key that
+the manifest does not declare only when the manifest has no `config` object. It
+can be a key of GSD or of another capability. The default of that key is not part
+of this consent.
+
+Some changes are not part of the consent:
+
+- A gate also runs only when each skill of the capability is installed and
+  surfaced. An update that adds a skill, or changes `tier`, can stop a gate for an
+  install profile that does not have that skill. This asks for no consent, because
+  skills stay out of the signature
+  ([ADR-2363](../adr/2363-capability-instruction-surface-trust.md), D4). The
+  consent summary lists the skills, but it does not mark a new one.
+- A changed `engines.gsd` range can stop a gate on another GSD version. The loader
+  then skips the capability with a warning.
+- The `timeoutFloorMs` of a reviewer lane is not in the signature.
+- The signature names a bundled script or module by its path. In a global install,
+  new content at the same path gives no `surface_changed`.
+
+A config file can exist that GSD cannot read. Then repair the file first, and then
+run the update again.
 
 One asymmetry the summary now names explicitly
 ([#3515](https://github.com/open-gsd/gsd-core/issues/3515)): hook commands are

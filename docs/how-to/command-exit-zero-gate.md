@@ -107,8 +107,10 @@ Field rules (enforced by the evaluator):
 - `predicate.kind` — must be exactly `"command-exit-zero"`.
 
 A person who installs your capability sees the loop point, the `when` key and the
-full command of each gate, and must give consent. A change to a command in a new
-version needs consent again.
+full command of each gate. The text also shows `blocking`, `onError`, the timeout
+in seconds and each other declared field. It shows the declared default of each
+config key that the gate names. The person must give consent. A change to one of
+these values in a new version needs consent again.
 
 ## Step 3 — choose `blocking` and `onError`
 

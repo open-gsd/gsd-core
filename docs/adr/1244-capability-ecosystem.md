@@ -207,4 +207,8 @@ D5 has two more executable-surface disclosure classes ([#7971](https://github.co
 
 Rule 2 of the security section applies to the two new classes. GSD discloses each gate command and each task content resolver, and binds each of their declared fields in the disclosure signature.
 
-For a manifest with one of the two classes, the signature also binds the `activationKey`. It binds the declared `config` entry of each key that `activationKey`, a `when` or a `pointFrom` names. The consent text shows each of these keys with its declared default. A value that the user sets is not part of the consent. The default of a key that the manifest does not declare is also not part of it.
+For a manifest with one of the two classes, the signature also binds the `activationKey`. It binds the declared `config` entry of each key that `activationKey`, a `when` or a `pointFrom` names. The consent text shows each of these keys with its declared default. A value that the user sets is not part of the consent. A `when` can name an undeclared key only when the manifest has no `config` object. The default of that key is not part of the consent.
+
+The signature also binds the declared entry of each config key that a reviewer lane names, when the manifest declares one. For all three surfaces, it covers each entry whose name overlaps a named key as a dotted prefix, and the declared order of these names.
+
+A gate also runs only when each skill of the capability is installed and surfaced. An update that adds a skill or changes `tier` can stop a gate for an install profile without that skill. This asks for no consent, because skills stay out of the signature ([ADR-2363](2363-capability-instruction-surface-trust.md), D4). A changed `engines.gsd` range can also stop a gate, with a loader warning.
