@@ -603,10 +603,16 @@ function jsonEscapes(match: string): string {
 
 /**
  * `text` as a JSON string that a prompt can hold on one line inside the tagged blocks
- * `closingBlockNames`; `JSON.parse` gives `text` back. JSON escapes replace what could
- * end the line or a block or read as a marker: backticks, the `<` of each tag and of
- * each start of a block's closing tag, the `[` of a `[SYSTEM]` or `[INST]` marker,
- * line separators and invisible characters. `sanitizeForPrompt` leaves the result as it is.
+ * `closingBlockNames`; `JSON.parse` gives `text` back. On top of `JSON.stringify`, a JSON
+ * escape replaces:
+ * - each backtick;
+ * - the `<` of a tag: `<`, optional blanks, optional `/`, optional blanks, a name, then
+ *   either optional blanks and `>`, or a blank, text without `<` and `>`, and `>`
+ *   (a redirect of this form is escaped too);
+ * - the `<` of `</` and a block name, in any letter case, with or without a `>`;
+ * - the `[` of the markers `[SYSTEM]` and `[INST]` and of their closing forms;
+ * - U+0085, U+2028, U+2029 and each character that `stripInvisibleChars` removes.
+ * `sanitizeForPrompt` leaves the result as it is.
  */
 export function promptJsonString(text: string, closingBlockNames: readonly string[]): string {
   const blockNames = closingBlockNames.map((name) => escapeRegex(name)).join('|');
@@ -615,7 +621,7 @@ export function promptJsonString(text: string, closingBlockNames: readonly strin
     .replace(new RegExp(`${INVISIBLE_CHAR_PATTERN}|\\u0085`, 'gu'), (match: string, flag: string | undefined) => flag ?? jsonEscapes(match))
     .replace(new RegExp(`${STRAY_VARIATION_SELECTOR_PATTERN}|(?<=\\\\u[0-9a-f]{4})[\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]+`, 'gu'), jsonEscapes)
     .replace(/`/g, jsonEscapes)
-    .replace(/<(?=\s*(?:\/\s*)?[A-Za-z][A-Za-z0-9_:-]*\s*>)/g, jsonEscapes)
+    .replace(/<(?=\s*(?:\/\s*)?[A-Za-z][A-Za-z0-9_:-]*(?:\s*>|\s[^<>]*>))/g, jsonEscapes)
     .replace(new RegExp(`<(?=\\s*/\\s*(?:${blockNames}))`, 'gi'), jsonEscapes)
     .replace(/\[(?=\/?(?:SYSTEM|INST)\])/gi, jsonEscapes);
 }

@@ -1463,8 +1463,9 @@ function cmdInitPlanPhase(
       priorVerifyCommands = harvest.commands.map((entry) => {
         const phase = promptLabel(entry.phase);
         const task = promptLabel(entry.task);
-        const command = promptJsonString(entry.command, ['prior_verify_commands', 'planning_context']);
-        const prompt_row = `- [${entry.ran ? 'ran' : 'not run'}] Phase ${phase} · ${task}: ${command}`;
+        // In the row the task name is a JSON string too, so that no name reads as the command, which is last.
+        const blocks = ['prior_verify_commands', 'planning_context'];
+        const prompt_row = `- [${entry.ran ? 'ran' : 'not run'}] Phase ${phase} · ${promptJsonString(entry.task, blocks)}: ${promptJsonString(entry.command, blocks)}`;
         return { ...entry, phase, task, prompt_row };
       });
       priorVerifyReadError = harvest.readError;
