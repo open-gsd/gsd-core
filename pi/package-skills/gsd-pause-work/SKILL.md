@@ -1,6 +1,6 @@
 ---
 name: gsd-pause-work
-description: "Create context handoff when pausing work mid-phase"
+description: "Create a context handoff when pausing work mid-phase."
 ---
 Invoke this Pi skill with `/skill:gsd-pause-work`.
 
@@ -15,16 +15,16 @@ Invoke this Pi skill with `/skill:gsd-pause-work`.
 The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
 
 <objective>
-Create a per-session handoff (plus a `.continue-here` file) to preserve complete work state across sessions. With `--role <text>` as the last argument the pause is written to that role's slot, `HANDOFF.latest.<role_id>.json`; without a role it is this session's own `HANDOFF.<session_id>.json`.
+Create a per-session handoff (and a `.continue-here` file) to preserve the complete work state across sessions. When `--role <text>` is provided as the last argument, write the pause to that role's slot (`HANDOFF.latest.<role_id>.json`). Without a role, write it to this session's `HANDOFF.<session_id>.json`.
 
-With autopause on (Claude Code, opt-in), `--request-now` arms a pause for this session's next stop instead of pausing now, and `--keep-session` pauses without the clear; both go before any `--role`.
+When autopause is enabled (Claude Code, opt-in), `--request-now` arms a pause for this session's next stop instead of pausing immediately. `--keep-session` pauses without clearing the session. Both flags must precede any `--role` flag.
 
-Routes to the pause-work workflow which handles:
-- Current phase detection from recent files
-- Complete state gathering (position, completed work, remaining work, decisions, blockers)
-- Handoff file creation with all context sections
-- Git commit handoff
-- Resume instructions
+This command routes to the `pause-work` workflow, which handles:
+- Detecting the current phase from recent files
+- Gathering the complete state (position, completed work, remaining work, decisions, and blockers)
+- Creating the handoff file with all context sections
+- Committing the handoff to Git
+- Providing resume instructions
 </objective>
 
 <execution_context>
@@ -39,12 +39,12 @@ State and phase progress are gathered in-workflow with targeted reads.
 If `--report` is in the `<arguments>` block:
 Read and execute `__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/session-report.md` end-to-end.
 
-**Follow the pause-work workflow**.
+**Follow the `pause-work` workflow.**
 
-The workflow handles all logic including:
-1. Phase directory detection
-2. State gathering with user clarifications
-3. Handoff file writing with timestamp
-4. Git commit
-5. Confirmation with resume instructions
+The workflow handles all logic, including:
+1. Detecting the phase directory
+2. Gathering state with user clarifications
+3. Writing the handoff file with a timestamp
+4. Creating the Git commit
+5. Confirming completion with resume instructions
 </process>

@@ -83,7 +83,7 @@ const MARKDOWN_LINK_PATTERNS = [
 
 // Standard injection patterns — shared with gsd-prompt-guard.js via
 // hooks/lib/injection-patterns.js so the two surfaces cannot drift (#3504).
-// Staging of the lib helper is allowlisted in GSD_HOOK_LIB_FILES (bin/install.js).
+// Staging of the lib helper is allowlisted in GSD_HOOK_LIB_FILES (src/install-file-plan.cts).
 const { INJECTION_PATTERNS, describePattern } = require('./lib/injection-patterns.js');
 
 const ALL_PATTERNS = [...INJECTION_PATTERNS, ...SUMMARISATION_PATTERNS];

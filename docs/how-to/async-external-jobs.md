@@ -28,10 +28,14 @@ verifies them.
 node scripts/slurm-adapter.cjs submit \
   --plan 3.1 --phase 3 \
   --expected Artifacts/jobs/12345/result.h5,Artifacts/jobs/12345/metrics.json \
-  --verify "python -m verify.py 12345" \
-  --resume "/gsd-execute-phase 3" \
+  --verify 'python -m verify.py 12345' \
+  --resume '/gsd-execute-phase 3' \
   -- sbatch --parsable --output=Artifacts/jobs/%j/out.log ./train.sh
 ```
+
+The default `--resume` command follows `GSD_RUNTIME`, then the project `runtime`,
+then the marker `gsd-core/.gsd-runtime`, else the Claude Code form (see
+[Submit arguments](../reference/long-running-operations.md#7-submit-arguments-of-the-slurm-adapter)).
 
 What happens:
 - `sbatch` runs with a **bounded** subprocess timeout

@@ -1319,14 +1319,14 @@ Quando `/gsd-new-project` cria um novo `config.json`, ele lê os padrões globai
 
 ## Observabilidade
 
-O Hub de Roteamento de Comandos emite um `DispatchEvent` estruturado após cada despacho. O comportamento padrão é **silencioso em caso de sucesso** e **uma linha JSON estruturada para stderr em caso de erro**.
+O Hub de Roteamento de Comandos emite um `DispatchEvent` estruturado após cada despacho. Por padrão, a observabilidade não escreve nada. Com o opt-in de auditoria ativo (`GSD_AUDIT=1` ou `audit.enabled`), cada despacho é registrado no arquivo de auditoria e **uma linha JSON estruturada vai para o stderr em caso de erro**.
 
 ### Formato de erro no stderr
 
-Quando um despacho falha, uma linha JSON é emitida para stderr:
+Quando o opt-in de auditoria está ativo e um despacho falha, uma linha JSON é emitida para stderr:
 
 ```json
-{ "kind": "HandlerFailure", "traceId": "...", "command": "plan", "timestamp": "...", "message": "..." }
+{ "traceId": "...", "command": "phases bogus", "timestamp": "...", "kind": "UnknownCommand", "ok": false }
 ```
 
 O campo `kind` corresponde a uma das variantes de erro do Hub: `UnknownCommand`, `InvalidArgs`, `HandlerRefusal` ou `HandlerFailure`. Args são omitidos por padrão (privacidade); consulte `GSD_AUDIT_ARGS` abaixo.
@@ -1337,7 +1337,7 @@ Habilite o arquivo de auditoria somente-acréscimo para registrar cada despacho 
 
 **Via variável de ambiente:**
 ```bash
-GSD_AUDIT=1 gsd plan
+GSD_AUDIT=1 gsd-tools phases list
 ```
 
 **Via configuração (`config.audit.enabled`):**
@@ -1349,7 +1349,11 @@ GSD_AUDIT=1 gsd plan
 }
 ```
 
-**Localização do arquivo de auditoria:** `.planning/.gsd-trace.jsonl` (gitignored)
+**Localização do arquivo de auditoria:** `.planning/.gsd-trace.jsonl`
+
+A cada registro, o GSD adiciona o arquivo ao `info/exclude` do repositório, para que um commit não o inclua. Uma cópia que o git já rastreia continua rastreada; remova-a com `git rm --cached .planning/.gsd-trace.jsonl`.
+
+Limites: se o GSD não conseguir escrever em `info/exclude`, o comando continua e o arquivo não é excluído. Se o arquivo de auditoria for um link simbólico ou não for um arquivo comum, o GSD não o grava e mostra um aviso. Um comando que para com seu próprio relatório de erro não gera registro nem linha JSON. Em um repositório git, o arquivo de auditoria só recebe `args` se o git ignorar o arquivo; caso contrário (regra `!.planning/**`, arquivo rastreado ou falha do git), o registro é gravado sem `args`, com um aviso. Um registro sem `args` ainda pode citar uma palavra digitada em `message`, `arg`, `reason` ou `command`. Com a regra `!.planning/**`, ou após `git init` e antes do próximo comando registrado, um commit pode incluir o arquivo.
 
 Cada linha é um objeto JSON completo de `DispatchEvent` contendo tanto `traceId` (um UUID v4 único por despacho) quanto `parentTraceId` (presente quando um chamador passa `req.parentTraceId` para `Hub.dispatch`). Um futuro init-composer (Fase 2) irá conectar `parentTraceId` automaticamente para que todos os despachos filhos de uma única invocação de nível superior compartilhem um pai comum; até então, despachos folha emitem `parentTraceId: undefined`. Você pode correlacionar eventos filhos a um pai filtrando o arquivo de auditoria em `parentTraceId === <rootTraceId>`. O arquivo é somente-acréscimo e nunca truncado; rotacione ou remova-o manualmente quando desejado. `parentTraceId` deve ser um UUID v4 canônico (RFC 4122, formato `xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`); valores que não correspondem a este formato são silenciosamente descartados do evento emitido e não aparecerão na saída de auditoria.
 
@@ -1358,8 +1362,10 @@ Cada linha é um objeto JSON completo de `DispatchEvent` contendo tanto `traceId
 Por padrão, os args de comando são **omitidos** de todos os eventos emitidos (tanto erros de stderr quanto o arquivo de auditoria). Para incluir args verbatim:
 
 ```bash
-GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd plan --tdd
+GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd-tools phases list --type plans
 ```
+
+Os args são armazenados como digitados. Se um deles for uma senha, um token ou outro segredo, o registro conterá esse segredo.
 
 `GSD_AUDIT_ARGS` aplica-se simultaneamente tanto à linha de erro do stderr quanto ao arquivo de auditoria.
 

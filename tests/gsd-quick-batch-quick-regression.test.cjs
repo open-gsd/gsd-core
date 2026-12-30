@@ -20,6 +20,8 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   git,
   resolveChangedPaths,
@@ -33,6 +35,8 @@ const {
   importsDirectiveReference,
 } = require('../scripts/lint-response-language-coverage.cjs');
 const { WORKSTREAM_SENTENCE } = require('../scripts/lib/shipped-bindings.cjs');
+const { lintMarkdownContent } = require('../scripts/lint-ste.cjs');
+const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
 
 // The canonical launcher preamble, read from its single source of truth. A
 // `sync-runtime-launcher.cjs` propagation rewrites this one line inside every
@@ -347,7 +351,55 @@ function isInlineCallSweepLine(sign, body, addedBodies, removedBodies) {
  * gate. Any OTHER line — ordinary quick prose, steps, contracts — still trips
  * this row exactly as before.
  */
+function extractQuickStructuralParts(content) {
+  const normalized = content.replace(/\r\n?/g, '\n');
+  const fm = locateFrontmatterFence(normalized);
+  const frontmatter = fm && fm.closed
+    ? normalized.slice(0, fm.closingFenceEnd + 1)
+      .split('\n')
+      .filter((l) => !l.startsWith('description:'))
+      .join('\n')
+    : '';
+  const execMatch = /<execution_context>[\s\S]*?<\/execution_context>/.exec(normalized);
+  const fencedBlocks = [];
+  const fenceRe = /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$/gm;
+  let m;
+  while ((m = fenceRe.exec(normalized)) !== null) {
+    fencedBlocks.push(m[0]);
+  }
+  return {
+    frontmatter,
+    executionContext: execMatch ? execMatch[0] : '',
+    fencedBlocks: fencedBlocks.join('\n---\n'),
+  };
+}
+
+// #7849: self-closing carve-out for the ASD-STE100 command migration on
+// commands/gsd/quick.md only. Applies only when base has >0 STE errors
+// and HEAD has 0 STE errors while non-description frontmatter,
+// <execution_context>, and fenced blocks stay byte-identical.
+function isSteCommandMigration(base, file, cwd) {
+  if (file !== 'commands/gsd/quick.md') return false;
+  let baseContent;
+  let headContent;
+  try {
+    baseContent = git(['show', `${base}:${file}`], { cwd });
+    headContent = fs.readFileSync(path.join(cwd, file), 'utf8');
+  } catch {
+    return false;
+  }
+  const errorsIn = (content) => lintMarkdownContent(file, content).filter((v) => v.severity === 'error').length;
+  if (errorsIn(baseContent) === 0) return false;
+  if (errorsIn(headContent) > 0) return false;
+  const baseParts = extractQuickStructuralParts(baseContent);
+  const headParts = extractQuickStructuralParts(headContent);
+  return baseParts.frontmatter === headParts.frontmatter
+    && baseParts.executionContext === headParts.executionContext
+    && baseParts.fencedBlocks === headParts.fencedBlocks;
+}
+
 function editsBeyondSharedDirective(base, file, cwd) {
+  if (isSteCommandMigration(base, file, cwd)) return false;
   const diff = git(['diff', '--unified=0', `${base}...HEAD`, '--', file], { cwd });
   const diffLines = diff.split('\n');
   const bodiesOf = (sign) => diffLines
@@ -721,6 +773,68 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     for (const wholeFile of ['commands/gsd/quick.md', 'gsd-core/workflows/quick.md']) {
       assert.equal(quickWholeFileViolation([...changed, wholeFile], everyPathIsPhaseWork, wholeFile), true, wholeFile);
     }
+  });
+
+  test('#7849: STE command migration carve-out applies only to clean STE migrations on commands/gsd/quick.md', (t) => {
+    const CMD_QUICK = 'commands/gsd/quick.md';
+    const baseDirty = [
+      '---',
+      'name: gsd:quick',
+      'description: Old description',
+      '---',
+      '<execution_context>',
+      '@~/.claude/gsd-core/workflows/quick.md',
+      '</execution_context>',
+      'We utilize this command.',
+      '```bash',
+      'echo ok',
+      '```',
+      '',
+    ].join('\n');
+    const headClean = baseDirty
+      .replace('Old description', 'New description')
+      .replace('We utilize this command.', 'Use this command.');
+    const { root, env } = makeStalePinRepo(t, {
+      seed: { [CMD_QUICK]: baseDirty, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [CMD_QUICK]: headClean, [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env, cwd: root }).violations, []);
+
+    const { root: dirtyHeadRoot, env: dirtyHeadEnv } = makeStalePinRepo(t, {
+      seed: { [CMD_QUICK]: baseDirty, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [CMD_QUICK]: baseDirty.replace('Old description', 'New description'), [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env: dirtyHeadEnv, cwd: dirtyHeadRoot }).violations, [CMD_QUICK]);
+
+    const { root: cleanBaseRoot, env: cleanBaseEnv } = makeStalePinRepo(t, {
+      seed: { [CMD_QUICK]: headClean, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [CMD_QUICK]: headClean.replace('Use this command.', 'Run this command.'), [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env: cleanBaseEnv, cwd: cleanBaseRoot }).violations, [CMD_QUICK]);
+
+    const { root: alteredExecRoot, env: alteredExecEnv } = makeStalePinRepo(t, {
+      seed: { [CMD_QUICK]: baseDirty, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [CMD_QUICK]: headClean.replace('workflows/quick.md', 'workflows/other.md'), [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env: alteredExecEnv, cwd: alteredExecRoot }).violations, [CMD_QUICK]);
+
+    const { root: alteredFenceRoot, env: alteredFenceEnv } = makeStalePinRepo(t, {
+      seed: { [CMD_QUICK]: baseDirty, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [CMD_QUICK]: headClean.replace('echo ok', 'echo changed'), [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env: alteredFenceEnv, cwd: alteredFenceRoot }).violations, [CMD_QUICK]);
+
+    const { root: wfRoot, env: wfEnv } = makeStalePinRepo(t, {
+      seed: { [QUICK]: baseDirty, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [QUICK]: headClean, [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env: wfEnv, cwd: wfRoot }).violations, [QUICK]);
   });
 });
 

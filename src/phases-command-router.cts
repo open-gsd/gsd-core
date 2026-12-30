@@ -41,8 +41,8 @@ interface RoutePhasesCommandOptions {
   args: string[];
   raw: boolean;
   error: (message: string, reason?: string) => void;
-  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
-  ctx?: unknown;
+  /** The resolved ProjectContext (ADR-4908). Only `projectRoot` is typed here: lint forbids importing project-context in a router, and the verb checks the rest. */
+  ctx: { readonly projectRoot: string };
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -50,6 +50,7 @@ interface RoutePhasesCommandOptions {
 function routePhasesCommand({ phase, milestone, args, raw, error, ctx }: RoutePhasesCommandOptions): void {
   routeCjsCommandFamily({
     args,
+    cwd: ctx.projectRoot,
     // #2684: `phases archive` is deliberately excluded — it is an internal
     // subcommand that milestone.complete forwards to, not a public surface.
     subcommands: PHASES_SUBCOMMANDS.filter((s) => s !== 'archive'),

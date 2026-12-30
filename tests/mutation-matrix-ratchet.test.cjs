@@ -227,8 +227,10 @@ const RATCHET_BASELINE = {
                                    // (#3227 set 65 from a measured 66.25%.)
                                    // Below TARGET_MUTATION_SCORE (80) — ratchet candidate like
                                    // planning-inspect / model-catalog above; raise as tests improve.
-  'state-document':          66,  // #7457 (PR #7466): predicted 68.71% from the CI report plus the
-                                   // new reader tests. (#7010 set 54 from a measured 55.02%.)
+  'state-document':          79,  // #7510 (PR #7873): CI run 52641621360, job 162905030379
+                                   // measured 80.11%; floor(80.11)-1. Supersedes the 66 that
+                                   // #7457 (PR #7466) set from a prediction; job 161229441276
+                                   // measured 54.18% before the direct section-operation tests.
   'planning-document':       74,  // #4998: CI run 39736529871 (#5234): measured 75.14%; floor(75.14)-1
   'dispatch-isolation':      86,  // #4904: net-new module; re-derived after parseRenewHeldMs moved in:
                                    // CI run 40947108766 (PR #5126): measured 87.18%; floor(87.18)-1.

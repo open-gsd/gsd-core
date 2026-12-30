@@ -1805,7 +1805,7 @@ ladder (#3531) answers for tiered agents before `effort.default` is consulted �
 agents follow the session, set `effort.routing_tier_defaults` (per tier, or all three) or the
 agent's `agent_overrides` entry to `"inherit"`. `query resolve-execution` shows both views.
 
-`query resolve-execution --json` reports two effort views ([#3534](https://github.com/open-gsd/gsd-core/issues/3534)):
+`query resolve-execution <agent>` reports two effort views ([#3534](https://github.com/open-gsd/gsd-core/issues/3534)):
 `effort` is the **resolved** config-cascade value; `effort_effective` is what the installed
 agent will actually run at — read from the installed agent's `effort:` frontmatter for the
 claude runtime (`effort_effective_source: "frontmatter"`), reported as `"inherit"` when the
@@ -2217,17 +2217,21 @@ The global file is the lowest file layer of the precedence ladder, and it merges
 
 ## Observability
 
-The Command Routing Hub emits a structured `DispatchEvent` after every dispatch — including capability commands (`graphify`, `intel`, `audit-uat`, `audit-open`) since #1646. Default behaviour is **silent on success** and **one structured JSON line to stderr on error**.
+The Command Routing Hub emits a structured `DispatchEvent` after every dispatch — including capability commands (`graphify`, `intel`, `audit-uat`, `audit-open`) since #1646. By default, the observability layer writes nothing. When the audit opt-in is on (`GSD_AUDIT=1` or `audit.enabled`, see below), it records each dispatch in the audit file and writes **one structured JSON line to stderr on error**. The opt-in and the file belong to the project of the command.
+
+**Which folder is the project.** `--project-dir` names the project root itself. `--cwd` and the current folder are only start points: GSD walks up from them to the project. In a linked worktree without `.planning/`, this is the project of the main checkout. If there is no project, the start folder is used, and the audit file makes `.planning/` in it.
+
+**Limit.** A command that stops with its own error report writes no audit record and no JSON line. You see only the error text. Examples: `phases list --phase 1 --phase 2`, and `phase add` without a description. A command that the router refuses is recorded. Examples: the unknown subcommand in `phases bogus`, and `phase remove` without a phase number. `phase mvp-mode` and `phase tdd-applicable` write no record, also when they succeed.
 
 ### Stderr error format
 
-When a dispatch fails, one JSON line is emitted to stderr:
+When the audit opt-in is on and a dispatch fails, one JSON line is emitted to stderr:
 
 ```json
-{ "kind": "HandlerFailure", "traceId": "...", "command": "plan", "timestamp": "...", "message": "..." }
+{ "traceId": "...", "command": "phases bogus", "timestamp": "...", "kind": "UnknownCommand", "ok": false }
 ```
 
-The `kind` field matches one of the Hub's error variants: `UnknownCommand`, `InvalidArgs`, `HandlerRefusal`, `HandlerFailure`, `VerificationStatusInvalid` (a verification report whose `status` is outside the closed set), or `LockUnavailable` (a `.planning` lock could not be taken). Args are omitted by default (privacy); see `GSD_AUDIT_ARGS` below.
+The `kind` field matches one of the Hub's error variants: `UnknownCommand`, `InvalidArgs`, `HandlerRefusal`, `HandlerFailure`, `VerificationStatusInvalid` (a verification report whose `status` is outside the closed set), or `LockUnavailable` (a `.planning` lock could not be taken). The `command` field names the command family and the subcommand. The `args` field is absent by default; see [Args redaction](#args-redaction) below.
 
 ### Audit trail (opt-in)
 
@@ -2235,7 +2239,7 @@ Enable the append-only audit file to record every dispatch (success and error):
 
 **Via environment variable:**
 ```bash
-GSD_AUDIT=1 gsd plan
+GSD_AUDIT=1 gsd-tools phases list
 ```
 
 **Via config (`config.audit.enabled`):**
@@ -2255,19 +2259,31 @@ Or set it with `gsd config-set audit.enabled true` — the value must be a boole
 |---|---|---|---|
 | `audit.enabled` | boolean | `false` | Opt in to the dispatch audit trail. Strict boolean: only `true` enables it; any other value (including the string `"true"`) leaves it off. Resolved like `config-get audit.enabled` — the scoped config wins, the root key is inherited under `GSD_WORKSTREAM`. `GSD_AUDIT=1` enables the trail independently. |
 
-**Audit file location:** `.planning/.gsd-trace.jsonl` (gitignored)
+**Audit file location:** `.planning/.gsd-trace.jsonl`
+
+**The audit file and git.** At each record, GSD adds the audit file to the `info/exclude` file of the repository, if the entry is not there. A copy that git already tracks stays tracked. To remove it from git, run `git rm --cached .planning/.gsd-trace.jsonl`. One gap stays: after `git init`, a commit before the next recorded command can pick up an older audit file. A `.gitignore` rule such as `!.planning/**` ranks above `info/exclude`, and then a commit can pick up the file. If GSD cannot write `info/exclude`, the command continues and the file is not excluded. For what this means for arguments, see [Args redaction](#args-redaction).
+
+If the audit file is a symbolic link, or is not a regular file, GSD does not write it. It writes a warning to stderr, and the command continues. The `.planning/` folder can be a symbolic link.
 
 Each line is a full `DispatchEvent` JSON object containing both `traceId` (a unique UUID v4 per dispatch) and `parentTraceId` (present when a caller passes `req.parentTraceId` into `Hub.dispatch`). A future init-composer (Phase 2) will wire `parentTraceId` automatically so that all child dispatches of a single top-level invocation share a common parent; until then, leaf dispatches emit `parentTraceId: undefined`. You can correlate child events to a parent by filtering the audit file on `parentTraceId === <rootTraceId>`. The file is append-only and never truncated; rotate or remove it manually when desired. `parentTraceId` must be a canonical UUID v4 (RFC 4122, format `xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`); values that do not match this format are silently dropped from the emitted event and will not appear in audit output.
 
 ### Args redaction
 
-By default, command args are **omitted** from all emitted events (both stderr errors and the audit file). To include args verbatim:
+By default, command args are **omitted** from all emitted events (both stderr errors and the audit file). To include the arguments as typed:
 
 ```bash
-GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd plan --tdd
+GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd-tools phases list --type plans
 ```
 
-`GSD_AUDIT_ARGS` applies to both the stderr error line and the audit file simultaneously.
+The `args` field of the record holds the words after the subcommand (here `["--type", "plans"]`). Only the value `1` sets the field. The global options, for example `--cwd` and `--project-dir`, are not in `args`.
+
+Without the variable, a record of an error can still quote a typed word in its `message`, `arg` or `reason` field. An unknown subcommand is also in the `command` field.
+
+The words are stored as typed. If a word is a password, a token or another secret, the record holds that secret. Set the variable only when the audit file and stderr can safely hold these words.
+
+**When the audit file gets no arguments.** In a git repository, GSD writes `args` to the audit file only if git ignores the file. If git does not ignore it (a `.gitignore` rule takes it back, or git tracks it), or git cannot answer, GSD writes the record without `args` and prints one warning on stderr. The stderr error line keeps its `args`, because git does not store it. Outside a git repository the audit file keeps `args`. A record without `args` can still quote a typed word in `message`, `arg`, `reason` or `command`.
+
+`GSD_AUDIT_ARGS` applies to both the stderr error line and the audit file, with the limit above for the audit file.
 
 ---
 

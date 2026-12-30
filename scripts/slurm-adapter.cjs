@@ -12,7 +12,7 @@
  *
  * Subcommands:
  *   submit  --plan <plan_id> --phase <phase> --expected <path>[,<path>] \
- *           --verify <cmd> --resume <cmd> -- <sbatch...>
+ *           --verify <cmd> [--resume <cmd>] -- <sbatch...>
  *   poll    --job <job_id> [--plan <plan_id>]
  *   show    --job <job_id>            (surface manifest status + commands; no auto-run)
  *
@@ -27,6 +27,8 @@ const path = require('node:path');
 
 const { ExitError, runMain } = require('./lib/cli-exit.cjs');
 const m = require('../gsd-core/bin/lib/external-job.cjs');
+const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+const { runtimeCommand } = require('../gsd-core/bin/lib/runtime-slash.cjs');
 
 // #1164 refinements B + C: the adapter now resolves external_job.* settings
 // through the canonical capability-config seam (resolveConfigKey in
@@ -82,28 +84,31 @@ function _str(res, fallback) {
 function usage() {
   return [
     'usage: slurm-adapter.cjs <submit|poll|show> ...',
-    '  submit --plan <id> --phase <n> --expected <p1,p2> --verify <cmd> --resume <cmd> -- sbatch --parsable ...',
+    '  submit --plan <id> --phase <n> --expected <p1,p2> --verify <cmd> [--resume <cmd>] -- sbatch --parsable ...',
     '  poll   --job <job_id> [--plan <plan_id>]',
     '  show   --job <job_id>',
   ].join('\n');
 }
 
-function parseFlags(argv) {
-  const out = {};
-  const rest = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--') { out['--'] = argv.slice(i + 1); break; }
-    if (a.startsWith('--')) {
-      const v = argv[i + 1];
-      out[a.slice(2)] = v;
-      i++;
-    } else {
-      rest.push(a);
-    }
-  }
-  out._ = rest;
-  return out;
+const SUBCOMMAND_FLAGS = {
+  // `ws` is accepted for #7783 and not used yet.
+  submit: ['plan', 'phase', 'expected', 'verify', 'resume', 'ws'],
+  poll: ['job', 'plan'],
+  show: ['job'],
+};
+
+/** A flag that is unknown, repeated or without a value stops the call before any job starts (#7892). */
+function parseFlags(sub, argv) {
+  const flags = SUBCOMMAND_FLAGS[sub];
+  const result = parseNamedArgs(argv, {
+    positionals: 0,
+    passthroughAfter: '--',
+    valueFlags: flags,
+    nonEmptyFlags: flags,
+    singleFlags: flags,
+  });
+  if (!result.ok) throw new ExitError(1, result.reason + '\n' + usage());
+  return result.data;
 }
 
 function findPlanningDir(start) {
@@ -121,17 +126,18 @@ function cmdSubmit(flags) {
   const plan = flags.plan;
   const phase = flags.phase;
   const sbatchCmd = flags['--'];
-  if (!plan || phase === undefined || !Array.isArray(sbatchCmd) || sbatchCmd.length === 0) {
+  if (!plan || !phase || !Array.isArray(sbatchCmd) || sbatchCmd.length === 0) {
     throw new ExitError(1, 'submit requires --plan, --phase, and an sbatch command after --\n' + usage());
   }
   const expected = (flags.expected || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (expected.length === 0) throw new ExitError(1, 'submit requires --expected (comma-separated artifact paths)');
   const verify = flags.verify;
-  const resume = flags.resume || ('/gsd:execute-phase ' + phase);
   if (!verify) throw new ExitError(1, 'submit requires --verify (the command that verifies job output)');
 
   // Resolve settings from config/env before any subprocess (env > config > default).
   const planningDir = findPlanningDir();
+  // #7892: the default command takes the form that the project's runtime registers.
+  const resume = flags.resume || runtimeCommand(path.dirname(planningDir), 'execute-phase ' + phase);
   const settings = resolveExternalJobSettings({
     cwd: path.dirname(planningDir),
     env: process.env,
@@ -250,11 +256,11 @@ function cmdShow(flags) {
 
 function main() {
   const [, , sub, ...rest] = process.argv;
-  const flags = parseFlags(rest);
+  if (!Object.hasOwn(SUBCOMMAND_FLAGS, sub)) throw new ExitError(1, usage());
+  const flags = parseFlags(sub, rest);
   if (sub === 'submit') cmdSubmit(flags);
   else if (sub === 'poll') cmdPoll(flags);
-  else if (sub === 'show') cmdShow(flags);
-  else throw new ExitError(1, usage());
+  else cmdShow(flags);
   return 0;
 }
 
