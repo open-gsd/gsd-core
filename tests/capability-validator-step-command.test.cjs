@@ -1,4 +1,3 @@
-// docs-guard-exempt: no docs/ file reads in this test.
 'use strict';
 
 /**

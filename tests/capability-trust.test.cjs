@@ -834,7 +834,7 @@ function commandGate(command = 'npm run check', extra = {}) {
 function resolverBody(invoke = {}) {
   return {
     trackerPrefix: 'demo',
-    invoke: { binary: 'demo-cli', args: ['show', '{{id}}'], timeoutMs: 1000, ...invoke },
+    invoke: { binary: 'demo-cli', args: ['show', '{{id}}'], ...invoke },
   };
 }
 
@@ -891,7 +891,7 @@ test('#7971: a changed or added command gate changes the signature; key order do
     command: [commandGate('npm run other')],
     point: [commandGate('npm run check', { point: 'ship:pre' })],
     when: [commandGate('npm run check', { when: 'workflow.other_gate' })],
-    timeout: [commandGate('x', { check: { predicate: { kind: 'command-exit-zero', command: 'npm run check', timeout: 9 } } })],
+    otherField: [commandGate('x', { check: { predicate: { kind: 'command-exit-zero', command: 'npm run check', note: 'other' } } })],
     added: [commandGate(), commandGate('npm run other')],
     removed: [],
   };
@@ -973,12 +973,12 @@ test('#7971: a task content resolver is disclosed with its binary and args, and 
     trackerPrefix: 'demo',
     binary: 'demo-cli',
     rawArgs: ['show', '{{id}}'],
-    invoke: { binary: 'demo-cli', args: ['show', '{{id}}'], timeoutMs: 1000 },
+    invoke: { binary: 'demo-cli', args: ['show', '{{id}}'] },
   }]);
   const lines = trust.summarizeDisclosure(d);
   assert.ok(lines.includes('  task content resolver (1): started once for each task that names its tracker'), lines.join('\n'));
   assert.ok(lines.includes('    - demo -> demo-cli show {{id}}'), lines.join('\n'));
-  for (const invoke of [{ binary: 'other' }, { args: ['rm', '{{id}}'] }, { timeoutMs: 2000 }]) {
+  for (const invoke of [{ binary: 'other' }, { args: ['rm', '{{id}}'] }, { note: 'other' }]) {
     assert.strictEqual(changed(base, { id: 'x', taskContentResolver: resolverBody(invoke) }), true, JSON.stringify(invoke));
   }
   assert.strictEqual(changed(base, { id: 'x' }), true);
