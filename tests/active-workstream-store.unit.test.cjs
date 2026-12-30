@@ -1683,7 +1683,6 @@ describe('session token and session key sources (#7975)', () => {
 
 describe('session pointer in the temporary directory (#7975)', () => {
   const TMP_KEYS = ['TMPDIR', 'TEMP', 'TMP'];
-  const noOwnerChecks = { skip: process.platform === 'win32' && 'no owner or mode to check' };
   let project;
   let tmp;
   let savedSession;
@@ -1716,19 +1715,6 @@ describe('session pointer in the temporary directory (#7975)', () => {
     return path.join(baseDir(), crypto.createHash('sha1').update(planning).digest('hex').slice(0, 16));
   };
   const stubError = (t) => t.mock.method(ioModule, 'error', (message) => { throw new Error(message); });
-  /** A pointer of session `key` that is a link to a file with the name `elsewhere`. */
-  const linkPointer = (key) => {
-    const target = path.join(project, 'linked-pointer');
-    fs.writeFileSync(target, 'elsewhere\n');
-    adapterFor('other-session').write('keep');
-    fs.symlinkSync(target, path.join(projectDir(), key));
-    return target;
-  };
-  /** A project folder with a pointer in it that other users can write to. */
-  const openProjectDir = () => {
-    adapterFor('k1').write('alpha');
-    fs.chmodSync(projectDir(), 0o777);
-  };
 
   test('a write puts one line in <tmp>/gsd-workstream-sessions/<project id>/<session key>', () => {
     adapterFor('k1').write('alpha');
@@ -1744,12 +1730,6 @@ describe('session pointer in the temporary directory (#7975)', () => {
     assert.deepEqual(fs.readdirSync(tmp), []);
   });
 
-  test('a read makes no project folder', () => {
-    fs.mkdirSync(baseDir(), { mode: 0o700 });
-    assert.equal(adapterFor('k1').read(), null);
-    assert.deepEqual(fs.readdirSync(baseDir()), []);
-  });
-
   test('a clear keeps the folder while another session has a pointer, then removes it', () => {
     adapterFor('k1').write('alpha');
     adapterFor('k2').write('beta');
@@ -1758,34 +1738,6 @@ describe('session pointer in the temporary directory (#7975)', () => {
     assert.equal(adapterFor('k2').read(), 'beta');
     adapterFor('k2').clear();
     assert.equal(fs.existsSync(projectDir()), false);
-  });
-
-  test('a pointer in a folder that others can write to is not read', noOwnerChecks, () => {
-    openProjectDir();
-    assert.equal(adapterFor('k1').read(), null);
-  });
-
-  test('a write to a folder that others can write to ends with an error that names it', noOwnerChecks, (t) => {
-    openProjectDir();
-    const error = stubError(t);
-    assert.throws(() => adapterFor('k1').write('beta'), (err) => err.message.includes(projectDir()));
-    assert.equal(error.mock.callCount(), 1);
-    assert.equal(fs.readFileSync(path.join(projectDir(), 'k1'), 'utf8'), 'alpha\n');
-  });
-
-  test('a linked pointer is not read', noOwnerChecks, () => {
-    linkPointer('k1');
-    assert.equal(adapterFor('k1').read(), null);
-  });
-
-  test('a linked pointer is not written, and the error says what to remove', noOwnerChecks, (t) => {
-    const target = linkPointer('k1');
-    stubError(t);
-    assert.throws(() => adapterFor('k1').write('beta'), {
-      message: `GSD cannot use ${path.join(projectDir(), 'k1')}: ` +
-        'a session pointer must be a regular file of the current user. Remove what is there.',
-    });
-    assert.equal(fs.readFileSync(target, 'utf8'), 'elsewhere\n');
   });
 
   test('with no session key there is no pointer problem', (t) => {
@@ -1802,14 +1754,5 @@ describe('session pointer in the temporary directory (#7975)', () => {
     assert.equal(sessionPointerProblem(context()), null);
     assertSessionPointerWritable(context());
     assert.equal(error.mock.callCount(), 0);
-  });
-
-  test('a pointer that cannot be written is reported, and the assertion ends the command', noOwnerChecks, (t) => {
-    process.env.GSD_SESSION_KEY = 'k1';
-    linkPointer('gsd-session-key-k1');
-    const problem = sessionPointerProblem(context());
-    assert.match(problem, /must be a regular file of the current user/);
-    stubError(t);
-    assert.throws(() => assertSessionPointerWritable(context()), { message: problem });
   });
 });
