@@ -18,10 +18,32 @@ const { spawnSync } = require('node:child_process');
 const { cleanup, createTempDir, runNpm, isolatedNpmEnv } = require('./helpers.cjs');
 const { ensureHooksDist } = require('./helpers/hooks-dist.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { SMOKE, runSmoke, entrypointFixtureHome, CHILD_TIMEOUT_MS, configuredEntrypointsIn } = require('../scripts/release-tarball-smoke.cjs');
+const {
+  SMOKE, runSmoke, withNpmLog, entrypointFixtureHome, CHILD_TIMEOUT_MS, configuredEntrypointsIn,
+} = require('../scripts/release-tarball-smoke.cjs');
 
 const smokeMsg = (label, result) =>
   `${label}: code=${result.code} details=${JSON.stringify(result.details)}`;
+
+/** runNpm for an install: the error of a failed one also has the last lines of the npm debug log. */
+function runNpmInstall(args, { env, ...options } = {}) {
+  return withNpmLog((logEnv, readLog) => {
+    try {
+      return runNpm(args, { ...options, env: { ...env, ...logEnv } });
+    } catch (err) {
+      const lines = readLog();
+      err.message += `\nnpm debug log:\n${lines ? lines.join('\n') : '(none)'}`;
+      throw err;
+    }
+  });
+}
+
+/** A `makeNpmLogDir` that makes a real folder and records it in `made`. */
+const recordingLogDir = (made) => () => {
+  const dir = createTempDir('gsd-npm-log-');
+  made.push(dir);
+  return dir;
+};
 
 /**
  * An environment in which `npm` records that it ran, writes `logLines` (if any)
@@ -63,6 +85,7 @@ function fakeNpm(t, { logLines = [] } = {}) {
       ...isolatedNpmEnv(),
       PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
       npm_config_cache: cache,
+      npm_config_logs_dir: logsDir,
     },
   };
 }
@@ -104,6 +127,37 @@ describe('runSmoke: a failed install and a prefix it did not install (#7975)', (
 
     assert.equal(npm.ran(), true);
     assert.equal(result.details.npmLog, null, smokeMsg('log', result));
+  });
+
+  test('no log folder stays after a failed install', (t) => {
+    const npm = fakeNpm(t, { logLines: numbered(3) });
+    const made = [];
+    const result = smokeInto(npm, { makeNpmLogDir: recordingLogDir(made) });
+
+    assert.deepEqual(result.details.npmLog, numbered(3), smokeMsg('log', result));
+    assert.equal(made.length, 1);
+    assert.equal(fs.existsSync(made[0]), false);
+  });
+
+  test('when the log folder cannot be made, npm still runs and npmLog is null', (t) => {
+    const npm = fakeNpm(t, { logLines: numbered(3) });
+    const result = smokeInto(npm, {
+      makeNpmLogDir: () => { throw new Error('no folder'); },
+    });
+
+    assert.equal(npm.ran(), true);
+    assert.equal(result.code, SMOKE.INSTALL_FAILED, smokeMsg('log', result));
+    assert.equal(result.details.npmLog, null, smokeMsg('log', result));
+  });
+
+  test('the error of a failed runNpm install has the last 40 lines of the npm debug log', (t) => {
+    const lines = numbered(41);
+    const npm = fakeNpm(t, { logLines: lines });
+
+    assert.throws(
+      () => runNpmInstall(['install'], { env: npm.env }),
+      (err) => err.message.includes(`npm debug log:\n${lines.slice(1).join('\n')}`) && !err.message.includes(lines[0] + '\n'),
+    );
   });
 });
 
@@ -265,11 +319,13 @@ describe('release-tarball-smoke', () => {
   // fixtureDir for lifecycle / init tests; created once in before(), cleaned in after().
   let fixtureDir;
 
-  // The suite installs the tarball twice: in before(), and in test A through runSmoke. Every other
-  // test reads that prefix with reuseInstalledPrefix. A repeat `npm install -g` can stop and not end
-  // within the 600 s limit, also when it is offline, and the cause is not known. Offline removes only
-  // the network as a cause: npm uses the cache that before() filled, and a missing required package
-  // fails at once. A failed install reports its npm debug log in details.npmLog.
+  // The suite installs the tarball twice: in before(), and in test A through runSmoke. B, C, D, E,
+  // H, I and the reuse test call runSmoke with reuseInstalledPrefix. F and G read that prefix
+  // directly. J, K and L do not use it. A repeat `npm install -g` can stop and not end within the
+  // 600 s limit, also when it is offline, and the cause is not known. Offline removes only the
+  // network as a cause: npm uses the cache that before() filled, and a missing required package
+  // fails at once. A failed install reports its npm debug log: before() in the thrown error,
+  // runSmoke in details.npmLog.
   const repeatInstallEnv = () => ({ ...isolatedNpmEnv(), npm_config_offline: 'true' });
 
   before(async () => {
@@ -308,7 +364,7 @@ describe('release-tarball-smoke', () => {
     }
 
     // Install once into installPrefix. All tests share this install.
-    runNpm(['install', '-g', '--prefix', installPrefix, tarballPath], { timeout: SLOW_HOST_TIMEOUT });
+    runNpmInstall(['install', '-g', '--prefix', installPrefix, tarballPath], { timeout: SLOW_HOST_TIMEOUT });
   });
 
   after(() => {
@@ -319,16 +375,20 @@ describe('release-tarball-smoke', () => {
 
   // ── Test A — happy path ────────────────────────────────────────────────────
   test('A: happy path — installed version matches package.json', () => {
+    const made = [];
     const result = runSmoke({
       tarballPath,
       installPrefix,
       expectedVersion: pkg.version,
       fixtureDir,
       npmEnv: repeatInstallEnv(),
+      makeNpmLogDir: recordingLogDir(made),
     });
 
     assert.equal(result.code, SMOKE.OK, smokeMsg('A', result));
     assert.equal(result.details.version, pkg.version, smokeMsg('A', result));
+    assert.equal(made.length, 1, smokeMsg('A', result));
+    assert.equal(fs.existsSync(made[0]), false, 'the log folder of a good install is removed');
   });
 
   test('reuseInstalledPrefix checks the installed package without starting npm (#7975)', (t) => {
