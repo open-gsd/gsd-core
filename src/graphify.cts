@@ -138,6 +138,16 @@ function checkGraphifyInstalled(): InstalledResult {
   return { installed: true };
 }
 
+/**
+ * The graphifyy version, read by python3. `-c` puts the current folder first on `sys.path`, and that
+ * folder is the project, so the probe removes it before it imports (#7875). `-I` would do the same on
+ * 3.4+ but also ignores the user site, where `pip install --user graphifyy` puts the package.
+ */
+const GRAPHIFYY_VERSION_PROBE = [
+  '-c',
+  'import sys; sys.path[:] = [p for p in sys.path if p]; from importlib.metadata import version; print(version("graphifyy"))',
+];
+
 interface VersionResult {
   version: string | null;
   compatible: boolean | null;
@@ -170,10 +180,7 @@ function checkGraphifyVersion(): VersionResult {
   // Strategy 2: fall back to python3 importlib.metadata
   let pyPackageConfirmed = false;
   if (!versionStr) {
-    const pyResult = execTool('python3', [
-      '-c',
-      'from importlib.metadata import version; print(version("graphifyy"))',
-    ], { timeout: 5000 });
+    const pyResult = execTool('python3', GRAPHIFYY_VERSION_PROBE, { timeout: 5000 });
 
     if (!pyResult.error && pyResult.exitCode === 0 && pyResult.stdout) {
       versionStr = pyResult.stdout.trim();
@@ -184,10 +191,7 @@ function checkGraphifyVersion(): VersionResult {
     // package — a foreign binary that happens to print a version-like string
     // must not silently report compatible. If importlib.metadata cannot confirm
     // the package, emit an identity warning even if the version looks right.
-    const pyVerify = execTool('python3', [
-      '-c',
-      'from importlib.metadata import version; print(version("graphifyy"))',
-    ], { timeout: 5000 });
+    const pyVerify = execTool('python3', GRAPHIFYY_VERSION_PROBE, { timeout: 5000 });
     pyPackageConfirmed = !pyVerify.error && pyVerify.exitCode === 0 && !!pyVerify.stdout;
   }
 
