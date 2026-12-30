@@ -42,30 +42,12 @@ const ROUTER_PATH = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
 // #3809 widened this from agents/ + workflows/ to include gsd-core/references/,
 // which was carrying 37 bare calls the guard simply never looked at.
 //
-// commands/ is deliberately NOT here, and that is a finding rather than an
-// oversight. Its files cannot use the shared launcher the way workflows and agents
-// do: tests/graphify-visualization.test.cjs extracts individual Step-3 shell chains
-// and runs them standalone, so each fenced block needs its OWN preamble —
-// graphify.md carries five on purpose, and collapsing them to one produces
-// `gsd_run: command not found` (exit 127). tests/gsd-tools-path-refs.test.cjs
-// (#1766) separately pins commands/gsd/workstreams.md to the literal string
-// `gsd-tools query workstream.list`. Bringing commands/ under this guard therefore
-// needs those two contracts reconciled first; it is not a scan-set widening.
-//
-// skills/ WAS excluded on the theory that "it is generated from commands/ ...
-// so guarding the source guards both, and scanning the mirror would
-// double-report every future offender" (#2751/#3809). That theory doesn't
-// hold: commands/ was reverted back OUT of this guard's scan set (see above),
-// so nothing was guarding the skills/ source, and scripts/gen-plugin-skills.cjs
-// performed no bare-command rewrite of its own — 11 sites across 4 files
-// (workstreams.md, quick.md, review-backlog.md, config.md) shipped bare
-// `gsd-tools` straight into skills/*/SKILL.md unseen (#4995). gen-plugin-skills.cjs
-// now rewrites bare gsd-tools -> gsd_run (+ resolver preamble in fenced blocks)
-// at generation time, the same way the Codex conversion pipeline (#725) rewrites
-// its own generated artifact rather than the shared source, so skills/ is
-// included here directly rather than relying on the (never-guarded) source.
+// #7875: commands/gsd/ is the source of the installed commands and skills, and an
+// install writes the launcher path only for the launcher names. skills/ is its
+// generated mirror, scanned as well because it is what the plugin ships.
 const SCAN_DIRS = [
   'agents',
+  path.join('commands', 'gsd'),
   path.join('gsd-core', 'workflows'),
   path.join('gsd-core', 'references'),
   'skills',
@@ -198,7 +180,7 @@ test('verb set was derived from the router (guards against a silent extraction r
   }
 });
 
-test('no command-position bare gsd-tools <verb> survives in agents/, workflows/, references/, or skills/ (#2751, #4995)', () => {
+test('no command-position bare gsd-tools <verb> survives in agents/, commands/, workflows/, references/, or skills/ (#2751, #4995)', () => {
   const offenders = findBareCommandPositionCalls();
   assert.strictEqual(
     offenders.length,
