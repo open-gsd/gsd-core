@@ -466,11 +466,14 @@ counts. With `--purge-data`, a link on the way to the data folder counts too.
 A removal in a project refuses a linked store also for an unknown id.
 
 In a project, `capability update` asks for consent when the capability has
-executable parts and this machine has no record of the installed bundle.
+executable parts and this machine has no record of the installed bundle. It
+also asks when you did not accept the source of the update on this machine.
 
 The `capability` commands never write a `.git` entry or a file below one. They
-do not replace a shared file that has content but holds no JSON object.
-`gsd_run` also writes no shared file in a protected place.
+do not replace a shared file that has content but holds no JSON object. Such a
+file can hold an entry of a capability. When it names the marker or cannot be
+read, the operation stops. `gsd_run` also writes no shared file in a protected
+place.
 
 The recovery step of the `capability` commands does nothing in a project when
 `.gsd`, `capabilities` or `.staging` is a link, and it gives a warning. A linked

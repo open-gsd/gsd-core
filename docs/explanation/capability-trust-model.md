@@ -61,7 +61,9 @@ GSD's response: auto-update is **off by default** for third-party capabilities.
 When it is enabled, a change to the *executable set* (the set of hooks, MCP
 servers, command modules, or reviewer lanes the capability declares) triggers a
 re-consent prompt before the update applies. Updating a non-executable
-capability (documentation, agents, skills) does not require re-consent.
+capability (documentation, agents, skills) does not require re-consent. In a
+project, an executable capability also asks when this machine has no consent
+record of the installed bundle, or did not accept the source of the update.
 
 VS Code also has no signature check on VSIX packages. GSD requires an
 `integrity` SHA-512 pin in the ledger, verified before extraction.
@@ -385,6 +387,11 @@ the set of hooks, MCP servers, or command modules has changed — even if the
 update is otherwise benign — auto-update halts and re-prompts. The user is
 shown which surfaces were added or removed and must consent before the update
 applies.
+
+In a project, the ledger and the bundle can come from the repository. Thus an
+update there skips the question only with a consent record of this machine. The
+record must match the installed bundle and the source of the update. The
+question names that source. In the global scope, only a change of the set asks.
 
 This directly addresses the VS Code stolen-PAT scenario: even if an attacker
 publishes a new version of a capability you have auto-update enabled on, the

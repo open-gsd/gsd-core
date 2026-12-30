@@ -71,6 +71,8 @@ gsd capability remove <id> [--purge-data] [--scope global|project]
 
 **If the command reports a link in a project**, GSD changes nothing through that link. This applies when `.gsd`, `capabilities`, the folder of the capability, or a folder below it is a link. Replace the link by a real folder, then run the command again. A linked folder of one capability stops only the rollback of that capability. A link in the global scope is your own, and GSD follows it.
 
+**If the command reports a shared file that holds no JSON object**, the file can still hold an entry of the capability. GSD then changes nothing. This occurs when the file names `_gsdCapability` or cannot be read. A comment in the file is one cause. Make the file a plain JSON object, then run the command again.
+
 **If a warning says that recovery left a capability as it is**, GSD changed nothing for that capability. In a project, recovery needs your consent on this machine to apply hooks and MCP servers. `gsd_run` also writes no settings file and no other file in a protected place. No command replaces a shared file that holds no JSON object. Correct such a file first. Then run one of the commands that the warning gives. Use the scope of the warning, and write the source of the capability for `<spec>`:
 
 ```bash
