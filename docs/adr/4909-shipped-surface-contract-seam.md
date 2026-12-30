@@ -7,6 +7,7 @@
 | **Issue** | [#4909](https://github.com/open-gsd/gsd-core/issues/4909) (epic); this ADR is Phase 0, [#6050](https://github.com/open-gsd/gsd-core/issues/6050) |
 | **Supersedes** | — |
 | **Amends** | [ADR-0002](0002-command-contract-validation-module.md) — its per-file `@`-ref rule and its reachability rule move into the extractor defined here |
+| **Amended by** | [ADR-7874](7874-workflow-run-context.md) — the shell that this ADR checks moves into verbs; when that is complete, R4 reads each block on its own |
 | **Constrained by** | [ADR-3473](3473-enforcement-by-construction.md) (failure is a value; `NamedArgSpec`), [ADR-2719](2719-emitted-artifact-attribution.md) (emitted-artifact attribution), [ADR-456](456-test-rigor-architecture.md) (exemptions cite an issue) |
 
 > **Status note.** Accepted with Phase 5 ([#6055](https://github.com/open-gsd/gsd-core/issues/6055)), which removed the subsumed scans. The merged phases are listed under [Ratification](#ratification-2026-12-26). The scan table under **Context** describes the tree as it was on the date above.
