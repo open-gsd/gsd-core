@@ -1028,10 +1028,12 @@ it finds no match. An `agentVerdict` gate gets the object as D3 says.
 `consumes` against the points a host schedules and the modes that gate them. That covers the
 artifacts the host writes itself: `/gsd-quick` writes `CONTEXT.md` only with `--discuss` and
 `RESEARCH.md` only with `--research`, always writes `PLAN.md` and `SUMMARY.md`, and never writes
-`UAT.md`. An artifact, from the host or from a capability, satisfies a consumer only when its mode
-is `always` or the consumer's own. So a step at an `always` cell that consumes `CONTEXT.md` is a
-validation error in quick, unless an `always` step before it produces it. This replaces D5's sentence
-that a consumer whose producer only runs under an optional mode must degrade gracefully. A
-consumer must still degrade gracefully when a producer that satisfies it leaves no artifact: it is
-not active (its own `when` is false, its capability is off, or its `pointFrom` does not match), it
-self-gates ([ADR-894](894-capability-declaration-format.md)), or it errors.
+`UAT.md`. It writes `VERIFICATION.md` only with `--validate`. An artifact, from the host or from a
+capability, satisfies a consumer only when its mode is `always` or the consumer's own. So a step at
+an `always` cell that consumes `CONTEXT.md` is a validation error in quick, unless an `always` step
+before it produces it. This replaces D5's sentence that a consumer whose producer only runs under an
+optional mode must degrade gracefully. A consumer must still degrade gracefully when a producer that
+satisfies it leaves no artifact: it is not active (its own `when` is false, its capability is off,
+or its `pointFrom` does not match), it self-gates ([ADR-894](894-capability-declaration-format.md)),
+it errors, or the host skips the artifact (`/gsd-quick --discuss` writes no `CONTEXT.md` when the
+user selects "All clear", and `--research` continues when its agent leaves no `RESEARCH.md`).
