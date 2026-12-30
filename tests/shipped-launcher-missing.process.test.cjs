@@ -73,7 +73,6 @@ const BLOCKS = [
   [workflow('plan-phase.md'), 'DISCUSS_MODE=$(gsd_run'],
   [workflow('plan-phase.md'), 'GATE_CFG=$(gsd_run'],
   [workflow('plan-phase/steps/chunked-planning-mode.md'), 'CHUNKED_PARALLEL_CFG=$(gsd_run'],
-  [workflow('plan-phase/steps/stall-detection-helpers.md'), 'PLANNER_STALL_DETECTION_ENABLED=$(gsd_run'],
   [workflow('plan-review-convergence.md'), 'CONVERGENCE_ENABLED=$(gsd_run'],
   [workflow('plan-review-convergence.md'), 'DEFAULT_REVIEWERS_JSON=$(gsd_run'],
   [workflow('progress.md'), 'DISCUSS_MODE=$(gsd_run'],
