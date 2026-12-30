@@ -232,9 +232,10 @@ type CallFolder = { refusal: string } | { folder: string | null; words: string[]
 
 /**
  * #7949: the project folder that a call names with `--project-dir` (#4894), read as `gsd-tools` main() reads it.
- * The server takes the flag out of `args` and puts it back at their start with the absolute path, so that the
- * command line uses the folder whose store was checked. `gsd-tools` reads both folder flags anywhere in its
- * argument list, so no other spelling of a folder gets past: not `--cwd`, and not a second flag.
+ * The server writes the flag back at its place with the absolute path, so that the command line uses the folder
+ * whose store was checked. The place matters: `run-with-timeout` passes its words on to the command it starts.
+ * `gsd-tools` reads both folder flags anywhere in its argument list, so no other spelling of a folder gets past:
+ * not `--cwd`, and not a second flag.
  */
 function readCallFolder(family: string, subcommand: string | null, args: string[], cwd: string): CallFolder {
   const call = [family, ...(subcommand ? [subcommand] : []), ...args];
@@ -252,7 +253,7 @@ function readCallFolder(family: string, subcommand: string | null, args: string[
   if (!value || (twoWords && value.startsWith('--'))) return { refusal: PROJECT_DIR_NO_VALUE };
   const folder = path.resolve(cwd, value);
   // The two-word form, because `gsd-tools` trims the value of the `=` form.
-  return { folder, words: ['--project-dir', folder, ...args.slice(0, first), ...args.slice(first + (twoWords ? 2 : 1))] };
+  return { folder, words: [...args.slice(0, first), '--project-dir', folder, ...args.slice(first + (twoWords ? 2 : 1))] };
 }
 
 type PlanningStoreState = 'allowed' | 'outside' | 'unresolved';
