@@ -394,6 +394,8 @@ describe('#7978 a span gets the verdict of its plain form, whatever the quotes b
     ['cat @', '$(case x in esac; echo .env)'],
     ['cat @', '$\\\n(echo .env)'], ['cat "@"', '$\\\n(echo .env)'],
     ['x (#;cat @)'],
+    // No quote before an opener is read, so a span in single quotes is filled as well.
+    ["cat '@'"],
     ['sh -c \'cat @\'', '$(env -S "echo .env")'], ['eval \'cat @\'', '$(env -S "echo .env")'],
     ['sh -c \'cat @\'', '$(env -S "printf .env")'], ['bash -c \'cat @\'', '$(env --split-string="echo .env")'],
     ['cat @', '$({echo .env})'],
@@ -463,7 +465,7 @@ describe('#7978 a name that echo or printf prints into an operand', () => {
 
   const OTHER = [
     'cat $(echo README.md)', 'cat $(git rev-parse HEAD)', 'git commit -m "$(echo \'fix: .env parsing\')"',
-    'ls $(echo .env)', "cat '$(echo .env)'", 'cat "$(echo "see .env for keys")"', 'cat < $(echo README.md)',
+    'ls $(echo .env)', 'cat "$(echo "see .env for keys")"', 'cat < $(echo README.md)',
   ];
   for (const cmd of OTHER) test(`allowed: ${cmd}`, () => allowed(cmd));
 });
