@@ -224,11 +224,13 @@ Exit.
 
 ```bash
 CHANGELOG_TMP=$(mktemp 2>/dev/null || true)  # empty: no preview, the update continues
-curl -fsSL "https://raw.githubusercontent.com/open-gsd/gsd-core/main/CHANGELOG.md" -o "$CHANGELOG_TMP" 2>/dev/null \
+[ -z "$CHANGELOG_TMP" ] || curl -fsSL "https://raw.githubusercontent.com/open-gsd/gsd-core/main/CHANGELOG.md" -o "$CHANGELOG_TMP" 2>/dev/null \
   || wget -qO "$CHANGELOG_TMP" "https://raw.githubusercontent.com/open-gsd/gsd-core/main/CHANGELOG.md" 2>/dev/null
 
 GSD_CHANGESET_CLI="$GSD_DIR/scripts/changeset/cli.cjs"
-if [ ! -f "$GSD_CHANGESET_CLI" ]; then
+if [ -z "$CHANGELOG_TMP" ]; then
+  CHANGELOG_PREVIEW="(No changelog preview: no temporary file. Update will still proceed.)"
+elif [ ! -f "$GSD_CHANGESET_CLI" ]; then
   CHANGELOG_PREVIEW="(Changelog CLI not found at $GSD_CHANGESET_CLI — reinstall GSD to restore preview. Update will still proceed.)"
 else
   EXTRACT_JSON=$(node "$GSD_CHANGESET_CLI" extract \
