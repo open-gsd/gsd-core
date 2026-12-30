@@ -159,8 +159,10 @@ const QUOTED_RE = /(?<![\p{L}\p{N}_])"[^"]*"(?![\p{L}\p{N}_])|“[^“”]*”/g
 // A match starts at the start of a number, so that a long run of digits and periods is read once.
 const NUMBER_UNIT_RE =
   /(?<![\p{L}\p{N}.,])[.,]*\d[\d.,]*\s+(?:(?:B|KB|MB|GB|TB|KiB|MiB|GiB|bytes?|ms|s|sec|min|h|seconds?|minutes?|hours?|days?|weeks?|months?|years?|percent|degrees\s+Celsius)(?![\p{L}\p{N}])|%|°C)/gu;
-const QUOTE_MARKER_RE = /^\s*(?:>\s?)+/;
-const LIST_MARKERS_RE = /^(?:(?:[-*+]|\d{1,9}[.)])\s+)*/;
+const QUOTE_MARK_RE = /\s*>[ \t]?/y;
+const LIST_MARKER_RE = /(?:[-*+]|\d{1,9}[.)])(?:\s+|$)/y;
+// A line that cannot continue a paragraph.
+const BLOCK_START_RE = /^(?:(?:[-*+]|\d{1,9}[.)])(?:\s|$)|\[\^[^\]\s]+\]:|#|```|~~~|\||<)/;
 const THEMATIC_BREAK_RE = /^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}|=+)$/;
 
 const fill = (ch) => (match) => ch.repeat(match.length);
@@ -198,8 +200,9 @@ function maskInline(text) {
       .replace(INLINE_CODE_RE, fill(CODE))
       .replace(/https?:\/\/[^\s<>\uE000]*[^\s<>.,;:!?"'”’)\]*_\uE000]/g, fill(CODE))
       .replace(/\]\((?:[^()]|\([^()]*\))*\)/g, (match) => `]${HIDDEN.repeat(match.length - 1)}`)
-      // A name has two characters or more, so that `R&D;` is text.
-      .replace(/&(?:#\d+|#[xX][\dA-Fa-f]+|[A-Za-z][a-z\d]+);/g, fill(HIDDEN)),
+      // A name has two characters or more. A name with an uppercase letter has three more
+      // lowercase letters or more, so that `R&D;` and `Q&As;` are text.
+      .replace(/&(?:#\d+|#[xX][\dA-Fa-f]+|[a-z][a-z\d]+|[A-Z][a-z]{3,}[a-z\d]*);/g, fill(HIDDEN)),
     fill(' '),
   ).replace(/<\/?[A-Za-z][^<>]*>/g, fill(' '));
 }
@@ -345,6 +348,93 @@ function splitSentences(unit, quotes) {
   return ranges;
 }
 
+/** The column after `text` that starts at `column`. A tab goes to the next multiple of 4. */
+function columnAfter(text, column = 0) {
+  let result = column;
+  for (const ch of text) result += ch === '\t' ? 4 - (result % 4) : 1;
+  return result;
+}
+
+/** Takes one line into the state of its containers. True when the line is code. */
+function readContainers(state, line) {
+  // Inside a fence, a `>` past the quote depth of the fence is code.
+  const limit = state.fence ? state.depth : Infinity;
+  let depth = 0;
+  let start = 0;
+  // A `>` that is indented 4 columns, with no container and no paragraph, is code.
+  if (columnAfter(/^\s*/.exec(line)[0]) < 4 || state.items.length || state.paragraph) {
+    QUOTE_MARK_RE.lastIndex = 0;
+    while (depth < limit && QUOTE_MARK_RE.test(line)) {
+      depth += 1;
+      start = QUOTE_MARK_RE.lastIndex;
+    }
+  }
+  if (depth !== state.depth) {
+    // A lazy line continues a quoted paragraph.
+    state.paragraph = depth < state.depth && state.paragraph;
+    state.items = [];
+    state.fence = null;
+    state.depth = depth;
+  }
+
+  const rest = line.slice(start);
+  const space = /^\s*/.exec(rest)[0];
+  const indent = columnAfter(space);
+  const text = rest.slice(space.length);
+  if (state.fence) {
+    const { marks, column } = state.fence;
+    // A list item ends at a line that is indented less than its content, and its fence with it.
+    if (!text || indent >= column) {
+      const close = /^(`{3,}|~{3,})\s*$/.exec(text);
+      if (close && indent < column + 4 && close[1][0] === marks[0] && close[1].length >= marks.length) state.fence = null;
+      return true;
+    }
+    state.fence = null;
+  }
+  if (!text) {
+    state.paragraph = false;
+    return false;
+  }
+
+  if (!state.paragraph || BLOCK_START_RE.test(text)) {
+    while (indent < state.items[state.items.length - 1]) state.items.pop();
+  }
+  if (indent >= (state.items[state.items.length - 1] || 0) + 4) return !state.paragraph;
+  if (THEMATIC_BREAK_RE.test(text.trim())) {
+    state.paragraph = false;
+    return false;
+  }
+
+  let at = 0;
+  const footnote = /^\[\^[^\]\s]+\]:\s*/.exec(text);
+  if (footnote) {
+    state.items.push(indent + 4);
+    at = footnote[0].length;
+  } else {
+    let column = indent;
+    LIST_MARKER_RE.lastIndex = 0;
+    for (let match = LIST_MARKER_RE.exec(text); match; match = LIST_MARKER_RE.exec(text)) {
+      at = LIST_MARKER_RE.lastIndex;
+      const marker = match[0].trimEnd();
+      const padding = match[0].length - marker.length;
+      // With no text, or with more than 4 spaces before it, the content starts after one space.
+      column = columnAfter(padding >= 1 && padding <= 4 && at < text.length ? match[0] : `${marker} `, column);
+      state.items.push(column);
+    }
+  }
+
+  const content = text.slice(at);
+  const opening = /^(`{3,}|~{3,})(.*)$/.exec(content);
+  if (opening && !(opening[1][0] === '`' && opening[2].includes('`'))) {
+    state.fence = { marks: opening[1], column: state.items[state.items.length - 1] || 0 };
+    state.paragraph = false;
+    return true;
+  }
+  // A comment alone does not open or close a paragraph.
+  if (!content.startsWith('<!--')) state.paragraph = Boolean(content) && !/^(?:#{1,6}(?:\s|$)|\|)/.test(content);
+  return false;
+}
+
 /**
  * Reads the prose blocks of a document. A block is a paragraph, a list item or a heading,
  * and a sentence does not continue after the end of its block.
@@ -361,12 +451,10 @@ function readBlocks(lines, startIndex) {
     nextBlank[i] = lines[i].trim() ? nextBlank[i + 1] : i;
   }
   let current = null;
-  let fence = null;
   let inComment = false;
   let ignoreNext = false;
-  let afterBlank = true;
-  let inList = false;
-  let inIndentedCode = false;
+  // The containers of one quote depth: the content columns of the open list items and footnotes.
+  const state = { depth: 0, items: [], paragraph: false, fence: null };
 
   const flush = () => {
     current = null;
@@ -381,48 +469,18 @@ function readBlocks(lines, startIndex) {
     const lineNo = i + 1;
     let line = lines[i];
     if (inComment) {
-      afterBlank = false;
       const end = line.indexOf('-->');
       if (end < 0) {
         flush();
         continue;
       }
       line = `${' '.repeat(end + 3)}${line.slice(end + 3)}`;
+      if (line.trim()) state.paragraph = true;
       inComment = false;
-    } else {
-      // A fence in a blockquote also ends where the blockquote ends.
-      if (fence && fence.quoted && !QUOTE_MARKER_RE.test(line)) fence = null;
-      if (fence) {
-        const close = /^(`{3,}|~{3,})\s*$/.exec((fence.quoted ? line.replace(QUOTE_MARKER_RE, '') : line).trim());
-        if (close && close[1][0] === fence.marks[0] && close[1].length >= fence.marks.length) fence = null;
-        afterBlank = false;
-        continue;
-      }
-
-      const blank = !line.trim();
-      if (!blank && !inList && (afterBlank || inIndentedCode) && /^(?: {4}| {0,3}\t)/.test(line)) {
-        inIndentedCode = true;
-        afterBlank = false;
-        flush();
-        ignoreNext = false;
-        continue;
-      }
-      inIndentedCode = false;
-
-      const unquoted = line.replace(QUOTE_MARKER_RE, '').trimStart();
-      const content = unquoted.replace(LIST_MARKERS_RE, '');
-      if (content !== unquoted && !THEMATIC_BREAK_RE.test(unquoted.trim())) inList = true;
-      // At the margin, a list ends at a block that is not a lazy line of the list item.
-      else if (!blank && !/^\s/.test(line) && (afterBlank || /^(?:#|```|~~~|\||<)/.test(line))) inList = false;
-      afterBlank = blank;
-
-      const opening = /^(`{3,}|~{3,})(.*)$/.exec(content);
-      if (opening && !(opening[1][0] === '`' && opening[2].includes('`'))) {
-        fence = { marks: opening[1], quoted: QUOTE_MARKER_RE.test(line) };
-        flush();
-        ignoreNext = false;
-        continue;
-      }
+    } else if (readContainers(state, line)) {
+      flush();
+      ignoreNext = false;
+      continue;
     }
 
     const codeMasked = line.replace(INLINE_CODE_RE, fill(CODE));
@@ -442,8 +500,8 @@ function readBlocks(lines, startIndex) {
     const quoteMarker = /^\s*(?:>\s?)+/.exec(line);
     const body = quoteMarker ? line.slice(quoteMarker[0].length) : line;
     const trimmed = body.trim();
-    // A line that is one `@` token is an include. Other text that starts with `@` is prose.
-    if (!trimmed || /^@\S+$/.test(trimmed) || /^<\/?[\w-]+(?:\s[^>]*)?\/?>$/.test(trimmed)) {
+    // A line that is one `@` token is an include. Punctuation at its end makes it wrapped prose.
+    if (!trimmed || /^@\S*[^\s;,.:!?]$/.test(trimmed) ||/^<\/?[\w-]+(?:\s[^>]*)?\/?>$/.test(trimmed)) {
       flush();
       continue;
     }
@@ -610,7 +668,7 @@ function lintBlock(block, { onlyLines, ignoredLines, maxWords, report }) {
 }
 
 function lintMarkdownContent(relPath, content, options = {}) {
-  const file = toPosix(relPath);
+  const file = relPath;
   const onlyLines = options.onlyLines || null;
   const maxWords = options.maxSentenceWords || MAX_SENTENCE_WORDS;
   const normalized = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
@@ -673,7 +731,8 @@ function parseDiffAddedLines(diffText) {
     if (inHeader && line.startsWith('+++ ')) {
       // Git adds a tab after a path that has a space.
       const name = decodeGitPath(line.slice(4).replace(/\t$/, ''));
-      currentFile = name.startsWith('b/') ? toPosix(name.slice(2)) : null;
+      // The path stays as Git gives it: a backslash is part of a name, not a separator.
+      currentFile = name.startsWith('b/') ? name.slice(2) : null;
       if (currentFile && !result.has(currentFile)) result.set(currentFile, new Set());
       continue;
     }
