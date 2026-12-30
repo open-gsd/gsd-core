@@ -66,7 +66,8 @@ function isReference(parent, field, grandparent) {
 /**
  * @param {string} text - the module's source.
  * @param {string} file - the absolute path the module has.
- * @returns {{targets: {target: string, line: number, guarded: boolean}[], unresolved: {expression: string, line: number}[]}}
+ * @returns {{targets: {target: string, line: number, guarded: boolean}[],
+ *   unresolved: {expression: string, line: number, guarded: boolean}[]}}
  * `guarded` is true for a call inside a `try` block that has a `catch`, in the same function.
  */
 function collectLoadTargets(text, file) {
@@ -171,7 +172,7 @@ function collectLoadTargets(text, file) {
     const line = lineOf(call);
     const value = argument ? evaluate(argument) : null;
     if (value === null) {
-      unresolved.push({ expression: argument ? text.slice(...argument.range) : '', line });
+      unresolved.push({ expression: argument ? text.slice(...argument.range) : '', line, guarded: isGuarded(call) });
     } else if (path.isAbsolute(value)) {
       targets.push({ target: value, line, guarded: isGuarded(call) });
     } else if (value.startsWith('.')) {
@@ -184,7 +185,8 @@ function collectLoadTargets(text, file) {
     const uses = references.filter((node) => node.name === name);
     const isCallee = (node) => places.get(node).parent.type === 'CallExpression' && places.get(node).field === 'callee';
     const other = uses.find((node) => !isCallee(node));
-    if (other || uses.length === 0) unresolved.push({ expression: name, line: other ? lineOf(other) : 1 });
+    // What reaches such a wrapper is not known, so it counts as not guarded.
+    if (other || uses.length === 0) unresolved.push({ expression: name, line: other ? lineOf(other) : 1, guarded: false });
   }
   return { targets, unresolved };
 }

@@ -8,10 +8,11 @@
  * `scripts/changeset/cli.cjs`, and each installed `scripts/` module that those reach.
  * A load is a `require`, or a wrapper of it in the same file. Each load whose path
  * the text fixes as relative or absolute, targets below `gsd-core/` included, must
- * be in the global install plan of each runtime, at the same path below the config
- * directory as below the checkout. A load with a path that the text does not fix
- * needs an exception. Not checked: local install plans, package names, file content,
- * and the installed hooks, which are not walked (#7967).
+ * be at the same path below the config directory, as below the checkout, in one plan
+ * per registry runtime: the generator's context for the global scope, with no profile
+ * named, `vscode` included, which the generator leaves out. A load with a path that
+ * the text does not fix needs an exception. Not checked: local plans, package names,
+ * file content, and the installed hooks, which are not walked (#7967).
  */
 
 const { describe, test } = require('node:test');
@@ -60,7 +61,8 @@ const VERSION_FALLBACK = 'package.json, read for the version inside try/catch, w
 
 /**
  * Loads whose path the module text does not fix: the number of loads in the file that the
- * entry covers, and the reason they need no check.
+ * entry covers, and the reason they need no check. With `guarded`, each of these loads
+ * must be inside `try` with a `catch`.
  */
 const UNRESOLVED_EXCEPTIONS = new Map([
   ['gsd-core/bin/gsd-tools.cjs require(resolved)',
@@ -68,11 +70,11 @@ const UNRESOLVED_EXCEPTIONS = new Map([
   ['gsd-core/bin/gsd-tools.cjs require(real)',
     { loads: 1, reason: 'the router of an installed third-party capability, confined to the root of that capability' }],
   ["gsd-core/bin/lib/capability-loader.cjs require(path.join(libDir, '..', '..', '..', 'package.json'))",
-    { loads: 1, reason: VERSION_FALLBACK }],
+    { loads: 1, guarded: true, reason: VERSION_FALLBACK }],
   ["gsd-core/bin/lib/capability-source.cjs require(node_path_1.default.join(libDir, '..', '..', '..', 'package.json'))",
-    { loads: 1, reason: VERSION_FALLBACK }],
+    { loads: 1, guarded: true, reason: VERSION_FALLBACK }],
   ["gsd-core/bin/lib/runtime-artifact-conversion.cjs require(node_path_1.default.join(libDir, '..', '..', '..', 'package.json'))",
-    { loads: 1, reason: VERSION_FALLBACK }],
+    { loads: 1, guarded: true, reason: VERSION_FALLBACK }],
   ['gsd-core/bin/lib/configuration.cjs require(candidate)',
     { loads: 1, reason: 'a manifest in gsd-core/bin/shared' }],
   ['gsd-core/bin/lib/installer-migrations.cjs require(source)', {
@@ -165,12 +167,13 @@ const posix = (file) => file.split(path.sep).join('/');
 /**
  * Load targets that are not in `installed` and that no exception covers, for the
  * modules in `start` and each installed `scripts/` module that they reach.
- * `stale` holds each exception with fewer such loads than it covers.
+ * `stale` holds each exception with fewer such loads than it covers. A load that
+ * `exceptions` wants guarded, and that is not, gets a key that no exception has.
  *
  * @param {{start: string[], installed: Set<string>, optional: Map<string, {loads: number}>,
- *   read: (rel: string) => string}} options
+ *   read: (rel: string) => string, exceptions?: Map<string, {guarded?: boolean}>}} options
  */
-function missingTargets({ start, installed, optional, read }) {
+function missingTargets({ start, installed, optional, read, exceptions = UNRESOLVED_EXCEPTIONS }) {
   const missing = [];
   const unresolved = [];
   const covered = new Map();
@@ -191,13 +194,20 @@ function missingTargets({ start, installed, optional, read }) {
       else missing.push(`${rel}:${line} -> ${relative[0]}`);
     }
     // Without the line number, so that an exception survives an edit above the load.
-    for (const { expression } of found.unresolved) unresolved.push(`${rel} require(${expression})`);
+    for (const { expression, guarded } of found.unresolved) {
+      const key = `${rel} require(${expression})`;
+      unresolved.push(!guarded && exceptions.get(key)?.guarded ? `${key} outside try/catch` : key);
+    }
   }
   const stale = [...optional.keys()].filter((key) => (covered.get(key) ?? 0) < optional.get(key).loads).sort();
   return { missing, stale, unresolved };
 }
 
-/** The global install plan that the manifest generator makes, as paths below the config directory. */
+/**
+ * The plan of the manifest generator's context for the global scope, with no profile
+ * named, as paths below the config directory. The test asks for each runtime of the
+ * registry, also `vscode`, which the generator leaves out.
+ */
 function installPlan(t, runtime) {
   const { context } = cellContext(runtime, 'global');
   const { createInstallPlan } = require('../gsd-core/bin/lib/install-file-plan.cjs');
@@ -379,10 +389,26 @@ describe('#7950 load targets of the installed runtime', () => {
       `try { ${load}; } finally {}`,
       `try {} catch { ${load}; }`,
       `try { later(() => ${load}); } catch {}`,
+      `try {} catch {} finally { ${load}; }`,
     ]);
 
-    assert.deepEqual(missing, [1, 3, 4, 5, 6].map((line) => `gsd-core/bin/made-up.cjs:${line} -> hooks/lib/absent.js`));
+    assert.deepEqual(missing, [1, 3, 4, 5, 6, 7].map((line) => `gsd-core/bin/made-up.cjs:${line} -> hooks/lib/absent.js`));
     assert.deepEqual(stale, []);
+  });
+
+  test('an unresolved load that its exception wants guarded is reported outside try with a catch', () => {
+    const key = 'gsd-core/bin/made-up.cjs require(x)';
+    const reported = (line) => missingTargets({
+      start: ['gsd-core/bin/made-up.cjs'],
+      installed: new Set(),
+      optional: new Map(),
+      exceptions: new Map([[key, { loads: 1, guarded: true }]]),
+      read: () => line,
+    }).unresolved;
+
+    assert.deepEqual(reported('try { require(x); } catch {}'), [key]);
+    assert.deepEqual(reported('require(x);'), [`${key} outside try/catch`]);
+    assert.deepEqual(reported('try {} catch {} finally { require(x); }'), [`${key} outside try/catch`]);
   });
 
   test('an exception that the walk does not use is reported', () => {
