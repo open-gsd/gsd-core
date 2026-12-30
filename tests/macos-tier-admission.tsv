@@ -260,6 +260,7 @@ tests/phase.platform.test.cjs	baseline (#6551)
 tests/phase.process.test.cjs	#5995: executes the shipped threat-ID gate through the real shell
 tests/phase.test.cjs	baseline (#6551)
 tests/pi-dispatch.test.cjs	baseline (#6551)
+tests/pi-hook-bridge.test.cjs	#7966: the new rows set the platform and PATH and start a real hook
 tests/pi-package.test.cjs	baseline (#6551)
 tests/plan-authoring-verification-gaps.test.cjs	baseline (#6551)
 tests/plan-count-single-owner.test.cjs	baseline (#6551)

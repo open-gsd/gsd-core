@@ -22,7 +22,7 @@ Pi inputs the bridge maps to the Claude shape the hook scripts read:
 | `grep` | `pattern`, `path`, `glob` | `Grep` | `pattern`, `file_path`, `glob` |
 | `find` | `pattern`, `path` | `Glob` | `glob`, `file_path` |
 
-`path` values are sent as absolute paths (a leading `@` is dropped, `~` and relative paths are resolved against the session directory). The hooks get the complete text of each field. The limit for one field is 1,048,576 characters; for `edit`, the limit applies to the joined old text and to the joined new text. A tool with no row (for example `ls` or `gsd_dispatch`) runs no hook, and a command you type yourself with `!` is not a model tool call and is not gated. Pi's default active tools are `read`, `bash`, `edit` and `write`; `grep` and `find` are covered when you enable them.
+`path` values are sent as absolute paths (a leading `@` is dropped, `~` and relative paths are resolved against the session directory). The hooks get the complete text of each field. The limit for one field is 1,048,576 characters. For `edit`, the limit applies to the joined old text and to the joined new text. A tool with no row (for example `ls` or `gsd_dispatch`) runs no hook. A command that you type with `!` is not a model tool call, and no hook gates it. Pi's default active tools are `read`, `bash`, `edit` and `write`. The bridge covers `grep` and `find` when you enable them.
 
 ## Fail-open, and where it fails closed
 
