@@ -133,7 +133,7 @@ No dev server: code-review-only audit (Tailwind class audit, string audit for ge
 
 ### Interaction capture (default-off — `workflow.ui_interaction_capture`)
 
-The static captures show only the first paint of `/` (`npx playwright screenshot` has no click, fill, hover, press, snapshot or console verb), yet the Experience Design pillar is scored on interaction. When the `<config>` block carries `interaction_capture: true` (`workflow.ui_interaction_capture`, read by `/skill:gsd-ui-review`) **and** a Chrome binary resolves, the `chrome-devtools` CLI (`chrome-devtools-mcp`) adds post-interaction captures over `Bash` alone: no MCP server, no `tools:` change. Key off, or no Chrome: one status line, then the audit as before.
+The static captures show only the first paint of `/` (`npx playwright screenshot` has no interaction verb), yet the Experience Design pillar is scored on interaction. When the `<config>` block carries `interaction_capture: true` (`workflow.ui_interaction_capture`, read by `/skill:gsd-ui-review`) **and** a Chrome binary resolves, the `chrome-devtools` CLI (`chrome-devtools-mcp`) adds post-interaction captures over `Bash` alone. Key off, or no Chrome: one status line, then the audit as before.
 
 ```bash
 # INTERACTION_CAPTURE: the <config> block's `interaction_capture` (absent = off); SCREENSHOT_DIR/DEV_URL: above.
@@ -158,15 +158,14 @@ fi
 # daemon socket; concurrent audits need their own: BASHPID not $$ (subshells share $$) + $RANDOM.
 CDT_SESSION="$(date +%s)-${BASHPID:-$$}-$RANDOM"
 CDT="npx --workspaces=false -y -p chrome-devtools-mcp@${CHROME_DEVTOOLS_MCP_VERSION:-^1.9.0} chrome-devtools --sessionId $CDT_SESSION"
-# cdt <ceiling-s> <verb> [args...]: every driver call is bounded (no timeout(1) on macOS) by a watchdog killing the
-# job's process group at the ceiling (TERM, KILL 2 s later; npm forwards SIGTERM only to its direct child). It is an
-# exec'd bash (a subshell keeps the caller's stdio open) polling the GROUP (a child can outlive the leader holding
-# stdout) and standing down once it is empty; never signalled (bash 3.2 may not interrupt `wait`; Git Bash hangs).
+# cdt <ceiling-s> <verb> [args...]: bounds each call (macOS has no timeout(1)). An exec'd-bash watchdog TERMs, then
+# KILLs, the process GROUP (npm forwards SIGTERM only to its child, which may hold stdout); never signalled (bash
+# 3.2 may not interrupt `wait`; Git Bash hangs).
 CDT_T_START="${CHROME_DEVTOOLS_START_TIMEOUT:-180}"
 CDT_T_STEP="${CHROME_DEVTOOLS_STEP_TIMEOUT:-60}"
 cdt() {
   local ceiling="$1" pid wd rc=0; shift
-  set -m; ( cd "${CDT_DIR:?}" && exec $CDT "$@" ) & pid=$!; set +m   # -m: job = own process group
+  set -m; ( cd "${CDT_DIR:?}" && exec $CDT "$@" ) & pid=$!; set +m
   "${BASH:-bash}" -c 'n=$(($1 * 10)); while kill -0 -- "-$2" 2>/dev/null; do [ "$n" -gt 0 ] || { kill -TERM -- "-$2" 2>/dev/null; sleep 2; kill -0 -- "-$2" 2>/dev/null && kill -KILL -- "-$2" 2>/dev/null; exit 0; }; sleep 0.1 || exit 0; n=$((n - 1)); done' _ "$ceiling" "$pid" >/dev/null 2>&1 & wd=$!
   wait "$pid" || rc=$?
   wait "$wd" 2>/dev/null || true
@@ -183,12 +182,12 @@ elif [ -z "$CHROME_BIN" ]; then
   echo "Interaction capture: skipped — no Chrome binary resolved (set CHROME_BIN)"
 else
   DEV_URL="${DEV_URL:-http://localhost:3000}"
-  # npm reads the `.npmrc` of the folder that npx starts in: a new folder, never the project.
-  # Thus every path that the driver gets is absolute (`pwd -W`: the Windows form on Git Bash).
+  # npx runs outside the project (its .npmrc), so paths are absolute; pwd -W: Git Bash.
   HERE=$(pwd -W 2>/dev/null || pwd)
-  case "$SCREENSHOT_DIR" in /*|?:*) INTERACTION_DIR="$SCREENSHOT_DIR/interaction" ;; *) INTERACTION_DIR="$HERE/$SCREENSHOT_DIR/interaction" ;; esac
+  case "$SCREENSHOT_DIR" in /*|?:*) ;; *) SCREENSHOT_DIR="$HERE/$SCREENSHOT_DIR" ;; esac
   case "$CHROME_BIN" in /*|?:*) ;; *) CHROME_BIN="$HERE/$CHROME_BIN" ;; esac
-  CDT_DIR=$(mktemp -d) && printf '{}\n' > "$CDT_DIR/package.json"
+  CDT_DIR=$(mktemp -d) && echo '{}' > "$CDT_DIR/package.json"
+  INTERACTION_DIR="$SCREENSHOT_DIR/interaction"
   mkdir -p "$INTERACTION_DIR"
   ICAPTURED=0
   IFAILED=0
@@ -207,19 +206,18 @@ else
     fi
   }
 
-  # cdt_stop: trapped on EXIT, installing shell only (never a subshell copy). It stops the daemon once after a
-  # successful start, then removes the folder of npx.
+  # cdt_stop: EXIT trap, installing shell only.
   cdt_stop() {
     [ "$(cdt_me)" = "$CDT_SHELL" ] || return 0
     if [ "$CDT_STARTED" = 1 ]; then CDT_STARTED=0; cdt "$CDT_T_STEP" stop >/dev/null 2>&1 || true; fi
-    [ -z "$CDT_DIR" ] || rm -rf "$CDT_DIR"; CDT_DIR=""
+    rm -rf "$CDT_DIR"; CDT_DIR=""
   }
   trap cdt_stop EXIT
 
-  # --isolated: throwaway profile. --workspace: writes under the capture dir only (--allowUnrestrictedPaths is deprecated).
+  # --isolated: throwaway profile. --workspace: writes under the capture dir only.
   if cdt "$CDT_T_START" start -e "$CHROME_BIN" --isolated --workspace "$INTERACTION_DIR" --usageStatistics=false >/dev/null 2>&1; then
     CDT_STARTED=1
-    # new_page marks the page `[selected]`: the pageId every later verb takes. --timeout (ms) bounds the navigation; tr: CRLF.
+    # new_page marks the page `[selected]`: the pageId of later verbs. --timeout: ms; tr: CRLF.
     PAGE_ID=""
     if NEW_PAGE_OUT=$(cdt "$CDT_T_STEP" new_page "$DEV_URL" --timeout 30000 2>/dev/null); then
       PAGE_ID=$(printf '%s\n' "$NEW_PAGE_OUT" | tr -d '\r' | sed -n 's/^\([0-9][0-9]*\): .*\[selected\]$/\1/p' | head -1)
@@ -242,7 +240,7 @@ else
         IFAILED=$((IFAILED + 1))
         echo "  interaction step FAILED: press_key Tab"
       fi
-      # --- Drive each interactive component UI-SPEC.md declares (or the snapshot shows): a uid from the latest snapshot, one capture each:
+      # --- Drive each interactive component of UI-SPEC.md or the snapshot (uid from the latest snapshot), one capture each:
       #   cdt "$CDT_T_STEP" hover "$PAGE_ID" <uid>           && ishot hover-<label>
       #   cdt "$CDT_T_STEP" click "$PAGE_ID" <uid>           && ishot <label>-open
       #   cdt "$CDT_T_STEP" fill  "$PAGE_ID" <uid> "<value>" && ishot <label>-filled
