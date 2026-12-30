@@ -1504,11 +1504,8 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
     // The ledger of a project is a file of the repository. A removal deletes only what is below the
     // folder of the capability itself, which is what an install records.
     const own = path.resolve(capDir(runtimeDir, id));
-    const foreign = (Array.isArray(files) ? files : []).filter((f) => {
-      if (typeof f !== 'string') return false;
-      const below = path.relative(own, path.resolve(runtimeDir, f));
-      return below === '..' || below.startsWith(`..${path.sep}`) || path.isAbsolute(below);
-    });
+    const foreign = (Array.isArray(files) ? files : [])
+      .filter((f) => typeof f === 'string' && tryWithinRootLexical(path.resolve(runtimeDir, f), own) === null);
     if (path.dirname(own) !== path.resolve(capabilitiesRoot(runtimeDir)) || foreign.length > 0) {
       return {
         status: 'blocked',
