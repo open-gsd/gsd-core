@@ -1,208 +1,109 @@
 // allow-test-rule: source-text-is-the-product (#2751)
 'use strict';
 
-// Regression guard for #2751: agents/*.md and gsd-core/workflows/*.md must not
-// instruct an agent to invoke a BARE `gsd-tools <verb> <args>` command. The bare
-// word fails with "command not found" on a shim-only install (no `gsd-tools`
-// binary on PATH) — every such instruction must use the `gsd_run` resolver the
-// same files already define. #725 fixed this only for the Codex install-
-// conversion pipeline; the Claude-facing SOURCE shipped the bare calls verbatim
-// until #2751 normalized them. #4995 extends this to skills/*/SKILL.md, the
-// generated Claude Code plugin-skill mirror of commands/gsd/*.md — see the
-// SCAN_DIRS comment below for why it was excluded before and is not anymore.
+// Regression guard for #2751: a shipped text must not instruct an agent to run
+// the bare name `gsd-tools`. That name fails with "command not found" on an
+// install with no `gsd-tools` on PATH. An install writes the launcher path only
+// for the launcher names, so the instruction must say `gsd_run` (#7875).
 //
-// A pure regex cannot perfectly distinguish an imperative ("Use `gsd-tools query
-// commit` to commit") from a descriptive mention ("`gsd-tools query commit`
-// returns an envelope") — both contain the same command phrase. So this guard
-// scans for `gsd-tools <verb> <arg>` (the operative shape — a verb followed by
-// its arguments) and subtracts a documented ALLOWLIST of known descriptive
-// mentions that NAME the command without instructing literal invocation. Any
-// site NOT in the allowlist is a new operative bare call and fails the gate.
-//
-// Verb coverage is derived LIVE from the gsd-tools host-command router
-// (`gsd-core/bin/gsd-tools.cjs`) by reading the `'verb': routeHandler` / `verb:
-// routeHandler` entries. This is deliberate — the original #2751 guard used a
-// hand-maintained 6-verb list that silently false-passed `verify-summary` (the
-// `verify` branch matched the prefix, then died on the hyphen), and missed
-// `windows`, `worktree`, `smart-entry`, and `quick-tasks-append` entirely.
-// Deriving the set from the router means a new verb registered there is covered
-// here the moment it lands — no second list to keep in sync.
+// A sentence that means the program or the layer stays: "the gsd-tools binary",
+// "`gsd-tools` itself is broken", a heading such as "Using gsd-tools". The guard
+// reads the whole file, so a command that breaks over a line is found too.
 //
 // Source-text guard: the deployed contract IS the markdown text the runtime
-// loads. Scans FULL file text (the real hits lived in inline prose/table cells,
-// not fenced bash blocks).
+// loads.
 
-const { test } = require('node:test');
+const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
-const ROUTER_PATH = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
-// #3809 widened this from agents/ + workflows/ to include gsd-core/references/,
-// which was carrying 37 bare calls the guard simply never looked at.
-//
-// #7875: commands/gsd/ is the source of the installed commands and skills, and an
-// install writes the launcher path only for the launcher names. skills/ is its
-// generated mirror, scanned as well because it is what the plugin ships.
+// #3809 added references/, #4995 added skills/ (what the plugin ships), #7875
+// added commands/gsd/ (the source of the installed commands) and capabilities/
+// (their docs and fragments).
 const SCAN_DIRS = [
   'agents',
   path.join('commands', 'gsd'),
   path.join('gsd-core', 'workflows'),
   path.join('gsd-core', 'references'),
   'skills',
+  'capabilities',
 ];
 
-// Derive the verb set the bare-call guard matches against. Most top-level
-// verbs live in the host-command router table (`HOST_COMMAND_ROUTERS`, ~70
-// entries, exported by gsd-tools.cjs for exactly this kind of test); this
-// reads that real exported object directly so new router verbs are covered
-// the moment they land. A handful of verbs are dispatched as FAMILIES (their
-// own `command === 'verb'` arm, not a route-table entry): `query` (line
-// ~2876), `intel`, `verify`, and `graphify`. These are stable, documented
-// families, so they are supplemented explicitly here rather than parsed from
-// the help string (whose prose mixes real verbs with English words like
-// "for"/"output"/"working", producing noise). If a family verb is ever
-// promoted into the route table the union dedupes harmlessly; if a NEW
-// family verb is added it must be added here.
-//
-// Sorted longest-first so a hyphenated verb (`verify-summary`) is preferred over
-// its prefix (`verify`) — the exact ordering bug that let `verify-summary` slip
-// past a fixed 6-verb list during the first #2751 pass.
+// The verb set comes from the router and the capability registry, so a new verb
+// is covered when it lands. These families have their own arm in the router.
 const FAMILY_DISPATCHED_VERBS = ['query', 'intel', 'verify', 'graphify'];
-function readRouterVerbs() {
-  const { HOST_COMMAND_ROUTERS } = require(ROUTER_PATH);
-  const verbs = new Set(FAMILY_DISPATCHED_VERBS);
-  for (const verb of Object.keys(HOST_COMMAND_ROUTERS)) verbs.add(verb);
+function readVerbs() {
+  const { HOST_COMMAND_ROUTERS } = require(path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs'));
+  const { commandFamilies } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'capability-registry.cjs'));
+  const verbs = new Set([...FAMILY_DISPATCHED_VERBS, ...Object.keys(HOST_COMMAND_ROUTERS), ...Object.keys(commandFamilies)]);
+  // Longest first, so `verify-summary` wins over `verify`.
   return [...verbs].sort((a, b) => b.length - a.length);
 }
 
-const VERBS = readRouterVerbs();
+const VERBS = readVerbs();
 
-// Operative shape: `gsd-tools <known-verb>` followed by whitespace and a real
-// argument (the verb is NOT the close of a code span — there is a real arg
-// after it). Restricting to KNOWN verbs (vs any `[a-z-]+` token) avoids
-// false-flagging English prose like "gsd-tools through the ...".
-const BARE_COMMAND_RE = new RegExp(
-  String.raw`(?:^|[^./A-Za-z0-9_-])gsd-tools\s+(` + VERBS.join('|') + String.raw`)\s+[^\s` + '`' + String.raw`]`
-);
-
-// Lines that legitimately embed `gsd-tools <verb> <arg>` but are descriptive, not
-// command-position: they NAME the command (in prose / parenthetical examples /
-// return-envelope descriptions) rather than instructing an agent to run the bare
-// word. Keyed `file:line` so a rewording that moves the mention forces a conscious
-// allowlist update rather than silently passing.
-//
-// Each entry MUST carry a one-line reason; the test prints the allowlist on
-// failure so a reviewer can see exactly what is sanctioned.
-const PROSE_ALLOWLIST = [
-  { file: 'agents/gsd-phase-researcher.md', line: 33, reason: 'package-legitimacy provenance rule names the command as the source of an OK verdict; descriptive' },
-  { file: 'agents/gsd-intel-updater.md', line: 34, reason: 'cross-platform note names the `gsd-tools intel <subcommand>` CLI surface descriptively ("CLI invocations go through..."); not an agent instruction (#4649 shifted it from 40: the inline project-skills steps were replaced by the shared include above it)' },
-  // #4407: .compact.md variant siblings carry the same descriptive prose as
-  // their already-allowlisted canonical line above, at a different line
-  // number in a different file.
-  { file: 'agents/gsd-intel-updater.compact.md', line: 33, reason: 'compact variant of the already-allowlisted gsd-intel-updater.md:34 cross-platform note; same descriptive mention (#4649 shifted it from 32: the one-line project-skills sentence became an include plus an application line above it)' },
+const BARE_FORMS = [
+  // The name and a verb, in any text.
+  new RegExp(String.raw`(?<![./\w-])gsd-tools\s+(?:${VERBS.join('|')})(?![\w-])`, 'g'),
+  // A code span that starts with the name, unless the next word says it is the program.
+  /(?<!`)`gsd-tools(?![./\w-])(?!` (?:binary|itself)\b)/g,
+  // The name offered as the other command.
+  /\bor (?:legacy )?gsd-tools(?![./\w-])/g,
 ];
 
-// Resolver-snippet definition lines / probes that must never be flagged. A line
-// is a resolver/probe definition when it assigns the shim name, probes PATH, or
-// assigns GSD_TOOLS / defines the gsd_run function — NOT merely when it contains
-// the substring `gsd-tools.cjs` (which would blanket-exempt any prose that
-// happens to name the file).
-const EXCLUSION_RE = /_GSD_SHIM_NAME\s*=|command -v gsd-tools|\bGSD_TOOLS\s*=|gsd_run\s*\(\)\s*\{/;
+/** `[{ line, text }]` for each bare command in `content`. */
+function bareCommands(content) {
+  const lines = content.split(/\r?\n/);
+  const whole = lines.join('\n');
+  const found = new Set(BARE_FORMS.flatMap((form) =>
+    [...whole.matchAll(form)].map((match) => whole.slice(0, match.index).split('\n').length)));
+  return [...found].sort((a, b) => a - b).map((line) => ({ line, text: lines[line - 1].trim() }));
+}
 
 function collectMdFiles(dir) {
-  const results = [];
-  let entries;
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return results; }
-  for (const entry of entries) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...collectMdFiles(full));
-    } else if (entry.isFile() && entry.name.endsWith('.md')) {
-      results.push(full);
-    }
-  }
-  return results;
+    if (entry.isDirectory()) return collectMdFiles(full);
+    return entry.isFile() && entry.name.endsWith('.md') ? [full] : [];
+  });
 }
 
-function findBareCommandPositionCalls() {
-  const offenders = [];
-  for (const scanDir of SCAN_DIRS) {
-    const abs = path.join(ROOT, scanDir);
-    for (const file of collectMdFiles(abs)) {
-      // Normalize to forward slashes so the file:line PROSE_ALLOWLIST keys match
-      // identically on every OS — path.relative() returns backslash separators on
-      // Windows, which would defeat the allowlist lookup and false-flag the 6
-      // descriptive mentions (#2751 Windows CI failure).
-      const rel = path.relative(ROOT, file).split(path.sep).join('/');
-      const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
-      for (let i = 0; i < lines.length; i += 1) {
-        const line = lines[i];
-        if (EXCLUSION_RE.test(line)) continue;
-        const match = line.match(BARE_COMMAND_RE);
-        if (!match) continue;
-        const loc = `${rel}:${i + 1}`;
-        const allowed = PROSE_ALLOWLIST.find((a) => a.file === rel && a.line === i + 1);
-        if (allowed) continue;
-        offenders.push({ loc, verb: match[1], text: line.trim() });
-      }
+describe('no shipped text runs the bare name gsd-tools (#2751, #4995, #7875)', () => {
+  test('the verb set holds router verbs and capability verbs', () => {
+    assert.ok(VERBS.length > 40, `derived ${VERBS.length} verbs`);
+    for (const verb of ['verify-summary', 'verify', 'query', 'intel', 'smart-entry', 'commit', 'check', 'claude-orchestration']) {
+      assert.ok(VERBS.includes(verb), `expected verb '${verb}'`);
     }
-  }
-  return offenders;
-}
+  });
 
-test('verb set was derived from the router (guards against a silent extraction regression)', () => {
-  // If the router is refactored so the `routeHandler` pattern no longer matches,
-  // VERBS would be empty and the bare-call guard below would false-pass
-  // everything. Sanity-bound it: a healthy router exposes many host verbs.
-  assert.ok(
-    VERBS.length > 40,
-    `Expected to derive >40 verbs from ${path.relative(ROOT, ROUTER_PATH)}, got ${VERBS.length}. ` +
-      'If the router table changed shape, update readRouterVerbs() so the guard keeps coverage.'
-  );
-  // Longest-first ordering is what lets verify-summary win over verify.
-  const sample = ['verify-summary', 'verify', 'query', 'intel', 'graphify', 'windows', 'worktree', 'smart-entry', 'commit', 'check'];
-  for (const v of sample) {
-    assert.ok(VERBS.includes(v), `expected verb '${v}' in derived set (router/family drift?)`);
-  }
-});
+  test('control: each form of a bare command is seen', () => {
+    for (const text of [
+      'Use `gsd-tools query` to validate:',
+      'Resolve the model through `gsd-tools`, then',
+      'the schema-backed `gsd-tools\nquick-tasks-append` helper',
+      '```bash\ngsd-tools claude-orchestration resolve-wave-dispatch \\\n```',
+      'use gsd_run query (or legacy gsd-tools) state mutations',
+      'via `gsd-tools smart-entry`',
+    ]) assert.equal(bareCommands(text).length, 1, text);
+  });
 
-test('no command-position bare gsd-tools <verb> survives in agents/, commands/, workflows/, references/, or skills/ (#2751, #4995)', () => {
-  const offenders = findBareCommandPositionCalls();
-  assert.strictEqual(
-    offenders.length,
-    0,
-    'Bare `gsd-tools <verb> <args>` command-position calls must use the `gsd_run` ' +
-      'resolver (they fail with "command not found" on a shim-only install — #2751, #4995). ' +
-      `Found ${offenders.length} offender(s):\n` +
-      offenders.map((o) => `  ${o.loc} [${o.verb}] ${o.text}`).join('\n') +
-      '\n\nIf a hit is a descriptive prose mention (not an instruction to run the bare ' +
-      'word), add it to PROSE_ALLOWLIST in this test with a reason.'
-  );
-});
+  test('control: the program or the layer can be named', () => {
+    for (const text of [
+      'the shipped `gsd-tools` binary',
+      '**`gsd-tools` itself is broken**',
+      '## Using gsd-tools',
+      'the gsd-tools layer may need a rebuild',
+      'command -v gsd-tools >/dev/null 2>&1',
+      'node "$HOME/gsd-core/bin/gsd-tools.cjs" query x',
+    ]) assert.deepEqual(bareCommands(text), [], text);
+  });
 
-test('every PROSE_ALLOWLIST entry still matches a real gsd-tools mention (no stale allowlist entries)', () => {
-  // An allowlist entry that no longer matches anything is stale — it was either
-  // fixed (remove it) or the line moved (update it). Either way it must not linger.
-  const stale = [];
-  for (const entry of PROSE_ALLOWLIST) {
-    const file = path.join(ROOT, entry.file);
-    let lines;
-    try { lines = fs.readFileSync(file, 'utf8').split(/\r?\n/); } catch (e) {
-      stale.push({ ...entry, problem: 'file missing' });
-      continue;
-    }
-    const line = lines[entry.line - 1];
-    if (!line || !BARE_COMMAND_RE.test(line) || EXCLUSION_RE.test(line)) {
-      stale.push({ ...entry, problem: 'line no longer matches a bare gsd-tools mention', actual: line ? line.trim() : '(line absent)' });
-    }
-  }
-  assert.strictEqual(
-    stale.length,
-    0,
-    'PROSE_ALLOWLIST has stale entries (the mentioned line no longer carries a bare ' +
-      '`gsd-tools <verb> <arg>` mention). Remove or update them:\n' +
-      stale.map((s) => `  ${s.file}:${s.line} — ${s.problem}${s.actual ? ` (actual: ${s.actual.slice(0, 80)})` : ''}`).join('\n')
-  );
+  test('no bare command survives', () => {
+    const offenders = SCAN_DIRS.flatMap((dir) => collectMdFiles(path.join(ROOT, dir)))
+      .flatMap((file) => bareCommands(fs.readFileSync(file, 'utf8'))
+        .map(({ line, text }) => `${path.relative(ROOT, file).split(path.sep).join('/')}:${line} ${text}`));
+    assert.deepEqual(offenders, [], 'write `gsd_run` in place of the bare name');
+  });
 });
