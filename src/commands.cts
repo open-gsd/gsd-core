@@ -4545,11 +4545,12 @@ function cmdCommitDocsGuardEnable(ctx: ProjectContext, raw: boolean): void {
     }
     // Already ours. The launcher line names the install that enabled the hook: after a move of the
     // install only that line changes, and every other user edit stays (#7875).
-    const launcherLine = /^GSD_RUN='.*'$/m;
+    const launcherLine = /^GSD_RUN='.*'(?=\r?$)/m;
     const current = launcherLine.exec(buildCommitDocsGuardHookScript())?.[0];
     const found = launcherLine.exec(existing)?.[0];
-    if (current !== undefined && found !== undefined && found.trimEnd() !== current) {
-      platformWriteSync(hookPath, existing.replace(launcherLine, () => current));
+    if (current !== undefined && found !== undefined && found !== current) {
+      // `verbatim`: the line ends of the file stay as they are.
+      platformWriteSync(hookPath, existing.replace(launcherLine, () => current), { verbatim: true });
       fs.chmodSync(hookPath, 0o755);
       output({ enabled: true, action: 'updated', path: hookPath }, raw, 'updated');
       return;
