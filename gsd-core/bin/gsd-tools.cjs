@@ -2227,7 +2227,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
       const runnerDeps = buildLaneRunnerDeps();
       const invokeFn = async (lane, plan) => {
-        const consentedHost = plan.transport === 'openai-http' ? consentedHostOf(lane) : undefined;
+        const consentedHost = consentedHostOf(lane);
         // DISP-04/05: every selected lane is invoked through this SAME `runner.runLane` seam
         // `invoke` uses, exactly once (the interpreter's own for-loop over `selection.selected`
         // never revisits a slug).
@@ -2472,7 +2472,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // first-party lane ships inside the SHA-pinned distribution and is never consent-gated, so
     // denying on absence would break every existing local-model user.
     const chosenLane = laneBySlug.get(entry.slug);
-    const consentedHost = entry.plan.transport === 'openai-http' ? consentedHostOf(chosenLane) : undefined;
+    const consentedHost = consentedHostOf(chosenLane);
 
     const result = await runner.runLane(entry.plan, deps, {
       consentedHost,

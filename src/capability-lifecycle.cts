@@ -1028,19 +1028,42 @@ function withoutUserInfo(configured: string): { host: string; note?: string; not
  */
 function disclosureHostResolver(
   opts: LifecycleOptions,
-  manifest: Record<string, unknown>,
+  readHost: HostReader,
 ): (key: string) => { host: string; note?: string; notUrl?: boolean } {
   return (key) => {
     if (opts.scope === 'global') {
       return { host: '', note: 'a global install: each project sets this host in its own configuration' };
     }
-    return withoutUserInfo(readConfiguredHost(opts, key, manifest));
+    return withoutUserInfo(readHost(key));
+  };
+}
+
+type HostReader = (key: string) => string;
+
+/**
+ * #7971: `readConfiguredHost`, one time for each key in an install or update, so that the consent
+ * record gets the host that the consent text showed. A read that failed stays failed.
+ */
+function hostReader(opts: LifecycleOptions, manifest: Record<string, unknown>): HostReader {
+  const seen = new Map<string, HostReader>();
+  return (key) => {
+    let answer = seen.get(key);
+    if (!answer) {
+      try {
+        const value = readConfiguredHost(opts, key, manifest);
+        answer = () => value;
+      } catch (err) {
+        answer = () => { throw err; };
+      }
+      seen.set(key, answer);
+    }
+    return answer(key);
   };
 }
 
 /**
- * Resolve an `openai-http` reviewer lane's declared `hostConfigKey` to the destination it currently
- * names, or `undefined` when this capability is not such a lane.
+ * Resolve the host key of an `openai-http` reviewer lane, or of the HTTP probe of another lane, to
+ * the destination it currently names, or `undefined` when this capability has no such lane.
  *
  * Falls back to the lane's declared `defaultHost` when the key is unset, because that is exactly
  * what the invocation path will do — binding the config value while the runtime uses the default
@@ -1050,24 +1073,25 @@ function disclosureHostResolver(
  * failure. A lane with no host, or with a configuration that cannot be read, records
  * `NO_HOST_AT_CONSENT`, so a host that is set later needs a new consent (#7971).
  */
-function resolveReviewerEgressHost(
-  opts: LifecycleOptions,
-  manifest: Record<string, unknown>,
-): string | undefined {
+function resolveReviewerEgressHost(manifest: Record<string, unknown>, readHost: HostReader): string | undefined {
   try {
     const reviewer = manifest['reviewer'];
     if (reviewer === null || typeof reviewer !== 'object' || Array.isArray(reviewer)) return undefined;
     const r = reviewer as Record<string, unknown>;
-    if (r['transport'] !== 'openai-http') return undefined;
-    const invoke = r['invoke'];
-    if (invoke === null || typeof invoke !== 'object') return undefined;
-    const inv = invoke as Record<string, unknown>;
-    const key = typeof inv['hostConfigKey'] === 'string' ? inv['hostConfigKey'] : '';
-    const fallback = typeof inv['defaultHost'] === 'string' ? inv['defaultHost'] : '';
+    const { NO_HOST_AT_CONSENT, separateProbeHostKey } = laneInvocation();
+    let key = separateProbeHostKey(r);
+    let fallback = '';
+    if (!key) {
+      if (r['transport'] !== 'openai-http') return undefined;
+      const invoke = r['invoke'];
+      if (invoke === null || typeof invoke !== 'object') return undefined;
+      const inv = invoke as Record<string, unknown>;
+      key = typeof inv['hostConfigKey'] === 'string' ? inv['hostConfigKey'] : '';
+      fallback = typeof inv['defaultHost'] === 'string' ? inv['defaultHost'] : '';
+    }
 
-    const { NO_HOST_AT_CONSENT } = laneInvocation();
     try {
-      return normalizeReviewerHost(readConfiguredHost(opts, key, manifest) || fallback) || NO_HOST_AT_CONSENT;
+      return normalizeReviewerHost(readHost(key) || fallback) || NO_HOST_AT_CONSENT;
     } catch {
       return NO_HOST_AT_CONSENT;
     }
@@ -1077,32 +1101,43 @@ function resolveReviewerEgressHost(
 }
 
 /**
- * #7971: true when the consent record of this project does not cover an update, whatever the two
- * manifests say. The bundle has something executable and no record covers the installed content; or
- * the update has an `openai-http` lane whose host is not the one in the record, or the record has no
- * host. A hash or a store that cannot be read counts as no record. A review run with a record that
- * has no host stays permitted (ADR-2782 D4): only the update asks.
+ * #7971: why the consent record of this project does not cover an update, whatever the two manifests
+ * say; one sentence for each reason, and none when it covers the update. The bundle has something
+ * executable and no record covers the installed content; or the update has a lane with a configured
+ * host that is not the one in the record, or the record has no host. A hash or a store that cannot
+ * be read counts as no record. A review run with a record that has no host stays permitted
+ * (ADR-2782 D4): only the update asks.
  */
-function updateNeedsRecordConsent(
+function recordConsentReasons(
   opts: LifecycleOptions,
   id: string,
   manifest: Record<string, unknown>,
   hasExecutable: boolean,
-): boolean {
-  if (!shouldBindConsent(opts)) return false;
+  readHost: HostReader,
+): string[] {
+  if (!shouldBindConsent(opts)) return [];
   const record = { gsdHome: opts.consentStoreDir, projectRoot: projectRootMod.consentProjectRoot(opts.runtimeDir), id };
+  const reasons: string[] = [];
+  let covered = true;
   if (hasExecutable) {
     try {
       const contentHash = consentMod.bundleContentHash(capDir(opts.runtimeDir, id));
-      if (!consentMod.hasProjectConsent({ ...record, contentHash })) return true;
+      covered = consentMod.hasProjectConsent({ ...record, contentHash });
     } catch {
-      return true;
+      covered = false;
     }
+    if (!covered) reasons.push('This machine has no consent record for the installed bundle.');
   }
-  const now = resolveReviewerEgressHost(opts, manifest);
-  if (now === undefined) return false;
+  const now = resolveReviewerEgressHost(manifest, readHost);
+  if (now === undefined) return reasons;
+  const { NO_HOST_AT_CONSENT } = laneInvocation();
   const stored = consentMod.readConsentedReviewerHost(record);
-  return !stored || normalizeReviewerHost(stored) !== now;
+  if (stored && stored !== NO_HOST_AT_CONSENT) {
+    if (normalizeReviewerHost(stored) !== now) reasons.push('The reviewer host differs from the consent record.');
+  } else if (stored ? now !== NO_HOST_AT_CONSENT : covered) {
+    reasons.push('The consent record has no reviewer host.');
+  }
+  return reasons;
 }
 
 /**
@@ -1119,7 +1154,13 @@ function updateNeedsRecordConsent(
  * Best-effort: a consent-store write failure must not turn a successful install/upgrade into a
  * failure (the bundle is already committed) — it is surfaced as a warning, not a throw.
  */
-function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: string, manifest: Record<string, unknown>): void {
+function bindProjectConsent(
+  opts: LifecycleOptions,
+  id: string,
+  integrity: string,
+  manifest: Record<string, unknown>,
+  readHost: HostReader,
+): void {
   // #1459 IC-07: a project-scope op WITHOUT a consent store cannot bind — warn (then nothing to do).
   if (!shouldBindConsent(opts)) {
     warnIfConsentSkipped(opts, id);
@@ -1140,7 +1181,7 @@ function bindProjectConsent(opts: LifecycleOptions, id: string, integrity: strin
       // that names it. The key lives in `.planning/config.json`, outside the SHA-pinned bundle, so
       // without this the user consents to "wherever that key points" — a promise the bundle hash
       // cannot keep. Phase 5b re-resolves and compares at invocation (rule 4).
-      reviewerHost: resolveReviewerEgressHost(opts, manifest),
+      reviewerHost: resolveReviewerEgressHost(manifest, readHost),
     });
   } catch (err) {
     // #1459 IC-05/WIN-2: a consent-store write failure (read-only/UNC/NFS store) must NOT turn an
@@ -1248,6 +1289,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
       return { status: 'blocked', id: resolved.id, blockReasons: [`"${resolved.id}" is a first-party capability id and cannot be overridden by a third-party overlay`] };
     }
 
+    const readHost = hostReader(opts, manifest);
     const verdict = trustMod.evaluateInstallTrust({
       parsed: parsedPre,
       manifest,
@@ -1255,7 +1297,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
       strictKnownRegistries,
       hostVersion,
       integrityPin: resolveIntegrityPin(opts.integrity, parsedPre),
-      resolveHost: disclosureHostResolver(opts, manifest),
+      resolveHost: disclosureHostResolver(opts, readHost),
     });
 
     if (!verdict.allowed) {
@@ -1342,7 +1384,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
       // executable) records a user consent in the user-owned consent store AFTER the ledger commit,
       // bound to integrity + disclosure signature. Without this record the loader leaves the project
       // overlay inactive — closing the repo-plantable-ledger bypass. Global scope records nothing.
-      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', manifest);
+      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', manifest, readHost);
     } catch (err) {
       // Swap/commit failed; the intent remains for reconcile to roll back.
       return { status: 'blocked', id: resolved.id, blockReasons: [(err as Error).message] };
@@ -1371,6 +1413,8 @@ interface UpgradeResult {
   blockReasons?: string[];
   blockCodes?: string[];
   requiresConsent?: boolean;
+  /** #7971: why an 'aborted' update asks, one sentence each. */
+  consentReasons?: string[];
 }
 
 /**
@@ -1381,7 +1425,7 @@ interface UpgradeResult {
  *
  * Re-prompts for consent (returns 'aborted' when consent not granted) when the executable surface
  * set changed between the installed version and the new one. A project update also asks when the
- * consent record of this machine does not cover it — see `updateNeedsRecordConsent` (#7971).
+ * consent record of this machine does not cover it — see `recordConsentReasons` (#7971).
  */
 async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<UpgradeResult> {
   const { runtimeDir, hostVersion, strictKnownRegistries, consentGranted, integrity, sharedFiles, execOverrides } = opts;
@@ -1459,6 +1503,7 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       return { status: 'blocked', blockReasons: ['staged capability.json is missing or invalid'] };
     }
 
+    const readHost = hostReader(opts, newManifest);
     const verdict = trustMod.evaluateInstallTrust({
       parsed: parsedPre,
       manifest: newManifest,
@@ -1466,7 +1511,7 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       strictKnownRegistries,
       hostVersion,
       integrityPin: resolveIntegrityPin(opts.integrity, parsedPre),
-      resolveHost: disclosureHostResolver(opts, newManifest),
+      resolveHost: disclosureHostResolver(opts, readHost),
     });
     if (!verdict.allowed) {
       return { status: 'blocked', disclosure: verdict.disclosure, blockReasons: verdict.blockReasons };
@@ -1476,10 +1521,12 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     const finalDir = capDir(runtimeDir, resolved.id);
     const oldManifest = readManifest(finalDir) ?? {};
     const oldDisclosure = trustMod.discloseExecutableSurfaces(oldManifest);
-    const askAgain = trustMod.executableSetChanged(oldDisclosure, verdict.disclosure)
-      || updateNeedsRecordConsent(opts, resolved.id, newManifest, verdict.requiresConsent === true);
-    if (askAgain && !consentGranted) {
-      return { status: 'aborted', disclosure: verdict.disclosure, requiresConsent: true };
+    const consentReasons = [
+      ...(trustMod.executableSetChanged(oldDisclosure, verdict.disclosure) ? ['The executable surface changed.'] : []),
+      ...recordConsentReasons(opts, resolved.id, newManifest, verdict.requiresConsent === true, readHost),
+    ];
+    if (consentReasons.length > 0 && !consentGranted) {
+      return { status: 'aborted', disclosure: verdict.disclosure, requiresConsent: true, consentReasons };
     }
 
     const files = sharedFiles ?? [];
@@ -1528,7 +1575,7 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       committed = true;
       // #1459: re-record the project consent for the UPGRADED bundle (new integrity + signature) so
       // the loader re-activates exactly the new version on THIS machine. Global scope records nothing.
-      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', newManifest);
+      bindProjectConsent(opts, resolved.id, resolved.integrity ?? '', newManifest, readHost);
     } catch (err) {
       // Swap/commit failed mid-flight; the intent remains in the ledger so reconcile can recover.
       return { status: 'blocked', id: resolved.id, blockReasons: [(err as Error).message] };

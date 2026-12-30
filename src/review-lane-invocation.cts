@@ -284,9 +284,28 @@ export function isRequestPath(path: string): boolean {
   return /^\/[^/\\]/.test(path);
 }
 
-/** The URL of a lane request. The run and the consent text build it here. */
-export function requestUrl(host: string, path: string): string {
-  return `${host}${path}`;
+/**
+ * The URL of a lane request, or null when it does not parse with the host and port of `host`. The
+ * run, the probe and the consent text build each URL here (#7971).
+ */
+export function requestUrl(host: string, path: string): string | null {
+  const url = `${host}${path}`;
+  try {
+    const want = new URL(host).host;
+    return want && new URL(url).host === want ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #7971: the config key of the host that an `http-reachable` probe sends a request to, or '' when
+ * the lane has no such probe or is `openai-http`, whose probe goes to the invoke host.
+ */
+export function separateProbeHostKey(lane: Record<string, unknown>): string {
+  const probe = lane['probe'] as { kind?: unknown; hostConfigKey?: unknown } | null | undefined;
+  if (lane['transport'] === 'openai-http' || probe?.kind !== 'http-reachable') return '';
+  return typeof probe.hostConfigKey === 'string' ? probe.hostConfigKey : '';
 }
 
 /**
@@ -727,7 +746,7 @@ export function resolveLanePlan(input: ResolveInput): ResolveResult {
 
   // #7971: the runner appends the probe path to the host, for either transport.
   const probe = lane.probe as { kind?: unknown; path?: unknown } | undefined;
-  if (probe?.kind === 'http-reachable' && typeof probe.path === 'string' && !isRequestPath(probe.path)) {
+  if (probe?.kind === 'http-reachable' && !(typeof probe.path === 'string' && isRequestPath(probe.path))) {
     return fail(LANE_UNAVAILABLE.MALFORMED_LANE, `lane '${slug}' declares a probe path that does not start with one '/'`);
   }
 
@@ -767,6 +786,13 @@ export function resolveLanePlan(input: ResolveInput): ResolveResult {
     if (!isRequestPath(apiPath)) {
       return fail(LANE_UNAVAILABLE.MALFORMED_LANE, `lane '${slug}' declares a request path that does not start with one '/'`);
     }
+    const url = requestUrl(host, apiPath);
+    if (url === null) {
+      return fail(
+        LANE_UNAVAILABLE.MALFORMED_LANE,
+        `lane '${slug}' resolves a host that is not the host of its request URL: set '${hostConfigKey}' to an http or https URL`,
+      );
+    }
     const discovers = inv.modelDiscovery === 'first-from-models-endpoint';
     return {
       ok: true,
@@ -777,8 +803,8 @@ export function resolveLanePlan(input: ResolveInput): ResolveResult {
         host,
         hostConfigKey,
         hostConfigured: configured !== null,
-        url: requestUrl(host, apiPath),
-        modelsUrl: discovers ? `${host}/v1/models` : null,
+        url,
+        modelsUrl: discovers ? requestUrl(host, '/v1/models') : null,
         model,
         fallbackModel: typeof inv.fallbackModel === 'string' ? inv.fallbackModel : 'local-model',
         promptPath,

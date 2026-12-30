@@ -245,6 +245,12 @@ interface ReviewerLaneSurface {
   hostNote?: string;
   /** #7971: openai-http: the path the run appends to the host. The signature has it in `residualInvoke`. */
   requestPath?: string;
+  /** #7971: the path of an `http-reachable` probe. The signature has `probe` in `residualLane`. */
+  probePath?: string;
+  /** #7971: the host of a probe that is not sent to the invoke host, as resolved for the text. */
+  probeDestination?: ShownHost & { hostConfigKey: string };
+  /** #7971: openai-http: the run asks the host for its models before the review request. */
+  requestsModels?: boolean;
   /**
    * True when `resolvedHost` is a loopback/local destination. D5: localhost is disclosed like any
    * other destination, never treated as "safe by default" (matrix B4). Always false for a spawn
@@ -735,6 +741,49 @@ function collectMcpSurfaces(manifest: CapabilityManifest): McpServerSurface[] {
   return mcpServers;
 }
 
+/** A reviewer host key as the consent text shows it. */
+interface ShownHost {
+  resolvedHost: string;
+  hostNote?: string;
+  isLocalDestination: boolean;
+}
+
+/** #7971: the shown form of the host that `key` names, for the invoke and for a separate probe. */
+function showHost(key: string, resolveHost?: ReviewerHostResolver): ShownHost {
+  let answer: ReturnType<ReviewerHostResolver>;
+  try {
+    answer = resolveHost?.(key);
+  } catch {
+    answer = undefined;
+  }
+  const detail = typeof answer === 'object' && answer !== null ? answer : null;
+  const resolved = detail ? detail.host : answer;
+  const resolvedHost = typeof resolved === 'string' && resolved ? resolved : UNRESOLVED_HOST_MARKER;
+  const hostNote = asString(detail?.note);
+  return {
+    resolvedHost,
+    ...(hostNote ? { hostNote } : {}),
+    isLocalDestination:
+      resolvedHost !== UNRESOLVED_HOST_MARKER && detail?.notUrl !== true && isLocalHostValue(resolvedHost),
+  };
+}
+
+/**
+ * #7971: one request of a probe or of model discovery, with the URL that the run builds. These
+ * requests carry no plan data. `defaultHost` is the fallback of an `openai-http` lane, or ''.
+ */
+function requestLine(label: string, path: string, resolvedHost: string, defaultHost: string): string {
+  if (!laneMod.isRequestPath(path)) return `        ${label} path (the run refuses it): ${renderExactText(path)}`;
+  const unresolved = resolvedHost === UNRESOLVED_HOST_MARKER;
+  const host = unresolved ? defaultHost : resolvedHost;
+  if (!host) return `        ${label} (no plan data): GET ${UNRESOLVED_HOST_MARKER}${renderExactText(path)}`;
+  const url = laneMod.requestUrl(laneMod.normalizeHost(host), path);
+  if (url === null) return REFUSED_HOST_LINE;
+  return `        ${label}${unresolved ? ' with the fallback' : ''} (no plan data): GET ${renderExactText(url)}`;
+}
+
+const REFUSED_HOST_LINE = '        the run refuses this lane: the host is not the host of the request URL';
+
 /**
  * Collect the reviewer-lane executable-surface class (ADR-2782 D5, #2796): 0 or 1 entries, since a
  * capability manifest carries AT MOST ONE `reviewer` body (Phase 2's validator rejects an array
@@ -856,28 +905,11 @@ function collectReviewerLaneSurfaces(
     // destination, which reads as "no destination" — the precise thing B3 forbids.
     const hasHttpShape = transport === 'openai-http' || (!binary && Boolean(hostConfigKey));
 
-    let resolvedHost = '';
-    let isLocalDestination = false;
-    let hostNote = '';
-    let notUrl = false;
-    if (hasHttpShape) {
-      resolvedHost = UNRESOLVED_HOST_MARKER;
-      if (typeof resolveHost === 'function') {
-        let answer: ReturnType<ReviewerHostResolver>;
-        try {
-          answer = resolveHost(hostConfigKey);
-        } catch {
-          answer = undefined;
-        }
-        const resolved = typeof answer === 'object' && answer !== null ? answer.host : answer;
-        if (typeof resolved === 'string' && resolved) resolvedHost = resolved;
-        hostNote = asString(typeof answer === 'object' && answer !== null ? answer.note : '');
-        notUrl = typeof answer === 'object' && answer !== null && answer.notUrl === true;
-      }
-      if (resolvedHost !== UNRESOLVED_HOST_MARKER && !notUrl) {
-        isLocalDestination = isLocalHostValue(resolvedHost);
-      }
-    }
+    const invokeHost = hasHttpShape ? showHost(hostConfigKey, resolveHost) : null;
+    const resolvedHost = invokeHost ? invokeHost.resolvedHost : '';
+    const hostNote = invokeHost?.hostNote;
+    const isLocalDestination = invokeHost?.isLocalDestination === true;
+    const probeHostKey = laneMod.separateProbeHostKey(rec);
 
     const surface: ReviewerLaneSurface = {
       slug,
@@ -889,6 +921,11 @@ function collectReviewerLaneSurfaces(
       resolvedHost,
       ...(hostNote ? { hostNote } : {}),
       ...(hasHttpShape ? { requestPath: asString(invoke['path']) || laneMod.DEFAULT_REQUEST_PATH } : {}),
+      ...(probeKind === 'http-reachable' ? { probePath: asString((probeRaw as Record<string, unknown>)['path']) } : {}),
+      ...(probeHostKey
+        ? { probeDestination: { hostConfigKey: probeHostKey, ...showHost(probeHostKey, resolveHost) } }
+        : {}),
+      ...(hasHttpShape && invoke['modelDiscovery'] === 'first-from-models-endpoint' ? { requestsModels: true } : {}),
       isLocalDestination,
       promptChannel,
       handler,
@@ -1946,16 +1983,24 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         }
         // #7971: the URL the run sends to, built by the same function.
         const path = l.requestPath || laneMod.DEFAULT_REQUEST_PATH;
-        const url = (host: string): string => renderExactText(laneMod.requestUrl(laneMod.normalizeHost(host), path));
+        const url = (host: string): string | null => laneMod.requestUrl(laneMod.normalizeHost(host), path);
         if (!laneMod.isRequestPath(path)) {
           lines.push(`        request path (the run refuses it): ${renderExactText(path)}`);
-        } else if (l.resolvedHost !== UNRESOLVED_HOST_MARKER) {
-          lines.push(`        request URL: ${url(l.resolvedHost)}`);
-        } else if (l.defaultHost) {
-          lines.push(`        request URL with the fallback: ${url(l.defaultHost)}`);
-        } else {
+        } else if (l.resolvedHost === UNRESOLVED_HOST_MARKER && !l.defaultHost) {
           lines.push(`        request path: ${renderExactText(path)}`);
+        } else if (l.resolvedHost !== UNRESOLVED_HOST_MARKER) {
+          const sent = url(l.resolvedHost);
+          lines.push(sent === null ? REFUSED_HOST_LINE : `        request URL: ${renderExactText(sent)}`);
+        } else {
+          const sent = url(l.defaultHost);
+          lines.push(sent === null ? REFUSED_HOST_LINE : `        request URL with the fallback: ${renderExactText(sent)}`);
         }
+        const others = [
+          ...(l.probePath === undefined ? [] : [requestLine('probe request', l.probePath, l.resolvedHost, l.defaultHost)]),
+          ...(l.requestsModels ? [requestLine('models request', '/v1/models', l.resolvedHost, l.defaultHost)] : []),
+        ];
+        // One refusal line says it for the lane.
+        lines.push(...others.filter((line) => !(line === REFUSED_HOST_LINE && lines.includes(line))));
       } else {
         // Render the RAW declared args, not the string-filtered view. The raw
         // array is what the host receives and what the consent signature binds,
@@ -1964,6 +2009,13 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         // whole purpose. `renderArgForHuman` stringifies a non-string member; that
         // string is equally attacker-controlled, so it is escaped too (#3248).
         lines.push(`    - ${slug} -> ${renderCommandLine(l.binary, l.rawArgs, '(no binary declared)')}`);
+        const probe = l.probeDestination;
+        if (probe) {
+          const localTag = probe.isLocalDestination ? ' [local]' : '';
+          lines.push(`        probe host: ${renderValueForPrompt(probe.hostConfigKey)} => ${renderExactText(probe.resolvedHost)}${localTag}`);
+          if (probe.hostNote) lines.push(`        ${renderValueForPrompt(probe.hostNote)}`);
+          lines.push(requestLine('probe request', l.probePath ?? '', probe.resolvedHost, ''));
+        }
       }
       if (l.handler) lines.push(`        handler: ${renderValueForPrompt(l.handler)}`);
       // The probe binary belongs in the prompt beside the dispatch binary when it differs — but the

@@ -325,6 +325,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         toVersion: r.toVersion ?? null,
         requiresConsent: r.requiresConsent ?? null,
         blockReasons: r.blockReasons ?? null,
+        consentReasons: r.consentReasons ?? null,
         disclosure: r.disclosure ? trust.summarizeDisclosure(r.disclosure) : null,
       };
     };
@@ -361,7 +362,8 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         // 'aborted' always means "needs consent" (see install) — handle it independently of the
         // requiresConsent flag so it never falls through to the generic blocked arm.
         error(
-          [`capability update for "${id}" changes its executable surface and needs your consent:`]
+          [`capability update for "${id}" needs your consent:`]
+            .concat((r.consentReasons || []).map((l) => '  ' + l))
             .concat((r.disclosure || []).map((l) => '  ' + l))
             .concat(['Re-run with --yes to grant consent and update.'])
             .join('\n'),
