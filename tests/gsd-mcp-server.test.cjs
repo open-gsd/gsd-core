@@ -414,7 +414,8 @@ const STORE_CONFIG = JSON.stringify({ workflow: { research: false } });
 
 /** A project and, beside it, a planning store. `link: false` leaves the project without `.planning`. */
 function makeLinkedStore(t, { link = true } = {}) {
-  const base = createTempDir('mcp-7949-');
+  // Named by real path: a project without .planning then reaches the missing-file answer.
+  const base = createCanonicalTempDir('mcp-7949-');
   t.after(() => cleanup(base));
   t.after(scrubConfigLocationEnv());
   const project = path.join(base, 'project');
