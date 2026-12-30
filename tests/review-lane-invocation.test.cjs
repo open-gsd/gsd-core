@@ -1058,3 +1058,44 @@ describe('#7971: request URL and host text of an openai-http lane', () => {
     assert.equal(checkEgressHost('user:secret@h.test:8080', 'other.test:8080').consentedHost, 'h.test:8080');
   });
 });
+
+describe('#7971: the request URL has the host of the plan', () => {
+  const lane = (invokePath, probe = { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: '/v1/models' }) => ({
+    slug: 'acme',
+    transport: 'openai-http',
+    probe,
+    invoke: { hostConfigKey: 'review.acme_host', path: invokePath, modelDiscovery: 'first-from-models-endpoint' },
+  });
+  const resolve = (body, host) => resolveLanePlan({ lane: body, configGet: () => host, runDir: RUN, repoRoot: ROOT });
+  const refused = (r, label) => {
+    assert.equal(r.ok, false, label);
+    assert.equal(r.reason, LANE_UNAVAILABLE.MALFORMED_LANE, label);
+  };
+
+  test('a host that is only a scheme, or has no hostname, is a malformed lane', () => {
+    for (const host of ['https:', 'https://', 'http:', 'localhost:1', 'h.test']) {
+      refused(resolve(lane('/a.test/v1'), host), host);
+    }
+    assert.equal(resolve(lane('/a.test/v1'), 'https://h').plan.url, 'https://h/a.test/v1');
+    assert.equal(resolve(lane('/a.test/v1'), 'http://localhost:1').plan.modelsUrl, 'http://localhost:1/v1/models');
+  });
+
+  test('a probe path that is not a string is a malformed lane', () => {
+    for (const path of [undefined, null, 5, ['/v1']]) {
+      const probe = { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path };
+      refused(resolve(lane('/v1', probe), 'https://h'), String(path));
+    }
+  });
+
+  test('for each accepted host and path, the URL has the host of the plan', () => {
+    const text = (pieces, maxLength) => fc.array(fc.constantFrom(...pieces), { maxLength }).map((c) => c.join(''));
+    const hosts = text(['https:', 'http:', '//', '/', 'h', '.test', ':', '1', '@', '?', '#', '\\', ' ', '[', ']', '%'], 6);
+    const paths = text(['/', '\\', '@', ':', '.', 'a', '?', '#'], 6).map((rest) => `/a${rest}`);
+    fc.assert(fc.property(hosts, paths, (host, path) => {
+      const r = resolve(lane(path), host);
+      if (!r.ok) return true;
+      const want = new URL(r.plan.host).host;
+      return want !== '' && new URL(r.plan.url).host === want && new URL(r.plan.modelsUrl).host === want;
+    }));
+  });
+});

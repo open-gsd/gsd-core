@@ -3351,6 +3351,133 @@ test('#7971: both run paths find the consent record by the capability id, not by
   assert.ok(step.stdout.includes('egress_host_changed'), step.stdout + step.stderr);
 });
 
+// #7971: an update that asks says why, with one sentence for each reason.
+const REASON_SURFACE = 'The executable surface changed.';
+const REASON_NO_RECORD = 'This machine has no consent record for the installed bundle.';
+const REASON_HOST = 'The reviewer host differs from the consent record.';
+const REASON_NO_HOST = 'The consent record has no reviewer host.';
+
+test('#7971: an update that asks returns each reason', async () => {
+  const clone = await clonedProject(execCap('why-clone', '1.0.0'));
+  const cloned = await projectUpdate(clone, consentHome(), execCap('why-clone', '1.0.0'));
+  assert.deepStrictEqual(cloned.consentReasons, [REASON_NO_RECORD]);
+
+  const dir = hostProject(hostConfig('http://first.test:1'));
+  const home = consentHome();
+  const cap = (version, args) => ({ ...hostLaneCap('why-lane', args), version });
+  await hostInstall(dir, 'why-lane', { consentStoreDir: home, consentGranted: true });
+  const reasons = async (next) => (await projectUpdate(dir, home, next)).consentReasons;
+  assert.deepStrictEqual(await reasons(cap('2.0.0', ['--changed'])), [REASON_SURFACE]);
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://second.test:2'));
+  assert.deepStrictEqual(await reasons(cap('2.0.0')), [REASON_HOST]);
+  assert.deepStrictEqual(await reasons(cap('2.0.0', ['--changed'])), [REASON_SURFACE, REASON_HOST]);
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'why-lane', integrity: 'x',
+    disclosureSignature: 'x', contentHash: installedContentHash(dir, 'why-lane'),
+  });
+  assert.deepStrictEqual(await reasons(cap('2.0.0')), [REASON_NO_HOST]);
+});
+
+/** `gsd-tools` in the project `dir`, with the consent home `home`. */
+const gsdTools = (dir, home, args, input) => runNode(
+  [path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'), ...args, '--cwd', dir],
+  { cwd: dir, env: { ...process.env, GSD_HOME: home }, input },
+);
+
+test('#7971: capability update prints the reason, and update --all gives it in its JSON', () => {
+  const dir = hostProject(acmeConfig('http://first.test:1'));
+  const home = consentHome();
+  const source = runtime();
+  fs.writeFileSync(path.join(source, 'capability.json'), JSON.stringify(acmeCap()));
+  const installed = gsdTools(dir, home, ['capability', 'install', source, '--scope', 'project', '--yes']);
+  assert.strictEqual(installed.status, 0, installed.stdout + installed.stderr);
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), acmeConfig('http://second.test:2'));
+
+  const one = gsdTools(dir, home, ['capability', 'update', ACME_ID, '--scope', 'project']);
+  assert.notStrictEqual(one.status, 0);
+  assert.ok(one.stderr.includes(REASON_HOST), one.stderr);
+  assert.ok(!one.stderr.includes('changes its executable surface'), one.stderr);
+  const all = gsdTools(dir, home, ['capability', 'update', '--all', '--scope', 'project', '--raw']);
+  assert.deepStrictEqual(JSON.parse(all.stdout).updated[0].consentReasons, [REASON_HOST], all.stdout + all.stderr);
+});
+
+// #7971: a `spawn` lane with an `http-reachable` probe sends a request to a configured host.
+function probedCap({ version = '1.0.0' } = {}) {
+  return {
+    id: 'probed', role: 'reviewer', version, title: 'Probed', description: `test capability ${version}`,
+    tier: 'full', requires: [], engines: { gsd: '>=1.0.0' },
+    reviewer: {
+      slug: 'probed_cli', flags: ['--probed-cli'], transport: 'spawn',
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.probe_host', path: '/health', timeoutMs: PROBE_TIMEOUT_MS },
+      invoke: {
+        binary: 'probed-tool', args: [], promptChannel: 'stdin', outputChannel: 'stdout',
+        modelArg: null, effortChannel: 'none',
+      },
+      timeoutFloorMs: 120000, emptyOutput: 'stub-with-stderr', reviewsSection: 'Probed',
+      evidenceClass: 'source-grounded', requiresBinaries: [], handler: null, promptBudgetKey: null,
+    },
+    config: { 'review.probe_host': { type: 'string', default: '', description: 'Probe base URL.' } },
+  };
+}
+const probeConfig = (host) => JSON.stringify({ review: { probe_host: host } });
+const installProbed = (dir, home) => lifecycle.installCapability('./probed', {
+  runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true,
+  _resolve: fakeResolve(probedCap(), { integrity: 'sha512-probed' }),
+});
+
+test('#7971: a spawn lane with an HTTP probe shows, records and compares its probe host', async () => {
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const dir = hostProject(probeConfig('http://probe.test:1/'));
+  const home = consentHome();
+  const res = await installProbed(dir, home);
+  const lines = trustMod.summarizeDisclosure(res.disclosure);
+  assert.ok(lines.includes('        probe host: review.probe_host => http://probe.test:1'), lines.join('\n'));
+  assert.ok(lines.includes('        probe request (no plan data): GET http://probe.test:1/health'), lines.join('\n'));
+  assert.strictEqual(consentRecords(home)[`${dir}\0probed`].reviewerHost, 'http://probe.test:1');
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), probeConfig('http://moved.test:2'));
+  const asked = await projectUpdate(dir, home, probedCap({ version: '2.0.0' }));
+  assert.strictEqual(asked.status, 'aborted');
+  assert.deepStrictEqual(asked.consentReasons, [REASON_HOST]);
+
+  const unset = hostProject('{}');
+  const unsetHome = consentHome();
+  const shown = trustMod.summarizeDisclosure((await installProbed(unset, unsetHome)).disclosure);
+  assert.ok(shown.includes(`        probe request (no plan data): GET ${trustMod.UNRESOLVED_HOST_MARKER}/health`), shown.join('\n'));
+  assert.strictEqual(consentRecords(unsetHome)[`${unset}\0probed`].reviewerHost, NO_HOST_AT_CONSENT);
+});
+
+test('#7971: both run paths refuse a changed probe host', async () => {
+  const dir = hostProject(probeConfig('http://probe.test:1'));
+  const home = consentHome();
+  assert.strictEqual((await installProbed(dir, home)).status, 'installed');
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), probeConfig('http://moved.test:2'));
+  const run = (args) => gsdTools(dir, home, ['review-lane', ...args, '--run-dir', runtime(), '--repo-root', dir], 'src/foo.ts\n');
+  const invoke = run(['invoke', '--slug', 'probed_cli']);
+  assert.strictEqual(JSON.parse(invoke.stdout.trim()).reason, 'egress_host_changed', invoke.stdout + invoke.stderr);
+  const step = run([
+    'dispatch-step', '--explicit', 'probed_cli', '--cap-id', 'code-review', '--point', 'execute:post',
+    '--depth', 'standard', '--base-sha', '0'.repeat(40),
+  ]);
+  assert.ok(step.stdout.includes('egress_host_changed'), step.stdout + step.stderr);
+});
+
+test('#7971: the consent record gets the host that the consent text showed', async (t) => {
+  const dir = hostProject(hostConfig('http://shown.test:1'));
+  const home = consentHome();
+  const sign = trustMod.signatureForManifest;
+  t.mock.method(trustMod, 'signatureForManifest', (manifest) => {
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://late.test:2'));
+    return sign(manifest);
+  });
+  const recorded = () => consentRecords(home)[`${dir}\0once-lane`].reviewerHost;
+  const installed = await hostInstall(dir, 'once-lane', { consentStoreDir: home, consentGranted: true });
+  assert.ok(installed.lines.includes(hostLine('once-lane', 'http://shown.test:1')), installed.lines.join('\n'));
+  assert.strictEqual(recorded(), 'http://shown.test:1');
+  const updated = await projectUpdate(dir, home, { ...hostLaneCap('once-lane'), version: '2.0.0' }, { consentGranted: true });
+  assert.strictEqual(updated.status, 'upgraded');
+  assert.strictEqual(recorded(), 'http://late.test:2');
+});
+
 test('remove (project scope): revokes the consent record', async () => {
   const dir = fs.realpathSync(runtime());
   const home = consentHome();

@@ -167,6 +167,74 @@ describe('runner — egress host re-verification (ADR-2782 D5 rules 2-4)', () =>
     const r = await runLane(p, d, { consentedHost: 'http://stale.example', repoRoot: ROOT });
     assert.equal(r.ok, true);
   });
+
+  test('#7971: the message for a changed host names the update command', async () => {
+    const d = deps();
+    const r = await runLane(plan('ollama'), d, { consentedHost: 'http://elsewhere.example', capabilityId: 'acme', repoRoot: ROOT });
+    assert.ok(r.detail.includes('gsd capability update acme --scope project'), r.detail);
+  });
+});
+
+describe('#7971: a spawn lane with an HTTP probe', () => {
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const probedPlan = (probePath = '/health') => {
+    const r = resolveLanePlan({
+      lane: {
+        slug: 'probed_cli',
+        transport: 'spawn',
+        probe: { kind: 'http-reachable', hostConfigKey: 'review.probe_host', path: probePath, timeoutMs: 1 },
+        invoke: { binary: 'probed-tool', args: [], promptChannel: 'stdin', outputChannel: 'stdout', effortChannel: 'none' },
+      },
+      configGet: () => undefined,
+      runDir: RUN,
+      repoRoot: ROOT,
+    });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return r.plan;
+  };
+  const run = async (configured, consentedHost, probePath) => {
+    const urls = [];
+    const d = deps({
+      configGet: () => configured,
+      httpJson: async (url) => { urls.push(url); return { ok: true, status: 200, body: '{}' }; },
+      spawn: () => ({ status: 0, stdout: 'review', stderr: '' }),
+    });
+    const r = await runLane(probedPlan(probePath), d, { consentedHost, capabilityId: 'probed', repoRoot: ROOT });
+    return { r, urls };
+  };
+
+  test('a host that changed after the consent gets no request', async () => {
+    for (const consented of ['http://old.test', NO_HOST_AT_CONSENT]) {
+      const { r, urls } = await run('http://new.test', consented);
+      assert.equal(r.reason, LANE_UNAVAILABLE.EGRESS_HOST_CHANGED, consented);
+      assert.ok(r.detail.includes('gsd capability update probed --scope project'), r.detail);
+      assert.deepEqual(urls, [], consented);
+    }
+  });
+
+  test('the recorded host, or a record with no host field, permits the probe', async () => {
+    for (const consented of ['http://new.test', undefined]) {
+      const { r, urls } = await run('http://new.test/', consented);
+      assert.equal(r.ok, true, String(consented));
+      assert.deepEqual(urls, ['http://new.test/health']);
+    }
+  });
+
+  test('the probe reads the host as the invoke does', async () => {
+    for (const configured of ['null', 'undefined', '  ']) {
+      const { r, urls } = await run(configured, undefined);
+      assert.equal(r.reason, LANE_UNAVAILABLE.HOST_UNREACHABLE, configured);
+      assert.deepEqual(urls, [], configured);
+    }
+  });
+
+  test('a host that does not stay the host of the URL gets no request', async () => {
+    for (const configured of ['https:', 'https://', 'localhost:1']) {
+      const { r, urls } = await run(configured, undefined, '/a.test/v1');
+      assert.equal(r.reason, LANE_UNAVAILABLE.MALFORMED_LANE, configured);
+      assert.deepEqual(urls, [], configured);
+    }
+  });
 });
 
 describe('runner — probe (ADR-2782 D7)', () => {

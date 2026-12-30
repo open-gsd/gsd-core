@@ -1208,6 +1208,27 @@ test('#7971: the lane text shows the full URL of the request', () => {
   has(renderLines(lane('/api/chat', undefined)), '        request path: /api/chat');
 });
 
+test('#7971: the lane text shows the probe and models requests, and a host that the run refuses', () => {
+  const lane = {
+    id: 'x',
+    reviewer: {
+      slug: 's', transport: 'openai-http',
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.host', path: '/up' },
+      invoke: { hostConfigKey: 'review.host', modelDiscovery: 'first-from-models-endpoint' },
+    },
+  };
+  const has = (host, line) => {
+    const lines = renderLines(lane, () => host);
+    assert.ok(lines.includes(line), `${line}\n${lines.join('\n')}`);
+  };
+  has('https://r', '        probe request (no plan data): GET https://r/up');
+  has('https://r', '        models request (no plan data): GET https://r/v1/models');
+  for (const host of ['https:', 'https://', 'localhost:1']) {
+    has(host, '        the run refuses this lane: the host is not the host of the request URL');
+    assert.ok(!renderLines(lane, () => host).some((line) => /GET |request URL: /.test(line)), host);
+  }
+});
+
 test('#7971: the validator refuses a request path that can change the host', () => {
   const validator = require('../gsd-core/bin/lib/capability-validator.cjs');
   const errorsFor = (path) => validator.validateReviewerBody({
