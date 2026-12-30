@@ -2440,7 +2440,7 @@ describe('#7291 — the path probe and the harvest read every scheduled plan and
     ];
     const f = initProject({
       '01-01-PLAN.md': commands.map((command) => inlineTask(command)).join('\n\n'),
-      '01-01-SUMMARY.md': summary('complete'),
+      '01-01-SUMMARY.md': '---\nstatus: complete\n---\n\n# Summary\n',
     });
     const entries = priorCommands(f);
     assert.deepEqual(entries.map((c) => c.command), commands);
