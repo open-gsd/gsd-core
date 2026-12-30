@@ -7,7 +7,8 @@
  * link that leads out of the project. A call that stays raw stands in the allowlist, by file and `fs`
  * function (not by the function that holds the call), with its count and a reason.
  *
- * Not seen: a call through a value that was passed in under another name, such as `deps.write(...)`.
+ * Not seen: a call through a value that was passed in under another name, such as `deps.write(...)`,
+ * and a call whose key is in a variable, such as `fs[name](...)`.
  */
 
 const MUTATORS = new Set([
@@ -64,9 +65,13 @@ module.exports = {
     const imported = new Map();
     const calls = [];
 
-    /** The property that a member expression names, as `.a` or `['a']`, or null. */
-    const keyOf = (member) => (!member.computed ? member.property.name
-      : typeof member.property.value === 'string' ? member.property.value : null);
+    /** The property that a member expression names, as `.a`, `['a']` or a template without expressions, or null. */
+    const keyOf = (member) => {
+      const key = member.property;
+      if (!member.computed) return key.name;
+      if (key.type === 'TemplateLiteral' && key.expressions.length === 0) return key.quasis[0].value.cooked;
+      return typeof key.value === 'string' ? key.value : null;
+    };
 
     /** The fs function that a call names, or null. */
     function nameOf(callee) {

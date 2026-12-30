@@ -240,7 +240,7 @@ function isPlanning(target: string, env: WriteTargetEnv): boolean {
 
 /**
  * The instruction file of a project, by its exact name. A root that is the home folder has one too:
- * `generate-claude-md --global` writes that file.
+ * `generate-claude-profile --global` writes that file.
  */
 function isInstructionFile(target: string, env: WriteTargetEnv): boolean {
   const { within, same, real } = comparisons(env);
