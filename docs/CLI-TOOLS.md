@@ -2049,7 +2049,7 @@ node gsd-tools.cjs template fill <type> --phase N [--plan M] [--name "..."] [--t
 
 Template types for `fill`: `summary`, `plan`, `verification`
 
-The value of `--plan` is a plan number. It has one to four digits, then an optional letter, then optional decimal parts of one to three digits, then optional slug parts. A slug part is `-` and ASCII letters or digits. The value has a maximum of 100 characters. For example, `3`, `12A`, `01.1` and `02-hardening` are correct. If `--plan` is absent or empty, the command uses `01`. For all other values, the command gives a usage error and does not write a file.
+The value of `--plan` is a plan number. It has one to four digits, then an optional letter, then optional decimal parts of one to three digits, then optional slug parts. A slug part is `-` and ASCII letters or digits. The first slug part has a minimum of one letter. Thus a full plan id such as `03-02` is not correct. The value has a maximum of 100 characters. For example, `3`, `12A`, `01.1` and `02-hardening` are correct. If `--plan` is absent or empty, the command uses `01`. For all other values, the command gives a usage error and does not write a file.
 
 ---
 
