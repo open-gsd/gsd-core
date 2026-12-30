@@ -1267,7 +1267,12 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
   const { runtimeDir, hostVersion, strictKnownRegistries, consentGranted, integrity, sharedFiles, execOverrides } = opts;
 
   // Pre-fetch source gate: never fetch/clone a disallowed source.
-  const parsedPre = sourceMod.parseSpec(spec);
+  let parsedPre: ReturnType<typeof sourceMod.parseSpec>;
+  try {
+    parsedPre = sourceMod.parseSpec(spec);
+  } catch (err) {
+    return { status: 'blocked', blockReasons: [(err as Error).message] };
+  }
   const srcPre = trustMod.evaluateSourceAllowed(parsedPre, strictKnownRegistries);
   if (!srcPre.allowed) {
     return { status: 'blocked', blockReasons: [srcPre.reason ?? 'source not allowed'] };
@@ -1484,7 +1489,12 @@ interface UpgradeResult {
 async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<UpgradeResult> {
   const { runtimeDir, hostVersion, strictKnownRegistries, consentGranted, integrity, sharedFiles, execOverrides } = opts;
 
-  const parsedPre = sourceMod.parseSpec(spec);
+  let parsedPre: ReturnType<typeof sourceMod.parseSpec>;
+  try {
+    parsedPre = sourceMod.parseSpec(spec);
+  } catch (err) {
+    return { status: 'blocked', blockReasons: [(err as Error).message] };
+  }
   const srcPre = trustMod.evaluateSourceAllowed(parsedPre, strictKnownRegistries);
   if (!srcPre.allowed) {
     return { status: 'blocked', blockReasons: [srcPre.reason ?? 'source not allowed'] };
