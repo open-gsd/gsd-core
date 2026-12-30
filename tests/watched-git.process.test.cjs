@@ -143,7 +143,7 @@ describe('#7318 runWatchedGit in real processes: the monitor, the looker and the
     assert.equal(result.stillRunning, false);
   });
 
-  test('the monitor answers and ends while its stdin stays open (#7912)', async (t) => {
+  test('the monitor takes its request from the first line alone (#7912)',async (t) => {
     const root = makeRoot(t);
     const monitor = spawn(process.execPath, [require.resolve('../gsd-core/bin/lib/watched-git.cjs'), '--monitor'], {
       stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
@@ -163,10 +163,11 @@ describe('#7318 runWatchedGit in real processes: the monitor, the looker and the
       monitor.on('close', resolve);
     });
 
-    // Written and never ended: the newline alone says that the request is complete.
-    monitor.stdin.write(`${JSON.stringify({
+    // A monitor that reads past the newline fails on the second line at once. Stdin does end, so that such a
+    // monitor cannot hang this test.
+    monitor.stdin.end(`${JSON.stringify({
       program: 'git', args: ['--version'], cwd: root, dir: root, stallMs: REMOVE_STALL_MS, lookMs: REMOVE_LOOK_MS,
-    })}\n`);
+    })}\nnot a request`);
     const code = await closed;
 
     assert.equal(code, 0, Buffer.concat(stderr).toString('utf8'));

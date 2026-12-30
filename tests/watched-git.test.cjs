@@ -847,14 +847,20 @@ describe('#7912 the monitor\'s request', () => {
     const bytes = Buffer.from(`${JSON.stringify(request)}\n`, 'utf8');
     const inside = bytes.indexOf(Buffer.from('é', 'utf8')) + 1;
     let askedAgain = false;
+    let released = false;
     async function* stream() {
-      yield bytes.subarray(0, inside);
-      yield bytes.subarray(inside);
-      askedAgain = true;
+      try {
+        yield bytes.subarray(0, inside);
+        yield bytes.subarray(inside);
+        askedAgain = true;
+      } finally {
+        released = true;
+      }
     }
 
     assert.deepEqual(await readRequest(stream()), request);
     assert.equal(askedAgain, false);
+    assert.equal(released, true, 'a stdin that is not let go would keep the monitor alive');
   });
 
   test('a stream that ends without a newline is still parsed', async () => {

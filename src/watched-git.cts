@@ -377,9 +377,10 @@ export async function readRequest(stream: AsyncIterable<Buffer | string>): Promi
   const chunks: Buffer[] = [];
   for await (const chunk of stream) {
     const bytes = Buffer.from(chunk);
-    chunks.push(bytes);
     // JSON.stringify escapes every newline inside a string, and no multi-byte UTF-8 character contains the byte 0x0a.
-    if (bytes.includes(0x0a)) break;
+    const newline = bytes.indexOf(0x0a);
+    chunks.push(newline === -1 ? bytes : bytes.subarray(0, newline));
+    if (newline !== -1) break;
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as MonitorRequest;
 }
