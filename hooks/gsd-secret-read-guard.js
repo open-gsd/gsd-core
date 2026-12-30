@@ -247,8 +247,8 @@
 //   The first follows the quotes, comments and heredocs of the command. The
 //   second reads no text before a span: it fills each span that a scan from its
 //   own `$(` or backtick closes, also in a quote, a comment or a heredoc, writes
-//   the text as an unquoted word, and is judged after the first where the two
-//   differ. A fill changes no verdict of the command as written; one that cannot
+//   the text as an unquoted word (as one word where it is the value of an
+//   assignment), and is judged after the first where the two differ. A fill changes no verdict of the command as written; one that cannot
 //   finish makes a command that nothing else blocks `command-too-complex`. The
 //   words xargs gives fill the options of
 //   file, dd, gh and httpie. Not followed: words xargs reads from a file or a
@@ -12193,7 +12193,8 @@ function fillText(walk, level, inHeredoc) {
 
 // The second fill: `text` with each span replaced that a scan from its own `$(` or backtick closes, inner spans
 // first, or null when it replaces none. Nothing before an opener is read, so no quote, comment or heredoc there can
-// hide a span; an opener with no close is stepped over. The printed text is written as for an unquoted word.
+// hide a span; an opener with no close is stepped over. The printed text is written as for an unquoted word, or, where
+// the span is the value of an assignment (assignsAt), as for that value.
 function fillAlone(text, variant, spans, level) {
   if (level > MAX_NESTING_DEPTH) throw SCAN_BUDGET_SPENT;
   const { list, tick } = spanCloses(text);
@@ -12225,13 +12226,32 @@ function fillAlone(text, variant, spans, level) {
     // zsh reads `$({…})` as a group.
     const trimmed = inner.trim();
     const grouped = trimmed.startsWith('{') && trimmed.endsWith('}') ? trimmed.slice(1, -1) : inner;
-    const written = spanWritten(grouped, variant, 'bare', spans) ?? (body === raw || inner === body ? null : `$(${inner})`);
+    const context = assignsAt(text, i) ? 'assigned' : 'bare';
+    const written = spanWritten(grouped, variant, context, spans) ?? (body === raw || inner === body ? null : `$(${inner})`);
     if (written === null) continue;
     edits.length = inside;
     edits.push({ from: i, to: close + 1, text: written });
   }
   return edits.length === 0 ? null : applyEdits(text, edits.reverse(), 0, text.length);
 }
+
+// Whether the span at `i` stands directly after `NAME=`, `NAME+=` or `NAME[…]=` where the shell reads an assignment:
+// the words before it, back to the last `;`, `&`, `|`, `(` or newline, are assignments, or start with a declaration
+// builtin. It looks back at most WORD_HEAD characters; with no separator in reach, it is not known to be one.
+function assignsAt(text, i) {
+  if (text[i - 1] !== '=') return false;
+  const limit = Math.max(0, i - WORD_HEAD);
+  let from = i;
+  while (from > limit && !';&|(\n'.includes(text[from - 1])) from--;
+  chargeReader(i - from);
+  if (from > 0 && !';&|(\n'.includes(text[from - 1])) return false;
+  const words = text.slice(from, i).split(/[ \t]+/).filter((word) => word !== '');
+  const last = words.pop();
+  return last !== undefined && WHOLE_ASSIGNMENT_RE.test(last)
+    && (DECLARATION_BUILTINS.has(words[0]) || words.every((word) => ASSIGNMENT_WORD_RE.test(word)));
+}
+const ASSIGNMENT_WORD_RE = /^[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=/;
+const WHOLE_ASSIGNMENT_RE = /^[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=$/;
 
 // For each index: in `list`, the `)` that closes a command list read from there, and in `tick`, the backtick that ends
 // a backtick span read from there; -1 for none. One pass from the end, so the work is linear however the openers
