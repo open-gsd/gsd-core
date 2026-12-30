@@ -488,6 +488,139 @@ for (const [name, content] of written) {
   });
 }
 
+// ── #7875: a shared file that an operation cannot read as settings, or that a link names ──
+
+/** `e` with its hook in settings.json, then `change` applied to the text of that file. */
+async function hookedThen(change) {
+  const dir = runtime();
+  const made = await lifecycle.installCapability('./e', {
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['settings.json'],
+    _resolve: fakeResolve(execCap('e', '1.0.0')),
+  });
+  assert.strictEqual(made.status, 'installed');
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8')), 'utf8');
+  return dir;
+}
+
+test('remove is blocked by a shared file with a comment and an entry, and nothing changes', async () => {
+  const dir = await hookedThen((text) => `// mine\n${text}`);
+  const before = treeOf(dir);
+
+  const result = lifecycle.removeCapability('e', { runtimeDir: dir });
+
+  assert.strictEqual(result.status, 'blocked');
+  assert.ok(result.blockReasons.join('\n').includes('settings.json'), result.blockReasons.join('\n'));
+  assert.deepStrictEqual(treeOf(dir), before);
+});
+
+// Control.
+test('remove passes over a shared file with a comment and no entry', async () => {
+  const dir = await hookedThen(() => '// mine\n{}\n');
+
+  assert.strictEqual(lifecycle.removeCapability('e', { runtimeDir: dir }).status, 'removed');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'), '// mine\n{}\n');
+});
+
+test('remove is blocked by a shared file that cannot be read', async () => {
+  const dir = await hookedThen((text) => text);
+  fs.renameSync(path.join(dir, 'settings.json'), path.join(dir, 'kept.json'));
+  fs.mkdirSync(path.join(dir, 'settings.json'));
+
+  const result = lifecycle.removeCapability('e', { runtimeDir: dir });
+
+  assert.strictEqual(result.status, 'blocked');
+  assert.ok(readLedgerEntry(dir, 'e'), 'the entry stays');
+});
+
+test('recovery of an interrupted install is held by a shared file with a comment and an entry', () => {
+  const dir = runtime();
+  const text = `// mine\n{"hooks":{"PostToolUse":[{"${CAP_MARKER}":"e"}]}}\n`;
+  const file = shared(dir, 's.json', text);
+  materialize(seedCapDir(dir, 'e', execCap('e', '1.0.0')), 'hooks/run.js');
+  recordPending(dir, 'e', '1.0.0', { kind: 'install', backupName: null, sharedFiles: ['s.json'] });
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' });
+
+  assert.deepStrictEqual(report.rolledBack, []);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), text);
+  assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent stays');
+  assert.strictEqual(capManifestVersion(dir, 'e'), '1.0.0');
+});
+
+for (const [name, target] of [['a .git folder', '.git'], ['a folder outside the project', null]]) {
+  test(`install writes nothing through a link to ${name}, to a folder that is not there yet`, async () => {
+    const dir = runtime();
+    const real = target === null ? runtime() : path.join(dir, target);
+    fs.mkdirSync(real, { recursive: true });
+    fs.symlinkSync(real, path.join(dir, 'linked'), 'junction');
+
+    const result = await lifecycle.installCapability('./e', {
+      runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['linked/new/s.json'],
+      _resolve: fakeResolve(execCap('e', '1.0.0')),
+    });
+
+    assert.deepStrictEqual(fs.readdirSync(real), []);
+    if (target !== null) assert.strictEqual(result.status, 'blocked');
+  });
+}
+
+test('with the opt-in, a shared file that is a link into .git is not written', async (t) => {
+  const prior = process.env.GSD_ALLOW_SYMLINKED_DEST;
+  process.env.GSD_ALLOW_SYMLINKED_DEST = '1';
+  t.after(() => {
+    if (prior === undefined) delete process.env.GSD_ALLOW_SYMLINKED_DEST;
+    else process.env.GSD_ALLOW_SYMLINKED_DEST = prior;
+  });
+  const dir = runtime();
+  const real = shared(dir, '.git/s.json', '{}');
+  fs.symlinkSync(real, path.join(dir, 's.json'));
+
+  const result = await lifecycle.installCapability('./e', {
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['s.json'],
+    _resolve: fakeResolve(execCap('e', '1.0.0')),
+  });
+
+  assert.strictEqual(result.status, 'blocked');
+  assert.strictEqual(fs.readFileSync(real, 'utf8'), '{}');
+});
+
+test('the warning of a held upgrade leaves a .git file out of the command', () => {
+  const { report } = namedByIntent('.git/s.json', '{}');
+
+  assert.ok(!report.warnings[0].includes('--shared-file'), report.warnings[0]);
+});
+
+test('the warning of a held upgrade says to correct a file that holds no JSON object', () => {
+  const { report } = namedByIntent('s.json', 'not json {');
+
+  assert.ok(report.warnings[0].includes('Correct the file first'), report.warnings[0]);
+});
+
+// Windows has no file name with a control character.
+test('a file name from the ledger reaches a warning without control characters', { skip: process.platform === 'win32' }, () => {
+  const { report } = namedByIntent('.git/\u001b[31m.json', '{}');
+
+  assert.ok(!report.warnings.join('\n').includes('\u001b'), JSON.stringify(report.warnings));
+});
+
+test('recovery leaves an upgrade that names a linked shared file, before the renames', () => {
+  const dir = runtime();
+  const real = shared(dir, 'kept.json', '{}');
+  fs.symlinkSync(real, path.join(dir, 's.json'));
+  for (const [folder, version] of [['e', '2.0.0'], ['e.upgrading-1-1', '1.0.0']]) {
+    materialize(seedCapDir(dir, folder, execCap('e', version)), 'hooks/run.js');
+  }
+  recordPending(dir, 'e', '1.0.0', { backupName: 'e.upgrading-1-1', sharedFiles: ['s.json'] });
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' });
+
+  assert.deepStrictEqual(report.rolledBack, []);
+  assert.strictEqual(capManifestVersion(dir, 'e'), '2.0.0');
+  assert.strictEqual(fs.readFileSync(real, 'utf8'), '{}');
+  assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent stays');
+});
+
 // ── #7875: the way out of a held upgrade, and a linked store ──
 
 for (const [name, scope] of [['global', 'global'], ['project', 'project']]) {
