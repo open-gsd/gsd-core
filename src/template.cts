@@ -281,7 +281,7 @@ function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | unde
     return;
   }
 
-  // existsSync is false for a link that leads nowhere: the write must not follow it out of the phase folder.
+  // A link that leads nowhere is not an existing file, and the command writes only a file of the phase folder.
   if (tryWithinRoot(fileName, path.join(cwd, phaseInfo.directory)) === null) {
     error(`The template file does not resolve to a file in the phase folder: ${JSON.stringify(fileName)}`, ERROR_REASON.USAGE);
     return;
