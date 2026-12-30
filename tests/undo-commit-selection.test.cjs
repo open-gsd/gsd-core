@@ -35,7 +35,35 @@ const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const {
   selectCommitsByDeclaredScope,
+  HEADER_RE,
 } = require('../gsd-core/bin/lib/undo-commit-selection.cjs');
+const { HEADER_RE: TITLE_HEADER_RE } = require('../scripts/release-notes/conventional-title.cjs');
+
+// ─── 0. PARITY — the header rule of undo and of the PR title (#7950) ───────
+
+describe('the two header rules are the same rule', () => {
+  test('the same source and flags', () => {
+    assert.equal(HEADER_RE.source, TITLE_HEADER_RE.source);
+    assert.equal(HEADER_RE.flags, TITLE_HEADER_RE.flags);
+  });
+
+  test('property: the same result on any title', () => {
+    const headerish = fc.tuple(
+      fc.constantFrom('', ' ', '[tag] ', 'Revert "'),
+      fc.constantFrom('feat', 'FIX', 'docs', 'x1', ''),
+      fc.constantFrom('', '()', '(03-01)', '(#12, core)', '(a(b)', '('),
+      fc.constantFrom('', '!', '!!'),
+      fc.constantFrom(':', ' :', ''),
+      fc.string(),
+    ).map((parts) => parts.join(''));
+
+    fc.assert(
+      fc.property(fc.oneof(headerish, fc.string()), (title) => {
+        assert.deepEqual(HEADER_RE.exec(title), TITLE_HEADER_RE.exec(title));
+      }),
+    );
+  });
+});
 
 // ─── 1. UNIT — selectCommitsByDeclaredScope ────────────────────────────────
 
