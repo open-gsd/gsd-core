@@ -546,6 +546,16 @@ describe('#7875 a target that the config names', () => {
     assert.equal(git(box.outside, ['diff', '--cached', '--name-only']), '');
   });
 
+  test('a sub_repos entry that is a .git folder is refused in each form of its name', () => {
+    const box = sandbox();
+    for (const repo of ['.git', '.GIT/modules/a', 'a/.git', 'GIT~1', 'a/git~1/b']) {
+      write(path.join(box.cwd, '.planning', 'config.json'), JSON.stringify({ planning: { sub_repos: [repo] } }));
+      const result = run(box, ['commit-to-subrepo', 'm', '--files', `${repo}/f.txt`]);
+      assert.notEqual(result.exitCode, 0, repo);
+      assert.match(result.stderr, /Sub-repo path is unsafe/, repo);
+    }
+  });
+
   test('template fill takes a plan number, not a path', () => {
     const box = sandbox();
     write(path.join(box.cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: One\n');
