@@ -154,6 +154,36 @@ function sessionPointerDir(projectId: string, create: boolean): string | null {
   return null;
 }
 
+/** The pointer file of one session, its folder made ready. Throws when the pointer cannot be written. */
+function writableSessionPointer({ sessionKey, projectId }: SessionScopedWorkstreamFile): string {
+  const filePath = path.join(sessionPointerDir(projectId, true) as string, sessionKey);
+  if (privateTemp.ownFileState(filePath) === 'other') {
+    throw new Error(`GSD cannot use ${filePath}: a session pointer must be a regular file of the current user. ` +
+      'Remove what is there.');
+  }
+  return filePath;
+}
+
+/** Why the session pointer cannot be written, or null. With no session key there is no session pointer. */
+function sessionPointerProblem(ctx: ProjectContext): string | null {
+  requireProjectContext(ctx, 'sessionPointerProblem');
+  const scoped = getSessionScopedWorkstreamFile(ctx);
+  if (!scoped) return null;
+  try {
+    writableSessionPointer(scoped);
+    return null;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+/** End the command when the session pointer cannot be written: call it before the first write of a command. */
+function assertSessionPointerWritable(ctx: ProjectContext): void {
+  requireProjectContext(ctx, 'assertSessionPointerWritable');
+  const problem = sessionPointerProblem(ctx);
+  if (problem !== null) ioModule.error(problem);
+}
+
 interface WorkstreamPointerAdapter {
   read(): string | null;
   write(name: string): void;
@@ -196,11 +226,7 @@ function createSessionScopedPointerAdapter(ctx: ProjectContext, fixedSessionKey?
     write(name: string): void {
       let filePath = '';
       try {
-        filePath = path.join(sessionPointerDir(projectId, true) as string, sessionKey);
-        if (privateTemp.ownFileState(filePath) === 'other') {
-          throw new Error(`GSD cannot use ${filePath}: a session pointer must be a regular file of the current user. ` +
-            'Remove what is there.');
-        }
+        filePath = writableSessionPointer(scoped);
       } catch (err) {
         ioModule.error((err as Error).message);
       }
@@ -569,6 +595,8 @@ export = {
   peekActiveWorkstream,
   diagnoseUnresolvedActiveWorkstream,
   setActiveWorkstream,
+  sessionPointerProblem,
+  assertSessionPointerWritable,
   clearActiveWorkstream,
   parseCliWorkstream,
   resolveActiveWorkstream,

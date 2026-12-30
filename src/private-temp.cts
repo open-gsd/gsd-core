@@ -5,12 +5,13 @@
  * A folder is used when lstat shows a real folder, the owner is the current
  * user, and users other than the owner and the group cannot write to it; its
  * mode is then 0700. Windows (and a host with no getuid) has no owner or mode
- * to check: the folder keeps its name and no check is made.
- *
+ * to check: the folder keeps its name and no check is made. A temporary
+ * directory that others can write to, with no sticky bit, is not used.
  * os.tmpdir() is resolved on each call, never once at load (#6333).
- *
- * hooks/lib/private-temp.js is the copy for hooks, which do not require the
- * compiled library; tests/private-temp.test.cjs holds both to one table.
+ * hooks/lib/private-temp.js is the copy for hooks. Both copies have
+ * privateTempDir, usePrivateDir, ownFileState and unusableFolderMessage, held
+ * to one table by tests/private-temp.test.cjs. contextTempDir and the context
+ * file functions are in the hook copy only.
  */
 
 import fs from 'node:fs';
@@ -72,7 +73,26 @@ function usePrivateDir(dir: string, { create = true }: FolderOptions = {}): bool
 
 function unusableFolderMessage(dirs: string[]): string {
   return `GSD cannot use ${dirs.join(' or ')}: a temporary folder of GSD must be a real folder of the current user ` +
-    'that other users cannot write to. Remove or rename what is there, or set TMPDIR to a folder of your own.';
+    'that other users cannot write to. Remove or rename what is there, or set TMPDIR to a folder of your own ' +
+    'on a file system that keeps file modes.';
+}
+
+/**
+ * Whether other users can replace an entry of the folder `dir`: they can write
+ * to it and it has no sticky bit. A link is judged by its target.
+ */
+function entriesCanBeReplaced(dir: string): boolean {
+  try {
+    const { mode } = fs.statSync(dir);
+    return (mode & 0o002) !== 0 && (mode & 0o1000) === 0;
+  } catch {
+    return false;
+  }
+}
+
+function unusableTmpMessage(tmp: string): string {
+  return `GSD cannot use ${tmp}: other users can write to it and it has no sticky bit. ` +
+    'Set TMPDIR to a folder of your own on a file system that keeps file modes.';
 }
 
 /**
@@ -90,31 +110,17 @@ function privateTempDir(name: string, { create = true }: FolderOptions = {}): st
     if (create) fs.mkdirSync(plain, { recursive: true });
     return plain;
   }
+  if (create) fs.mkdirSync(tmp, { recursive: true });
+  if (entriesCanBeReplaced(tmp)) {
+    if (create) throw new Error(unusableTmpMessage(tmp));
+    return null;
+  }
   const own = path.join(tmp, `${name}-${uid}`);
   if (isPrivate(own, uid)) return own;
   if (!create) return isPrivate(plain, uid) ? plain : null;
-  fs.mkdirSync(tmp, { recursive: true });
   if (usePrivateDir(plain)) return plain;
   if (usePrivateDir(own)) return own;
   throw new Error(unusableFolderMessage([plain, own]));
-}
-
-/**
- * The folder of the statusline context files: the temporary directory itself
- * when it belongs to the current user and no other user has access to it, else
- * the private `gsd` folder.
- */
-function contextTempDir({ create = true }: FolderOptions = {}): string | null {
-  const tmp = os.tmpdir();
-  const uid = currentUid();
-  if (uid === null) return tmp;
-  try {
-    const st = fs.statSync(tmp);
-    if (st.uid === uid && (st.mode & 0o077) === 0) return tmp;
-  } catch {
-    // An absent temporary directory is made below, with the folder.
-  }
-  return privateTempDir('gsd', { create });
 }
 
 /** What is at `file`: nothing, a regular file of the current user, or something else. */
@@ -129,7 +135,6 @@ function ownFileState(file: string): 'absent' | 'own' | 'other' {
 export = {
   usePrivateDir,
   privateTempDir,
-  contextTempDir,
   ownFileState,
   unusableFolderMessage,
 };

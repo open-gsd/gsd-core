@@ -313,8 +313,8 @@ const handleStdinEnd = () => {
     // (lib/private-temp.js): the temporary directory itself when only this user
     // has access to it, else its private `gsd` folder. A statusline of an
     // earlier version still writes into the temporary directory. With no folder
-    // to use, the two sentinel paths are null and their reads and writes fail
-    // silently.
+    // to use, the debounce state has no place, so the monitor gives no warning
+    // and starts nothing; PreCompact still removes the earlier file.
     const metricsName = contextFileName(sessionId);
     const earlierMetricsPath = path.join(os.tmpdir(), metricsName);
     const foundMetricsPath = findContextFile(sessionId);
@@ -446,8 +446,7 @@ const handleStdinEnd = () => {
     // ample: the statusline writes four fixed fields (`gsd-statusline.js`, ~140 bytes with a
     // UUID session id), so no legitimate bridge approaches it. A refusal throws and lands in the
     // rethrow below exactly as an unreadable or malformed bridge already did.
-    if (foundMetricsPath === null) allow(undefined);
-    useContextDir();
+    if (foundMetricsPath === null || useContextDir() === null) allow(undefined);
     let metricsRaw;
     try {
       metricsRaw = readSentinel(foundMetricsPath);

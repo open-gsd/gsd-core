@@ -1,12 +1,14 @@
 'use strict';
-// hooks/lib/private-temp.js — the hook copy of src/private-temp.cts (#7975), plus the reader and
-// the writer of the statusline context files. Hooks are standalone files staged at install, so
-// they do not require the compiled library; tests/private-temp.test.cjs holds both copies to one
-// table.
+// hooks/lib/private-temp.js — the hook copy of src/private-temp.cts (#7975). Hooks are standalone
+// files staged at install, so they do not require the compiled library. Both copies have
+// privateTempDir, usePrivateDir, ownFileState and unusableFolderMessage, and
+// tests/private-temp.test.cjs holds them to one table. contextTempDir, contextFileName,
+// findContextFile and writeContextFile are in this copy only.
 //
 // A folder is used when lstat shows a real folder, the owner is the current user, and users other
-// than the owner and the group cannot write to it; its mode is then 0700. Windows (and a host with
-// no getuid) has no owner or mode to check.
+// than the owner and the group cannot write to it; its mode is then 0700. A temporary directory
+// that others can write to, with no sticky bit, is not used. Windows (and a host with no getuid)
+// has no owner or mode to check.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -56,7 +58,23 @@ function usePrivateDir(dir, { create = true } = {}) {
 
 function unusableFolderMessage(dirs) {
   return `GSD cannot use ${dirs.join(' or ')}: a temporary folder of GSD must be a real folder of the current user ` +
-    'that other users cannot write to. Remove or rename what is there, or set TMPDIR to a folder of your own.';
+    'that other users cannot write to. Remove or rename what is there, or set TMPDIR to a folder of your own ' +
+    'on a file system that keeps file modes.';
+}
+
+/** Other users can write to `dir` and it has no sticky bit. A link is judged by its target. */
+function entriesCanBeReplaced(dir) {
+  try {
+    const { mode } = fs.statSync(dir);
+    return (mode & 0o002) !== 0 && (mode & 0o1000) === 0;
+  } catch {
+    return false;
+  }
+}
+
+function unusableTmpMessage(tmp) {
+  return `GSD cannot use ${tmp}: other users can write to it and it has no sticky bit. ` +
+    'Set TMPDIR to a folder of your own on a file system that keeps file modes.';
 }
 
 /** `<name>-<uid>` when private, else `<name>`, else `<name>-<uid>`; none: throws with `create`, else null. */
@@ -67,10 +85,14 @@ function privateTempDir(name, { create = true, tmpdir = os.tmpdir() } = {}) {
     if (create) fs.mkdirSync(plain, { recursive: true });
     return plain;
   }
+  if (create) fs.mkdirSync(tmpdir, { recursive: true });
+  if (entriesCanBeReplaced(tmpdir)) {
+    if (create) throw new Error(unusableTmpMessage(tmpdir));
+    return null;
+  }
   const own = path.join(tmpdir, `${name}-${uid}`);
   if (isPrivate(own, uid)) return own;
   if (!create) return isPrivate(plain, uid) ? plain : null;
-  fs.mkdirSync(tmpdir, { recursive: true });
   if (usePrivateDir(plain)) return plain;
   if (usePrivateDir(own)) return own;
   throw new Error(unusableFolderMessage([plain, own]));
