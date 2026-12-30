@@ -760,7 +760,7 @@ test('remove: the entry that is read under the lock is checked again', (t) => {
 test('reconcile: a linked capability folder is not rolled back, and a warning names the link', () => {
   const dir = runtime();
   const { link, kept } = linkedInto(dir, ['.gsd', 'capabilities', 'c'], ['.gsd', 'capabilities', 'c', 'keep.txt']);
-  recordPending(dir, 'c', '1.0.0', { kind: 'install' });
+  recordPending(dir, 'c', '1.0.0', { kind: 'install', backupName: null });
 
   const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
 
