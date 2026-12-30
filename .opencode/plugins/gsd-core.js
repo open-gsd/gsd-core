@@ -305,9 +305,10 @@ const HOOK_MAX_BUFFER = 8 * 1024 * 1024;
 
 // The hook result of a spawn result, for each runner. The rules, in this order: too much output
 // refuses the call, because the verdict cannot be read. A status is the answer of the hook, whatever
-// `error` says. The time limit with no status is a timeout. Any other error with no status means that
-// the hook did not run: allow, and `reportNotRun` gets the cause.
-function toHookResult(result, hookFile, reportNotRun) {
+// `error` says. With no status the hook gave no complete answer: what it printed is kept, so a block
+// stays. Unless it printed a block, the user gets one report for each hook file, also for a status 0
+// beside the time limit. `reportNotStarted` gets the cause when the program did not start.
+function toHookResult(result, hookFile, reportNotStarted) {
   const err = result.error;
   const code = err && err.code;
   if (code === "ENOBUFS") {
@@ -315,11 +316,30 @@ function toHookResult(result, hookFile, reportNotRun) {
     return { stdout: JSON.stringify({ decision: "block", reason }), exitCode: 2, timedOut: false };
   }
   const stdout = (result.stdout || "").trim();
-  const timedOut = code === "ETIMEDOUT" || result.signal === "SIGTERM";
-  if (typeof result.status === "number") return { stdout, exitCode: result.status, timedOut };
-  if (!err || code === "ETIMEDOUT") return { stdout, exitCode: 0, timedOut };
-  reportNotRun(code || err.message);
-  return { stdout: "", exitCode: 0, timedOut: false };
+  const hasStatus = typeof result.status === "number";
+  const timedOut = code === "ETIMEDOUT" || ((hasStatus || !err) && result.signal === "SIGTERM");
+  const answer = { stdout, exitCode: hasStatus ? result.status : 0, timedOut };
+  if (hasStatus && !(result.status === 0 && code === "ETIMEDOUT")) return answer;
+  if (printsBlock(stdout)) return answer;
+  // No process id: the program did not start.
+  if (err && !result.pid) reportNotStarted(code || err.message);
+  else reportNoAnswer(hookFile, code === "ETIMEDOUT" ? "the time limit" : code || `signal ${result.signal}`);
+  return answer;
+}
+
+function printsBlock(stdout) {
+  try {
+    const parsed = JSON.parse(stdout);
+    return !!parsed && parsed.decision === "block";
+  } catch {
+    return false;
+  }
+}
+
+function reportNoAnswer(hookFile, cause) {
+  if (warnedHooksNotRun.has(hookFile)) return;
+  warnedHooksNotRun.add(hookFile);
+  console.error(`[gsd-core] hook ${hookFile} gave no answer (${cause}) — its check did not run.`);
 }
 
 function runHook(hookFile, payload, opts = {}) {
@@ -866,6 +886,8 @@ const GsdCorePlugin = async ({ directory } = {}) => {
       if (["Read", "Grep", "Bash"].includes(claudeTool)) {
         const r = runHook("gsd-secret-read-guard.js", prePayload());
         handleHookResult(r, output);
+        // A guard stopped at its time limit did not finish the check. As on Pi, this one refuses.
+        if (r.timedOut) throw new Error("gsd-secret-read-guard.js timed out, so the call is refused.");
       }
       // >>> gsd:opencode-parity
       // 7. gsd-validate-commit.sh — Conventional Commits gate (opt-in: hooks.community)
