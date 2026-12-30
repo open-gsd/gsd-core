@@ -225,7 +225,7 @@ describe('template fill --plan value', () => {
   });
 
   test('refuses each value that is not a plan number, for each type', () => {
-    const values = ['..', '../x', 'a\\b', path.join(tmpDir, 'x'), ' 1', '1 ', 'abc', '1\n', '01_x', '-1', '03-02', '03-02A', '3-02', '02-20'];
+    const values = ['..', '../x', 'a\\b', path.join(tmpDir, 'x'), ' 1', '1 ', 'abc', '1\n', '01_x', '-1', '03-02', '03-02A', '3-02', '02-20', '02.1-01'];
     for (const type of ['summary', 'plan', 'verification']) {
       for (const value of values) assertRefused(type, value);
     }

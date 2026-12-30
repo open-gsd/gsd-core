@@ -737,9 +737,9 @@ describe('validatePlanNumber', () => {
   // A value that is a full plan id and nothing else (`03-02`) is not a plan number.
   const VALID_SLUG_FORMS = [
     '02-hardening', '02-2fa', '02-api-2024', '02-2024-report', '02-123', '02-3d', '02-3d-viewer', '02-10x-speedup',
-    '02-2-factor-auth', '02-20-items', '03-02-hardening', '3-2', '03-2A',
+    '02-2-factor-auth', '02-20-items', '03-02-hardening', '3-2', '03-2A', '02.1-hardening', '02.1-01-items',
   ];
-  const PLAN_ID_FORMS = ['03-02', '03-02A', '3-02', '02-20', '12A-02b'];
+  const PLAN_ID_FORMS = ['03-02', '03-02A', '3-02', '02-20', '12A-02b', '02.1-01', '2.1-01A'];
 
   test('refuses a value that is a full plan id and nothing else', () => {
     for (const value of VALID_SLUG_FORMS) assert.equal(validatePlanNumber(value).valid, true, value);
