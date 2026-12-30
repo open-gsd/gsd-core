@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { platformEnsureDir } from './shell-command-projection.cjs';
+import { assertWriteAllowed, isGuardedSettingsFile } from './write-target.cjs';
 import crypto from 'node:crypto';
 import { tryWithinRootLexical } from './security.cjs';
 
@@ -831,13 +832,17 @@ function applyCapabilitySharedEdits(args: {
  * Surgically remove a capability's owned entries (those stamped CAP_MARKER === capId) from each
  * recorded shared-config file, leaving everything else — including user hand-edits — untouched.
  * Idempotent: tolerates a missing/unparseable file or already-removed entries.
+ *
+ * `gsd_run` changes no runtime settings file (#7875). With `probe`, nothing is written and a call that
+ * would change one ends with that refusal; without it, such a change throws.
  */
 function stripCapabilitySharedEdits(args: {
   runtimeDir: string;
   capId: string;
   sharedEdits: Array<{ file: string; marker: string }>;
+  probe?: boolean;
 }): number {
-  const { runtimeDir, capId, sharedEdits } = args;
+  const { runtimeDir, capId, sharedEdits, probe } = args;
   let stripped = 0;
   for (const edit of sharedEdits) {
     const relFile = edit && typeof edit.file === 'string' ? edit.file : '';
@@ -880,7 +885,12 @@ function stripCapabilitySharedEdits(args: {
       if (Object.keys(mo).length === 0) delete settings['mcpServers'];
     }
 
-    if (changed) writeJsonFileAtomic(file, settings);
+    if (!changed) continue;
+    if (isGuardedSettingsFile(file)) {
+      if (probe) assertWriteAllowed('never', file, runtimeDir);
+      throw new Error(`gsd_run changes no settings file: ${file}. Use gsd_exec for this removal.`);
+    }
+    if (!probe) writeJsonFileAtomic(file, settings);
   }
   return stripped;
 }
@@ -1482,10 +1492,34 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
   // .gsd/capabilities and a .lock file; doing it before detecting corruption pollutes the scope
   // (and takes a lock) on a ledger we will refuse anyway. A strict read takes no lock and creates
   // no directory, so on a corrupt/IO-error ledger we return blocked with NO lock and NO dir created.
+  let recorded: LedgerFile | null;
   try {
-    ledgerMod.readLedgerStrict(runtimeDir);
+    recorded = ledgerMod.readLedgerStrict(runtimeDir);
   } catch (err) {
     return { status: 'blocked', id, blockReasons: [(err as Error).message] };
+  }
+  // #7875: both refusals come before the lock, so that a refused call changes nothing.
+  if (recorded && Object.prototype.hasOwnProperty.call(recorded.entries, id)) {
+    const { files, sharedEdits } = recorded.entries[id];
+    // The ledger of a project is a file of the repository. A removal deletes only what is below the
+    // folder of the capability itself, which is what an install records.
+    const own = path.resolve(capDir(runtimeDir, id));
+    const foreign = (Array.isArray(files) ? files : []).filter((f) => {
+      if (typeof f !== 'string') return false;
+      const below = path.relative(own, path.resolve(runtimeDir, f));
+      return below === '..' || below.startsWith(`..${path.sep}`) || path.isAbsolute(below);
+    });
+    if (path.dirname(own) !== path.resolve(capabilitiesRoot(runtimeDir)) || foreign.length > 0) {
+      return {
+        status: 'blocked',
+        id,
+        blockReasons: [
+          `the ledger entry names a place outside ${own}: ${foreign.join(', ') || id}. Nothing was removed.`,
+        ],
+      };
+    }
+    // Under `gsd_run`, a removal that would change a runtime settings file ends here.
+    stripCapabilitySharedEdits({ runtimeDir, capId: id, sharedEdits: Array.isArray(sharedEdits) ? sharedEdits : [], probe: true });
   }
   const lock = acquireLock(runtimeDir);
   try {

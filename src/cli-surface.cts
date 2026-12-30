@@ -1444,6 +1444,9 @@ const INSTRUCTION_OUTPUT = [flagTarget('markdown', 'project', 'output')];
 const WRITE_TARGETS: Record<string, WriteTargetSpec[]> = {
   'capability.disable': CAPABILITY_CONFIG_DIR,
   'capability.enable': CAPABILITY_CONFIG_DIR,
+  // It names no place, but `gsd_run` refuses a removal that changes a settings file: the empty list
+  // lets `gsd_exec` run the verb.
+  'capability.remove': [],
   'capability.set': CAPABILITY_CONFIG_DIR,
   'commit-docs-guard.disable': NEVER,
   'commit-docs-guard.enable': NEVER,
