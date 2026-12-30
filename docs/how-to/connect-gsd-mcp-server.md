@@ -120,8 +120,18 @@ A `gsd_invoke_command` call can name the project folder with `--project-dir` in
 command uses that folder. Give the flag one time, before a bare `--`. A
 relative path starts at `cwd`.
 
-The tool does not run the commands that need `gsd_exec`, such as
-`run-with-timeout`.
+`gsd_invoke_command` runs each command as `gsd_run` does. Thus it does not run
+the commands that need `gsd_exec`, such as `run-with-timeout`. For a write to
+the store, the rules of `gsd_run` also apply, and the setting does not change
+them:
+
+- The store must hold `PROJECT.md`, `STATE.md` or `ROADMAP.md`. To start an empty
+  store, write the first file with `gsd_write_state`.
+- Git must not track the `.planning` link in the project.
+- Git must answer when the project is in a git repository.
+
+[Where `gsd_run` writes](../explanation/security-model.md#where-gsd_run-writes)
+gives the full rules. They do not apply to `gsd_write_state`.
 
 Without the setting, each of the three tools returns a tool error that names
 the variable. The `gsd-tools` command line does not read the variable. A
@@ -235,13 +245,12 @@ An unknown prompt name returns a JSON-RPC error. `prompts/get` accepts an
 `arguments` object but ignores it — no shipped command template takes
 injected arguments today.
 
-### Composed vs. verbatim content
+### Composed and verbatim content
 
-Workflow resources (`gsd://workflows/…`) are served **composed** — with
-`<!-- gsd:section -->` markers stripped — exactly as the installed file tree
-gets them, while reference and command content is served **verbatim**, because
-some reference and command docs use that marker syntax as a documented example
-rather than a real marker.
+The server gives workflow resources (`gsd://workflows/…`) in **composed** form.
+That is, without the `<!-- gsd:section -->` markers, exactly as the installed
+files have them. It gives reference and command content **verbatim**, because
+some of those documents use the marker syntax as an example.
 
 ### The catalog of the installed server
 
