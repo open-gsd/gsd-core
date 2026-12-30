@@ -487,6 +487,16 @@ describe('#7875 a written path with short names of Windows is no linked path', (
     assert.equal(written(env, '.planning\\a.md', { entry: true }), 'link');
   });
 
+  test('a folder that only the long form moves out of the project is refused', () => {
+    // As with a volume that is mounted on a folder: no link is on the path.
+    const env = envAt(SHORT);
+    const mounted = { ...env, resolve: (file) => env.resolve(file).replace(/^.*\\proj\\data(?=\\|$)/, 'E:\\') };
+    for (const entry of [false, true]) {
+      assert.equal(written(mounted, 'data\\sub\\a.md', { entry }), 'outside', `entry ${entry}`);
+      assert.equal(written(mounted, 'docs\\a.md', { entry }), null, `control, entry ${entry}`);
+    }
+  });
+
   test('an entry with a short name behind a linked folder is judged by its long name', () => {
     const env = envAt(SHORT, [['cfg', '.claude']]);
     assert.equal(written(env, 'cfg\\SETTIN~1.JSO', { entry: true }), 'settings_file');
