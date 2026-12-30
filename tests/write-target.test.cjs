@@ -183,7 +183,8 @@ describe('#7875 decideWriteTarget', () => {
   });
 
   test('a configuration folder above the root of the project is none', () => {
-    check(envOf(path.posix, '/w/.github/proj', '/home/u', '/var/tmp/s'), [
+    // With a `.git` entry the checkout is the root itself.
+    check(envOf(path.posix, '/w/.github/proj', '/home/u', '/var/tmp/s', { hasGitEntry: () => true }), [
       ['markdown', 'notes.md', 'ok'],
       ['markdown', '.github/notes.md', 'outside'],
     ]);
@@ -255,6 +256,7 @@ describe('#7875 decideWriteTarget', () => {
     ['/w/.codex', true, 'outside'],
     ['/w/.claude/proj', false, 'outside'],
     ['/w/.claude/proj', true, 'ok'],
+    ['/w/.github/proj', false, 'outside'],
     ['/w/.github', true, 'ok'],
     ['/w/proj/.claude/worktrees/x', false, 'ok'],
     ['/w/proj/.claude/worktrees/x', true, 'ok'],
