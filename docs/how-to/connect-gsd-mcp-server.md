@@ -203,8 +203,8 @@ rather than a real marker.
 ## If something does not work
 
 - **`gsd_invoke_command` says that the project folder of the MCP server is not
-  known** — git did not answer or gave an error, and the server is in a linked
-  worktree. Make sure that git is installed and that the server can find it on
+  known** — the server is in a linked worktree. There, git did not answer or it
+  gave an error. Make sure that git is installed and that the server can find it on
   `PATH`. Also run `git status` in that folder, which must succeed. Then try
   again.
 - **`gsd_invoke_command` says that a call must not give `--cwd` or
@@ -228,9 +228,10 @@ rather than a real marker.
 - **A tool says that "The .planning entry of this project does not resolve to a
   folder"** — `.planning` is a link that the server cannot follow. Make sure
   that the folder is there and that the server can read it.
-- **The host lists no GSD tools** — confirm the server starts in isolation:
-  `npx -y -p @opengsd/gsd-core gsd-mcp-server` then send an `initialize` request on
-  stdin; it writes a `protocolVersion` response and exits on EOF.
+- **The host lists no GSD tools** — confirm that the server starts alone. Run
+  `npx -y -p @opengsd/gsd-core gsd-mcp-server`. Then send an `initialize`
+  request on stdin. The server writes a `protocolVersion` response and exits on
+  EOF.
 - **You manage multiple projects** — register one `gsd` entry per project with a
   distinct name and `cwd`; the server is stateless across projects.
 
