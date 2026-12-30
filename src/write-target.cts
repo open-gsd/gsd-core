@@ -651,9 +651,11 @@ function linkOutOfRoots(lexical: string, env: WriteTargetEnv): RefusalReason | n
   const followed = env.follow(lexical);
   const resolved = env.resolve(lexical);
   if (followed === null || resolved === null) return 'link';
-  // A path without a link is where the caller asked, and the verb's own check covers that.
-  if (same(followed, lexical)) return null;
-  return protectedReason(resolved, env) ?? (roots.some((root) => within(resolved, root))
+  const inRoot = roots.some((root) => within(resolved, root));
+  // A path without a link is where the caller asked, and the verb's own check covers that. A volume
+  // that is mounted on a folder is no link, and only the long form shows it.
+  if (inRoot && same(followed, lexical)) return null;
+  return protectedReason(resolved, env) ?? (inRoot
     || isTemp(resolved, env) || isPlanning(resolved, env) ? null
     : storeRefusal(resolved, env) ?? 'outside');
 }
