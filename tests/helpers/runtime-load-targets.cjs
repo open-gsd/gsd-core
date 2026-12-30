@@ -11,57 +11,56 @@
  */
 
 const path = require('node:path');
-const ts = require('typescript');
+const { parseModule, walk } = require('./require-reader.cjs');
 
-const isStringLiteral = (node) => ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+const isFunction = (node) => node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression'
+  || node.type === 'ArrowFunctionExpression';
+
+/** The text of a literal that has no substitution, else null. */
+function literalText(node) {
+  if (node.type === 'Literal') return typeof node.value === 'string' ? node.value : null;
+  return node.type === 'TemplateLiteral' && node.expressions.length === 0 ? node.quasis[0].value.cooked : null;
+}
 
 /** The name the TypeScript compiler gives an import of `path`. */
-const isCompiledPathName = (node) => ts.isIdentifier(node) && /^(?:node_)?path_\d+$/.test(node.text);
+const isCompiledPathName = (node) => node.type === 'Identifier' && /^(?:node_)?path_\d+$/.test(node.name);
+
+const isMember = (node) => node.type === 'MemberExpression' && !node.computed;
 
 /** `path`, or a compiled default, namespace or named import of it. */
-const isPathModule = (node) => (ts.isIdentifier(node)
-  ? node.text === 'path' || isCompiledPathName(node)
-  : ts.isPropertyAccessExpression(node) && node.name.text === 'default' && isCompiledPathName(node.expression));
+const isPathModule = (node) => (node.type === 'Identifier'
+  ? node.name === 'path' || isCompiledPathName(node)
+  : isMember(node) && node.property.name === 'default' && isCompiledPathName(node.object));
 
 /** 'join' or 'resolve' when the node calls that function of `path`, else null. */
 function pathMethod(node) {
-  if (!ts.isCallExpression(node)) return null;
-  let callee = node.expression;
-  while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
+  if (node.type !== 'CallExpression') return null;
+  let { callee } = node;
   // A compiled named import is called as `(0, node_path_1.join)(…)`.
-  if (ts.isBinaryExpression(callee) && callee.operatorToken.kind === ts.SyntaxKind.CommaToken) callee = callee.right;
-  if (!ts.isPropertyAccessExpression(callee) || !isPathModule(callee.expression)) return null;
-  return callee.name.text === 'join' || callee.name.text === 'resolve' ? callee.name.text : null;
+  if (callee.type === 'SequenceExpression') callee = callee.expressions[callee.expressions.length - 1];
+  if (!isMember(callee) || !isPathModule(callee.object)) return null;
+  const { name } = callee.property;
+  return name === 'join' || name === 'resolve' ? name : null;
 }
 
-function walk(node, visit) {
-  visit(node);
-  ts.forEachChild(node, (child) => walk(child, visit));
+/** The identifier a parameter declares, or null for a pattern. */
+function parameterName(parameter) {
+  const declared = parameter.type === 'AssignmentPattern' ? parameter.left
+    : parameter.type === 'RestElement' ? parameter.argument : parameter;
+  return declared.type === 'Identifier' ? declared.name : null;
 }
 
-/** The name a function can be called by: its own, or that of the variable it initializes. */
-function functionName(node) {
-  if (node.name && ts.isIdentifier(node.name)) return node.name.text;
-  const { parent } = node;
-  return ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) ? parent.name.text : null;
-}
-
-/** The function and position that declare an identifier as a parameter, or null. */
-function parameterOf(identifier) {
-  for (let node = identifier.parent; node; node = node.parent) {
-    if (!ts.isFunctionLike(node)) continue;
-    const index = node.parameters.findIndex((p) => ts.isIdentifier(p.name) && p.name.text === identifier.text);
-    if (index !== -1) return { fn: node, index };
+/** True when the identifier in this place names a value, and is not a member or a declared name. */
+function isReference(parent, field, grandparent) {
+  if (!parent) return true;
+  if (parent.type === 'MemberExpression') return field === 'object' || parent.computed;
+  if (parent.type === 'Property') {
+    if (grandparent && grandparent.type === 'ObjectPattern') return false;
+    return field === 'value' || parent.computed;
   }
-  return null;
-}
-
-/** True when the identifier names a value here, and is not a member or a declared name. */
-function isReference(identifier) {
-  const { parent } = identifier;
-  if (ts.isPropertyAccessExpression(parent)) return parent.expression === identifier;
-  return !((ts.isPropertyAssignment(parent) || ts.isFunctionLike(parent) || ts.isVariableDeclaration(parent)
-    || ts.isParameter(parent) || ts.isBindingElement(parent)) && parent.name === identifier);
+  if (field === 'params' || field === 'id') return false;
+  if (parent.type === 'MethodDefinition') return field !== 'key' || parent.computed;
+  return !(isFunction(grandparent ?? parent) && field === 'left' && parent.type === 'AssignmentPattern');
 }
 
 /**
@@ -70,33 +69,55 @@ function isReference(identifier) {
  * @returns {{targets: {target: string, line: number}[], unresolved: {expression: string, line: number}[]}}
  */
 function collectLoadTargets(text, file) {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const tree = parseModule(text);
+  if (tree === null) throw new Error(`collectLoadTargets: ${file} did not parse as script or module`);
   const dir = path.dirname(file);
   const bindings = new Map();
   const requireNames = new Set(['require']);
   const calls = [];
   const references = [];
+  const places = new Map();
 
-  walk(source, (node) => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) calls.push(node);
-    if (ts.isIdentifier(node) && isReference(node)) references.push(node);
-    if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
-    if (ts.isIdentifier(node.initializer) && node.initializer.text === 'require') requireNames.add(node.name.text);
+  walk(tree, (node, parent, field) => {
+    places.set(node, { parent, field });
+    if (node.type === 'CallExpression' && node.callee.type === 'Identifier') calls.push(node);
+    if (node.type === 'Identifier' && isReference(parent, field, places.get(parent)?.parent)) references.push(node);
+    if (node.type !== 'VariableDeclarator' || node.id.type !== 'Identifier' || !node.init) return;
+    if (node.init.type === 'Identifier' && node.init.name === 'require') requireNames.add(node.id.name);
     // A name declared twice has no single value.
-    bindings.set(node.name.text, bindings.has(node.name.text) ? null : node.initializer);
+    bindings.set(node.id.name, bindings.has(node.id.name) ? null : node.init);
   });
+
+  /** The name a function can be called by: its own, or that of what it initializes. */
+  function functionName(fn) {
+    if (fn.id) return fn.id.name;
+    const { parent } = places.get(fn);
+    if (parent.type === 'VariableDeclarator') return parent.id.type === 'Identifier' ? parent.id.name : null;
+    const isMethod = parent.type === 'MethodDefinition' || (parent.type === 'Property' && parent.method);
+    return isMethod && parent.key.type === 'Identifier' ? parent.key.name : null;
+  }
+
+  /** The function and position that declare an identifier as a parameter, or null. */
+  function parameterOf(identifier) {
+    for (let node = places.get(identifier).parent; node; node = places.get(node).parent) {
+      if (!isFunction(node)) continue;
+      const index = node.params.findIndex((p) => parameterName(p) === identifier.name);
+      if (index !== -1) return { fn: node, index };
+    }
+    return null;
+  }
 
   /** Wrapper name to the position of the parameter it loads. */
   const wrappers = new Map();
   /** The argument a call loads: null when it is no load, undefined when the call leaves it out. */
   const loadedArgument = (call) => {
-    const name = call.expression.text;
+    const { name } = call.callee;
     if (requireNames.has(name)) return call.arguments.length === 1 ? call.arguments[0] : null;
     return wrappers.has(name) ? call.arguments[wrappers.get(name)] : null;
   };
   /** The wrapper that an argument is the loaded parameter of, or null. */
   const forwardedBy = (argument) => {
-    const declared = argument && ts.isIdentifier(argument) ? parameterOf(argument) : null;
+    const declared = argument && argument.type === 'Identifier' ? parameterOf(argument) : null;
     const name = declared && functionName(declared.fn);
     return name ? { name, index: declared.index } : null;
   };
@@ -112,13 +133,14 @@ function collectLoadTargets(text, file) {
 
   /** The string an expression stands for, or null when the text does not fix it. */
   function evaluate(node, seen = new Set()) {
-    if (isStringLiteral(node)) return node.text;
-    if (ts.isIdentifier(node)) {
-      if (node.text === '__dirname') return dir;
+    const literal = literalText(node);
+    if (literal !== null) return literal;
+    if (node.type === 'Identifier') {
+      if (node.name === '__dirname') return dir;
       if (parameterOf(node)) return null;
-      const initializer = bindings.get(node.text);
-      if (!initializer || seen.has(node.text)) return null;
-      return evaluate(initializer, new Set([...seen, node.text]));
+      const initializer = bindings.get(node.name);
+      if (!initializer || seen.has(node.name)) return null;
+      return evaluate(initializer, new Set([...seen, node.name]));
     }
     const method = pathMethod(node);
     if (!method) return null;
@@ -129,7 +151,7 @@ function collectLoadTargets(text, file) {
     return path[method](...parts);
   }
 
-  const lineOf = (node) => source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+  const lineOf = (node) => node.loc.start.line;
   const targets = [];
   const unresolved = [];
   for (const call of calls) {
@@ -138,7 +160,7 @@ function collectLoadTargets(text, file) {
     const line = lineOf(call);
     const value = argument ? evaluate(argument) : null;
     if (value === null) {
-      unresolved.push({ expression: argument ? argument.getText() : '', line });
+      unresolved.push({ expression: argument ? text.slice(...argument.range) : '', line });
     } else if (path.isAbsolute(value)) {
       targets.push({ target: value, line });
     } else if (value.startsWith('.')) {
@@ -148,8 +170,8 @@ function collectLoadTargets(text, file) {
 
   // The loads of a wrapper are read at its calls, so it must be called, and only called.
   for (const name of wrappers.keys()) {
-    const uses = references.filter((node) => node.text === name);
-    const isCallee = (node) => ts.isCallExpression(node.parent) && node.parent.expression === node;
+    const uses = references.filter((node) => node.name === name);
+    const isCallee = (node) => places.get(node).parent.type === 'CallExpression' && places.get(node).field === 'callee';
     const other = uses.find((node) => !isCallee(node));
     if (other || uses.length === 0) unresolved.push({ expression: name, line: other ? lineOf(other) : 1 });
   }
