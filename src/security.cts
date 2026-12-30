@@ -723,8 +723,8 @@ export function safeJsonParse(text: unknown, opts: { maxLength?: number; label?:
 // The number part of a phase number and of a plan number: digits, an optional letter, optional decimal parts.
 const NUMBER_PART_SOURCE = String.raw`\d{1,4}[A-Za-z]?(?:\.\d{1,3})*`;
 const PHASE_NUMBER_RE = new RegExp(`^${NUMBER_PART_SOURCE}$`);
-// The first slug part does not have the form of a plan number as `extractCanonicalPlanId` reads it (one or two
-// digits and an optional letter), so a full plan id (`03-02`) is not a plan number (#7951).
+// The first slug part is not one that `extractCanonicalPlanId` reads as a plan number (`02`, `02A`, `2A`), and not
+// one bare digit, so a full plan id (`03-02`, `3-2`) is not a plan number (#7951).
 const PLAN_NUMBER_RE = new RegExp(String.raw`^${NUMBER_PART_SOURCE}(?:-(?!\d{1,2}[A-Za-z]?(?:-|$))[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)?$`);
 
 /**
