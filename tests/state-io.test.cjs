@@ -188,6 +188,22 @@ test('filesystem stateIO with a root: an absolute path inside the root still rea
   assert.strictEqual(fs.readFileSync(file, 'utf-8'), '# State\n');
 });
 
+test('filesystem stateIO: a failed write of a file other than STATE.md names no absolute path (#7949)', (t) => {
+  const dir = fs.realpathSync(createTempDir('state-io-7949-write-'));
+  t.after(() => cleanup(dir));
+  const file = path.join(dir, 'notes.md');
+  const realWrite = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', function (target, ...rest) {
+    if (target === file) throw Object.assign(new Error(`EACCES: permission denied, open '${target}'`), { code: 'EACCES' });
+    return realWrite.call(this, target, ...rest);
+  });
+
+  assert.throws(
+    () => createStateIO({ io: 'filesystem' }, { root: dir }).write(file, 'x\n'),
+    (err) => err.code === 'EACCES' && err.message.includes('notes.md') && !err.message.includes(dir),
+  );
+});
+
 // #5120 (epic #4629, ADR-4629 guard roster "No raw STATE.md write outside the
 // seam"): the filesystem adapter wrote STATE.md with a raw fs.writeFileSync,
 // outside the STATE.md lock, so a host writing through MCP `gsd_write_state`

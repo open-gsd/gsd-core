@@ -652,7 +652,7 @@ test('a command is refused when git does not answer and no project folder is fou
     const res = setStored({ cwd: worktree, planningStore });
     const text = res.content[0].text;
     assert.strictEqual(res.isError, true, text);
-    assert.match(text, /The project folder of the MCP server is not known, because git did not answer\./);
+    assert.match(text, FOLDER_UNKNOWN_RE);
     assert.ok(!text.includes(base) && !text.includes(repo) && !text.includes(path.sep), text);
   }
   assert.strictEqual(fs.readFileSync(path.join(store, 'config.json'), 'utf-8'), STORE_CONFIG);
@@ -667,6 +667,138 @@ test('a folder that is in no git repository works with no git on PATH (#7949)', 
   withoutGit(t);
   const res = toolCall('gsd_invoke_command', { family: 'current-timestamp' }, { cwd: project });
   assert.notStrictEqual(res.isError, true, res.content[0].text);
+});
+
+const FOLDER_UNKNOWN_RE = /The project folder of the MCP server is not known, because git did not answer or gave an error\./;
+
+/**
+ * Makes git fail in the server process in one of the ways that `resolveProjectContext` reports as degraded. The
+ * ceiling makes the filesystem reader leave the layout to git.
+ */
+function failGit(t, reason, ceiling) {
+  const saved = process.env.GIT_CEILING_DIRECTORIES;
+  process.env.GIT_CEILING_DIRECTORIES = ceiling;
+  t.after(() => {
+    if (saved === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
+    else process.env.GIT_CEILING_DIRECTORIES = saved;
+  });
+  const spawnError = (code) => ({ error: Object.assign(new Error(code), { code }), status: null, stdout: '', stderr: '' });
+  const answers = {
+    git_timed_out: () => spawnError('ETIMEDOUT'),
+    git_unavailable: () => spawnError('ENOENT'),
+    git_error: () => ({ status: 128, stdout: '', stderr: 'fatal: detected dubious ownership in repository' }),
+    worktree_list_failed: (args) => (args[0] === 'worktree' ? { status: 1, stdout: '', stderr: 'fatal: no list' } : null),
+  };
+  const real = childProcess.spawnSync;
+  return t.mock.method(childProcess, 'spawnSync', function (file, args, options) {
+    const answer = file === 'git' ? answers[reason](args) : null;
+    return answer ?? real.call(this, file, args, options);
+  });
+}
+
+const timestamp = (cwd) => toolCall('gsd_invoke_command', { family: 'current-timestamp' }, { cwd });
+
+/** A linked worktree of the project, with a subfolder, and links to that subfolder and to the main checkout. */
+function makeWorktreeProject(t) {
+  const made = makeGitProject(t);
+  const worktree = path.join(made.base, 'worktree');
+  gitOrThrow(['worktree', 'add', '--detach', worktree], { cwd: made.repo });
+  const worktreeSub = path.join(worktree, 'inner');
+  fs.mkdirSync(worktreeSub);
+  const viaLink = path.join(made.base, 'via-link');
+  fs.symlinkSync(worktreeSub, viaLink, 'junction');
+  return { ...made, worktree, worktreeSub, viaLink };
+}
+
+for (const reason of ['git_timed_out', 'git_unavailable', 'git_error']) {
+  test(`with ${reason}, a command is refused below a .git file and goes on below a .git folder or none (#7949)`, (t) => {
+    const { base, repo, sub, worktree, worktreeSub, viaLink } = makeWorktreeProject(t);
+    const plain = path.join(base, 'plain', 'inner');
+    fs.mkdirSync(plain, { recursive: true });
+    failGit(t, reason, base);
+    for (const cwd of [worktree, worktreeSub, viaLink]) {
+      const res = timestamp(cwd);
+      assert.strictEqual(res.isError, true, `${cwd}: ${res.content[0].text}`);
+      assert.match(res.content[0].text, FOLDER_UNKNOWN_RE);
+    }
+    for (const cwd of [repo, sub, plain]) {
+      const res = timestamp(cwd);
+      assert.notStrictEqual(res.isError, true, `${cwd}: ${res.content[0].text}`);
+    }
+  });
+}
+
+test('with worktree_list_failed, a command is refused in a linked worktree and in its subfolder (#7949)', (t) => {
+  const { base, repo, worktree, worktreeSub, viaLink } = makeWorktreeProject(t);
+  failGit(t, 'worktree_list_failed', base);
+  for (const cwd of [worktree, worktreeSub, viaLink]) {
+    const res = timestamp(cwd);
+    assert.strictEqual(res.isError, true, `${cwd}: ${res.content[0].text}`);
+    assert.match(res.content[0].text, FOLDER_UNKNOWN_RE);
+  }
+  // A main checkout is not listed, so git cannot fail in this way there.
+  assert.notStrictEqual(timestamp(repo).isError, true);
+});
+
+test('with a git error, a .git that cannot be read refuses the command (#7949)', (t) => {
+  const { base, repo, sub } = makeGitProject(t);
+  failGit(t, 'git_error', base);
+  const dotGit = path.join(fs.realpathSync.native(repo), '.git');
+  const real = fs.lstatSync;
+  t.mock.method(fs, 'lstatSync', function (target, ...rest) {
+    if (target === dotGit) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return real.call(this, target, ...rest);
+  });
+  const res = timestamp(sub);
+  assert.strictEqual(res.isError, true, res.content[0].text);
+  assert.match(res.content[0].text, FOLDER_UNKNOWN_RE);
+});
+
+test('with a git error, a .git folder that git passes over does not hide the .git file above it (#7949)', (t) => {
+  const { base, worktreeSub } = makeWorktreeProject(t);
+  fs.mkdirSync(path.join(worktreeSub, '.git'));
+  failGit(t, 'git_error', base);
+  const res = timestamp(worktreeSub);
+  assert.strictEqual(res.isError, true, res.content[0].text);
+  assert.match(res.content[0].text, FOLDER_UNKNOWN_RE);
+});
+
+// ─── gsd_invoke_command does not take a project folder from the client (#7949) ──
+
+const FLAG_REFUSED_RE = /A call must not give --cwd or --project-dir\. The MCP server uses its own project folder\./;
+
+test('a call that names a project folder is refused, in each form and place (#7949)', (t) => {
+  for (const link of [true, false]) {
+    const { base, project, store } = makeLinkedStore(t, { link });
+    const forms = [['--cwd', base], [`--cwd=${base}`], ['--project-dir', base], [`--project-dir=${base}`]];
+    for (const [flag, ...value] of forms) {
+      const calls = [
+        { family: flag, args: value },
+        { family: 'query', subcommand: flag, args: value },
+        { family: 'query', subcommand: 'config-set', args: ['workflow.research', 'true', flag, ...value] },
+        // The process gets each element as text, so a list that holds the flag is the flag.
+        { family: 'query', subcommand: 'config-set', args: ['workflow.research', 'true', [flag], ...value] },
+      ];
+      for (const call of calls) {
+        for (const planningStore of [undefined, store]) {
+          const res = toolCall('gsd_invoke_command', call, { cwd: project, planningStore });
+          const text = res.content[0].text;
+          assert.strictEqual(res.isError, true, `${JSON.stringify(call)}: ${text}`);
+          assert.match(text, FLAG_REFUSED_RE);
+          assert.ok(!text.includes(base), text);
+        }
+      }
+    }
+    assert.strictEqual(fs.readFileSync(path.join(store, 'config.json'), 'utf-8'), STORE_CONFIG);
+  }
+});
+
+test('a value that only contains a flag name is passed to the command (#7949)', (t) => {
+  const { project } = makeLinkedStore(t, { link: false });
+  for (const value of ['x--cwd', '--cwd-target', 'x--project-dir', '--project-directory=x', 7]) {
+    const res = toolCall('gsd_invoke_command', { family: 'current-timestamp', args: [value] }, { cwd: project });
+    assert.doesNotMatch(res.content[0].text, FLAG_REFUSED_RE);
+  }
 });
 
 test('a refusal of a linked planning store shows no path of the machine (#7949)', (t) => {
