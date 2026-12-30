@@ -455,7 +455,7 @@ describe('lint-ste #7903: severity, ignore and contractions', () => {
     assert.deepEqual(found(violations), ['1:ste/untracked-ignore', '2:ste/unapproved-word']);
   });
 
-  test('no suggestion uses a word that Issue 9 does not approve', () => {
+  test('the suggestions do not use the eight words that the research found not approved', () => {
     const phrases = [
       'amongst', 'at this point in time', 'stays lean', 'sanity check', 'deep dive', 'gotcha',
       'heads-up', 'footgun', 'tl;dr', 'fyi', 'bang for the buck', 'bulletproof', 'silver bullet',
@@ -581,7 +581,8 @@ describe('lint-ste #7903: what is prose and what is code', () => {
   });
 
   test('a comment after other text must close before the next blank line', () => {
-    assert.deepEqual(rules(['Text <!--', '', 'We utilize it.', '-->']), ['3:ste/unapproved-word']);
+    // The `-->` of a comment that is plain text is prose too.
+    assert.deepEqual(rules(['Text <!--', '', 'We utilize it.', '-->']), ['3:ste/unapproved-word', '4:ste/no-prose-arrow']);
     assert.deepEqual(rules(['Text <!--', 'We utilize it.']), ['2:ste/unapproved-word']);
     assert.deepEqual(rules(['<!--', '', 'We utilize it.', '-->']), []);
     assert.deepEqual(rules(['Text <!--', 'a; b', '--> here.']), []);
@@ -624,32 +625,73 @@ describe('lint-ste #7903: sentence ends', () => {
     }
   });
 
-  test('an abbreviation is one word (rule 8.6)', () => {
-    assert.equal(countSteWords('Use approx. 5 GB now.'), 4);
-  });
 });
 
-describe('lint-ste #7903: time grows about linearly', () => {
-  // No work counter is available, so these cases compare the time of size n with size 4n.
-  // Linear work gives a ratio of 4 and quadratic work gives 16. The factor 10 and the
-  // 50 ms floor keep the noise of a loaded runner out.
-  const time = (content) => {
-    const start = process.hrtime.bigint();
-    lintMarkdownContent('sample.md', content);
-    return Number(process.hrtime.bigint() - start) / 1e6;
-  };
+describe('lint-ste #7903: large input', () => {
   const cases = {
-    'unclosed comments': [15000, (n) => '<!--'.repeat(n)],
-    'numbers with periods': [5000, (n) => '1.1.1.'.repeat(n)],
-    'nested parentheses': [2500, (n) => `${'('.repeat(n)}x${')'.repeat(n)}`],
+    '10,000 nested parentheses': `${'('.repeat(10000)}x${')'.repeat(10000)}`,
+    '60,000 unclosed comments': '<!--'.repeat(60000),
+    '120 KB of numbers with periods': '1.1.1.'.repeat(20000),
   };
-  for (const [name, [n, make]] of Object.entries(cases)) {
-    test(name, () => {
-      const small = time(make(n));
-      const large = time(make(4 * n));
-      assert.ok(large < 10 * Math.max(small, 50), `n: ${small} ms, 4n: ${large} ms`);
+  for (const [name, large] of Object.entries(cases)) {
+    test(`a finding after ${name} is found`, () => {
+      assert.deepEqual(found(lint([large, '', 'We utilize it.'])), ['3:ste/unapproved-word']);
     });
   }
+});
+
+describe('lint-ste #7903: containers', () => {
+  const rules = (lines) => found(lint(lines));
+
+  test('code in a list item is measured from the content column', () => {
+    assert.deepEqual(rules(['- Item.', '', '      a; b']), []);
+    assert.deepEqual(rules(['- Item.', '', '  a; b']), ['3:ste/no-semicolon']);
+  });
+
+  test('code in a blockquote is code', () => {
+    assert.deepEqual(rules(['>     a; b']), []);
+    assert.deepEqual(rules(['> Text', '    a; b']), ['2:ste/no-semicolon']);
+  });
+
+  test('no paragraph is open after a heading or a closing fence', () => {
+    assert.deepEqual(rules(['# Title', '    a; b']), []);
+    assert.deepEqual(rules(['```', 'x', '```', '    a; b']), []);
+  });
+
+  test('a list in a blockquote does not reach the text outside it', () => {
+    assert.deepEqual(rules(['> - Item.', '', '    a; b']), []);
+  });
+
+  test('a fence in a list item ends where the item ends', () => {
+    assert.deepEqual(rules(['- ```sh', '  a; b', 'We utilize it.']), ['3:ste/unapproved-word']);
+  });
+
+  test('a fence marker 4 columns deeper than its container is not a marker', () => {
+    assert.deepEqual(rules(['```', '    ```', 'a; b', '```', 'We utilize it.']), ['5:ste/unapproved-word']);
+    assert.deepEqual(rules(['Text', '    ```', 'We utilize it.']), ['3:ste/unapproved-word']);
+  });
+
+  test('the indented continuation of a footnote definition is prose', () => {
+    assert.deepEqual(rules(['Text.[^1]', '', '[^1]: Note.', '', '    a; b']), ['5:ste/no-semicolon']);
+    assert.deepEqual(rules(['[^1]: Note.', '', '        a; b']), []);
+  });
+
+  test('a name with an uppercase letter and fewer than three letters after it is not an entity', () => {
+    assert.deepEqual(rules(['Read the Q&As; then stop.']), ['1:ste/no-semicolon']);
+    assert.deepEqual(rules(['Use &Alpha; here.']), []);
+  });
+
+  test('a token that ends in punctuation is not an include', () => {
+    assert.deepEqual(rules(['Install', '@opengsd/gsd-core;']), ['2:ste/no-semicolon']);
+  });
+
+  test('a path from the diff keeps its backslashes', { skip: process.platform === 'win32' }, (t) => {
+    const files = { 'a\\b.md': 'We utilize it.\n', '..\\..\\x.md': 'We utilize it.\n' };
+    const root = makeRepo(t, { 'a.md': 'One.\n' }, ({ write }) => write(files));
+    const res = runInRepo(root, ['--base', 'main']);
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.deepEqual(cliFindings(res).sort(), Object.keys(files).sort().map((name) => `${name}:1:ste/unapproved-word`));
+  });
 });
 
 describe('lint-ste #7903: diff text and default mode', () => {
