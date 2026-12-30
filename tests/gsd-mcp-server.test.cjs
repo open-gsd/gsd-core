@@ -407,3 +407,132 @@ test('--no-prompts (ctx.prompts === false) withholds the prompt catalog but keep
   assert.ok('prompts' in dflt.result.capabilities);
   assert.ok(handleMessage({ jsonrpc: '2.0', id: 5, method: 'prompts/list' }).result.prompts.length > 0);
 });
+
+// ─── a .planning folder that is a link (#7949) ───────────────────────────────
+
+const STORE_CONFIG = JSON.stringify({ workflow: { research: false } });
+
+/** A project and, beside it, a planning store. `link: false` leaves the project without `.planning`. */
+function makeLinkedStore(t, { link = true } = {}) {
+  const base = createTempDir('mcp-7949-');
+  t.after(() => cleanup(base));
+  t.after(scrubConfigLocationEnv());
+  const project = path.join(base, 'project');
+  const store = path.join(base, 'store');
+  for (const dir of [project, store, path.join(store, 'child'), path.join(base, 'store-x')]) fs.mkdirSync(dir);
+  sandboxHome(t, base);
+  fs.writeFileSync(path.join(store, 'STATE.md'), '# Stored\n');
+  fs.writeFileSync(path.join(store, 'config.json'), STORE_CONFIG);
+  if (link) fs.symlinkSync(store, path.join(project, '.planning'), 'junction');
+  return { base, project, store };
+}
+
+function toolCall(name, args, ctx) {
+  return handleMessage({ jsonrpc: '2.0', id: 91, method: 'tools/call', params: { name, arguments: args } }, ctx).result;
+}
+
+const readStored = (ctx) => toolCall('gsd_read_state', { path: '.planning/STATE.md' }, ctx);
+const writeStored = (ctx) => toolCall('gsd_write_state', { path: '.planning/notes.md', content: 'noted\n' }, ctx);
+const setStored = (ctx) => toolCall('gsd_invoke_command', { family: 'query', subcommand: 'config-set', args: ['workflow.research', 'true'] }, ctx);
+const getStored = (ctx) => toolCall('gsd_invoke_command', { family: 'query', subcommand: 'config-get', args: ['workflow.research'] }, ctx);
+
+function assertStoreRefused(res) {
+  assert.strictEqual(res.isError, true, res.content[0].text);
+  assert.match(res.content[0].text, /GSD_MCP_PLANNING_STORE/);
+}
+
+test('a .planning link to a folder outside the project: every tool refuses it without the setting, and writes nothing (#7949)', (t) => {
+  const { project, store } = makeLinkedStore(t);
+  for (const call of [readStored, writeStored, setStored]) assertStoreRefused(call({ cwd: project }));
+  assert.strictEqual(fs.existsSync(path.join(store, 'notes.md')), false);
+  assert.strictEqual(fs.readFileSync(path.join(store, 'config.json'), 'utf-8'), STORE_CONFIG);
+});
+
+function assertStoreUsed(ctx, store) {
+  const read = readStored(ctx);
+  assert.strictEqual(read.isError, undefined, read.content[0].text);
+  assert.strictEqual(read.content[0].text, '# Stored\n');
+  const write = writeStored(ctx);
+  assert.strictEqual(write.isError, undefined, write.content[0].text);
+  assert.strictEqual(fs.readFileSync(path.join(store, 'notes.md'), 'utf-8'), 'noted\n');
+  const get = getStored(ctx);
+  assert.notStrictEqual(get.isError, true, get.content[0].text);
+  assert.strictEqual(JSON.parse(get.content[0].text), false);
+}
+
+test('the configured planning store is used by all three tools (#7949)', (t) => {
+  const { project, store } = makeLinkedStore(t);
+  assertStoreUsed({ cwd: project, planningStore: store }, store);
+});
+
+test('the setting and the .planning link are compared by real path (#7949)', (t) => {
+  const { base, project, store } = makeLinkedStore(t);
+  const alias = path.join(base, 'alias');
+  fs.symlinkSync(store, alias, 'junction');
+  assertStoreUsed({ cwd: project, planningStore: alias }, store);
+});
+
+test('the setting must be the full path of the store folder itself (#7949)', (t) => {
+  const { base, project, store } = makeLinkedStore(t);
+  // A relative spelling of the store from the process folder. Windows has none across drives.
+  const relative = [path.relative(process.cwd(), store)].filter((value) => !path.isAbsolute(value));
+  const values = [base, path.join(store, 'child'), path.join(base, 'store-x'), '', path.join(base, 'nowhere'), ...relative];
+  for (const planningStore of values) {
+    assertStoreRefused(readStored({ cwd: project, planningStore }));
+    assertStoreRefused(writeStored({ cwd: project, planningStore }));
+  }
+  assert.strictEqual(fs.existsSync(path.join(store, 'notes.md')), false);
+});
+
+test('a .planning link to a folder in the project needs no setting (#7949)', (t) => {
+  const { project } = makeLinkedStore(t, { link: false });
+  const inner = path.join(project, 'docs', 'planning');
+  fs.mkdirSync(inner, { recursive: true });
+  fs.writeFileSync(path.join(inner, 'STATE.md'), '# Stored\n');
+  fs.writeFileSync(path.join(inner, 'config.json'), STORE_CONFIG);
+  fs.symlinkSync(inner, path.join(project, '.planning'), 'junction');
+  assertStoreUsed({ cwd: project }, inner);
+});
+
+test('a project folder that is reached through a link needs no setting (#7949)', (t) => {
+  const { base, project } = makeLinkedStore(t, { link: false });
+  const planning = path.join(project, '.planning');
+  fs.mkdirSync(planning);
+  fs.writeFileSync(path.join(planning, 'STATE.md'), '# Stored\n');
+  fs.writeFileSync(path.join(planning, 'config.json'), STORE_CONFIG);
+  const viaLink = path.join(base, 'via-link');
+  fs.symlinkSync(project, viaLink, 'junction');
+  assertStoreUsed({ cwd: viaLink }, planning);
+});
+
+test('no .planning folder is reported as a missing file, and a link that leads nowhere is refused (#7949)', (t) => {
+  const { base, project } = makeLinkedStore(t, { link: false });
+  const missing = readStored({ cwd: project });
+  assert.strictEqual(missing.isError, true);
+  assert.match(missing.content[0].text, /ENOENT/);
+  assert.doesNotMatch(missing.content[0].text, /GSD_MCP_PLANNING_STORE/);
+
+  const gone = path.join(base, 'gone');
+  fs.symlinkSync(gone, path.join(project, '.planning'), 'junction');
+  for (const planningStore of [undefined, gone]) {
+    for (const call of [readStored, writeStored, setStored]) assertStoreRefused(call({ cwd: project, planningStore }));
+  }
+  assert.strictEqual(fs.existsSync(gone), false);
+});
+
+test('a refusal of a linked planning store shows no path of the machine (#7949)', (t) => {
+  const { base, project } = makeLinkedStore(t);
+  for (const call of [readStored, writeStored, setStored]) {
+    const res = call({ cwd: project, planningStore: base });
+    assertStoreRefused(res);
+    const text = res.content[0].text;
+    assert.ok(!text.includes(base) && !text.includes(fs.realpathSync(base)) && !text.includes(path.sep), text);
+  }
+});
+
+test('the CLI reads a linked planning store with no setting (#7949)', (t) => {
+  const { project } = makeLinkedStore(t);
+  const res = runGsdTools(['config-get', 'workflow.research', '--raw'], project);
+  assert.strictEqual(res.success, true, res.error);
+  assert.strictEqual(res.output.trim(), 'false');
+});

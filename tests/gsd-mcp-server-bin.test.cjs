@@ -8,9 +8,11 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { PROTOCOL_VERSION } = require('../gsd-core/bin/lib/mcp-server.cjs');
 const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
 
 const SHIM = path.join(__dirname, '..', 'bin', 'gsd-mcp-server.js');
 
@@ -51,4 +53,35 @@ test('gsd-mcp-server bin: empty/whitespace-only stdin → clean exit, no output'
   const res = run('\n  \n');
   assertSeamExit(assert, res, 0);
   assert.strictEqual(res.stdout.trim(), '', 'no requests → no responses');
+});
+
+test('gsd-mcp-server bin: GSD_MCP_PLANNING_STORE in the server environment names the linked planning store (#7949)', (t) => {
+  const base = createTempDir('mcp-bin-7949-');
+  t.after(() => cleanup(base));
+  const project = path.join(base, 'project');
+  const store = path.join(base, 'store');
+  fs.mkdirSync(project);
+  fs.mkdirSync(store);
+  fs.writeFileSync(path.join(store, 'STATE.md'), '# Stored\n');
+  fs.symlinkSync(store, path.join(project, '.planning'), 'junction');
+
+  const readState = (extraEnv) => {
+    const env = { ...process.env, GSD_TEST_MODE: '1' };
+    delete env.GSD_MCP_PLANNING_STORE;
+    const res = runNode([SHIM], {
+      cwd: project,
+      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'gsd_read_state', arguments: { path: '.planning/STATE.md' } } }) + '\n',
+      env: { ...env, ...extraEnv },
+    });
+    assertSeamExit(assert, res, 0, 'clean exit');
+    return JSON.parse(res.stdout.trim()).result;
+  };
+
+  const configured = readState({ GSD_MCP_PLANNING_STORE: store });
+  assert.strictEqual(configured.isError, undefined, configured.content[0].text);
+  assert.strictEqual(configured.content[0].text, '# Stored\n');
+
+  const unconfigured = readState({});
+  assert.strictEqual(unconfigured.isError, true);
+  assert.match(unconfigured.content[0].text, /GSD_MCP_PLANNING_STORE/);
 });
