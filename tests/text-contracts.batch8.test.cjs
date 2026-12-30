@@ -345,6 +345,8 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           yamlEdit((wf) => { const step = stepRunning(wf, '--disable-auto'); step.run = step.run.replace('gh pr merge --disable-auto', '# gh pr merge --disable-auto'); }), 'workflow-token-permissions', /the disarm step changed/],
         ['the metadata step may fail silently (#7944)', DEPENDABOT,
           yamlEdit((wf) => { wf.jobs['auto-merge'].steps[0]['continue-on-error'] = true; }), 'workflow-token-permissions', /must have the id metadata/],
+        ['the dependabot job may fail silently (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { wf.jobs['auto-merge']['continue-on-error'] = true; }), 'workflow-token-permissions', /job must not have continue-on-error/],
         ['the dependabot group back at the workflow level (#7944)', DEPENDABOT,
           yamlEdit((wf) => { const job = wf.jobs['auto-merge']; wf.concurrency = job.concurrency; delete job.concurrency; }), 'workflow-token-permissions', /at the job level/],
         ['the rerun checkout switched off (#7945)', RERUN,

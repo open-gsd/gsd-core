@@ -183,6 +183,8 @@ function checkDependabotSteps(doc) {
       const step = allSteps(workflow).find((candidate) => candidate.id === 'metadata');
       return Boolean(step && String(step.uses).startsWith('dependabot/fetch-metadata@') && step.if === undefined && step['continue-on-error'] === undefined);
     }), 'the fetch-metadata step must have the id metadata, and no if: and no continue-on-error')
+    .satisfies(onDependabot((workflow) => jobsOf(workflow).every((job) => job['continue-on-error'] === undefined)),
+      'a dependabot job must not have continue-on-error: a failed arming or disarming must show')
     .satisfies(onDependabot((workflow) => (workflow.concurrency === undefined
       && jobsOf(workflow).every((job) => JSON.stringify(job.concurrency) === JSON.stringify(CONCURRENCY)))
       || `workflow: ${JSON.stringify(workflow.concurrency)}`), 'dependabot runs must be grouped per PR at the job level, and never cancelled')

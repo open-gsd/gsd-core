@@ -264,6 +264,14 @@ describe('main()', () => {
     assert.match(out, /run 41 was not rerun/);
   });
 
+  test('one run refused and a later gh failure: the error does not blame the refused run', async () => {
+    const fail = (args) => args.some((arg) => arg.endsWith('/actions/runs/42'));
+    const { code, out, err } = await exec(baseEnv, [makeRun(41), makeRun(42)], { refuse: [41], fail });
+    assert.equal(code, 1);
+    assert.match(err, /\(gh-failed: boom\); push a commit\./);
+    assert.match(out, /run 41 was not rerun/);
+  });
+
   test('a refused rerun: the text of gh is in the output, on one line and with no workflow command', async () => {
     const refusal = 'Command failed\r\n::stop-commands::x\nHTTP 403: ::::too many reruns';
     const { out } = await exec(baseEnv, [makeRun(41)], { refuse: [41], refusal });
