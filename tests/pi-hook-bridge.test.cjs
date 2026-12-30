@@ -27,7 +27,7 @@ const ext = require('../pi/gsd.cjs');
 const {
   mapPiToolInput, interpretHookResult, createHookBridge, PI_TOOL_NAME_MAP, PI_HOOK_DISPOSITIONS,
   PI_PRE_TOOL_HOOKS, PI_POST_TOOL_HOOKS, PI_ADVISORY_QUEUE_MAX, PI_ADVISORY_MAX_CHARS, PI_FIELD_MAX_CHARS,
-  sanitizeAdvisory, resolvePiPath, resolveWinExe, hookSpawnFailure, resolveHookProgram,
+  sanitizeAdvisory, resolvePiPath, resolveWinExe, resolveHookProgram,
   runHook: runPiHook,
 } = ext._internals;
 
@@ -299,20 +299,11 @@ describe('#5560 review hardening', () => {
     assert.equal(calls.length, 0);
   });
 
-  test('a hook whose output overflowed its buffer is refused, not allowed; other spawn errors fail open once', () => {
-    const overflow = hookSpawnFailure({ error: Object.assign(new Error('x'), { code: 'ENOBUFS' }), status: null }, 'gsd-x.js');
-    assert.equal(overflow.exitCode, 2);
-    assert.equal(interpretHookResult(overflow).block, true);
-    assert.equal(hookSpawnFailure({ status: 0 }, 'gsd-x.js'), null);
-    assert.equal(hookSpawnFailure({ error: Object.assign(new Error('t'), { code: 'ETIMEDOUT' }) }, 'gsd-x.js'), null);
-    const lines = [];
-    const orig = console.error; console.error = (m) => lines.push(m);
-    try {
-      const a = hookSpawnFailure({ error: Object.assign(new Error('no node'), { code: 'ENOENT' }) }, 'gsd-warn-once.js');
-      hookSpawnFailure({ error: Object.assign(new Error('no node'), { code: 'ENOENT' }) }, 'gsd-warn-once.js');
-      assert.equal(a.exitCode, 0);
-    } finally { console.error = orig; }
-    assert.equal(lines.filter((l) => /gsd-warn-once\.js/.test(l)).length, 1);
+  test('#7966 a status of 2 beside the time limit still blocks, with the reason of the hook', () => {
+    for (const [file, tool, input] of [['gsd-prompt-guard.js', 'write', { path: '/f', content: '' }], ['gsd-secret-read-guard.js', 'read', { path: '/f' }]]) {
+      const { bridge } = bridgeWith({ [file]: { stdout: '{"reason":"denied by the hook"}', exitCode: 2, timedOut: true } });
+      assert.deepEqual(bridge.onToolCall(callEvent(tool, input), CTX), { block: true, reason: 'denied by the hook' });
+    }
   });
 
   test('a real hook with output beyond the buffer is blocked end to end', () => {
@@ -620,21 +611,6 @@ describe('#7966 on Windows a hook starts only by a full program path', () => {
       delete require.cache[file];
       return require(file)._internals;
     } finally { cp.spawnSync = real; }
-  }
-
-  // A hook that ended before it read its input: spawnSync gives EPIPE beside the status of the hook.
-  for (const [runner, hook] of [['runHook', 'gsd-secret-read-guard.js'], ['runShellHook', 'gsd-validate-commit.sh']]) {
-    for (const status of [0, 2]) {
-      test(`${runner}: EPIPE with exit ${status} gives the result of that status, with no report`, (t) => {
-        const stdout = status === 2 ? '{"reason":"denied by the hook"}' : '';
-        const internals = extensionWithSpawn(t, { error: Object.assign(new Error('pipe'), { code: 'EPIPE' }), status, signal: null, stdout });
-        const lines = inject(t, process.platform, {});
-        const out = internals[runner](hook, {});
-        assert.deepEqual(out, { stdout, exitCode: status, timedOut: false });
-        assert.equal(!!(internals.interpretHookResult(out) || {}).block, status === 2);
-        assert.deepEqual(lines, []);
-      });
-    }
   }
 
   for (const [runner, hook, remedy] of [

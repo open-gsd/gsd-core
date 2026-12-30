@@ -902,6 +902,10 @@ test('#7966 the Pi, OpenCode, Kilo and status line resolvers give the same answe
       assert.equal(resolve('node', { Path: value }, 'win32', (f) => quoted.has(f)), want, `${name}: Path ${value}`);
     }
   }
+
+  // Without GSD_HOOK_RUNTIME the status line takes `node` from PATH, not the executable of the host.
+  assert.equal(resolvers.statusline(undefined, env, 'win32', exists), 'C:\\node\\node.exe');
+  assert.equal(resolvers.statusline(undefined, env, 'linux', exists), 'node');
 });
 
 /**
@@ -976,23 +980,86 @@ for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
   });
 }
 
-// A hook that ended before it read its input: spawnSync gives EPIPE beside the status of the hook.
-for (const [name, src, hook, tool, args] of [
-  ['OpenCode', ADAPTER_SRC, 'gsd-secret-read-guard.js', 'read', { filePath: '/p/a.txt' }],
-  ['Kilo', KILO_SRC, 'gsd-secret-read-guard.js', 'read', { filePath: '/p/a.txt' }],
-  ['OpenCode shell', ADAPTER_SRC, 'gsd-validate-commit.sh', 'bash', { command: 'ls' }],
+/** A fresh copy of the Pi extension: it takes the spawnSync that is in place now. */
+function freshPi(t) {
+  const file = require.resolve('../pi/gsd.cjs');
+  const cached = require.cache[file];
+  t.after(() => { require.cache[file] = cached; });
+  delete require.cache[file];
+  return require(file)._internals;
+}
+
+// The one table of the three bridges: what a spawn result gives as a hook result.
+const SPAWN_CODES = ['EPIPE', 'EOF', 'ETIMEDOUT', 'ENOBUFS', 'ENOENT', 'EUNKNOWNCODE'];
+const SPAWN_ROWS = [
+  ...SPAWN_CODES.flatMap((code) => [null, 0, 2].map((status) => ({
+    code, status, signal: status === null && (code === 'ETIMEDOUT' || code === 'ENOBUFS') ? 'SIGTERM' : null,
+  }))),
+  { code: null, status: 0, signal: null },
+  { code: null, status: 2, signal: null },
+  { code: null, status: null, signal: 'SIGTERM' },
+  { code: null, status: null, signal: 'SIGKILL' },
+];
+
+/** The rules, in their order. */
+function expectedHookResult({ code, status, signal }) {
+  if (code === 'ENOBUFS') return { overflow: true, exitCode: 2, timedOut: false, reports: 0 };
+  if (status !== null) return { stdout: 'out', exitCode: status, timedOut: code === 'ETIMEDOUT', reports: 0 };
+  if (code === 'ETIMEDOUT') return { stdout: 'out', exitCode: 0, timedOut: true, reports: 0 };
+  if (code) return { stdout: '', exitCode: 0, timedOut: false, reports: 1 };
+  return { stdout: 'out', exitCode: 0, timedOut: signal === 'SIGTERM', reports: 0 };
+}
+
+const pluginRunner = (name) => (mod) => mod.server._internals[name];
+for (const [bridge, src, load, hook, report] of [
+  ['Pi', ADAPTER_SRC, (mod, t) => freshPi(t).runHook, 'gsd-secret-read-guard.js', /cannot run hook gsd-secret-read-guard\.js/],
+  ['Pi shell', ADAPTER_SRC, (mod, t) => freshPi(t).runShellHook, 'gsd-validate-commit.sh', /cannot run hook gsd-validate-commit\.sh/],
+  ['OpenCode', ADAPTER_SRC, pluginRunner('runHook'), 'gsd-secret-read-guard.js', /cannot start hook runtime/],
+  ['OpenCode shell', ADAPTER_SRC, pluginRunner('runShellHook'), 'gsd-validate-commit.sh', /cannot run hook gsd-validate-commit\.sh/],
+  ['Kilo', KILO_SRC, pluginRunner('runHook'), 'gsd-secret-read-guard.js', /cannot start hook runtime/],
 ]) {
-  for (const status of [0, 2]) {
-    test(`#7966 ${name}: EPIPE with exit ${status} gives the result of that status, with no report`, async (t) => {
-      const result = { error: { code: 'EPIPE' }, status, signal: null, stdout: status === 2 ? '{"reason":"denied by the hook"}' : '' };
+  for (const row of SPAWN_ROWS) {
+    test(`#7966 ${bridge}: error ${row.code}, status ${row.status}, signal ${row.signal}`, (t) => {
+      const spawned = { error: row.code ? { code: row.code } : undefined, status: row.status, signal: row.signal, stdout: 'out\n' };
       const env = { GSD_HOOK_RUNTIME: 'C:\\custom\\node.exe', GSD_HOOK_SHELL: 'C:\\custom\\bash.exe' };
-      const { mod, proj, spawns, lines } = windowsLayout(t, src, [hook], env, result);
-      const handlers = await mod.server({ directory: proj });
-      const call = () => handlers['tool.execute.before']({ tool }, { args: { ...args, workdir: proj } });
-      if (status === 2) await assert.rejects(call, /denied by the hook/);
+      const { mod, proj, spawns, lines } = windowsLayout(t, src, [hook], env, spawned);
+      const run = load(mod, t);
+      const results = [run(hook, {}, { cwd: proj }), run(hook, {}, { cwd: proj })];
+      assert.equal(spawns.length, 2);
+      const { overflow, reports, ...want } = expectedHookResult(row);
+      for (const got of results) {
+        if (overflow) {
+          const { decision, reason } = JSON.parse(got.stdout);
+          assert.equal(decision, 'block');
+          assert.match(reason, /more output than GSD will read/);
+          assert.deepEqual({ exitCode: got.exitCode, timedOut: got.timedOut }, want);
+        } else {
+          assert.deepEqual(got, want);
+        }
+      }
+      assert.equal(lines.length, reports, lines.join('\n'));
+      if (reports) assert.match(lines[0], report);
+    });
+  }
+}
+
+// A real hook process on each side of the output limit.
+for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
+  for (const [size, delta] of [['limit-1', -1], ['limit', 0], ['limit+1', 1]]) {
+    test(`#7966 ${name}: guard output at ${size} of the buffer`, async (t) => {
+      const bytes = require('../pi/gsd.cjs')._internals.HOOK_MAX_BUFFER + delta;
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-plugin-big-')));
+      t.after(() => cleanup(root));
+      for (const dir of ['hooks', 'gsd-core', 'plugins']) fs.mkdirSync(path.join(root, dir));
+      fs.writeFileSync(path.join(root, 'hooks', 'gsd-secret-read-guard.js'),
+        `process.stdin.resume(); process.stdin.on('end', () => process.stdout.write('x'.repeat(${bytes})));`);
+      const dest = path.join(root, 'plugins', 'gsd-core.js');
+      fs.copyFileSync(src, dest);
+      const mod = require(dest);
+      const handlers = await mod.server({ directory: root });
+      const call = () => handlers['tool.execute.before']({ tool: 'read' }, { args: { filePath: '/p/a.txt' } });
+      if (delta > 0) await assert.rejects(call, /more output than GSD will read/);
       else await assert.doesNotReject(call);
-      assert.equal(spawns.length, 1);
-      assert.deepEqual(lines.filter((l) => /cannot (start|run)/.test(l)), []);
     });
   }
 }
