@@ -1321,6 +1321,8 @@ GSD_AUDIT=1 gsd-tools phases list
 
 GSD 在创建该文件时会将其添加到仓库的 `info/exclude`，因此提交不会包含它。git 已经跟踪的副本仍会被跟踪；请用 `git rm --cached .planning/.gsd-trace.jsonl` 将其移除。
 
+限制：如果 GSD 无法写入 `info/exclude`，命令会继续执行，但该文件不会被排除。如果审计文件是符号链接或不是普通文件，GSD 不会写入它，并输出一条警告。以自身错误报告终止的命令不会写入记录，也不会输出 JSON 行。在 git 仓库中，只有当 git 忽略该文件时，审计文件才会记录 `args`；否则（`!.planning/**` 规则、文件已被跟踪或 git 出错），记录中不含 `args`，并输出一条警告。
+
 每行都是一个完整的 `DispatchEvent` JSON 对象，包含 `traceId`（每次调度的唯一 UUID v4）和 `parentTraceId`（当调用者将 `req.parentTraceId` 传入 `Hub.dispatch` 时存在）。未来的初始化编排器（第 2 阶段）将自动连接 `parentTraceId`，使单个顶层调用的所有子调度共享一个公共父级；在此之前，叶子调度发出 `parentTraceId: undefined`。您可以通过在审计文件上过滤 `parentTraceId === <rootTraceId>` 来将子事件关联到父级。文件为仅追加，从不截断；需要时手动轮换或删除。`parentTraceId` 必须是规范的 UUID v4（RFC 4122，格式 `xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`）；不匹配此格式的值会从发出的事件中静默删除，不会出现在审计输出中。
 
 ### 参数编辑

@@ -2221,7 +2221,7 @@ The Command Routing Hub emits a structured `DispatchEvent` after every dispatch 
 
 **Which folder is the project.** `--project-dir` names the project root itself. `--cwd` and the current folder are only start points: GSD walks up from them to the project. In a linked worktree without `.planning/`, this is the project of the main checkout. If there is no project, the start folder is used, and the audit file makes `.planning/` in it.
 
-**Limit.** A command that stops with a usage error before or inside its handler writes no audit record and no JSON line. You see only the usual error text. `phase mvp-mode` and `phase tdd-applicable` also write no record.
+**Limit.** A command that stops with its own error report writes no audit record and no JSON line. You see only the error text. Examples: `phases list --phase 1 --phase 2`, `state get --nope` and `phase add` without a description. A command that the router refuses is recorded. Examples: the unknown subcommand in `phases bogus`, and `phase remove` without a phase number. `phase mvp-mode` and `phase tdd-applicable` write no record, also when they succeed.
 
 ### Stderr error format
 
@@ -2261,9 +2261,9 @@ Or set it with `gsd config-set audit.enabled true` — the value must be a boole
 
 **Audit file location:** `.planning/.gsd-trace.jsonl`
 
-**The audit file and git.** When GSD makes the audit file, it adds the file to the `info/exclude` file of the repository. It does this again for each record that holds arguments. A commit then does not pick up the file. A copy that git already tracks stays tracked. To remove it from git, run `git rm --cached .planning/.gsd-trace.jsonl`. If GSD cannot write `info/exclude`, the command continues and the file is not excluded.
+**The audit file and git.** When GSD makes the audit file, it adds the file to the `info/exclude` file of the repository. It does this again for each record that holds arguments. A copy that git already tracks stays tracked. To remove it from git, run `git rm --cached .planning/.gsd-trace.jsonl`. A `.gitignore` rule such as `!.planning/**` ranks above `info/exclude`, and then a commit can pick up the file. If GSD cannot write `info/exclude`, the command continues and the file is not excluded. For what this means for arguments, see [Args redaction](#args-redaction).
 
-If the audit file is a symbolic link, GSD does not write it. It writes a warning to stderr, and the command continues. The `.planning/` folder can be a symbolic link.
+If the audit file is a symbolic link, or is not a regular file, GSD does not write it. It writes a warning to stderr, and the command continues. The `.planning/` folder can be a symbolic link.
 
 Each line is a full `DispatchEvent` JSON object containing both `traceId` (a unique UUID v4 per dispatch) and `parentTraceId` (present when a caller passes `req.parentTraceId` into `Hub.dispatch`). A future init-composer (Phase 2) will wire `parentTraceId` automatically so that all child dispatches of a single top-level invocation share a common parent; until then, leaf dispatches emit `parentTraceId: undefined`. You can correlate child events to a parent by filtering the audit file on `parentTraceId === <rootTraceId>`. The file is append-only and never truncated; rotate or remove it manually when desired. `parentTraceId` must be a canonical UUID v4 (RFC 4122, format `xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`); values that do not match this format are silently dropped from the emitted event and will not appear in audit output.
 
@@ -2281,7 +2281,9 @@ Without the variable, a record of an error can still quote a typed word in its `
 
 The words are stored as typed. If a word is a password, a token or another secret, the record holds that secret. Set the variable only when the audit file and stderr can safely hold these words.
 
-`GSD_AUDIT_ARGS` applies to both the stderr error line and the audit file simultaneously.
+**When the audit file gets no arguments.** In a git repository, GSD writes `args` to the audit file only if git ignores the file. If git does not ignore it (a `.gitignore` rule takes it back, or git tracks it), or git cannot answer, GSD writes the record without `args` and prints one warning on stderr. The stderr error line keeps its `args`, because git does not store it. Outside a git repository the audit file keeps `args`.
+
+`GSD_AUDIT_ARGS` applies to both the stderr error line and the audit file, with the limit above for the audit file.
 
 ---
 
