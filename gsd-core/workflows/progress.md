@@ -38,7 +38,7 @@ DISCUSS_MODE=$(gsd_run query config-get workflow.discuss_mode --raw ${GSD_WS:+--
 
 **If `init_incomplete` is true (#4040 — interrupted bootstrap):**
 
-`.planning/` exists but one or more of `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md` were never created: a bootstrap stopped partway, e.g. after PROJECT.md. It is NOT a new project, a missing STATE.md or a between-milestones state. Route to initialization recovery:
+`.planning/` exists but one or more of `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md` were never created: a bootstrap stopped partway, for example after PROJECT.md. It is NOT a new project, a missing STATE.md or a between-milestones state. Route to initialization recovery:
 
 ```
 ---

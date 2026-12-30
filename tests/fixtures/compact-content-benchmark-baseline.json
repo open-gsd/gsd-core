@@ -33,9 +33,9 @@
       "reductionPct": 12.26
     },
     "verify-work": {
-      "offTokens": 16145,
-      "onTokens": 12730,
-      "reductionPct": 21.15
+      "offTokens": 16186,
+      "onTokens": 12771,
+      "reductionPct": 21.1
     }
   }
 }
