@@ -195,6 +195,8 @@ const KEBAB_RE = /^[a-z][a-z0-9-]*$/;
 const VALID_ROLES = new Set(['feature', 'runtime', 'reviewer']);
 const VALID_TIERS = new Set(['core', 'standard', 'full']);
 const VALID_ON_ERROR = new Set(['skip', 'halt']);
+// The shape of steps[].ref.command, as gsd-core/references/loop-hook-dispatch.md names it.
+const REF_COMMAND_RE = /^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$/;
 const RUNTIME_COMPAT_WILDCARD = '*';
 
 // ── ADR-1244 D1: versioned-manifest envelope ─────────────────────────────────
@@ -684,16 +686,21 @@ function validateFeatureBody(cap) {
     }
   }
 
-  // Build the declared skill/agent sets for ref membership checks (used in validateStep).
-  // Only build these if the arrays are valid (already validated above).
+  // Build the declared skill/agent/command-family sets for ref membership checks (used in
+  // validateStep). Only build these if the arrays are valid (already validated above).
   const declaredSkills = Array.isArray(cap.skills) ? new Set(cap.skills.filter((s) => typeof s === 'string')) : null;
   const declaredAgents = Array.isArray(cap.agents) ? new Set(cap.agents.filter((a) => typeof a === 'string')) : null;
+  // `commands` is optional: an absent one declares no family.
+  const commands = cap.commands === undefined ? [] : cap.commands;
+  const declaredCommands = Array.isArray(commands)
+    ? new Set(commands.map((c) => c?.family).filter((f) => typeof f === 'string'))
+    : null;
 
   if (!Array.isArray(cap.steps)) {
     errors.push('steps must be an array');
   } else {
     for (let i = 0; i < cap.steps.length; i++) {
-      errors.push(...validateStep(cap.steps[i], 'steps[' + i + ']', declaredSkills, declaredAgents));
+      errors.push(...validateStep(cap.steps[i], 'steps[' + i + ']', declaredSkills, declaredAgents, declaredCommands));
     }
   }
 
@@ -3027,9 +3034,12 @@ function validateFragment(fragment, prefix) {
  *                                   or null if the skills array was not valid (skip membership check).
  * @param {Set|null} declaredAgents  Set of agent names declared in this capability's agents array,
  *                                   or null if the agents array was not valid (skip membership check).
+ * @param {Set|null} declaredCommands Set of command families declared in this capability's commands
+ *                                   array (empty when absent), or null if `commands` is present and
+ *                                   not an array (skip membership check).
  * @returns {string[]}
  */
-function validateStep(step, prefix, declaredSkills, declaredAgents) {
+function validateStep(step, prefix, declaredSkills, declaredAgents, declaredCommands) {
   const errors = [];
 
   if (!VALID_LOOP_POINTS.has(step.point)) {
@@ -3079,6 +3089,16 @@ function validateStep(step, prefix, declaredSkills, declaredAgents) {
     }
     if (hasCommand && typeof step.ref.command !== 'string') {
       errors.push(prefix + '.ref.command must be a string');
+    } else if (hasCommand && !REF_COMMAND_RE.test(step.ref.command)) {
+      errors.push(
+        prefix + '.ref.command ' + JSON.stringify(step.ref.command) + ' must match ' + String(REF_COMMAND_RE),
+      );
+    } else if (hasCommand && declaredCommands !== null && !declaredCommands.has(step.ref.command.split(' ')[0])) {
+      // #7971: a step names only a command of its own capability.
+      errors.push(
+        prefix + '.ref.command "' + step.ref.command + '" is not declared in this capability\'s commands: [' +
+        [...declaredCommands].join(', ') + ']',
+      );
     }
   }
 

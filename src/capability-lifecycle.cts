@@ -117,6 +117,9 @@ interface Disclosure {
     env: Record<string, string>;
     cwd?: string;
   }>;
+  // #7971: a gate command and a task content resolver also start a program.
+  gateCommands: Array<{ point: string; when: string; command: string; predicate: Record<string, unknown> }>;
+  taskResolvers: Array<{ trackerPrefix: string; binary: string; rawArgs: unknown[]; invoke: Record<string, unknown> }>;
   hasExecutable: boolean;
   missingArtifacts: string[];
 }

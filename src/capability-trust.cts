@@ -1,7 +1,9 @@
 /**
  * Capability trust gate — ADR-1244 Phase 4 (Decision D5 + the compatibility half of D6), extended
  * by ADR-2782 Phase 3 (#2796) with a FOURTH executable-surface class (the reviewer lane), and by
- * ADR-2363 Phase 1 (#3248) with a FIFTH, NON-executable class: the instruction surface.
+ * ADR-2363 Phase 1 (#3248) with a FIFTH, NON-executable class: the instruction surface. #7971
+ * added two more executable classes: the gate command (a `check.predicate` of a kind that runs a
+ * command) and the task content resolver.
  *
  * PURE module. It computes *what* a capability would do and *whether* policy allows it; it
  * never mutates the filesystem and never performs I/O beyond reading staged files to confirm
@@ -9,7 +11,8 @@
  * caller — GSD has no interactive-prompt layer in lib (the runtime/CLI edge owns that), so the
  * gate stays testable and side-effect-free. See docs/explanation/capability-trust-model.md.
  *
- * LEAF MODULE — imports ONLY: node:fs, node:path, and ./semver-compare.cjs.
+ * LEAF MODULE — imports ONLY: node:fs, node:path, ./semver-compare.cjs, and
+ * ./gate-predicate-evaluator.cjs (the owner of the list of command predicate kinds).
  *
  * ADR-2782 D5 (#2796): a `reviewer` lane is piped the plan text, requirements, research findings
  * and CONTEXT.md decisions, then its output is read back into REVIEWS.md — making it an executable
@@ -24,7 +27,7 @@
  * ADR-2363 D5 (#3248): a capability's declared `skills` are INSTRUCTION surfaces — their bodies are
  * copied verbatim into the user's agent instruction context, so their reach is bounded only by what
  * the agent will do when told. They are disclosed BY NAME and never content-scanned (D2 —
- * Kerckhoffs: a shipped rule set is readable by the adversary who installs it). Unlike the four
+ * Kerckhoffs: a shipped rule set is readable by the adversary who installs it). Unlike the
  * executable classes they never set `hasExecutable` (D3) and never enter `disclosureSignature` (D4):
  * folding them in would perturb the stored signature of every already-consented skill-bearing
  * capability and fire a spurious re-consent on its next upgrade — the harm ADR-2782 D4 rule 5
@@ -38,8 +41,10 @@
  *
  * Exports:
  *   RESERVED_NAMESPACES               — id prefixes third parties may not claim
- *   discloseExecutableSurfaces(...)   — enumerate the four executable classes + instruction surfaces
+ *   discloseExecutableSurfaces(...)   — enumerate the executable classes + instruction surfaces
  *   collectReviewerLaneSurfaces(...)  — the reviewer-lane collector, independently testable
+ *   collectGateCommandSurfaces(...)   — the gate-command collector
+ *   collectTaskResolverSurfaces(...)  — the task-content-resolver collector
  *   collectInstructionSurfaces(...)   — the instruction-surface collector, independently testable
  *   checkReservedNamespace(id)        — is this id in a reserved namespace?
  *   evaluateSourceAllowed(parsed,...) — strictKnownRegistries enforcement
@@ -59,6 +64,12 @@ import path from 'node:path';
 const semverMod = require('./semver-compare.cjs') as {
   semverSatisfies: (version: string, range: string) => boolean;
   isSemverNewer: (a: string, b: string) => boolean;
+};
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const predicateMod = require('./gate-predicate-evaluator.cjs') as {
+  COMMAND_KINDS: ReadonlyArray<string>;
+  COMMAND_MAX_LENGTH: number;
 };
 
 // ---------------------------------------------------------------------------
@@ -291,9 +302,33 @@ interface ReviewerLaneSurface {
   egressPayloadClasses: string[];
 }
 
+/** #7971: one `gates[]` entry whose predicate runs a command in a shell at a loop point. */
+interface GateCommandSurface {
+  /** The loop point the gate is declared at. Empty when undeclared. */
+  point: string;
+  /** The config key that activates the gate. Empty when undeclared. */
+  when: string;
+  /** The declared command, as the evaluator receives it. Empty when undeclared. */
+  command: string;
+  /** The whole declared predicate: the signature binds it, so a changed `timeout` asks again. */
+  predicate: Record<string, unknown>;
+}
+
+/**
+ * #7971: the task content resolver (ADR-3646), started once for each task that names its tracker.
+ * `trackerPrefix` and `binary` are trimmed, as `task-content-resolution.cts` uses them.
+ */
+interface TaskResolverSurface {
+  trackerPrefix: string;
+  binary: string;
+  rawArgs: unknown[];
+  /** The whole declared `invoke` object (with the trimmed binary), bound by the signature. */
+  invoke: Record<string, unknown>;
+}
+
 /**
  * ADR-2363 D3 (#3248): an INSTRUCTION surface — an artifact whose body is copied verbatim into the
- * user's agent instruction context. Peer to the four executable-surface classes, and deliberately
+ * user's agent instruction context. Peer to the executable-surface classes, and deliberately
  * NOT one of them: a skill body does not execute code, it instructs the thing that does.
  *
  * Disclosure NAMES the surface; it never inspects the body. Content scanning is rejected outright
@@ -323,9 +358,13 @@ interface Disclosure {
    * above; a standing egress channel to an external reviewer.
    */
   reviewerLanes: ReviewerLaneSurface[];
+  /** #7971: the gates whose predicate runs a command. */
+  gateCommands: GateCommandSurface[];
+  /** #7971: the task content resolver — 0 or 1 entries. */
+  taskResolvers: TaskResolverSurface[];
   /**
    * ADR-2363 D5 (#3248): the skills this capability contributes to the agent's instruction context
-   * (agents are excluded — see the module header). A FIFTH disclosed class that is deliberately NOT
+   * (agents are excluded — see the module header). A disclosed class that is deliberately NOT
    * executable: it never contributes to `hasExecutable` (D3) and never enters `disclosureSignature`
    * (D4 — folding it in would perturb the stored signature of every already-consented skill-bearing
    * capability and fire a spurious re-consent on its next upgrade, which ADR-2782 D4 rule 5 forbids).
@@ -866,7 +905,7 @@ const INSTRUCTION_SURFACE_FIELDS: ReadonlyArray<{ field: string; kind: Instructi
 /**
  * Collect the instruction surfaces a manifest declares (ADR-2363 D5, #3248) — peer to the four
  * executable-surface collectors, and invoked through the same `safeCollect` wrapper so a hostile
- * value here degrades ONLY this class to empty rather than losing the other four.
+ * value here degrades ONLY this class to empty rather than losing the others.
  *
  * Liberal in what it accepts, exactly like the existing collectors: a non-object manifest, an
  * absent field, a non-array field, and a non-string/blank member each degrade quietly. A non-array
@@ -922,13 +961,70 @@ function collectReviewerContributionSurfaces(manifest: CapabilityManifest): Inst
 }
 
 /**
+ * #7971: collect the gate-command surfaces — each `gates[]` entry whose `check.predicate.kind` is in
+ * the evaluator's `COMMAND_KINDS`. Total; one bad entry (also a throwing getter) does not hide the
+ * others.
+ */
+function collectGateCommandSurfaces(manifest: CapabilityManifest): GateCommandSurface[] {
+  return safeCollect(() => {
+    const gates = manifest['gates'];
+    if (!Array.isArray(gates)) return [];
+    const surfaces: GateCommandSurface[] = [];
+    for (let i = 0; i < gates.length; i++) {
+      const surface = safeCollect<GateCommandSurface | null>(() => {
+        const gate = gates[i] as Record<string, unknown> | null | undefined;
+        const predicate = (gate?.['check'] as Record<string, unknown> | null | undefined)?.['predicate'];
+        if (typeof predicate !== 'object' || predicate === null) return null;
+        const pred = predicate as Record<string, unknown>;
+        if (!predicateMod.COMMAND_KINDS.includes(asString(pred['kind']))) return null;
+        return {
+          point: asString(gate?.['point']),
+          when: asString(gate?.['when']),
+          command: asString(pred['command']),
+          predicate: pred,
+        };
+      }, null);
+      if (surface) surfaces.push(surface);
+    }
+    return surfaces;
+  }, []);
+}
+
+/**
+ * #7971: collect the task-content-resolver surface — 0 or 1 entries, for a manifest with a
+ * `taskContentResolver.invoke` object. It does not validate: a declaration that the resolver module
+ * would refuse is still disclosed. Total.
+ */
+function collectTaskResolverSurfaces(manifest: CapabilityManifest): TaskResolverSurface[] {
+  return safeCollect(() => {
+    const body = manifest['taskContentResolver'] as Record<string, unknown> | null | undefined;
+    const raw = body?.['invoke'];
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return [];
+    const invoke: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      invoke[k] = k === 'binary' && typeof v === 'string' ? v.trim() : v;
+    }
+    const args = invoke['args'];
+    return [{
+      trackerPrefix: asString(body?.['trackerPrefix']).trim(),
+      binary: asString(invoke['binary']),
+      rawArgs: Array.isArray(args) ? (args as unknown[]) : [],
+      invoke,
+    }];
+  }, []);
+}
+
+/**
  * Enumerate every executable surface a capability manifest declares.
  *
- * Recognizes the FOUR executable surface kinds a capability can ship:
+ * Recognizes the executable surface kinds a capability can ship:
  *   - `hooks`:    [{ event, script }]              — scripts run as runtime hook commands
  *   - `commands`: [{ family, module, router? }]    — modules require()'d into the CLI process
  *   - `mcpServers`: { <name>: {...} } | [{ name }] — servers spawned by the host runtime
  *   - `reviewer`: { slug, transport, invoke, ... }  — an external reviewer lane (ADR-2782 D5, #2796)
+ *   - `gates`: [{ check: { predicate } }]           — a gate command run in a shell (#7971)
+ *   - `taskContentResolver`: { invoke }             — a program run once for each task (#7971)
  *
  * plus ONE non-executable class (ADR-2363 D5, #3248):
  *   - `skills`: string[] of owned stems — INSTRUCTION surfaces, whose bodies land in the agent's
@@ -971,6 +1067,8 @@ function discloseExecutableSurfaces(
     () => collectReviewerLaneSurfaces(manifest, resolveHost),
     [] as ReviewerLaneSurface[],
   );
+  const gateCommands = safeCollect(() => collectGateCommandSurfaces(manifest), [] as GateCommandSurface[]);
+  const taskResolvers = safeCollect(() => collectTaskResolverSurfaces(manifest), [] as TaskResolverSurface[]);
   const instructionSurfaces = safeCollect(
     () => collectInstructionSurfaces(manifest),
     [] as InstructionSurface[],
@@ -979,8 +1077,12 @@ function discloseExecutableSurfaces(
   // ADR-2363 D3: instruction surfaces are deliberately ABSENT from this expression. Adding them
   // would silently change `executableSetChanged` and the auto-update re-consent trigger.
   const hasExecutable =
-    hooks.length > 0 || commandModules.length > 0 || mcpServers.length > 0 || reviewerLanes.length > 0;
-  return { hooks, commandModules, mcpServers, reviewerLanes, instructionSurfaces, hasExecutable, missingArtifacts };
+    hooks.length > 0 || commandModules.length > 0 || mcpServers.length > 0 || reviewerLanes.length > 0
+    || gateCommands.length > 0 || taskResolvers.length > 0;
+  return {
+    hooks, commandModules, mcpServers, reviewerLanes, gateCommands, taskResolvers,
+    instructionSurfaces, hasExecutable, missingArtifacts,
+  };
 }
 
 /**
@@ -1372,7 +1474,15 @@ function disclosureSignature(d: Disclosure): string {
   // class existed (matrix A1a/A1b/A1c) — appending unconditionally would change every already-
   // installed capability's signature and re-prompt every user for every capability on next upgrade,
   // whether or not they use any reviewer lane at all.
-  return lanes.length > 0 ? JSON.stringify([hooks, mods, mcp, lanes]) : JSON.stringify([hooks, mods, mcp]);
+  const parts: unknown[] = lanes.length > 0 ? [hooks, mods, mcp, lanes] : [hooks, mods, mcp];
+  // #7971: gate commands and task content resolvers, appended only when declared, so a manifest
+  // without them keeps a BYTE-IDENTICAL signature in both forms above. The element is an OBJECT and
+  // every element above is an ARRAY, so it cannot be read as the lane element: a gate-only manifest
+  // and a lane-only manifest never give the same value.
+  const gates = (d.gateCommands || []).map((g) => stableJson(['gate', g.point, g.when, g.predicate])).sort();
+  const resolvers = (d.taskResolvers || []).map((r) => stableJson(['resolver', r.trackerPrefix, r.invoke])).sort();
+  if (gates.length > 0 || resolvers.length > 0) parts.push({ gates, resolvers });
+  return JSON.stringify(parts);
 }
 
 /**
@@ -1388,8 +1498,8 @@ function executableSetChanged(oldD: Disclosure, newD: Disclosure): boolean {
  * `discloseExecutableSurfaces` then `disclosureSignature`. Both the loader (which checks whether a
  * previously-consented project cap still matches) and the lifecycle (which records the consent)
  * compute the binding through THIS helper so they can never drift. `stagedDir` is forwarded for
- * artifact existence-checking; the signature itself is over the executable SET (hooks/mods/mcp incl.
- * env/cwd), not the missingArtifacts list, so it is a stable key regardless of the stagedDir.
+ * artifact existence-checking; the signature itself is over the executable SET (every executable
+ * class), not the missingArtifacts list, so it is a stable key regardless of the stagedDir.
  */
 function signatureForManifest(manifest: CapabilityManifest, stagedDir?: string): string {
   return disclosureSignature(discloseExecutableSurfaces(manifest, stagedDir));
@@ -1445,6 +1555,12 @@ const PROMPT_VALUE_MAX = 200;
  * the rendered LINE is always escaped.
  */
 function renderValueForPrompt(v: unknown): string {
+  // One parameter only: this function is passed to `Array.prototype.map`.
+  return renderBoundedValue(v, PROMPT_VALUE_MAX);
+}
+
+/** `renderValueForPrompt` with another bound on the escaped length (a gate command, #7971). */
+function renderBoundedValue(v: unknown, max: number): string {
   // `String(v)` on an arbitrary `unknown` risks Object's default `[object Object]` stringification
   // (@typescript-eslint/no-base-to-string) for a non-primitive; every call site here passes a string
   // in practice, but the parameter stays `unknown` for the same total-collector discipline as
@@ -1464,9 +1580,18 @@ function renderValueForPrompt(v: unknown): string {
     }
   }
   const escaped = s.replace(UNSAFE_PROMPT_CHARS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  return escaped.length > PROMPT_VALUE_MAX
-    ? `${escaped.slice(0, PROMPT_VALUE_MAX)}… (${escaped.length} chars)`
+  return escaped.length > max
+    ? `${escaped.slice(0, max)}… (${escaped.length} chars)`
     : escaped;
+}
+
+/**
+ * #7971: a gate command the evaluator accepts is shown in FULL, however long its escaped form is —
+ * a cut would hide the end of the command. A longer one (the evaluator refuses it) is cut.
+ */
+function renderGateCommand(command: string): string {
+  const max = command.length > predicateMod.COMMAND_MAX_LENGTH ? predicateMod.COMMAND_MAX_LENGTH : Infinity;
+  return renderBoundedValue(command, max);
 }
 
 /**
@@ -1714,6 +1839,29 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       lines.push(`        sends: ${l.egressPayloadClasses.join(', ')}`);
     }
   }
+  // #7971: a caller-built disclosure may carry neither field.
+  const gateCommands = disclosure.gateCommands || [];
+  if (gateCommands.length > 0) {
+    lines.push(`  gate commands (${gateCommands.length}): run in a shell at a loop point`);
+    for (const g of gateCommands) {
+      const point = g.point ? renderValueForPrompt(g.point) : '(point?)';
+      const when = g.when ? ` [when: ${renderValueForPrompt(g.when)}]` : '';
+      const command = g.command ? renderGateCommand(g.command) : '(no command declared)';
+      lines.push(`    - ${point}${when} -> ${command}`);
+    }
+  }
+  const taskResolvers = disclosure.taskResolvers || [];
+  if (taskResolvers.length > 0) {
+    lines.push(`  task content resolver (${taskResolvers.length}): started once for each task that names its tracker`);
+    for (const r of taskResolvers) {
+      const prefix = r.trackerPrefix ? renderValueForPrompt(r.trackerPrefix) : '(trackerPrefix?)';
+      const cmd = [r.binary, ...r.rawArgs.map(renderArgForHuman)]
+        .filter(Boolean)
+        .map(renderValueForPrompt)
+        .join(' ');
+      lines.push(`    - ${prefix} -> ${cmd || '(no binary declared)'}`);
+    }
+  }
   for (const line of instructionLines) lines.push(line);
   if (disclosure.missingArtifacts.length > 0) {
     lines.push('  WARNING — declared artifacts not found in the staged bundle:');
@@ -1758,6 +1906,9 @@ export = {
   // ADR-2363 D5 (#3248): the instruction-surface collector, exported for independent testability —
   // same rationale as `collectReviewerLaneSurfaces` above.
   collectInstructionSurfaces,
+  // #7971: the gate-command and task-content-resolver collectors.
+  collectGateCommandSurfaces,
+  collectTaskResolverSurfaces,
   checkReservedNamespace,
   evaluateSourceAllowed,
   checkEngines,
