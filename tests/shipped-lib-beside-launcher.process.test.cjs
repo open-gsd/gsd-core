@@ -116,7 +116,7 @@ function assertSameFile(actual, expected) {
   assert.notEqual(actual, '', 'the lookup found no file');
   const identity = (file) => {
     const { dev, ino } = fs.statSync(file, { bigint: true });
-    return { dev, ino };
+    return { dev: String(dev), ino: String(ino) };
   };
   assert.deepEqual(identity(actual), identity(expected), `${actual} is not ${expected}`);
 }
