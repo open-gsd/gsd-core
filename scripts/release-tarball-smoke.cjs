@@ -465,6 +465,7 @@ function withNpmLog(run, makeLogDir = makeTempNpmLogDir) {
  *   withNpmLog). Default: a new folder below os.tmpdir().
  * @returns {{ code: string, details: object }} A failed npm install has details.npmLog: the last
  *   lines of the debug log that install wrote, or null when it wrote none.
+ *   The log file that npm names in details.stderr is removed when runSmoke returns.
  */
 function runSmoke({
   tarballPath,
