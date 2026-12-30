@@ -1134,9 +1134,9 @@ describe('#7875 a path that a handler writes has a guard', () => {
     const name = verb.startsWith('uat') ? '01-UAT.md' : '01-SECURITY.md';
     test(`${verb}: gsd_run refuses a ${name} outside the planning folder and names gsd_exec`, () => {
       const box = sandbox();
-      const file = write(path.join(box.cwd, 'docs', name), '---\nstatus: testing\n---\n\n# Doc\n');
+      const file = write(path.join(box.cwd, 'reports', name), '---\nstatus: testing\n---\n\n# Doc\n');
 
-      assertRefused(run(box, call(path.join('docs', name)), TOOLS), verb);
+      assertRefused(run(box, call(path.join('reports', name)), TOOLS), verb);
 
       assert.equal(read(file), '---\nstatus: testing\n---\n\n# Doc\n');
     });
