@@ -35,7 +35,7 @@ import shellCommandProjection = require('./shell-command-projection.cjs');
 const { dispatchGsdCommand } = shellCommandProjection;
 import fs from 'node:fs';
 import path from 'node:path';
-import { tryWithinRoot, PathAcceptance } from './security.cjs';
+import { isContainedIn, tryWithinRoot, PathAcceptance } from './security.cjs';
 import {
   buildCatalog,
   readResource,
@@ -225,8 +225,7 @@ function planningStoreAllowed(cwd: string, store: string | undefined): boolean {
   try {
     // The native form also gives the letter case that the disk holds.
     const real = fs.realpathSync.native(planning);
-    const fromProject = path.relative(fs.realpathSync.native(cwd), real);
-    if (fromProject !== '..' && !fromProject.startsWith(`..${path.sep}`) && !path.isAbsolute(fromProject)) return true;
+    if (isContainedIn(real, fs.realpathSync.native(cwd))) return true;
     return store !== undefined && path.isAbsolute(store) && path.relative(fs.realpathSync.native(store), real) === '';
   } catch {
     return false;
