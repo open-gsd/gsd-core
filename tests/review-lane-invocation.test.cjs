@@ -1013,3 +1013,36 @@ describe('#5049: --prompt-file reaches every prompt channel', () => {
     );
   }
 });
+
+describe('#7971: request URL and host text of an openai-http lane', () => {
+  const { checkEgressHost } = require('../gsd-core/bin/lib/review-lane-runner.cjs');
+  const lane = (invokePath, probePath = '/v1/models') => ({
+    slug: 'acme',
+    transport: 'openai-http',
+    probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: probePath, timeoutMs: 2000 },
+    invoke: { hostConfigKey: 'review.acme_host', defaultHost: 'http://localhost:11434', path: invokePath },
+  });
+  const resolve = (body) => resolveLanePlan({ lane: body, configGet: () => undefined, runDir: RUN, repoRoot: ROOT });
+
+  test('a request path that can change the host is a malformed lane', () => {
+    for (const bad of ['@h.test/v1', '.h.test/v1', ':81/v1', '//h.test/v1', '/\\h.test/v1', '/']) {
+      for (const body of [lane(bad), lane('/v1/chat/completions', bad)]) {
+        const r = resolve(body);
+        assert.equal(r.ok, false, bad);
+        assert.equal(r.reason, LANE_UNAVAILABLE.MALFORMED_LANE, bad);
+      }
+    }
+    assert.equal(resolve(lane('/api/chat')).plan.url, 'http://localhost:11434/api/chat');
+  });
+
+  test('text that is not a URL loses its user name and password', () => {
+    assert.equal(normalizeHost('user:secret@h.test:8080'), 'h.test:8080');
+    assert.equal(normalizeHost('http://user:secret@[bad/'), 'http://[bad');
+    assert.equal(normalizeHost('h.test:8080'), 'h.test:8080');
+  });
+
+  test('a record with the earlier stored form still matches', () => {
+    assert.equal(checkEgressHost('user:secret@h.test:8080', 'h.test:8080').allowed, true);
+    assert.equal(checkEgressHost('user:secret@h.test:8080', 'other.test:8080').consentedHost, 'h.test:8080');
+  });
+});

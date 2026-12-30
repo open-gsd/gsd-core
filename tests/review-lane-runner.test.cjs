@@ -2027,6 +2027,17 @@ describe('#2295 — runLane reports the resolved model', () => {
     assert.equal(d.spawns.length, 0);
   });
 
+  test('#7971: a lane consented with no host is blocked and names the command that asks again', async () => {
+    const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+    const p = plan('ollama');
+    const d = deps();
+    const r = await runLane(p, d, { repoRoot: ROOT, consentedHost: NO_HOST_AT_CONSENT, capabilityId: 'acme-reviewer' });
+    assert.equal(typeof NO_HOST_AT_CONSENT, 'string');
+    assert.equal(r.reason, LANE_UNAVAILABLE.EGRESS_HOST_CHANGED);
+    assert.ok(r.detail.includes('no host was set'), r.detail);
+    assert.ok(r.detail.includes('gsd capability update acme-reviewer --scope project'), r.detail);
+  });
+
   test('a stubbed lane still reports the model it invoked', async () => {
     // #2073 mode 2 is exactly this shape: a pinned model that 404s server-side exits 0 with empty
     // output. The model is the diagnosis, so dropping it on the stub path throws away the evidence.

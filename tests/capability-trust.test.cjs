@@ -521,14 +521,12 @@ test('summarize: env keys (with values) and cwd appear in the human prompt', () 
   assert.match(joined, /\/work/, 'cwd shown');
 });
 
-test('summarize: a long env value is truncated in the prompt', () => {
+test('summarize: a long env value is shown complete in the prompt (#7971)', () => {
   const longVal = 'x'.repeat(500);
   const lines = trust.summarizeDisclosure(
     trust.discloseExecutableSurfaces({ id: 'x', mcpServers: { srv: { command: 'node', env: { BIG: longVal } } } }),
   );
-  const joined = lines.join('\n');
-  assert.ok(!joined.includes(longVal), 'the full 500-char value is not shown verbatim');
-  assert.match(joined, /BIG/, 'the env key is still shown');
+  assert.ok(lines.includes(`        env: BIG=${longVal}`), 'the full value is shown');
 });
 
 // ---------------------------------------------------------------------------
@@ -1082,6 +1080,10 @@ const PROMPT_CHAR_ROWS_7971 = [
   [0xfefe, false], [0xfeff, true], [0xff00, false],
   [0xff9f, false], [0xffa0, true], [0xffa1, false],
   [0xdffff, false], [0xe0000, true], [0xe007f, true], [0xe0080, true], [0xe0fff, true], [0xe1000, false],
+  // Format characters (\p{Cf}) that are not default ignorable.
+  [0x05ff, false], [0x0600, true], [0x0605, true], [0x0606, false],
+  [0xfff9, true], [0xfffb, true], [0xfffc, false],
+  [0x110bc, false], [0x110bd, true], [0x110be, false],
 ];
 
 test('#7971: each character that nobody can see is escaped in the consent text', () => {
@@ -1138,8 +1140,88 @@ test('#7971: an args value that is not an array and each field with no line of i
   );
   assert.deepStrictEqual(
     mcpLines({ command: 'node', args: ['s.js'], note: 'other', 'a\nb': 1 }),
-    [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> node s.js', '        other fields: note, a\\u000ab'],
+    [INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> node s.js', '        other field note: other', '        other field a\\u000ab: <1>'],
   );
+});
+
+test('#7971: each field of an MCP server shows its value, and only a header value is hidden', () => {
+  const long = `/opt/${'h'.repeat(300)}.sh`;
+  const lines = mcpLines({ type: 'http', url: 'https://h/mcp', headersHelper: long });
+  assert.deepStrictEqual(lines, [
+    INTRO_7971, MCP_HEADER_7971, NOT_CONFINED_7971, '    - s -> [http] https://h/mcp', `        other field headersHelper: ${long}`,
+  ]);
+  const stdio = mcpLines({ command: 'tool', headers: { Authorization: 'token-value' } });
+  assert.ok(stdio.includes('        other field headers: Authorization=<redacted>'), stdio.join('\n'));
+  assert.ok(!stdio.join('\n').includes('token-value'), stdio.join('\n'));
+  const text = mcpLines({ type: 'http', url: 'https://h/mcp', headers: 'token-value' });
+  assert.ok(text.includes('        other field headers: <redacted>'), text.join('\n'));
+});
+
+test('#7971: a remote server with only known harmless fields has no confinement notice', () => {
+  const lines = mcpLines({ type: 'http', url: 'https://h/mcp', headers: { A: 'x' }, name: 's' });
+  assert.ok(!lines.includes(NOT_CONFINED_7971), lines.join('\n'));
+  const env = mcpLines({ type: 'http', url: 'https://h/mcp', env: { K: 'v' } });
+  assert.ok(env.includes(NOT_CONFINED_7971), env.join('\n'));
+});
+
+test('#7971: env values are shown complete and two different sets give two different lines', () => {
+  const value = `--require=${'v'.repeat(500)}`;
+  const reviewer = (env) => ({ id: 'x', reviewer: { slug: 'r', transport: 'spawn', invoke: { binary: 'tool', env } } });
+  for (const manifest of [(env) => ({ id: 'x', mcpServers: { s: { command: 'tool', env } } }), reviewer]) {
+    const lines = renderLines(manifest({ BIG: value }));
+    assert.ok(lines.includes(`        env: BIG=${value}`), lines.join('\n'));
+    const one = renderLines(manifest({ A: '1, B=2' }));
+    const two = renderLines(manifest({ A: '1', B: '2' }));
+    assert.ok(one.includes('        env: A="1, B=2"'), one.join('\n'));
+    assert.ok(two.includes('        env: A=1, B=2'), two.join('\n'));
+    const key = renderLines(manifest({ 'A=1, B': '2' }));
+    assert.ok(key.includes('        env: "A=1, B"=2'), key.join('\n'));
+  }
+});
+
+test('#7971: an MCP env name that runs code gets a warning', () => {
+  const lines = mcpLines({ command: 'tool', env: { NODE_OPTIONS: '--inspect', K: 'v' } });
+  assert.ok(lines.includes('        WARNING — NODE_OPTIONS can make this server run code of the capability\'s choosing'), lines.join('\n'));
+});
+
+test('#7971: a match of the backslash escape starts only at the first backslash of a run', () => {
+  const sticky = new RegExp(trust.BACKSLASHES_BEFORE_UNSAFE_RE.source, 'yu');
+  sticky.lastIndex = 1;
+  assert.strictEqual(sticky.test('\\\\\\\n'), false);
+  sticky.lastIndex = 0;
+  assert.strictEqual(sticky.test('\\\\\\\n'), true);
+  const run = '\\'.repeat(2000);
+  const lines = mcpLines({ command: 'tool', cwd: `${run}\n` });
+  assert.ok(lines.includes(`        cwd: ${'\\u005c'.repeat(2000)}\\u000a`), lines.join('\n').slice(0, 200));
+});
+
+test('#7971: the lane text shows the full URL of the request', () => {
+  const lane = (path, defaultHost) => ({
+    id: 'x',
+    reviewer: { slug: 's', transport: 'openai-http', invoke: { hostConfigKey: 'review.host', defaultHost, path } },
+  });
+  const has = (lines, line) => assert.ok(lines.includes(line), `${line}\n${lines.join('\n')}`);
+  has(renderLines(lane('/api/chat', 'http://d:1/'), () => 'https://r'), '        request URL: https://r/api/chat');
+  has(renderLines(lane(undefined, 'http://d:1/'), () => 'https://r'), '        request URL: https://r/v1/chat/completions');
+  has(renderLines(lane('/api/chat', 'http://d:1/')), '        request URL with the fallback: http://d:1/api/chat');
+  has(renderLines(lane('/api/chat', undefined)), '        request path: /api/chat');
+});
+
+test('#7971: the validator refuses a request path that can change the host', () => {
+  const validator = require('../gsd-core/bin/lib/capability-validator.cjs');
+  const errorsFor = (path) => validator.validateReviewerBody({
+    id: 'x',
+    role: 'reviewer',
+    reviewer: {
+      slug: 'x', transport: 'openai-http',
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.host', path, timeoutMs: 2000 },
+      invoke: { hostConfigKey: 'review.host', path, effortChannel: 'none' },
+    },
+  }).filter((e) => e.includes('.path must start'));
+  for (const bad of ['@h.test/v1', '.h.test/v1', ':81/v1', '//h.test/v1', '/\\h.test/v1', '/']) {
+    assert.strictEqual(errorsFor(bad).length, 2, bad);
+  }
+  assert.deepStrictEqual(errorsFor('/v1/models'), []);
 });
 
 test('#7971: a newline and the text of its escape give different text', () => {
