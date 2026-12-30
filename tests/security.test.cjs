@@ -17,7 +17,8 @@ const {
   scanForInjection,
   sanitizeForPrompt,
   sanitizeForDisplay,
-  sanitizeCommandForPrompt,
+  promptJsonString,
+  promptLabel,
   stripInvisibleChars,
   listInvisibleChars,
   sanitizeLabel,
@@ -580,47 +581,57 @@ describe('sanitizeForPrompt', () => {
   });
 });
 
-// #7972: a command for a prompt keeps its redirects and holds no closing tag.
-describe('sanitizeCommandForPrompt', () => {
-  const BLOCK = 'prior_verify_commands';
+// #7972: a prompt row holds a command as a JSON string, and its labels on one line.
+describe('promptJsonString and promptLabel', () => {
+  const BLOCKS = ['prior_verify_commands', 'planning_context'];
 
-  test('each form of the closing tag is changed', () => {
+  test('what could end the row or its block, or read as a marker, is a JSON escape', () => {
     const rows = [
-      ['</prior_verify_commands>', '＜/prior_verify_commands＞'],
-      ['< / prior_verify_commands >', '＜ / prior_verify_commands ＞'],
-      ['</PRIOR_VERIFY_COMMANDS>', '＜/PRIOR_VERIFY_COMMANDS＞'],
-      ['</prior_verify_commands\n>', '＜/prior_verify_commands\n＞'],
-      ['</Prior_Verify_Commands and more', '＜/Prior_Verify_Commands and more'],
-      ['< / prior_verify_commands', '＜ / prior_verify_commands'],
-      ['</prior_\u{200B}verify_commands>', '＜/prior_verify_commands＞'],
-      ['</objective></ns:a-b_1>', '＜/objective＞＜/ns:a-b_1＞'],
+      ['</prior_verify_commands>', '"\\u003c/prior_verify_commands>"'],
+      ['< / Planning_Context', '"\\u003c / Planning_Context"'],
+      ['<b>', '"\\u003cb>"'],
+      ['[SYSTEM] [/inst]', '"\\u005bSYSTEM] \\u005b/inst]"'],
+      ['`a`', '"\\u0060a\\u0060"'],
+      ['a\u{200B}b\u{2028}c\u{85}d', '"a\\u200bb\\u2028c\\u0085d"'],
+      ['a\u{E0041}', '"a\\udb40\\udc41"'],
+      ['x\u{FE0F}', '"x\\ufe0f"'],
     ];
     for (const [input, expected] of rows) {
-      assert.equal(sanitizeCommandForPrompt(input, BLOCK), expected, JSON.stringify(input));
+      assert.equal(promptJsonString(input, BLOCKS), expected, JSON.stringify(input));
     }
   });
 
-  test('text that closes no tag stays', () => {
-    for (const text of ['cat </dev/null', 'sort <in >out', '<prior_verify_commands>', '</objective', '</1>']) {
-      assert.equal(sanitizeCommandForPrompt(text, BLOCK), text);
+  test('other text stays readable', () => {
+    for (const text of ['cat </dev/null', 'cat <<EOF', 'x 2>&1', '</objective', `\u{2764}\u{FE0F}`]) {
+      assert.equal(promptJsonString(text, BLOCKS), JSON.stringify(text));
     }
   });
 
-  test('the block name is the one given', () => {
-    assert.equal(sanitizeCommandForPrompt('</other', 'other'), '＜/other');
-    assert.equal(sanitizeCommandForPrompt('</prior_verify_commands', 'other'), '</prior_verify_commands');
+  test('the block names are the ones given', () => {
+    assert.equal(promptJsonString('</other', ['other']), '"\\u003c/other"');
+    assert.equal(promptJsonString('</prior_verify_commands', ['other']), '"</prior_verify_commands"');
   });
 
-  test('the rule is stable', () => {
+  test('a label is one line with no angle bracket', () => {
+    assert.equal(promptLabel('a\nb\u{2028}<c>'), 'a\\nb＜c＞');
+  });
+
+  test('the row property', () => {
     const part = fc.constantFrom(
-      '<', '/', '>', ' ', '\n', 'a', '1', '\u{200B}', '\u{FE0F}', '<<SYS>>', '[SYSTEM]', '<system>', BLOCK, BLOCK.toUpperCase(),
+      '<', '/', '>', '[', ']', ' ', '\n', '\r', '\\', '"', '`', ':', 'a', '1', '\u{e9}', 'SYSTEM', 'INST', '<<SYS>>', '<system>',
+      '\u{200B}', '\u{FE0F}', '\u{E0100}', '\u{2028}', '\u{85}', '\u{9F}', '\u{1F600}', '\u{E0041}', '\ud800', ...BLOCKS,
     );
-    const text = fc.oneof(fc.array(part, { maxLength: 16 }).map((parts) => parts.join('')), fc.string());
-    fc.assert(fc.property(text, (input) => {
-      const once = sanitizeCommandForPrompt(input, BLOCK);
-      assert.doesNotMatch(once, /<\s*\/\s*prior_verify_commands/i);
-      assert.doesNotMatch(once, /<\s*\/\s*[a-z][a-z0-9_:-]*\s*>/i);
-      assert.equal(sanitizeCommandForPrompt(once, BLOCK), once);
+    const text = fc.oneof(
+      fc.array(part, { maxLength: 16 }).map((parts) => parts.join('')),
+      fc.string({ unit: 'binary' }),
+    );
+    fc.assert(fc.property(text, text, text, (command, task, phase) => {
+      const json = promptJsonString(command, BLOCKS);
+      const row = `- [ran] Phase ${promptLabel(phase)} \u{b7} ${promptLabel(task)}: ${json}`;
+      assert.doesNotMatch(row, /[\n\r\u{85}\u{2028}\u{2029}]/u);
+      assert.doesNotMatch(row, /<\s*\/\s*(?:prior_verify_commands|planning_context)/i);
+      assert.equal(sanitizeForPrompt(row), row);
+      assert.equal(JSON.parse(json), command);
     }));
   });
 });
