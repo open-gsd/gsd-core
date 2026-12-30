@@ -599,7 +599,10 @@ function lintTree(root) {
  * format character there could reorder the line or start a command of the CI log.
  */
 const printable = (text) => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,
-  (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  (char) => {
+    const code = char.codePointAt(0);
+    return code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
+  });
 
 function parseArgs(argv) {
   const options = { json: false, root: path.join(__dirname, '..') };

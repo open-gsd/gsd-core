@@ -1519,7 +1519,8 @@ printed as `file:line: rule reason: detail`.
 one word. An unquoted variable counts as each value the file assigns to it, split into words as bash
 does; zsh passes it as one word, and that call is not judged. An unquoted word whose value the lint
 cannot read may pass any number of words, so such a call is judged for its flags only. The verb name
-after `gsd_run query` is judged wherever it is written, also in prose, comments and strings.
+after `gsd_run query` is judged in every fence and code span, comments and strings included; in plain
+prose only a name with a dot or a hyphen is judged.
 
 | Reason | Fix |
 |---|---|

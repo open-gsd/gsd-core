@@ -544,7 +544,7 @@ describe('#6053 exemption, mentions and robustness (rows 16, 17, 25)', () => {
   });
 
   test('row 17: mentions and names built at run time are not judged', (t) => {
-    const text = `Run \`gsd_run query nope\` when asked.\n\n${fence(
+    const text = `Run \`gsd_run query phase\` when asked.\n\n${fence(
       'gsd_run {placeholder} 2',
       'gsd_run "$@"',
       'VERB=json',
@@ -1203,6 +1203,29 @@ describe('#7854 the CLI\'s parser judges a shipped call (matrix 1-12)', () => {
       .map((placeholder) => `Run \`gsd_run query ${placeholder}\`.`).join('\n')), []);
   });
 
+  test('R1 leaves a call that a command reader read, and what is no name', (t) => {
+    const text = [
+      fence('gsd_run query phase "$SUB"'), fence('gsd_run query phase \\', '  add x'),
+      fence('gsd_run query verify "artifacts" x'), fence('gsd_run query check auto-mode>out'),
+      '**gsd_run query check auto-mode**', '[gsd_run query check auto-mode]', fence('echo "gsd_run query check auto-mode\\n"'),
+      '`gsd_run query check auto-mode—x`', '`gsd_run query phase`', '`gsd_run query phase --help`', '`gsd_run query phase "$X"`',
+      'Format the JSON output from gsd-tools query into a human-readable display.', 'Use gsd_run query to read the state.',
+      'The gsd-tools query interface.',
+    ].join('\n\n');
+    assert.deepEqual(findings(t, text), []);
+    for (const line of ['Agent(prompt="gsd_run query no.such 1")', '`gsd_run query phase nope`', '<code>gsd_run query nope</code>']) {
+      assert.deepEqual(short(findings(t, `${line}\n`)), ['R1 unknown_verb 1'], line);
+    }
+    assert.deepEqual(short(findings(t, fence('gsd_run query state.json # gsd_run query nope'))), ['R1 unknown_verb 2']);
+  });
+
+  test('a substitution with a case or a redirected echo may pass any number of words', (t) => {
+    assert.deepEqual(lint(t, 'gsd_run query phases.list --phase $(echo 5 >&1)',
+      'gsd_run query phases.list --phase $(echo 5 >f)', 'gsd_run query phases.list $(echo --nope >&2)',
+      'gsd_run query phases.list $(case $x in a) echo --nope;; esac)'), []);
+    assert.deepEqual(lint(t, 'gsd_run query phases.list $(case $x in (a) echo --nope;; esac)'), R2('unknown_flag'));
+  });
+
   test('a flag that the verb does not declare is reported also where the CLI ignores it', (t) => {
     for (const call of ['config-get mode --defualt ""', 'find-phase "$P" --raww', 'current-timestamp --nope',
       'find-phase 1 --nope --nope=v', 'find-phase 1 --exit-contract']) {
@@ -1229,5 +1252,7 @@ describe('#7854 the CLI\'s parser judges a shipped call (matrix 1-12)', () => {
     assert.ok(!run.stderr.split('\n').some((line) => line.startsWith('::error')), run.stderr);
     fs.writeFileSync(path.join(root, 'agents', 'a.md'), fence('gsd_run query roadmap.analyze "\u202Eabc"'));
     assert.match(requireExited(runNode([LINT, '--root', root]), 'lint-shipped-contract').stderr, /: \\u202eabc/i);
+    fs.writeFileSync(path.join(root, 'agents', 'a.md'), fence('gsd_run query roadmap.analyze "\u{E0041}abc"'));
+    assert.match(requireExited(runNode([LINT, '--root', root]), 'lint-shipped-contract').stderr, /: \\u\{e0041\}abc/);
   });
 });
