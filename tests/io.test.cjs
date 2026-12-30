@@ -1296,9 +1296,9 @@ describe('#3912 B1/B4/E1: projectOutcome-backed checks over the real registry', 
 
 describe('printableMessage', () => {
   test('a two-line git error stays two lines, the second indented', () => {
-    const message = 'git clone failed: fatal: one\nError: two';
-    assert.strictEqual(io.printableMessage(message), 'git clone failed: fatal: one\n  Error: two');
-    assert.strictEqual(io.printableMessage(message.replace('\n', '\r\n')), 'git clone failed: fatal: one\n  Error: two');
+    for (const message of ['git clone failed: fatal: one\nError: two', 'git clone failed: fatal: one\r\nError: two']) {
+      assert.strictEqual(io.printableMessage(message), 'git clone failed: fatal: one\n  Error: two');
+    }
   });
 
   test('ESC, a lone carriage return, a C1 control and a bidirectional override are escaped', () => {

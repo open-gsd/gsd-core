@@ -20,7 +20,7 @@ function withLaunchers(env, dir = LAUNCHER_BIN) {
 const PROJECT_ROOT = '$(git rev-parse --show-toplevel 2>/dev/null || pwd)';
 
 /** `folder`, a literal folder path, as it stands inside a double-quoted shell word. */
-const inDoubleQuotes = (folder) => folder.replace(/\\/g, '/').replace(/[$`"]/g, '\\$&');
+const inDoubleQuotes = (folder) => folder.replace(/\\/g, '/').replace(/[\\$`"]/g, '\\$&');
 
 /**
  * The launcher word of an installed text of a runtime other than Claude Code. `root` is the
