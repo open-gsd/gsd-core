@@ -292,6 +292,17 @@ function consentedBundle(opts: Pick<LifecycleOptions, 'runtimeDir' | 'consentSto
   }
 }
 
+/**
+ * Each shared file that a ledger entry names: the files of its recorded edits, and the files that an
+ * uncommitted operation wrote. A held entry names a file only in the second list, so each operation
+ * reads both, or an edit stays that no record names.
+ */
+function ledgerSharedFiles(entry: LedgerEntry): string[] {
+  const recorded: unknown[] = Array.isArray(entry.sharedEdits) ? entry.sharedEdits.map((e) => e?.file) : [];
+  const pending: unknown[] = Array.isArray(entry._pending?.sharedFiles) ? entry._pending.sharedFiles : [];
+  return [...new Set([...recorded, ...pending].filter((f): f is string => typeof f === 'string' && f !== ''))];
+}
+
 /** The message for a link in a project store: what it is, the way out, and `outcome`. */
 function linkRefusal(link: string, outcome: string): string {
   return `${link} is a link or cannot be checked. Replace the link by a real folder. ${outcome}`;
@@ -767,8 +778,11 @@ function applyCapabilitySharedEdits(args: {
   sharedFiles: string[];
   /** Compute the records without writing (the #5315 preflight learns which files would be written). */
   dryRun?: boolean;
+  /** For a dry run: the folder that holds the bundle now. A write names the live folder. */
+  bundleDir?: string;
 }): Array<{ file: string; marker: string }> {
   const { runtimeDir, capId, manifest, sharedFiles, dryRun } = args;
+  const bundleDir = (dryRun ? args.bundleDir : undefined) ?? capDir(runtimeDir, capId);
   const records: Array<{ file: string; marker: string }> = [];
 
   const hooks = Array.isArray(manifest['hooks']) ? (manifest['hooks'] as unknown[]) : [];
@@ -817,7 +831,7 @@ function applyCapabilitySharedEdits(args: {
         // never the raw relative path (which would resolve against the CWD at hook-exec time and could
         // execute an arbitrary file). Absolute/`..` inputs and any script escaping the bundle (e.g.
         // through a symlinked subdir) return null and are SKIPPED, exactly as before.
-        const absScript = confinedBundleScript(capDir(runtimeDir, capId), script);
+        const absScript = confinedBundleScript(bundleDir, script);
         if (absScript === null) continue;
         // #1460 (R) HIGH + #1634: the hook `command` is consumed by a shell. `runnableHookCommand`
         // emits a `node`-prefixed POSIX-single-quoted absolute path for `.js`-family hooks (runs
@@ -1259,7 +1273,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
       ? existingLedger.entries[resolved.id]
       : null;
     const hadDir = fs.existsSync(finalDir);
-    const priorSharedFiles = prior && Array.isArray(prior.sharedEdits) ? prior.sharedEdits.map((e) => e.file) : [];
+    const priorSharedFiles = prior ? ledgerSharedFiles(prior) : [];
     const candidateFiles = Array.from(new Set([...priorSharedFiles, ...files]));
     // #5315: refuse a symlinked shared file the install WOULD write (prior entries are stripped; the
     // new manifest's dry-run lists the rest) before the intent or any filesystem mutation.
@@ -1471,14 +1485,11 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
     const files = sharedFiles ?? [];
     // Every shared file that EITHER the old or the new version touches must be cleaned on a
     // rollback, so a crash mid-swap can never strand the new version's executable config.
-    const candidateFiles = Array.from(new Set([
-      ...(Array.isArray(prior.sharedEdits) ? prior.sharedEdits.map((e) => e.file) : []),
-      ...files,
-    ]));
+    const priorFiles = ledgerSharedFiles(prior);
+    const candidateFiles = Array.from(new Set([...priorFiles, ...files]));
 
     // #5315: refuse a symlinked shared file the upgrade WOULD write (prior entries are stripped; the
     // new manifest's dry-run lists the rest) before the intent or any filesystem mutation.
-    const priorFiles = Array.isArray(prior.sharedEdits) ? prior.sharedEdits.map((e) => e.file) : [];
     const wouldWriteFiles = applyCapabilitySharedEdits({ runtimeDir, capId: resolved.id, manifest: newManifest, sharedFiles: files, dryRun: true }).map((r) => r.file);
     const symlinkRefusal = sharedFileSymlinkRefusal(runtimeDir, Array.from(new Set([...priorFiles, ...wouldWriteFiles])));
     if (symlinkRefusal) return symlinkBlocked(resolved.id, symlinkRefusal);
@@ -1612,12 +1623,12 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
   }
   // #7875: each refusal comes before the lock, so that a refused call changes nothing.
   if (recorded && Object.prototype.hasOwnProperty.call(recorded.entries, id)) {
-    const { files, sharedEdits } = recorded.entries[id];
-    const refusal = removalRefusal(id, files, opts);
+    const held = recorded.entries[id];
+    const refusal = removalRefusal(id, held.files, opts);
     if (refusal !== null) return { status: 'blocked', id, blockReasons: [refusal] };
     // Under `gsd_run`, a removal that would change a runtime settings file ends here. With `probe`,
     // the function changes nothing.
-    stripCapabilitySharedEdits({ runtimeDir, capId: id, sharedEdits: Array.isArray(sharedEdits) ? sharedEdits : [], probe: true });
+    stripCapabilitySharedEdits({ runtimeDir, capId: id, sharedEdits: ledgerSharedFiles(held).map((file) => ({ file, marker: id })), probe: true });
   }
   const lock = acquireLock(runtimeDir);
   try {
@@ -1639,17 +1650,15 @@ function removeCapability(id: string, opts: LifecycleOptions): RemoveResult {
     if (refusal !== null) return { status: 'blocked', id, blockReasons: [refusal] };
 
     // #5315: refuse a symlinked shared file before stripping or deleting anything.
-    const symlinkRefusal = sharedFileSymlinkRefusal(
-      runtimeDir,
-      (Array.isArray(entry.sharedEdits) ? entry.sharedEdits : []).map((e) => (e && typeof e.file === 'string' ? e.file : '')),
-    );
+    const named = ledgerSharedFiles(entry);
+    const symlinkRefusal = sharedFileSymlinkRefusal(runtimeDir, named);
     if (symlinkRefusal) return symlinkBlocked(id, symlinkRefusal);
 
     // 1. Surgically strip capability-owned shared-config entries (user edits untouched).
     const strippedEdits = stripCapabilitySharedEdits({
       runtimeDir,
       capId: id,
-      sharedEdits: Array.isArray(entry.sharedEdits) ? entry.sharedEdits : [],
+      sharedEdits: named.map((file) => ({ file, marker: id })),
     });
 
     // 2. Delete exactly the ledger-recorded files (guarded to under runtimeDir).
@@ -1814,7 +1823,7 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
         if (file === null || !isGuardedSettingsFile(file)) return false;
         const settings = readJsonFile(file);
         return (settings !== null && removeMarkedEntries(settings, id) > 0)
-          || applyCapabilitySharedEdits({ runtimeDir, capId: id, manifest, sharedFiles: [relFile], dryRun: true }).length > 0;
+          || applyCapabilitySharedEdits({ runtimeDir, capId: id, manifest, sharedFiles: [relFile], dryRun: true, bundleDir }).length > 0;
       });
     return guarded === undefined ? null : `gsd_run changes no settings file: ${guarded.file}. ` +
       `Run gsd_exec capability install again, or remove the capability with gsd_exec.`;
@@ -1898,12 +1907,9 @@ function reconcileCapabilities(opts: { runtimeDir: string; scope?: 'global' | 'p
           if (!pending) continue;
           const linked = checkLinks ? linkInStore(runtimeDir, id) : null;
           if (linked !== null) throw new Error(linkRefusal(linked, 'It was not rolled back.')); // the intent stays
-          // Candidate shared files: the intent's list UNION the entry's recorded files, so a
-          // tampered/missing `sharedFiles` still cleans the genuinely-touched files (Codex R2 M5).
-          const candidateFiles = Array.from(new Set([
-            ...(Array.isArray(pending.sharedFiles) ? pending.sharedFiles : []),
-            ...(Array.isArray(entry.sharedEdits) ? entry.sharedEdits.map((e) => e.file) : []),
-          ]));
+          // The intent's list and the recorded files, so a tampered or missing `sharedFiles` still
+          // cleans the files that were touched (Codex R2 M5).
+          const candidateFiles = ledgerSharedFiles(entry);
           const finalDir = capDir(runtimeDir, id);
 
           if (pending.kind === 'install') {
