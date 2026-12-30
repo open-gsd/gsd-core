@@ -522,6 +522,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     assert.ok(out.calls.some((c) => c.includes(' new_page http://localhost:3999/ ')), out.calls.join(' | '));
   });
 
+  // A control: dash ran the block before #7875 too.
   test('aShCallerGetsTheCaptureWithValuesThatItDidNotExport', (t) => {
     const shell = fs.existsSync('/bin/dash') ? '/bin/dash' : 'sh';
     const out = runInteractionFence(t, { chrome: true, shell, locals: LOCAL_VALUES(shotsDir(t)) });
