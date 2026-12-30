@@ -138,8 +138,6 @@ const SEVERITY = {
   'ste/sentence-length-procedural': 'warning',
 };
 
-const STE_IGNORE_RE = /<!--\s*ste-ignore(?:\s*:(.*?))?\s*-->/i;
-
 function toPosix(relPath) {
   return String(relPath).replace(/\\/g, '/').replace(/^\.\//, '');
 }
@@ -158,34 +156,60 @@ const GROUP = '\uE002'; // text in parentheses or in quotation marks: one word
 const COUNTED_RE = /[\p{L}\p{N}\uE000\uE002]/u;
 const INLINE_CODE_RE = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
 const QUOTED_RE = /(?<![\p{L}\p{N}_])"[^"]*"(?![\p{L}\p{N}_])|“[^“”]*”/gu;
+// A match starts at the start of a number, so that a long run of digits and periods is read once.
 const NUMBER_UNIT_RE =
-  /(?<![\p{L}\p{N}])\d[\d.,]*\s+(?:(?:B|KB|MB|GB|TB|KiB|MiB|GiB|bytes?|ms|s|sec|min|h|seconds?|minutes?|hours?|days?|weeks?|months?|years?|percent|degrees\s+Celsius)(?![\p{L}\p{N}])|%|°C)/gu;
+  /(?<![\p{L}\p{N}.,])[.,]*\d[\d.,]*\s+(?:(?:B|KB|MB|GB|TB|KiB|MiB|GiB|bytes?|ms|s|sec|min|h|seconds?|minutes?|hours?|days?|weeks?|months?|years?|percent|degrees\s+Celsius)(?![\p{L}\p{N}])|%|°C)/gu;
+const QUOTE_MARKER_RE = /^\s*(?:>\s?)+/;
+const LIST_MARKERS_RE = /^(?:(?:[-*+]|\d{1,9}[.)])\s+)*/;
+const THEMATIC_BREAK_RE = /^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}|=+)$/;
 
 const fill = (ch) => (match) => ch.repeat(match.length);
+
+/** Replaces each closed HTML comment. A regular expression reads an unclosed one again from each `<!--`. */
+function replaceComments(text, make) {
+  let result = '';
+  let last = 0;
+  for (;;) {
+    const start = text.indexOf('<!--', last);
+    const end = start < 0 ? -1 : text.indexOf('-->', start + 4);
+    if (end < 0) return result + text.slice(last);
+    result += text.slice(last, start) + make(text.slice(start, end + 3));
+    last = end + 3;
+  }
+}
+
+/** The first `ste-ignore` comment of a line, with its reason. */
+function findSteIgnore(line) {
+  let found = null;
+  replaceComments(line, (comment) => {
+    const match = !found && /^\s*ste-ignore\s*(?::([\s\S]*))?$/i.exec(comment.slice(4, -3));
+    if (match) found = { reason: (match[1] || '').trim() };
+    return '';
+  });
+  return found;
+}
 
 function maskInline(text) {
   const prose = WORKSTREAM_SENTENCE
     ? text.split(WORKSTREAM_SENTENCE).join(' '.repeat(WORKSTREAM_SENTENCE.length))
     : text;
-  return prose
-    .replace(INLINE_CODE_RE, fill(CODE))
-    .replace(/https?:\/\/[^\s<>\uE000]*[^\s<>.,;:!?"'”’)\]*_\uE000]/g, fill(CODE))
-    .replace(/\]\((?:[^()]|\([^()]*\))*\)/g, (match) => `]${HIDDEN.repeat(match.length - 1)}`)
-    .replace(/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi, fill(HIDDEN))
-    .replace(/<!--[\s\S]*?-->/g, fill(' '))
-    .replace(/<\/?[A-Za-z][^<>]*>/g, fill(' '));
+  return replaceComments(
+    prose
+      .replace(INLINE_CODE_RE, fill(CODE))
+      .replace(/https?:\/\/[^\s<>\uE000]*[^\s<>.,;:!?"'”’)\]*_\uE000]/g, fill(CODE))
+      .replace(/\]\((?:[^()]|\([^()]*\))*\)/g, (match) => `]${HIDDEN.repeat(match.length - 1)}`)
+      // A name has two characters or more, so that `R&D;` is text.
+      .replace(/&(?:#\d+|#[xX][\dA-Fa-f]+|[A-Za-z][a-z\d]+);/g, fill(HIDDEN)),
+    fill(' '),
+  ).replace(/<\/?[A-Za-z][^<>]*>/g, fill(' '));
 }
 
-/** The number of words in a sentence, as section 8 of ASD-STE100 Issue 9 counts them. */
-function countSteWords(sentence) {
-  let text = maskInline(sentence);
-  let before;
-  do {
-    before = text;
-    // `test(s)` adds no word. Another group in parentheses is one word.
-    text = text.replace(/(?<=[\p{L}\p{N}])\([^()]*\)/gu, '').replace(/\([^()]*\)/g, ` ${GROUP} `);
-  } while (text !== before);
+/** The words of masked text in which each group in parentheses is one `GROUP` character. */
+function countMasked(text) {
   return text
+    // `test(s)` adds no word. Another group in parentheses is one word.
+    .replace(/(?<=[\p{L}\p{N}])\uE002/gu, '')
+    .replace(/\uE002/g, ` ${GROUP} `)
     .replace(QUOTED_RE, GROUP)
     .replace(NUMBER_UNIT_RE, (match) => match.replace(/\s+/g, ''))
     .replace(/\bNo\.\s+(?=\d)/g, 'No.')
@@ -193,50 +217,127 @@ function countSteWords(sentence) {
     .filter((piece) => COUNTED_RE.test(piece)).length;
 }
 
-/** Splits a block into the text outside parentheses and the content of each group, innermost first. */
-function splitUnits(masked) {
-  const inner = [];
-  const groupEnds = new Set();
-  let outer = masked;
-  let before;
-  do {
-    before = outer;
-    outer = outer.replace(/\(([^()]*)\)/g, (match, content, offset) => {
-      inner.push({ start: offset + 1, text: content });
-      if (/[.!?]["”*_]*\s*$/.test(content)) groupEnds.add(offset + match.length - 1);
-      return GROUP.repeat(match.length);
-    });
-  } while (outer !== before);
-  return { units: [{ start: 0, text: outer, outer: true }, ...inner], groupEnds };
+/** The number of words in a sentence, as section 8 of ASD-STE100 Issue 9 counts them. */
+function countSteWords(sentence) {
+  return countMasked(splitUnits(maskInline(sentence)).units[0].text);
 }
 
-/** The sentences of one unit, as `[start, end)` offsets in the block. */
-function splitSentences(unit, quotes, groupEnds) {
-  const { text } = unit;
+/** True when the text before `end` ends a sentence: the last character, closing marks aside. */
+function endsWithTerminator(text, start, end) {
+  let i = end - 1;
+  while (i >= start && /\s/.test(text[i])) i -= 1;
+  while (i >= start && '"”*_'.includes(text[i])) i -= 1;
+  return i >= start && '.!?'.includes(text[i]);
+}
+
+/**
+ * Splits a block into the text outside parentheses and the content of each group. A unit holds
+ * each group inside it as one `GROUP` character, so the units together are as long as the block.
+ * `at` and `upto` give the block offsets of each character. A parent comes before its groups.
+ */
+function splitUnits(masked) {
+  const closeOf = new Map();
+  const parens = [];
+  const stack = [];
+  for (let i = 0; i < masked.length; i += 1) {
+    if (masked[i] === '(') stack.push(i);
+    else if (masked[i] === ')' && stack.length) {
+      const open = stack.pop();
+      closeOf.set(open, i);
+      parens.push(open, i);
+    }
+  }
+
+  const spans = [[0, masked.length]];
+  const units = [];
+  // The loop reads the spans that it appends.
+  for (let n = 0; n < spans.length; n += 1) {
+    const [from, to] = spans[n];
+    const chars = [];
+    const at = [];
+    const upto = [];
+    const groupEnds = new Set();
+    for (let i = from; i < to;) {
+      const close = closeOf.get(i);
+      at.push(i);
+      if (close === undefined) {
+        chars.push(masked[i]);
+        i += 1;
+      } else {
+        if (endsWithTerminator(masked, i + 1, close)) groupEnds.add(chars.length);
+        spans.push([i + 1, close]);
+        chars.push(GROUP);
+        i = close + 1;
+      }
+      upto.push(i);
+    }
+    units.push({ text: chars.join(''), at, upto, groupEnds });
+  }
+  return { units, parens };
+}
+
+/** The last quotation that starts before an offset. The quotations are in order and do not overlap. */
+function lastQuoteFrom(quotes, offset) {
+  let low = 0;
+  let high = quotes.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (quotes[mid][0] <= offset) low = mid + 1;
+    else high = mid;
+  }
+  return quotes[low - 1];
+}
+
+const CLOSING_MARKS = '"”\'’)*_';
+const FOOTNOTE_MARK_RE = /\[\^[^\]\s[]+\]/y;
+
+/** The end of the closing marks, link ends and footnote marks that follow a terminator. */
+function skipClosing(text, from) {
+  let end = from;
+  for (;;) {
+    FOOTNOTE_MARK_RE.lastIndex = end;
+    if (CLOSING_MARKS.includes(text[end] || ' ')) {
+      end += 1;
+    } else if (text[end] === ']' && text[end + 1] === HIDDEN) {
+      end += 1;
+      while (text[end] === HIDDEN) end += 1;
+    } else if (FOOTNOTE_MARK_RE.test(text)) {
+      end = FOOTNOTE_MARK_RE.lastIndex;
+    } else {
+      return end;
+    }
+  }
+}
+
+/** The sentences of one unit, as `[first, last)` indexes in its text. */
+function splitSentences(unit, quotes) {
+  const { text, at, groupEnds } = unit;
   const ranges = [];
   let start = 0;
   const push = (end) => {
     const part = text.slice(start, end);
     const lead = part.length - part.trimStart().length;
     const body = part.trim();
-    if (body) ranges.push([unit.start + start + lead, unit.start + start + lead + body.length]);
+    if (body) ranges.push([start + lead, start + lead + body.length]);
     start = end;
   };
   for (let i = 0; i < text.length; i += 1) {
-    const closesGroup = text[i] === GROUP && groupEnds.has(unit.start + i);
-    if (!closesGroup && !'.!?'.includes(text[i])) continue;
-    let end = i + 1;
-    while (end < text.length && '"”)*_'.includes(text[end])) end += 1;
+    const closesGroup = groupEnds.has(i);
+    if (!closesGroup && !'.!?…'.includes(text[i])) continue;
+    const end = skipClosing(text, i + 1);
     if (end >= text.length || !/\s/.test(text[end])) continue;
-    const at = unit.start + i;
-    if (quotes.some(([from, to]) => from < at && at < to - 1 && to > unit.start + end)) continue;
-    const word = text.slice(Math.max(0, i - 4), i + 1);
-    if (/(?:^|[^\p{L}])(?:e\.g|i\.e|vs)\.$/iu.test(word)) continue;
+    // A terminator inside a quotation ends a sentence only where the quotation ends.
+    const quote = lastQuoteFrom(quotes, at[i] - 1);
+    if (quote && at[i] < quote[1] - 1 && quote[1] > at[end]) continue;
+    const word = text.slice(Math.max(0, i - 7), i + 1);
+    if (/(?:^|[^\p{L}])(?:e\.g|i\.e|vs|approx)\.$/iu.test(word)) continue;
     const rest = text.slice(end).trimStart();
     if (/(?:^|[^\p{L}])No\.$/u.test(word) && /^\d/.test(rest)) continue;
+    const ellipsis = text[i] === '…' || word.endsWith('...');
+    if (ellipsis && !/^[“"‘'(*_[]*[\p{Lu}\p{N}\uE000]/u.test(rest)) continue;
     if (
-      (closesGroup || /["”)]/.test(text.slice(i + 1, end)))
-      && !/^[“"(*_[]*[\p{Lu}\p{N}\uE000\uE002]/u.test(rest)
+      (closesGroup || /["”'’)]/.test(text.slice(i + 1, end)))
+      && !/^[“"‘'(*_[]*[\p{Lu}\p{N}\uE000\uE002]/u.test(rest)
     ) continue;
     push(end);
   }
@@ -252,11 +353,20 @@ function readBlocks(lines, startIndex) {
   const blocks = [];
   const ignoredLines = new Set();
   const bareIgnores = [];
-  const lastCommentEnd = lines.reduce((last, line, i) => (line.includes('-->') ? i : last), -1);
+  // For each line: the first line at or after it that ends a comment, and the first blank one.
+  const nextClose = new Array(lines.length + 1).fill(Infinity);
+  const nextBlank = new Array(lines.length + 1).fill(Infinity);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    nextClose[i] = lines[i].includes('-->') ? i : nextClose[i + 1];
+    nextBlank[i] = lines[i].trim() ? nextBlank[i + 1] : i;
+  }
   let current = null;
-  let fenceChar = null;
+  let fence = null;
   let inComment = false;
   let ignoreNext = false;
+  let afterBlank = true;
+  let inList = false;
+  let inIndentedCode = false;
 
   const flush = () => {
     current = null;
@@ -271,6 +381,7 @@ function readBlocks(lines, startIndex) {
     const lineNo = i + 1;
     let line = lines[i];
     if (inComment) {
+      afterBlank = false;
       const end = line.indexOf('-->');
       if (end < 0) {
         flush();
@@ -279,29 +390,60 @@ function readBlocks(lines, startIndex) {
       line = `${' '.repeat(end + 3)}${line.slice(end + 3)}`;
       inComment = false;
     } else {
-      const fence = /^(`{3,}|~{3,})/.exec(line.trim());
+      // A fence in a blockquote also ends where the blockquote ends.
+      if (fence && fence.quoted && !QUOTE_MARKER_RE.test(line)) fence = null;
       if (fence) {
-        if (!fenceChar) fenceChar = fence[1][0];
-        else if (fenceChar === fence[1][0]) fenceChar = null;
+        const close = /^(`{3,}|~{3,})\s*$/.exec((fence.quoted ? line.replace(QUOTE_MARKER_RE, '') : line).trim());
+        if (close && close[1][0] === fence.marks[0] && close[1].length >= fence.marks.length) fence = null;
+        afterBlank = false;
+        continue;
+      }
+
+      const blank = !line.trim();
+      if (!blank && !inList && (afterBlank || inIndentedCode) && /^(?: {4}| {0,3}\t)/.test(line)) {
+        inIndentedCode = true;
+        afterBlank = false;
         flush();
         ignoreNext = false;
         continue;
       }
-      if (fenceChar) continue;
+      inIndentedCode = false;
+
+      const unquoted = line.replace(QUOTE_MARKER_RE, '').trimStart();
+      const content = unquoted.replace(LIST_MARKERS_RE, '');
+      if (content !== unquoted && !THEMATIC_BREAK_RE.test(unquoted.trim())) inList = true;
+      // At the margin, a list ends at a block that is not a lazy line of the list item.
+      else if (!blank && !/^\s/.test(line) && (afterBlank || /^(?:#|```|~~~|\||<)/.test(line))) inList = false;
+      afterBlank = blank;
+
+      const opening = /^(`{3,}|~{3,})(.*)$/.exec(content);
+      if (opening && !(opening[1][0] === '`' && opening[2].includes('`'))) {
+        fence = { marks: opening[1], quoted: QUOTE_MARKER_RE.test(line) };
+        flush();
+        ignoreNext = false;
+        continue;
+      }
     }
 
     const codeMasked = line.replace(INLINE_CODE_RE, fill(CODE));
-    const commentStart = codeMasked.replace(/<!--[\s\S]*?-->/g, fill(' ')).indexOf('<!--');
-    // A comment that is never closed is plain text.
-    if (commentStart >= 0 && i < lastCommentEnd) {
-      line = line.slice(0, commentStart);
-      inComment = true;
+    const uncommented = replaceComments(codeMasked, fill(' '));
+    const commentStart = uncommented.indexOf('<!--');
+    if (commentStart >= 0) {
+      // A comment that starts a line can hold blank lines. One after other text cannot.
+      // A comment that does not close in that range is plain text.
+      const startsLine = /^\s*(?:>\s?)*(?:(?:[-*+]|\d+[.)])\s+)?$/.test(uncommented.slice(0, commentStart));
+      const close = nextClose[i + 1];
+      if (close !== Infinity && (startsLine || close < nextBlank[i + 1])) {
+        line = line.slice(0, commentStart);
+        inComment = true;
+      }
     }
 
     const quoteMarker = /^\s*(?:>\s?)+/.exec(line);
     const body = quoteMarker ? line.slice(quoteMarker[0].length) : line;
     const trimmed = body.trim();
-    if (!trimmed || /^@\S/.test(trimmed) || /^<\/?[\w-]+(?:\s+[^>]*)?\/?>$/.test(trimmed)) {
+    // A line that is one `@` token is an include. Other text that starts with `@` is prose.
+    if (!trimmed || /^@\S+$/.test(trimmed) || /^<\/?[\w-]+(?:\s[^>]*)?\/?>$/.test(trimmed)) {
       flush();
       continue;
     }
@@ -310,19 +452,18 @@ function readBlocks(lines, startIndex) {
       ignoreNext = false;
       continue;
     }
-    if (/^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}|=+)$/.test(trimmed)) {
+    if (THEMATIC_BREAK_RE.test(trimmed)) {
       flush();
       continue;
     }
 
     const visible = line.replace(INLINE_CODE_RE, fill(CODE));
-    const ignore = STE_IGNORE_RE.exec(visible);
-    const alone = !visible
-      .replace(/<!--[\s\S]*?-->/g, '')
+    const ignore = findSteIgnore(visible);
+    const alone = !replaceComments(visible, () => '')
       .replace(/^\s*(?:>\s?)*(?:(?:[-*+]|\d+[.)])(?:\s+|$))?/, '')
       .trim();
     if (ignore) {
-      const tracked = Boolean((ignore[1] || '').trim());
+      const tracked = Boolean(ignore.reason);
       if (!tracked) bareIgnores.push({ line: lineNo, text: lines[i].trim() });
       if (alone) {
         flush();
@@ -373,8 +514,12 @@ function lintBlock(block, { onlyLines, ignoredLines, maxWords, report }) {
   }
   const masked = maskInline(raw);
   const quotes = [...masked.matchAll(QUOTED_RE)].map((m) => [m.index, m.index + m[0].length]);
-  const isQuoted = (at) => quotes.some(([from, to]) => from <= at && at < to);
-  const lineAt = (offset) => {
+  const isQuoted = (at) => {
+    const quote = lastQuoteFrom(quotes, at);
+    return Boolean(quote) && at < quote[1];
+  };
+  // The index of the part, thus of the source line, that holds an offset.
+  const partAt = (offset) => {
     let low = 0;
     let high = starts.length - 1;
     while (low < high) {
@@ -382,41 +527,56 @@ function lintBlock(block, { onlyLines, ignoredLines, maxWords, report }) {
       if (starts[mid].offset <= offset) low = mid;
       else high = mid - 1;
     }
-    return starts[low].line;
+    return low;
   };
+  const lineAt = (offset) => starts[partAt(offset)].line;
+  // Running totals answer "does a line of this sentence count" without a walk over the lines.
+  const counter = (lines) => {
+    const totals = [0];
+    for (const { line } of starts) totals.push(totals[totals.length - 1] + (lines.has(line) ? 1 : 0));
+    return (from, to) => totals[partAt(to - 1) + 1] > totals[partAt(from)];
+  };
+  const hasIgnoredLine = counter(ignoredLines);
+  const hasCheckedLine = onlyLines ? counter(onlyLines) : () => true;
 
-  const { units, groupEnds } = splitUnits(masked);
+  const { units, parens } = splitUnits(masked);
   const sentences = [];
-  const ignoredRanges = [];
+  // The units come parents first, so a group in an ignored sentence is already marked.
+  const ignored = new Uint8Array(masked.length);
+  const owner = new Int32Array(masked.length).fill(-1);
   for (const unit of units) {
-    for (const [from, to] of splitSentences(unit, quotes, groupEnds)) {
-      const sourceLines = [];
-      for (let line = lineAt(from); line <= lineAt(to - 1); line += 1) sourceLines.push(line);
-      if (
-        block.ignored
-        || sourceLines.some((line) => ignoredLines.has(line))
-        || ignoredRanges.some(([a, b]) => a <= from && to <= b)
-      ) {
-        ignoredRanges.push([from, to]);
+    for (const [first, last] of splitSentences(unit, quotes)) {
+      const from = unit.at[first];
+      const to = unit.upto[last - 1];
+      if (ignored[from] && ignored[to - 1]) continue;
+      if (block.ignored || hasIgnoredLine(from, to)) {
+        ignored.fill(1, from, to);
         continue;
       }
-      if (onlyLines && !sourceLines.some((line) => onlyLines.has(line))) continue;
-      sentences.push({ from, to, outer: unit.outer, text: unit.text.slice(from - unit.start, to - unit.start) });
+      if (!hasCheckedLine(from, to)) continue;
+      for (let i = first; i < last; i += 1) {
+        owner[unit.at[i]] = sentences.length;
+        // The parentheses of a group belong to the sentence around it.
+        owner[unit.upto[i] - 1] = sentences.length;
+      }
+      sentences.push({ from, to, outer: unit === units[0], text: unit.text.slice(first, last) });
     }
   }
 
-  const scan = (re, rule, suggestion, { skipQuoted = false, normalize = (text) => text } = {}) => {
-    for (const sentence of sentences) {
-      for (const match of normalize(sentence.text).matchAll(re)) {
-        const at = sentence.from + match.index;
-        if (skipQuoted && isQuoted(at)) continue;
-        report(lineAt(at), rule, raw.slice(at, at + match[0].length), suggestion);
-      }
+  // The rules read the whole block once. A parenthesis of a pair is a unit boundary.
+  const chars = masked.split('');
+  for (const at of parens) chars[at] = GROUP;
+  const scanText = chars.join('');
+  const scan = (re, rule, suggestion, { skipQuoted = false, text = scanText } = {}) => {
+    for (const match of text.matchAll(re)) {
+      const at = match.index;
+      if (owner[at] < 0 || (skipQuoted && isQuoted(at))) continue;
+      report(lineAt(at), rule, raw.slice(at, at + match[0].length), suggestion);
     }
   };
   scan(CONTRACTION_RE, 'ste/no-contraction', 'Use the full uncontracted form', {
     skipQuoted: true,
-    normalize: (text) => text.replace(/[‘’]/g, "'"),
+    text: scanText.replace(/[‘’]/g, "'"),
   });
   scan(SEMICOLON_RE, 'ste/no-semicolon', 'Write two sentences, or join them with a conjunction', {
     skipQuoted: true,
@@ -428,21 +588,21 @@ function lintBlock(block, { onlyLines, ignoredLines, maxWords, report }) {
   if (block.kind === 'heading') return;
   const procedural = block.kind === 'item' && !/^[\s*_[\]]*Note\b/.test(masked);
   for (const sentence of sentences) {
-    const source = raw.slice(sentence.from, sentence.to);
-    const words = countSteWords(source);
+    const words = countMasked(sentence.text);
+    const excerpt = () => raw.slice(sentence.from, Math.min(sentence.to, sentence.from + 80));
     const line = lineAt(sentence.from);
     if (words > maxWords) {
       report(
         line,
         'ste/sentence-length',
-        `${words} words (max ${maxWords}): ${source.slice(0, 80)}`,
+        `${words} words (max ${maxWords}): ${excerpt()}`,
         `Split into sentences of at most ${maxWords} words`,
       );
     } else if (words > MAX_PROCEDURAL_WORDS && procedural && sentence.outer && isProcedural(sentence.text)) {
       report(
         line,
         'ste/sentence-length-procedural',
-        `${words} words (max ${MAX_PROCEDURAL_WORDS}): ${source.slice(0, 80)}`,
+        `${words} words (max ${MAX_PROCEDURAL_WORDS}): ${excerpt()}`,
         `An instruction has at most ${MAX_PROCEDURAL_WORDS} words`,
       );
     }
@@ -483,22 +643,41 @@ function lintFile(root, relPath, options = {}) {
   return lintMarkdownContent(relPath, content, options);
 }
 
+const GIT_ESCAPES = { a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r' };
+
+/** A path as Git writes it in a diff header. Git quotes a name that holds a special character. */
+function decodeGitPath(written) {
+  if (!written.startsWith('"') || !written.endsWith('"')) return written;
+  // An octal escape is one byte of a UTF-8 sequence.
+  const bytes = [...written.slice(1, -1).matchAll(/\\([0-7]{3})|\\(.)|([^\\]+)/g)].map(([, octal, escaped, plain]) => {
+    if (octal) return Buffer.from([parseInt(octal, 8)]);
+    return Buffer.from(plain ?? GIT_ESCAPES[escaped] ?? escaped, 'utf8');
+  });
+  return Buffer.concat(bytes).toString('utf8');
+}
+
 function parseDiffAddedLines(diffText) {
   const result = new Map();
-  const lines = diffText.replace(/\r\n?/g, '\n').split('\n');
+  // A lone CR is part of its line, so that it cannot start a header.
+  const lines = diffText.split('\n').map((line) => line.replace(/\r$/, ''));
   let currentFile = null;
+  // Only the text before the first hunk of a file holds headers. An added line can look like one.
+  let inHeader = false;
 
   for (const line of lines) {
-    if (line.startsWith('+++ b/')) {
-      // Git adds a tab after a path that has a space.
-      currentFile = toPosix(line.slice(6).replace(/\t$/, ''));
-      if (!result.has(currentFile)) result.set(currentFile, new Set());
-      continue;
-    }
-    if (line.startsWith('+++ /dev/null')) {
+    if (line.startsWith('diff --git ')) {
+      inHeader = true;
       currentFile = null;
       continue;
     }
+    if (inHeader && line.startsWith('+++ ')) {
+      // Git adds a tab after a path that has a space.
+      const name = decodeGitPath(line.slice(4).replace(/\t$/, ''));
+      currentFile = name.startsWith('b/') ? toPosix(name.slice(2)) : null;
+      if (currentFile && !result.has(currentFile)) result.set(currentFile, new Set());
+      continue;
+    }
+    if (line.startsWith('@@ ')) inHeader = false;
     if (currentFile && line.startsWith('@@ ')) {
       const m = /\+(\d+)(?:,(\d+))?/.exec(line);
       if (!m) continue;
@@ -549,8 +728,11 @@ function resolveGitDiff(root, baseRef) {
       '--src-prefix=a/',
       '--dst-prefix=b/',
       '--find-renames',
+      // A file that Git reads as binary has no lines in the diff without `--text`.
+      '--text',
       '--unified=0',
-      '--diff-filter=AMR',
+      // `T`: a symbolic link that became a file.
+      '--diff-filter=AMRT',
       `${found}...HEAD`,
       '--',
       '*.md',
@@ -642,6 +824,10 @@ function main() {
     }
   } else {
     const cmdFiles = collectCommandFiles(opts.root);
+    // A check of no files would pass.
+    if (cmdFiles.length === 0) {
+      throw new ExitError(2, `lint-ste: no command file in ${path.join(opts.root, 'commands', 'gsd')}`);
+    }
     const cmdSet = new Set(cmdFiles);
     for (const rel of cmdFiles) {
       filesChecked += 1;
