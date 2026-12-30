@@ -17,7 +17,7 @@ allowed-tools:
 The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
 
 <runtime_note>
-**Copilot (VS Code):** Use `vscode_askquestions` wherever this workflow calls `AskUserQuestion`. They are equivalent; `vscode_askquestions` is the VS Code Copilot implementation of the same interactive question API.
+**Copilot (VS Code):** Use `vscode_askquestions` wherever this workflow calls `AskUserQuestion`. They are equivalent. `vscode_askquestions` is the VS Code Copilot implementation of the same interactive question API.
 </runtime_note>
 
 <context>
@@ -36,7 +36,7 @@ Initialize a new project through a unified flow: questioning, optional research,
 - `{planning_root}/ROADMAP.md` — phase structure
 - `{planning_root}/STATE.md` — project memory
 
-**After this command:** Run `/gsd-discuss-phase 1` to clarify the approach (or `/gsd-plan-phase 1` to plan directly); then `/gsd-execute-phase 1` to execute.
+**After this command:** Run `/gsd-discuss-phase 1` to clarify the approach (or `/gsd-plan-phase 1` to plan directly). Then run `/gsd-execute-phase 1` to execute.
 </objective>
 
 <execution_context>
