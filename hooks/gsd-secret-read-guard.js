@@ -230,13 +230,19 @@
 //   `.git` is a file the reader does not follow.)
 //   Program names and options (#7978): every check reads one name per program
 //   (canonicalName: the last path segment, any case, `.exe`; `.cmd` / `.bat`
-//   for package runners and container runtimes; the `g` names of GNU tools;
-//   `bfs` for find). The value of `file -f`, `-m` or `-M` is a read operand.
-//   A `sort` exemption holds only with options that write and start nothing.
-//   A find action word that joins a protected name's start or end to `{}` is
-//   a read. A second xargs takes the piped words as a shell does. An operand
-//   or input redirect with an echo or printf `$( )` or backtick span is
-//   judged with what the span prints.
+//   for package runners, container runtimes and `claude`; the `g` names of
+//   GNU tools; `bfs` for find). The value of `file -f`, `-m` or `-M` is a read
+//   operand. A `sort` exemption holds only with options that write and start
+//   nothing. A find action word that joins a protected name's start or end to
+//   `{}` is a read. A second xargs takes the piped words as a shell does.
+//   What echo or printf prints in a `$( )` or backtick span, and the words
+//   xargs gives, are put into the command's words before its checks. A span
+//   with an echo or printf that does not render is judged by the name it
+//   mentions, in a file operand of a reading command. Not followed: words
+//   xargs reads from a file or a program such as `ls`, as options or fields; a
+//   span another program writes; a name only variables or escapes spell in an
+//   unrendered span; quoted printed text with a blank or newline (a message);
+//   the decompressors `rg -z` starts under an exemption.
 //   Git (#5045, #5492): scanGitInvocation scans what a git command line runs
 //   — the command-valued `-c` keys, the alias it invokes (with the words
 //   after it, through other aliases, bounded by alias hops rather than
