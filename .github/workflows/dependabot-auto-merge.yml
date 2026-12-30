@@ -18,7 +18,13 @@ name: Dependabot Auto-Merge
 #
 # Trust boundary. This workflow holds a strong token, so it checks out nothing
 # and runs no code from the PR. No `run:` script contains a `${{ }}` expression.
-# Only the arming step gets GSD_BOT_PR_TOKEN. The approval uses GITHUB_TOKEN.
+# Only the arming step gets GSD_BOT_PR_TOKEN. The other steps use GITHUB_TOKEN.
+#
+# The arming step arms the examined head commit only. A Dependabot push can turn
+# a patch or minor update into a major one. Thus a push that is not patch or
+# minor disarms a PR that this workflow armed (auto-merge is on, and the PR has a
+# review by github-actions). Pushes by people or by dependabot-vendor-refresh do
+# not disarm: they are normal here. A pusher with write access can queue a PR.
 # The workflow-token-permissions text contract (scripts/static-checks/text-contracts/)
 # pins these rules.
 
@@ -58,6 +64,27 @@ jobs:
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
 
+      # GITHUB_TOKEN is sufficient: it has write access, and GitHub lets any
+      # user with write access disable auto-merge. Only adding to a merge queue
+      # needs the other token. `!cancelled()`: if the metadata step fails, the
+      # update type is empty, and that must disarm too.
+      - name: Disarm auto-merge (not patch or minor)
+        if: |
+          !cancelled() &&
+          steps.metadata.outputs.update-type != 'version-update:semver-patch' &&
+          steps.metadata.outputs.update-type != 'version-update:semver-minor'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+          armed="$(gh pr view "$PR_URL" --json autoMergeRequest,reviews \
+            --jq '.autoMergeRequest != null and any(.reviews[]; .author.login == "github-actions")')"
+          if [ "$armed" = "true" ]; then
+            gh pr merge --disable-auto "$PR_URL"
+            echo "::notice::Auto-merge is disabled: the update is no longer patch or minor. A maintainer must examine $PR_URL."
+          fi
+
       - name: Approve (patch/minor only)
         if: |
           steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
@@ -79,9 +106,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GSD_BOT_PR_TOKEN }}
           HAS_BOT_TOKEN: ${{ secrets.GSD_BOT_PR_TOKEN != '' }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ "$HAS_BOT_TOKEN" != "true" ]; then
             echo "::error::GSD_BOT_PR_TOKEN is not set, so this workflow cannot add the PR to the merge queue. A maintainer must add $PR_URL to the queue by hand."
             exit 1
           fi
-          gh pr merge --auto --squash "$PR_URL"
+          gh pr merge --auto --squash "$PR_URL" --match-head-commit "$HEAD_SHA"

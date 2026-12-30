@@ -28,7 +28,7 @@ function makeRun(id, extra = {}) {
  * A fake `gh`. `runs` are listed `pageSize` to an output chunk, newest first (as the API does). A rerun starts a new
  * attempt that completes after `rerunBusy` reads; `inFlight` holds every rerun that is not completed.
  */
-function fakeGh(runs, { rerunBusy = 1, refuse = [], pageSize = 100, fail } = {}) {
+function fakeGh(runs, { rerunBusy = 1, refuse = [], refusal = 'HTTP 403: run cannot be rerun', pageSize = 100, fail } = {}) {
   const calls = [];
   const reruns = [];
   const inFlight = new Set();
@@ -42,7 +42,7 @@ function fakeGh(runs, { rerunBusy = 1, refuse = [], pageSize = 100, fail } = {})
     if (fail && fail(args)) throw new Error('boom');
     if (args[0] === 'run' && args[1] === 'rerun') {
       const run = runs.find((r) => String(r.id) === args[2]);
-      if (refuse.includes(run.id)) throw new Error('HTTP 403: run cannot be rerun');
+      if (refuse.includes(run.id)) throw new Error(refusal);
       reruns.push(run.id);
       Object.assign(run, { run_attempt: run.run_attempt + 1, status: 'queued', conclusion: null, busy: rerunBusy });
       inFlight.add(run.id);
@@ -95,7 +95,7 @@ async function run(runs, options = {}, extra = {}) {
 describe('rerunReviewChecks', () => {
   test('no run for the commit: skip, and nothing is rerun', async () => {
     const { result, gh } = await run([makeRun(1, { head_sha: NEW_SHA })]);
-    assert.deepEqual(result, { action: 'skip', reason: 'no-run', rerun: [], refused: [] });
+    assert.deepEqual(result, { action: 'skip', reason: 'no-run', rerun: [], refused: [], refusals: [] });
     assert.deepEqual(gh.reruns, []);
   });
 
@@ -104,7 +104,7 @@ describe('rerunReviewChecks', () => {
     assert.deepEqual(gh.reruns, [1, 2, 3]);
     assert.equal(gh.maxInFlight(), 1);
     assert.equal(gh.inFlight.size, 0, 'it returns only after the last rerun is completed');
-    assert.deepEqual(result, { action: 'done', reason: 'rerun', rerun: ['1', '2', '3'], refused: [] });
+    assert.deepEqual(result, { action: 'done', reason: 'rerun', rerun: ['1', '2', '3'], refused: [], refusals: [] });
   });
 
   test('runs on every page are rerun', async () => {
@@ -128,7 +128,7 @@ describe('rerunReviewChecks', () => {
 
   test('a rerun that is never completed stops at the deadline, and the next run is not started', async () => {
     const { result, gh } = await run([makeRun(1), makeRun(2)], { rerunBusy: Infinity }, { deadlineMs: 50 });
-    assert.deepEqual(result, { action: 'error', reason: 'timeout', runId: '1', rerun: ['1'], refused: [] });
+    assert.deepEqual(result, { action: 'error', reason: 'timeout', runId: '1', rerun: ['1'], refused: [], refusals: [] });
     assert.deepEqual(gh.reruns, [1]);
   });
 
@@ -220,7 +220,18 @@ describe('main()', () => {
     const { code, err } = await exec(baseEnv, [makeRun(41)], { refuse: [41] });
     assert.equal(code, 1);
     assert.match(err, /::error::.*41/);
-    assert.match(err, /push a commit, or close and reopen the pull request/);
+    assert.match(err, /push a commit\.\n/);
+    assert.doesNotMatch(err, /reopen/);
+  });
+
+  test('a refused rerun: the text of gh is in the output, on one line and with no workflow command', async () => {
+    const refusal = 'Command failed\r\n::stop-commands::x\nHTTP 403: ::::too many reruns';
+    const { out } = await exec(baseEnv, [makeRun(41)], { refuse: [41], refusal });
+    const line = out.split('\n').find((l) => l.includes('too many reruns'));
+    assert.ok(line, out);
+    assert.ok(line.includes('41') && line.includes('Command failed') && line.includes('HTTP 403'), line);
+    assert.ok(!line.includes('::'), line);
+    assert.ok(!line.includes('\r'), line);
   });
 
   test('the deadline ends inside the 30 minute job, with room for the last poll and calls', () => {

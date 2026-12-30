@@ -8,17 +8,25 @@
 // `gh`, `pr` and `merge`, and no quoting of the flag, hides it; a workflow that does not parse (or is empty), or a job
 // or step that is not a mapping, is a finding for that file and the other files are still checked.
 // Was tests/workflow-token-permissions.test.cjs.
-//
+
 // #7944: `next` has a merge queue, and auto-merge armed with GITHUB_TOKEN cannot put a PR into it. So each step that
 // enables auto-merge must take GH_TOKEN from the repository's bot token. ci-timeout-report.yml is the one exception:
 // it may fall back to github.token, because its step also reports the missing token (HAS_BOT_TOKEN).
 // dependabot-auto-merge.yml holds that token under `pull_request_target`, so its trust boundary is pinned here too:
-// only that trigger, both identity conditions, no checkout, no `${{ }}` in `run:`, and the token only in the arming step.
+// only that trigger, both identity conditions, no checkout or clone, no `${{ }}` in `run:`, pinned actions, and the
+// token only in the arming step. It arms the examined commit only (`--match-head-commit`), and a Dependabot push that is
+// not patch or minor disarms a PR that the workflow armed before.
 
 const DEPENDABOT = '.github/workflows/dependabot-auto-merge.yml';
 const BOT_TOKEN = '${{ secrets.GSD_BOT_PR_TOKEN }}';
 const HAS_BOT_TOKEN = "${{ secrets.GSD_BOT_PR_TOKEN != '' }}";
 const WARNED_FALLBACK = { rel: '.github/workflows/ci-timeout-report.yml', token: '${{ secrets.GSD_BOT_PR_TOKEN || github.token }}' };
+
+const PATCH = "steps.metadata.outputs.update-type == 'version-update:semver-patch'";
+const MINOR = "steps.metadata.outputs.update-type == 'version-update:semver-minor'";
+const ARM_IF = `${PATCH} || ${MINOR}`;
+// `!cancelled()`: a failed metadata step leaves the update type empty, and that must disarm too.
+const DISARM_IF = `!cancelled() && ${PATCH.replace('==', '!=')} && ${MINOR.replace('==', '!=')}`;
 
 const isWordChar = (ch) => ch !== undefined && /\w/.test(ch);
 const startsWithWord = (token, word) => token.startsWith(word) && (token.length === word.length || !isWordChar(token[word.length]));
@@ -121,6 +129,39 @@ const onDependabot = (fn) => (text) => {
   return fn(parsed.workflow);
 };
 const jobsOf = (workflow) => Object.values(workflow.jobs).filter(isMapping);
+const allSteps = (workflow) => jobsOf(workflow).flatMap(stepsOf);
+const runs = (step, pattern) => typeof step.run === 'string' && pattern.test(joinWrapped(step.run));
+const flat = (condition) => String(condition).trim().replace(/\s+/g, ' ');
+
+// true when every one of `steps` has exactly this `if:`; else the first one that differs.
+const allHave = (steps, condition) => {
+  const bad = steps.find((step) => flat(step.if) !== condition);
+  return bad === undefined || `step "${bad.name}" has if: ${JSON.stringify(bad.if)}`;
+};
+
+// The clauses that pin when the dependabot workflow approves, arms and disarms, and what it may fetch.
+function checkDependabotSteps(doc) {
+  const approvals = (workflow) => allSteps(workflow).filter((step) => runs(step, /\bgh pr review\b.*--approve/));
+  const disarms = (workflow) => allSteps(workflow).filter((step) => runs(step, /\bgh pr merge\b.*--disable-auto\b/));
+  const arms = (workflow) => allSteps(workflow).filter(armsAutoMerge);
+  doc
+    .satisfies(onDependabot((workflow) => (approvals(workflow).length > 0 ? allHave(approvals(workflow), ARM_IF) : 'no approval step')),
+      'the approval step must run for patch and minor updates only')
+    // With no arming step the job count check reports the workflow.
+    .satisfies(onDependabot((workflow) => allHave(arms(workflow), ARM_IF)), 'the arming step must run for patch and minor updates only')
+    .satisfies(onDependabot((workflow) => (disarms(workflow).length > 0 ? allHave(disarms(workflow), DISARM_IF) : 'no disarm step')),
+      'an update that is not patch or minor must disarm auto-merge')
+    .satisfies(onDependabot((workflow) => disarms(workflow).every((step) => step.run.includes('.autoMergeRequest != null') && step.run.includes('"github-actions"'))),
+      'the disarm step must leave alone a PR that this workflow did not arm')
+    .satisfies(onDependabot((workflow) => arms(workflow).every((step) => envOf(step).HEAD_SHA === '${{ github.event.pull_request.head.sha }}'
+      && /--match-head-commit "\$HEAD_SHA"/.test(joinWrapped(step.run)))), 'auto-merge must be armed for the examined head commit only (--match-head-commit)')
+    .satisfies(onDependabot((workflow) => {
+      const bad = allSteps(workflow).find((step) => typeof step.uses === 'string' && !/@[0-9a-f]{40}$/.test(step.uses));
+      return bad === undefined || bad.uses;
+    }), 'actions in dependabot-auto-merge.yml must be pinned to a full commit sha')
+    .satisfies(onDependabot((workflow) => !allSteps(workflow).some((step) => runs(step, /\bgh\s+pr\s+checkout\b|\bgit\b.*\s(clone|fetch|pull)\b/))),
+      'no run: script in dependabot-auto-merge.yml may fetch code');
+}
 
 // The places outside an arming step that name the bot token. The arming step's GH_TOKEN and HAS_BOT_TOKEN are the two
 // that may (its `run:` names the secret in its message); everything else (another step, a job or workflow `env`, a `with:`) is a leak.
@@ -179,6 +220,7 @@ module.exports = {
   id: 'workflow-token-permissions',
   issue: '#5136',
   check(ctx) {
+    checkDependabotSteps(ctx.doc(DEPENDABOT));
     ctx.doc(DEPENDABOT).satisfies((text) => {
       const parsed = parse(text);
       if (parsed.error) return parsed.error;

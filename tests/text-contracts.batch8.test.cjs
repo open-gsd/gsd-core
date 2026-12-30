@@ -54,6 +54,7 @@ const DEPENDABOT = '.github/workflows/dependabot-auto-merge.yml';
 const REVIEW_EVENT = '.github/workflows/reviewed-or-maintainer-review-event.yml';
 const RERUN = '.github/workflows/reviewed-or-maintainer-rerun.yml';
 const armingStep = (wf) => wf.jobs['auto-merge'].steps.find((step) => String(step.run).includes('gh pr merge --auto'));
+const stepRunning = (wf, text) => wf.jobs['auto-merge'].steps.find((step) => String(step.run).includes(text));
 const onlyJob = (wf) => Object.values(wf.jobs)[0];
 const checkoutOf = (wf) => onlyJob(wf).steps.find((step) => String(step.uses).startsWith('actions/checkout@'));
 
@@ -318,6 +319,24 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           yamlEdit((wf) => { wf.jobs['auto-merge'].env = { TOKEN: '${{ secrets.GSD_BOT_PR_TOKEN }}' }; }), 'workflow-token-permissions', /only the step that enables auto-merge may name GSD_BOT_PR_TOKEN/],
         ['a missing secret no longer fails the arming step (#7944)', DEPENDABOT,
           yamlEdit((wf) => { const step = armingStep(wf); step.run = step.run.replace('exit 1', 'exit 0'); }), 'workflow-token-permissions', /must fail with an ::error::/],
+        ['the approval also for a major update (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { delete stepRunning(wf, 'gh pr review --approve').if; }), 'workflow-token-permissions', /approval step must run for patch and minor updates only/],
+        ['the arming also for a major update (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { armingStep(wf).if += " || steps.metadata.outputs.update-type == 'version-update:semver-major'"; }), 'workflow-token-permissions', /arming step must run for patch and minor updates only/],
+        ['the disarm step removed (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const job = wf.jobs['auto-merge']; job.steps = job.steps.filter((step) => !String(step.run).includes('--disable-auto')); }), 'workflow-token-permissions', /must disarm auto-merge/],
+        ['the disarm condition loses the minor clause (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const step = stepRunning(wf, '--disable-auto'); step.if = step.if.replace("!= 'version-update:semver-minor'", "!= 'x'"); }), 'workflow-token-permissions', /must disarm auto-merge/],
+        ['the disarm step ignores who armed the PR (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { const step = stepRunning(wf, '--disable-auto'); step.run = step.run.replace('"github-actions"', '"anyone"'); }), 'workflow-token-permissions', /did not arm/],
+        ['the arming no longer matches the head commit (#7944)', DEPENDABOT,
+          swap(' --match-head-commit "$HEAD_SHA"', ''), 'workflow-token-permissions', /examined head commit only/],
+        ['an unpinned action in the dependabot workflow (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { wf.jobs['auto-merge'].steps[0].uses = 'dependabot/fetch-metadata@v3'; }), 'workflow-token-permissions', /pinned to a full commit sha/],
+        ['a fetch of PR code in the dependabot workflow (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { armingStep(wf).run += 'gh pr checkout "$PR_URL"\n'; }), 'workflow-token-permissions', /may fetch code/],
+        ['a git fetch in the dependabot workflow (#7944)', DEPENDABOT,
+          yamlEdit((wf) => { armingStep(wf).run += 'git fetch origin\n'; }), 'workflow-token-permissions', /may fetch code/],
 
         // reviewed-or-maintainer-workflow
         ['the review trigger back on the policy workflow (#7945)', '.github/workflows/reviewed-or-maintainer.yml',
@@ -334,8 +353,16 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           yamlEdit((wf) => { onlyJob(wf).name = 'Reviewed or maintainer'; }), 'reviewed-or-maintainer-workflow', /must not report a check named/],
         ['the review-event workflow renamed (#7945)', REVIEW_EVENT,
           yamlEdit((wf) => { wf.name = 'Another name'; }), 'reviewed-or-maintainer-workflow', /listen for the name of the review-event workflow/],
-        ['one workflow_run type dropped (#7945)', RERUN,
-          yamlEdit((wf) => { wf.on.workflow_run.types = ['completed']; }), 'reviewed-or-maintainer-workflow', /both requested and completed/],
+        ['the requested type back on the rerun workflow (#7945)', RERUN,
+          yamlEdit((wf) => { wf.on.workflow_run.types = ['requested', 'completed']; }), 'reviewed-or-maintainer-workflow', /listen for completed only/],
+        ['a branches filter on the rerun workflow (#7945)', RERUN,
+          yamlEdit((wf) => { wf.on.workflow_run.branches = ['next']; }), 'reviewed-or-maintainer-workflow', /no branches filter/],
+        ['the rerun job switched off (#7945)', RERUN,
+          yamlEdit((wf) => { onlyJob(wf).if = false; }), 'reviewed-or-maintainer-workflow', /skip a skipped review-event run/],
+        ['the review-event job switched off (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { onlyJob(wf).if = false; }), 'reviewed-or-maintainer-workflow', /skip a commented review/],
+        ['the commented-review condition gone (#7945)', REVIEW_EVENT,
+          yamlEdit((wf) => { delete onlyJob(wf).if; }), 'reviewed-or-maintainer-workflow', /skip a commented review/],
         ['a second trigger on the rerun workflow (#7945)', RERUN,
           yamlEdit((wf) => { wf.on.workflow_dispatch = {}; }), 'reviewed-or-maintainer-workflow', /on workflow_run only/],
         ['another permission on the rerun job (#7945)', RERUN,
@@ -350,8 +377,10 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           yamlEdit((wf) => { onlyJob(wf).steps.push({ run: 'echo "${{ github.event.workflow_run.head_branch }}"' }); }), 'reviewed-or-maintainer-workflow', /rerun workflow may interpolate/],
         ['the head sha no longer passed to the script (#7945)', RERUN,
           yamlEdit((wf) => { delete onlyJob(wf).steps.find((step) => step.run).env.HEAD_SHA; }), 'reviewed-or-maintainer-workflow', /head sha, repository and token from env/],
-        ['the rerun concurrency stops replacing older runs (#7945)', RERUN,
-          yamlEdit((wf) => { wf.concurrency['cancel-in-progress'] = false; }), 'reviewed-or-maintainer-workflow', /grouped by head sha/],
+        ['the rerun loop may be cancelled (#7945)', RERUN,
+          yamlEdit((wf) => { onlyJob(wf).concurrency['cancel-in-progress'] = true; }), 'reviewed-or-maintainer-workflow', /at the job level/],
+        ['the rerun group moved to the workflow level (#7945)', RERUN,
+          yamlEdit((wf) => { wf.concurrency = onlyJob(wf).concurrency; delete onlyJob(wf).concurrency; }), 'reviewed-or-maintainer-workflow', /at the job level/],
         ['the rerun job timeout removed (#7945)', RERUN,
           yamlEdit((wf) => { delete onlyJob(wf)['timeout-minutes']; }), 'reviewed-or-maintainer-workflow', /30 minute timeout/],
 

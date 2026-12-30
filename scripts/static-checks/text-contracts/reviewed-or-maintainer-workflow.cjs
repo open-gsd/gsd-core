@@ -11,7 +11,8 @@
 // #7945: GitHub keeps one check for each run, so a `pull_request_review` run added a second check of the same name.
 // The workflow has no review trigger now. Two helpers replace it: reviewed-or-maintainer-review-event.yml records
 // the review event (no permissions, no checkout), and reviewed-or-maintainer-rerun.yml (`workflow_run`, from the
-// default branch) reruns the `pull_request_target` runs of that commit, which replaces their checks.
+// default branch) reruns the `pull_request_target` runs of that commit, which replaces their checks. A `commented`
+// review is skipped, and so is the rerun of a skipped run. The rerun group is on the job, and it never cancels.
 
 const JOB = 'reviewed-or-maintainer';
 const REVIEW_EVENT = '.github/workflows/reviewed-or-maintainer-review-event.yml';
@@ -65,6 +66,8 @@ function checkHelpers(ctx) {
     .satisfies(onHelper(({ doc }) => typeof doc.name === 'string' || 'no name'), 'the review-event workflow needs a name for workflow_run to listen for')
     .satisfies(onHelper(({ triggers }) => same(triggers, { pull_request_review: { types: ['submitted', 'dismissed'] } }) || `on: ${JSON.stringify(triggers)}`),
       'the review-event workflow must trigger on submitted and dismissed reviews only')
+    .satisfies(onHelper(({ job }) => job.if === "github.event.review.state != 'commented'" || `if: ${JSON.stringify(job.if)}`),
+      'the review-event job must skip a commented review, and only that')
     .satisfies(onHelper(({ doc, job }) => (same(doc.permissions, {}) && job.permissions === undefined) || 'it has a permissions grant'),
       'the review-event workflow must have no permissions')
     .satisfies(onHelper(({ job }) => (job.uses === undefined && stepsOf(job).every((step) => step.uses === undefined)) || 'it uses an action or a reusable workflow'),
@@ -80,8 +83,12 @@ function checkHelpers(ctx) {
       'the rerun workflow must trigger on workflow_run only')
     .satisfies(onHelper(({ triggers }) => name === null || same(triggers.workflow_run && triggers.workflow_run.workflows, [name]) || `workflows: ${JSON.stringify(triggers.workflow_run && triggers.workflow_run.workflows)}`),
       'the rerun workflow must listen for the name of the review-event workflow')
-    .satisfies(onHelper(({ triggers }) => same(triggers.workflow_run && triggers.workflow_run.types, ['requested', 'completed']) || 'types changed'),
-      'the rerun workflow must listen for both requested and completed (a run that waits for approval may send only one)')
+    .satisfies(onHelper(({ triggers }) => same(triggers.workflow_run && triggers.workflow_run.types, ['completed']) || 'types changed'),
+      'the rerun workflow must listen for completed only')
+    .satisfies(onHelper(({ triggers }) => Object.keys(triggers.workflow_run || {}).every((key) => key === 'workflows' || key === 'types') || 'it has a filter'),
+      'the rerun workflow must have no branches filter (a review on any head branch counts)')
+    .satisfies(onHelper(({ job }) => job.if === "github.event.workflow_run.conclusion != 'skipped'" || `if: ${JSON.stringify(job.if)}`),
+      'the rerun job must skip a skipped review-event run, and only that')
     .satisfies(onHelper(({ doc, job }) => {
       const effective = job.permissions !== undefined ? job.permissions : doc.permissions;
       const top = same(doc.permissions, {});
@@ -107,11 +114,12 @@ function checkHelpers(ctx) {
       return (env.HEAD_SHA === '${{ github.event.workflow_run.head_sha }}' && env.GH_REPO === '${{ github.repository }}' && env.GH_TOKEN === '${{ github.token }}')
         || `env: ${JSON.stringify(env)}`;
     }), 'the rerun job must run scripts/ci-review-check-rerun.cjs with the head sha, repository and token from env')
-    .satisfies(onHelper(({ doc }) => {
-      const concurrency = doc.concurrency || {};
-      return (/github\.event\.workflow_run\.head_sha/.test(String(concurrency.group)) && concurrency['cancel-in-progress'] === true)
-        || `concurrency: ${JSON.stringify(doc.concurrency)}`;
-    }), 'rerun runs must be grouped by head sha, and a newer one replaces an older one')
+    .satisfies(onHelper(({ doc, job }) => {
+      const concurrency = job.concurrency || {};
+      return (doc.concurrency === undefined && /github\.event\.workflow_run\.head_sha/.test(String(concurrency.group))
+        && concurrency['cancel-in-progress'] === false)
+        || `workflow: ${JSON.stringify(doc.concurrency)}, job: ${JSON.stringify(job.concurrency)}`;
+    }), 'the rerun job must be grouped by head sha at the job level, and a rerun loop must never be cancelled')
     .satisfies(onHelper(({ job }) => job['timeout-minutes'] === 30 || `timeout-minutes: ${job['timeout-minutes']}`), 'the rerun job needs its 30 minute timeout');
 }
 

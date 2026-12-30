@@ -6,15 +6,15 @@
 //
 // Runs from .github/workflows/reviewed-or-maintainer-rerun.yml (workflow_run)
 // against the default branch's copy of this file. HEAD_SHA comes from an event
-// that a fork can cause. That is safe: a rerun evaluates the policy again with
-// the base branch's code and live review data.
+// that a fork can cause. That is safe: a rerun uses the workflow file and base
+// sha of the original run, with live review data.
 //
 // The runs share one concurrency group (per PR, cancel-in-progress), so they are
 // rerun one at a time: each one is completed before the next one starts. All of
 // them are rerun, because each run keeps its own check on the commit.
 //
-// The core is dependency injected (`gh`, `now`, `sleep`), as in
-// ci-fix-next-rerun.cjs.
+// A seconds-wide window remains between the head-moved check and
+// `gh run rerun`: a push in that window can have its run cancelled.
 
 const { execFile } = require('node:child_process');
 const { runMain } = require('./lib/cli-exit.cjs');
@@ -31,9 +31,15 @@ const RUN_FIELDS = '{id, head_sha, status, conclusion, run_attempt, created_at, 
 const parseRuns = (stdout) => stdout.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line));
 // ISO-8601 timestamps of one format sort as text; the id settles a tie.
 const oldestFirst = (a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id;
-const message = (err) => (err && err.message ? err.message : String(err));
+// The text of an error goes into the job log: one line, and no `::` that could
+// read as a workflow command.
+const message = (err) => (err && err.message ? err.message : String(err))
+  .replace(/\s+/g, ' ')
+  .replace(/:(?=:)/g, ': ')
+  .trim();
 
 /**
+ * Dependency injected (`gh`, `now`, `sleep`), as ci-fix-next-rerun.cjs is.
  * @param {object} opts
  * @param {(args:string[]) => Promise<string>} opts.gh  stdout of `gh <args>`; throws on failure
  * @param {string} opts.repo      owner/repo
@@ -42,14 +48,16 @@ const message = (err) => (err && err.message ? err.message : String(err));
  * @param {(ms:number) => Promise<void>} opts.sleep
  * @param {number} opts.deadlineMs  one limit for all the waits
  * @param {number} opts.pollMs
- * @returns {Promise<{action:'done'|'skip'|'error', reason:string, rerun:string[], refused:string[], runId?:string}>}
+ * @returns {Promise<{action:'done'|'skip'|'error', reason:string, rerun:string[], refused:string[],
+ *   refusals:string[], runId?:string}>}  `refusals` holds the text of gh for each refused run
  */
 async function rerunReviewChecks({
   gh, repo, headSha, now, sleep, deadlineMs = DEFAULT_DEADLINE_MS, pollMs = DEFAULT_POLL_MS,
 }) {
   const rerun = [];
   const refused = [];
-  const result = (action, reason, extra = {}) => ({ action, reason, ...extra, rerun, refused });
+  const refusals = [];
+  const result = (action, reason, extra = {}) => ({ action, reason, ...extra, rerun, refused, refusals });
   const listRuns = async (query, pages) => parseRuns(await gh([
     'api', ...pages, `repos/${repo}/actions/workflows/${POLICY_WORKFLOW_FILE}/runs?${query}&per_page=100`,
     '--jq', `.workflow_runs[] | ${RUN_FIELDS}`,
@@ -88,8 +96,9 @@ async function rerunReviewChecks({
 
       try {
         await gh(['run', 'rerun', runId]);
-      } catch {
+      } catch (err) {
         refused.push(runId);
+        refusals.push(message(err));
         continue;
       }
       rerun.push(runId);
@@ -139,9 +148,10 @@ async function main(deps = {}) {
   });
 
   for (const runId of result.rerun) out(`Re-ran "Reviewed or maintainer" run ${runId}.\n`);
+  result.refused.forEach((runId, i) => out(`"Reviewed or maintainer" run ${runId} was not rerun: ${result.refusals[i]}\n`));
   if (result.action === 'error') {
     const named = result.refused.length > 0 ? result.refused.join(', ') : result.runId;
-    errOut(`::error::"Reviewed or maintainer" was not evaluated again (${result.reason})${named ? ` on run ${named}` : ''}; push a commit, or close and reopen the pull request.\n`);
+    errOut(`::error::"Reviewed or maintainer" was not evaluated again (${result.reason})${named ? ` on run ${named}` : ''}; push a commit.\n`);
     return 1;
   }
   if (result.action === 'skip') out(`::notice::"Reviewed or maintainer" re-run skipped (${result.reason}).\n`);
