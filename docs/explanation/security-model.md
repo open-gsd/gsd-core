@@ -518,6 +518,7 @@ folders in a configuration folder of a runtime. These are settings files:
   `mcp-config.json`.
 - In such a folder also `hooks.json`, `config.toml` and the permission files of
   the runtimes that use them.
+- `mcp.json` directly in a `.vscode` folder.
 - At the root of the project: `.mcp.json` and the permission files, for example
   `opencode.json`.
 

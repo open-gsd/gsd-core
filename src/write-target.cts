@@ -171,6 +171,8 @@ function protectedReason(resolved: string, env: WriteTargetEnv): RefusalReason |
   if (env.pathImpl.sep === '\\' && parts.some((part) => part.includes(':'))) return 'stream_name';
   const base = parts[parts.length - 1] ?? '';
   if (base === '.claude.json') return 'settings_file';
+  // `.vscode` is no configuration folder of the registry, but VS Code starts the servers of this file.
+  if (base === 'mcp.json' && parts[parts.length - 2] === '.vscode') return 'settings_file';
   const { real, same } = comparisons(env);
   const settings = runtimeSettingsNames();
   const parent = env.pathImpl.dirname(resolved);

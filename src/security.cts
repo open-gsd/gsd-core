@@ -731,6 +731,13 @@ export function safeJsonParse(text: unknown, opts: { maxLength?: number; label?:
 
 // ─── Phase/Argument Validation ─────────────────────────────────────────────────────────
 
+// The number part of a phase number and of a plan number: digits, an optional letter, optional decimal parts.
+const NUMBER_PART_SOURCE = String.raw`\d{1,4}[A-Za-z]?(?:\.\d{1,3})*`;
+const PHASE_NUMBER_RE = new RegExp(`^${NUMBER_PART_SOURCE}$`);
+const PLAN_NUMBER_RE = new RegExp(String.raw`^${NUMBER_PART_SOURCE}(?:-[A-Za-z0-9]+)*$`);
+// A full plan id and nothing else (`03-02`): a phase number, then exactly two digits, each with an optional letter.
+const FULL_PLAN_ID_RE = new RegExp(String.raw`^${NUMBER_PART_SOURCE}-\d{2}[A-Za-z]?$`);
+
 /**
  * Validate a phase number argument.
  */
@@ -739,13 +746,24 @@ export function validatePhaseNumber(phase: unknown): { valid: boolean; normalize
     return { valid: false, error: 'Phase number is required' };
   }
   const trimmed = phase.trim();
-  if (/^\d{1,4}[A-Z]?(?:\.\d{1,3})*$/i.test(trimmed)) {
+  if (PHASE_NUMBER_RE.test(trimmed)) {
     return { valid: true, normalized: trimmed };
   }
   if (/^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){1,4}$/i.test(trimmed) && trimmed.length <= 30) {
     return { valid: true, normalized: trimmed };
   }
   return { valid: false, error: `Invalid phase number format: "${trimmed}"` };
+}
+
+/**
+ * Validate a plan number argument: digits, an optional letter, optional decimal parts, then optional slug
+ * parts (`02-hardening`). The value is not trimmed: it goes into a file name as it is (#7951).
+ */
+export function validatePlanNumber(plan: unknown): { valid: boolean; error?: string } {
+  if (typeof plan === 'string' && plan.length <= 100 && PLAN_NUMBER_RE.test(plan) && !FULL_PLAN_ID_RE.test(plan)) {
+    return { valid: true };
+  }
+  return { valid: false, error: `Invalid plan number format: ${JSON.stringify(plan)}` };
 }
 
 /**

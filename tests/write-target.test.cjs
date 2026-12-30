@@ -344,6 +344,8 @@ describe('#7875 settings files of each runtime, long names on Windows and NUL', 
       ['scratch', '/var/tmp/s/r/.trae/mcp.json', 'settings_file'],
       ['scratch', '/var/tmp/s/r/.agents/mcp_config.json', 'settings_file'],
       ['scratch', '/var/tmp/s/r/.copilot/mcp-config.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.vscode/mcp.json', 'settings_file'],
+      ['scratch', '/var/tmp/s/r/.vscode/sub/mcp.json', 'ok'],
       ['scratch', '/var/tmp/s/r/mcp.json', 'ok'],
       ['scratch', '/var/tmp/s/r/mcp_config.json', 'ok'],
     ]);

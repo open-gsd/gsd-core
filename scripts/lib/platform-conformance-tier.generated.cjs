@@ -410,6 +410,7 @@ module.exports = {
   "tests/tdd-gate-split-dispatch.test.cjs",
   "tests/tdd-mode.platform.test.cjs",
   "tests/tdd-review-checkpoint-cross-plan.test.cjs",
+  "tests/template.test.cjs",
   "tests/test-gate-watch-mode.test.cjs",
   "tests/text-contracts.test.cjs",
   "tests/timeout-evidence-from-ci.test.cjs",

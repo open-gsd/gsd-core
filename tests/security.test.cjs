@@ -28,7 +28,9 @@ const {
   assertWithinRoot,
   tryWithinRoot,
   PathAcceptance,
+  validatePlanNumber,
 } = require('../gsd-core/bin/lib/security.cjs');
+const { extractCanonicalPlanId } = require('../gsd-core/bin/lib/core-utils.cjs');
 
 // ─── Path Traversal Prevention ──────────────────────────────────────────────
 
@@ -715,6 +717,70 @@ describe('safeJsonParse', () => {
   test('uses custom label in errors', () => {
     const result = safeJsonParse('bad', { label: '--fields arg' });
     assert.ok(result.error.includes('--fields arg'));
+  });
+});
+
+// ─── Plan Number Validation (#7951) ─────────────────────────────────────────
+
+describe('validatePlanNumber', () => {
+  test('limits of the plan number', () => {
+    const ofLength = (n) => `1-${'a'.repeat(n - 2)}`;
+    assert.equal(validatePlanNumber(ofLength(99)).valid, true, 'length limit-1');
+    assert.equal(validatePlanNumber(ofLength(100)).valid, true, 'length limit');
+    assert.equal(validatePlanNumber(ofLength(101)).valid, false, 'length limit+1');
+    assert.equal(validatePlanNumber('1234').valid, true, '4 digits');
+    assert.equal(validatePlanNumber('12345').valid, false, '5 digits');
+    assert.equal(validatePlanNumber('1.123').valid, true, '3 decimal digits');
+    assert.equal(validatePlanNumber('1.1234').valid, false, '4 decimal digits');
+  });
+
+  // A value that is a full plan id and nothing else (`03-02`) is not a plan number.
+  const VALID_SLUG_FORMS = [
+    '02-hardening', '02-2fa', '02-api-2024', '02-2024-report', '02-123', '02-3d', '02-3d-viewer', '02-10x-speedup',
+    '02-2-factor-auth', '02-20-items', '03-02-hardening', '3-2', '03-2A', '02.1-hardening', '02.1-01-items',
+  ];
+  const PLAN_ID_FORMS = ['03-02', '03-02A', '3-02', '02-20', '12A-02b', '02.1-01', '2.1-01A'];
+
+  test('refuses a value that is a full plan id and nothing else', () => {
+    for (const value of VALID_SLUG_FORMS) assert.equal(validatePlanNumber(value).valid, true, value);
+    for (const value of PLAN_ID_FORMS) assert.equal(validatePlanNumber(value).valid, false, value);
+  });
+
+  test('two digits after the number make a full plan id only when nothing follows', () => {
+    const part = fc.stringMatching(/^\d{2}[A-Za-z]?$/);
+    fc.assert(fc.property(part, part, (number, second) => {
+      assert.equal(validatePlanNumber(`${number}-${second}`).valid, false);
+      assert.equal(validatePlanNumber(`${number}-${second}-items`).valid, true);
+    }));
+  });
+
+  test('an accepted value keeps its number in the plan id of the file name', () => {
+    const candidate = fc.oneof(
+      fc.constantFrom(...VALID_SLUG_FORMS, ...PLAN_ID_FORMS),
+      fc.stringMatching(/^\d{1,2}[A-Za-z]?(\.\d{1,3}){0,2}(-\d{0,4}[A-Za-z]?[A-Za-z0-9]{0,8}(-[A-Za-z0-9]{1,8}){0,3})?$/),
+    );
+    fc.assert(fc.property(candidate, (value) => {
+      if (!validatePlanNumber(value).valid) return;
+      // `template fill` writes the first group of digits with two digits: `3-2` is `03-2`.
+      const inFileName = value.replace(/^\d+/, (digits) => digits.padStart(2, '0'));
+      assert.equal(extractCanonicalPlanId(`01-${inFileName}-PLAN.md`), `01-${inFileName.split('-')[0]}`);
+    }));
+  });
+
+  test('an accepted value is one safe path segment', () => {
+    const root = path.resolve('/gsd-root-anchor-plan');
+    const candidate = fc.oneof(
+      fc.string(),
+      fc.constantFrom(...VALID_SLUG_FORMS, ...PLAN_ID_FORMS),
+      fc.stringMatching(/^\d{1,4}[A-Za-z]?(\.\d{1,3}){0,3}(-\d{0,4}[A-Za-z]?[A-Za-z0-9]{0,8}(-[A-Za-z0-9]{1,8}){0,3})?$/),
+    );
+    fc.assert(fc.property(candidate, (value) => {
+      if (!validatePlanNumber(value).valid) return;
+      const name = `01-${value}-PLAN.md`;
+      assert.doesNotMatch(value, /[/\\\r\n\0]/);
+      assert.equal(path.basename(name), name);
+      assert.equal(tryWithinRoot(name, root), path.join(root, name));
+    }));
   });
 });
 
