@@ -6,12 +6,10 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const fc = require('fast-check');
-const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
-const { QUICK_SPAWN_TIMEOUT_MS, GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runGit } = require('./helpers/process-seam.cjs');
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
-const { HOOK_PATH, checkedBashVerdict, hookEnv } = require('./helpers/secret-read-guard-harness.cjs');
+const { checkedBashVerdict, runHook, bash } = require('./helpers/secret-read-guard-harness.cjs');
 
 const denied = (cmd) => assert.equal(checkedBashVerdict(cmd) === null, false, `expected deny: ${cmd}`);
 const allowed = (cmd) => assert.equal(checkedBashVerdict(cmd), null, `expected allow: ${cmd}`);
@@ -134,10 +132,8 @@ describe('#7978 file options that read a file', () => {
 
 describe('#7978 sort keeps a read exemption only with options that write and start nothing', () => {
   function git(cwd, args) {
-    const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
-      cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    const r = runGit(['-c', 'commit.gpgsign=false', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd });
+    assert.equal(r.exitCode, 0, `git ${args.join(' ')}: ${r.stderr}`);
   }
 
   function exemptProject(t) {
@@ -149,12 +145,7 @@ describe('#7978 sort keeps a read exemption only with options that write and sta
     git(root, ['add', '-f', '-A']);
     git(root, ['commit', '-m', 'exempt env']);
     const exempt = `'${path.join(root, '.env')}'`;
-    const status = (command) => runHookSeam(HOOK_PATH, [], {
-      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: root }),
-      env: hookEnv(),
-      timeoutMs: QUICK_SPAWN_TIMEOUT_MS,
-      cwd: root,
-    }).exitCode;
+    const status = (command) => runHook({ ...bash(command), cwd: root }, { cwd: root }).status;
     return { exempt, status };
   }
 
