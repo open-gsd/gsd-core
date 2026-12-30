@@ -1622,20 +1622,23 @@ describe('session token and session key sources (#7975)', () => {
   }
 
   // process.env holds strings only. A plain object in its place reaches the other value types.
-  const withEnv = (t, env) => {
+  // The real one is back before afterEach restores the session keys in it.
+  const keyWithEnv = (env) => {
     const original = process.env;
     process.env = env;
-    t.after(() => { process.env = original; });
+    try {
+      return getWorkstreamSessionKey();
+    } finally {
+      process.env = original;
+    }
   };
 
-  test('a number value is formatted', (t) => {
-    withEnv(t, { GSD_SESSION_KEY: 42 });
-    assert.equal(getWorkstreamSessionKey(), 'gsd-session-key-42');
+  test('a number value is formatted', () => {
+    assert.equal(keyWithEnv({ GSD_SESSION_KEY: 42 }), 'gsd-session-key-42');
   });
 
-  test('a null value is an absent value', (t) => {
-    withEnv(t, { GSD_SESSION_KEY: null, CODEX_THREAD_ID: 't1' });
-    assert.equal(getWorkstreamSessionKey(), 'codex-thread-id-t1');
+  test('a null value is an absent value', () => {
+    assert.equal(keyWithEnv({ GSD_SESSION_KEY: null, CODEX_THREAD_ID: 't1' }), 'codex-thread-id-t1');
   });
 
   test('only a leading dev_ is removed from a TTY value', () => {
