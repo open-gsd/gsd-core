@@ -675,7 +675,7 @@ describe('audit trail file: git exclusion and symbolic links (#7891)', () => {
       const target = path.join(track(createCanonicalTempDir('gsd-7891-target-')), 'target');
       if (initial !== null) fs.writeFileSync(target, initial);
       const plain = runGsdToolsCaptured(['phases', 'list'], project);
-      fs.rmSync(trailOf(project));
+      fs.unlinkSync(trailOf(project));
       fs.symlinkSync(target, trailOf(project));
 
       const linked = runGsdToolsCaptured(['phases', 'list'], project);
