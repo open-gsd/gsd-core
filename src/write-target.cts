@@ -53,7 +53,7 @@ export interface WriteTargetSpec {
 
 export type RefusalReason =
   | 'outside' | 'git_folder' | 'settings_file' | 'runtime_folder' | 'link' | 'dot_dot'
-  | 'stream_name' | 'not_a_name' | 'not_a_path' | 'never' | 'linked_store' | 'linked_file';
+  | 'stream_name' | 'not_a_name' | 'not_a_path' | 'never' | 'linked_store' | 'linked_file' | 'git_silent';
 
 /** `resolved` is the full path that was checked, when the decision got that far. */
 export type WriteDecision = { ok: true } | { ok: false; reason: RefusalReason; resolved?: string };
@@ -70,8 +70,10 @@ export interface WriteTargetEnv {
   readonly holdsProject: (dir: string) => boolean;
   /** True when the folder is on disk. */
   readonly isFolder: (dir: string) => boolean;
-  /** True when git tracks the `.planning` of the root as a link. */
-  readonly isTrackedLink: (root: string) => boolean;
+  /** The index entries of git for `.planning` of the root, in any case; null when git gave no answer. */
+  readonly planningIndex: (root: string) => string | null;
+  /** True when a `.git` entry is at the root or above it. */
+  readonly hasGitEntry: (root: string) => boolean;
   /** The project roots of the call. */
   readonly roots: readonly string[];
   /** The temp folders that the system defines. They count whatever they hold. */
@@ -175,27 +177,46 @@ function configFolders(env: WriteTargetEnv): string[] {
   });
 }
 
+/** A linked `.planning` of the index, in any case: a file system can take each case for the folder. */
+const TRACKED_LINK = /^120000 [0-9a-f]+ \d\t\.planning$/im;
+
+/** True when the place that a linked `.planning` leads to reads as a planning store. */
+function readsAsStore(root: string, planning: string, env: WriteTargetEnv): boolean {
+  const { within, real } = comparisons(env);
+  const holdsHome = real(env.homes).some((home) => within(home, planning));
+  return env.hasPlanningMarker(planning) && !env.holdsProject(planning) && !holdsHome && !within(root, planning);
+}
+
+/** Why git speaks against a linked `.planning`, or null. */
+function trackedRefusal(root: string, env: WriteTargetEnv): 'linked_store' | 'git_silent' | null {
+  const listed = env.planningIndex(root);
+  if (listed === null) return env.hasGitEntry(root) ? 'git_silent' : null;
+  return TRACKED_LINK.test(listed) ? 'linked_store' : null;
+}
+
 /**
  * The planning folder of a root, or null when a linked one is no planning store: it leads somewhere
- * that holds no planning, or the project tracks the link, so that the repository chose the place.
+ * that holds no planning, the project tracks the link, so that the repository chose the place, or git
+ * cannot say whether it does.
  */
 function planningOf(root: string, env: WriteTargetEnv): string | null {
-  const { within, real } = comparisons(env);
+  const { within } = comparisons(env);
   const planning = env.resolve(env.pathImpl.join(root, '.planning'));
   if (planning === null) return null;
   if (within(planning, root)) return planning;
-  const holdsHome = real(env.homes).some((home) => within(home, planning));
-  return env.hasPlanningMarker(planning) && !env.holdsProject(planning) && !holdsHome && !within(root, planning)
-    && !env.isTrackedLink(root) ? planning : null;
+  return readsAsStore(root, planning, env) && trackedRefusal(root, env) === null ? planning : null;
 }
 
-/** True when a root's linked `.planning` holds `target` and is not a planning store that GSD takes. */
-function inRefusedStore(target: string, env: WriteTargetEnv): boolean {
+/** Why the linked `.planning` of a root, which holds `target`, is no store that GSD takes, or null. */
+function storeRefusal(target: string, env: WriteTargetEnv): 'linked_store' | 'git_silent' | null {
   const { within, real } = comparisons(env);
-  return real(env.roots).some((root) => {
+  for (const root of real(env.roots)) {
     const planning = env.resolve(env.pathImpl.join(root, '.planning'));
-    return planning !== null && within(target, planning) && planningOf(root, env) === null;
-  });
+    if (planning !== null && within(target, planning) && planningOf(root, env) === null) {
+      return (readsAsStore(root, planning, env) ? trackedRefusal(root, env) : null) ?? 'linked_store';
+    }
+  }
+  return null;
 }
 
 function isTemp(target: string, env: WriteTargetEnv): boolean {
@@ -290,7 +311,7 @@ export function decideWriteTarget(
   const barred = protectedReason(resolved, env);
   if (barred !== null) return { ok: false, reason: barred, resolved };
   if (isAllowed(kind, resolved, env)) return ALLOWED;
-  return { ok: false, reason: inRefusedStore(resolved, env) ? 'linked_store' : 'outside', resolved };
+  return { ok: false, reason: storeRefusal(resolved, env) ?? 'outside', resolved };
 }
 
 // ─── The file system of this process ─────────────────────────────────────────
@@ -307,13 +328,16 @@ function resolveReal(file: string): string | null {
   return resolved;
 }
 
-/** The folder of the repository that holds `dir`, or `dir` itself. */
-function checkoutRoot(dir: string): string {
+/** The first folder at or above `dir` that holds a `.git` entry, or null. */
+function gitEntryRoot(dir: string): string | null {
   for (let at = dir; ; at = path.dirname(at)) {
     if (fs.existsSync(path.join(at, '.git'))) return at;
-    if (path.dirname(at) === at) return dir;
+    if (path.dirname(at) === at) return null;
   }
 }
+
+/** The folder of the repository that holds `dir`, or `dir` itself. */
+const checkoutRoot = (dir: string): string => gitEntryRoot(dir) ?? dir;
 
 function attempt(read: () => string): string[] {
   try {
@@ -336,18 +360,19 @@ function inUserTemp(resolved: string): boolean {
 }
 
 /** One answer of git for each root of this process. */
-const trackedLinks = new Map<string, boolean>();
+const planningIndexes = new Map<string, string | null>();
 
-/** False without git and outside a repository: the signs of a planning store decide there. */
-function isTrackedLink(root: string): boolean {
-  let tracked = trackedLinks.get(root);
-  if (tracked === undefined) {
+/** Null without git, outside a repository and on each other failure of git. */
+function planningIndex(root: string): string | null {
+  let listed = planningIndexes.get(root);
+  if (listed === undefined) {
+    // A literal pathspec of the environment would read `:(icase)` as a name.
     const result = execGit(['-c', 'core.fsmonitor=false', '-c', 'safe.bareRepository=explicit',
-      'ls-files', '-s', '--', '.planning'], { cwd: root });
-    tracked = result.exitCode === 0 && /^120000 [0-9a-f]+ \d\t\.planning$/m.test(result.stdout);
-    trackedLinks.set(root, tracked);
+      'ls-files', '-s', '--', ':(icase).planning'], { cwd: root, env: { GIT_LITERAL_PATHSPECS: '0' } });
+    listed = result.exitCode === 0 ? result.stdout : null;
+    planningIndexes.set(root, listed);
   }
-  return tracked;
+  return listed;
 }
 
 function processEnv(roots: readonly string[]): WriteTargetEnv {
@@ -366,7 +391,8 @@ function processEnv(roots: readonly string[]): WriteTargetEnv {
     resolve: resolveReal,
     hasPlanningMarker: (dir) => ['PROJECT.md', 'STATE.md', 'ROADMAP.md'].some((f) => fs.existsSync(path.join(dir, f))),
     isFolder: (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false,
-    isTrackedLink,
+    planningIndex,
+    hasGitEntry: (dir) => gitEntryRoot(dir) !== null,
     holdsProject: (dir) => PROJECT_MANIFESTS.some((f) => fs.existsSync(path.join(dir, f))),
     roots,
     systemTempDirs: process.platform === 'win32'
@@ -425,6 +451,7 @@ const WHY: Record<RefusalReason, string> = {
   linked_store: '`.planning` is a link out of the project, to a folder that holds no PROJECT.md, STATE.md or '
     + 'ROADMAP.md, that holds the manifest of a project, or that git tracks as a link (to keep a store of '
     + 'your own, end the tracking with `git rm --cached .planning`)',
+  git_silent: '`.planning` is a link out of the project and git gave no answer about it, in a folder with a `.git` entry',
 };
 
 /** `outcome` says what is true where the refusal is made: a handler can have written another file. */
@@ -478,7 +505,7 @@ function linkOutOfRoots(lexical: string, env: WriteTargetEnv): RefusalReason | n
   if (within(resolved, lexical) && within(lexical, resolved)) return null;
   return protectedReason(resolved, env) ?? (roots.some((root) => within(resolved, root))
     || isTemp(resolved, env) || isPlanning(resolved, env) ? null
-    : inRefusedStore(resolved, env) ? 'linked_store' : 'outside');
+    : storeRefusal(resolved, env) ?? 'outside');
 }
 
 /** True for a path whose last part is a link that leads to a file. */
