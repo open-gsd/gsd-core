@@ -51,7 +51,8 @@ describe('#7878: review.scope', () => {
   test('an absolute path, blanks around the commas and a path with a space are accepted (row 8)', (t) => {
     const { root } = h.project(t, { sources: ['src/a.js', 'my dir/b.js'] });
     const absolute = `${root.replace(/\\/g, '/')}/src/a.js`;
-    assert.deepEqual(scopeOf(root, `2 --files="${absolute}"`).files, [absolute]);
+    // A file of the checkout is stored relative to its top folder, however it was typed.
+    assert.deepEqual(scopeOf(root, `2 --files="${absolute}"`).files, ['src/a.js']);
     assert.deepEqual(scopeOf(root, '2 --files=" src/a.js , my dir/b.js "').files, ['my dir/b.js', 'src/a.js']);
   });
 
@@ -477,8 +478,89 @@ describe('#7878: review.scope, the folder of a name', () => {
     const native = `${root.replace(/\\/g, '/')}/src/a.js`;
     const typed = native.replace(/^([a-zA-Z]):/, (_match, drive) => `/${drive.toLowerCase()}`);
     const scope = scopeOf(root, `2 --files="${typed}"`);
-    assert.deepEqual([scope.action, scope.files], ['review', [nativeFirstUpper(native)]], messagesOf(scope));
+    assert.deepEqual([scope.action, scope.files], ['review', ['src/a.js']], messagesOf(scope));
   });
 });
 
-const nativeFirstUpper = (file) => file[0].toUpperCase() + file.slice(1);
+/** A project in the folder `app/` of the repository, with phase 2 and a SUMMARY that lists `listed`. */
+function subfolderProject(t, listed) {
+  const { root } = h.project(t, { sources: [], summary: null });
+  fs.mkdirSync(path.join(root, 'app'));
+  h.git(root, 'mv', '.planning', 'app/.planning');
+  h.write(root, 'app/src/new.js', 'x\n');
+  h.write(root, 'app/.planning/phases/02-b/02-01-SUMMARY.md', ['---', 'key-files:', '  created:', ...listed.map((name) => `    - ${name}`), '---', ''].join('\n'));
+  h.commit(root, 'feat(02-01): work');
+  return { root, app: path.join(root, 'app') };
+}
+
+describe('#7878: one name and one rule for each file', () => {
+  const full = (file) => fs.realpathSync.native(file).replace(/\\/g, '/');
+
+  test('a planning file stays out, however its name is given', (t) => {
+    const names = ['app/.planning/ROADMAP.md', '.planning/ROADMAP.md', 'src/new.js'];
+    const { app } = subfolderProject(t, names);
+    for (const text of ['2', `2 --files=${names.join(',')}`]) {
+      const scope = scopeOf(app, text);
+      assert.deepEqual(scope.files, [full(path.join(app, 'src', 'new.js'))], messagesOf(scope));
+    }
+  });
+
+  test('a name of git that starts with ~ is a path of the checkout, never the home folder', (t) => {
+    const { root } = h.project(t, { sources: ['~/x.js'], summary: null });
+    const scope = scopeOf(root, '2');
+    assert.deepEqual(scope.files, ['./~/x.js'], messagesOf(scope));
+  });
+
+  test('--files with a name that two folders have says which file is taken', (t) => {
+    const { root, app } = subfolderProject(t, ['src/new.js']);
+    h.write(root, 'src/new.js', 'top\n');
+    const scope = scopeOf(app, '2 --files src/new.js');
+    assert.ok(messagesOf(scope).includes('--files src/new.js: two files have this name, and app/src/new.js is taken'), messagesOf(scope));
+  });
+
+  test('the note for the reviewer covers the list and the line of each finding', (t) => {
+    const { app } = subfolderProject(t, ['src/new.js']);
+    const note = scopeOf(app, '2').files_note;
+    assert.ok(note.startsWith('In REVIEW.md, write each file relative to '), note);
+    assert.ok(note.includes('files_reviewed_list') && note.includes('**File:**'), note);
+  });
+
+  test('the files of REVIEW.md get their stored form, and an outside file its note', (t) => {
+    const outside = createTempDir('gsd-7878-outside-');
+    t.after(() => cleanup(outside));
+    fs.writeFileSync(path.join(outside, 'far.js'), 'x');
+    const far = path.join(outside, 'far.js').replace(/\\/g, '/');
+    const { root, phase } = h.project(t);
+    h.write(root, `${phase}/02-REVIEW.md`, ['---', 'status: issues_found', 'files_reviewed_list:', '  - ./src/a.js', `  - ${far}`, '---', '', '### CR-01: x', ''].join('\n'));
+    const answer = h.verb(root, 'review.fix-start', h.start(root, '2 --fix').run);
+    assert.deepEqual(answer.files, ['src/a.js', far]);
+    assert.ok(answer.messages.includes(`File outside the repository is in the scope: ${far}`), messagesOf(answer));
+  });
+
+  test('a depth rule gives the same depth from each folder of a sub-repo workspace', (t) => {
+    const config = { planning: { sub_repos: ['backend'] }, workflow: { code_review_depth_overrides: [{ paths: ['backend'], depth: 'deep' }] } };
+    const { root } = h.project(t, { sources: [], summary: null, config });
+    h.write(root, '.gitignore', 'backend/\n');
+    const backend = path.join(root, 'backend');
+    h.write(backend, 'src/a.js', 'x\n');
+    h.git(backend, 'init', '-q');
+    h.commit(backend, 'feat(02-01): work');
+    const home = createTempDir('gsd-7878-home-');
+    t.after(() => cleanup(home));
+    for (const cwd of [root, backend]) {
+      const run = h.ok(cwd, ['run', 'start', 'code-review', '--stdin'], { input: '2 --files backend/src/a.js\n', home }).json.run;
+      assert.equal(h.ok(cwd, ['query', 'review.scope', '--run', run], { home }).json.depth, 'deep', cwd);
+    }
+  });
+
+  test('the answers that can end a run say whether a finish is owed', (t) => {
+    const { root, phase } = h.project(t);
+    h.write(root, `${phase}/02-REVIEW.md`, ['---', 'status: issues_found', 'files_reviewed_list:', '  - src/a.js', '---', '', '### CR-01: x', ''].join('\n'));
+    const { run } = h.start(root, '2 --fix');
+    assert.equal(h.verb(root, 'init.code-review', run).finish_owed, false);
+    assert.equal(h.verb(root, 'review.scope', run).finish_owed, false);
+    h.verb(root, 'review.fix-start', run);
+    assert.equal(h.verb(root, 'init.code-review', run).finish_owed, true);
+    assert.equal(h.verb(root, 'review.scope', run).finish_owed, true);
+  });
+});

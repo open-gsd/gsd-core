@@ -920,3 +920,23 @@ describe('workflow.code_review_depth_overrides — config registration', () => {
     assert.deepEqual(JSON.parse(getResult.output), [{ paths: ['src/billing'], depth: 'quick' }]);
   });
 });
+
+// #7878: a file has one name of the checkout, and a rule can also name it from the project folder.
+describe('resolveCodeReviewDepth — aliases', () => {
+  const overrides = [{ paths: ['backend'], depth: 'deep' }];
+
+  test('a rule matches an alias of a file', () => {
+    const result = resolveCodeReviewDepth({ overrides, files: ['src/a.js'], aliases: ['backend/src/a.js'], repoRoot: '' });
+    assert.deepEqual([result.depth, result.source], ['deep', 'rule']);
+  });
+
+  test('an alias is not counted as a file of the review', () => {
+    for (const count of [LARGE_SCOPE_THRESHOLD - 1, LARGE_SCOPE_THRESHOLD, LARGE_SCOPE_THRESHOLD + 1]) {
+      const files = Array.from({ length: count }, (_, i) => `src/f${i}.js`);
+      const aliases = files.map((name) => `backend/${name}`);
+      const plain = resolveCodeReviewDepth({ configDepth: 'deep', files, repoRoot: '' });
+      const aliased = resolveCodeReviewDepth({ configDepth: 'deep', files, aliases, repoRoot: '' });
+      assert.deepEqual([aliased.depth, aliased.downgraded], [plain.depth, plain.downgraded], `${count}`);
+    }
+  });
+});

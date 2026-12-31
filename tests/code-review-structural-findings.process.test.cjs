@@ -223,4 +223,31 @@ describe('#7878: the limits and failures of the structural pre-pass', { skip: h.
     assert.equal(h.read(linked, 'ran.txt').trim(), 'main');
     assert.equal(h.exists(root, 'ran.txt'), false, 'fallow ran in the main checkout');
   });
+
+  test('a linked worktree with its own .planning takes the program of the main checkout, never its own', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const parent = createTempDir('gsd-7878-linked-');
+    t.after(() => cleanup(parent));
+    const linked = path.join(parent, 'wt');
+    h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    const stub = (at, name) => {
+      h.write(at, 'node_modules/.bin/fallow', `#!/bin/sh\necho ${name} > ran.txt\necho '${JSON.stringify(reportOf())}'\n`);
+      fs.chmodSync(path.join(at, 'node_modules', '.bin', 'fallow'), 0o755);
+    };
+    const { path: clean, nodeBinDir } = isolatedPath({ without: ['fallow'] });
+    t.after(() => cleanup(nodeBinDir));
+    // An empty entry and a relative one of PATH both mean a folder of the worktree.
+    const PATH = ['', 'node_modules/.bin', clean].join(path.delimiter);
+    stub(linked, 'linked');
+
+    const alone = findings(linked, 'bash', '2', { PATH });
+    assert.notEqual(alone.res.exitCode, 0, alone.all);
+    assert.ok(alone.all.includes('Error: fallow is enabled but no binary was found.'), alone.all);
+    assert.equal(h.exists(linked, 'ran.txt'), false, 'the program of the worktree ran');
+
+    stub(root, 'main');
+    const { res } = findings(linked, 'bash', '2', { PATH });
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(h.read(linked, 'ran.txt').trim(), 'main');
+  });
 });
