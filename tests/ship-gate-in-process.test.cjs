@@ -281,6 +281,21 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     assert.deepEqual(seen, ['']);
   });
 
+  // `## Phase Details` belongs to no one milestone, also when a later milestone stands before it.
+  test('G21i a later milestone before Phase Details does not hide that section', (t) => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), [
+      '# Roadmap', '',
+      '## v1.0 First', '', '- [ ] **Phase 1: Foundation**', '',
+      '## v2.0 Second', '', '- [ ] **Phase 2: Build**', '',
+      '## Phase Details', '', '### Phase 1: Foundation', '**Goal:** a', '**Requirements:** REQ-9', '',
+    ].join('\n'));
+    withHome(t, home);
+    writeGateCap(home, { command: 'exit 0' });
+    const seen = [];
+    verdictOf(['01-foundation'], stubDeps((opts) => { seen.push(opts.env.GSD_GATE_PHASE_REQ_IDS); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; }));
+    assert.deepEqual(seen, ['REQ-9']);
+  });
+
   test('G21e requirement ids that read as a flag make the gate unevaluable', (t) => {
     writeRoadmap('### Phase 1: Foundation\n**Goal:** a\n**Requirements:** --x\n');
     withHome(t, home);

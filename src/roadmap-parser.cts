@@ -1013,14 +1013,20 @@ function sliceMilestoneWindow(content: string, version: string): string | null {
   return content.slice(selected.index, computeMilestoneSectionEnd(content, selected[0], selected.index));
 }
 
-/** `content` without the milestone sections that name a version other than `version`. */
+/**
+ * `content` without the milestone sections that name a version other than `version`. A `Phase Details` heading at the
+ * section's level or above ends what is removed: it holds the phase sections of every milestone.
+ */
 function withoutOtherMilestones(content: string, version: string): string {
+  const headings = tokenizeHeadings(content);
   let kept = '';
   let at = 0;
   for (const section of milestoneSections(content)) {
     if (section.version === null || sameMilestoneVersion(section.version, version)) continue;
+    const level = headings.find((h) => h.offset === section.start)?.level ?? 0;
+    const details = headings.find((h) => h.offset > section.start && h.offset < section.end && h.level <= level && /^Phase Details\b/i.test(h.text));
     kept += content.slice(at, section.start);
-    at = Math.max(at, section.end);
+    at = Math.max(at, details?.offset ?? section.end);
   }
   return kept + content.slice(at);
 }
