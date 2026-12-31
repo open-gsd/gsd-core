@@ -58,7 +58,7 @@ function answer(project, sink, args) {
   });
   assert.equal(result.exitCode, 0, `${sink}: ${result.stderr}`);
   // `init.quick` stamps the time of the call, which GSD_NOW_MS does not set. Only its digits differ.
-  const stamped = fs.readFileSync(out, 'utf8').replace(/("timestamp": ")[^"]*(")/, '$1-$2');
+  const stamped = fs.readFileSync(out, 'utf8').replace(/("timestamp": ")[^"]{0,40}(")/, '$1-$2');
   return Buffer.from(stamped, 'utf8');
 }
 
