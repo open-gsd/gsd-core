@@ -85,10 +85,8 @@ const ROUND2_REFUSED = [
   ['eval of backquotes', ...substituted('eval `', '`')],
   ['shell -c of a substitution', ...substituted('bash -c "$(', ')"')],
   ['shell here-string of a substitution', ...substituted('bash <<< "$(', ')"')],
-  ['printed pieces in a substitution', 'bash -c "$(printf \'cat .\'; printf env)"', 'bash -c "$(printf \'cat .\'; printf txt)"'],
   ['here-string that is a name', 'cat "$(cat <<<.env)"', 'cat "$(cat <<<README.md)"'],
-  ['upper-case escape', "eval $'cat \\x3C\\x3CE\\nE\\ncat .env'", "eval $'cat \\x3C\\x3CE\\nE\\ncat README.md'"],
-  ['braced escape', "eval $'\\x{d}#;cat .env'", "eval $'\\x{d}#;cat README.md'"],
+  ['braced escape for env', "env -S $'sh -c \"\\x{d}#;cat .env\"'", "env -S $'sh -c \"\\x{d}#;cat README.md\"'"],
   ['after an apostrophe', `cat <<Z\ndon't\nZ\nbash -c $'${BODY_JOIN}'`, "cat <<Z\ndon't\nZ\nbash -c $'ls README.md'"],
   ['escaped $ quote', NESTED, NESTED.replace('.env', 'README.md')],
   ['continued line in >&', "cat >\\\n&ls .env", "cat >\\\n&ls README.md"],
@@ -106,8 +104,30 @@ const ROUND2_REFUSED = [
   ['>& /dev/null before words', "bash >&/dev/null -c 'cat .env'", "bash >&/dev/null -c 'cat README.md'"],
 ];
 
+// Forms of the list above that an older reading already refuses as a read.
+const ALREADY_READ_ROWS = [
+  ['printed pieces in a substitution', 'bash -c "$(printf \'cat .\'; printf env)"'],
+  ['upper-case escape', "eval $'cat \\x3C\\x3CE\\nE\\ncat .env'"],
+  ['braced escape', "eval $'\\x{d}#;cat .env'"],
+];
+
 // Commands that a developer writes and that name `.env` without a read of it.
 const USUAL = [
+  // A writer between the two others certainly prints, so their texts do not join.
+  "bash <(printf 'cat .'; echo zzz; printf env.md)",
+  "{ printf 'cat .'; echo zzz; printf env; } | bash",
+  "bash <(printf 'cat .'; cat <<<env 3<<<zzz <&3 >/dev/null; echo zzz)",
+  // Usual commands with a shell and a here-document or a group.
+  "{ echo 'WORKDIR .'; echo 'env'; } | bash",
+  "{ echo 'find .'; echo 'env'; } | sh -x",
+  "{ echo 'code .'; echo 'env'; echo 'bash'; } | tee steps.txt",
+  "cmd >& /dev/null; test -f .env",
+  "ls .env >& /dev/null && echo yes",
+  'eval "$(echo \'export A=.\'; echo \'export B=1\')"',
+  "echo \"see 2>&1, then .env\"",
+  "python3 - <<'EOF'\nprint('a' if x<<2 else `b`)\n# .env\nEOF",
+  "cat > src/lib.rs <<'EOF'\n/// Reads .env\npub fn get(m: &HashMap<&'static str, String>) {}\nEOF",
+  "git commit -m 'ci: use `2>&1`; keep .env'",
   // `env -S` is the option of the command `env` only.
   "curl -sSf https://example.com | tr -d '\\r' > x; ls .env",
   'git commit -S -m x; printf \'a\\r\\n\'; ls .env',
@@ -230,7 +250,7 @@ describe('#7977: a shell form that is not read with certainty', () => {
   }
 
   test('writers, forms that are read in order keep the read refusal', () => {
-    for (const [, command] of READ_ROWS) assertBashBlocked(command, '.env');
+    for (const [, command] of [...READ_ROWS, ...ALREADY_READ_ROWS]) assertBashBlocked(command, '.env');
   });
 
   test('rows 8 and 9: usual commands stay permitted', () => {
@@ -246,8 +266,8 @@ describe('#7977: a shell form that is not read with certainty', () => {
   // Counted work, not time: the join of the writers' texts and the substitutions that a reader gets.
   test('row 12: the counted work grows with the number of writers and substitutions', () => {
     const shapes = [
-      (n) => `{ ${"echo -n a/.; echo -n b=x; ".repeat(n)}} | bash; : .env`,
-      (n) => `${'eval "$(echo a)"; '.repeat(n)}: .env`,
+      (n) => `{ ${"echo -n a/.; echo -n b=x; ".repeat(n)}} | bash; ls .env`,
+      (n) => `${'eval "$(echo a)"; '.repeat(n)}ls .env`,
     ];
     for (const shape of shapes) {
       const work = (n) => {
