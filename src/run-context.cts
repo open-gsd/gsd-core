@@ -139,11 +139,16 @@ const SCOPE_STATE: StateField = {
 const EVIDENCE_STATE: StateField = { check: isPathText, onContinue: 'keep' };
 /** Where the fix loop stands, and the files of its re-review. */
 const LOOP_STATE: StateField = {
-  check: (value) => hasShape(value, {
-    iteration: (n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 3,
-    waiting: (w) => w === 'review' || w === 'fix' || w === 'done',
-    files: isPathList,
-  }),
+  check: (value) => {
+    if (!isPlainObject(value)) return false;
+    // `unmoved` is there only while `review.fix-start` has not yet moved the earlier report aside.
+    const { unmoved, ...step } = value;
+    return (unmoved === undefined || unmoved === true) && hasShape(step, {
+      iteration: (n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 3,
+      waiting: (w) => w === 'review' || w === 'fix' || w === 'done',
+      files: isPathList,
+    });
+  },
   onContinue: 'keep',
 };
 

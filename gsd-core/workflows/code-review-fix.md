@@ -81,11 +81,16 @@ gsd_run query review.fix-start --run {run}
 
 The verb refuses a review artifact that is a link. A phase without `REVIEW.md` is a failed call. Do not run a review for the user, because the user must ask for it.
 
-A second call of one run repeats the step of its `--auto` loop. It moves no file and does not lower the count (#7610).
+A second call of one run repeats the stored step, with `resumed` true. It moves no file and does not lower the count (#7610).
 
 Show each line of `messages`. A report with status `clean` or `skipped` can have earlier open findings (#6699). The verb carries them into this pass.
 
-If `action` is `done`, run step `end_run` and exit.
+| `action` | Do this |
+|---|---|
+| `fix` | Make the fixer call below, with the `iteration` of the answer. |
+| `review` | Go to step `auto_iteration_loop` and do what this answer says. |
+| `ended` | The loop is over. Go to step `record_disposition`. |
+| `done` | There is nothing to fix. Run step `end_run` and exit. |
 
 The answer also holds `phase_dir`, `padded_phase`, `review_path`, `fix_report_path`, `fix_scope`, `iteration`, `depth`, `files` and `carried_findings_path`. Each placeholder of the fixer prompt is the field of the same name.
 
@@ -124,7 +129,7 @@ review_path: ${REVIEW_PATH}
 carried_findings_path: {CARRIED_PATH}
 fix_scope: ${FIX_SCOPE}
 fix_report_path: ${FIX_REPORT_PATH}
-iteration: 1
+iteration: ${ITERATION}
 </config>
 <workstream>GSD_WS="{GSD_WS}"</workstream>
 
@@ -142,7 +147,7 @@ If Agent() fails, show this error:
 Error: Code fix agent failed: {error_message}
 ```
 
-Do not start the loop. Do not run step `record_disposition`. Run the finishing call with `--agent-failed`:
+When `iteration` is more than 1, do what step `auto_iteration_loop` says for a failed agent. Else do not start the loop and do not run step `record_disposition`. Run the finishing call with `--agent-failed`:
 
 ```bash
 gsd_run query review.fix-finish --run {run} --agent-failed
@@ -154,15 +159,9 @@ It makes no commit and removes no `.iterN.md` backup. It removes the carried fil
 <step name="auto_iteration_loop">
 This step runs only if `values.auto` is true.
 
-`workflow.code_review` passed, and the first fixer returned. The verb keeps the count of the passes, so a new shell does not lose it (#7610). The limit is 3 passes, and the first fix pass is pass 1.
+`workflow.code_review` passed. The verb keeps the count of the passes, so a new shell does not lose it (#7610). The limit is 3 passes, and the first fix pass is pass 1.
 
-Ask for the next step:
-
-```bash
-gsd_run query review.fix-loop --run {run}
-```
-
-The answer holds `action`, `message` and the same fields as `review.fix-start`. Show `message`. Then do what `action` says.
+After a fixer returns, ask with `--after fix`. After a reviewer returns, ask with `--after review`. The answer holds `action`, `message` and the same fields as `review.fix-start`. Show `message`. Then do what `action` says. A `review` answer of `review.fix-start` starts this table at once.
 
 | `action` | Do this | Then ask |
 |---|---|---|
@@ -196,6 +195,7 @@ A re-review takes its values from the last answer of the loop:
 | `${EXTERNAL_EVIDENCE_BLOCK}` | `lane_evidence` and one empty line. Nothing when it is empty (#5019). |
 | `${REVIEW_DEPTH}` | `depth` |
 | `${PHASE_DIR}`, `${REVIEW_PATH}` | `phase_dir`, `review_path` |
+| `{id_seed}` | `id_seed`. Omit its line when it is empty. |
 | `${FILES_CONFIG}` | the line `files:` and one line `  - <file>` for each entry of `files`. Nothing when `files` is empty. |
 | `{GSD_WS}` | `{workstream_args}` without its first space |
 | `${AGENT_SKILLS_REVIEWER}` | `agent_skills_reviewer` of `init.code-review` |
@@ -211,7 +211,7 @@ ${EXTERNAL_EVIDENCE_BLOCK}<config>
 depth: ${REVIEW_DEPTH}
 phase_dir: ${PHASE_DIR}
 review_path: ${REVIEW_PATH}
-id_seed: {the id_seed echoed above; omit this line when empty}
+id_seed: {id_seed}
 ${FILES_CONFIG}
 </config>
 <workstream>GSD_WS="{GSD_WS}"</workstream>
