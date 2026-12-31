@@ -45,6 +45,13 @@ describe('#7878: review.accept (row 16)', () => {
       assert.equal(h.lastSubject(f.root), 'docs(02): add code review report');
       assert.deepEqual(h.filesOfHead(f.root), [f.paths.review]);
     }
+    // #6699: the archives of the earlier passes are committed with the report.
+    const archived = fixture(t);
+    const pass = `${archived.phase}/02-REVIEW.pass-1.md`;
+    h.write(archived.root, pass, review('issues_found'));
+    h.write(archived.root, archived.paths.review, review('clean'));
+    archived.call('review.accept');
+    assert.deepEqual(h.filesOfHead(archived.root), [pass, archived.paths.review].sort());
     const off = fixture(t, { config: { commit_docs: false } });
     h.write(off.root, off.paths.review, review('clean'));
     const before = h.lastSubject(off.root);
@@ -147,7 +154,10 @@ describe('#7878: review.fix-finish', () => {
       const note = `${f.phase}/02-REVIEW.iter2-notes.md`;
       h.write(f.root, backup, 'b\n');
       h.write(f.root, note, 'n\n');
+      const pass = `${f.phase}/02-REVIEW.pass-1.md`;
+      h.write(f.root, pass, review('issues_found'));
       f.call('review.fix-finish');
+      assert.equal(h.exists(f.root, pass), true, 'an archive of a pass is not a backup');
       assert.equal(h.exists(f.root, backup), stays, status);
       assert.equal(h.exists(f.root, note), true, 'only <stem>.iter<digits>.md is a backup');
     }
@@ -201,6 +211,20 @@ describe('#7878: review.fix-finish', () => {
 
     const open = finish(report(), `${review('issues_found')}\n### CR-02: Still here\n\ntext\n`);
     assert.ok(open.includes('remain open: CR-02') && !open.includes('All issues resolved'), open);
+
+    // The next command of each summary.
+    assert.ok(all.includes('verify-work'), all);
+    assert.ok(open.includes('code-review 2 --fix') && !open.includes('verify-work'), open);
+    assert.ok(partial.includes('verify-work') && partial.includes('Re-review code'), partial);
+  });
+
+  test('a review history that cannot be read is said, and nothing is called resolved (#6699)', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    h.write(f.root, f.paths.review, review('issues_found'));
+    h.write(f.root, f.paths.fix, report());
+    fs.mkdirSync(path.join(f.root, `${f.phase}/02-REVIEW-DISPOSITION.md`));
+    const answer = said(f.call('review.fix-finish'));
+    assert.ok(answer.includes('the review history could not be read') && !answer.includes('All issues resolved'), answer);
   });
 
   test('a follow-up command names the workstream only in a workstream run (row 26)', (t) => {

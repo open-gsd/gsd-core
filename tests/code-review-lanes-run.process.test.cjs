@@ -190,6 +190,13 @@ describe('#7878: the saved lane evidence in the later verbs', () => {
     }
   });
 
+  test('review.fix-start removes it when the review history cannot be read', (t) => {
+    const f = seeded(t, '2 --fix --auto', { review: 'clean' });
+    fs.mkdirSync(path.join(f.root, `${f.phase}/02-REVIEW-DISPOSITION.md`));
+    assert.notEqual(f.call('review.fix-start').exitCode, 0);
+    gone(f, 'unreadable history');
+  });
+
   test('review.fix-finish removes it', (t) => {
     for (const text of ['2 --fix', '2 --fix --auto']) {
       const f = seeded(t, text);

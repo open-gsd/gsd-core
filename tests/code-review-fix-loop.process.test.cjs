@@ -383,6 +383,75 @@ describe('#7878: the report files of a whole --auto run', () => {
   });
 });
 
+// #6699: findings of earlier passes reach the fixer, and the re-review continues their numbering.
+describe('#7878: the review history in the fix verbs', () => {
+  const found = (id) => review('issues_found', { body: ['## Critical Issues', '', `### ${id}: an earlier one`, '', '**Issue:** x', ''] });
+  const withEarlier = (t, status = 'issues_found') => {
+    const f = fixture(t, { status });
+    h.write(f.root, `${f.phase}/02-REVIEW.pass-1.md`, found('CR-07'));
+    f.carried = `${f.phase}/02-REVIEW-CARRIED.md`;
+    return f;
+  };
+  const inAnswer = (answer, text) => JSON.stringify(answer).includes(JSON.stringify(text).slice(1, -1));
+  const start = (f) => h.cli(f.root, ['query', 'review.fix-start', '--run', f.run]);
+
+  test('a clean review with an earlier open finding still goes to the fix, with the carried file (row 25)', (t) => {
+    const f = withEarlier(t, 'clean');
+    const answer = f.fixStart();
+    assert.equal(answer.action, 'fix');
+    assert.ok(inAnswer(answer, '02-REVIEW-CARRIED.md'), JSON.stringify(answer));
+    assert.ok(h.read(f.root, f.carried).includes('CR-07'));
+
+    const none = fixture(t);
+    const plain = none.fixStart();
+    assert.equal(h.exists(none.root, `${none.phase}/02-REVIEW-CARRIED.md`), false);
+    assert.ok(!inAnswer(plain, '02-REVIEW-CARRIED.md'), JSON.stringify(plain));
+  });
+
+  test('a history that cannot be read, or a carried file that cannot be written, stops before the fix (row 25)', (t) => {
+    for (const blocked of ['02-REVIEW-DISPOSITION.md', '02-REVIEW-CARRIED.md']) {
+      const f = withEarlier(t, 'clean');
+      fs.mkdirSync(path.join(f.root, `${f.phase}/${blocked}`));
+      const result = start(f);
+      assert.notEqual(result.exitCode, 0, `${blocked}: ${result.text}`);
+    }
+  });
+
+  test('the carried file goes when the fixer returned, and the re-review gets the id seed (rows 25 and 26)', (t) => {
+    const f = withEarlier(t);
+    f.fixStart();
+    f.fixer();
+    const answer = f.loop();
+    assert.equal(answer.action, 'review');
+    assert.equal(h.exists(f.root, f.carried), false);
+    // A fixer that failed leaves no carried file behind either.
+    const failed = withEarlier(t);
+    failed.fixStart();
+    assert.equal(failed.loop().action, 'done');
+    assert.equal(h.exists(failed.root, failed.carried), false);
+    const seed = h.ok(f.root, ['query', 'review.id-seed', '--phase', '2', '--raw']).stdout.trim();
+    assert.ok(seed.includes('7'), seed);
+    assert.ok(inAnswer(answer, seed), JSON.stringify(answer));
+
+    // The next fixer gets the earlier finding again, because no report says that it is fixed.
+    f.reviewer();
+    assert.equal(f.loop('review').action, 'fix');
+    assert.ok(h.read(f.root, f.carried).includes('CR-07'));
+  });
+
+  test('a re-review that numbers from 01 again is named (row 26)', (t) => {
+    const f = withEarlier(t);
+    f.fixStart();
+    f.fixer();
+    f.loop();
+    h.write(f.root, f.paths.review, found('CR-01'));
+    const answer = f.loop('review');
+    const report = h.ok(f.root, ['query', 'review.check-ids', '--phase', '2', '--raw']).stdout.trim();
+    assert.notEqual(report, '', 'the fixture repeats a number');
+    assert.ok(inAnswer(answer, report), JSON.stringify(answer));
+  });
+});
+
 describe('#7878: review.fix-start', () => {
   const refused = (f) => {
     const result = h.cli(f.root, ['query', 'review.fix-start', '--run', f.run]);
