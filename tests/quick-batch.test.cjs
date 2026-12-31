@@ -2341,3 +2341,71 @@ describe('updateBatchItems refuses an unknown field', () => {
     }
   });
 });
+
+// #7888: a message shows a value from a file or a flag with its control characters escaped, and cut at a limit.
+describe('quick-batch messages show a given value printable and short', () => {
+  function withBatch(fn) {
+    const dir = mkTmpProject();
+    try {
+      const ctx = stubProjectContext(dir);
+      const created = createBatch(ctx, [{ description: 'first task' }], { baseRevision: 'a'.repeat(40) });
+      assert.equal(created.ok, true, created.ok ? '' : created.reason);
+      const { batchId, manifest } = created.value;
+      fn({ ctx, batchId, first: manifest.items[0].quick_id, file: path.join(dir, '.planning', 'quick-batches', batchId, 'BATCH.json') });
+    } finally {
+      cleanupDir(dir);
+    }
+  }
+  const escape = '\u001b[2J';
+  const long = 'x'.repeat(500);
+
+  for (const [label, entry] of [
+    ['an unknown quick id', (first, value) => ({ quickId: value })],
+    ['an unknown field', (first, value) => ({ quickId: first, [value]: 1 })],
+    ['an unknown dependency', (first, value) => ({ quickId: first, dependsOn: [value] })],
+  ]) {
+    test(`${label} is shown escaped and cut`, () => {
+      withBatch(({ ctx, batchId, first }) => {
+        const result = updateBatchItems(ctx, batchId, [entry(first, `${escape}${long}`)]);
+        assert.equal(result.ok, false);
+        assert.ok(!result.reason.includes('\u001b'), JSON.stringify(result.reason));
+        assert.ok(result.reason.includes('\\u001b'), result.reason);
+        assert.ok(result.reason.length < 400, `${result.reason.length}: ${result.reason}`);
+      });
+    });
+  }
+
+  for (const field of ['base_revision', 'head_revision']) {
+    test(`a ${field} of BATCH.json is shown escaped and cut by resume`, () => {
+      withBatch(({ ctx, batchId, file }) => {
+        const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+        doc[field] = `${escape}${long}`;
+        fs.writeFileSync(file, JSON.stringify(doc, null, 2));
+        const result = resumeBatch(ctx, batchId, { currentBaseRevision: 'b'.repeat(40) });
+        assert.equal(result.ok, false);
+        assert.ok(!result.reason.includes('\u001b'), JSON.stringify(result.reason));
+        assert.ok(!result.reason.includes(long), result.reason);
+      });
+    });
+  }
+
+  for (const entry of [null, 5, 'text', []]) {
+    test(`an updates entry that is ${JSON.stringify(entry)} is refused and nothing is written`, () => {
+      withBatch(({ ctx, batchId, file }) => {
+        const before = fs.readFileSync(file, 'utf8');
+        const result = updateBatchItems(ctx, batchId, [entry]);
+        assert.equal(result.ok, false);
+        assert.match(result.reason, /each entry of the updates must be an object/);
+        assert.equal(fs.readFileSync(file, 'utf8'), before);
+      });
+    });
+  }
+
+  test('updates that are not a list are refused', () => {
+    withBatch(({ ctx, batchId }) => {
+      const result = updateBatchItems(ctx, batchId, { quickId: 'x' });
+      assert.equal(result.ok, false);
+      assert.match(result.reason, /the updates must be a list/);
+    });
+  });
+});
