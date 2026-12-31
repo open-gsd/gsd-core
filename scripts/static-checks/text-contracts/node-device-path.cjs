@@ -3,14 +3,15 @@
 // #7877: no shipped text opens a device path from a Node program. `/dev/stdin`, `/dev/fd/N` and `/dev/tty` are names
 // that Git Bash knows and Node on Windows does not: the program ends with ENOENT. Read a descriptor by its number,
 // `readFileSync(0, …)`. Shell-only use (`cat /dev/stdin`, `bash /dev/fd/3`, `< /dev/tty`) is not a finding.
-// Read: every .md file below the roots. Found: a quoted device path as the first argument of a file call, or assigned
-// with a space after `=` (a shell assignment has none). Not followed: a path built at run time or passed in by argv.
+// Read: every .md file below the roots. Found: a quoted device path as the first argument of a file call, or as the value
+// of a `const`, `let` or `var`. Not followed: a path built at run time, a fallback after `||`, or one passed in by argv.
 
 const MARKDOWN_ROOTS = ['gsd-core', 'agents', 'commands', 'skills', 'capabilities', 'pi'];
 
-const CALLS = 'readFileSync|readFile|writeFileSync|writeFile|appendFileSync|openSync|open|createReadStream|createWriteStream';
+const CALLS = '\\b(?:readFileSync|readFile|writeFileSync|writeFile|appendFileSync|openSync|createReadStream|createWriteStream)|\\.open';
+const DECLARATION = '\\b(?:const|let|var)\\s{1,20}[\\w$]{1,80}\\s{0,20}=';
 const DEVICE_OPEN = new RegExp(
-  `(?:\\b(?:${CALLS})\\s{0,20}\\(|=(?=\\s))\\s{0,20}\\\\?(['"\`])/dev/(?:stdin|tty|fd/\\d{1,10})\\\\?\\1`,
+  `(?:(?:${CALLS})\\s{0,20}\\(|${DECLARATION})\\s{0,20}\\\\?(['"\`])/dev/(?:stdin|stdout|stderr|tty|fd/\\d{1,10})\\\\?\\1`,
   'g',
 );
 

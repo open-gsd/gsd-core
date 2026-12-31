@@ -24,6 +24,10 @@ describe('node-device-path contract (#7877)', () => {
     "fs.createReadStream('/dev/fd/3');",
     "fs.readFileSync(\n  '/dev/stdin',\n);",
     "const source = '/dev/stdin';",
+    'let s="/dev/stdin";',
+    "fs.open('/dev/tty', 'r', done);",
+    "fs.writeFileSync('/dev/stdout', text);",
+    "fs.writeFileSync('/dev/stderr', text);",
   ]) {
     test(`refused: ${JSON.stringify(refused)}`, () => {
       assert.equal(deviceOpenLines(refused).length, 1);
@@ -36,6 +40,10 @@ describe('node-device-path contract (#7877)', () => {
     "bash /dev/fd/3 3<<'CDT_BASH' </dev/null",
     'read -r answer </dev/tty',
     'SOURCE="/dev/stdin"',
+    '[ "$SRC" = "/dev/stdin" ]',
+    "[[ $f == '/dev/tty' ]]",
+    'if (p === "/dev/stdin") return;',
+    'python3 -c \'open("/dev/tty")\'',
     'A pipe (`/dev/stdin`) is not a regular file.',
   ]) {
     test(`accepted: ${JSON.stringify(accepted)}`, () => {
