@@ -202,7 +202,7 @@ SECURITY_FILE=$(ls "${PHASE_DIR}"/*-SECURITY.md 2>/dev/null | head -1)
 
      (The single `"${PHASE_DIR}"` argument is `verify-work.md`'s `verify:pre` form. No capability declares a `check.query` gate at `ship:pre` today. This arm completes the contract.)
 
-     For a `predicate` gate (ADR-2008), pass `hook.check.predicate` as **one argv element** (`{random}` is new letters and digits):
+     For a `predicate` gate (ADR-2008), pass `hook.check.predicate` as a **single argv element** (`{random}` is new letters and digits):
 ```bash
 : "${GSD_WS?}"
 IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_{random}' || true
