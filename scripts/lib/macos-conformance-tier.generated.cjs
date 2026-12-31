@@ -278,6 +278,7 @@ module.exports = {
   "tests/plan-authoring-verification-gaps.test.cjs",
   "tests/plan-count-single-owner.test.cjs",
   "tests/plan-document.test.cjs",
+  "tests/plan-names.process.test.cjs",
   "tests/plan-phase-stall-detection.test.cjs",
   "tests/plan-phase-workstream.test.cjs",
   "tests/plan-review-convergence.test.cjs",
