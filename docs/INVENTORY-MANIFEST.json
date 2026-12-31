@@ -399,7 +399,6 @@
       "clock.cjs",
       "clusters.cjs",
       "code-review-depth.cjs",
-      "code-review-flags.cjs",
       "code-unit-cap.cjs",
       "codex-agent-toml.cjs",
       "command-aliases.cjs",
