@@ -17,8 +17,6 @@ If the prompt contains a `<required_reading>` block, you MUST use the `Read` too
 - The completed phase artifacts: `UAT.md`, `SUMMARY.md`, and any `extract-learnings` output.
 </inputs>
 
-@~/.claude/gsd-core/references/gsd-run-resolver.md
-
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash

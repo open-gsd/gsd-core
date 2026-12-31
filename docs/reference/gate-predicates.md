@@ -40,7 +40,7 @@ contract documented in ADR-0894 (capability declaration format) and the
 2. The workflow gate-dispatch reads the hook in-context and, when the `check`
    shape is `predicate`, runs:
    ```bash
-   gsd_run check predicate --predicate '<predicate JSON>' [--phase-dir …] [--phase-number …] [--phase-req-ids …] --raw
+   gsd_exec check predicate --predicate '<predicate JSON>' [--phase-dir …] [--phase-number …] [--phase-req-ids …] --raw
    ```
 3. `gate-predicate.cts:evaluateCheckPredicate`, dispatched by the check command
    router, parses the predicate, builds the production subprocess binding, and calls
@@ -69,6 +69,12 @@ contract.
 | `kind` | string | yes | — | Must be `"command-exit-zero"` |
 | `command` | string | yes | — | The shell command. Non-empty, ≤ 4096 chars |
 | `timeout` | number | no | `30` | Positive finite number, seconds |
+
+**Consent.** The install of a capability names each `command-exit-zero` gate with
+its loop point, `when` key and full command, and needs consent. It also shows
+`blocking`, `onError`, `timeout` in seconds, each other declared field and the
+declared default of each config key that the gate names. An update that adds or
+changes such a gate needs consent again.
 
 **Phase context environment (ADR-2008 amendment, 2026-10-14).** GSD passes
 phase context as environment data and never substitutes text into `command`.
@@ -159,9 +165,9 @@ Reads a Markdown file with YAML frontmatter from the current phase directory (or
 ## Extensibility
 
 The evaluator dispatches through a `KIND_TABLE`. Adding a new built-in kind is
-a one-line registration in `gate-predicate-evaluator.cts` — no workflow changes
-required, since the workflow dispatches any `check.predicate` to the same
-`gsd_run check predicate` subcommand.
+a one-line registration in `gate-predicate-evaluator.cts`. No workflow changes
+are required, since the workflow dispatches any `check.predicate` to the same
+`gsd_exec check predicate` subcommand.
 
 ## Related
 

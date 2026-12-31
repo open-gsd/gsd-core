@@ -573,8 +573,6 @@ TDD plans target ~40% context (lower than standard 50%). The RED→GREEN→REFAC
 <step name="load_project_state" priority="first">
 Load planning context:
 
-@~/.claude/gsd-core/references/gsd-run-resolver.md
-
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 Set `PHASE` to your prompt's phase number (`^[A-Za-z0-9][A-Za-z0-9._-]*$` only).
 ```bash
@@ -697,7 +695,7 @@ Read the most recent milestone retrospective and cross-milestone trends. Extract
 </step>
 
 <step name="inject_global_learnings">
-If `features.global_learnings` is `true`: run `gsd_run query learnings.query --tag <tag>` once per tag from PLAN.md frontmatter `tags` (or use the single most specific keyword), and keep at most 5 matches each. The handler matches one `--tag` at a time. Prefix matches with `[Prior learning from <project>]` as weak priors. Project-local decisions take precedence. Skip silently if disabled or no matches.
+If `features.global_learnings` is `true`: run `gsd_run query learnings.query --tag <tag>` once per tag from PLAN.md frontmatter `tags`, or for the most specific keyword. Keep at most 5 matches each. The handler matches one `--tag` at a time. Prefix matches with `[Prior learning from <project>]` as weak priors. Project-local decisions take precedence. Skip silently if disabled or no matches.
 </step>
 
 <step name="gather_phase_context">

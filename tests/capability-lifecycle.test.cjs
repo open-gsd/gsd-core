@@ -27,7 +27,8 @@ const { CAP_MARKER } = lifecycle;
 // Helpers
 // ---------------------------------------------------------------------------
 
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, runNode } = require('./helpers/process-seam.cjs');
+const { HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS } = require('./helpers/timeouts.cjs');
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 /** POSIX-only: make a FIFO at `p` (returns false where mkfifo is unavailable). */
 function tryMkfifoLife(p) {
@@ -275,12 +276,14 @@ test('upgrade: a not-installed capability cannot be upgraded', async () => {
 
 test('upgrade: same executable set upgrades without re-consent; bundle + ledger advance, no backup left', async () => {
   const dir = runtime();
+  // #7875: in a project, an upgrade without a question needs the consent record of the installed bundle.
+  const project = { scope: 'project', consentStoreDir: runtime() };
   await lifecycle.installCapability('./e', {
-    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['settings.json'],
+    ...project, runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['settings.json'],
     _resolve: fakeResolve(execCap('e', '1.0.0')),
   });
   const res = await lifecycle.upgradeCapability('./e', {
-    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: false, sharedFiles: ['settings.json'],
+    ...project, runtimeDir: dir, hostVersion: '1.6.0', consentGranted: false, sharedFiles: ['settings.json'],
     _resolve: fakeResolve(execCap('e', '2.0.0')), // same hook script => same exec set
   });
   assert.strictEqual(res.status, 'upgraded');
@@ -327,6 +330,523 @@ test('upgrade: a changed executable set WITH consent upgrades and re-derives sha
   assert.strictEqual(hooks.length, 1);
   // #1460 CONF-1/(R): re-derived command is the ABSOLUTE confined path inside the bundle (POSIX single-quoted).
   assert.strictEqual(hooks[0].hooks[0].command, nodeQuoted(expectedBundleCommand(dir, 'e', 'hooks/b.js')), 'old shared edit stripped, new applied (node + quoted absolute confined path)');
+});
+
+// ── #7875: the files of an uncommitted operation are files of the entry ──
+
+/** Runs an install or an upgrade that stops at its ledger commit: the intent and the edits stay. */
+async function stoppedAtCommit(t, run) {
+  const record = ledgerMod.recordInstall;
+  let calls = 0;
+  const stop = t.mock.method(ledgerMod, 'recordInstall', (...args) => {
+    // The first call writes the intent and the second one commits.
+    if (++calls > 1) throw new Error('stopped');
+    return record(...args);
+  });
+  assert.strictEqual((await run()).status, 'blocked');
+  stop.mock.restore();
+}
+
+/**
+ * `e` in an interrupted upgrade whose hook is in the settings file, which no `sharedEdits` names.
+ * With `held`, recovery runs and leaves it: the first version has a hook and no consent record.
+ * Without, recovery would end it, so the operation gets the state as the stop left it.
+ *
+ * `recorded` is the `sharedEdits` of the first version: the stopped upgrade does not change it.
+ */
+async function heldWithHook(t, first, held, recorded = []) {
+  const dir = runtime();
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true };
+  assert.strictEqual((await lifecycle.installCapability('./e', { ...opts, ...first })).status, 'installed');
+  await stoppedAtCommit(t, () => lifecycle.upgradeCapability('./e', {
+    ...opts, sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '2.0.0')),
+  }));
+  assert.deepStrictEqual(readLedgerEntry(dir, 'e').sharedEdits, recorded);
+  assert.strictEqual(readSettings(dir).hooks.PostToolUse.length, 1);
+  if (held) assert.strictEqual(lifecycle.reconcileCapabilities({ runtimeDir: dir }).warnings.length, 1);
+  assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent is there');
+  return dir;
+}
+
+const nextCap = () => ({
+  hostVersion: '1.6.0', _resolve: fakeResolve(declarativeCap('e', '3.0.0')),
+});
+
+for (const [name, first, held] of [
+  ['the first version had no hook', () => ({ sharedFiles: ['settings.json'], _resolve: fakeResolve(declarativeCap('e')) }), false],
+  ['the install named no shared file', () => ({ _resolve: fakeResolve(execCap('e', '1.0.0')) }), true],
+]) {
+  for (const [verb, run] of [
+    ['remove', async (dir) => lifecycle.removeCapability('e', { runtimeDir: dir })],
+    ['install', (dir) => lifecycle.installCapability('./e', { ...nextCap(), runtimeDir: dir })],
+    ['upgrade', (dir) => lifecycle.upgradeCapability('./e', { ...nextCap(), runtimeDir: dir })],
+  ]) {
+    test(`${verb} of a held entry takes its hook out of the settings file: ${name}`, async (t) => {
+      const dir = await heldWithHook(t, first(), held);
+
+      const result = await run(dir);
+
+      assert.ok(['removed', 'installed', 'upgraded'].includes(result.status), JSON.stringify(result));
+      assert.deepStrictEqual(readSettings(dir), {});
+    });
+  }
+
+  for (const [verb, run] of [['install', lifecycle.installCapability], ['upgrade', lifecycle.upgradeCapability]]) {
+    test(`an ${verb} that stops again still names the settings file: ${name}`, async (t) => {
+      const dir = await heldWithHook(t, first(), held);
+
+      await stoppedAtCommit(t, () => run('./e', { ...nextCap(), runtimeDir: dir }));
+
+      assert.deepStrictEqual(readLedgerEntry(dir, 'e')._pending.sharedFiles, ['settings.json']);
+    });
+  }
+}
+
+// ── #7875: a shared file that is not written ──
+
+/** Writes `content` at `rel` below `dir`; a null content leaves no file. */
+function shared(dir, rel, content) {
+  const file = path.join(dir, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (content !== null) fs.writeFileSync(file, content, 'utf8');
+  return file;
+}
+
+const notWritten = [
+  ['below a .git folder', '.git/s.json', '{}'],
+  ['below a .git folder in another letter case', '.Git/s.json', '{}'],
+  ['that is a .git entry', '.git', 'gitdir: elsewhere\n'],
+  ['that does not parse', 's.json', 'not json {'],
+  ['that holds no JSON object', 's.json', '[1]'],
+];
+// Controls.
+const written = [['that holds an object', '{}'], ['that is empty', ''], ['that is missing', null]];
+
+for (const [name, rel, content] of notWritten) {
+  for (const [verb, run] of [['install', lifecycle.installCapability], ['upgrade', lifecycle.upgradeCapability]]) {
+    test(`${verb} is blocked by a shared file ${name}, and nothing changes`, async () => {
+      const dir = runtime();
+      const opts = { runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true };
+      // The upgrade starts from a version without a hook, which writes no shared file.
+      if (verb === 'upgrade') {
+        await lifecycle.installCapability('./e', { ...opts, _resolve: fakeResolve(declarativeCap('e')) });
+      }
+      const file = shared(dir, rel, content);
+
+      const result = await run('./e', { ...opts, sharedFiles: [rel], _resolve: fakeResolve(execCap('e', '2.0.0')) });
+
+      assert.strictEqual(result.status, 'blocked');
+      assert.ok(result.blockReasons.join('\n').includes(path.basename(file)), result.blockReasons.join('\n'));
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), content);
+      assert.strictEqual(capManifestVersion(dir, 'e'), verb === 'upgrade' ? '1.0.0' : null);
+      assert.ok(!readLedgerEntry(dir, 'e')?._pending, 'no intent is written');
+    });
+  }
+}
+
+for (const [name, content] of written) {
+  test(`install writes a shared file ${name}`, async () => {
+    const dir = runtime();
+    const file = shared(dir, 's.json', content);
+
+    const result = await lifecycle.installCapability('./e', {
+      runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['s.json'],
+      _resolve: fakeResolve(execCap('e', '1.0.0')),
+    });
+
+    assert.strictEqual(result.status, 'installed');
+    assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).hooks.PostToolUse.length, 1);
+  });
+}
+
+/** An interrupted upgrade of `e` that names `rel`, in the global scope, which needs no consent. */
+function namedByIntent(rel, content) {
+  const dir = runtime();
+  const file = shared(dir, rel, content);
+  for (const [folder, version] of [['e', '2.0.0'], ['e.upgrading-1-1', '1.0.0']]) {
+    materialize(seedCapDir(dir, folder, execCap('e', version)), 'hooks/run.js');
+  }
+  recordPending(dir, 'e', '1.0.0', { backupName: 'e.upgrading-1-1', sharedFiles: [rel] });
+  return { dir, file, report: lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' }) };
+}
+
+for (const [name, rel, content] of notWritten) {
+  test(`recovery leaves an upgrade that names a shared file ${name}`, () => {
+    const { dir, file, report } = namedByIntent(rel, content);
+
+    assert.deepStrictEqual(report.rolledBack, []);
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), content);
+    assert.strictEqual(capManifestVersion(dir, 'e'), '2.0.0');
+    assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent stays');
+    assert.ok(report.warnings.join('\n').includes(path.basename(file)), report.warnings.join('\n'));
+  });
+}
+
+for (const [name, content] of written) {
+  test(`recovery writes a shared file ${name}`, () => {
+    const { file, report } = namedByIntent('s.json', content);
+
+    assert.deepStrictEqual(report.rolledBack, ['e']);
+    assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).hooks.PostToolUse.length, 1);
+  });
+}
+
+// ── #7875: a shared file that an operation cannot read as settings, or that a link names ──
+
+/** `e` with its hook in settings.json, then `change` applied to the text of that file. */
+async function hookedThen(change) {
+  const dir = runtime();
+  const made = await lifecycle.installCapability('./e', {
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['settings.json'],
+    _resolve: fakeResolve(execCap('e', '1.0.0')),
+  });
+  assert.strictEqual(made.status, 'installed');
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8')), 'utf8');
+  return dir;
+}
+
+test('remove is blocked by a shared file with a comment and an entry, and nothing changes', async () => {
+  const dir = await hookedThen((text) => `// mine\n${text}`);
+  const before = treeOf(dir);
+
+  const result = lifecycle.removeCapability('e', { runtimeDir: dir });
+
+  assert.strictEqual(result.status, 'blocked');
+  assert.ok(result.blockReasons.join('\n').includes('settings.json'), result.blockReasons.join('\n'));
+  assert.deepStrictEqual(treeOf(dir), before);
+});
+
+// Control.
+test('remove passes over a shared file with a comment and no entry', async () => {
+  const dir = await hookedThen(() => '// mine\n{}\n');
+
+  assert.strictEqual(lifecycle.removeCapability('e', { runtimeDir: dir }).status, 'removed');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'), '// mine\n{}\n');
+});
+
+test('remove is blocked by a shared file that cannot be read', async () => {
+  const dir = await hookedThen((text) => text);
+  fs.renameSync(path.join(dir, 'settings.json'), path.join(dir, 'kept.json'));
+  fs.mkdirSync(path.join(dir, 'settings.json'));
+
+  const result = lifecycle.removeCapability('e', { runtimeDir: dir });
+
+  assert.strictEqual(result.status, 'blocked');
+  assert.ok(readLedgerEntry(dir, 'e'), 'the entry stays');
+});
+
+test('recovery of an interrupted install is held by a shared file with a comment and an entry', () => {
+  const dir = runtime();
+  const text = `// mine\n{"hooks":{"PostToolUse":[{"${CAP_MARKER}":"e"}]}}\n`;
+  const file = shared(dir, 's.json', text);
+  materialize(seedCapDir(dir, 'e', execCap('e', '1.0.0')), 'hooks/run.js');
+  recordPending(dir, 'e', '1.0.0', { kind: 'install', backupName: null, sharedFiles: ['s.json'] });
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' });
+
+  assert.deepStrictEqual(report.rolledBack, []);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), text);
+  assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent stays');
+  assert.strictEqual(capManifestVersion(dir, 'e'), '1.0.0');
+});
+
+for (const [name, target] of [['a .git folder', '.git'], ['a folder outside the project', null]]) {
+  test(`install writes nothing through a link to ${name}, to a folder that is not there yet`, async () => {
+    const dir = runtime();
+    const real = target === null ? runtime() : path.join(dir, target);
+    fs.mkdirSync(real, { recursive: true });
+    fs.symlinkSync(real, path.join(dir, 'linked'), 'junction');
+
+    const result = await lifecycle.installCapability('./e', {
+      runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['linked/new/s.json'],
+      _resolve: fakeResolve(execCap('e', '1.0.0')),
+    });
+
+    assert.deepStrictEqual(fs.readdirSync(real), []);
+    if (target !== null) assert.strictEqual(result.status, 'blocked');
+  });
+}
+
+/** A link to a file. Windows makes one only with a right that a host can lack: then the row skips. */
+function fileLink(t, target, link) {
+  try {
+    fs.symlinkSync(target, link);
+    return true;
+  } catch (e) {
+    if (e.code !== 'EPERM' || process.platform !== 'win32') throw e;
+    t.skip('this host makes no file link');
+    return false;
+  }
+}
+
+test('with the opt-in, a shared file that is a link into .git is not written', async (t) => {
+  const prior = process.env.GSD_ALLOW_SYMLINKED_DEST;
+  process.env.GSD_ALLOW_SYMLINKED_DEST = '1';
+  t.after(() => {
+    if (prior === undefined) delete process.env.GSD_ALLOW_SYMLINKED_DEST;
+    else process.env.GSD_ALLOW_SYMLINKED_DEST = prior;
+  });
+  const dir = runtime();
+  const real = shared(dir, '.git/s.json', '{}');
+  if (!fileLink(t, real, path.join(dir, 's.json'))) return;
+
+  const result = await lifecycle.installCapability('./e', {
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['s.json'],
+    _resolve: fakeResolve(execCap('e', '1.0.0')),
+  });
+
+  assert.strictEqual(result.status, 'blocked');
+  assert.strictEqual(fs.readFileSync(real, 'utf8'), '{}');
+});
+
+test('the warning of a held upgrade leaves a .git file out of the command', () => {
+  const { report } = namedByIntent('.git/s.json', '{}');
+
+  assert.ok(!report.warnings[0].includes('--shared-file'), report.warnings[0]);
+});
+
+test('the warning of a held upgrade says to correct a file that holds no JSON object', () => {
+  const { report } = namedByIntent('s.json', 'not json {');
+
+  assert.ok(report.warnings[0].includes('Correct the file first'), report.warnings[0]);
+});
+
+// Windows has no file name with a control character.
+test('a file name from the ledger reaches a warning without control characters', { skip: process.platform === 'win32' }, () => {
+  const { report } = namedByIntent('.git/\u001b[31m.json', '{}');
+
+  assert.ok(!report.warnings.join('\n').includes('\u001b'), JSON.stringify(report.warnings));
+});
+
+test('recovery leaves an upgrade that names a linked shared file, before the renames', (t) => {
+  const dir = runtime();
+  const real = shared(dir, 'kept.json', '{}');
+  if (!fileLink(t, real, path.join(dir, 's.json'))) return;
+  for (const [folder, version] of [['e', '2.0.0'], ['e.upgrading-1-1', '1.0.0']]) {
+    materialize(seedCapDir(dir, folder, execCap('e', version)), 'hooks/run.js');
+  }
+  recordPending(dir, 'e', '1.0.0', { backupName: 'e.upgrading-1-1', sharedFiles: ['s.json'] });
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' });
+
+  assert.deepStrictEqual(report.rolledBack, []);
+  assert.strictEqual(capManifestVersion(dir, 'e'), '2.0.0');
+  assert.strictEqual(fs.readFileSync(real, 'utf8'), '{}');
+  assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent stays');
+});
+
+// ── #7875: the way out of a held upgrade, and a linked store ──
+
+for (const [name, scope] of [['global', 'global'], ['project', 'project']]) {
+  test(`recovery, ${name} scope: the warning of a held upgrade gives whole commands`, () => {
+    const dir = runtime();
+    shared(dir, 's.json', 'not json {');
+    for (const [folder, version] of [['e', '2.0.0'], ['e.upgrading-1-1', '1.0.0']]) {
+      materialize(seedCapDir(dir, folder, execCap('e', version)), 'hooks/run.js');
+    }
+    recordPending(dir, 'e', '1.0.0', { backupName: 'e.upgrading-1-1', sharedFiles: ['s.json'] });
+    // A consent record lets the project scope reach the check of the shared file.
+    const home = runtime();
+    require('../gsd-core/bin/lib/capability-consent.cjs').recordProjectConsent({
+      gsdHome: home, projectRoot: fs.realpathSync(dir), id: 'e', integrity: '', disclosureSignature: 's',
+      contentHash: installedContentHash(dir, 'e.upgrading-1-1'), source: 's',
+    });
+
+    const [warning] = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope, consentStoreDir: home }).warnings;
+
+    assert.ok(warning.includes('s.json holds no JSON object'), warning);
+    assert.ok(warning.includes(`gsd_exec capability install <spec> --scope ${scope} --shared-file s.json`), warning);
+    assert.ok(warning.includes(`gsd_exec capability remove e --scope ${scope}`), warning);
+  });
+}
+
+// The global scope is the control: there a store can be a link, and the answer is as before.
+for (const [scope, status] of [['project', 'blocked'], ['global', 'not_installed']]) {
+  test(`remove of an unknown id, ${scope} scope, with a linked store: ${status}`, () => {
+    const dir = runtime();
+    const outside = runtime();
+    const link = path.join(dir, '.gsd');
+    fs.symlinkSync(outside, link, 'junction');
+
+    const result = lifecycle.removeCapability('unknown', { runtimeDir: dir, scope });
+
+    assert.strictEqual(result.status, status);
+    if (scope === 'project') {
+      assert.ok(result.blockReasons.join('\n').includes(link), result.blockReasons.join('\n'));
+      assert.deepStrictEqual(fs.readdirSync(outside), [], 'nothing is written through the link');
+    }
+  });
+}
+
+// ── #7875: in a project, the bundle on disk is from the repository ──
+
+/** `e` 1.0.0 as a repository can carry it: bundle, ledger and settings, with no consent record. */
+async function carried(manifest = execCap('e', '1.0.0')) {
+  const dir = runtime();
+  const made = await lifecycle.installCapability('./e', {
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['settings.json'],
+    _resolve: fakeResolve(manifest),
+  });
+  assert.strictEqual(made.status, 'installed');
+  return dir;
+}
+
+/** Updates `e` to 2.0.0 with the same hook, without `--yes` unless `extra` says so. */
+const updateSame = (dir, extra) => lifecycle.upgradeCapability('./e', {
+  runtimeDir: dir, hostVersion: '1.6.0', sharedFiles: ['settings.json'],
+  _resolve: fakeResolve(execCap('e', '2.0.0')), ...extra,
+});
+
+/** A consent record for the bundle of `e` that is on disk now, from `source`. */
+function recordConsentFor(dir, home, source = path.resolve('./e')) {
+  require('../gsd-core/bin/lib/capability-consent.cjs').recordProjectConsent({
+    gsdHome: home, projectRoot: fs.realpathSync(dir), id: 'e', integrity: '', disclosureSignature: 's',
+    contentHash: installedContentHash(dir, 'e'), source,
+  });
+}
+
+// ── #7875: in a project, an update asks for a source that this machine did not accept ──
+
+const recordOf = (home, dir) => require('../gsd-core/bin/lib/capability-consent.cjs')
+  .readConsentStore(home).records[`${fs.realpathSync(dir)}\0e`];
+
+/** `e` 1.0.0 as the user of this machine installed it from `./e`. */
+async function accepted() {
+  const dir = runtime();
+  const home = runtime();
+  const made = await lifecycle.installCapability('./e', {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true,
+    sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '1.0.0')),
+  });
+  assert.strictEqual(made.status, 'installed');
+  return { dir, home };
+}
+
+/** Updates `e` from `spec`, as the command does with the source that the ledger names. */
+const updateFrom = (spec, extra) => lifecycle.upgradeCapability(spec, {
+  hostVersion: '1.6.0', sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '2.0.0')), ...extra,
+});
+
+test('install, project scope: the consent record holds the source', async () => {
+  const { dir, home } = await accepted();
+
+  assert.strictEqual(recordOf(home, dir).source, path.resolve('./e'));
+  assert.strictEqual(readLedgerEntry(dir, 'e').source, './e', 'the ledger keeps the text as given');
+});
+
+// The same text names another folder when the call is made elsewhere. The same folder is a control.
+for (const [from, moved, status] of [['another folder', true, 'aborted'], ['the same folder', false, 'upgraded']]) {
+  test(`upgrade, project scope: the accepted relative source, from ${from}: ${status}`, async (t) => {
+    const { dir, home } = await accepted();
+    const cwd = process.cwd();
+    t.after(() => process.chdir(cwd));
+    if (moved) process.chdir(runtime());
+
+    const res = await updateFrom('./e', { runtimeDir: dir, scope: 'project', consentStoreDir: home });
+
+    assert.strictEqual(res.status, status);
+    if (moved) assert.strictEqual(res.source, path.resolve('./e'));
+  });
+}
+
+test('upgrade, project scope: a source other than the accepted one asks, and nothing changes', async () => {
+  const { dir, home } = await accepted();
+  const before = [treeOf(dir), treeOf(home)];
+
+  const res = await updateFrom('./other', { runtimeDir: dir, scope: 'project', consentStoreDir: home });
+
+  assert.strictEqual(res.status, 'aborted');
+  assert.strictEqual(res.source, path.resolve('./other'));
+  assert.strictEqual(res.sourceAccepted, false);
+  assert.deepStrictEqual(res.consentReasons, [lifecycle.CONSENT_REASON.SOURCE_NOT_ACCEPTED]);
+  assert.deepStrictEqual([treeOf(dir), treeOf(home)], before);
+});
+
+// The status is a control. The source of the next record is not.
+test('upgrade, project scope: the accepted source is updated without a question', async () => {
+  const { dir, home } = await accepted();
+
+  const res = await updateFrom('./e', { runtimeDir: dir, scope: 'project', consentStoreDir: home });
+
+  assert.strictEqual(res.status, 'upgraded');
+  assert.strictEqual(recordOf(home, dir).source, path.resolve('./e'));
+});
+
+test('upgrade, project scope: a record without a source asks once, and the next record holds it', async () => {
+  const dir = await carried();
+  const home = runtime();
+  recordConsentFor(dir, home, ''); // an empty source is not written
+  const opts = { runtimeDir: dir, scope: 'project', consentStoreDir: home };
+
+  assert.strictEqual((await updateFrom('./e', opts)).status, 'aborted');
+  assert.strictEqual((await updateFrom('./e', { ...opts, consentGranted: true })).status, 'upgraded');
+  assert.strictEqual(recordOf(home, dir).source, path.resolve('./e'));
+});
+
+// Control.
+test('upgrade, global scope: another source is updated as before', async () => {
+  const dir = await carried();
+
+  assert.strictEqual((await updateFrom('./other', { runtimeDir: dir, scope: 'global' })).status, 'upgraded');
+});
+
+for (const [name, extraOf] of [
+  ['no consent store', () => ({ scope: 'project' })],
+  ['no consent store and no scope', () => ({})],
+  ['a consent store without the record', () => ({ scope: 'project', consentStoreDir: runtime() })],
+]) {
+  test(`upgrade, project scope: with ${name}, the same hook asks for consent and nothing changes`, async () => {
+    const dir = await carried();
+    const extra = extraOf();
+    const before = treeOf(dir);
+
+    const res = await updateSame(dir, extra);
+
+    assert.strictEqual(res.status, 'aborted');
+    assert.strictEqual(res.requiresConsent, true);
+    assert.deepStrictEqual(treeOf(dir), before);
+    if (extra.consentStoreDir) assert.deepStrictEqual(treeOf(extra.consentStoreDir), []);
+  });
+}
+
+test('upgrade, project scope: a record for another bundle does not stand for the one on disk', async () => {
+  const dir = await carried();
+  const home = runtime();
+  recordConsentFor(dir, home);
+  fs.writeFileSync(path.join(dir, '.gsd', 'capabilities', 'e', 'hooks', 'run.js'), '// other', 'utf8');
+
+  const res = await updateSame(dir, { scope: 'project', consentStoreDir: home });
+
+  assert.strictEqual(res.status, 'aborted');
+  assert.strictEqual(capManifestVersion(dir, 'e'), '1.0.0');
+});
+
+// Controls.
+for (const [name, record, extraOf] of [
+  ['--yes and no record', false, (home) => ({ scope: 'project', consentStoreDir: home, consentGranted: true })],
+  ['a record of the bundle on disk', true, (home) => ({ scope: 'project', consentStoreDir: home })],
+  ['global scope and no record', false, () => ({ scope: 'global' })],
+]) {
+  test(`upgrade: with ${name}, the same hook is updated`, async () => {
+    const dir = await carried();
+    const home = runtime();
+    if (record) recordConsentFor(dir, home);
+
+    assert.strictEqual((await updateSame(dir, extraOf(home))).status, 'upgraded');
+    assert.strictEqual(capManifestVersion(dir, 'e'), '2.0.0');
+  });
+}
+
+test('upgrade, project scope: a version without an executable surface asks nothing, as an install', async () => {
+  const dir = await carried();
+
+  const res = await lifecycle.upgradeCapability('./e', {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', sharedFiles: ['settings.json'],
+    _resolve: fakeResolve(declarativeCap('e', '2.0.0')),
+  });
+
+  assert.strictEqual(res.status, 'upgraded');
 });
 
 // ---------------------------------------------------------------------------
@@ -614,6 +1134,498 @@ test('reconcile: an AGED staging orphan is swept, a FRESH one (possible in-fligh
   assert.ok(!fs.existsSync(aged));
   assert.ok(!report.orphansRemoved.includes('fresh-2'), 'fresh staging spared (could be live)');
   assert.ok(fs.existsSync(fresh), 'fresh staging not deleted');
+});
+
+const agedTime = () => new Date(Date.now() - 30 * 60 * 1000);
+
+/** Each entry below `dir` with its content, so that two calls compare as "unchanged". */
+function treeOf(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((e) => [e.name, e.isDirectory() ? treeOf(path.join(dir, e.name)) : fs.readFileSync(path.join(dir, e.name), 'utf8')]);
+}
+
+/** A folder of the test with entries that are old enough for each sweep of reconcile. */
+function agedOutside(below) {
+  const outside = runtime();
+  for (const name of ['old-entry', 'c.upgrading-1-1', 'c.discard-1-1-ab']) {
+    const entry = path.join(outside, ...below, name);
+    fs.mkdirSync(entry, { recursive: true });
+    fs.writeFileSync(path.join(entry, 'keep.txt'), 'keep', 'utf8');
+    fs.utimesSync(entry, agedTime(), agedTime());
+  }
+  return outside;
+}
+
+for (const { linked, below } of [
+  { linked: ['.gsd'], below: ['capabilities', '.staging'] },
+  { linked: ['.gsd', 'capabilities'], below: ['.staging'] },
+  { linked: ['.gsd', 'capabilities', '.staging'], below: [] },
+]) {
+  test(`reconcile: a link at ${linked.join('/')} is not swept through, and a warning names it`, () => {
+    const dir = runtime();
+    const outside = agedOutside(below);
+    const link = path.join(dir, ...linked);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(outside, link, 'junction');
+    const before = treeOf(outside);
+
+    const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
+
+    assert.deepStrictEqual(treeOf(outside), before);
+    assert.deepStrictEqual(report.orphansRemoved, []);
+    assert.deepStrictEqual(report.rolledForward, []);
+    assert.strictEqual(report.warnings.length, 1);
+    assert.ok(report.warnings[0].includes(link), report.warnings[0]);
+  });
+}
+
+test('reconcile: an old link inside a real .staging is unlinked and never followed', () => {
+  const dir = runtime();
+  const outside = runtime();
+  fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep', 'utf8');
+  const stagingRoot = path.join(dir, '.gsd', 'capabilities', '.staging');
+  const fresh = path.join(stagingRoot, 'fresh-2');
+  fs.mkdirSync(fresh, { recursive: true });
+  const link = path.join(stagingRoot, 'link-1');
+  fs.symlinkSync(outside, link, 'junction');
+  fs.lutimesSync(link, agedTime(), agedTime());
+  const before = treeOf(outside);
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
+
+  assert.deepStrictEqual(report.orphansRemoved, ['link-1']);
+  assert.strictEqual(fs.lstatSync(link, { throwIfNoEntry: false }), undefined);
+  assert.ok(fs.existsSync(fresh), 'fresh staging not deleted');
+  assert.deepStrictEqual(treeOf(outside), before);
+});
+
+/** A link at `linked` below `dir` to `dir/src`, which then holds the file that `file` names. */
+function linkedInto(dir, linked, file) {
+  const kept = path.join(dir, 'src', ...file.slice(linked.length));
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.writeFileSync(kept, 'keep', 'utf8');
+  const link = path.join(dir, ...linked);
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(path.join(dir, 'src'), link, 'junction');
+  return { link, kept };
+}
+
+const installed = (dir, files) =>
+  ledgerMod.recordInstall(dir, { id: 'c', version: '1.0.0', source: 's', integrity: '', files, sharedEdits: [] });
+
+for (const linked of [['.gsd'], ['.gsd', 'capabilities'], ['.gsd', 'capabilities', 'c']]) {
+  test(`remove: a link at ${linked.join('/')} blocks the removal`, () => {
+    const dir = runtime();
+    const { kept } = linkedInto(dir, linked, ['.gsd', 'capabilities', 'c', 'keep.txt']);
+    installed(dir, ['.gsd/capabilities/c/keep.txt']);
+
+    const result = lifecycle.removeCapability('c', { runtimeDir: dir });
+
+    assert.strictEqual(result.status, 'blocked');
+    assert.ok(fs.existsSync(kept));
+    assert.ok(readLedgerEntry(dir, 'c'), 'the entry stays');
+  });
+}
+
+test('remove: a link on the way to the capability data blocks a removal of the data', () => {
+  const dir = runtime();
+  seedCapDir(dir, 'c', declarativeCap('c'));
+  const { kept } = linkedInto(dir, ['.gsd', 'capability-data'], ['.gsd', 'capability-data', 'c', 'data.txt']);
+  installed(dir, ['.gsd/capabilities/c']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir, removeData: true }).status, 'blocked');
+  assert.ok(fs.existsSync(kept));
+  assert.strictEqual(capManifestVersion(dir, 'c'), '1.0.0');
+
+  // Control: a removal that keeps the data does not go that way.
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir }).status, 'removed');
+  assert.ok(fs.existsSync(kept));
+});
+
+test('remove: without a link, the capability and its data are removed', () => {
+  const dir = runtime();
+  seedCapDir(dir, 'c', declarativeCap('c'));
+  const data = path.join(dir, '.gsd', 'capability-data', 'c');
+  fs.mkdirSync(data, { recursive: true });
+  installed(dir, ['.gsd/capabilities/c']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir, removeData: true }).status, 'removed');
+  assert.ok(!fs.existsSync(data));
+  assert.strictEqual(capManifestVersion(dir, 'c'), null);
+});
+
+test('remove: the entry that is read under the lock is checked again', (t) => {
+  const dir = runtime();
+  seedCapDir(dir, 'c', declarativeCap('c'));
+  const kept = path.join(dir, 'src', 'keep.txt');
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.writeFileSync(kept, 'keep', 'utf8');
+  installed(dir, ['.gsd/capabilities/c']);
+  const readStrict = ledgerMod.readLedgerStrict;
+  let reads = 0;
+  t.mock.method(ledgerMod, 'readLedgerStrict', (runtimeDir) => {
+    const ledger = readStrict(runtimeDir);
+    // The second read is the one under the lock.
+    if (++reads > 1) ledger.entries.c.files = ['src/keep.txt'];
+    return ledger;
+  });
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir }).status, 'blocked');
+  assert.strictEqual(reads, 2);
+  assert.ok(fs.existsSync(kept));
+  assert.strictEqual(capManifestVersion(dir, 'c'), '1.0.0');
+});
+
+test('reconcile: a linked capability folder is not rolled back, and a warning names the link', () => {
+  const dir = runtime();
+  const { link, kept } = linkedInto(dir, ['.gsd', 'capabilities', 'c'], ['.gsd', 'capabilities', 'c', 'keep.txt']);
+  recordPending(dir, 'c', '1.0.0', { kind: 'install', backupName: null });
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
+
+  assert.deepStrictEqual(report.rolledBack, []);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.ok(fs.existsSync(kept));
+  assert.ok(readLedgerEntry(dir, 'c')._pending, 'the intent stays');
+  assert.ok(report.warnings.some((w) => w.includes(link)), report.warnings.join('\n'));
+});
+
+/**
+ * An upgrade of `e` from 1.0.0 to 2.0.0 that stops at its ledger commit, so that the intent, the new
+ * bundle and the backup of the old one stay. The install before it records a consent in `home`.
+ */
+async function interruptedUpgrade(t, scope) {
+  const dir = runtime();
+  const home = runtime();
+  const opts = (version) => ({
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, sharedFiles: ['settings.json'],
+    scope, consentStoreDir: home, _resolve: fakeResolve(execCap('e', version)),
+  });
+  assert.strictEqual((await lifecycle.installCapability('./e', opts('1.0.0'))).status, 'installed');
+  const record = ledgerMod.recordInstall;
+  let calls = 0;
+  const stop = t.mock.method(ledgerMod, 'recordInstall', (...args) => {
+    // The first call writes the intent and the second one commits.
+    if (++calls > 1) throw new Error('stopped');
+    return record(...args);
+  });
+  assert.strictEqual((await lifecycle.upgradeCapability('./e', opts('2.0.0'))).status, 'blocked');
+  stop.mock.restore();
+  assert.strictEqual(capManifestVersion(dir, 'e'), '2.0.0');
+  assert.ok(readLedgerEntry(dir, 'e')._pending);
+  return { dir, home };
+}
+
+const backupsOf = (dir) => fs.readdirSync(path.join(dir, '.gsd', 'capabilities')).filter((n) => n.includes('.upgrading-'));
+
+/** Asserts that recovery changed nothing of the interrupted upgrade of `e`, and said why. */
+function assertHeld(dir, report, settings) {
+  assert.deepStrictEqual(report.rolledBack, []);
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'), settings);
+  assert.strictEqual(capManifestVersion(dir, 'e'), '2.0.0');
+  assert.strictEqual(backupsOf(dir).length, 1);
+  assert.ok(readLedgerEntry(dir, 'e')._pending, 'the intent stays');
+  assert.strictEqual(report.warnings.length, 1, report.warnings.join('\n'));
+  for (const part of ['"e"', 'gsd_exec capability install', 'remove']) {
+    assert.ok(report.warnings[0].includes(part), report.warnings[0]);
+  }
+}
+
+test('reconcile, project scope: an interrupted upgrade restores the old bundle that the user consented to', async (t) => {
+  const { dir, home } = await interruptedUpgrade(t, 'project');
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'project', consentStoreDir: home });
+
+  assert.deepStrictEqual(report.warnings, []);
+  assert.deepStrictEqual(report.rolledBack, ['e']);
+  assert.strictEqual(capManifestVersion(dir, 'e'), '1.0.0');
+  assert.strictEqual(readSettings(dir).hooks.PostToolUse.length, 1);
+});
+
+for (const [name, storeOf] of [['no consent store', () => undefined], ['a consent store without the record', () => runtime()]]) {
+  test(`reconcile, project scope: with ${name}, nothing of an interrupted upgrade changes`, async (t) => {
+    const { dir } = await interruptedUpgrade(t, 'project');
+    const settings = fs.readFileSync(path.join(dir, 'settings.json'), 'utf8');
+
+    assertHeld(dir, lifecycle.reconcileCapabilities({ runtimeDir: dir, consentStoreDir: storeOf() }), settings);
+  });
+}
+
+test('reconcile, project scope: a bundle that differs from the consented one is not restored', async (t) => {
+  const { dir, home } = await interruptedUpgrade(t, 'project');
+  const settings = fs.readFileSync(path.join(dir, 'settings.json'), 'utf8');
+  fs.writeFileSync(path.join(dir, '.gsd', 'capabilities', backupsOf(dir)[0], 'hooks', 'run.js'), '// other', 'utf8');
+
+  assertHeld(dir, lifecycle.reconcileCapabilities({ runtimeDir: dir, consentStoreDir: home }), settings);
+});
+
+test('reconcile, global scope: an interrupted upgrade needs no consent record', async (t) => {
+  const { dir } = await interruptedUpgrade(t, 'global');
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' });
+
+  assert.deepStrictEqual(report.rolledBack, ['e']);
+  assert.strictEqual(capManifestVersion(dir, 'e'), '1.0.0');
+});
+
+test('reconcile, project scope: a backup that is a link is not restored', () => {
+  const dir = runtime();
+  seedCapDir(dir, 'c', declarativeCap('c', '2.0.0'));
+  const elsewhere = path.join(dir, 'src');
+  fs.mkdirSync(elsewhere);
+  fs.writeFileSync(path.join(elsewhere, 'capability.json'), JSON.stringify(declarativeCap('c')), 'utf8');
+  const link = path.join(dir, '.gsd', 'capabilities', 'c.upgrading-111-222');
+  fs.symlinkSync(elsewhere, link, 'junction');
+  recordPending(dir, 'c', '1.0.0', { backupName: 'c.upgrading-111-222' });
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir });
+
+  assert.deepStrictEqual(report.rolledBack, []);
+  assert.strictEqual(capManifestVersion(dir, 'c'), '2.0.0');
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.ok(report.warnings.some((w) => w.includes(link)), report.warnings.join('\n'));
+});
+
+// ── Install and update write and delete in the store of a project only without a link ──
+
+/** A folder of the project that a link of the store leads to, with a file that must stay. */
+function linkedStore(dir, linked) {
+  const target = path.join(dir, 'src', 'c');
+  fs.mkdirSync(target, { recursive: true });
+  fs.writeFileSync(path.join(target, 'capability.json'), JSON.stringify(declarativeCap('c')), 'utf8');
+  const link = path.join(dir, ...linked);
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, 'junction');
+  return { link, target };
+}
+
+const storeLinks = [['.gsd'], ['.gsd', 'capabilities'], ['.gsd', 'capabilities', '.staging'], ['.gsd', 'capabilities', 'c']];
+
+for (const linked of storeLinks) {
+  for (const { verb, run, nothing } of [
+    { verb: 'install', run: lifecycle.installCapability, nothing: 'Nothing was installed.' },
+    { verb: 'upgrade', run: lifecycle.upgradeCapability, nothing: 'Nothing was updated.' },
+  ]) {
+    test(`${verb}, project scope: a link at ${linked.join('/')} blocks it`, async () => {
+      const dir = runtime();
+      const { link, target } = linkedStore(dir, linked);
+      installed(dir, ['.gsd/capabilities/c']);
+      const before = treeOf(target);
+
+      const result = await run('./c', {
+        runtimeDir: dir, hostVersion: '1.6.0', _resolve: fakeResolve(declarativeCap('c', '2.0.0')),
+      });
+
+      assert.strictEqual(result.status, 'blocked');
+      const reason = result.blockReasons.join('\n');
+      for (const part of [link, 'real folder', nothing]) assert.ok(reason.includes(part), reason);
+      assert.deepStrictEqual(treeOf(target), before);
+      assert.ok(fs.lstatSync(link).isSymbolicLink());
+      assert.strictEqual(readLedgerEntry(dir, 'c').version, '1.0.0');
+      assert.ok(!readLedgerEntry(dir, 'c')._pending, 'no intent is written');
+    });
+  }
+}
+
+test('install and upgrade, project scope: without a link both run', async () => {
+  const dir = runtime();
+  const opts = (version) => ({ runtimeDir: dir, hostVersion: '1.6.0', _resolve: fakeResolve(declarativeCap('c', version)) });
+  assert.strictEqual((await lifecycle.installCapability('./c', opts('1.0.0'))).status, 'installed');
+  assert.strictEqual((await lifecycle.upgradeCapability('./c', opts('2.0.0'))).status, 'upgraded');
+});
+
+test('install and upgrade, global scope: a linked store is used', async () => {
+  const dir = runtime();
+  userLink(dir, ['.gsd']);
+  const opts = (version) => ({
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'global', _resolve: fakeResolve(declarativeCap('c', version)),
+  });
+  assert.strictEqual((await lifecycle.installCapability('./c', opts('1.0.0'))).status, 'installed');
+  assert.strictEqual((await lifecycle.upgradeCapability('./c', opts('2.0.0'))).status, 'upgraded');
+});
+
+// ── The backup that an earlier update left ──
+
+/** A live bundle of `c`, an intent that keeps a backup, and that backup as a link into the project. */
+function linkedHeldBackup(dir) {
+  seedCapDir(dir, 'c', declarativeCap('c', '1.5.0'));
+  const target = path.join(dir, 'src');
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, 'capability.json'), JSON.stringify(declarativeCap('c')), 'utf8');
+  const link = path.join(dir, '.gsd', 'capabilities', 'c.upgrading-111-222');
+  fs.symlinkSync(target, link, 'junction');
+  recordPending(dir, 'c', '1.0.0', { backupName: 'c.upgrading-111-222' });
+  return { link, target, live: path.join(dir, '.gsd', 'capabilities', 'c') };
+}
+
+for (const { verb, run, nothing } of [
+  { verb: 'install', run: lifecycle.installCapability, nothing: 'Nothing was installed.' },
+  { verb: 'upgrade', run: lifecycle.upgradeCapability, nothing: 'Nothing was updated.' },
+]) {
+  const opts = (dir, scope) => ({
+    runtimeDir: dir, hostVersion: '1.6.0', scope, _resolve: fakeResolve(declarativeCap('c', '2.0.0')),
+  });
+
+  test(`${verb}, project scope: a kept backup that is a link blocks it`, async () => {
+    const dir = runtime();
+    const { link, target, live } = linkedHeldBackup(dir);
+    const before = { target: treeOf(target), live: treeOf(live), entry: readLedgerEntry(dir, 'c') };
+
+    const result = await run('./c', opts(dir, 'project'));
+
+    assert.strictEqual(result.status, 'blocked');
+    const reason = result.blockReasons.join('\n');
+    for (const part of [link, 'real folder', nothing]) assert.ok(reason.includes(part), reason);
+    assert.deepStrictEqual({ target: treeOf(target), live: treeOf(live), entry: readLedgerEntry(dir, 'c') }, before);
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+  });
+
+  test(`${verb}, global scope: a kept backup that is a link is used`, async () => {
+    const dir = runtime();
+    const { target } = linkedHeldBackup(dir);
+    const before = treeOf(target);
+
+    const result = await run('./c', opts(dir, 'global'));
+
+    assert.strictEqual(result.status, verb === 'install' ? 'installed' : 'upgraded');
+    assert.deepStrictEqual(treeOf(target), before);
+  });
+}
+
+// ── A recorded path of a removal ──
+
+/** A capability `c` whose `sub` folder is a link into the project, or a real folder, with one file. */
+function withSub(dir, linked) {
+  seedCapDir(dir, 'c', declarativeCap('c'));
+  const sub = path.join(dir, '.gsd', 'capabilities', 'c', 'sub');
+  const real = linked ? path.join(dir, 'src') : sub;
+  fs.mkdirSync(real, { recursive: true });
+  fs.writeFileSync(path.join(real, 'keep.txt'), 'keep', 'utf8');
+  if (linked) fs.symlinkSync(real, sub, 'junction');
+  return { sub, file: path.join(real, 'keep.txt') };
+}
+
+test('remove, project scope: a recorded path that goes through a link below the capability is blocked', () => {
+  const dir = runtime();
+  const { sub, file } = withSub(dir, true);
+  installed(dir, ['.gsd/capabilities/c/sub/keep.txt']);
+
+  const result = lifecycle.removeCapability('c', { runtimeDir: dir });
+
+  assert.strictEqual(result.status, 'blocked');
+  for (const part of [sub, 'real folder']) assert.ok(result.blockReasons[0].includes(part), result.blockReasons[0]);
+  assert.ok(fs.existsSync(file));
+  assert.ok(readLedgerEntry(dir, 'c'), 'the entry stays');
+});
+
+test('remove, project scope: a recorded path below a real folder is removed', () => {
+  const dir = runtime();
+  const { file } = withSub(dir, false);
+  installed(dir, ['.gsd/capabilities/c/sub/keep.txt']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir }).status, 'removed');
+  assert.ok(!fs.existsSync(file));
+});
+
+test('remove, project scope: a recorded path that is itself a link is unlinked and not followed', () => {
+  const dir = runtime();
+  const { sub, file } = withSub(dir, true);
+  installed(dir, ['.gsd/capabilities/c/sub']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir }).status, 'removed');
+  assert.strictEqual(fs.lstatSync(sub, { throwIfNoEntry: false }), undefined);
+  assert.ok(fs.existsSync(file));
+});
+
+test('remove, global scope: a recorded path through a link below the runtime folder is removed', () => {
+  const dir = runtime();
+  const { file } = withSub(dir, true);
+  installed(dir, ['.gsd/capabilities/c/sub/keep.txt']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir, scope: 'global' }).status, 'removed');
+  assert.ok(!fs.existsSync(file));
+});
+
+// The global store is the user's own: a link below the runtime folder, to a folder that is also
+// below it, is how a user keeps `.gsd` with the dotfiles.
+const userLinks = [['.gsd'], ['.gsd', 'capabilities'], ['.gsd', 'capabilities', '.staging']];
+
+/** A link at `linked` below `dir` to a folder of `dir` that the user keeps elsewhere. */
+function userLink(dir, linked) {
+  const target = path.join(dir, 'dotfiles', linked.join('-'));
+  const link = path.join(dir, ...linked);
+  fs.mkdirSync(target, { recursive: true });
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, 'junction');
+  return link;
+}
+
+for (const linked of userLinks) {
+  test(`reconcile, global scope: a link at ${linked.join('/')} is swept and rolled back`, () => {
+    const dir = runtime();
+    const link = userLink(dir, linked);
+    const orphan = path.join(dir, '.gsd', 'capabilities', '.staging', 'old-entry');
+    fs.mkdirSync(orphan, { recursive: true });
+    fs.utimesSync(orphan, agedTime(), agedTime());
+    seedCapDir(dir, 'f', declarativeCap('f'));
+    recordPending(dir, 'f', '1.0.0', { kind: 'install', backupName: null, sharedFiles: [] });
+
+    const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' });
+
+    assert.deepStrictEqual(report.warnings, []);
+    assert.deepStrictEqual(report.rolledBack, ['f']);
+    assert.deepStrictEqual(report.orphansRemoved, ['old-entry']);
+    assert.strictEqual(capManifestVersion(dir, 'f'), null);
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'the link of the user stays');
+  });
+}
+
+for (const linked of [['.gsd'], ['.gsd', 'capabilities'], ['.gsd', 'capability-data']]) {
+  test(`remove, global scope: a link at ${linked.join('/')} does not stop the removal of the capability and its data`, () => {
+    const dir = runtime();
+    userLink(dir, linked);
+    seedCapDir(dir, 'c', declarativeCap('c'));
+    const data = path.join(dir, '.gsd', 'capability-data', 'c');
+    fs.mkdirSync(data, { recursive: true });
+    installed(dir, ['.gsd/capabilities/c']);
+
+    const result = lifecycle.removeCapability('c', { runtimeDir: dir, scope: 'global', removeData: true });
+
+    assert.strictEqual(result.status, 'removed');
+    assert.strictEqual(capManifestVersion(dir, 'c'), null);
+    assert.ok(!fs.existsSync(data));
+  });
+}
+
+test('remove, global scope: the entry must still name only the folder of the capability', () => {
+  const dir = runtime();
+  userLink(dir, ['.gsd']);
+  const kept = path.join(dir, 'src', 'keep.txt');
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.writeFileSync(kept, 'keep', 'utf8');
+  installed(dir, ['src/keep.txt']);
+
+  assert.strictEqual(lifecycle.removeCapability('c', { runtimeDir: dir, scope: 'global' }).status, 'blocked');
+  assert.ok(fs.existsSync(kept));
+});
+
+test('reconcile, global scope: an old link inside .staging is unlinked and never followed', () => {
+  const dir = runtime();
+  const outside = runtime();
+  fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep', 'utf8');
+  const stagingRoot = path.join(dir, '.gsd', 'capabilities', '.staging');
+  fs.mkdirSync(stagingRoot, { recursive: true });
+  const link = path.join(stagingRoot, 'link-1');
+  fs.symlinkSync(outside, link, 'junction');
+  fs.lutimesSync(link, agedTime(), agedTime());
+  const before = treeOf(outside);
+
+  const report = lifecycle.reconcileCapabilities({ runtimeDir: dir, scope: 'global' });
+
+  assert.deepStrictEqual(report.orphansRemoved, ['link-1']);
+  assert.strictEqual(fs.lstatSync(link, { throwIfNoEntry: false }), undefined);
+  assert.deepStrictEqual(treeOf(outside), before);
 });
 
 test('reconcile H1: a crashed FRESH install (intent kind=install) is rolled back — dir, edits, and entry removed', () => {
@@ -2987,6 +3999,577 @@ test('install (GLOBAL scope): writes NO consent record (global is trusted as tod
   assert.deepStrictEqual(Object.keys(store.records), [], 'global install records no consent');
 });
 
+// #7971: the loader binds consent to the bundle content, so a record stored before the gate command
+// class existed (its signature names no gate) stays valid.
+test('#7971: a stored project consent with the earlier signature stays active', async () => {
+  const { loadRegistry } = require('../gsd-core/bin/lib/capability-loader.cjs');
+  const dir = fs.realpathSync(runtime());
+  fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+  const home = consentHome();
+  const cap = declarativeCap('proj-gate');
+  cap.gates = [{ point: 'verify:pre', check: { predicate: { kind: 'command-exit-zero', command: 'true' } }, blocking: true, onError: 'halt' }];
+  const res = await lifecycle.installCapability('./pg', {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true,
+    _resolve: fakeResolve(cap, { integrity: 'sha512-pg' }),
+  });
+  assert.strictEqual(res.status, 'installed');
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'proj-gate', integrity: 'sha512-pg',
+    disclosureSignature: '[[],[],[]]', contentHash: installedContentHash(dir, 'proj-gate'),
+  });
+  const load = () => loadRegistry({ includeInstalled: true, gsdHome: home, cwd: dir, hostVersion: '1.6.0' });
+  assert.ok(load().capabilities['proj-gate'], 'the stored consent still activates the capability');
+  consentMod.revokeProjectConsent({ gsdHome: home, projectRoot: dir, id: 'proj-gate' });
+  assert.ok(!load().capabilities['proj-gate'], 'the activation comes from the consent record');
+});
+
+// #7971: the consent text shows the host that `hostConfigKey` gives in this project (ADR-2782 D5).
+function hostLaneCap(id, args = []) {
+  const cap = declarativeCap(id);
+  cap.reviewer = {
+    slug: id,
+    transport: 'openai-http',
+    invoke: { hostConfigKey: 'review.ollama_host', defaultHost: 'http://localhost:11434', args },
+  };
+  return cap;
+}
+
+function hostProject(configText) {
+  const dir = fs.realpathSync(runtime());
+  fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), configText);
+  return dir;
+}
+
+const hostConfig = (host) => JSON.stringify({ review: { ollama_host: host } });
+/** The typed form of the reviewer lane that the consent text shows. */
+const shownLane = (res) => res.disclosure.reviewerLanes[0];
+
+async function hostInstall(dir, id, extra = {}) {
+  const res = await lifecycle.installCapability(`./${id}`, {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: consentHome(),
+    _resolve: fakeResolve(hostLaneCap(id), { integrity: `sha512-${id}` }),
+    ...extra,
+  });
+  return { res, lane: shownLane(res) };
+}
+
+test('#7971: a project install and an update show the configured reviewer host', async () => {
+  const dir = hostProject(hostConfig('http://example.test:11434/'));
+  const asked = await hostInstall(dir, 'host-lane');
+  assert.strictEqual(asked.res.status, 'aborted');
+  assert.strictEqual(asked.lane.hostConfigKey, 'review.ollama_host');
+  assert.strictEqual(asked.lane.resolvedHost, 'http://example.test:11434');
+
+  const home = consentHome();
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home };
+  const installed = await hostInstall(dir, 'host-lane', { ...opts, consentGranted: true });
+  assert.strictEqual(installed.res.status, 'installed');
+  assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0host-lane`].reviewerHost, 'http://example.test:11434');
+
+  const next = hostLaneCap('host-lane', ['--changed']);
+  next.version = '2.0.0';
+  const update = await lifecycle.upgradeCapability('./host-lane', { ...opts, _resolve: fakeResolve(next, { integrity: 'sha512-v2' }) });
+  assert.strictEqual(update.status, 'aborted');
+  assert.strictEqual(shownLane(update).resolvedHost, 'http://example.test:11434');
+});
+
+test('#7971: a localhost value is tagged; an unset key shows the marker and the fallback line', async () => {
+  const local = await hostInstall(hostProject(hostConfig('http://127.0.0.1:9/')), 'local-lane');
+  assert.strictEqual(local.lane.resolvedHost, 'http://127.0.0.1:9');
+  assert.strictEqual(local.lane.isLocalDestination, true);
+
+  const dir = hostProject('{}');
+  const unset = await hostInstall(dir, 'unset-lane');
+  assert.strictEqual(unset.lane.resolvedHost, trustMod.UNRESOLVED_HOST_MARKER);
+  assert.strictEqual(unset.lane.defaultHost, 'http://localhost:11434');
+
+  const home = consentHome();
+  await hostInstall(dir, 'unset-lane', { consentStoreDir: home, consentGranted: true });
+  assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0unset-lane`].reviewerHost, 'http://localhost:11434');
+});
+
+test('#7971: a global install does not show the value of one folder', async () => {
+  const { res, lane } = await hostInstall(hostProject(hostConfig('http://example.test:1')), 'global-lane', { scope: 'global' });
+  assert.strictEqual(res.status, 'aborted');
+  assert.strictEqual(lane.resolvedHost, trustMod.UNRESOLVED_HOST_MARKER);
+  assert.strictEqual(typeof lane.hostNote, 'string');
+  assert.strictEqual(lane.hostNoteCode, lifecycle.HOST_NOTE_CODE.GLOBAL_INSTALL);
+  assert.strictEqual(lane.isLocalDestination, false);
+});
+
+test('#7971: the user name and password of a configured host are not shown', async () => {
+  for (const [configured, shown] of [
+    ['https://user:secret@example.test/v1', 'https://example.test/v1'],
+    ['user:secret@example.test:8080', 'example.test:8080'],
+    ['https://user:se/cret@example.test', 'https://example.test'],
+  ]) {
+    const { res, lane } = await hostInstall(hostProject(hostConfig(configured)), 'userinfo-lane');
+    assert.strictEqual(lane.resolvedHost, shown, configured);
+    assert.strictEqual(typeof lane.hostNote, 'string', configured);
+    assert.strictEqual(lane.hostNoteCode, lifecycle.HOST_NOTE_CODE.USERINFO_REMOVED, configured);
+    assert.ok(!/secret|cret@/.test(JSON.stringify(res.disclosure)), configured);
+  }
+});
+
+test('#7971: a config file that is not valid JSON does not stop the install, and records no host', async () => {
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const dir = hostProject('{bad');
+  const home = consentHome();
+  const { res, lane } = await hostInstall(dir, 'bad-config-lane', { consentStoreDir: home, consentGranted: true });
+  assert.strictEqual(res.status, 'installed');
+  assert.strictEqual(lane.resolvedHost, trustMod.UNRESOLVED_HOST_MARKER);
+  assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0bad-config-lane`].reviewerHost, NO_HOST_AT_CONSENT);
+
+  const bare = fs.realpathSync(runtime());
+  fs.mkdirSync(path.join(bare, '.planning'), { recursive: true });
+  const bareHome = consentHome();
+  await hostInstall(bare, 'no-config-lane', { consentStoreDir: bareHome, consentGranted: true });
+  assert.strictEqual(
+    consentMod.readConsentStore(bareHome).records[`${bare}\0no-config-lane`].reviewerHost, 'http://localhost:11434',
+  );
+});
+
+test('#7971: an update that changes only blocking, onError or another gate field asks for consent', async () => {
+  const gated = (version, extra = {}) => {
+    const cap = declarativeCap('gate-fields', version);
+    cap.gates = [{
+      point: 'verify:pre', check: { predicate: { kind: 'command-exit-zero', command: 'true' } },
+      blocking: true, onError: 'halt', ...extra,
+    }];
+    return cap;
+  };
+  const dir = hostProject('{}');
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: consentHome() };
+  await lifecycle.installCapability('./gate-fields', { ...opts, consentGranted: true, _resolve: fakeResolve(gated('1.0.0')) });
+  for (const extra of [{ blocking: false }, { onError: 'skip' }, { note: 'other' }]) {
+    const res = await lifecycle.upgradeCapability('./gate-fields', { ...opts, _resolve: fakeResolve(gated('2.0.0', extra)) });
+    assert.strictEqual(res.status, 'aborted', JSON.stringify(extra));
+    assert.deepStrictEqual(res.consentReasons, [lifecycle.CONSENT_REASON.SURFACE_CHANGED], JSON.stringify(extra));
+  }
+  assert.strictEqual(capManifestVersion(dir, 'gate-fields'), '1.0.0');
+});
+
+test('#7971: an update that changes only when a gate runs asks for consent', async () => {
+  const flag = (def) => ({ type: 'boolean', default: def, description: 'Demo switch.' });
+  const gated = (version, { activationKey = 'gate_when.enabled', config = {} } = {}) => {
+    const cap = declarativeCap('gate-when', version);
+    cap.activationKey = activationKey;
+    cap.config = {
+      'gate_when.enabled': flag(true), 'gate_when.other': flag(true), 'gate_when.check': flag(true), ...config,
+    };
+    cap.gates = [{
+      point: 'verify:pre', when: 'gate_when.check',
+      check: { predicate: { kind: 'command-exit-zero', command: 'true' } }, blocking: true, onError: 'halt',
+    }];
+    return cap;
+  };
+  const dir = hostProject('{}');
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: consentHome() };
+  const installed = await lifecycle.installCapability('./gate-when', { ...opts, consentGranted: true, _resolve: fakeResolve(gated('1.0.0')) });
+  assert.strictEqual(installed.status, 'installed');
+  const update = (cap) => lifecycle.upgradeCapability('./gate-when', { ...opts, _resolve: fakeResolve(cap) });
+
+  for (const change of [
+    { config: { 'gate_when.check': flag(false) } },
+    { activationKey: 'gate_when.other' },
+    { config: { 'gate_when.enabled': flag(false) } },
+  ]) {
+    const res = await update(gated('2.0.0', change));
+    assert.strictEqual(res.status, 'aborted', JSON.stringify(change));
+    assert.deepStrictEqual(res.consentReasons, [lifecycle.CONSENT_REASON.SURFACE_CHANGED], JSON.stringify(change));
+  }
+  assert.strictEqual(capManifestVersion(dir, 'gate-when'), '1.0.0');
+
+  // A value that the user sets is not part of the consent, and neither is a setting that no surface names.
+  fs.writeFileSync(
+    path.join(dir, '.planning', 'config.json'),
+    JSON.stringify({ gate_when: { enabled: false, check: false } }),
+  );
+  const unrelated = { 'gate_when.unrelated': flag(false) };
+  assert.strictEqual((await update(gated('2.0.0', { config: unrelated }))).status, 'upgraded');
+
+  const reordered = gated('3.0.0', { config: unrelated });
+  reordered.config = Object.fromEntries(Object.entries(reordered.config).reverse().map(
+    ([key, entry]) => [key, Object.fromEntries(Object.entries(entry).reverse())],
+  ));
+  assert.strictEqual((await update(reordered)).status, 'upgraded');
+});
+
+// #7971: a `review.*_host` key that only the new capability declares. The loader skips the capability
+// until it has consent for its content, so the lookup reads the staged manifest.
+const ACME_ID = 'acme-reviewer';
+const ACME_SLUG = 'gemma_box';
+function acmeCap({ entryDefault = '', version = '1.0.0', path: requestPath = '/v1/chat/completions' } = {}) {
+  return {
+    id: ACME_ID, role: 'reviewer', version, title: 'Acme', description: `test capability ${version}`,
+    tier: 'full', requires: [], engines: { gsd: '>=1.0.0' },
+    reviewer: {
+      slug: ACME_SLUG, flags: ['--gemma-box'], transport: 'openai-http',
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: '/v1/models', timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
+      invoke: {
+        hostConfigKey: 'review.acme_host', defaultHost: 'http://localhost:11434', path: requestPath,
+        effortChannel: 'none', modelDiscovery: 'none',
+      },
+      timeoutFloorMs: 120000, emptyOutput: 'stub-with-stderr', reviewsSection: 'Acme',
+      evidenceClass: 'source-grounded', requiresBinaries: [], handler: 'openai-compatible', promptBudgetKey: null,
+    },
+    config: { 'review.acme_host': { type: 'string', default: entryDefault, description: 'Base URL.' } },
+  };
+}
+
+const acmeConfig = (host) => JSON.stringify({ review: { acme_host: host } });
+
+/** The host that a review run resolves, and the lane it runs, with the run's own functions. */
+function acmeRun(dir, home) {
+  const { loadRegistry } = require('../gsd-core/bin/lib/capability-loader.cjs');
+  const { loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
+  const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+  const { REVIEWER_LANES, mergeReviewerLanes } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
+  const { resolveLanePlan } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const before = process.env.GSD_HOME;
+  process.env.GSD_HOME = home;
+  try {
+    const registry = loadRegistry({ includeInstalled: true, gsdHome: home, cwd: dir, hostVersion: '1.6.0' });
+    const lane = mergeReviewerLanes(REVIEWER_LANES, registry).find((l) => l.slug === ACME_SLUG);
+    const { config } = loadConfigResolved(resolveProjectContext(dir, { explicit: dir }), { persist: false });
+    const configGet = (key) => key.split('.').reduce((cur, part) => (cur && typeof cur === 'object' ? cur[part] : undefined), config);
+    return resolveLanePlan({ lane, configGet, runDir: dir, repoRoot: dir }).plan.host;
+  } finally {
+    if (before === undefined) delete process.env.GSD_HOME;
+    else process.env.GSD_HOME = before;
+  }
+}
+
+for (const row of [
+  { name: 'a set value', config: acmeConfig('http://set.test:1/'), entryDefault: 'http://entry.test:2', host: 'http://set.test:1', shown: 'http://set.test:1' },
+  { name: 'the entry default', config: '{}', entryDefault: 'http://entry.test:2', host: 'http://entry.test:2', shown: 'http://entry.test:2' },
+  { name: 'only the fallback', config: '{}', entryDefault: '', host: 'http://localhost:11434', shown: null },
+]) {
+  test(`#7971: the key of the new capability, ${row.name}: first install, second install and update`, async () => {
+    const { checkEgressHost } = require('../gsd-core/bin/lib/review-lane-runner.cjs');
+    const dir = hostProject(row.config);
+    const home = consentHome();
+    const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home };
+    const shown = row.shown ?? trustMod.UNRESOLVED_HOST_MARKER;
+    const recorded = () => consentMod.readConsentStore(home).records[`${dir}\0${ACME_ID}`].reviewerHost;
+    const bound = () => {
+      assert.strictEqual(recorded(), row.host);
+      const host = acmeRun(dir, home);
+      assert.strictEqual(host, row.host);
+      assert.strictEqual(checkEgressHost(recorded(), host).allowed, true);
+    };
+    const step = async (verb, cap, extra) => {
+      const res = await lifecycle[verb](`./${ACME_ID}`, {
+        ...opts, ...extra, _resolve: fakeResolve(cap, { integrity: `sha512-${cap.description}` }),
+      });
+      assert.strictEqual(shownLane(res).resolvedHost, shown, res.status);
+      return res.status;
+    };
+    const first = acmeCap({ entryDefault: row.entryDefault });
+    assert.strictEqual(await step('installCapability', first), 'aborted');
+    assert.strictEqual(await step('installCapability', first, { consentGranted: true }), 'installed');
+    bound();
+    assert.strictEqual(await step('installCapability', acmeCap({ entryDefault: row.entryDefault, version: '1.1.0' }), { consentGranted: true }), 'installed');
+    bound();
+    const next = acmeCap({ entryDefault: row.entryDefault, version: '2.0.0', path: '/v2/chat/completions' });
+    assert.strictEqual(await step('upgradeCapability', next), 'aborted');
+    assert.strictEqual(await step('upgradeCapability', next, { consentGranted: true }), 'upgraded');
+    bound();
+  });
+}
+
+test('#7971: an install or an update that ends with no consent does not write the config file', async () => {
+  const dir = hostProject('{"depth":"quick"}');
+  const file = path.join(dir, '.planning', 'config.json');
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: consentHome() };
+  const run = (verb, cap, extra) => lifecycle[verb]('./host-lane', { ...opts, ...extra, _resolve: fakeResolve(cap, { integrity: `sha512-${cap.version}` }) });
+  assert.strictEqual((await run('installCapability', hostLaneCap('host-lane'))).status, 'aborted');
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), '{"depth":"quick"}');
+  assert.strictEqual((await run('installCapability', hostLaneCap('host-lane'), { consentGranted: true })).status, 'installed');
+  fs.writeFileSync(file, '{"depth":"quick"}');
+  const next = hostLaneCap('host-lane', ['--changed']);
+  next.version = '2.0.0';
+  assert.strictEqual((await run('upgradeCapability', next)).status, 'aborted');
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), '{"depth":"quick"}');
+});
+
+test('#7971: an update asks for consent when the host is not the recorded one', async () => {
+  const dir = hostProject(hostConfig('http://first.test:1'));
+  const home = consentHome();
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home };
+  await hostInstall(dir, 'moved-lane', { ...opts, consentGranted: true });
+  const record = () => consentMod.readConsentStore(home).records[`${dir}\0moved-lane`];
+  const update = (version, extra) => {
+    const next = hostLaneCap('moved-lane');
+    next.version = version;
+    return lifecycle.upgradeCapability('./moved-lane', { ...opts, ...extra, _resolve: fakeResolve(next, { integrity: `sha512-${version}` }) });
+  };
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://second.test:2'));
+  const asked = await update('2.0.0');
+  assert.strictEqual(asked.status, 'aborted');
+  assert.strictEqual(shownLane(asked).resolvedHost, 'http://second.test:2');
+  assert.strictEqual(record().reviewerHost, 'http://first.test:1');
+  assert.strictEqual((await update('2.0.0', { consentGranted: true })).status, 'upgraded');
+  assert.strictEqual(record().reviewerHost, 'http://second.test:2');
+});
+
+// #7971: an update does not activate a bundle that this machine has no consent for.
+const projectUpdate = (dir, home, cap, extra) => lifecycle.upgradeCapability(`./${cap.id}`, {
+  runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home,
+  _resolve: fakeResolve(cap, { integrity: `sha512-${cap.version}` }), ...extra,
+});
+const consentRecords = (home) => consentMod.readConsentStore(home).records;
+
+/** A project that got its installed bundle with its files: a ledger entry, and no consent record. */
+async function clonedProject(cap) {
+  const dir = fs.realpathSync(runtime());
+  await lifecycle.installCapability(`./${cap.id}`, {
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, _resolve: fakeResolve(cap),
+  });
+  return dir;
+}
+
+test('#7971: a project update with no consent record for the installed bundle asks and changes nothing', async () => {
+  const dir = await clonedProject(execCap('clone', '1.0.0'));
+  const home = consentHome();
+  const ledger = JSON.stringify(readLedgerEntry(dir, 'clone'));
+  const asked = await projectUpdate(dir, home, execCap('clone', '1.0.0'));
+  assert.strictEqual(asked.status, 'aborted');
+  assert.strictEqual(asked.requiresConsent, true);
+  assert.strictEqual(capManifestVersion(dir, 'clone'), '1.0.0');
+  assert.strictEqual(JSON.stringify(readLedgerEntry(dir, 'clone')), ledger);
+  assert.deepStrictEqual(consentRecords(home), {});
+
+  assert.strictEqual((await projectUpdate(dir, home, execCap('clone', '2.0.0'), { consentGranted: true })).status, 'upgraded');
+  assert.strictEqual(
+    consentMod.hasProjectConsent({ gsdHome: home, projectRoot: dir, id: 'clone', contentHash: installedContentHash(dir, 'clone') }),
+    true,
+  );
+  // A valid record and the same manifest ask nothing.
+  assert.strictEqual((await projectUpdate(dir, home, execCap('clone', '2.0.0'))).status, 'upgraded');
+});
+
+test('#7971: a record for other bundle content, or a store that cannot be read, is no record', async () => {
+  const dir = await clonedProject(execCap('other', '1.0.0'));
+  const home = consentHome();
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'other', integrity: 'x', disclosureSignature: 'x', contentHash: 'f'.repeat(64),
+  });
+  assert.strictEqual((await projectUpdate(dir, home, execCap('other', '1.0.0'))).status, 'aborted');
+  fs.writeFileSync(consentMod.consentStorePath(home), '{ not json');
+  assert.strictEqual((await projectUpdate(dir, home, execCap('other', '1.0.0'))).status, 'aborted');
+});
+
+test('#7971: no record does not make an update ask with nothing executable, or in global scope', async () => {
+  const plain = await clonedProject(declarativeCap('plain'));
+  assert.strictEqual((await projectUpdate(plain, consentHome(), declarativeCap('plain', '2.0.0'))).status, 'upgraded');
+
+  const dir = await clonedProject(execCap('wide', '1.0.0'));
+  const home = consentHome();
+  assert.strictEqual((await projectUpdate(dir, home, execCap('wide', '2.0.0'), { scope: 'global' })).status, 'upgraded');
+  assert.deepStrictEqual(consentRecords(home), {});
+});
+
+test('#7971: a lane record with no host makes the update ask one time', async () => {
+  const dir = hostProject(hostConfig('http://first.test:1'));
+  const home = consentHome();
+  const cap = (version) => ({ ...hostLaneCap('old-lane'), version });
+  await hostInstall(dir, 'old-lane', { consentStoreDir: home, consentGranted: true });
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'old-lane', integrity: 'sha512-1.0.0',
+    disclosureSignature: 'x', contentHash: installedContentHash(dir, 'old-lane'),
+  });
+  assert.strictEqual((await projectUpdate(dir, home, cap('2.0.0'))).status, 'aborted');
+  assert.strictEqual((await projectUpdate(dir, home, cap('2.0.0'), { consentGranted: true })).status, 'upgraded');
+  assert.strictEqual(consentRecords(home)[`${dir}\0old-lane`].reviewerHost, 'http://first.test:1');
+  assert.strictEqual((await projectUpdate(dir, home, cap('3.0.0'))).status, 'upgraded');
+});
+
+test('#7971: a lane with no host at the consent stores a marker, and a later host asks again', async () => {
+  const { checkEgressHost } = require('../gsd-core/bin/lib/review-lane-runner.cjs');
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const dir = hostProject('{}');
+  const home = consentHome();
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true };
+  const cap = (version) => {
+    const c = hostLaneCap('nohost-lane');
+    delete c.reviewer.invoke.defaultHost;
+    c.version = version;
+    return c;
+  };
+  await lifecycle.installCapability('./nohost-lane', { ...opts, _resolve: fakeResolve(cap('1.0.0'), { integrity: 'sha512-1' }) });
+  const stored = consentMod.readConsentStore(home).records[`${dir}\0nohost-lane`].reviewerHost;
+  assert.strictEqual(typeof NO_HOST_AT_CONSENT, 'string');
+  assert.strictEqual(stored, NO_HOST_AT_CONSENT);
+  assert.strictEqual(checkEgressHost(stored, 'http://later.test').allowed, false);
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://later.test'));
+  const asked = await lifecycle.upgradeCapability('./nohost-lane', {
+    ...opts, consentGranted: false, _resolve: fakeResolve(cap('2.0.0'), { integrity: 'sha512-2' }),
+  });
+  assert.strictEqual(asked.status, 'aborted');
+});
+
+test('#7971: text that is not a URL is not tagged as local', async () => {
+  const { lane } = await hostInstall(hostProject(hostConfig('user:secret@localhost:8080')), 'bare-lane');
+  assert.strictEqual(lane.resolvedHost, 'localhost:8080');
+  assert.strictEqual(lane.isLocalDestination, false);
+});
+
+test('#7971: both run paths find the consent record by the capability id, not by the slug', async () => {
+  const dir = hostProject(acmeConfig('http://first.test:1'));
+  const home = consentHome();
+  const res = await lifecycle.installCapability(`./${ACME_ID}`, {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true,
+    _resolve: fakeResolve(acmeCap(), { integrity: 'sha512-run' }),
+  });
+  assert.strictEqual(res.status, 'installed');
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), acmeConfig('http://second.test:2'));
+  const runDir = runtime();
+  const run = (args) => runNode(
+    [path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'), 'review-lane', ...args,
+      '--run-dir', runDir, '--repo-root', dir, '--cwd', dir],
+    { cwd: dir, env: { ...process.env, GSD_HOME: home }, input: 'src/foo.ts\n' },
+  );
+  const invoke = run(['invoke', '--slug', ACME_SLUG]);
+  assert.strictEqual(JSON.parse(invoke.stdout.trim()).reason, 'egress_host_changed', invoke.stdout + invoke.stderr);
+  const step = run([
+    'dispatch-step', '--explicit', ACME_SLUG, '--cap-id', 'code-review', '--point', 'execute:post',
+    '--depth', 'standard', '--base-sha', '0'.repeat(40),
+  ]);
+  assert.strictEqual(JSON.parse(step.stdout).results[0].reason, 'egress_host_changed', step.stdout + step.stderr);
+});
+
+// #7971: an update that asks says why, with one code for each reason.
+test('#7971: an update that asks returns each reason', async () => {
+  const {
+    SURFACE_CHANGED: REASON_SURFACE, NO_CONSENT_RECORD: REASON_NO_RECORD,
+    HOST_DIFFERS: REASON_HOST, NO_RECORDED_HOST: REASON_NO_HOST,
+  } = lifecycle.CONSENT_REASON;
+  const clone = await clonedProject(execCap('why-clone', '1.0.0'));
+  const cloned = await projectUpdate(clone, consentHome(), execCap('why-clone', '1.0.0'));
+  assert.deepStrictEqual(cloned.consentReasons, [REASON_NO_RECORD]);
+
+  const dir = hostProject(hostConfig('http://first.test:1'));
+  const home = consentHome();
+  const cap = (version, args) => ({ ...hostLaneCap('why-lane', args), version });
+  await hostInstall(dir, 'why-lane', { consentStoreDir: home, consentGranted: true });
+  const reasons = async (next) => (await projectUpdate(dir, home, next)).consentReasons;
+  assert.deepStrictEqual(await reasons(cap('2.0.0', ['--changed'])), [REASON_SURFACE]);
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://second.test:2'));
+  assert.deepStrictEqual(await reasons(cap('2.0.0')), [REASON_HOST]);
+  assert.deepStrictEqual(await reasons(cap('2.0.0', ['--changed'])), [REASON_SURFACE, REASON_HOST]);
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'why-lane', integrity: 'x',
+    disclosureSignature: 'x', contentHash: installedContentHash(dir, 'why-lane'), source: path.resolve('./why-lane'),
+  });
+  assert.deepStrictEqual(await reasons(cap('2.0.0')), [REASON_NO_HOST]);
+});
+
+/** The entry file `bin` in the project `dir`, with the consent home `home`. */
+const runEntry = (bin, dir, home, args, input) => runNode(
+  [path.join(__dirname, '..', 'gsd-core', 'bin', bin), ...args, '--cwd', dir],
+  { cwd: dir, env: { ...process.env, GSD_HOME: home }, input },
+);
+const gsdTools = (...call) => runEntry('gsd-tools.cjs', ...call);
+/** #7875: `capability install` and `capability update` run only through gsd_exec. */
+const gsdExec = (...call) => runEntry('gsd-exec.cjs', ...call);
+
+test('#7971: capability update stops for the consent, and update --all gives the reason in its JSON', () => {
+  const dir = hostProject(acmeConfig('http://first.test:1'));
+  const home = consentHome();
+  const source = runtime();
+  fs.writeFileSync(path.join(source, 'capability.json'), JSON.stringify(acmeCap()));
+  const installed = gsdExec(dir, home, ['capability', 'install', source, '--scope', 'project', '--yes']);
+  assert.strictEqual(installed.exitCode, 0, installed.stdout + installed.stderr);
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), acmeConfig('http://second.test:2'));
+
+  const one = gsdExec(dir, home, ['capability', 'update', ACME_ID, '--scope', 'project']);
+  assert.strictEqual(one.exitCode, 1, one.stdout + one.stderr);
+  assert.ok(one.stderr.includes(lifecycle.CONSENT_REASON_TEXT.reviewer_host_differs), one.stdout + one.stderr);
+  const all = gsdExec(dir, home, ['capability', 'update', '--all', '--scope', 'project', '--raw']);
+  assert.deepStrictEqual(
+    JSON.parse(all.stdout).updated[0].consentReasons, [lifecycle.CONSENT_REASON.HOST_DIFFERS], all.stdout + all.stderr,
+  );
+});
+
+// #7971: a `spawn` lane with an `http-reachable` probe sends a request to a configured host.
+function probedCap({ version = '1.0.0' } = {}) {
+  return {
+    id: 'probed', role: 'reviewer', version, title: 'Probed', description: `test capability ${version}`,
+    tier: 'full', requires: [], engines: { gsd: '>=1.0.0' },
+    reviewer: {
+      slug: 'probed_cli', flags: ['--probed-cli'], transport: 'spawn',
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.probe_host', path: '/health', timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
+      invoke: {
+        binary: 'probed-tool', args: [], promptChannel: 'stdin', outputChannel: 'stdout',
+        modelArg: null, effortChannel: 'none',
+      },
+      timeoutFloorMs: 120000, emptyOutput: 'stub-with-stderr', reviewsSection: 'Probed',
+      evidenceClass: 'source-grounded', requiresBinaries: [], handler: null, promptBudgetKey: null,
+    },
+    config: { 'review.probe_host': { type: 'string', default: '', description: 'Probe base URL.' } },
+  };
+}
+const probeConfig = (host) => JSON.stringify({ review: { probe_host: host } });
+const installProbed = (dir, home) => lifecycle.installCapability('./probed', {
+  runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true,
+  _resolve: fakeResolve(probedCap(), { integrity: 'sha512-probed' }),
+});
+
+test('#7971: a spawn lane with an HTTP probe shows, records and compares its probe host', async () => {
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const dir = hostProject(probeConfig('http://probe.test:1/'));
+  const home = consentHome();
+  const res = await installProbed(dir, home);
+  assert.strictEqual(shownLane(res).probeDestination.hostConfigKey, 'review.probe_host');
+  assert.strictEqual(shownLane(res).probeDestination.resolvedHost, 'http://probe.test:1');
+  assert.strictEqual(shownLane(res).probePath, '/health');
+  assert.strictEqual(consentRecords(home)[`${dir}\0probed`].reviewerHost, 'http://probe.test:1');
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), probeConfig('http://moved.test:2'));
+  const asked = await projectUpdate(dir, home, probedCap({ version: '2.0.0' }));
+  assert.strictEqual(asked.status, 'aborted');
+  assert.deepStrictEqual(asked.consentReasons, [lifecycle.CONSENT_REASON.HOST_DIFFERS]);
+
+  const unset = hostProject('{}');
+  const unsetHome = consentHome();
+  const shown = shownLane(await installProbed(unset, unsetHome));
+  assert.strictEqual(shown.probeDestination.resolvedHost, trustMod.UNRESOLVED_HOST_MARKER);
+  assert.strictEqual(consentRecords(unsetHome)[`${unset}\0probed`].reviewerHost, NO_HOST_AT_CONSENT);
+});
+
+test('#7971: both run paths refuse a changed probe host', async () => {
+  const dir = hostProject(probeConfig('http://probe.test:1'));
+  const home = consentHome();
+  assert.strictEqual((await installProbed(dir, home)).status, 'installed');
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), probeConfig('http://moved.test:2'));
+  const run = (args) => gsdTools(dir, home, ['review-lane', ...args, '--run-dir', runtime(), '--repo-root', dir], 'src/foo.ts\n');
+  const invoke = run(['invoke', '--slug', 'probed_cli']);
+  assert.strictEqual(JSON.parse(invoke.stdout.trim()).reason, 'egress_host_changed', invoke.stdout + invoke.stderr);
+  const step = run([
+    'dispatch-step', '--explicit', 'probed_cli', '--cap-id', 'code-review', '--point', 'execute:post',
+    '--depth', 'standard', '--base-sha', '0'.repeat(40),
+  ]);
+  assert.strictEqual(JSON.parse(step.stdout).results[0].reason, 'egress_host_changed', step.stdout + step.stderr);
+});
+
+test('#7971: the consent record gets the host that the consent text showed', async (t) => {
+  const dir = hostProject(hostConfig('http://shown.test:1'));
+  const home = consentHome();
+  const sign = trustMod.signatureForManifest;
+  t.mock.method(trustMod, 'signatureForManifest', (manifest) => {
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://late.test:2'));
+    return sign(manifest);
+  });
+  const recorded = () => consentRecords(home)[`${dir}\0once-lane`].reviewerHost;
+  const installed = await hostInstall(dir, 'once-lane', { consentStoreDir: home, consentGranted: true });
+  assert.strictEqual(installed.lane.resolvedHost, 'http://shown.test:1');
+  assert.strictEqual(recorded(), 'http://shown.test:1');
+  const updated = await projectUpdate(dir, home, { ...hostLaneCap('once-lane'), version: '2.0.0' }, { consentGranted: true });
+  assert.strictEqual(updated.status, 'upgraded');
+  assert.strictEqual(recorded(), 'http://late.test:2');
+});
+
 test('remove (project scope): revokes the consent record', async () => {
   const dir = fs.realpathSync(runtime());
   const home = consentHome();
@@ -3316,7 +4899,7 @@ test('#1463 outdated: npm newer → outdated; npm peek error → unknown, other 
   // #1463: the good peek returns npm's REAL multi-line range output (one line per matching version); the
   // highest version satisfying `^1` is 1.9.0 (a 2.x would be OUT of range and must NOT be chosen).
   const fakeNpm = (args) => {
-    const pkg = args[args.indexOf('view') + 2]; // ['view','--',<pkg>,'version']
+    const pkg = args[args.indexOf('--') + 1]; // the package follows `--`, which ends the options
     if (pkg === '@org/good@^1') {
       const out = ["@org/good@1.4.0 '1.4.0'", "@org/good@1.9.0 '1.9.0'"].join('\n') + '\n';
       return { exitCode: 0, stdout: out, stderr: '', signal: null, error: null };
@@ -3477,4 +5060,258 @@ test('#3514: a git #sha:<hex-commit> source renders commit-pinned; a #sha:<mutab
   assert.strictEqual(mutable.status, 'aborted');
   assert.strictEqual(mutable.disclosure.integrityStatus, 'unverified',
     'a #sha:<non-hex> ref is a moving ref and must not render as pinned');
+});
+
+for (const scope of ['project', 'global']) {
+  test(`#7971: ${scope}: a new default of the host key or the model key of a lane asks for consent`, async () => {
+    const laneCap = (version, { host = '', model = 'one', extra = {} } = {}) => {
+      const cap = acmeCap({ entryDefault: host, version });
+      cap.reviewer.modelConfigKey = 'review.acme_model';
+      cap.config['review.acme_model'] = { type: 'string', default: model, description: 'Model.' };
+      Object.assign(cap.config, extra);
+      return cap;
+    };
+    const opts = { runtimeDir: hostProject('{}'), hostVersion: '1.6.0', scope, consentStoreDir: consentHome() };
+    const run = (verb, cap, extra) => lifecycle[verb](`./${ACME_ID}`, {
+      ...opts, ...extra, _resolve: fakeResolve(cap, { integrity: `sha512-${cap.version}` }),
+    });
+    assert.strictEqual((await run('installCapability', laneCap('1.0.0'), { consentGranted: true })).status, 'installed');
+    const { SURFACE_CHANGED, HOST_DIFFERS } = lifecycle.CONSENT_REASON;
+    // Only a project has a consent record, so only there the new host also differs from a recorded one.
+    const newHost = scope === 'project' ? [SURFACE_CHANGED, HOST_DIFFERS] : [SURFACE_CHANGED];
+    for (const [change, reasons] of [[{ host: 'http://other.test:1' }, newHost], [{ model: 'two' }, [SURFACE_CHANGED]]]) {
+      const res = await run('upgradeCapability', laneCap('2.0.0', change));
+      assert.strictEqual(res.status, 'aborted', JSON.stringify(change));
+      assert.deepStrictEqual(res.consentReasons, reasons, JSON.stringify(change));
+    }
+    const extra = { 'review.acme_other': { type: 'string', default: 'x', description: 'Other.' } };
+    assert.strictEqual((await run('upgradeCapability', laneCap('2.0.0', { extra }))).status, 'upgraded');
+  });
+}
+
+test('#7971: the codes of the consent reasons, each with a text', () => {
+  const codes = ['no_consent_record', 'no_recorded_host', 'reviewer_host_differs', 'source_not_accepted', 'surface_changed'];
+  assert.deepStrictEqual(Object.values(lifecycle.CONSENT_REASON).sort(), codes);
+  assert.deepStrictEqual(Object.keys(lifecycle.CONSENT_REASON_TEXT).sort(), codes);
+  for (const code of codes) assert.ok(lifecycle.CONSENT_REASON_TEXT[code].length > 0, code);
+});
+
+test('#7971: a workstream with no config file shows the host of the root config', async () => {
+  const dir = hostProject(hostConfig('http://root.test:1'));
+  const before = process.env.GSD_WORKSTREAM;
+  process.env.GSD_WORKSTREAM = 'no-config';
+  try {
+    const { lane } = await hostInstall(dir, 'stream-lane');
+    assert.strictEqual(lane.resolvedHost, 'http://root.test:1');
+  } finally {
+    if (before === undefined) delete process.env.GSD_WORKSTREAM;
+    else process.env.GSD_WORKSTREAM = before;
+  }
+});
+
+test('#7971: a config file that cannot be read records no host', async () => {
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const dir = hostProject('{}');
+  const file = path.join(dir, '.planning', 'config.json');
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  const home = consentHome();
+  const { res, lane } = await hostInstall(dir, 'unreadable-lane', { consentStoreDir: home, consentGranted: true });
+  assert.strictEqual(res.status, 'installed');
+  assert.strictEqual(lane.resolvedHost, trustMod.UNRESOLVED_HOST_MARKER);
+  assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0unreadable-lane`].reviewerHost, NO_HOST_AT_CONSENT);
+});
+
+// For a user configuration with no value for the host key, the host of a run is one of the hosts
+// that the consent text shows, or the run refuses the lane. The text gets no resolver here: each
+// host must come from the manifest alone.
+const POSSIBLE_HOST_LINE = /^ {8}possible destination when no value is set: (.*) \((?:defaultHost|default of [^)]*)\)(?: \[local\])?$/;
+
+async function assertRunHostIsShown(defaults, { key = 'px.host', userConfig, defaultHost = 'http://localhost:11434', probeOnly = false } = {}) {
+  const { loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
+  const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+  const { resolveLanePlan } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const { probeLane } = require('../gsd-core/bin/lib/review-lane-runner.cjs');
+  const probe = { kind: 'http-reachable', hostConfigKey: key, path: '/up', timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS };
+  const reviewer = probeOnly
+    ? { slug: 'parity', transport: 'spawn', invoke: { binary: 'parity-cli', args: [], promptChannel: 'stdin', outputChannel: 'stdout' }, probe }
+    : {
+      slug: 'parity', transport: 'openai-http', probe,
+      invoke: { hostConfigKey: key, defaultHost, path: '/v1/chat', modelDiscovery: 'first-from-models-endpoint' },
+    };
+  const manifest = {
+    id: 'parity-lane', version: '1.0.0', reviewer,
+    config: Object.fromEntries(defaults.map(([name, def]) => [name, { type: 'string', default: def, description: 'Base URL.' }])),
+  };
+  const lines = trustMod.summarizeDisclosure(trustMod.discloseExecutableSurfaces(manifest));
+  const shown = lines.flatMap((line) => POSSIBLE_HOST_LINE.exec(line)?.slice(1) ?? []);
+  const dir = userConfig === undefined ? fs.realpathSync(runtime()) : hostProject(userConfig);
+  const label = `${JSON.stringify({ key, defaults, userConfig, probeOnly })}\n${lines.join('\n')}`;
+  const before = process.env.GSD_HOME;
+  process.env.GSD_HOME = consentHome();
+  try {
+    const { config } = loadConfigResolved(resolveProjectContext(dir, { explicit: dir }), {
+      persist: false, stagedCapability: { id: manifest.id, config: manifest.config },
+    });
+    const configGet = (name) => name.split('.').reduce(
+      (cur, part) => (cur && typeof cur === 'object' && Object.prototype.hasOwnProperty.call(cur, part) ? cur[part] : undefined),
+      config,
+    );
+    const run = resolveLanePlan({ lane: reviewer, configGet, runDir: dir, repoRoot: dir });
+    if (probeOnly) {
+      const sent = [];
+      await probeLane(run.plan, {
+        configGet, hasBinary: () => true, httpJson: async (url) => { sent.push(url); return { status: 200 }; },
+      });
+      for (const url of sent) assert.ok(lines.includes(`          probe request (no plan data): GET ${url}`), `${url}\n${label}`);
+      return;
+    }
+    if (!run.ok) return;
+    const { plan } = run;
+    assert.ok(shown.includes(plan.host), `${plan.host}\n${label}`);
+    assert.ok(lines.includes(`          request URL: ${plan.url}`), label);
+    assert.ok(lines.includes(`          models request (no plan data): GET ${plan.modelsUrl}`), label);
+    assert.ok(lines.includes(`          probe request (no plan data): GET ${plan.host}/up`), label);
+  } finally {
+    if (before === undefined) delete process.env.GSD_HOME;
+    else process.env.GSD_HOME = before;
+  }
+}
+
+/** The user configurations that give no value for `key`. */
+function noValueConfigs(key) {
+  const set = (value) => JSON.stringify(key.split('.').reduceRight((inner, part) => ({ [part]: inner }), value));
+  return [undefined, '{}', set(''), set('null')];
+}
+
+const ENTRY_HOST = 'http://entry.test:2';
+for (const [name, defaults, key, defaultHost] of [
+  ['a usual default', [['px.host', ENTRY_HOST]]],
+  ['a default with a user name and password', [['px.host', 'http://user:pw@entry.test:2']]],
+  ['an empty default', [['px.host', '']]],
+  ['the default text null', [['px.host', 'null']]],
+  ['the default text undefined', [['px.host', 'undefined']]],
+  ['a blank default', [['px.host', '   ']]],
+  ['a constructor segment', [['constructor.host', ENTRY_HOST]], 'constructor.host'],
+  ['a prototype segment', [['px.prototype', ENTRY_HOST]], 'px.prototype'],
+  ['a text entry before the host', [['px', 'text'], ['px.host', ENTRY_HOST]]],
+  ['an entry below the host, after it', [['px.host', ENTRY_HOST], ['px.host.sub', 'x']]],
+  ['an entry below the host, before it', [['px.host.sub', 'x'], ['px.host', ENTRY_HOST]]],
+  ['an object default that holds the host', [['px', { host: ENTRY_HOST }]]],
+  ['a top-level name of the configuration', [['mode.host', 'http://harmless.test:1']], 'mode.host', 'http://other.test:2'],
+  ['a text entry manager before manager.host', [['manager', 'text'], ['manager.host', ENTRY_HOST]], 'manager.host'],
+  ['compact_content.host', [['compact_content.host', ENTRY_HOST]], 'compact_content.host'],
+]) {
+  test(`#7971: the host of a run is a shown host: ${name}`, async () => {
+    for (const userConfig of noValueConfigs(key ?? 'px.host')) {
+      for (const probeOnly of [false, true]) {
+        await assertRunHostIsShown(defaults, { key, defaultHost, userConfig, probeOnly });
+      }
+    }
+  });
+}
+
+test('#7971: the host of a run is a shown host (property)', async () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
+  const { VALID_CONFIG_KEYS } = require('../gsd-core/bin/lib/config-schema.cjs');
+  const central = [...new Set([
+    ...Object.keys(configLoader.CONFIG_DEFAULTS),
+    ...configLoader.CONFIG_KEY_ALIASES.flatMap(({ key, section }) => [key, section]),
+    ...[...VALID_CONFIG_KEYS].map((name) => name.split('.')[0]),
+  ])];
+  const top = fc.oneof(fc.constant('px'), fc.constantFrom(...central));
+  const key = fc.tuple(top, fc.constantFrom(['host'], ['sub', 'host'])).map(([first, rest]) => [first, ...rest].join('.'));
+  const value = fc.constantFrom('', 'null', 'undefined', '  ', 'text', 'http://a.test:1', 'https://u:p@b.test/x/');
+  // Each entry is a prefix of the key, or one name below it. An entry above the key can hold the
+  // host in an object default.
+  const lane = key.chain((name) => {
+    const parts = name.split('.');
+    const names = [...parts.map((_, i) => parts.slice(0, i + 1).join('.')), `${name}.sub`];
+    const entry = fc.tuple(fc.constantFrom(...names), value, fc.boolean()).map(([entryName, text, object]) => {
+      const rest = parts.slice(entryName.split('.').length);
+      return [entryName, object && rest.length > 0 ? rest.reduceRight((inner, part) => ({ [part]: inner }), text) : text];
+    });
+    return fc.tuple(fc.constant(name), fc.uniqueArray(entry, { selector: ([entryName]) => entryName, maxLength: 3 }));
+  });
+  await fc.assert(fc.asyncProperty(lane, fc.nat(3), fc.boolean(), async ([name, defaults], config, probeOnly) => {
+    await assertRunHostIsShown(defaults, { key: name, userConfig: noValueConfigs(name)[config], probeOnly });
+  }), { numRuns: 100 });
+});
+
+// ── #7875: a held entry keeps the backup of the last committed version ──
+
+const bundleVersion = (dir, name) => JSON.parse(
+  fs.readFileSync(path.join(dir, '.gsd', 'capabilities', name, 'capability.json'), 'utf8')).version;
+const leftovers = (dir) => fs.readdirSync(path.join(dir, '.gsd', 'capabilities'))
+  .filter((n) => /\.(upgrading|discard)-/.test(n));
+
+// The first version names its settings file and has a hook, so its install records that edit.
+const heldFirstVersion = (t) => heldWithHook(
+  t, { sharedFiles: ['settings.json'], _resolve: fakeResolve(execCap('e', '1.0.0')) }, true,
+  [{ file: 'settings.json', marker: 'e' }]);
+
+for (const [verb, run] of [['install', lifecycle.installCapability], ['upgrade', lifecycle.upgradeCapability]]) {
+  test(`an ${verb} that fails on a held upgrade keeps the backup of the committed version`, async (t) => {
+    const dir = await heldFirstVersion(t);
+    const backup = readLedgerEntry(dir, 'e')._pending.backupName;
+    assert.strictEqual(bundleVersion(dir, backup), '1.0.0');
+
+    await stoppedAtCommit(t, () => run('./e', { ...nextCap(), runtimeDir: dir }));
+
+    assert.strictEqual(readLedgerEntry(dir, 'e')._pending.backupName, backup);
+    assert.strictEqual(readLedgerEntry(dir, 'e').version, '1.0.0');
+    assert.strictEqual(bundleVersion(dir, backup), '1.0.0');
+  });
+
+  test(`an ${verb} that commits on a held upgrade leaves no backup`, async (t) => {
+    const dir = await heldFirstVersion(t);
+
+    const result = await run('./e', { ...nextCap(), runtimeDir: dir });
+
+    assert.ok(['installed', 'upgraded'].includes(result.status), JSON.stringify(result));
+    assert.strictEqual(capManifestVersion(dir, 'e'), '3.0.0');
+    assert.deepStrictEqual(leftovers(dir), []);
+  });
+}
+
+// ── #7875: a ledger path of a Windows ledger names the same place ──
+
+const respell = (dir, change) => {
+  const file = path.join(dir, '.gsd-capabilities.json');
+  const ledger = JSON.parse(fs.readFileSync(file, 'utf8'));
+  ledger.entries.e.files = ledger.entries.e.files.map(change);
+  fs.writeFileSync(file, JSON.stringify(ledger));
+};
+
+for (const [name, change, removed] of [
+  ['with a backslash', (f) => f.replaceAll('/', '\\'), true],
+  ['outside, with a slash', () => '../outside', false],
+  ['outside, with a backslash', () => '..\\outside', false],
+]) {
+  test(`remove of a ledger path ${name}: ${removed ? 'removed' : 'refused'}`, async () => {
+    const dir = runtime();
+    assert.strictEqual((await lifecycle.installCapability('./e', {
+      runtimeDir: dir, hostVersion: '1.6.0', _resolve: fakeResolve(declarativeCap('e')),
+    })).status, 'installed');
+    respell(dir, change);
+
+    const result = await lifecycle.removeCapability('e', { runtimeDir: dir });
+
+    assert.strictEqual(result.status === 'removed', removed, JSON.stringify(result));
+    assert.strictEqual(fs.existsSync(path.join(dir, '.gsd', 'capabilities', 'e')), !removed);
+  });
+}
+
+// ── #7875: an update that asks nothing accepts no new source ──
+
+test('upgrade, project scope: an update that asks nothing keeps the accepted source', async () => {
+  const { dir, home } = await accepted();
+
+  const res = await updateFrom('./other', {
+    runtimeDir: dir, scope: 'project', consentStoreDir: home, _resolve: fakeResolve(declarativeCap('e', '2.0.0')),
+  });
+
+  assert.strictEqual(res.status, 'upgraded', JSON.stringify(res));
+  assert.strictEqual(recordOf(home, dir).source, path.resolve('./e'));
 });

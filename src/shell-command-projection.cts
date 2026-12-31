@@ -13,6 +13,7 @@
 
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 // Use non-destructured namespace import so test-time mock.method(childProcess, 'spawnSync')
 // can intercept calls from this seam — destructured imports capture references
 // at load time and become un-mockable.
@@ -716,6 +717,21 @@ export function execNpm(args: string[], opts: { cwd?: string; timeout?: number }
     windowsHide: true,
   });
   return _spawnResult(result, 'npm');
+}
+
+/**
+ * Runs `use` with a new folder as the cwd of npm, and removes the folder. npm reads the `.npmrc` of the project
+ * that it runs in, so npm runs for a package that GSD or the user names from a folder of its own: only the
+ * configuration of the user counts. The manifest stops npm from taking a folder above as the project.
+ */
+export function inNpmFolder<T>(use: (cwd: string) => T): T {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-npm-cwd-'));
+  try {
+    platformWriteSync(path.join(cwd, 'package.json'), '{}\n');
+    return use(cwd);
+  } finally {
+    try { fs.rmSync(cwd, { recursive: true, force: true }); } catch { /* best-effort */ }
+  }
 }
 
 /**
@@ -1602,6 +1618,8 @@ function atomicRenameWithRetry(tmpPath: string, filePath: string): NodeJS.ErrnoE
  * target open. Enforced by local/require-fs-op-fallback (ADR-1703 Phase 6).
  */
 export function retryRenameSync(fromPath: string, toPath: string): void {
+  writeLinkGuard?.(fromPath, { entry: true });
+  writeLinkGuard?.(toPath, { entry: true });
   const err = atomicRenameWithRetry(fromPath, toPath);
   if (err !== null) throw err;
 }
@@ -2084,7 +2102,47 @@ function makeParentGuard(
  * included, never writing through it, and is otherwise unaffected. A crash between the temp
  * create and the rename leaves `<file>.tmp.<pid>.<hex>` behind; such files are not reaped.
  */
+/** How a write reaches its path: what the check of `gsd_run` looks at (#7875). */
+export interface WritePlace {
+  /** A rename or a removal changes the entry itself, so only the folder that holds it is checked. */
+  readonly entry?: boolean;
+  /** The configuration folder that the path must stay below, each link followed. */
+  readonly below?: string;
+}
+
+type WriteLinkCheck = (filePath: string, place?: WritePlace) => void;
+
+let writeLinkGuard: WriteLinkCheck | null = null;
+
+/** Sets the check that `gsd_run` makes on each path `platformWriteSync` writes (#7875); null ends it. */
+export function setWriteLinkGuard(check: WriteLinkCheck | null): void {
+  writeLinkGuard = check;
+}
+
+/** Runs the check of `gsd_run` alone, so that a sync of several folders refuses before its first write. */
+export function platformAssertWritable(filePath: string, below: string): void {
+  writeLinkGuard?.(filePath, { below });
+}
+
+/** `fs.rmSync` under the same guard. */
+export function platformRemoveSync(filePath: string, options: fs.RmOptions, below?: string): void {
+  writeLinkGuard?.(filePath, { entry: true, below });
+  fs.rmSync(filePath, options);
+}
+
+/** A recursive `fs.cpSync`; each path that it writes is checked first. */
+export function platformCopyTreeSync(source: string, destination: string, below?: string): void {
+  if (writeLinkGuard !== null) {
+    writeLinkGuard(destination, { below });
+    for (const name of fs.readdirSync(source, { recursive: true }) as string[]) {
+      writeLinkGuard(path.join(destination, name), { below });
+    }
+  }
+  fs.cpSync(source, destination, { recursive: true });
+}
+
 export function platformWriteSync(filePath: string, content: string, opts: PlatformWriteOptions = {}): void {
+  writeLinkGuard?.(filePath);
   // #5759: a Windows device target (a bare NUL/CON/... name, or a \\.\ / \\?\ device form) has no
   // real parent directory, so it is routed BEFORE the physical path walk below (which would refuse
   // `\\.\nul` with ENXIO). Only under allowSpecialTarget; without it the walk refuses as before.
@@ -2476,6 +2534,7 @@ export function platformRestoreFileSync(
   bytes: Buffer | null,
   opts: { unlinkOnlyIf?: FileIdentity; mode?: number } = {},
 ): void {
+  writeLinkGuard?.(filePath, { entry: bytes === null });
   if (bytes === null) {
     const expected = opts.unlinkOnlyIf;
     if (expected !== undefined) {
@@ -2554,6 +2613,29 @@ export function platformReadSync(filePath: string, opts: { encoding?: BufferEnco
   }
 }
 
-export function platformEnsureDir(dirPath: string): void {
-  fs.mkdirSync(dirPath, { recursive: true });
+/** The one `mkdir -p` of a `gsd_run` verb: no folder is made through a link that leads out (#7875). */
+export function platformEnsureDir(dirPath: string, mode?: number, below?: string): void {
+  writeLinkGuard?.(dirPath, { below });
+  fs.mkdirSync(dirPath, { recursive: true, mode });
+}
+
+/**
+ * `fs.writeFileSync` in place, for a writer that must not replace the file: it keeps the mode and a
+ * link that stays inside the project. Under `gsd_run` a link that leads out is refused (#7875).
+ */
+export function platformWriteInPlaceSync(filePath: string, data: string | Buffer, options?: fs.WriteFileOptions): void {
+  writeLinkGuard?.(filePath);
+  fs.writeFileSync(filePath, data, options);
+}
+
+/** `fs.copyFileSync` under the same guard. */
+export function platformCopyFileSync(source: string, destination: string, mode?: number, below?: string): void {
+  writeLinkGuard?.(destination, { below });
+  fs.copyFileSync(source, destination, mode);
+}
+
+/** `fs.appendFileSync` that follows no link out of the project under `gsd_run` (#7875). */
+export function platformAppendSync(filePath: string, content: string): void {
+  writeLinkGuard?.(filePath);
+  fs.appendFileSync(filePath, content, 'utf8');
 }

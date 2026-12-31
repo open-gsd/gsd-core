@@ -3,18 +3,17 @@
 One-command onboarding for an existing or unknown repo. This workflow is a thin
 renderer around `init onboard`; deterministic routing lives in the CLI projection.
 
-@~/.claude/gsd-core/references/gsd-run-resolver.md
-
 ## 1. Render the Onboarding Projection
 
 Parse `$ARGUMENTS`:
 - `--fast` passes `--fast` to `init onboard`. Fast mode accepts the fast map for lightweight onboarding only; `next_action` still decides whether complete map work is required before project setup.
 - `--text` forces text-mode choices for runtimes without `AskUserQuestion`.
 
-Run the standard `gsd_run` resolver from the reference above, then run the projection from the runtime root:
+Run the projection from the runtime root:
 
 ```bash
-_GSD_RUNTIME_ROOT="${_GSD_RUNTIME_ROOT:-${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
+_GSD_RUNTIME_ROOT="${_GSD_RUNTIME_ROOT:-${RUNTIME_DIR:-$(gsd_run query project-context --raw 2>/dev/null || pwd)}}"
 # If --fast was parsed from $ARGUMENTS:
 INIT=$(gsd_run --cwd "$_GSD_RUNTIME_ROOT" init onboard --fast --raw)
 # Otherwise:

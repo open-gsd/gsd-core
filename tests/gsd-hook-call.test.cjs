@@ -31,7 +31,7 @@ const {
 const { buildLocalShellHookCommand } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { cleanupOrphanedHooks, mergeSharedGsdHooks } = require('../bin/install.js');
 
-const CHAIN = String.raw`"$(for n in "/usr/local/bin/node" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${'${n#/}'}" != "$n" ] || [ "${'${n#?:}'}" != "$n" ]; } && printf '%s' "$n" && break; done)"`;
+const CHAIN = buildNodeRunnerChainToken({ execPath: '/usr/local/bin/node' });
 const PS_HEAD = String.raw`& ((@('C:/node/node.exe') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) `;
 const PS_TAIL = '; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })';
 const GIT_BASH = '"C:/Program Files/Git/bin/bash.exe"';

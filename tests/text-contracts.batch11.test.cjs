@@ -506,14 +506,16 @@ describe('the batch 11 contracts hold on the real files, and fail when a contrac
         ['TAG="next" erased', 'gsd-core/workflows/update.md', eraseAll('TAG="next"'), 'update-workflow', /the workflow must set TAG="next"/],
         ['TAG="latest" erased', 'gsd-core/workflows/update.md', eraseAll('TAG="latest"'), 'update-workflow', /the workflow must default TAG="latest"/],
         ['the tag no longer passed to check-latest-version', 'gsd-core/workflows/update.md', swap(' --json --tag "$TAG"', ' --json'), 'update-workflow', /the version check must thread the tag through check-latest-version\.cjs/],
-        ['one install no longer tag-parameterized', 'gsd-core/workflows/update.md', swap('@"$TAG" -- gsd-core "$RUNTIME_FLAG" --local', '@"${TAG}" -- gsd-core "$RUNTIME_FLAG" --local'), 'update-workflow', /at least 2 tag-parameterized npx invocations, found 1/],
+        ['the npm install no longer takes the tag', 'gsd-core/workflows/update.md', swap('"@opengsd/gsd-core@$TAG" </dev/null', '"@opengsd/gsd-core" </dev/null'), 'update-workflow', /run_update must hold exactly one npm install of the selected tag \(found 0\)/],
         ['a hardcoded @latest install added to run_update', 'gsd-core/workflows/update.md', within('<step name="run_update">', '</step>', append('npx -y --package=@opengsd/gsd-core@latest -- gsd-core')), 'update-workflow', /never a hardcoded dist-tag literal/],
         ['a hardcoded @next install added to run_update', 'gsd-core/workflows/update.md', within('<step name="run_update">', '</step>', append('npx -y --package=@opengsd/gsd-core@next -- gsd-core')), 'update-workflow', /never a hardcoded dist-tag literal/],
         ['a hardcoded @beta install added to run_update', 'gsd-core/workflows/update.md', within('<step name="run_update">', '</step>', append('npx -y --package=@opengsd/gsd-core@beta -- gsd-core')), 'update-workflow', /never a hardcoded dist-tag literal/],
         ['a hardcoded @canary install added to run_update', 'gsd-core/workflows/update.md', within('<step name="run_update">', '</step>', append('npx -y --package=@opengsd/gsd-core@canary -- gsd-core')), 'update-workflow', /never a hardcoded dist-tag literal/],
         ['a hardcoded @rc install added to run_update', 'gsd-core/workflows/update.md', within('<step name="run_update">', '</step>', append('npx -y --package=@opengsd/gsd-core@rc -- gsd-core')), 'update-workflow', /never a hardcoded dist-tag literal/],
-        ['one resolved install of run_update no longer matches the form', 'gsd-core/workflows/update.md', swap('-- gsd-core "$RUNTIME_FLAG" --local', '-- gsd "$RUNTIME_FLAG" --local'), 'update-workflow', /run_update must hold exactly two resolved-install npx invocations \(found 1\)/],
-        ['a third resolved install added to run_update', 'gsd-core/workflows/update.md', within('<step name="run_update">', '</step>', append('npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core')), 'update-workflow', /run_update must hold exactly two resolved-install npx invocations \(found 3\)/],
+        ['run_update no longer makes a new folder for npm', 'gsd-core/workflows/update.md', swap('PKG_DIR="$(mktemp -d)"', 'PKG_DIR="$PWD"'), 'update-workflow', /run_update must make a new folder for npm/],
+        ['the installer of the new folder started twice', 'gsd-core/workflows/update.md', within('<step name="run_update">', '</step>', append('node "$PKG_DIR/node_modules/@opengsd/gsd-core/bin/install.js" "$RUNTIME_FLAG"')), 'update-workflow', /run_update must start the installer exactly once \(found 2\)/],
+        ['the installer started from the new folder', 'gsd-core/workflows/update.md', swap('  node "$PKG_DIR/', '  cd "$PKG_DIR" && node "$PKG_DIR/'), 'update-workflow', /the installer must run in the project/],
+        ['an npx install added to run_update', 'gsd-core/workflows/update.md', within('<step name="run_update">', '</step>', append('npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core')), 'update-workflow', /run_update must not start npx/],
         ['a bare ~/.claude path added', 'gsd-core/workflows/update.md', append('see ~/.claude for the config'), 'update-workflow', /must not contain a bare ~\/\.claude/],
         ['a bare $HOME/.claude path added', 'gsd-core/workflows/update.md', append('see $HOME/.claude for the config'), 'update-workflow', /must not contain a bare ~\/\.claude/],
         ['a bare ~/.claude at the very end of the file', 'gsd-core/workflows/update.md', (text) => `${text.replace(/\s+$/, '')}\n~/.claude`, 'update-workflow', /must not contain a bare ~\/\.claude/],
@@ -1053,7 +1055,7 @@ describe('the batch 11 contracts hold on the real files, and fail when a contrac
     const SPIES_LIST = [
       ['version check', 'check-latest-version.cjs'],
       ['custom-file detection', 'detect-custom-files --config-dir'],
-      ['resolved installer', 'npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core "$RUNTIME_FLAG"'],
+      ['resolved installer', 'node "$PKG_DIR/node_modules/@opengsd/gsd-core/bin/install.js" "$RUNTIME_FLAG"'],
       ['update-cache removal', 'rm -f "$HOME/.cache/gsd/gsd-update-check"'],
       ['restore apply', 'restore-custom-files --config-dir "$GSD_DIR" --apply'],
       ['patch check', 'check_local_patches'],
@@ -1078,7 +1080,7 @@ describe('the batch 11 contracts hold on the real files, and fail when a contrac
     // Controls.
     passes('a ~/.claude/ path with a trailing slash is not bare', UPDATE, append('see ~/.claude/gsd and $HOME/.claude/x'), 'update-workflow');
     passes('npx -y @opengsd/gsd-core@ followed by a blank is not the stale form', UPDATE, append('npx -y @opengsd/gsd-core@ x'), 'update-workflow');
-    passes('a tag-parameterized install outside run_update does not change its count', UPDATE, append('npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core'), 'update-workflow');
+    passes('a tag-parameterized install outside run_update does not change its count', UPDATE, append('npm install --workspaces=false --ignore-scripts --no-audit --no-fund "@opengsd/gsd-core@$TAG"'), 'update-workflow');
     passes('an unguarded sketch probe in a text fence is not scanned', PLAN_PHASE, append('```text\nX=$(ls ./.claude/skills/sketch-findings-*/SKILL.md)\n```'), 'plan-phase-ui-redirect');
     passes('an unguarded probe in a bash block that never closes is not scanned', 'gsd-core/workflows/new-project.md', append('```bash\nX=$(ls ./.claude/skills/sketch-findings-*/SKILL.md)'), 'plan-phase-ui-redirect');
     passes('a probe line of another skill path is not a findings probe', 'gsd-core/workflows/new-project.md', append('```bash\nX=$(ls ./.claude/skills/other/SKILL.md)\n```'), 'plan-phase-ui-redirect');
@@ -1247,12 +1249,9 @@ describe('the batch 11 contracts hold on the real files, and fail when a contrac
           (s) => [update.bareClaudePaths(s), s.match(/(?:~|\$HOME)\/\.claude(?!\/)/g) || []]);
         agrees('stale npx forms', fc.oneof(strings(['npx -y @opengsd/gsd-core@', 'latest', '1.0', ' ', '\n', '\r', '\t', 'x'], 8), chain(['npx -y @opengsd/gsd-core@', 'latest'], blanks)),
           (s) => [update.staleNpxForms(s), s.match(/npx -y @opengsd\/gsd-core@\S+[^\r\n]*/g) || []]);
-        agrees('resolved installs', fc.oneof(strings(['npx -y --package=@opengsd/gsd-core@', ' -- gsd-core', 'latest', '@"$TAG"', ' ', '\n', '\t', 'x', '  --'], 8),
-          chain(['npx -y --package=@opengsd/gsd-core@', 'latest', ' -- gsd-core'], ['', ' ', '\t'])),
-        (s) => [update.robustInstalls(s), (s.match(/npx -y --package=@opengsd\/gsd-core@\S+ -- gsd-core/g) || []).length]);
-        const tagged = 'npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core';
-        agrees('tagged installs', strings([tagged, 'npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-cor', ' ', 'x', '\n'], 6),
-          (s) => [update.countOf(s, tagged), (s.match(/npx -y --package=@opengsd\/gsd-core@"\$TAG" -- gsd-core/g) || []).length]);
+        const tagged = 'npm install "@opengsd/gsd-core@$TAG"';
+        agrees('tagged installs', strings([tagged, 'npm install "@opengsd/gsd-core@$TA', ' ', 'x', '\n'], 6),
+          (s) => [update.countOf(s, tagged), (s.match(/npm install "@opengsd\/gsd-core@\$TAG"/g) || []).length]);
       });
 
       test('property: the update-workflow clause walks agree with the patterns they replaced', () => {

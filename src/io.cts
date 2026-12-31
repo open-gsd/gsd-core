@@ -493,6 +493,8 @@ const ERROR_REASON = Object.freeze({
   REVIEW_SCOPE_APPEND_REFUSED: 'review_scope_append_refused',
   // review-scope append (#4863): the checks passed but REVIEWS.md could not be written back.
   REVIEW_SCOPE_WRITE_FAILED: 'review_scope_write_failed',
+  // The verb belongs to the other launcher (#7875, ADR-7874 D7).
+  WRONG_LAUNCHER: 'wrong_launcher',
   // generic
   USAGE: 'usage',
   UNKNOWN: 'unknown',
@@ -611,6 +613,21 @@ function printableArg(value: string): string {
 }
 
 /**
+ * A whole message that can hold the text of another program or of a file. Its line breaks stay, and each
+ * line after the first is indented, so that such text cannot pass as a message of its own. A control or
+ * invisible character (a lone carriage return too) is shown escaped. Quotes and backslashes stay.
+ * For one value (a path, an id), use `printableArg`.
+ */
+function printableMessage(message: string): string {
+  return message
+    .split(/\r?\n/)
+    .map((line) => line
+      .replace(/\p{Cc}/gu, (char) => JSON.stringify(char).slice(1, -1))
+      .replace(INVISIBLE_OR_BIDI_RE, escapeInvisible))
+    .join('\n  ');
+}
+
+/**
  * Map an ERROR_REASON wire value onto a declared outcome name (#3912,
  * ADR-3889 §4). Closed over the 27-member enum: every reason gets an
  * explicit entry below, so a 28th member added without a mapping falls
@@ -634,6 +651,7 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.SDK_MISSING_ARG]: 'USAGE',
   [ERROR_REASON.GRAPHIFY_INVALID_QUERY]: 'USAGE',
   [ERROR_REASON.USAGE]: 'USAGE',
+  [ERROR_REASON.WRONG_LAUNCHER]: 'USAGE',
   [ERROR_REASON.PHASE_ID_COLLISION]: 'USAGE',
   [ERROR_REASON.AMBIGUOUS_PHASE_OWNER]: 'USAGE',
   [ERROR_REASON.PHASE_NAMING_NOT_CUSTOM]: 'USAGE',
@@ -731,13 +749,20 @@ function writeUsageRefusal(write: (s: string) => void, text: string): void {
   write(getJsonErrorMode() ? formatJsonErrorEnvelope(ERROR_REASON.USAGE, text) : text);
 }
 
-function error(message: string, reason: ErrorReasonValue = ERROR_REASON.UNKNOWN, extra?: Record<string, unknown>): never {
+function error(
+  message: string,
+  reason: ErrorReasonValue = ERROR_REASON.UNKNOWN,
+  extra?: Record<string, unknown>,
+  exitStatus?: number,
+): never {
   if (getJsonErrorMode()) {
     const payload = JSON.stringify({ ok: false, reason, message, ...(extra || {}) }) + '\n';
     writeAllSync(2, payload);
   } else {
     writeAllSync(2, 'Error: ' + message + '\n');
   }
+  // A refusal with a status of its own has it in each contract version (WRONG_LAUNCHER exits 2).
+  if (exitStatus !== undefined) throw new ExitError(exitStatus);
   // #3912 (ADR-3889 §4): the declaration is version-gated HERE, not inside
   // projectOutcome — registered names are version-invariant there, so
   // routing every reason through it unconditionally would change v1 exit
@@ -769,6 +794,7 @@ export = {
   writeUsageRefusal,
   formatDiagnosticToken,
   printableArg,
+  printableMessage,
   INVISIBLE_OR_BIDI_RE,
   escapeInvisible,
   captureStdoutSyncWrites,

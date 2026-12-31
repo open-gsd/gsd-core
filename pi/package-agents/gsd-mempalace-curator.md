@@ -18,19 +18,17 @@ If the prompt contains a `<required_reading>` block, you MUST use the `Read` too
 - The completed phase artifacts: `UAT.md`, `SUMMARY.md`, and any `extract-learnings` output.
 </inputs>
 
-@__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
-
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash
 : "${GSD_WS?}"
-echo "enabled: $(gsd_run query config-get mempalace.enabled --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "memory_mode: $(gsd_run query config-get mempalace.memory_mode --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "wing: $(gsd_run query config-get mempalace.wing --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "diary_journal: $(gsd_run query config-get mempalace.diary_journal --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "cross_project_tunnels: $(gsd_run query config-get mempalace.cross_project_tunnels --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "mirror_kg: $(gsd_run query config-get mempalace.mirror_kg --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "project_code: $(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "enabled: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.enabled --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "memory_mode: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.memory_mode --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "wing: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.wing --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "diary_journal: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.diary_journal --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "cross_project_tunnels: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.cross_project_tunnels --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "mirror_kg: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.mirror_kg --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+echo "project_code: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
 ```
 
 ## Gate

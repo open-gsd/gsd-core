@@ -48,6 +48,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { realClock } from './clock.cjs';
+import { platformEnsureDir, platformWriteInPlaceSync } from './shell-command-projection.cjs';
 import { excludeFromGit } from './git-info-exclude.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module
@@ -141,7 +142,7 @@ function readClaim(ctx: ProjectContext): MilestoneClaim | null {
 function writeClaim(ctx: ProjectContext, claim: MilestoneClaim): void {
   ensureClaimDir(ctx);
   const lockPath = milestoneLockPath(ctx);
-  fs.writeFileSync(lockPath, JSON.stringify(claim, null, 2) + '\n');
+  platformWriteInPlaceSync(lockPath, JSON.stringify(claim, null, 2) + '\n');
   // #5551: the claim is per-machine state, never project content. Keep it out
   // of `git status` (the ship preflight refuses a dirty tree). Every write, not
   // only the first, so a claim file that predates this fix is covered too; the
@@ -154,7 +155,7 @@ function writeClaim(ctx: ProjectContext, claim: MilestoneClaim): void {
 // the claim write must not throw if it is somehow missing.
 function ensureClaimDir(ctx: ProjectContext): void {
   try {
-    fs.mkdirSync(path.dirname(milestoneLockPath(ctx)), { recursive: true });
+    platformEnsureDir(path.dirname(milestoneLockPath(ctx)));
   } catch {
     /* best-effort — see writeClaim callers' advisory posture */
   }

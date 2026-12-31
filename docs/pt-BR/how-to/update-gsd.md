@@ -2,7 +2,7 @@
 
 Atualize uma instalação existente do GSD Core para a versão mais recente, visualize o changelog antes de confirmar e recupere personalizações locais que a atualização sobrescreveria.
 
-**O que você precisa:** O mesmo ambiente de execução para o qual o GSD está instalado. O comando de atualização re-executa o instalador internamente, portanto requer Node.js e npx disponíveis (mesmos requisitos da instalação original).
+**O que você precisa:** O mesmo ambiente de execução para o qual o GSD está instalado. O comando de atualização obtém o novo pacote com o npm e executa o instalador dele, portanto requer Node.js e npm disponíveis.
 
 ---
 
@@ -21,7 +21,7 @@ O GSD irá:
 3. Buscar o changelog e exibir o que mudou entre sua versão instalada e a mais recente.
 4. Solicitar confirmação antes de alterar qualquer coisa.
 5. Fazer backup de quaisquer arquivos adicionados pelo usuário encontrados dentro de diretórios gerenciados pelo GSD para `gsd-user-files-backup/`.
-6. Executar o instalador (`npx @opengsd/gsd-core@latest --<runtime> --<scope>`).
+6. Obter o pacote com `npm install` em uma nova pasta temporária, fora do seu projeto, e executar o instalador dele no projeto (`install.js --<runtime> --<scope>`).
 7. Limpar o cache de verificação de atualização para que o indicador na barra de status seja redefinido.
 8. Informar se arquivos GSD modificados localmente foram copiados para `gsd-local-patches/`.
 

@@ -25,9 +25,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { createTempProject, createTempGitProject, cleanup } = require('../helpers.cjs');
-const { GIT_TIMEOUT_MS } = require('./timeouts.cjs');
+const { gitOrThrow } = require('./git-fixture.cjs');
 
 const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 
@@ -133,12 +132,14 @@ function put(dir, rel, content) {
   fs.writeFileSync(p, content);
 }
 
-/** Run git in `dir` with a fixed identity, no signing, and a bounded timeout. */
+/**
+ * Run git in `dir` with a fixed identity and no signing. No bound of its own: these calls build a repository, and the
+ * bound of a plumbing read fails them on a loaded host.
+ */
 function git(dir, ...args) {
-  return execFileSync(
-    'git',
+  return gitOrThrow(
     ['-c', 'user.name=gate-control', '-c', 'user.email=gate-control@example.invalid', '-c', 'commit.gpgsign=false', ...args],
-    { cwd: dir, encoding: 'utf-8', stdio: 'pipe', timeout: GIT_TIMEOUT_MS, windowsHide: true },
+    { cwd: dir },
   );
 }
 

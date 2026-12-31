@@ -17,12 +17,19 @@ const {
   runGsdToolsCaptured,
   createTempProject,
   createTempGitProject,
+  createTempDir,
   cleanup,
   withIsolatedProcessState,
   homeSandboxEnv,
 } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
+
+// A home folder of its own, never the project: `gsd_run` keeps the files of a home below a temp
+// folder out of the temp exception (#7875).
+let home;
+beforeEach(() => { home = createTempDir('gsd-home-'); });
+afterEach(() => { cleanup(home); });
 
 const {
   PROFILING_QUESTIONS,
@@ -123,7 +130,7 @@ describe('write-profile command', () => {
     const analysisPath = path.join(tmpDir, 'analysis.json');
     fs.writeFileSync(analysisPath, JSON.stringify(analysis));
 
-    const result = runGsdTools(['write-profile', '--input', analysisPath, '--raw'], tmpDir, isolatedEnv({ home: tmpDir }));
+    const result = runGsdTools(['write-profile', '--input', analysisPath, '--raw'], tmpDir, isolatedEnv({ home }));
     assert.ok(result.success, `Failed: ${result.error}`);
     const out = JSON.parse(result.output);
     assert.ok(out.profile_path, 'should return profile_path');
@@ -164,7 +171,7 @@ describe('write-profile command', () => {
     // Clear ambient runtime vars so the test is hermetic regardless of the
     // developer's shell (a stray GSD_RUNTIME/CLAUDE_CONFIG_DIR would redirect it).
     const result = runGsdTools(['write-profile', '--input', analysisPath, '--raw'], tmpDir,
-      isolatedEnv({ home: tmpDir, claudeConfigDir: '', override: { GSD_RUNTIME: '', CODEX_HOME: '' } }));
+      isolatedEnv({ home, claudeConfigDir: '', override: { GSD_RUNTIME: '', CODEX_HOME: '' } }));
     assert.ok(result.success, `Failed: ${result.error}`);
     const out = JSON.parse(result.output);
     // os.homedir() returns HOME verbatim, so assert on the suffix to stay
@@ -222,7 +229,7 @@ describe('write-profile command', () => {
       const result = runGsdTools(
         ['write-profile', '--input', analysisPath, '--raw'],
         tmpDir,
-        homeSandboxEnv(tmpDir)
+        homeSandboxEnv(home)
       );
       assert.ok(result.success, `Failed: ${result.error}`);
       return JSON.parse(result.output);
@@ -262,7 +269,7 @@ describe('write-profile command', () => {
     function writeProfile(flag, target) {
       const analysisPath = path.join(tmpDir, 'analysis.json');
       fs.writeFileSync(analysisPath, JSON.stringify(analysis));
-      return runGsdTools(['write-profile', '--input', analysisPath, flag, target, '--raw'], tmpDir, isolatedEnv({ home: tmpDir }));
+      return runGsdTools(['write-profile', '--input', analysisPath, flag, target, '--raw'], tmpDir, isolatedEnv({ home }));
     }
 
     test('writes the profile at an absolute path and at a project-relative path', () => {
@@ -284,7 +291,7 @@ describe('write-profile command', () => {
       const result = runGsdTools(
         ['write-profile', '--input', analysisPath, '--profile-path', path.join(tmpDir, 'workflow.md'), '--output', typed, '--raw'],
         tmpDir,
-        isolatedEnv({ home: tmpDir }),
+        isolatedEnv({ home }),
       );
       assert.ok(result.success, `Failed: ${result.error}`);
       assert.ok(fs.existsSync(typed));
@@ -300,10 +307,12 @@ describe('write-profile command', () => {
         ['write-profile', '--input', analysisPath, '--profile-path', '--json'],
       ]) {
         const before = fs.readdirSync(tmpDir).sort();
-        const result = runGsdTools(argv, tmpDir, isolatedEnv({ home: tmpDir }));
+        const result = runGsdTools(argv, tmpDir, isolatedEnv({ home }));
         assert.ok(!result.success, `${argv.join(' ')} must fail`);
         assert.ok(result.error.includes('--profile-path'), `error names the flag: ${result.error}`);
         assert.deepStrictEqual(fs.readdirSync(tmpDir).sort(), before, `${argv.join(' ')} wrote a file`);
+        // A dropped flag writes the profile at its default path, below the home of this test.
+        assert.ok(!fs.existsSync(path.join(home, '.claude', 'gsd-core', 'USER-PROFILE.md')), `${argv.join(' ')} wrote the default profile`);
       }
     });
 
@@ -440,7 +449,7 @@ describe('generate-dev-preferences command', () => {
     const result = runGsdTools(
       ['generate-dev-preferences', '--analysis', analysisPath, '--raw'],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
     assert.ok(result.success, `Failed: ${result.error}`);
     const out = JSON.parse(result.output);
@@ -484,7 +493,7 @@ describe('generate-dev-preferences command', () => {
     const result = runGsdTools(
       ['generate-dev-preferences', '--analysis', analysisPath, '--output', path.join(skillDir, fileName), '--raw'],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
     assert.ok(result.success, `Failed: ${result.error}`);
     return marker;
@@ -506,7 +515,7 @@ describe('generate-dev-preferences command', () => {
     const result = runGsdToolsCaptured(
       ['generate-dev-preferences', '--analysis', analysisPath, '--output', outputPath, '--raw'],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
 
     assert.equal(result.exitCode, 0, result.stderr);

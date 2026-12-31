@@ -805,6 +805,8 @@ function kimiAgentsKind(destSubpath: string, prefix: string, configDir: string, 
         (content: string) => content,
         false,
         agentCtx,
+        undefined,
+        true, // the staged tree gets the runtime rewrites next, which name the launchers (#7875)
       );
       const subagents: Array<{ path: string; content: string }> = [];
       if (installFs().existsSync(stagedAgents)) {

@@ -1095,7 +1095,7 @@ test('overlaysDoNotContaminateEachOther', (t) => {
 
 // The installer's generic content rewrite substitutes the bare runtime name
 // as a `.{runtime}` path-segment token wherever a `.claude`-prefixed token
-// (e.g. `${_GSD_RUNTIME_ROOT}/.claude/...`) appears in emitted content —
+// (e.g. `${_gsd_rt}/.claude/...`) appears in emitted content —
 // verified empirically (real spawned installs, not this checkout's own
 // claim). This is NOT derivable from RUNTIME_META: RUNTIME_META's own
 // `globalSuffix` for windsurf is `.codeium/windsurf`, not `.windsurf` — a
@@ -1110,14 +1110,10 @@ const RUNTIME_PATH_REWRITE_TOKEN = {
 };
 
 test('rewritesRuntimePathTokensInEmittedFragment', (t) => {
-  const editedStep = ORIGINAL_STEP_CONTENT + FRAGMENT_SENTINEL + '\n';
+  // The fixture line carries the claude-specific token that the rewrite must replace.
+  const editedStep = ORIGINAL_STEP_CONTENT + FRAGMENT_SENTINEL + '\n"${_gsd_rt}/.claude/gsd-core/bin"\n';
   const overlay = buildOverlayRepo({ [PILOT_STEP_REL_POSIX]: editedStep });
   t.after(() => cleanup(overlay));
-
-  assert.ok(
-    ORIGINAL_STEP_CONTENT.includes('${_GSD_RUNTIME_ROOT}/.claude/'),
-    'sanity: partial-wave.md must still carry the unrewritten claude-specific token this test checks was replaced',
-  );
 
   const claudeInstall = installOverlay(overlay, 'claude');
   t.after(() => cleanup(claudeInstall.root));
@@ -1141,7 +1137,7 @@ test('rewritesRuntimePathTokensInEmittedFragment', (t) => {
         'proves per-runtime emission actually ran (epic #1671 Phase 4), not a uniform copy',
     );
     assert.equal(
-      emitted.includes('${_GSD_RUNTIME_ROOT}/.claude/'),
+      emitted.includes('${_gsd_rt}/.claude/'),
       false,
       `${runtime}: emitted fragment must not retain the unrewritten claude-specific token form`,
     );

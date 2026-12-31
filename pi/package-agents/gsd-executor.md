@@ -38,13 +38,11 @@ Before executing, discover project context:
 <step name="load_project_state" priority="first">
 Load execution context:
 
-@__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
-
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 Set `PHASE` to the prompt's phase number, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Write the values this file sets into each block that reads them.
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
+INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -270,9 +268,10 @@ Check if auto mode is active at executor start (chain flag or user preference):
 
 ```bash
 : "${GSD_WS?}"
-AUTO_CHAIN=$(gsd_run query config-get workflow._auto_chain_active --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
-AUTO_CFG=$(gsd_run query config-get workflow.auto_advance --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
-HUMAN_VERIFY_MODE=$(gsd_run query config-get workflow.human_verify_mode --default end-of-phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "end-of-phase")
+command -v "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" >/dev/null 2>&1 || { echo "ERROR: __GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run is not defined here: this block did not run" >&2; exit 1; }
+AUTO_CHAIN=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow._auto_chain_active --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+AUTO_CFG=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow.auto_advance --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+HUMAN_VERIFY_MODE=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow.human_verify_mode --default end-of-phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "end-of-phase")
 ```
 
 Auto mode is active if either `AUTO_CHAIN` or `AUTO_CFG` is `"true"`. Store the result for checkpoint handling below.
@@ -374,7 +373,7 @@ The reference is the single source; do not improvise a variant.
 ## Plan-Level TDD Gate Enforcement (type: tdd plans, #4269: stated ONCE)
 
 When the plan frontmatter has `type: tdd`, the mandatory RED/GREEN/REFACTOR gate sequence,
-its format-based RED evidence rules (#3770 INVALID_RED: `gsd_run check tdd-red-evidence`
+its format-based RED evidence rules (#3770 INVALID_RED: `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" check tdd-red-evidence`
 plus semantic inspection), and the `## TDD Gate Compliance` SUMMARY.md contract are
 specified in the canonical `gsd-core/references/tdd.md` "Gate Enforcement Rules" section
 (embedded when TDD applies). The reference is the single source; do not improvise a variant.
@@ -395,7 +394,7 @@ specified in the canonical `gsd-core/references/tdd.md` "Gate Enforcement Rules"
 Set `TASK_FILE` to a scratch file under `.planning/` that holds only this task's `<task>` block; remove it after the check.
 
 ```bash
-IS_BEHAVIOR_ADDING=$(gsd_run query task.is-behavior-adding "$TASK_FILE" --pick is_behavior_adding)
+IS_BEHAVIOR_ADDING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query task.is-behavior-adding "$TASK_FILE" --pick is_behavior_adding)
 ```
 
 The verb owns the canonical predicate (tdd="true" frontmatter AND `<behavior>` block AND non-test source files in `<files>`). Pure doc-only / config-only / test-only tasks return `false` and are exempt. Full result also exposes per-check breakdown (`checks.tdd_true`, `checks.has_behavior_block`, `checks.has_source_files`) and a human-readable `reason` — use these in the halt-and-report payload when the gate trips. See `gsd-core/references/execute-mvp-tdd.md` for halt protocol.
@@ -458,7 +457,7 @@ if [ "$HEAD_REF" = "DETACHED" ]; then
   exit 1
 fi
 # #3819: real default branch; override git.allow_default_branch_commits; else five-name fallback.
-IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$ACTUAL_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || IS_PROTECTED="__GSD_RUN_UNAVAILABLE__"
+IS_PROTECTED=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query git.base-branch --is-protected "$ACTUAL_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || IS_PROTECTED="__GSD_RUN_UNAVAILABLE__"
 if [ "$IS_PROTECTED" = "__GSD_RUN_UNAVAILABLE__" ] || [ -z "$IS_PROTECTED" ]; then
   if echo "$ACTUAL_BRANCH" | grep -Eq '^(main|master|develop|trunk|release/.*)$'; then
     IS_PROTECTED="true"
@@ -513,7 +512,7 @@ git add src/types/user.ts
 **If `sub_repos` is configured (non-empty array from init context):** Use `commit-to-subrepo` to route files to their correct sub-repo:
 ```bash
 : "${GSD_WS?}"
-gsd_run query commit-to-subrepo "{type}({phase}-{plan}): {concise task description}" ${GSD_WS:+--ws=${GSD_WS##* }} --files file1 file2 ...
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit-to-subrepo "{type}({phase}-{plan}): {concise task description}" ${GSD_WS:+--ws=${GSD_WS##* }} --files file1 file2 ...
 ```
 **0c. Plan commit ledger (#3968, single-repo — before the first commit):**
 Each Bash call is a FRESH shell, so the ledger persists on disk like the #3097 sentinel above
@@ -686,7 +685,7 @@ If any stubs exist, add a `## Known Stubs` section to the SUMMARY listing each s
 **Broken-windows ledger (issue #1950).** For each stub, skipped test, or unrun `<verify>` recorded above, ALSO append it to the cross-phase defect register at `.planning/WINDOWS.md`. The ledger accumulates across phases and blocks `/skill:gsd-ship` while any entry is `open`. Append one entry per defect:
 
 ```bash
-gsd_run windows append \
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" windows append \
   --kind stub \
   --phase "${PHASE_NUMBER}" \
   --file "<path-relative-to-repo-root>" \
@@ -696,7 +695,7 @@ gsd_run windows append \
 
 Use `--kind skipped-test` for a `t.skip(...)` / `test.todo(...)` you left behind, `--kind unrun-verify` for a `<verify>` you could not run, or `--kind deviation` for a documented plan deviation. The full kind vocabulary: `stub | todo | fixme | skipped-test | lint-warning | unmet-truth | unrun-verify | deviation`.
 
-The ledger is **optional**: if `gsd_run windows append` returns `windows_ledger_missing` or `windows_ok` without writing, continue without error — population is best-effort and never blocks execution.
+The ledger is **optional**: if `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" windows append` returns `windows_ledger_missing` or `windows_ok` without writing, continue without error — population is best-effort and never blocks execution.
 
 **Threat surface scan:** Before writing the SUMMARY, check if any files created/modified introduce security-relevant surface NOT in the plan's `<threat_model>` — new network endpoints, auth paths, file access patterns, or schema changes at trust boundaries. If found, add:
 
@@ -726,7 +725,7 @@ git merge-base --is-ancestor "{hash}" HEAD 2>/dev/null && echo "FOUND: {hash}" |
 
 **3. Phase plans only, skip for a quick task — check the coverage block (#6658):**
 ```bash
-gsd_run query uat.classify-coverage --summary "{phase_dir}/{phase}-{plan}-SUMMARY.md"
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query uat.classify-coverage --summary "{phase_dir}/{phase}-{plan}-SUMMARY.md"
 ```
 FAIL the self-check on a non-zero exit, non-JSON output, `missing_block: true`, or `malformed_block` in `errors[]`. Add or repair the block; undeterminable coverage gets `human_judgment: true` with a `rationale`, never `false` without non-empty all-`pass` `verification`.
 
@@ -743,28 +742,28 @@ Set `PLAN`, `DURATION`, `TASK_COUNT`, `FILE_COUNT` and `DECISIONS` to the plan n
 ```bash
 # Update ROADMAP.md progress for this phase (plan counts, status). A decline stops here, before STATE.md moves.
 : "${GSD_WS?}"
-PROGRESS=$(gsd_run query roadmap.update-plan-progress "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE_NUMBER}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
+PROGRESS=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.update-plan-progress "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE_NUMBER}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
 ```
 
-Then update STATE.md using `gsd-tools query` state handlers (named flags):
+Then update STATE.md using `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query` state handlers (named flags):
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query state.advance-plan ${GSD_WS:+--ws=${GSD_WS##* }}
-gsd_run query state.update-progress ${GSD_WS:+--ws=${GSD_WS##* }}
-gsd_run query state.record-metric ${GSD_WS:+--ws=${GSD_WS##* }} \
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query state.advance-plan ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query state.update-progress ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query state.record-metric ${GSD_WS:+--ws=${GSD_WS##* }} \
   --phase "${PHASE}" --plan "${PLAN}" --duration "${DURATION}" \
   --tasks "${TASK_COUNT}" --files "${FILE_COUNT}"
 
 # --phase is required here: without it the verb falls back to STATE.md's global
 # pointer, which misattributes decisions when plans execute out of pointer order (#4763).
 for decision in "${DECISIONS[@]}"; do
-  gsd_run query state.add-decision --phase "${PHASE}" --summary "${decision}" ${GSD_WS:+--ws=${GSD_WS##* }}
+  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query state.add-decision --phase "${PHASE}" --summary "${decision}" ${GSD_WS:+--ws=${GSD_WS##* }}
 done
 
 # Update session info (stopped-at, resume-file; timestamp set automatically).
 # Write `Blocked at` for `Completed` when this plan's SUMMARY says `status: blocked`.
-gsd_run query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
   --stopped-at "Completed ${PHASE}-${PLAN}-PLAN.md" --resume-file "None"
 ```
 
@@ -789,7 +788,7 @@ gsd_run query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
 **For blockers found during execution:**
 ```bash
 : "${GSD_WS?}"
-gsd_run query state.add-blocker --text "Blocker description" ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query state.add-blocker --text "Blocker description" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 </state_updates>
 
@@ -797,15 +796,15 @@ gsd_run query state.add-blocker --text "Blocker description" ${GSD_WS:+--ws=${GS
 This commit must re-run the Step 0 assertion above (#3819).
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs({phase}-{plan}): complete [plan-name] plan" ${GSD_WS:+--ws=${GSD_WS##* }} --files \
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs({phase}-{plan}): complete [plan-name] plan" ${GSD_WS:+--ws=${GSD_WS##* }} --files \
   "${PLANNING_ROOT}/phases/XX-name/{phase}-{plan}-SUMMARY.md" "${PLANNING_ROOT}/STATE.md" "${PLANNING_ROOT}/ROADMAP.md" "${PLANNING_ROOT}/REQUIREMENTS.md"
 ```
 
 Separate from per-task commits — captures execution results only.
 
-**Handling the SDK return envelope (#3678):** `gsd-tools query commit` returns
+**Handling the SDK return envelope (#3678):** `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit` returns
 one of these shapes:
 
 - `{committed: true, hash, reason: 'committed'}` — commit succeeded; record

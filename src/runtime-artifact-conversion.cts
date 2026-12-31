@@ -41,6 +41,7 @@ import frontmatterModule = require('./frontmatter.cjs');
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { escapeRegex as escapeRegExp } from './pattern.cjs';
 import { stampInstalledContent } from './args-terminator.cjs';
+import { nameInstalledLaunchers } from './launcher-text.cjs';
 import { scanFencedBlocks } from './markdown-sectionizer.cjs';
 import { formatCommandsInText, formatGsdSlash, rewriteCommandForms } from './runtime-slash.cjs';
 // #2870: install-scope.cts is a leaf-tier sibling (imports only
@@ -914,7 +915,7 @@ function buildPiLoopSkillBody(skillName: string, loop: PiLoopSkill, commandBody:
     '**Finish.** For a terminal return, or a stop the user chose, commit as the session manager does: stage only the files the fix touched, write the commit message ("fix: " and a one-line description) to a file with your write tool, and run ' +
     '`git diff --cached --quiet || git commit -F <message file>`; never place text derived from the user, the debug file or a role return inside a shell-quoted string. ' +
     'Then commit the session file with `gsd_run query commit`: `"docs(debug): resolve <slug> session" --files {debug_dir}/resolved/<slug>.md` when the debugger archived it, ' +
-    'otherwise (Plan fix, Manual fix, `--diagnose`, abandoned) `"docs(debug): checkpoint <slug> session" --files {debug_dir}/<slug>.md`, in the same bash call as the section 0 preamble so `gsd_run` is defined. ' +
+    'otherwise (Plan fix, Manual fix, `--diagnose`, abandoned) `"docs(debug): checkpoint <slug> session" --files {debug_dir}/<slug>.md`. ' +
     'Then print the compact summary: Session, Root Cause, Fix, Cycles, TDD, Specialist review: none, Prevention, and for a stop `Status: ABANDONED`. ' +
     '**Specialist skill review is not run on Pi:** the specialist skills the session manager invokes are Claude skills with no Pi counterpart.\n\n' +
     `Never run ${role}'s investigation yourself and never perform the debugger's steps inline: this session only classifies returns, asks, and dispatches.\n\n` +
@@ -2504,9 +2505,9 @@ function filterRuntimeNotesForTarget(content: string, targetRuntime: string): st
 /**
  * #4779: the two Claude-only forms the `~/.claude` path rewrite leaves behind in OpenCode content.
  *   - `.claude/skills/` (project-skills locator): OpenCode's native project path is `.opencode/skills/`.
- *   - `--claude --local` (the runtime launcher's reinstall hint): the command an OpenCode user ran
- *     is `--opencode --global`.
- * Both are exact literals so the ordered multi-runtime fallback chain (`${_GSD_RUNTIME_ROOT}/.claude/
+ *   - `--claude --local` (a reinstall hint): the command an OpenCode user ran is
+ *     `--opencode --global`.
+ * Both are exact literals so the ordered multi-runtime fallback chain (`${_gsd_rt}/.claude/
  * gsd-core/bin`, `.codex/gsd-core/bin`, `${CLAUDE_CONFIG_DIR:-…}`) is untouched. The locator must not
  * follow a word character or `-` (`my.claude/skills/` is not the locator). Unlike the sibling
  * `replaceRelativePathReference` (Kilo), `/` and `.` may precede it: `./.claude/skills/x` and
@@ -4221,20 +4222,17 @@ let shellDefaultMasks = 0;
 /**
  * #4377: shield `${VAR:-default}` shell defaults from a RELATIVE path prefix.
  *
- * The runtime launcher snippet probes for gsd-tools through a chain of shell
- * defaults -- `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/...`, one per
- * runtime. Those are shell word expansions, not markdown `@` includes, and
- * they are the one place where substituting a project-relative prefix makes
+ * A shipped shell line can name a configuration folder through a shell default,
+ * `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/...`. Such a default is a shell word
+ * expansion, not a markdown `@` include, and
+ * it is the one place where substituting a project-relative prefix makes
  * things WORSE rather than better: `$HOME/.claude` resolves the same from
  * anywhere, while a bare `.claude` resolves against whatever directory the
  * shell happens to be sitting in. Trading an include that points at the wrong
  * checkout for a path that points at nothing is not a fix.
  *
  * The issue asked for project-relative INCLUDES, and this keeps the change to
- * exactly that. The launcher already handles the multi-worktree case on its
- * own, and better -- it probes `$(git rev-parse --show-toplevel)/.claude/...`
- * first, so it finds the current worktree's copy long before it reaches these
- * defaults.
+ * exactly that.
  *
  * The mask token is `@@GSD4377:<n>@@`. It has to survive every substitution in
  * the rewrite body untouched, so it deliberately contains no `.claude`, no
@@ -4302,13 +4300,13 @@ function _applyRuntimeRewrites(content, runtime, pathPrefix, isGlobal = false, a
   // #4377: with a project-relative prefix, run the whole substitution body
   // with `${VAR:-default}` shell defaults masked out, so the launcher shim
   // keeps its absolute fallbacks. A no-op for the absolute (default) prefix.
-  if (isRelativePathPrefix(pathPrefix)) {
-    return withShellDefaultsPreserved(
+  const rewritten = isRelativePathPrefix(pathPrefix)
+    ? withShellDefaultsPreserved(
       content,
       (masked) => _applyRuntimeRewritesInner(masked, runtime, pathPrefix, isGlobal, attribution),
-    );
-  }
-  return _applyRuntimeRewritesInner(content, runtime, pathPrefix, isGlobal, attribution);
+    )
+    : _applyRuntimeRewritesInner(content, runtime, pathPrefix, isGlobal, attribution);
+  return nameInstalledLaunchers(rewritten, runtime, pathPrefix, isGlobal); // #7875
 }
 
 /**
@@ -4696,7 +4694,7 @@ function convertOpencodeFamilyCommand(source: string, runtime: string, pathPrefi
   const convert = hostBehaviorsFor(runtime).frontmatterDialect === 'kilo'
     ? convertClaudeToKiloFrontmatter
     : convertClaudeToOpencodeFrontmatter;
-  return shieldEmittedPrefix(content, pathPrefix, (shielded) => convert(shielded));
+  return nameInstalledLaunchers(shieldEmittedPrefix(content, pathPrefix, (shielded) => convert(shielded)), runtime, pathPrefix);
 }
 
 /**
@@ -4908,7 +4906,7 @@ function applyAgentPathRewrites(content: string, runtime: string, pathPrefix: st
   // prefix (skills/commands via _applyRuntimeRewrites, the gsd-core spec tree
   // via copyWithPathReplacement, and here). All three carry the same guard:
   // with a project-relative prefix, `${VAR:-default}` shell defaults are
-  // masked out so the runtime launcher keeps its absolute fallbacks. A no-op
+  // masked out so that a shell fallback keeps its absolute path. A no-op
   // for the absolute prefix. See withShellDefaultsPreserved for why.
   if (isRelativePathPrefix(pathPrefix)) {
     return withShellDefaultsPreserved(
