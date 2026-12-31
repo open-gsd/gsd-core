@@ -3274,7 +3274,8 @@ User-facing entry point: `/gsd-graphify` (see [Command Reference](COMMANDS.md#gs
 node gsd-tools.cjs quick-batch create --file <path> [--base-revision <sha>] [--options <json>]
 
 # Apply item updates, record the head revision. --updates-file names a file below .planning/
-# that holds the updates. --record-head takes HEAD from the checkout.
+# that holds the updates. --record-head takes HEAD from the checkout. An update entry holds quickId,
+# dependsOn, plannedFiles, dispatchedWorktree, dispatchedBranch and dispatchedBase. Other fields are refused.
 node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]
 
 # Resume a batch. The revision to check (--current-base-revision, or HEAD with --run) must be the

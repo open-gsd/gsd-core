@@ -730,6 +730,9 @@ const UPDATE_FIELDS = [
   ['dispatchedBase', 'dispatched_base'],
 ] as const;
 
+/** Every field that an update entry can hold. */
+const UPDATE_KEYS: readonly string[] = ['quickId', ...UPDATE_FIELDS.map(([from]) => from)];
+
 function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatchManifest> {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, reason: `BATCH.json for batch ${batchId} is not a JSON object` };
@@ -1171,6 +1174,14 @@ function updateBatchItems(
         const item = byId.get(update.quickId);
         if (!item) {
           return { ok: false, reason: `batch ${batchId} has no item ${update.quickId}` };
+        }
+        // #7888: a field that the verb does not know is refused, never dropped.
+        const unknown = Object.keys(update).find((key) => !UPDATE_KEYS.includes(key));
+        if (unknown !== undefined) {
+          return {
+            ok: false,
+            reason: `update of item ${update.quickId} has an unknown field ${JSON.stringify(unknown)}. Known fields: ${UPDATE_KEYS.join(', ')}.`,
+          };
         }
         // A value that the loader refuses is not written: the batch could not be loaded again.
         for (const [from, field] of UPDATE_FIELDS) {
