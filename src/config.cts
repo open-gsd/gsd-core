@@ -625,7 +625,29 @@ function planNewProjectConfig(
     }
   }
   leaveOutHiddenCommands(config, ctx, explicit);
+  writeChosenCommandNulls(config, explicit);
   return { config, defaultsRewrite, keysLeft };
+}
+
+/**
+ * #7948: a chosen null turns a command setting off. The checked choices leave a null out, so a default or the root
+ * config of a workstream would set the command again. Each one is written back as null.
+ */
+function writeChosenCommandNulls(config: Record<string, unknown>, explicit: Record<string, unknown>): void {
+  for (const [name, value] of heldCommandSettings(explicit)) {
+    if (value !== null) continue;
+    const sections = name.split('.');
+    const field = sections.pop()!;
+    let current = config;
+    for (const section of sections) {
+      const next = current[section];
+      // A section is copied, so no source layer is changed.
+      const copy = isPlainObject(next) ? { ...next } : {};
+      current[section] = copy;
+      current = copy;
+    }
+    current[field] = null;
+  }
 }
 
 /** The command settings that `section` holds, by name; a literal dotted key names no setting here. */
