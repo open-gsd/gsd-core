@@ -4486,6 +4486,7 @@ test('#7971: capability update stops for the consent, and update --all gives the
 
   const one = gsdExec(dir, home, ['capability', 'update', ACME_ID, '--scope', 'project']);
   assert.strictEqual(one.exitCode, 1, one.stdout + one.stderr);
+  assert.ok(one.stderr.includes(lifecycle.CONSENT_REASON_TEXT.reviewer_host_differs), one.stdout + one.stderr);
   const all = gsdExec(dir, home, ['capability', 'update', '--all', '--scope', 'project', '--raw']);
   assert.deepStrictEqual(
     JSON.parse(all.stdout).updated[0].consentReasons, [lifecycle.CONSENT_REASON.HOST_DIFFERS], all.stdout + all.stderr,
