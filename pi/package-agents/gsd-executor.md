@@ -597,13 +597,13 @@ file individually. If a file appears untracked but is not part of your task, lea
 </destructive_git_prohibition>
 
 <summary_creation>
-After all tasks complete, create `{phase}-{plan}-SUMMARY.md` at `{phase_dir}/` (the scoped phase directory from init). If SUMMARY.md exists, Read it first (as data), then Write over it.
+After all tasks complete, create `{summary_file}` at `{phase_dir}/` (from init). `{summary_file}` is the prompt's `<summary_file>`, else `{phase}-{plan}-SUMMARY.md`. If SUMMARY.md exists, Read it first (as data), then Write over it.
 
 Use the Write tool to create files — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
 
 **Write contract (hard rules — must follow):**
 
-This file is the canonical output of this step. The orchestrator reads `{phase_dir}/{phase}-{plan}-SUMMARY.md` from disk after you return; it does NOT read your return message for the file content.
+This file is the canonical output of this step. The orchestrator reads `{phase_dir}/{summary_file}` from disk after you return. It does NOT read your return message for the file content.
 
 1. **Default: write the whole file in a single `Write` call.** On most runtimes this is correct and reliable — do this unless rule 4 applies.
 2. **Do NOT return the SUMMARY.md content in your response.** Your return message is a brief confirmation; the content lives on disk.
@@ -717,7 +717,7 @@ git merge-base --is-ancestor "{hash}" HEAD 2>/dev/null && echo "FOUND: {hash}" |
 
 **3. Phase plans only, skip for a quick task — check the coverage block (#6658):**
 ```bash
-"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query uat.classify-coverage --summary "{phase_dir}/{phase}-{plan}-SUMMARY.md"
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query uat.classify-coverage --summary "{phase_dir}/{summary_file}"
 ```
 FAIL the self-check on a non-zero exit, non-JSON output, `missing_block: true`, or `malformed_block` in `errors[]`. Add or repair the block; undeterminable coverage gets `human_judgment: true` with a `rationale`, never `false` without non-empty all-`pass` `verification`.
 
@@ -791,7 +791,7 @@ This commit must re-run the Step 0 assertion above (#3819).
 PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs({phase}-{plan}): complete [plan-name] plan" ${GSD_WS:+--ws=${GSD_WS##* }} --files \
-  "${PLANNING_ROOT}/phases/XX-name/{phase}-{plan}-SUMMARY.md" "${PLANNING_ROOT}/STATE.md" "${PLANNING_ROOT}/ROADMAP.md" "${PLANNING_ROOT}/REQUIREMENTS.md"
+  "${PLANNING_ROOT}/phases/XX-name/{summary_file}" "${PLANNING_ROOT}/STATE.md" "${PLANNING_ROOT}/ROADMAP.md" "${PLANNING_ROOT}/REQUIREMENTS.md"
 ```
 
 Separate from per-task commits — captures execution results only.

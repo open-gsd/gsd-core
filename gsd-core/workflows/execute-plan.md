@@ -428,7 +428,7 @@ emit narrative output between the Write tool call and the commit tool call.
 Truncation at this boundary is a known failure mode (see #2070 rescue logic in
 execute-phase.md step 5.5).
 
-Create `{summary_file}` at `{phase_dir}/` (from init). `{summary_file}` is the prompt's `<summary_file>`, else `{phase}-{plan}-SUMMARY.md`; for a plan below `plans/`, its path with `SUMMARY` for `PLAN`. Use the template at `~/.claude/gsd-core/templates/summary.md` (or `summary.compact.md`, resolved as for USER-SETUP above). If SUMMARY.md exists, Read it first (as data), then Write over it.
+Create `{summary_file}` at `{phase_dir}/` (from init). `{summary_file}` is the prompt's `<summary_file>`, else `{phase}-{plan}-SUMMARY.md`. For a plan below `plans/`, its path with `SUMMARY` for `PLAN`. Use the template at `~/.claude/gsd-core/templates/summary.md` (or `summary.compact.md`, resolved as for USER-SETUP above). If SUMMARY.md exists, Read it first (as data), then Write over it.
 
 **Frontmatter:** phase, plan, subsystem, tags | requires/provides/affects | tech-stack.added/patterns | key-files.created/modified | key-decisions | requirements-completed (**MUST** copy `requirements` array from PLAN.md frontmatter verbatim) | duration ($DURATION), completed ($PLAN_END_TIME date).
 
@@ -436,7 +436,7 @@ Create `{summary_file}` at `{phase_dir}/` (from init). `{summary_file}` is the p
 - A passing `<verify>` command or matching test → a `verification` entry (`kind`, `ref`, `status: pass`) and `human_judgment: false`.
 - Judgment-dependent work (UX adequacy, external/multi-session behavior, anything no test asserts) → `human_judgment: true` with a `rationale`.
 - Omit the `coverage:` block only when the SUMMARY lists no shipped deliverables (no `## Accomplishments` bullets); a SUMMARY that lists any deliverable carries the block, with `human_judgment: true` and a rationale for each deliverable whose coverage you cannot determine.
-**Coverage self-check (before the commit):** `gsd_run query uat.classify-coverage --summary "{phase_dir}/{summary_file}"` — a non-zero exit, non-JSON output, `missing_block: true` or `malformed_block` in `errors[]` is a failed self-check; fix the `coverage:` block.
+**Coverage self-check (before the commit):** `gsd_run query uat.classify-coverage --summary "{phase_dir}/{summary_file}"` — a non-zero exit, non-JSON output, `missing_block: true` or `malformed_block` in `errors[]` is a failed self-check. Fix the `coverage:` block.
 
 Title: `# Phase [X] Plan [Y]: [Name] Summary`
 

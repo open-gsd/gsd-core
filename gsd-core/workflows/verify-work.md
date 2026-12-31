@@ -110,7 +110,7 @@ GATE_RESULT=$(gsd_run check "${hook_check_query}" "${PHASE_DIR}" --raw) && CHECK
 GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null || echo "false")
 ```
 
-A `predicate` gate runs the block below (`PHASE_REQ_IDS` comes from `init.execute-phase`; empty when null). `{random}` is new letters and digits on each call:
+A `predicate` gate runs the block below (`PHASE_REQ_IDS` comes from `init.execute-phase` and is empty when null). `{random}` is new letters and digits on each call:
 
 ```bash
 : "${GSD_WS?}"

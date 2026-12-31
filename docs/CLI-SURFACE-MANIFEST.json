@@ -812,11 +812,7 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "needs": [
-        [
-          "run"
-        ]
-      ],
+      "needs": [],
       "workstreamScoped": true,
       "interleavedPositionals": true
     },

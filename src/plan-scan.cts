@@ -12,7 +12,7 @@ import { join } from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtils = require('./core-utils.cjs');
 const { countMatchedSummaries, findUnsummarizedPlans, extractCanonicalPlanId } = coreUtils;
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: the id rule of a plan has one owner
 import planDocumentMod = require('./plan-document.cjs');
 const { planIdFromFile } = planDocumentMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports

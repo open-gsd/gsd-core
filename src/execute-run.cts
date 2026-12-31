@@ -45,7 +45,7 @@ import { resolveProjectContext, type ProjectContext } from './project-context.cj
 
 const { ERROR_REASON } = io;
 const { planningDir } = planningWorkspace;
-const { findUnsummarizedPlans, extractCanonicalPlanId } = coreUtils;
+const { findUnsummarizedPlans } = coreUtils;
 
 type Reason = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 type Result<T> = { ok: true; value: T } | { ok: false; reason: Reason; message: string };

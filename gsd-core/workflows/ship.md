@@ -200,7 +200,7 @@ SECURITY_FILE=$(ls "${PHASE_DIR}"/*-SECURITY.md 2>/dev/null | head -1)
      GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_DIR}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
      ```
 
-     (The single `"${PHASE_DIR}"` argument is `verify-work.md`'s `verify:pre` form. No capability declares a `check.query` gate at `ship:pre` today; this arm completes the contract.)
+     (The single `"${PHASE_DIR}"` argument is `verify-work.md`'s `verify:pre` form. No capability declares a `check.query` gate at `ship:pre` today. This arm completes the contract.)
 
      For a `predicate` gate (ADR-2008), pass `hook.check.predicate` as **one argv element** (`{random}` is new letters and digits):
 ```bash
