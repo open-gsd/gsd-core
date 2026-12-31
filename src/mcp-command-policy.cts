@@ -255,18 +255,26 @@ function stringsOf(value: unknown, depth = 1): string[] {
 }
 
 /**
- * Refuses a value of a text setting of the `git.` section that starts with "-", also after blanks: GSD gives these
- * values to git as arguments, and no branch name or template starts so.
+ * Refuses a value of a text setting of the `git.` section that holds a control character, or that starts with "-" after
+ * blanks: GSD gives these values to git as arguments, and no branch name or template is so.
  */
-function refuseLeadingDash(name: string, values: string[]): void {
-  if (name.startsWith('git.') && values.some((value) => value.trimStart().startsWith('-'))) {
-    refuse(`A value of "${name}" must not start with "-".`);
-  }
+function refuseUnsafeGitText(name: string, values: string[]): void {
+  if (!name.startsWith('git.')) return;
+  // eslint-disable-next-line no-control-regex -- #7948: the control characters are what is refused
+  if (values.some((value) => /[\x00-\x1f\x7f]/.test(value))) refuse(`A value of "${name}" must not hold a control character.`);
+  if (values.some((value) => value.trimStart().startsWith('-'))) refuse(`A value of "${name}" must not start with "-".`);
+}
+
+/** The strings that `config-set` can store for `value`: a JSON list or object is stored parsed, another text as it is. */
+function storedStrings(value: string): string[] {
+  const parsed = parsedJson(value);
+  const list = /^[[{]/.test(value) && parsed !== undefined;
+  return list ? stringsOf(parsed) : [value, ...stringsOf(parsed)];
 }
 
 /**
  * The strings that the choices give a setting that is not a text one, each with the name of the setting. The strings
- * of a text one go through `refuseLeadingDash`.
+ * of a text one go through `refuseUnsafeGitText`.
  */
 function choicePaths(choices: object, at = '', depth = 1): Array<[string, string]> {
   if (depth > MAX_SETTING_DEPTH) refuse(TOO_DEEP);
@@ -275,7 +283,7 @@ function choicePaths(choices: object, at = '', depth = 1): Array<[string, string
     // A command setting is refused as one, by `commandSettingRefusal`.
     if (isCommandConfigKey(name)) return [];
     if (isTextSetting(name)) {
-      refuseLeadingDash(name, stringsOf(value, depth));
+      refuseUnsafeGitText(name, stringsOf(value, depth));
       return [];
     }
     if (isObject(value)) return choicePaths(value, name, depth + 1);
@@ -304,7 +312,7 @@ function settingValues(args: string[], key: string): SettingValues {
     const [, name, value] = args;
     if (value === undefined || isCommandConfigKey(name)) return { paths: [] };
     if (isTextSetting(name)) {
-      refuseLeadingDash(name, [value, ...stringsOf(parsedJson(value))]);
+      refuseUnsafeGitText(name, storedStrings(value));
       return { text: 2, paths: [] };
     }
     return { paths: stringsOf(parsedJson(value)).map((item): [string, string] => [name, item]) };
