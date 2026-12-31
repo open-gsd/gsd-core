@@ -492,20 +492,32 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     assert.deepEqual([out.committed, out.plan_commit, out.plan_in_commit], [false, before, false]);
   });
 
-  // git still tracks these names, and takes none of them through the link.
-  for (const where of ['outside', 'inside']) {
-    test(`plan_in_commit: a tracked .planning that was moved ${where} the project and linked is left out`, { skip: noLinks }, (t) => {
+  // A link at each part of the path. git still tracks the name, and the call takes nothing through the link.
+  const taskPlan = '.planning/quick/261021-abc/261021-abc-PLAN.md';
+  const linkAt = { '.planning': '.planning', quick: '.planning/quick', 'the task folder': '.planning/quick/261021-abc', 'the plan': taskPlan };
+  const linkRows = Object.entries(linkAt).flatMap(([label, part]) => [
+    ...['outside', 'inside'].flatMap((where) => ['unchanged', 'changed'].map((state) => ({ label, part, where, state }))),
+    { label, part, where: 'nowhere', state: 'gone' },
+  ]);
+  for (const { label, part, where, state } of linkRows) {
+    test(`plan_in_commit: a link at ${label} that leads ${where}, the plan ${state}: left out`, { skip: noLinks }, (t) => {
       const project = gateFixture(t);
-      commitPlanFile(project);
-      const parent = where === 'outside' ? createTempDir('gsd-planning-') : project.root;
-      if (where === 'outside') t.after(() => cleanup(parent));
-      const target = path.join(parent, 'planning-kept');
-      fs.cpSync(project.planning, target, { recursive: true });
-      cleanup(project.planning);
-      fs.symlinkSync(target, project.planning, 'dir');
-      fs.appendFileSync(path.join(project.root, PLAN), 'changed\n');
-      // Held by HEAD still: the call makes no commit, so no deletion of the name either.
-      notHeld(project);
+      writeFile(project, taskPlan);
+      gitIn(project, ['add', taskPlan]);
+      gitIn(project, ['commit', '-q', '-m', 'docs(261021-abc): create phase plan']);
+      const parent = where === 'inside' ? project.root : createTempDir('gsd-linked-');
+      if (where !== 'inside') t.after(() => cleanup(parent));
+      const target = path.join(parent, 'linked-to');
+      const from = path.join(project.root, part);
+      const isFile = part === taskPlan;
+      if (where !== 'nowhere') fs.cpSync(from, target, { recursive: true });
+      cleanup(from);
+      fs.symlinkSync(target, from, isFile ? 'file' : 'dir');
+      if (state === 'changed') fs.appendFileSync(path.join(project.root, taskPlan), 'changed\n');
+      const before = headOf(project);
+      const out = ok(project, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', taskPlan]);
+      assert.deepEqual([out.committed, out.plan_commit, out.plan_parent, out.plan_in_commit, headOf(project)],
+        [false, before, '', false, before]);
     });
   }
 
