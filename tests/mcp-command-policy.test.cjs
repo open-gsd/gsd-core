@@ -294,6 +294,19 @@ describe('only declared commands start', () => {
   }
 });
 
+describe('--run, which loads the record of a workflow run, is refused (#7877)', () => {
+  const words = ['state', 'json'];
+  for (const [form, flag] of [['two words', ['--run', 'add-phase-0123456789abcdef']], ['=', ['--run=add-phase-0123456789abcdef']]]) {
+    for (const [position, tokens] of [['first', [...flag, ...words]], ['last', [...words, ...flag]]]) {
+      test(`${form}, ${position}`, () => {
+        assert.equal(refused(tokens).reason, '--run is not available from MCP.');
+      });
+    }
+  }
+
+  test('the same command without the flag resolves', () => { accepted(words); });
+});
+
 describe('the project root of a call', () => {
   for (const flag of ['--cwd', '--project-dir']) {
     for (const form of ['two words', '=']) {
