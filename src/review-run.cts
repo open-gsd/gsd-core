@@ -27,6 +27,7 @@ import { splitLines } from './text-lines.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { resolveEvaluationScope, type EvaluationScope } from './gate-evaluation-scope.cjs';
 import { resolveCodeReviewDepth } from './code-review-depth.cjs';
+import { assertWriteAllowed } from './write-target.cjs';
 import { resolveFallowBinary, normalizeFallowReport } from './fallow-runner.cjs';
 import * as history from './review-history.cjs';
 import { checkPhaseDirPath } from './review-scope.cjs';
@@ -679,9 +680,12 @@ function laneInputs(ctx: ProjectContext, id: string): LaneInputs | null {
   const { point } = run.config;
   // Before the folder of the lanes exists, so a configuration that cannot be read leaves none.
   const { depth } = resolveDepth(run, files);
+  // The caller names no place here, so the check of the call saw none. `TMPDIR` can name any folder.
+  const tmp = defaultTmp();
+  assertWriteAllowed('scratch', tmp, process.cwd());
   return {
     repoRoot: ctx.worktreeRoot || ctx.projectRoot,
-    runDir: fs.mkdtempSync(path.join(defaultTmp(), 'gsd-review-lanes-')),
+    runDir: fs.mkdtempSync(path.join(tmp, 'gsd-review-lanes-')),
     explicit: run.reviewers.join(','),
     depth,
     baseSha: base,

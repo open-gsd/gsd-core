@@ -286,5 +286,5 @@ The seventh review changed these limits.
 ## Amendment (2026-12-31): the run verbs as built (D2, D3, D7 point 6)
 
 - The module builds the path of `~/.gsd/runs/` itself. A caller does not name it, so the write places of D7 point 6 do not apply to it.
-- `review-lane dispatch-step --run` needs no `--run-dir`, because the verb makes its own folder in the temporary folder. `gsd_run` checks a `--run-dir` that the call names, as before.
+- `review-lane dispatch-step --run` needs no `--run-dir`, because the verb makes its own folder in the temporary folder. The verb checks that folder before it makes it, and `gsd_run` checks a `--run-dir` that the call names, as before.
 - With `--run`, the dispatcher replaces `@run:<key>` in each argument with the value of the run. It does this one time, and an argument stays one argument. An unknown key stops the call. Without `--run`, nothing is replaced.
