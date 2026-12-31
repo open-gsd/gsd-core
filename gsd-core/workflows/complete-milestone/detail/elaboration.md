@@ -261,7 +261,7 @@ AskUserQuestion with options: Squash merge (Recommended), Merge with history, De
 
 **Squash merge and Merge with history:**
 
-One block does both. Before you run it, set `MERGE_STYLE` in it: `squash` for Squash merge, `history` for Merge with history.
+One block does both. Before you run it, set `MERGE_STYLE` in it: `squash` for Squash merge, `history` for Merge with history. The block runs in its own shell. At its top, set `BRANCHING_STRATEGY`, `COMMIT_DOCS` and `BASE_BRANCH`, each in single quotes. Then copy there the lines of the block above that set `PHASE_BRANCHES` or `MILESTONE_BRANCH`.
 
 A stopped squash merge records no merge in git. After you commit a resolved conflict, run the block for the branches after that one only. Put only those names in `PHASE_BRANCHES`. When files were in the way, git merged nothing: run the block for that branch and the ones after it. A stopped merge with history can run the full block again.
 

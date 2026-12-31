@@ -63,6 +63,8 @@ Detect base branch for PRs and merges:
 BASE_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 [ -n "$BASE_BRANCH" ] || { echo "ERROR: git.base-branch gave no base branch." >&2; exit 1; }
 ```
+
+Each block runs in its own shell. Write `BASE_BRANCH`, in single quotes, into each block below that reads it.
 </step>
 
 <step name="preflight_checks">
