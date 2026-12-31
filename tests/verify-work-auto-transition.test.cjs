@@ -368,8 +368,15 @@ describe('verify-work.md — the regeneration arm is guarded on a phase that can
 describe('verify-phase-goal.md — the ROADMAP goal is loaded explicitly (#5118)', () => {
   const step = fs.readFileSync(SHARED_STEP, 'utf-8');
 
-  test('PHASE_GOAL is resolved by roadmap.get-phase --pick goal', () => {
-    assert.match(step, /PHASE_GOAL=\$\(gsd_run query roadmap\.get-phase "\$\{PHASE_NUMBER\}"[^\n]*--pick goal\)/);
+  test('PHASE_GOAL is the goal field of the roadmap.get-phase answer, and a failed query stops the block', () => {
+    assert.match(step, /ROADMAP_PHASE=\$\(gsd_run query roadmap\.get-phase "\$\{PHASE_NUMBER\}"[^\n]*\) \|\| exit$/m);
+    assert.match(step, /^PHASE_GOAL=\$\(printf '%s' "\$ROADMAP_PHASE" \| jq -r '\.goal \/\/ empty'\)$/m);
+    // #7876: the shipped capture line, run against a failing query.
+    const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+    const capture = span('gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'ROADMAP_PHASE=$(', 'ROADMAP_PHASE=$(');
+    const failed = runBash(capture, { stdout: '', rc: 7 }, { setE: false, preamble: ['PHASE_NUMBER=9', 'GSD_WS='], probe: 'echo PAST' });
+    assert.equal(failed.status, 7, failed.stderr);
+    assert.equal(failed.stdout, '');
   });
 
   test('the verifier prompt names {PHASE_GOAL}, not a goal the model must resolve', () => {
