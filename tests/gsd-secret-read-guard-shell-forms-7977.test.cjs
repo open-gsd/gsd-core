@@ -299,7 +299,13 @@ const ROUND8_WRITERS = USED.concat([
   ...['b="x ${a}nv"; cat ${b#x }', 'b=$(echo ${a}nv)', 'b=`echo ${a}nv`', 'b=( ${a}nv )', 'b=x=${a}nv', 'b="k=${a}nv"']
     .map((text) => [HOLD(text, 'cat $b')]),
 ].map(([list]) => `{ ${list}; } | bash`));
-const ROUND8_SUBSTITUTED = [`A=$(echo a b) ${INNER}`];
+const ROUND8_SUBSTITUTED = [`A=$(echo a b) ${INNER}`,
+  // Round 9: a quoted `=` with an opener, then a separator, then a closer.
+  `echo '=\${'; A="}" ${INNER}`,
+  `echo '=$('; A=")" ${INNER}`,
+  `echo '=$(' && A=")" ${INNER}`,
+  `grep '=\${' f; A=} ${INNER}`,
+  `awk '/=\${/'; B='}' ${INNER}`];
 
 // Round 8: the price of that rule.
 const ROUND8_PRICE = ['env A=$B make', 'env make A=$B', 'env echo a=$b'].map((text) => `{ echo 'cd .'; echo '${text}'; } | bash`);
@@ -323,6 +329,9 @@ const ALREADY_READ_ROWS = [
 
 // Commands that a developer writes and that name `.env` without a read of it.
 const USUAL = [
+  // The substitution is a part of a value or an argument, not the start of a command.
+  `x=$(echo a b; echo ${INNER})`,
+  `echo x=$(echo a b) ${INNER}`,
   // A writer between the two others certainly prints, so their texts do not join.
   "bash <(printf 'cat .'; echo zzz; printf env.md)",
   "{ printf 'cat .'; echo zzz; printf env; } | bash",
@@ -506,7 +515,10 @@ describe('#7977: a shell form that is not read with certainty', () => {
   });
 
   test('round 8: a text with a variable in a value or an argument takes away the line end', () => {
-    for (const command of ROUND8_PRICE) assertBashBlocked(command, UNREAD);
+    for (const command of ROUND8_PRICE) {
+      assertBashBlocked(command, UNREAD);
+      assertBashAllowed(command.replace('env', 'txt'));
+    }
   });
 
   test('writers, forms that are read in order keep the read refusal', () => {
