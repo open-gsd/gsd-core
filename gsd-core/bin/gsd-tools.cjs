@@ -2214,7 +2214,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // indefinitely on a TTY EOF the caller never sends.
       let stdinPaths = '';
       if (!process.stdin.isTTY) {
-        try { stdinPaths = fsx.readFileSync(0, 'utf8'); } catch { stdinPaths = ''; }
+        try { stdinPaths = fsx.readFileSync(0).toString('utf8'); } catch { stdinPaths = ''; }
       }
       const paths = stdinPaths.split('\n').map((s) => s.trim()).filter(Boolean);
 

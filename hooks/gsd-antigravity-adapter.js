@@ -215,7 +215,7 @@ function failureOutput(event, blocking, reason) {
 
 function readStdin() {
   try {
-    return fs.readFileSync(0, 'utf8');
+    return fs.readFileSync(0).toString('utf8');
   } catch {
     return '';
   }
