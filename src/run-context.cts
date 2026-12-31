@@ -224,6 +224,7 @@ function parseArguments(workflow: string, text: string): Result<Parsed> {
     return fail(ERROR_REASON.INVALID_ARGUMENT, `the arguments are longer than ${MAX_TEXT_BYTES} bytes`);
   }
   const tokens = tokenize(normalizeText(text));
+  const total = tokens.length;
   if (grammar.entryFlag !== undefined && tokens[0]?.plain === grammar.entryFlag) tokens.shift();
   const flags = readFlags(tokens, grammar);
   if (!flags.ok) return flags;
@@ -258,7 +259,10 @@ function parseArguments(workflow: string, text: string): Result<Parsed> {
         continue;
       }
     } else {
-      const joined = words.slice(at).map((w) => w.raw).join(' ').replace(/ {2,}/g, ' ').trim();
+      const rest = words.slice(at);
+      // A text that is one quoted span beside a flag or a phase loses that pair, as a quoted whole text does.
+      const alone = rest.length === 1 && total > 1 ? rest[0].plain : rest.map((w) => w.raw).join(' ');
+      const joined = alone.replace(/ {2,}/g, ' ').trim();
       at = words.length;
       if (joined !== '') {
         const checked = textValue(positional.usage, joined);

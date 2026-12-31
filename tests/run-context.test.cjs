@@ -71,7 +71,19 @@ describe('run context: the argument grammar (#7877)', () => {
     for (const text of ['--ws foo "new thing"', '"new thing --ws foo"', 'new thing --ws=foo', '"--ws" foo new thing']) {
       const got = parsed('add-phase', text);
       assert.equal(got.ws, 'foo', text);
-      assert.equal(got.values.description.replaceAll('"', ''), 'new thing', text);
+      assert.equal(got.values.description, 'new thing', text);
+    }
+  });
+
+  test('a quoted description beside a flag or a phase loses its one pair of quotes', () => {
+    for (const [workflow, text, expected] of [
+      ['add-phase', '"Support the users\'" --ws foo', "Support the users'"],
+      ['add-backlog', '--backlog "GraphQL API layer"', 'GraphQL API layer'],
+      ['insert-phase', '--insert 3 "Fix auth race condition"', 'Fix auth race condition'],
+      ['add-phase', '--ws foo say "hi"', 'say "hi"'],
+      ['add-phase', '"\'x\'"', "'x'"],
+    ]) {
+      assert.equal(parsed(workflow, text).values.description, expected, text);
     }
   });
 
