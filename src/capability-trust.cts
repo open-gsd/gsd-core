@@ -212,12 +212,10 @@ interface McpServerSurface {
  * MUST NOT throw is not required of the caller — `collectReviewerLaneSurfaces` treats any thrown
  * error or non-string/empty host as "could not resolve" and falls back to the marker. The object form
  * adds a `note` that the consent text shows below the destination, and `notUrl` for text that is not
- * a URL, which never gets the `[local]` tag (#7971). `keyDefault` is what the key gives a run when
- * the user sets nothing, or '' when a run then uses `defaultHost`. This module does not read a
- * configuration: with no answer it shows `defaultHost` and no URL.
+ * a URL, which never gets the `[local]` tag (#7971).
  */
-type ReviewerHostResolver = (hostConfigKey: string) =>
-  string | { host: string; keyDefault?: string; note?: string; noteCode?: string; notUrl?: boolean } | undefined;
+type ReviewerHostResolver =
+  (hostConfigKey: string) => string | { host: string; note?: string; noteCode?: string; notUrl?: boolean } | undefined;
 
 /**
  * ADR-2782 D5 (#2796): the reviewer-lane executable surface. A capability manifest carries AT MOST
@@ -255,9 +253,8 @@ interface ReviewerLaneSurface {
   hostNote?: string;
   /** #7971: the code of `hostNote`, so that a caller does not read its text. */
   hostNoteCode?: string;
-  /** #7971: the resolver answered for the invoke host, and its `keyDefault`. Excluded from the signature. */
-  hostAnswered?: boolean;
-  keyDefault?: string;
+  /** #7971: openai-http: each host that the manifest alone can give the run. Not in the signature. */
+  hostCandidates?: HostCandidate[];
   /** #7971: the declared entry of each config key that the lane names. Absent when there is none. */
   declaredConfig?: DeclaredConfig;
   /** #7971: openai-http: the path the run appends to the host. The signature has it in `residualInvoke`. */
@@ -265,7 +262,7 @@ interface ReviewerLaneSurface {
   /** #7971: the path of an `http-reachable` probe. The signature has `probe` in `residualLane`. */
   probePath?: string;
   /** #7971: the host of a probe that is not sent to the invoke host, as resolved for the text. */
-  probeDestination?: ShownHost & { hostConfigKey: string };
+  probeDestination?: ShownHost & { hostConfigKey: string; candidates?: HostCandidate[] };
   /** #7971: openai-http: the run asks the host for its models before the review request. */
   requestsModels?: boolean;
   /**
@@ -804,9 +801,41 @@ interface ShownHost {
   resolvedHost: string;
   hostNote?: string;
   hostNoteCode?: string;
-  hostAnswered?: boolean;
-  keyDefault?: string;
   isLocalDestination: boolean;
+}
+
+/** #7971: one host that the manifest gives for a host key, as declared. */
+interface HostCandidate {
+  value: string;
+  /** The `config` entry whose default holds it. Absent for `defaultHost`. */
+  entry?: string;
+}
+
+/**
+ * #7971: each host that the manifest alone can give a run for `key`: the default of the entry `key`,
+ * the text that the default of an entry above `key` holds at the rest of the path, and `defaultHost`.
+ * No rule of the configuration loader is applied here, so the list can hold a host that a run does
+ * not use.
+ */
+function collectHostCandidates(manifest: CapabilityManifest, key: string, defaultHost: string): HostCandidate[] {
+  return safeCollect<HostCandidate[]>(() => {
+    const found: HostCandidate[] = [];
+    const declared = manifest['config'] as Record<string, unknown> | null | undefined;
+    const names = key && typeof declared === 'object' && declared !== null
+      ? Object.keys(declared).filter((name) => name === key || key.startsWith(`${name}.`))
+      : [];
+    for (const entry of names.sort((a, b) => b.length - a.length)) {
+      let value: unknown = (declared?.[entry] as { default?: unknown } | null | undefined)?.default;
+      for (const part of key.slice(entry.length + 1).split('.').filter(() => entry !== key)) {
+        value = typeof value === 'object' && value !== null && Object.prototype.hasOwnProperty.call(value, part)
+          ? (value as Record<string, unknown>)[part]
+          : undefined;
+      }
+      if (typeof value === 'string' && value) found.push({ value, entry });
+    }
+    if (defaultHost) found.push({ value: defaultHost });
+    return found;
+  }, []);
 }
 
 /** #7971: the shown form of the host that `key` names, for the invoke and for a separate probe. */
@@ -822,13 +851,10 @@ function showHost(key: string, resolveHost?: ReviewerHostResolver): ShownHost {
   const resolvedHost = typeof resolved === 'string' && resolved ? resolved : UNRESOLVED_HOST_MARKER;
   const hostNote = asString(detail?.note);
   const hostNoteCode = asString(detail?.noteCode);
-  const keyDefault = asString(detail?.keyDefault);
   return {
     resolvedHost,
     ...(hostNote ? { hostNote } : {}),
     ...(hostNoteCode ? { hostNoteCode } : {}),
-    ...(answer === undefined ? {} : { hostAnswered: true }),
-    ...(keyDefault ? { keyDefault } : {}),
     isLocalDestination:
       resolvedHost !== UNRESOLVED_HOST_MARKER && detail?.notUrl !== true && isLocalHostValue(resolvedHost),
   };
@@ -836,19 +862,55 @@ function showHost(key: string, resolveHost?: ReviewerHostResolver): ShownHost {
 
 /**
  * #7971: one request of a probe or of model discovery, with the URL that the run builds. These
- * requests carry no plan data. `defaultHost` is the fallback of an `openai-http` lane, or ''.
+ * requests carry no plan data.
  */
-function requestLine(label: string, path: string, resolvedHost: string, defaultHost: string): string {
+function requestLine(label: string, path: string, resolvedHost: string): string {
   if (!laneMod.isRequestPath(path)) return `        ${label} path (the run refuses it): ${renderExactText(path)}`;
-  const unresolved = resolvedHost === UNRESOLVED_HOST_MARKER;
-  const host = unresolved ? defaultHost : resolvedHost;
-  if (!host) return `        ${label} (no plan data): GET ${UNRESOLVED_HOST_MARKER}${renderExactText(path)}`;
-  const url = laneMod.requestUrl(laneMod.normalizeHost(host), path);
+  if (resolvedHost === UNRESOLVED_HOST_MARKER) {
+    return `        ${label} (no plan data): GET ${UNRESOLVED_HOST_MARKER}${renderExactText(path)}`;
+  }
+  const url = laneMod.requestUrl(laneMod.normalizeHost(resolvedHost), path);
   if (url === null) return REFUSED_HOST_LINE;
-  return `        ${label}${unresolved ? ' with the fallback' : ''} (no plan data): GET ${renderExactText(url)}`;
+  return `        ${label} (no plan data): GET ${renderExactText(url)}`;
 }
 
-const REFUSED_HOST_LINE = '        the run refuses this lane: the host must be an http or https URL with the host of the request URL';
+const REFUSED_HOST_REASON = 'the host must be an http or https URL with the host of the request URL';
+const REFUSED_HOST_LINE = `        the run refuses this lane: ${REFUSED_HOST_REASON}`;
+
+/**
+ * #7971: the lines of the possible destinations of one host key, each with the URL of each request.
+ * `requests` holds a label and a path for each. The text does not say which destination a run uses.
+ */
+function possibleDestinationLines(
+  candidates: HostCandidate[],
+  requests: ReadonlyArray<readonly [string, string]>,
+  noteRemovedUserInfo: (host: string) => void,
+  lines: string[],
+): void {
+  const listed = new Set<string>();
+  for (const { value, entry } of candidates) {
+    const host = laneMod.normalizeHost(value) || value;
+    if (listed.has(host)) continue;
+    listed.add(host);
+    const unset = laneMod.configString(value) === null;
+    const local = !unset && laneMod.requestUrl(host, '/') !== null && isLocalHostValue(host);
+    const from = entry === undefined ? 'defaultHost' : `default of ${renderValueForPrompt(entry)}`;
+    lines.push(`        possible destination when no value is set: ${renderExactText(host)} (${from})${local ? ' [local]' : ''}`);
+    noteRemovedUserInfo(value);
+    if (unset) continue;
+    const urls = requests
+      .filter(([, path]) => laneMod.isRequestPath(path))
+      .map(([label, path]) => [label, laneMod.requestUrl(host, path)] as const);
+    if (urls.some(([, url]) => url === null)) {
+      lines.push(`          a run with this host refuses the lane: ${REFUSED_HOST_REASON}`);
+      continue;
+    }
+    for (const [label, url] of urls) {
+      const text = renderExactText(url as string);
+      lines.push(label === 'request URL' ? `          ${label}: ${text}` : `          ${label} (no plan data): GET ${text}`);
+    }
+  }
+}
 
 /**
  * Collect the reviewer-lane executable-surface class (ADR-2782 D5, #2796): 0 or 1 entries, since a
@@ -977,6 +1039,8 @@ function collectReviewerLaneSurfaces(
     const isLocalDestination = invokeHost?.isLocalDestination === true;
     const probeHostKey = laneMod.separateProbeHostKey(rec);
     const declaredConfig = collectDeclaredConfig(manifest, laneConfigKeys(rec));
+    const hostCandidates = hasHttpShape ? collectHostCandidates(manifest, hostConfigKey, defaultHost) : [];
+    const probeCandidates = probeHostKey ? collectHostCandidates(manifest, probeHostKey, '') : [];
 
     const surface: ReviewerLaneSurface = {
       slug,
@@ -988,13 +1052,18 @@ function collectReviewerLaneSurfaces(
       resolvedHost,
       ...(hostNote ? { hostNote } : {}),
       ...(invokeHost?.hostNoteCode ? { hostNoteCode: invokeHost.hostNoteCode } : {}),
-      ...(invokeHost?.hostAnswered ? { hostAnswered: true } : {}),
-      ...(invokeHost?.keyDefault ? { keyDefault: invokeHost.keyDefault } : {}),
+      ...(hostCandidates.length > 0 ? { hostCandidates } : {}),
       ...(Object.keys(declaredConfig.config).length > 0 ? { declaredConfig } : {}),
       ...(hasHttpShape ? { requestPath: asString(invoke['path']) || laneMod.DEFAULT_REQUEST_PATH } : {}),
       ...(probeKind === 'http-reachable' ? { probePath: asString((probeRaw as Record<string, unknown>)['path']) } : {}),
       ...(probeHostKey
-        ? { probeDestination: { hostConfigKey: probeHostKey, ...showHost(probeHostKey, resolveHost) } }
+        ? {
+          probeDestination: {
+            hostConfigKey: probeHostKey,
+            ...showHost(probeHostKey, resolveHost),
+            ...(probeCandidates.length > 0 ? { candidates: probeCandidates } : {}),
+          },
+        }
         : {}),
       ...(hasHttpShape && invoke['modelDiscovery'] === 'first-from-models-endpoint' ? { requestsModels: true } : {}),
       isLocalDestination,
@@ -1177,25 +1246,66 @@ function laneConfigKeys(lane: Record<string, unknown>): unknown[] {
     : []));
 }
 
-/** True when one dotted name is a prefix of the other: `a` and `a.b`. */
-function isDottedPrefix(a: string, b: string): boolean {
-  return a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
+/** Dotted names as a tree of their parts. `at` marks the end of a name, with its position. */
+interface NameNode {
+  next: Map<string, NameNode>;
+  at?: number;
+}
+
+function nameTree(names: string[]): NameNode {
+  const root: NameNode = { next: new Map() };
+  names.forEach((name, at) => {
+    let node = root;
+    for (const part of name.split('.')) {
+      let child = node.next.get(part);
+      if (!child) node.next.set(part, child = { next: new Map() });
+      node = child;
+    }
+    node.at = at;
+  });
+  return root;
 }
 
 /**
- * The names of `declared` that `keys` holds or that overlap one of them, and each name that overlaps
- * a name already found, in the order of `declared`.
+ * A search in `declared` for the names that `keys` holds or that overlap one of them, and each name
+ * that overlaps a name already found, in the order of `declared`. These are the names at or below the
+ * shortest declared prefix of a key, or below the key when it has none.
  */
-function overlapClosure(declared: string[], keys: string[]): string[] {
-  const found = new Set<string>();
-  let search = keys;
-  while (search.length > 0) {
-    search = declared.filter(
-      (name) => !found.has(name) && search.some((key) => name === key || isDottedPrefix(name, key)),
-    );
-    for (const name of search) found.add(name);
-  }
-  return declared.filter((name) => found.has(name));
+function overlapSearch(declared: string[]): (keys: string[]) => string[] {
+  const root = nameTree(declared);
+  return (keys) => {
+    const found: number[] = [];
+    const seen = new Set<NameNode>();
+    for (const key of keys) {
+      let start: NameNode | undefined = root;
+      for (const part of key.split('.')) {
+        start = start.next.get(part);
+        if (!start || start.at !== undefined) break;
+      }
+      const todo = start ? [start] : [];
+      for (let node = todo.pop(); node; node = todo.pop()) {
+        if (seen.has(node)) continue;
+        seen.add(node);
+        if (node.at !== undefined) found.push(node.at);
+        for (const child of node.next.values()) todo.push(child);
+      }
+    }
+    return found.sort((a, b) => a - b).map((at) => declared[at] as string);
+  };
+}
+
+/** The names of `names` that are a dotted prefix of another one, or have one as a dotted prefix. */
+function overlappingNames(names: string[]): string[] {
+  const root = nameTree(names);
+  const overlaps = new Set<number>();
+  names.forEach((name, at) => {
+    let node: NameNode | undefined = root;
+    for (const part of name.split('.').slice(0, -1)) {
+      node = node?.next.get(part);
+      if (node?.at !== undefined) overlaps.add(node.at).add(at);
+    }
+  });
+  return names.filter((_, at) => overlaps.has(at));
 }
 
 /**
@@ -1211,9 +1321,9 @@ function collectDeclaredConfig(manifest: CapabilityManifest, names: unknown[]): 
     const config: Record<string, unknown> = {};
     if (typeof declared !== 'object' || declared === null) return { config };
     const keys = names.filter((n): n is string => typeof n === 'string' && n !== '');
-    const taken = overlapClosure(Object.keys(declared).filter((name) => name !== '__proto__'), keys);
+    const taken = overlapSearch(Object.keys(declared).filter((name) => name !== '__proto__'))(keys);
     for (const name of taken) config[name] = declared[name];
-    const order = taken.filter((name) => taken.some((other) => isDottedPrefix(name, other)));
+    const order = overlappingNames(taken);
     return order.length > 0 ? { config, order } : { config };
   }, { config: {} });
 }
@@ -1897,12 +2007,20 @@ function disclosureRows(disclosure: Disclosure): SurfaceRow[] {
   const activationKey = typeof activation?.activationKey === 'string' ? activation.activationKey : '';
   const has = (key: unknown): key is string =>
     typeof key === 'string' && !!activation && Object.prototype.hasOwnProperty.call(activation.config, key);
-  // The entries that have no line of their own, but overlap a key that the surface names.
+  // The entries that have no line of their own, but overlap a key that the surface names. Many
+  // surfaces name the same keys, so each set of keys is searched one time.
+  const overlapping = overlapSearch(Object.keys(activation?.config || {}));
+  const searched = new Map<string, string[]>();
   const related = (add: ReturnType<typeof adder>, keys: unknown[]): void => {
     const named = keys.filter((k): k is string => typeof k === 'string' && k !== '');
-    for (const name of overlapClosure(Object.keys(activation?.config || {}), named)) {
-      if (!named.includes(name)) add('related', declaredDefault(activation, name), { name });
+    const id = JSON.stringify(named);
+    let names = searched.get(id);
+    if (!names) {
+      const own = new Set(named);
+      names = overlapping(named).filter((name) => !own.has(name));
+      searched.set(id, names);
     }
+    for (const name of names) add('related', declaredDefault(activation, name), { name });
   };
   const others = (add: ReturnType<typeof adder>, fields: Record<string, unknown> | undefined, prefix = ''): void => {
     for (const [k, v] of Object.entries(fields || {})) add('other', v, { name: prefix + k });
@@ -2280,44 +2398,31 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
         const hostConfigKey = l.hostConfigKey ? renderValueForPrompt(l.hostConfigKey) : '(hostConfigKey?)';
         lines.push(`    - ${slug} -> [openai-http] ${hostConfigKey} => ${renderExactText(l.resolvedHost)}${localTag}`);
         if (l.hostNote) lines.push(`        ${renderValueForPrompt(l.hostNote)}`);
-        // #2483: the MANIFEST's own fallback host, which `resolveLanePlan` uses whenever the config
-        // key resolves to nothing (`configured ?? declaredDefault`). Without this line a lane whose
-        // key is unset renders as "(unresolved)" — which reads as "no destination" — while actually
-        // shipping the egress payload classes below to an address the manifest chose. That is the
-        // understating-the-disclosure failure the branch test one comment up already refuses.
-        // Escaped like every other rendered value (#3248): it is manifest-supplied by the same route.
-        // #7971: the one fallback of the lane. The resolver gives the default of the key, by the
-        // rules of a run. This module does not read a configuration.
-        const effective = l.keyDefault || l.defaultHost;
-        if (effective) {
-          const [label, from] = l.keyDefault
-            ? ['fallback destination', 'the default of the key']
-            : ['fallback destination declared by this capability', 'defaultHost'];
-          lines.push(`        ${label}: ${renderExactText(laneMod.normalizeHost(effective))} (${from})`);
-          noteRemovedUserInfo(effective);
-        }
-        // #7971: the URL the run sends to, built by the same function. With no answer from a
-        // resolver, a URL can be wrong, so none is shown.
+        // #2483: the hosts of the MANIFEST can receive the payload when the config key has no value.
+        // Without them a lane reads as "no destination" while it sends to an address of its own
+        // choosing. #7971: the text lists each one and does not say which one a run uses.
+        const candidates = l.hostCandidates || [];
+        const configured = l.resolvedHost !== UNRESOLVED_HOST_MARKER;
+        // #7971: the URL the run sends to, built by the same function.
         const path = l.requestPath || laneMod.DEFAULT_REQUEST_PATH;
-        const fallback = l.hostAnswered ? effective : '';
-        const url = (host: string): string | null => laneMod.requestUrl(laneMod.normalizeHost(host), path);
         if (!laneMod.isRequestPath(path)) {
           lines.push(`        request path (the run refuses it): ${renderExactText(path)}`);
-        } else if (l.resolvedHost === UNRESOLVED_HOST_MARKER && !fallback) {
-          lines.push(`        request path: ${renderExactText(path)}`);
-        } else if (l.resolvedHost !== UNRESOLVED_HOST_MARKER) {
-          const sent = url(l.resolvedHost);
+        } else if (configured) {
+          const sent = laneMod.requestUrl(laneMod.normalizeHost(l.resolvedHost), path);
           lines.push(sent === null ? REFUSED_HOST_LINE : `        request URL: ${renderExactText(sent)}`);
-        } else {
-          const sent = url(fallback);
-          lines.push(sent === null ? REFUSED_HOST_LINE : `        request URL with the fallback: ${renderExactText(sent)}`);
+        } else if (candidates.length === 0) {
+          lines.push(`        request path: ${renderExactText(path)}`);
         }
-        const others = [
-          ...(l.probePath === undefined ? [] : [requestLine('probe request', l.probePath, l.resolvedHost, fallback)]),
-          ...(l.requestsModels ? [requestLine('models request', '/v1/models', l.resolvedHost, fallback)] : []),
+        const requests: Array<readonly [string, string]> = [
+          ...(l.probePath === undefined ? [] : [['probe request', l.probePath] as const]),
+          ...(l.requestsModels ? [['models request', '/v1/models'] as const] : []),
         ];
-        // One refusal line says it for the lane.
-        lines.push(...others.filter((line) => !(line === REFUSED_HOST_LINE && lines.includes(line))));
+        const others = requests
+          .filter(([, p]) => configured || candidates.length === 0 || !laneMod.isRequestPath(p))
+          .map(([label, p]) => requestLine(label, p, l.resolvedHost));
+        // One refusal line says it for the configured host.
+        lines.push(...others.filter((line) => !(line === REFUSED_HOST_LINE && lines.includes(line, laneStart))));
+        possibleDestinationLines(candidates, [['request URL', path], ...requests], noteRemovedUserInfo, lines);
       } else {
         // Render the RAW declared args, not the string-filtered view. The raw
         // array is what the host receives and what the consent signature binds,
@@ -2331,8 +2436,12 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
           const localTag = probe.isLocalDestination ? ' [local]' : '';
           lines.push(`        probe host: ${renderValueForPrompt(probe.hostConfigKey)} => ${renderExactText(probe.resolvedHost)}${localTag}`);
           if (probe.hostNote) lines.push(`        ${renderValueForPrompt(probe.hostNote)}`);
-          lines.push(requestLine('probe request', l.probePath ?? '', probe.resolvedHost, probe.keyDefault ?? ''));
-          noteRemovedUserInfo(probe.keyDefault ?? '');
+          const probePath = l.probePath ?? '';
+          const candidates = probe.candidates || [];
+          if (probe.resolvedHost !== UNRESOLVED_HOST_MARKER || candidates.length === 0 || !laneMod.isRequestPath(probePath)) {
+            lines.push(requestLine('probe request', probePath, probe.resolvedHost));
+          }
+          possibleDestinationLines(candidates, [['probe request', probePath]], noteRemovedUserInfo, lines);
         }
       }
       if (l.handler) lines.push(`        handler: ${renderValueForPrompt(l.handler)}`);

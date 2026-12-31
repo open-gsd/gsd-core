@@ -968,47 +968,24 @@ function warnIfConsentSkipped(opts: LifecycleOptions, id: string): void {
  */
 function readConfiguredHost(opts: LifecycleOptions, key: string, manifest: Record<string, unknown>): string {
   if (!key) return '';
-  const { cfgLoader, ctx, stagedCapability } = stagedConfigContext(opts, manifest);
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const cfgLoader = require('./config-loader.cjs') as {
+    loadConfigResolved?: (
+      ctx: import('./project-context.cjs').ProjectContext,
+      options: { persist: boolean; stagedCapability: { id: unknown; config: unknown } },
+    ) => { config?: Record<string, unknown>; degraded?: boolean; reason?: string };
+  };
+  const root = projectRootMod.consentProjectRoot(opts.runtimeDir);
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6934 lazy like the config-loader require above: this module keeps its top-level imports to leaf modules
+  const { resolveProjectContext } = require('./project-context.cjs') as typeof import('./project-context.cjs');
+  const stagedCapability = { id: manifest['id'], config: manifest['config'] };
+  const ctx = resolveProjectContext(root, { explicit: root });
   const resolution = cfgLoader.loadConfigResolved?.(ctx, { persist: false, stagedCapability });
   // A `workstream_fallback` also reports `degraded`, and it reads the root file, as a run does.
   if (resolution?.degraded && resolution.reason !== 'workstream_fallback') {
     throw new Error(`the configuration cannot be read: ${resolution.reason}`);
   }
-  return configuredText(resolution?.config, key);
-}
-
-/**
- * #7971: what `key` gives a run with an empty user configuration, by the loader of a run, or '' when
- * a run reads it as unset.
- */
-function readDeclaredHost(opts: LifecycleOptions, key: string, manifest: Record<string, unknown>): string {
-  if (!key) return '';
-  const { cfgLoader, ctx, stagedCapability } = stagedConfigContext(opts, manifest);
-  return configuredText(cfgLoader.loadDeclaredDefaults?.(ctx, { stagedCapability }), key);
-}
-
-/** The loader and its input for the project of `opts`, with the staged capability. */
-function stagedConfigContext(opts: LifecycleOptions, manifest: Record<string, unknown>) {
-  type Context = import('./project-context.cjs').ProjectContext;
-  type Staged = { id: unknown; config: unknown };
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const cfgLoader = require('./config-loader.cjs') as {
-    loadConfigResolved?: (
-      ctx: Context,
-      options: { persist: boolean; stagedCapability: Staged },
-    ) => { config?: Record<string, unknown>; degraded?: boolean; reason?: string };
-    loadDeclaredDefaults?: (ctx: Context, options: { stagedCapability: Staged }) => Record<string, unknown>;
-  };
-  const root = projectRootMod.consentProjectRoot(opts.runtimeDir);
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6934 lazy like the config-loader require above: this module keeps its top-level imports to leaf modules
-  const { resolveProjectContext } = require('./project-context.cjs') as typeof import('./project-context.cjs');
-  const stagedCapability: Staged = { id: manifest['id'], config: manifest['config'] };
-  return { cfgLoader, ctx: resolveProjectContext(root, { explicit: root }), stagedCapability };
-}
-
-/** The text that a run reads for `key` in `config`, or '' when it is unset. */
-function configuredText(config: Record<string, unknown> | undefined, key: string): string {
-  let cur: unknown = config ?? {};
+  let cur: unknown = resolution?.config ?? {};
   for (const part of key.split('.')) {
     if (cur === null || typeof cur !== 'object') { cur = undefined; break; }
     cur = Object.prototype.hasOwnProperty.call(cur, part)
@@ -1033,7 +1010,7 @@ function normalizeReviewerHost(host: string): string {
 const HOST_NOTE_CODE = Object.freeze({ GLOBAL_INSTALL: 'global_install', USERINFO_REMOVED: 'userinfo_removed' });
 
 /** The answer of the host resolver for the consent text. */
-type HostAnswer = { host: string; keyDefault?: string; note?: string; noteCode?: string; notUrl?: boolean };
+type HostAnswer = { host: string; note?: string; noteCode?: string; notUrl?: boolean };
 
 /**
  * #7971: a configured host for the consent text, without a user name and password, which
@@ -1058,26 +1035,21 @@ function withoutUserInfo(configured: string): HostAnswer {
 /**
  * #7971: the reviewer host for the consent text. A project install shows the configured value of its
  * project; a key with no value shows the marker, and the declared fallback keeps its own line. A
- * global capability runs in many projects, so no value of one folder is shown. `keyDefault` is what
- * the key gives when the user sets nothing. It is '' in a project with no value for the key: a run
- * there uses `defaultHost`.
+ * global capability runs in many projects, so no value of one folder is shown.
  */
 function disclosureHostResolver(
   opts: LifecycleOptions,
-  manifest: Record<string, unknown>,
-  readHost: HostReader = hostReader(opts, manifest),
+  readHost: HostReader,
 ): (key: string) => HostAnswer {
   return (key) => {
     if (opts.scope === 'global') {
       return {
         host: '',
-        keyDefault: readDeclaredHost(opts, key, manifest),
         note: 'a global install: each project sets this host in its own configuration',
         noteCode: HOST_NOTE_CODE.GLOBAL_INSTALL,
       };
     }
-    const configured = readHost(key);
-    return { ...withoutUserInfo(configured), keyDefault: configured ? readDeclaredHost(opts, key, manifest) : '' };
+    return withoutUserInfo(readHost(key));
   };
 }
 
@@ -1358,7 +1330,7 @@ async function installCapability(spec: string, opts: LifecycleOptions): Promise<
       strictKnownRegistries,
       hostVersion,
       integrityPin: resolveIntegrityPin(opts.integrity, parsedPre),
-      resolveHost: disclosureHostResolver(opts, manifest, readHost),
+      resolveHost: disclosureHostResolver(opts, readHost),
     });
 
     if (!verdict.allowed) {
@@ -1572,7 +1544,7 @@ async function upgradeCapability(spec: string, opts: LifecycleOptions): Promise<
       strictKnownRegistries,
       hostVersion,
       integrityPin: resolveIntegrityPin(opts.integrity, parsedPre),
-      resolveHost: disclosureHostResolver(opts, newManifest, readHost),
+      resolveHost: disclosureHostResolver(opts, readHost),
     });
     if (!verdict.allowed) {
       return { status: 'blocked', disclosure: verdict.disclosure, blockReasons: verdict.blockReasons };
@@ -2203,8 +2175,6 @@ export = {
   CONSENT_REASON_TEXT,
   // #7971: the codes of a lane's `hostNoteCode`.
   HOST_NOTE_CODE,
-  // #7971: exported so that a test compares the shown host with the host of a run.
-  disclosureHostResolver,
   reconcileCapabilities,
   outdatedCapabilities,
   applyCapabilitySharedEdits,

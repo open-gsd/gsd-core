@@ -119,11 +119,12 @@ What is disclosed depends on how the lane is reached:
   and its updates show the host that the project configuration gives. This
   includes a key that only the new capability declares, and the default of that
   key. GSD does not show or store a user name and password. If GSD finds no value,
-  the text says that the host is unresolved. One line shows the fallback that a
-  run uses, and says where it comes from: the default of the key, or
-  `defaultHost`. The configuration loader of a run gives the default of the key. A
-  global install does not show a host of one folder,
-  because each project sets the host. The text also shows the full URL of the
+  the text says that the host is unresolved. A global install does not show a host
+  of one folder, because each project sets the host. In each case, the text also
+  lists each host that the manifest can give when no value is set: the default of
+  the key, a host that the default of a shorter name holds, and `defaultHost`.
+  Each one has its request URL. The text does not say which one a run uses, and a
+  run can use none of them. The text also shows the full URL of the
   request. A request path must start with one `/`, which no `/` or `\` can
   follow. The path `/` is permitted. The validator and the run refuse another
   path. The configured host must be an `http` or `https` URL, and the URL of each
@@ -271,13 +272,17 @@ not stop a task content resolver. It runs for each task that names its tracker.
 The same rule applies to each config key that a reviewer lane names. These keys
 are `hostConfigKey`, the `hostConfigKey` of its probe, `modelConfigKey`,
 `timeoutConfigKey`, `effortConfigKey`, `contextWindowConfigKey` and
-`promptBudgetKey`. The default of a host key is the fallback host, before
-`defaultHost`.
+`promptBudgetKey`.
 
 A lane can name a key that has no `config` entry in this manifest. Another
 capability can declare a default for that key. That default is not part of this
 consent. The summary marks such a host key with `not declared by this
 capability`.
+
+Another capability can also change a value of these keys with a name that
+overlaps a named key, not only with the same name. That change is not part of
+this consent. A global install can also run in folders that have other
+capabilities.
 
 Declared names can overlap, for example `a.run` and `a.run.sub`. The entry of one
 name then changes the value of the other. Thus the consent also covers each entry
