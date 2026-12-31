@@ -14708,7 +14708,10 @@ const BEFORE_COMMAND_RE = /^(?:then|if|elif|else|while|until|do|!|trap|-c|-i|\$\
 // Whether the substitution that `text` ends with is where a command starts: what it prints is run. The words before it
 // are read as written, and again with each quoted string covered.
 function startsCommand(text) {
-  const before = text.replace(/["']?(?:\$\(|`)$/, '').replace(CASE_PATTERN_RE, ';').replace(REDIRECT_WORD_RE, ' ');
+  const opened = text.replace(/["']?(?:\$\(|`)$/, '');
+  // `x=$(` is the value of an assignment and `a$(` a part of a word, so no command starts there.
+  if (!/(?:^|[ \t\n;&|({)])$/.test(opened)) return false;
+  const before = opened.replace(CASE_PATTERN_RE, ';').replace(REDIRECT_WORD_RE, ' ');
   return [before, before.replace(QUOTED_OR_ESCAPED_RE, '_')].some((read) => {
     const words = read.slice(Math.max(...[';', '&', '|', '\n', '(', '{'].map((c) => read.lastIndexOf(c))) + 1)
       .split(/[ \t]+/).filter(Boolean);
