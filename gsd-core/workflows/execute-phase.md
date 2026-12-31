@@ -383,7 +383,7 @@ Report:
 ```bash
 gsd_run query state.begin-phase --phase @run:phase --run {run}
 ```
-The verb finds the phase name and the plan count, and it fails when the phase is not found. It records the active phase and plan counts in STATE.md.
+The verb records the phase and its plan count in STATE.md. A phase that only ROADMAP.md has gets no count. It fails when the phase is in neither.
 </step>
 
 <step name="cross_ai_delegation">
