@@ -76,29 +76,35 @@ function backoffOnce() {
  * output and still ends with code 0 (#1008, #7888).
  *
  * Loops on short counts (advancing the offset) and retries EAGAIN/EINTR with a
- * brief backoff. Non-transient errors (e.g. EPIPE) propagate unchanged.
+ * brief backoff. A write of 0 bytes counts as the same stall, so that the loop
+ * cannot spin. Non-transient errors (e.g. EPIPE) propagate unchanged.
  */
 function writeAllSync(fd, data) {
     const buf = Buffer.from(data, 'utf8');
     let offset = 0;
     let retries = 0;
     while (offset < buf.length) {
+        let written = 0;
+        let stall;
         try {
-            const written = node_fs_1.default.writeSync(fd, buf, offset, buf.length - offset);
-            offset += written;
-            // The cap counts one stall: a write that made progress starts it again.
-            if (written > 0)
-                retries = 0;
+            written = node_fs_1.default.writeSync(fd, buf, offset, buf.length - offset);
         }
         catch (err) {
-            const code = err.code ?? '';
-            if (WRITE_RETRY_ERRNOS.has(code) && retries < WRITE_MAX_RETRIES) {
-                retries += 1;
-                backoffOnce();
-                continue;
-            }
-            throw err;
+            if (!WRITE_RETRY_ERRNOS.has(err.code ?? ''))
+                throw err;
+            stall = err;
         }
+        offset += written;
+        // The cap counts one stall: a write that made progress starts it again.
+        if (written > 0) {
+            retries = 0;
+            continue;
+        }
+        if (retries >= WRITE_MAX_RETRIES) {
+            throw stall ?? Object.assign(new Error(`EAGAIN: no byte was written to fd ${fd}`), { code: 'EAGAIN' });
+        }
+        retries += 1;
+        backoffOnce();
     }
 }
 /**
