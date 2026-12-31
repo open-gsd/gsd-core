@@ -26,8 +26,8 @@ flag to serial regardless of the config value.
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 ```bash
 : "${GSD_WS?}"
-CHUNKED_PARALLEL_CFG=$(gsd_run query config-get planning.chunked_parallel --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "config-get failed: chunked planning goes on serial." >&2; CHUNKED_QUERY_FAILED=1; }
-DISPATCH_CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "dispatch-capacity failed: chunked planning goes on serial." >&2; CHUNKED_QUERY_FAILED=1; }
+CHUNKED_PARALLEL_CFG=$(gsd_run query config-get planning.chunked_parallel --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "config-get failed: chunked planning goes on serial." >&2; CHUNKED_PARALLEL_CFG=unknown; }
+DISPATCH_CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "dispatch-capacity failed: chunked planning goes on serial." >&2; DISPATCH_CAPACITY=unknown; }
 CHUNKED_PARALLEL=false
 if [[ "$CHUNKED_PARALLEL_CFG" == "true" ]] && [[ "${DISPATCH_CAPACITY:-1}" -gt 1 ]] 2>/dev/null; then
   CHUNKED_PARALLEL=true

@@ -515,9 +515,12 @@ Write to: `{phase_dir}/{padded_phase}-SPEC.md`
 
 Set `requirement_count` to the number of requirements the SPEC.md holds; write it and the step 1 values into this block. Set `PHASE_NAME_FILE` to the path step 1 printed.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 PHASE_NAME=$(cat -- "${PHASE_NAME_FILE}") || exit 1
-gsd_run query commit "spec(phase-${phase_number}): add SPEC.md for ${PHASE_NAME} — ${requirement_count} requirements (#2213)" --files "${phase_dir}/${padded_phase}-SPEC.md" && rm -f -- "${PHASE_NAME_FILE}"
+gsd_run query commit "spec(phase-${phase_number}): add SPEC.md for ${PHASE_NAME} — ${requirement_count} requirements (#2213)" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${phase_dir}/${padded_phase}-SPEC.md" && rm -f -- "${PHASE_NAME_FILE}"
 ```
 
 If `commit_docs` is false the CLI returns `skipped`; SPEC.md is written, not committed.
