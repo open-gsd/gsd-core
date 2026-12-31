@@ -52,13 +52,13 @@ by `$ITEM_COUNT` rounds):
      SLUG=$(gsd_run query generate-slug " $(item_field "$quick_id" description)" --raw) || exit
      ITEM_DIR="${quick_dir}/${quick_id}-${SLUG}"
      PLAN_CONTENT=$(cat "${ITEM_DIR}/${quick_id}-PLAN.md") || { echo "NO_PLAN quick_id=$quick_id"; continue; }
-     ENTRY_JSON=$(gsd_run quick-batch cleanup-entry \
+     if ! ENTRY_JSON=$(gsd_run quick-batch cleanup-entry \
        --agent-id "agent-${quick_id}" \
        --worktree-path "$WT_PATH" \
        --branch "$WT_BRANCH" \
        --expected-base "$EXPECTED_BASE" \
        --allowed-bases '["'"$EXPECTED_BASE"'"]' \
-       --plan-content "$PLAN_CONTENT" --raw) || { echo "NO_ENTRY quick_id=$quick_id"; continue; }
+       --plan-content "$PLAN_CONTENT" --raw); then echo "NO_ENTRY quick_id=$quick_id"; continue; fi
      # Append the entry to the manifest's "worktrees" array, in order.
      printf '%s' "$ENTRY_JSON" | node -e 'const fs=require("fs");const p=process.argv[1];const m=JSON.parse(fs.readFileSync(p,"utf8"));m.worktrees.push(JSON.parse(fs.readFileSync(0,"utf8")));fs.writeFileSync(p,JSON.stringify(m))' "$MERGE_MANIFEST_PATH"
    done

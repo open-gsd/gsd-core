@@ -29,7 +29,7 @@ default branch via the single resolver (#1146).
 
 ```bash
 CURRENT_BRANCH=$(git branch --show-current)
-TARGET=${1:-$(gsd_run query git.base-branch)}
+TARGET=${1:-$(gsd_run query git.base-branch)} || exit
 # #5972: `gh --base` takes the bare branch name; git operations keep the full ref in $TARGET.
 PR_BASE=$(git remote 2>/dev/null | T="$TARGET" awk 'index(ENVIRON["T"], $0 "/") == 1 && length($0) > best { best = length($0) } END { t = ENVIRON["T"]; b = (best && length(t) > best + 1) ? substr(t, best + 2) : t; if (substr(b, 1, 1) == "-") b = t; print b }')
 ```
@@ -60,14 +60,13 @@ fi
 ```
 
 Resolve the filter mode from config, under `planning.pr_strict` or the top-level `pr_strict`.
-A non-zero exit or an unset key means the default mode; only the literal string `true` selects
-strict.
+An unset key means the default mode; only the literal string `true` selects strict. A failed
+config read stops the block.
 
 ```bash
 # config-get answers each spelling on its own (#5470), so ask the top-level `pr_strict` too.
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-PR_STRICT=$(gsd_run query config-get planning.pr_strict --raw 2>/dev/null)
-[ "$PR_STRICT" = "true" ] || PR_STRICT=$(gsd_run query config-get pr_strict --raw 2>/dev/null)
+PR_STRICT=$(gsd_run query config-get planning.pr_strict --default false --raw) || exit
+[ "$PR_STRICT" = "true" ] || PR_STRICT=$(gsd_run query config-get pr_strict --default false --raw) || exit
 if [ "$PR_STRICT" = "true" ]; then PR_MODE="strict"; else PR_MODE="default"; PR_STRICT="false"; fi
 ```
 
@@ -79,7 +78,9 @@ WORKTREE=$(gsd_run query project-context --raw) || exit
 PROJECT_ROOT=$(gsd_run query project-context --pick projectRoot) || exit
 # Never leave this work tree: a linked worktree or a parent workspace can resolve elsewhere.
 # With no `.planning/` found, `projectRoot` is only the start directory.
-[ -d "$PROJECT_ROOT/.planning" ] && [ "$(cd "$PROJECT_ROOT" && gsd_run query project-context --raw)" = "$WORKTREE" ] || PROJECT_ROOT=$WORKTREE
+ROOT_WORKTREE=""
+if [ -d "$PROJECT_ROOT/.planning" ]; then ROOT_WORKTREE=$(cd "$PROJECT_ROOT" && gsd_run query project-context --raw) || exit; fi
+[ -n "$ROOT_WORKTREE" ] && [ "$ROOT_WORKTREE" = "$WORKTREE" ] || PROJECT_ROOT=$WORKTREE
 # The branch changed the start directory's `.planning/`, even on a merged side branch: stay there.
 [ -z "$(git log -1 --full-history --format=%h "$TARGET..$CURRENT_BRANCH" -- .planning)" ] || PROJECT_ROOT=$PWD
 ```
@@ -98,12 +99,11 @@ Root:    {PROJECT_ROOT}
 
 <step name="handle_sub_repos">
 Read the sub-repo list by its canonical key path: `gsd_run query config-get planning.sub_repos`.
-A non-zero exit code means the key is absent; treat that as "no sub-repos configured".
+An absent key answers `[]`; treat that as "no sub-repos configured". A failed read stops the block.
 
 ```bash
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-SUB_REPOS_JSON=$(gsd_run query config-get planning.sub_repos 2>/dev/null)
-if [ $? -ne 0 ] || [ -z "$SUB_REPOS_JSON" ] || [ "$SUB_REPOS_JSON" = "null" ] || [ "$SUB_REPOS_JSON" = "[]" ]; then
+SUB_REPOS_JSON=$(gsd_run query config-get planning.sub_repos --default "[]") || exit
+if [ -z "$SUB_REPOS_JSON" ] || [ "$SUB_REPOS_JSON" = "null" ] || [ "$SUB_REPOS_JSON" = "[]" ]; then
   : # Not configured or empty — skip to analyze_commits
 fi
 ```
@@ -185,8 +185,7 @@ COMMIT_MSG="fix(${REPO_REL}): sync uncommitted changes for PR"
 
 RESULT=$(gsd_run query pr-subrepo "$COMMIT_MSG" \
   --repo "$REPO_REL" \
-  --branch "$SUB_BRANCH")
-SUBREPO_EXIT=$?
+  --branch "$SUB_BRANCH") && SUBREPO_EXIT=0 || SUBREPO_EXIT=$?
 ```
 
 If the seam exited non-zero (stage/commit/push failure), report its error and move on to

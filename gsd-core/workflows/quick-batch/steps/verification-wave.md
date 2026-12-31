@@ -62,7 +62,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 ```bash
 VERIFY_ERROR=""  # reset per item — a prior item's refusal must not leak into this one
 : "${GSD_WS?}"
-STATUS=$(gsd_run query verification.status "${ITEM_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || VERIFY_ERROR=1
+STATUS=$(gsd_run query verification.status "${ITEM_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this item's report — see the error above." >&2; VERIFY_ERROR=1; }
 ```
 
 If `VERIFY_ERROR` is set, the owner refused the item's report (#5118 — a report `status` outside

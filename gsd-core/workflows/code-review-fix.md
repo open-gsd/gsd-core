@@ -34,8 +34,7 @@ AGENT_SKILLS_REVIEWER=$(gsd_run query agent-skills gsd-code-reviewer ${GSD_WS:+-
 # (gsd-code-reviewer → "verification", gsd-code-fixer → "execution"); thread them below.
 REVIEWER_MODEL=$(gsd_run query resolve-model gsd-code-reviewer --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 FIXER_MODEL=$(gsd_run query resolve-model gsd-code-fixer --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-N=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" --pick phase_name)
-[ -n "$N" ] || N=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" --pick phase_name)
+N=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" --pick phase_name) || exit
 PHASE_NAME_FILE=$(mktemp) && printf '%s' "$N" >"$PHASE_NAME_FILE" && echo "PHASE_NAME_FILE=$PHASE_NAME_FILE"
 ```
 
@@ -90,7 +89,7 @@ REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 FIX_REPORT_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW-FIX.md"
 for _s in REVIEW REVIEW-FIX REVIEW-FIX.previous REVIEW-CARRIED REVIEW.iter2 REVIEW.iter3 REVIEW-FIX.iter2 REVIEW-FIX.iter3; do
   _f="${PHASE_DIR}/${PADDED_PHASE}-$_s.md"
-  [ ! -L "$_f" ] || { echo "Error: $_f is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+  [ ! -L "$_f" ] || { echo "Error: $_f is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
 done
 ```
 </step>
@@ -109,7 +108,7 @@ Code review fix skipped (code-review capability inactive)
 ```
 Remove the spent lane evidence (#5019), then exit workflow:
 ```bash
-gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+gsd_run lane-evidence-clear "$REVIEW_PATH"
 ```
 
 Default is active (`workflow.code_review` schema default is `true`) — only skip when explicitly disabled. This check runs AFTER phase validation so invalid phase errors are shown first.
@@ -122,7 +121,7 @@ Verify that REVIEW.md exists:
 if [ ! -f "${REVIEW_PATH}" ]; then
   echo "Error: No REVIEW.md found for Phase ${PHASE_ARG}. Run /gsd:code-review ${PHASE_ARG} first."
   # #5019: spent lane evidence goes before the exit
-  gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+  gsd_run lane-evidence-clear "$REVIEW_PATH"
   exit 1
 fi
 ```
@@ -150,7 +149,7 @@ REVIEW_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
 If status is "clean" or "skipped" (#6699):
 ```bash
 : "${GSD_WS?}"
-EARLIER_IDS=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --format ids ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "Error: review history unreadable; not exiting clean." >&2; gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+EARLIER_IDS=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --format ids ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "Error: review history unreadable; not exiting clean." >&2; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
 echo "earlier_open_ids: ${EARLIER_IDS:-none}"
 ```
 Take the exit below only when that exited 0 and echoed `earlier_open_ids: none`; with ids go on to spawn_fixer:
@@ -159,7 +158,7 @@ No issues to fix in Phase ${PHASE_ARG} REVIEW.md (status: ${REVIEW_STATUS}).
 ```
 Remove the spent lane evidence (#5019), then exit workflow:
 ```bash
-gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+gsd_run lane-evidence-clear "$REVIEW_PATH"
 ```
 
 If status is "unknown":
@@ -223,13 +222,13 @@ Spawn the gsd-code-fixer agent with config (runs in a subagent — no output unt
 : "${GSD_WS?}"
 echo "Applying fixes from ${REVIEW_PATH}..."
 echo "Fix scope: ${FIX_SCOPE}"
-CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md" ${GSD_WS:+--ws=${GSD_WS##* }}) || { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md" ${GSD_WS:+--ws=${GSD_WS##* }}) || { gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
 echo "carried_findings_path: ${CARRIED_PATH:-none}"
 # #7304: an older report must not prove this pass.
 PREV="${FIX_REPORT_PATH%.md}.previous.md"
 if [ -f "$FIX_REPORT_PATH" ] && { [ -d "$PREV" ] || ! mv -f "$FIX_REPORT_PATH" "$PREV"; }; then
   echo "Error: cannot move the earlier REVIEW-FIX.md aside; no fix was attempted. Run the Agent-failure removal fence, then exit." >&2
-  { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+  { gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
 fi
 ```
 
@@ -280,10 +279,10 @@ If Agent() fails:
 Error: Code fix agent failed: ${error_message}
 ```
 
-Remove the spent lane evidence (#5019) and carried file:
+Remove the carried file and the spent lane evidence (#5019):
 ```bash
-gsd_run lane-evidence-clear "$REVIEW_PATH" || true
 [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
+gsd_run lane-evidence-clear "$REVIEW_PATH"
 ```
 
 Check if FIX_REPORT_PATH exists:
@@ -365,11 +364,11 @@ if [ "$AUTO_MODE" = "true" ]; then
     fi
     
     # #6699: the seed spans the `.iterN.md` copies just written
-    ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || ID_SEED=""
+    ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
     echo "id_seed: ${ID_SEED}"
     # Spawn gsd-code-reviewer agent to re-review (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
     # #5019: re-surface the lane evidence code-review.md persisted; absent => prompt unchanged.
-    LANE_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH" || true)
+    LANE_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH") || exit
     # The prompt below starts with exactly what this prints (nothing: no evidence).
     printf '%s' "$LANE_EVIDENCE"
     EXTERNAL_EVIDENCE_BLOCK=""
@@ -387,19 +386,19 @@ if [ "$AUTO_MODE" = "true" ]; then
         console.log('unknown');
       }
     " 2>/dev/null)
-    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || :
+    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || exit
     
     if [ "$NEW_STATUS" = "clean" ]; then
       # Converged: REVIEW.md stays `status: clean`, which `cleanup_iteration_backups` reads.
       echo ""
-      EARLIER=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format summary ${GSD_WS:+--ws=${GSD_WS##* }}) || EARLIER="the review history could not be read"
+      EARLIER=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format summary ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "review.open-findings failed — see the error above." >&2; EARLIER="the review history could not be read"; }
       if [ -z "$EARLIER" ]; then echo "✓ All issues resolved after iteration ${ITERATION}."; else echo "⚠ ${EARLIER}. Re-run /gsd:code-review ${PHASE_ARG} --fix$([ "$FIX_SCOPE" = all ] && echo ' --all')."; fi
       break
     fi
     
     # Still has issues — spawn fixer again (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
     echo "Issues remain. Applying fixes for iteration ${ITERATION}..."
-    CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md" ${GSD_WS:+--ws=${GSD_WS##* }}) || { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+    CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md" ${GSD_WS:+--ws=${GSD_WS##* }}) || { gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
     echo "carried_findings_path: ${CARRIED_PATH:-none}"
     # {CARRIED_PATH}: as in spawn_fixer (none: drop both lines)
     # #7304: move the report, so a missing one below means this pass wrote none.
@@ -407,7 +406,7 @@ if [ "$AUTO_MODE" = "true" ]; then
     if [ -d "$ITER_COPY" ] || ! mv -f "${FIX_REPORT_PATH}" "$ITER_COPY"; then
       echo "Error: cannot move REVIEW-FIX.md aside. Stopping."
       [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
-      gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+      gsd_run lane-evidence-clear "$REVIEW_PATH"
       exit 1
     fi
     echo "DISPATCH gsd-code-fixer" >&2; exit 70
@@ -634,11 +633,11 @@ if [ "$AUTO_MODE" = "true" ]; then
     if [ "$FINAL_STATUS" = "clean" ]; then
       BACKUP_COMMIT=$(gsd_run query commit \
         "docs(${PADDED_PHASE}): ${BACKUP_ACTION} code review iteration backups" \
-        ${GSD_WS:+--ws=${GSD_WS##* }} --files-removed "${COMMIT_BACKUPS[@]}" --raw) || BACKUP_COMMIT=failed
+        ${GSD_WS:+--ws=${GSD_WS##* }} --files-removed "${COMMIT_BACKUPS[@]}" --raw) || { echo "query commit failed — see the error above." >&2; BACKUP_COMMIT=failed; }
     else
       BACKUP_COMMIT=$(gsd_run query commit \
         "docs(${PADDED_PHASE}): ${BACKUP_ACTION} code review iteration backups" \
-        ${GSD_WS:+--ws=${GSD_WS##* }} --files "${COMMIT_BACKUPS[@]}" --raw) || BACKUP_COMMIT=failed
+        ${GSD_WS:+--ws=${GSD_WS##* }} --files "${COMMIT_BACKUPS[@]}" --raw) || { echo "query commit failed — see the error above." >&2; BACKUP_COMMIT=failed; }
     fi
     case "$BACKUP_COMMIT" in
       nothing|committed) ;; # unchanged, or committed without a hash
@@ -658,7 +657,7 @@ fi
 early exits above remove it where they exit; this fence covers the end of the run (no state: a no-op).
 
 ```bash
-gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+gsd_run lane-evidence-clear "$REVIEW_PATH"
 ```
 </step>
 
@@ -755,7 +754,7 @@ if [ "${FINDINGS_IN_SCOPE:-}" = "0" ]; then
     echo ""
   fi
 elif [ "$FIX_STATUS" = "all_fixed" ]; then
-  EARLIER=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format summary ${GSD_WS:+--ws=${GSD_WS##* }}) || EARLIER="the review history could not be read"
+  EARLIER=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format summary ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "review.open-findings failed — see the error above." >&2; EARLIER="the review history could not be read"; }
   if [ -z "$EARLIER" ]; then echo "✓ All issues resolved."; else echo "⚠ ${EARLIER}."; fi
   echo ""
   echo "Full report: ${FIX_REPORT_PATH}"

@@ -22,7 +22,6 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 QUICK_PLAN_PARENT=""
 QUICK_PLAN_COMMIT=""
 if [ "${USE_WORKTREES}" != "false" ]; then
@@ -44,19 +43,20 @@ fi
 # `fork-from-head-observed` count too: both hold only while HEAD does not move, so the commit
 # would void them and Step 6 would then degrade the run. With nothing to commit HEAD stays put.
 if [ "${USE_WORKTREES}" != "false" ] && [ "$COMMIT_DOCS" != "false" ] && [ "${ISOLATION:-}" = "harness-worktree" ]; then
-  _QUICK_PRE_DEGRADE=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade 2>/dev/null || true)
-  _QUICK_PRE_REASON=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick reason 2>/dev/null || true)
+  _QUICK_PRE_DEGRADE=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade) || exit
+  _QUICK_PRE_REASON=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick reason) || exit
   # List untracked and ignored artifacts whatever git status is configured to show.
   _QUICK_PRE_PENDING=$(git status --porcelain --untracked-files=normal --ignored -- "${QUICK_PREDISPATCH_PATHS[@]}" 2>/dev/null || true)
   if [ "$_QUICK_PRE_DEGRADE" = "true" ] || { [ -n "$_QUICK_PRE_PENDING" ] && { [ "$_QUICK_PRE_REASON" = "head-matches-fork" ] || [ "$_QUICK_PRE_REASON" = "fork-from-head-observed" ]; }; }; then
     _QUICK_PRE_MSG=""
     if [ "$_QUICK_PRE_DEGRADE" = "true" ]; then
-      _QUICK_PRE_MSG=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick message 2>/dev/null || true)
+      _QUICK_PRE_MSG=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick message) || exit
     fi
     if [ -z "$_QUICK_PRE_MSG" ]; then
       _QUICK_PRE_MSG="⚠ [#6687] The pre-dispatch plan commit would move HEAD past the worktree fork base; running sequentially without it."
       # Orchestrator mode reports `baseref-head` exactly when worktree.baseRef is already "head".
-      if [ "$(gsd_run query worktree.base-check --mode orchestrator-worktree --pick reason 2>/dev/null || true)" != "baseref-head" ]; then
+      _QUICK_PRE_ORCH_REASON=$(gsd_run query worktree.base-check --mode orchestrator-worktree --pick reason) || exit
+      if [ "$_QUICK_PRE_ORCH_REASON" != "baseref-head" ]; then
         _QUICK_PRE_MSG="$_QUICK_PRE_MSG Set worktree.baseRef: \"head\" to keep worktree dispatch."
       fi
     fi
@@ -65,7 +65,7 @@ if [ "${USE_WORKTREES}" != "false" ] && [ "$COMMIT_DOCS" != "false" ] && [ "${IS
     USE_WORKTREES=false
     ISOLATION=none
     # Record the fallback where it is decided (#3045), a new decision: a held answer is never harness-worktree.
-    gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"} ${GSD_WS:+--ws=${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null 2>&1 || true
+    gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"} ${GSD_WS:+--ws=${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null || exit
   fi
 fi
 if [ "${USE_WORKTREES}" != "false" ]; then

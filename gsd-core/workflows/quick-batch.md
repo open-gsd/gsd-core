@@ -109,7 +109,7 @@ value alone; `--jobs N` is capped by it (`min(taskCount, N, capacity)` — the
 arithmetic; this is only the raw resolve):
 ```bash
 : "${GSD_WS?}"
-CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo 1)
+CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **Resolve isolation now (row 6, 20-22).** Read
@@ -123,7 +123,7 @@ when `ISOLATION = "harness-worktree"`, else empty.
 If `USE_WORKTREES` is not `"false"`, sweep orphaned worktrees before dispatching anything (mirrors `/gsd:quick`'s own startup sweep):
 ```bash
 if [ "$USE_WORKTREES" != "false" ]; then
-  gsd_run query worktree.reap-orphans 2>/dev/null || true
+  gsd_run query worktree.reap-orphans || exit
 fi
 ```
 

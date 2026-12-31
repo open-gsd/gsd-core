@@ -39,8 +39,7 @@ if [ "$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -civE '^(phase)?$')" -
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # The phase name comes from the roadmap: handed over in a file.
-PHASE_NAME=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" --pick phase_name)
-[ -n "$PHASE_NAME" ] || PHASE_NAME=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" --pick phase_name)
+PHASE_NAME=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" --pick phase_name) || exit
 PHASE_NAME_FILE=$(mktemp "${TMPDIR:-/tmp}/gsd-phase-name-XXXXXX") && printf '%s' "$PHASE_NAME" > "$PHASE_NAME_FILE" && echo "PHASE_NAME_FILE=$PHASE_NAME_FILE" || exit 1
 ```
 
@@ -106,10 +105,10 @@ Verify the work is ready to ship:
    ```bash
    CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || true)
    : "${GSD_WS?}"
-   IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || IS_PROTECTED=""
+   IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "git.base-branch failed — see the error above." >&2; IS_PROTECTED=unknown; }
    if [ "$IS_PROTECTED" = true ]; then
      echo "⚠ Current branch '$CURRENT_BRANCH' is a protected branch; shipping should happen from a feature branch." >&2
-   elif [ -z "$IS_PROTECTED" ]; then
+   elif [ "$IS_PROTECTED" != false ]; then
      echo "⚠ Could not determine whether '$CURRENT_BRANCH' is protected — the query failed. Continuing." >&2
    fi
    ```
@@ -169,7 +168,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
      ```bash
      command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-     WINDOWS_STATUS_JSON=$(gsd_run windows status --raw 2>/dev/null || echo '')
+     WINDOWS_STATUS_JSON=$(gsd_run windows status --raw) || { echo "windows status failed — see the error above." >&2; WINDOWS_STATUS_JSON=failed; }
      WINDOWS_OPEN_COUNT=$(printf '%s' "$WINDOWS_STATUS_JSON" | jq -r '.ledger.open_count // "?"' 2>/dev/null || echo '?')
      ```
 
@@ -458,7 +457,8 @@ If `REVIEW_CMD` is non-empty and not `"null"`, run the external review:
 2. **Load phase context from STATE.md:**
    ```bash
    : "${GSD_WS?}"
-   STATE_STATUS=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null | head -20)
+   STATE_JSON=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+   STATE_STATUS=$(printf '%s\n' "$STATE_JSON" | head -20)
    ```
 
 3. **Build review prompt and pipe to command via stdin:**
@@ -470,13 +470,7 @@ If `REVIEW_CMD` is non-empty and not `"null"`, run the external review:
    # ship runs — same or different phase, same or different project — never
    # clobber or read each other's stderr. Portable via ${TMPDIR:-/tmp}.
    REVIEW_STDERR_FILE=$(mktemp "${TMPDIR:-/tmp}/gsd-review-stderr-XXXXXX")
-   REVIEW_OUTPUT=$(echo "${REVIEW_PROMPT}" | gsd_exec run-with-timeout 120 -- ${REVIEW_CMD} 2>"${REVIEW_STDERR_FILE}")
-   REVIEW_EXIT=$?
-   ```
-
-4. **Handle timeout (120s) and failure:**
-   If `REVIEW_EXIT` is non-zero or the command times out:
-   ```bash
+   REVIEW_OUTPUT=$(echo "${REVIEW_PROMPT}" | gsd_exec run-with-timeout 120 -- ${REVIEW_CMD} 2>"${REVIEW_STDERR_FILE}") && REVIEW_EXIT=0 || REVIEW_EXIT=$?
    if [ $REVIEW_EXIT -ne 0 ]; then
      REVIEW_STDERR=$(cat "${REVIEW_STDERR_FILE}" 2>/dev/null)
      echo "WARNING: External review command failed (exit ${REVIEW_EXIT}). stderr: ${REVIEW_STDERR}"
@@ -484,7 +478,10 @@ If `REVIEW_CMD` is non-empty and not `"null"`, run the external review:
    fi
    rm -f "${REVIEW_STDERR_FILE}"
    ```
-   On failure, warn with stderr output and fall through to the manual review flow below.
+
+4. **Handle timeout (120s) and failure:**
+   If `REVIEW_EXIT` is non-zero or the command times out, the block above prints a warning with the
+   stderr output. Fall through to the manual review flow below.
 
 5. **Parse JSON result:**
    If the command succeeded, parse the JSON output and report the verdict:
@@ -558,7 +555,7 @@ branch; that is accepted.
 : "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs(${padded_phase}): ship phase ${PHASE_NUMBER} — PR #${PR_NUMBER}" --files "${PLANNING_ROOT}/STATE.md" ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query commit "docs(${padded_phase}): ship phase ${PHASE_NUMBER} — PR #${PR_NUMBER}" --files "${PLANNING_ROOT}/STATE.md" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 git push origin ${CURRENT_BRANCH} 2>&1 || echo "⚠ track_shipping: ship-note push failed — it is local-only; rerun: git push origin ${CURRENT_BRANCH}"
 ```
 </step>
@@ -603,7 +600,10 @@ Read the `activeHooks` array directly from `SHIP_POST_HOOKS_JSON` in-context (do
 
   ```bash
   : "${GSD_WS?}"
-  HOOK_AGENT_MODEL=$(gsd_run query resolve-model "<agent>" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
+  if ! HOOK_AGENT_MODEL=$(gsd_run query resolve-model "<agent>" --raw ${GSD_WS:+--ws=${GSD_WS##* }}); then
+    echo "Warning: resolve-model failed (see the error above) — the hook dispatch goes on without a routed model." >&2
+    HOOK_AGENT_MODEL=""
+  fi
   ```
 
   **#2517: omit the `model=` parameter entirely when `HOOK_AGENT_MODEL` is `inherit` or empty** — a capability may name an agent absent from the model-profile table, which resolves to the empty string, and passing an empty model 404s on non-Claude runtimes. Omitting inherits the orchestrator's model.
