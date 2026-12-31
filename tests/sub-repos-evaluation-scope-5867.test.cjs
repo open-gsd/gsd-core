@@ -472,6 +472,56 @@ describe('a merge command from the own config of a sub-repo is not started, and 
   });
 });
 
+// #7888: git's default limit for renames with edits is 1000 files. The listing keeps it.
+describe('the listing keeps the default rename limit of git', () => {
+  /** A sub-repo whose HEAD renames and edits `count` files. No name stays, so git must compare the contents. */
+  function renamed(count) {
+    const ws = makeWorkspace(['app']);
+    const stream = [1, 2].flatMap((n) => {
+      const message = n === 1 ? 'base\n' : 'feat(01-01): rename\n';
+      const files = Array.from({ length: count }, (_, i) => {
+        const body = `alpha ${i}\nbeta ${i}\ngamma ${i}\ndelta ${i}\nepsilon ${i}\n${n === 1 ? 'first' : 'edited'}\n`;
+        return `M 100644 inline ${n === 1 ? 'a' : 'b'}${i}\ndata ${body.length}\n${body}`;
+      }).join('');
+      return `commit refs/heads/main\ncommitter Test <test@test.io> ${1_700_000_000 + n} +0000\n`
+        + `data ${message.length}\n${message}${n === 2 ? 'deleteall\n' : ''}${files}`;
+    }).join('');
+    gitOrThrow(['fast-import', '--quiet'], { cwd: ws.repos.app.dir, input: stream });
+    return ws;
+  }
+
+  for (const [count, names] of [[999, 999], [1000, 1000], [1001, 2002]]) {
+    test(`${count} renames with edits list ${names} names`, () => {
+      const scope = planScope(renamed(count));
+      assert.equal(scope.status, 'resolved', scope.reason);
+      assert.equal(scope.changedFiles.length, names);
+    });
+  }
+});
+
+// #7888: `diff.ignoreSubmodules` of the user changes nothing, and the project's own `.gitmodules` still counts.
+describe('a changed submodule is listed as the project says', () => {
+  for (const committed of [false, true]) {
+    for (const user of [false, true]) {
+      test(`.gitmodules ${committed ? 'with' : 'without'} "ignore = all", the user's setting ${user ? 'set' : 'unset'}`, () => {
+        const ws = makeWorkspace(['app']);
+        const app = ws.repos.app;
+        const link = (digit) => app.git('update-index', '--add', '--cacheinfo', `160000,${digit.repeat(40)},m`);
+        write(app.dir, '.gitmodules', `[submodule "lib"]\n\tpath = m\n\turl = ./m\n${committed ? '\tignore = all\n' : ''}`);
+        app.git('add', '.gitmodules');
+        link('1');
+        app.git('commit', '-m', 'base');
+        write(app.dir, 'x.txt', 'x\n');
+        app.git('add', 'x.txt');
+        link('2');
+        app.git('commit', '-m', 'feat(01-01): move the submodule');
+        if (user) app.git('config', 'diff.ignoreSubmodules', 'all');
+        assert.deepEqual(planScope(ws).changedFiles, committed ? ['app/x.txt'] : ['app/m', 'app/x.txt']);
+      });
+    }
+  }
+});
+
 // #7888: a setting of the user that changes which names git lists does not change the answer.
 describe('the phase scope is the same with and without the listing settings of the user', () => {
   /** A phase branch with a catch-up merge of main and, after it, a merge of a branch forked before it. */

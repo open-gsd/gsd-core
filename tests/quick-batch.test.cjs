@@ -46,7 +46,7 @@ const { runGsdTools, cleanup } = require('./helpers.cjs');
 const { makeProject, writeConfig, gitIn, cli, startRun } = require('./helpers/quick-run-cli.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { isolatedEnv, isolatedPath } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -1758,7 +1758,9 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     const h = history(t);
     const saved = process.env.PATH;
     t.after(() => { process.env.PATH = saved; });
-    process.env.PATH = h.project.home;
+    const noGit = isolatedPath({ without: ['git'] });
+    t.after(() => cleanup(noGit.nodeBinDir));
+    process.env.PATH = noGit.path;
     const r = h.resume(h.child);
     assert.equal(r.ok, false);
     assert.match(r.reason, /cannot be checked: git is not available/);
@@ -2076,10 +2078,13 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     // A clone of `api` holds the same commit, and both are at it.
     gitIn(project, ['clone', '-q', api, 'copy']);
     writeConfig(project, { planning: { sub_repos: ['api', 'copy'] } });
-    // A worktree whose folder is gone is no place to resume from.
+    // A worktree whose folder is gone is no place to resume from, a locked one too, which git does not call prunable.
     const gone = path.join(project.root, 'api-gone');
-    gitIn(project, ['worktree', 'add', '-q', '--detach', gone], api);
+    const locked = path.join(project.root, 'api-locked');
+    for (const folder of [gone, locked]) gitIn(project, ['worktree', 'add', '-q', '--detach', folder], api);
+    gitIn(project, ['worktree', 'lock', locked], api);
     cleanup(gone);
+    cleanup(locked);
     const both = refusal(api);
     assert.ok(both.includes(`Resume from ${quoted(api)} or ${quoted(path.join(project.root, 'copy'))}.`), both);
   });
@@ -2161,6 +2166,17 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       check(project, api, apiHead, stdout, `docs(quick-${made.quick_id}): fix it`);
     });
   }
+
+  test('a project folder whose .git file points nowhere is refused, not taken as one without git', (t) => {
+    const project = makeProject(t, { config: { planning: { sub_repos: ['api'] } } });
+    const api = subRepo(project, 'api');
+    const run = startRun(project, 'quick-batch', '- one\n- two', [], { cwd: api });
+    fs.writeFileSync(path.join(project.root, '.git'), `gitdir: ${path.join(project.root, 'nowhere')}\n`);
+    const file = path.join(project.planning, 'STATE.md');
+    const result = cli(project, ['query', 'commit', 'docs: records', '--run', run, '--files', file], { cwd: api, env: identity });
+    assert.notEqual(result.exitCode, 0, result.output);
+    assert.match(result.output, /is not inside a git repository/);
+  });
 
   test('a commit from a linked worktree of the project, or without --run from a sub-repo, is still refused', (t) => {
     const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
