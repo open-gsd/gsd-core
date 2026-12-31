@@ -2203,6 +2203,8 @@ describe('#7876 config-get --default gives each shipped literal and nothing else
   ];
   // A secret key shows the end of its value only.
   const SECRET = new Set(['brave_search', 'exa_search', 'firecrawl']);
+  // A boolean setting that reads as on for each stored value except false: the set case stores false.
+  const SET_VALUE = { 'planner.stall_detection_enabled': false };
 
   const nested = (key, value) => key.split('.').reduceRight((inner, part) => ({ [part]: inner }), value);
 
@@ -2228,8 +2230,10 @@ describe('#7876 config-get --default gives each shipped literal and nothing else
       });
     }
     test(`${key}, set: the stored value, not the default`, (t) => {
-      const stored = nested(key, 'zz-set-value');
-      assert.equal(read(t, key, literal, { config: stored }), SECRET.has(key) ? '****alue' : 'zz-set-value');
+      const value = Object.hasOwn(SET_VALUE, key) ? SET_VALUE[key] : 'zz-set-value';
+      assert.notEqual(String(value), literal);
+      const printed = SECRET.has(key) ? '****alue' : String(value);
+      assert.equal(read(t, key, literal, { config: nested(key, value) }), printed);
     });
   }
 

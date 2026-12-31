@@ -375,7 +375,9 @@ describe('#7876 a failed call stops its block with the status of the call', () =
     const runs = path.join(path.dirname(box.tools), 'runs');
     const node = `#!/bin/sh\nprintf 'run\\n' >> '${posix(runs)}'\nexec "${posix(process.execPath)}" "$@"\n`;
     fs.writeFileSync(path.join(box.tools, 'node'), node, { mode: 0o755 });
-    const result = run(box, `'${posix(path.join(ROOT, 'gsd-core', 'bin', 'gsd_run'))}' query worktree.zz-no-such`);
+    // The launcher is a child of the shell and finds `node` on its PATH: without the export, a shell that
+    // got no PATH gives its child the system default, and the counting `node` is not used.
+    const result = run(box, `export PATH\n'${posix(path.join(ROOT, 'gsd-core', 'bin', 'gsd_run'))}' query worktree.zz-no-such`);
     assert.equal(result.exitCode, 1, result.stderr);
     assert.match(result.stderr, /Unknown worktree subcommand/);
     assert.equal(fs.readFileSync(runs, 'utf8'), 'run\n');
