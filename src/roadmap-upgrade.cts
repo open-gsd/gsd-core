@@ -45,6 +45,7 @@ const { planningDir } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module (#7976)
 import ioMod = require('./io.cjs');
 const { isShellUnsafeText, shellUnsafeMessage } = ioMod;
+const { isUnsafeFolderName, projectCodeControlMessage } = phaseIdMod;
 const { renderBracketPhaseDisplay } = phaseIdDisplayMod;
 const { listAllPhaseDirs } = phaseLocatorMod;
 const { SCOPE } = planningScopeMod;
@@ -2180,6 +2181,9 @@ function computeMigrationPlan(ctx: ProjectContext, options: Record<string, unkno
       // #7976: the new name takes project_code and keeps the rest of the old one. Refuse before any change.
       if (isShellUnsafeText(projectCode ?? '')) {
         throw new Error(shellUnsafeMessage('The setting project_code', projectCode as string, 'Change the setting project_code in .planning/config.json.'));
+      }
+      if (projectCode && isUnsafeFolderName(projectCode)) {
+        throw new Error(projectCodeControlMessage(projectCode, 'Change the setting project_code in .planning/config.json.'));
       }
       if (isShellUnsafeText(dirName)) throw new Error(shellUnsafeMessage('Folder of a phase', dirName, 'Rename the folder.'));
 
