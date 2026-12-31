@@ -26,7 +26,7 @@ command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here
 # shellcheck disable=SC2086
 GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
-OR, for a generic `predicate` gate (ADR-2008 / #2008; `--phase-dir`/`--phase-number`/`--phase-req-ids` set env `GSD_GATE_PHASE_DIR`/`GSD_GATE_PHASE_NUMBER`/`GSD_GATE_PHASE_REQ_IDS`). `{random}` is new letters and digits on each call:
+OR, for a generic `predicate` gate (ADR-2008 / #2008, `--phase-dir`/`--phase-number`/`--phase-req-ids` set env `GSD_GATE_PHASE_DIR`/`GSD_GATE_PHASE_NUMBER`/`GSD_GATE_PHASE_REQ_IDS`). `{random}` is new letters and digits on each call:
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS

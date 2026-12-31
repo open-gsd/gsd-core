@@ -1045,7 +1045,7 @@ function cmdInitExecutePhase(
   // without a run only reads.
   const refusedName = started === null ? null
     : scanPhasePlans.planNameRefusal(
-      (phaseInfo?.['incomplete_plans'] as string[] | undefined) ?? [], String(phaseInfo?.['phase_number'] ?? phase));
+      (phaseInfo?.['incomplete_plans'] as string[] | undefined) ?? [], (phaseInfo?.['phase_number'] as string | undefined) ?? phase);
   if (refusedName !== null) error(refusedName);
   // #3216: getMilestoneInfo now returns a ScopedResult — `.value` carries the
   // MilestoneInfo (or null on any non-COMPLETE scope). NOT display-only: when

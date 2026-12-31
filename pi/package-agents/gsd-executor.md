@@ -761,7 +761,7 @@ done
 
 **Ready-ids gate (#4944, #2388):** resolve this plan, then mark only the IDs that are ready. Fail closed when the plan cannot be resolved.
 
-**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`. Shared requirements stay blocked until sibling plans finish; a `blocked` or `halted` SUMMARY, this plan's too, is unfinished. Set `PHASE`, `PLAN`, `REQ_IDS` (the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`) in that Bash call.
+**Requirement IDs:** Extract from PLAN.md `requirements:`. If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`. Shared ones stay blocked until sibling plans finish. A `blocked` or `halted` SUMMARY, this plan's too, is unfinished. Set `PHASE`, `PLAN`, `REQ_IDS` (`requirements:`), `PHASE_DIR` (init `phase_dir`) and `PLAN_PATH` (`'…'`, `'\''` for `'`) in that call.
 
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/executor-ready-ids-gate.md
 

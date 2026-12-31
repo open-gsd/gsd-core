@@ -567,7 +567,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
    calls in a single message is WRONG: simultaneous `git worktree add` calls race
    on `.git/config.lock`. Agents still run in parallel once their worktrees are created.
 
-   Before the wave's first `Agent()` call, record every plan's declared deletions; an executor can edit a later plan. `{wave_plan_ids}`: each id single-quoted and matching `^(plans/)?[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
+   Before the wave's first `Agent()` call, record every plan's declared deletions. An executor can edit a later plan. `{wave_plan_ids}`: each id single-quoted and matching `^(plans/)?[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
    ```bash
    plans=$(gsd_run query phase-plan-index @run:phase --run {run} --pick plans) || exit 1
