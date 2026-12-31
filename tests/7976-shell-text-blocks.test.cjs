@@ -170,6 +170,13 @@ const WING_SITES = [
 // The blocks that file drawers.
 const MINE_SITES = ['commands/gsd/mempalace-capture.md', 'gsd-core/references/debugger-semantic-recall.md'];
 
+// The blocks that search, with the placeholder of the search text.
+const SEARCH_SITES = [
+  ['commands/gsd/mempalace-recall.md', 'mempalace wake-up', '<topic>'],
+  ['capabilities/mempalace/fragments/recall-discuss.md', 'mempalace wake-up', '<phase topic>'],
+  ['gsd-core/references/debugger-semantic-recall.md', 'mempalace search', '<symptoms>'],
+];
+
 /** The wing of each `mempalace` call that takes `--wing`. */
 const wings = (log) => [...log.matchAll(/<--wing><([^\n]*?)>(?=<|\n)/g)].map((m) => m[1]);
 
@@ -213,6 +220,29 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         const [block] = blocks(file, 'mempalace mine');
         const log = calls(t, shell, block, { WING_VALUE: 'a b', PROBE_EXIT: '1' });
         assert.ok(log.includes('<--wing><a b><--direct>\n'), log);
+      });
+    }
+
+    // The search text is free text: it arrives as one argument, without a change, and is no option.
+    for (const [file, marker, placeholder] of SEARCH_SITES) {
+      /** The block, with `text` on the line that the document gives to the search text. */
+      const withText = (text) => {
+        const lines = blocks(file, marker)[0].split('\n');
+        const at = lines.indexOf(placeholder);
+        assert.notEqual(at, -1, `${file} must give ${placeholder} its own line`);
+        lines[at] = text;
+        return lines.join('\n');
+      };
+      for (const text of ['say "hi"', "it's", 'a`b', 'a$(echo x)b', 'one\ntwo', '-x --results 9']) {
+        test(`${shell}: ${file}: search text ${JSON.stringify(text)}`, (t) => {
+          const log = calls(t, shell, withText(text), { WING_VALUE: 'W' });
+          assert.ok(log.includes(`<mempalace><search><--wing><W><--><${text}>\n`), log);
+        });
+      }
+      test(`${shell}: ${file}: an empty search text makes no search`, (t) => {
+        const result = run(t, shell, withText(''), { WING_VALUE: 'W' });
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.ok(!result.log.includes('<search>'), result.log);
       });
     }
 
