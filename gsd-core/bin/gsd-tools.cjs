@@ -314,7 +314,7 @@ try {
   process.exit(1);
 }
 
-const { ExitError, runMain, resolveContractVersion } = require('./lib/cli-exit.cjs');
+const { ExitError, runMain, resolveContractVersion, writeAllSync } = require('./lib/cli-exit.cjs');
 const io = require('./lib/io.cjs');
 const { error, ERROR_REASON, setJsonErrorMode, output, formatDiagnosticToken, captureStdoutMaybeSync, resolveAtFileOutput, printableArg, setMissingVerb } = io;
 const { resolveProjectContext } = require('./lib/project-context.cjs');
@@ -6977,7 +6977,7 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
 // A reader that closed the pipe (`| head -1`) has what it wanted: end quietly, as command line tools do.
 function writeStdout(text) {
   try {
-    fs.writeSync(1, text);
+    writeAllSync(1, text);
   } catch (err) {
     if (err.code !== 'EPIPE') throw err;
   }

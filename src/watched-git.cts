@@ -22,7 +22,7 @@ import { readOnlyGitEnv } from './read-only-git-env.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4941 cli-exit.cts is an `export =` module
 import cliExitModule = require('./cli-exit.cjs');
 
-const { runMain } = cliExitModule;
+const { runMain, writeAllSync } = cliExitModule;
 
 /** A folder that gets no smaller for this long is stalled. There is no limit on the total time. */
 export const REMOVE_STALL_MS = 60_000;
@@ -402,7 +402,7 @@ async function monitorProcess(): Promise<void> {
 /** Walks `dir` again and again until the monitor kills this process or stops reading. */
 function lookerProcess(dir: string, lookMs: number): void {
   const say = (message: Record<string, number>): void => {
-    fs.writeSync(1, `${JSON.stringify(message)}\n`);
+    writeAllSync(1, `${JSON.stringify(message)}\n`);
   };
   const count = createEntryCounter(dir);
   const look = (): void => {
