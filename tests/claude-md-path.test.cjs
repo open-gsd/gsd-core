@@ -8,6 +8,8 @@ const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, createTempDir, cleanup, homeSandboxEnv } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { TOOLS_PATH, EXEC_PATH } = require('./helpers/launcher-entry.cjs');
+const { runInProcessSync } = require('../gsd-core/bin/lib/in-process-cli.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -236,9 +238,21 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
   }
 
   function generate(args) {
-    const result = runGsdTools(['generate-claude-md', ...args], tmpDir, isolatedEnv({ home: tmpDir }));
+    const result = runGsdTools(['generate-claude-md', ...args], tmpDir, isolatedEnv({ home }));
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
     return JSON.parse(result.output);
+  }
+
+  // `gsd_run` refuses a target with `..`, so such an output goes through `gsd_exec` (#7875).
+  function generateWithExec(args) {
+    const result = runInProcessSync(() => require(TOOLS_PATH).main(Date.now(), 'gsd_exec'), {
+      argv: ['generate-claude-md', ...args],
+      cwd: tmpDir,
+      env: { ...process.env, ...isolatedEnv({ home }) },
+      scriptPath: EXEC_PATH,
+    });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    return JSON.parse(result.stdout);
   }
 
   function importLines(file) {
@@ -389,7 +403,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     fs.mkdirSync(path.join(tmpDir, 'deep'));
     fs.symlinkSync(path.join(real, 'other', 'a', 'leaf'), path.join(tmpDir, 'deep', 'link'), 'junction');
     const spelled = [real, 'deep', 'link', '..', 'CLAUDE.md'].join(path.sep);
-    const output = generate(['--output', spelled]).claude_md_path;
+    const output = generateWithExec(['--output', spelled]).claude_md_path;
     // Windows resolves `..` in a path before it follows the link, so there the file lands beside the link.
     const windows = process.platform === 'win32';
     const up = windows ? '../' : '../../';
@@ -414,7 +428,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
       const outside = path.join(fs.realpathSync.native(parent), 'shared');
       fs.mkdirSync(outside);
       fs.symlinkSync(outside, path.join(project, '.claude'), 'junction');
-      const result = runGsdTools(['generate-claude-md'], project, isolatedEnv({ home: project }));
+      const result = runGsdTools(['generate-claude-md'], project, isolatedEnv({ home }));
       assert.ok(result.success, `Expected success but got error: ${result.error}`);
       const output = JSON.parse(result.output).claude_md_path;
       assert.deepStrictEqual(importLines(output), [
@@ -500,7 +514,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
           fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config), 'utf-8');
           const run = (extra) => {
             const args = ['generate-claude-md', ...(loc.viaOutput ? ['--output', target] : []), ...extra];
-            const result = runGsdTools(args, dir, isolatedEnv({ home: dir }));
+            const result = runGsdTools(args, dir, isolatedEnv({ home }));
             assert.ok(result.success, `Expected success but got error: ${result.error}`);
             return JSON.parse(result.output);
           };
@@ -562,7 +576,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
 
       // An absolute path that leaves the project through `..` is written as given.
       const spelled = [fs.realpathSync.native(tmpDir), '..', path.basename(sibling), 'AGENTS.md'].join(path.sep);
-      generate(['--output', spelled]);
+      generateWithExec(['--output', spelled]);
       assert.deepStrictEqual(importLines(path.join(sibling, 'AGENTS.md')), ['@.planning/PROJECT.md', '@.planning/codebase/STACK.md']);
     } finally {
       cleanup(elsewhere);
