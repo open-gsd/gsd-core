@@ -50,10 +50,32 @@ function loadWorkflow(name) {
  */
 const HEADROOM_FACTOR = 1.5;
 
-// #8081: the rule for the record of the measured runs of the full Ubuntu lane.
-// A record names the shard count, the commit and three runs, each with its run id
-// and the job time of its slowest shard.
-//
+/**
+ * #8081: the measured runs of the full Ubuntu lane with its current shard count.
+ * `runs` holds three entries `{ id, slowestSeconds }`: the GitHub run id and the
+ * job time of the slowest shard of that run, all on `commit`.
+ *
+ * Which runs count: the first three runs on the commit. Only these three were
+ * started and none was dropped. The Ubuntu lane of each run was complete; macOS
+ * and Windows jobs of the runs were still in progress when this was written. A
+ * run that misses the limit is not replaced: the miss stays in the `test` entry
+ * of LANE_COSTS as history. A change of the shard count empties the record.
+ *
+ * The margin is thin: 15 s in the slowest run (1,141 of 1,156 s). The model said
+ * at most 997 s for the slowest shard (940 to 997 s for the seven), so the real
+ * maximum was 144 s above it. The error of about 75 s that was given for the
+ * model is too low. Do not use it: a change of the layout needs measured runs.
+ */
+const SHARD_RECORD = {
+  shards: 7,
+  commit: 'b1d9bea4990bcae8833cf3938768376e0775cf5b',
+  runs: [
+    { id: 53031955297, slowestSeconds: 1089 },
+    { id: 53031965070, slowestSeconds: 1141 },
+    { id: 53031974553, slowestSeconds: 1109 },
+  ],
+};
+
 // The 32-minute cap over a runner that is 1.66 times slower (#7299).
 const SLOWEST_SHARD_LIMIT_SECONDS = 1156;
 
@@ -80,6 +102,8 @@ function shardRecordFaults(record, shards) {
 const LANE_COSTS = [
   {
     job: 'test',
+    // #8081: SHARD_RECORD above sets the cost. The older figure below holds
+    // only when a change of the shard count has emptied the record.
     // #4070: the `run 30677442953 — 7m12s` figure this entry carried before
     // was stale — it predated the aux-suite growth this entry now tracks, and
     // being stale meant this gate never caught the drift it exists to catch.
@@ -99,18 +123,20 @@ const LANE_COSTS = [
     // long pole is this lane's windows matrix alone). A cancelled run's own
     // timestamp is still real elapsed time: >=21 minutes, so 21 is the
     // honest floor and the budget moves 21 -> 32 (1.5x headroom).
-    measuredMinutes: 21,
+    measuredMinutes: SHARD_RECORD.runs.length === 0
+      ? 21
+      : Math.ceil(Math.max(...SHARD_RECORD.runs.map((run) => run.slowestSeconds)) / 60),
     // Sharded seven ways as of #8081 (four as of #7299, three as of #2952), so
     // this is ONE shard's cost, not the whole unit suite. Five shards were
     // measured at 1,249 to 1,319 s (runs 52925253807, 52925295566, 52925306900).
     // Six shards, with the extra suites on shard 1, were measured twice: the
-    // slowest shard took 1,267 / 1,323 / 1,341 s (runs 52997703670, 52997707918,
-    // 52997711829) and 1,184 / 1,359 / 1,353 s (runs 53005675663, 53005689067,
-    // 53005702209). These two records are the history of the two misses.
+    // slowest shard took 1,267 / 1,323 / 1,341 s with a reserve of 80 (runs
+    // 52997703670, 52997707918, 52997711829) and 1,184 / 1,359 / 1,353 s with a
+    // reserve of 140 (runs 53005675663, 53005689067, 53005702209). These two
+    // records are the history of the two misses.
     //
     // Seven shards, with the extra suites in a job of their own and a new timing
-    // table, have no measured run yet. The pull request opens only with the
-    // record of three runs, checked by shardRecordFaults above.
+    // table: the three runs are in SHARD_RECORD above.
     //
     // Before sharding the same lane cost 15m20s and blew a 15-minute cap (#2952).
     //
@@ -135,11 +161,10 @@ const LANE_COSTS = [
   {
     job: 'test-extra-suites',
     measuredMinutes: 8,
-    // #8081: the integration, security, install and slow suites. This figure is
-    // not a run of the job: it is the time of the four steps on shard 1 (273 to
-    // 433 s in six runs) plus the setup of that job (27 to 40 s). The cap is the
-    // cap of the shards.
-    evidence: 'runs 52997711829 and 53005689067, shard 1: steps and setup of the four suites',
+    // #8081: the integration, security, install and slow suites. The job took
+    // 345, 465 and 400 s in the three runs of SHARD_RECORD; 465 s is the figure.
+    // The cap is the cap of the shards.
+    evidence: 'run 53031965070: the job took 465 s, the longest of three',
   },
   {
     job: 'coverage-gate',
@@ -245,6 +270,11 @@ function hasSufficientBudget(budgetMinutes, measuredMinutes, headroomFactor = HE
   return Number.isInteger(budgetMinutes)
     && budgetMinutes >= requiredBudgetMinutes(measuredMinutes, headroomFactor);
 }
+
+test('three measured runs with the current shard count are recorded (#8081)', () => {
+  const rows = loadWorkflow('test.yml').jobs.test.strategy.matrix.include.filter((e) => e.scope === 'full');
+  assert.deepEqual(shardRecordFaults(SHARD_RECORD, rows.length), []);
+});
 
 test('the shard record check refuses each incomplete record (#8081)', () => {
   const run = (id, slowestSeconds) => ({ id, slowestSeconds });

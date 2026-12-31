@@ -389,6 +389,13 @@ only supported runtime.
 | `qa-loop-walk` | `ubuntu-latest` | `product_changed == 'true'` | The QA smell-ratchet scenario walk (see "The QA smell ratchet" below) |
 | `required-tests` | `ubuntu-latest` | `always()` | Aggregates every job above into the one branch-protection-required check |
 
+The seven `test` shards have a thin margin (#8081). The limit for the slowest
+shard is 1,156 s. In three runs on 2026-12-31 the slowest shard took 1,141 s.
+This is 15 s below the limit. A model of the shard times said at most 997 s.
+The real maximum was 144 s above the model. Do not use the model error of about
+75 s. Measure three runs after each change of the shard layout. The record is in
+`tests/ci-test-job-timeout-budget.test.cjs`.
+
 The `Tests` workflow does not run on label events (#6076). Adding or removing `fix-next` re-runs only the `Base branch health` job of the PR's latest `Tests` run through `.github/workflows/fix-next-rerun.yml`; the label's use is in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 `full_matrix` fires on any changed `tests/**/*.test.cjs` file unconditionally (restored
