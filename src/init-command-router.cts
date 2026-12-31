@@ -209,7 +209,7 @@ function routeInitCommand({ init, args, raw, error, ctx, workstreamContext }: Ro
         const run = workstreamContext?.run?.record.run;
         if (run && phase === undefined) {
           // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 loaded only for a run
-          (require('./review-run.cjs') as {cmdInitCodeReviewRun: (c: unknown, id: string, r: boolean) => void }).cmdInitCodeReviewRun(ctx, run, raw);
+          (require('./review-run.cjs') as { cmdInitCodeReviewRun: (c: unknown, id: string, r: boolean) => void  }).cmdInitCodeReviewRun(ctx, run, raw);
           return;
         }
         init.cmdInitCodeReview(ctx, phase, raw, { fix: flags['fix'] });
