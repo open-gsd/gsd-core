@@ -81,10 +81,13 @@ function withRecord({ args }, fn) {
     fs.writeFileSync(path.join(project, '.planning', 'config.json'),
       JSON.stringify({ runtime: 'claude', workflow: { use_worktrees: false } }));
     const env = { ...homeSandboxEnv(project), GSD_TEST_MODE: '1', GSD_NOW_MS: String(WRITTEN_AT) };
-    // #7888: the gate call names the run of the command, so a run is started and its id takes the slot.
-    const started = runGsdTools(['run', 'start', 'quick'], project, env);
+    // #7888: the gate call names the run of the command and files of its task folder, so the run is
+    // started and its task made as quick.md does before the gate (`run start`, then `init.quick`).
+    const started = runGsdTools(['run', 'start', 'quick', '--', 'Fix it'], project, env);
     assert.ok(started.success, started.error);
     const { run } = JSON.parse(started.output);
+    const init = runGsdTools(['query', 'init.quick', '--run', run], project, env);
+    assert.ok(init.success, init.error);
     const r = runGsdTools(args.map((word) => (word === '{run}' ? run : word)), project, env);
     assert.ok(r.success, r.error);
     return fn(project);
