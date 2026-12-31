@@ -57,9 +57,12 @@ function answer(project, sink, args) {
     interpreter: 'bash', cwd: project.root, env: project.env,
   });
   assert.equal(result.exitCode, 0, `${sink}: ${result.stderr}`);
-  // `init.quick` stamps the time of the call, which GSD_NOW_MS does not set. Only its digits differ.
-  const stamped = fs.readFileSync(out, 'utf8').replace(/("timestamp": ")[^"]{0,40}(")/, '$1-$2');
-  return Buffer.from(stamped, 'utf8');
+  // `init.quick` takes two values from the time of the call, which GSD_NOW_MS does not set: the timestamp, and the
+  // quick id, which changes every 2 seconds and is also part of `task_dir`. Two calls differ in these alone.
+  let text = fs.readFileSync(out, 'utf8').replace(/("timestamp": ")[^"]{0,40}(")/, '$1-$2');
+  const id = /"quick_id": "([^"]{1,40})"/.exec(text)?.[1];
+  if (id) text = text.replaceAll(id, '-'.repeat(id.length));
+  return Buffer.from(text, 'utf8');
 }
 
 /** Lengths first: a failure then names the two sizes and does not print a large answer. */
