@@ -254,13 +254,30 @@ function stringsOf(value: unknown, depth = 1): string[] {
   return Object.values(value).flatMap((item) => stringsOf(item, depth + 1));
 }
 
-/** The strings that the choices give a setting that is not a text one, each with the name of the setting. */
+/**
+ * Refuses a value of a text setting of the `git.` section that starts with "-", also after blanks: GSD gives these
+ * values to git as arguments, and no branch name or template starts so.
+ */
+function refuseLeadingDash(name: string, values: string[]): void {
+  if (name.startsWith('git.') && values.some((value) => value.trimStart().startsWith('-'))) {
+    refuse(`A value of "${name}" must not start with "-".`);
+  }
+}
+
+/**
+ * The strings that the choices give a setting that is not a text one, each with the name of the setting. The strings
+ * of a text one go through `refuseLeadingDash`.
+ */
 function choicePaths(choices: object, at = '', depth = 1): Array<[string, string]> {
   if (depth > MAX_SETTING_DEPTH) refuse(TOO_DEEP);
   return Object.entries(choices).flatMap(([key, value]): Array<[string, string]> => {
     const name = at === '' ? key : `${at}.${key}`;
     // A command setting is refused as one, by `commandSettingRefusal`.
-    if (isTextSetting(name) || isCommandConfigKey(name)) return [];
+    if (isCommandConfigKey(name)) return [];
+    if (isTextSetting(name)) {
+      refuseLeadingDash(name, stringsOf(value, depth));
+      return [];
+    }
     if (isObject(value)) return choicePaths(value, name, depth + 1);
     return stringsOf(value, depth).map((item): [string, string] => [name, item]);
   });
@@ -286,7 +303,10 @@ function settingValues(args: string[], key: string): SettingValues {
   if (key === 'config-set') {
     const [, name, value] = args;
     if (value === undefined || isCommandConfigKey(name)) return { paths: [] };
-    if (isTextSetting(name)) return { text: 2, paths: [] };
+    if (isTextSetting(name)) {
+      refuseLeadingDash(name, [value, ...stringsOf(parsedJson(value))]);
+      return { text: 2, paths: [] };
+    }
     return { paths: stringsOf(parsedJson(value)).map((item): [string, string] => [name, item]) };
   }
   if (key === 'config-new-project') {

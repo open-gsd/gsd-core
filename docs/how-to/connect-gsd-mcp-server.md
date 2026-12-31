@@ -232,6 +232,9 @@ The value of a setting that GSD does not ship must also be in the project. The
 value of each other setting is text. To set a path outside the project, run
 `gsd-tools config-set` in a terminal.
 
+A value of a text setting of the `git.` section must not start with `-`, also
+after blanks. This applies to each entry of `git.protected_branches`.
+
 A linked worktree with its own `.planning` folder is a project of its own. A call
 from that worktree cannot name the main checkout with `--project-dir`.
 
