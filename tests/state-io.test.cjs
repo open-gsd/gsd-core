@@ -589,7 +589,9 @@ for (const spelled of ['state.md', '\u017ftate.md']) test(`filesystem stateIO: $
 });
 
 test('filesystem stateIO: state.md through many folder links is refused like the exact name (#7948)', (t) => {
-  const dir = createTempDir('state-io-7948-many-links-');
+  // As the disk spells it: where the native real path of the long path cannot be made, the other form keeps the names
+  // of the link targets, so they must be the names of the root.
+  const dir = createCanonicalTempDir('state-io-7948-many-links-');
   t.after(() => cleanup(dir));
   const target = path.join(dir, 'shared.md');
   fs.writeFileSync(target, 'shared\n');
