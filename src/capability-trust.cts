@@ -1290,7 +1290,7 @@ function overlapSearch(declared: string[]): (keys: string[]) => string[] {
         for (const child of node.next.values()) todo.push(child);
       }
     }
-    return found.sort((a, b) => a - b).map((at) => declared[at] as string);
+    return found.sort((a, b) => a - b).map((at) => declared[at]);
   };
 }
 
