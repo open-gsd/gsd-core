@@ -114,7 +114,6 @@ Parse also: `response_language`, `requirements_path`, `section_manifest`, `threa
 Parse also: `advisor_notice` (print verbatim if set).
 The same answer holds these values:
 
-- `use_worktrees` is `USE_WORKTREES`.
 - `stall_detect_interval_minutes` is `EXECUTOR_STALL_INTERVAL_MINUTES`.
 - `stall_threshold_minutes` is `EXECUTOR_STALL_THRESHOLD_MINUTES`.
 - `context_window` is `CONTEXT_WINDOW`. It is 200000 when the config does not set it.
@@ -137,7 +136,7 @@ The run record holds the wave failures and the merge head of each wave (#4915). 
 `GSD_WS` in a command that you show or a prompt that you write is `derived.workstream_args` of the start answer without its first space.
 
 ```bash
-USE_WORKTREES='{use_worktrees}'
+USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw --run {run}) || exit
 RUNTIME=$(gsd_run query config-get runtime --default claude --raw --run {run}) || exit
 # Resolve ISOLATION + apply its guards: read and execute the "Resolve ISOLATION"
 # section of execute-phase/steps/executor-isolation-dispatch.md. It sets

@@ -1046,7 +1046,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'check.hook-gate': noWord({ ...EXEC, valueFlags: ['point', 'cap'], requiredFlags: ['point', 'cap'] }),
   'check.orchestrator-root': noWord(RUN),
   'check.plan-completion': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
-  'check.plan-isolation': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
+  'check.plan-isolation': noWord({ ...RUN, valueFlags: ['plan', 'use-worktrees'], requiredFlags: ['plan'] }),
   'check.plan-progress': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
   'check.prior-verifications': noWord(RUN),
   'check.safe-resume': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),

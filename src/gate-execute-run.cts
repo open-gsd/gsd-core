@@ -41,7 +41,7 @@ export function evaluateExecuteRunGate({
     'hook-gate': () => executeRun.hookGate(ctx, runId, flag('point'), flag('cap')),
     'orchestrator-root': () => executeRun.orchestratorRoot(ctx),
     'plan-completion': () => executeRun.planCompletion(ctx, runId, flag('plan')),
-    'plan-isolation': () => executeRun.planIsolation(ctx, runId, flag('plan')),
+    'plan-isolation': () => executeRun.planIsolation(ctx, runId, flag('plan'), flag('use-worktrees')),
     'plan-progress': () => executeRun.planProgress(ctx, runId, flag('plan')),
     'safe-resume': () => executeRun.safeResume(ctx, runId, flag('plan')),
     'sequential-dispatch': () => executeRun.sequentialDispatch(ctx),

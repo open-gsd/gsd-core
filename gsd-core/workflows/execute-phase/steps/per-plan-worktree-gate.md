@@ -4,10 +4,10 @@ This gate has two parts that run at **different times**. **Part 1** (this part) 
 
 From the caller: `USE_WORKTREES`, `PHASE_NUMBER`. Set `plan_id` to this plan's `id` in the `phase-plan-index` JSON. Stop when the id does not match `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Write these values into each block that reads them.
 
-When `USE_WORKTREES` is `false`, `USE_WORKTREES_FOR_PLAN` of every plan is `false`. Else run the gate of the plan:
+Run the gate of the plan. `{use_worktrees}` is `false` when `USE_WORKTREES` is `false`, else `true`.
 
 ```bash
-gsd_run check plan-isolation --run {run} --plan {plan_id}
+gsd_run check plan-isolation --run {run} --plan {plan_id} --use-worktrees {use_worktrees}
 ```
 
 `USE_WORKTREES_FOR_PLAN` is `use_worktrees` of the answer. Show `message` when it is not empty. A failed call stops the wave.

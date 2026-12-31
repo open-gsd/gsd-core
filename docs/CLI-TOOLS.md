@@ -2198,7 +2198,7 @@ The `check` verbs of an `execute-phase` run use the plan, the phase and the type
 | `check plan-progress --plan <id>` | `last_plan_commit`, `last_branch_commit`, `idle_minutes` and `stalled` |
 | `check safe-resume --plan <id>` | Blocks a plan with stranded or partial work |
 | `check orchestrator-root` | Blocks a run that does not stand in the orchestrator root |
-| `check plan-isolation --plan <id>` | `use_worktrees` for the plan |
+| `check plan-isolation --plan <id> [--use-worktrees <true\|false>]` | `use_worktrees` for the plan. It is false when the caller passes `false`. |
 | `check sequential-dispatch` | Blocks a sequential dispatch that is not safe |
 | `check executor-prompt --plan <id> [--create]` | With `--create`, `prompt_file`. Without it, the checked `prompt` |
 | `check hook-gate --point <point> --cap <capability>` | The predicate gate of one capability at a loop point |

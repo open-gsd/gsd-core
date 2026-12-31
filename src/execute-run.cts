@@ -512,7 +512,7 @@ function touches(planned: string, submodule: string): boolean {
 }
 
 /** Whether one plan may run in a worktree of its own (#2772, #3003). */
-function planIsolation(ctx: ProjectContext, id: string, plan: string): Result<Judgement> {
+function planIsolation(ctx: ProjectContext, id: string, plan: string, caller = ''): Result<Judgement> {
   const checked = planId(plan);
   if (!checked.ok) return checked;
   const run = runOf(ctx, id);
@@ -520,7 +520,9 @@ function planIsolation(ctx: ProjectContext, id: string, plan: string): Result<Ju
   const decide = (use: boolean, reason: string | null, message: string): Result<Judgement> =>
     answer(false, reason, message, { use_worktrees: use });
   const configured = setting(ctx, 'workflow.use_worktrees');
-  if (configured === false || configured === 'false') return decide(false, 'use-worktrees-off', '');
+  // `caller` is the value of the execute-phase read, which the installer stamps to false for a host without
+  // worktree isolation; the configuration does not hold that.
+  if (configured === false || configured === 'false' || caller === 'false') return decide(false, 'use-worktrees-off', '');
   const submodules = submodulePaths(ctx);
   if (!submodules.ok) return decide(false, 'gitmodules-unreadable', `[worktree] Plan ${plan}: ${submodules.message}`);
   if (submodules.value.length === 0) return decide(true, null, '');
