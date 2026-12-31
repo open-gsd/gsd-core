@@ -249,6 +249,39 @@ describe('#7879: review disposition names the follow-up command of the runtime',
   }
 });
 
+describe('#7879 review disposition reads and writes only in a phase folder of the project', () => {
+  const at = '2026-01-01T00:00:00.000Z';
+  const skipped = (result, side) => {
+    assert.equal(result.exitCode, 0, result.stdout);
+    assert.match(result.stdout, /Code review disposition skipped \(/);
+    assert.equal(fs.existsSync(path.join(side.phaseDir, LEDGER)), false, 'no record is written');
+  };
+
+  test('a folder that is no phase folder is skipped', (t) => {
+    const side = copy(t);
+    const elsewhere = { dir: side.dir, phaseDir: path.join(side.dir, 'elsewhere') };
+    fs.mkdirSync(elsewhere.phaseDir);
+    fs.writeFileSync(path.join(elsewhere.phaseDir, '01-REVIEW.md'), FIRST);
+    skipped(runVerb(elsewhere, at), elsewhere);
+  });
+
+  test('a review file that is a link is skipped', (t) => {
+    const side = copy(t);
+    const outside = path.join(side.dir, 'outside.md');
+    fs.writeFileSync(outside, FIRST);
+    try {
+      fs.symlinkSync(outside, path.join(side.phaseDir, '01-REVIEW.md'), 'file');
+    } catch (error) {
+      if (error.code !== 'EPERM') throw error;
+      t.skip('this account cannot make a file link');
+      return;
+    }
+    const result = runVerb(side, at);
+    skipped(result, side);
+    assert.match(result.stdout, /symbolic link/);
+  });
+});
+
 // The old step committed the ledger in a shell block of its own. The verb does that now.
 describe('#7879 review disposition commits the ledger', () => {
   /** A git project with `commit_docs` on and one review in a phase folder. */
