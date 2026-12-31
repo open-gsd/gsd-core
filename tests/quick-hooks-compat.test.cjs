@@ -19,11 +19,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempProject, createTempDir, cleanup, runGsdTools, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
-const { quickHookCallLines, recordInvocations } = require('./helpers/quick-render-calls.cjs');
+const { quickHookCallLines, argumentsFor, recordInvocations, startQuickRun } = require('./helpers/quick-render-calls.cjs');
 const { resolveAtFileOutput } = require('../gsd-core/bin/lib/io.cjs');
 
 const CAP_ID = 'compat-demo';
-const QUICK_ID = '260101-abc';
 
 /** An unannotated feature capability with hooks at both quick points and one point quick never reaches. */
 const MANIFEST = {
@@ -66,21 +65,27 @@ const RUNS = [
 
 let project;
 let gsdHome;
-let taskDir;
 
 function parse(result, label) {
   assert.equal(result.exitCode, 0, `${label}: ${result.error || ''}`);
   return JSON.parse(resolveAtFileOutput(result.output));
 }
 
-function render(argv) {
-  return parse(runGsdTools(argv, project, { GSD_HOME: gsdHome }), argv.join(' '));
+function render(argv, cwd = project) {
+  return parse(runGsdTools(argv, cwd, { GSD_HOME: gsdHome }), argv.join(' '));
 }
 
-/** A recorded call that is not a render, run in this process with its stdin. */
-function runOther(argv, stdin) {
+/** A recorded call that is not a render, run in this process. */
+function runOther(argv, cwd) {
   const env = { ...process.env, ...TEST_ENV_BASE, GSD_HOME: gsdHome };
-  return require(TOOLS_PATH).runCliSync({ argv, cwd: project, env, stdin });
+  return require(TOOLS_PATH).runCliSync({ argv, cwd, env });
+}
+
+/** The quick run of one RUNS row, and the arguments its calls passed; its project is removed when `t` ends. */
+function recordedRun(t, calls, run) {
+  const quickRun = startQuickRun(argumentsFor(run));
+  t.after(quickRun.cleanup);
+  return { cwd: quickRun.project.root, taskDir: quickRun.init.task_dir, recorded: recordInvocations(calls, quickRun) };
 }
 
 const ours = (hooks) => hooks.filter((h) => h.capId === CAP_ID);
@@ -89,8 +94,6 @@ const listing = (dir) => fs.readdirSync(dir).sort();
 before(() => {
   project = createTempProject('gsd-6533-compat-');
   fs.writeFileSync(path.join(project, '.planning', 'ROADMAP.md'), '# Roadmap\n');
-  taskDir = path.join(project, '.planning', 'quick', `${QUICK_ID}-demo-task`);
-  fs.mkdirSync(taskDir, { recursive: true });
   gsdHome = createTempDir('gsd-6533-compat-home-');
   const capDir = path.join(gsdHome, '.gsd', 'capabilities', CAP_ID);
   fs.mkdirSync(capDir, { recursive: true });
@@ -118,11 +121,11 @@ describe('#6533 an unannotated manifest dispatches exactly as v1.21.0 on every q
   });
 
   for (const run of RUNS) {
-    test(`${run.name}: per host and point, one render returns the v1.21.0 hook set and no other render returns any of its hooks`, () => {
-      const recorded = recordInvocations(calls, { quickId: QUICK_ID, modes: run.modes, resumed: run.resumed });
+    test(`${run.name}: per host and point, one render returns the v1.21.0 hook set and no other render returns any of its hooks`, (t) => {
+      const { cwd, recorded } = recordedRun(t, calls, run);
       const baseline = new Map();
       const unqualified = (point) => {
-        if (!baseline.has(point)) baseline.set(point, render(['loop', 'render-hooks', point, '--raw']).activeHooks);
+        if (!baseline.has(point)) baseline.set(point, render(['loop', 'render-hooks', point, '--raw'], cwd).activeHooks);
         return baseline.get(point);
       };
       const hits = new Map(); // `<host> <point>` → the number of renders that returned the capability's hooks
@@ -130,7 +133,7 @@ describe('#6533 an unannotated manifest dispatches exactly as v1.21.0 on every q
         for (const argv of recorded.get(`${call.file}:${call.line}`) || []) {
           if (argv[0] !== 'loop' || argv[1] !== 'render-hooks') continue;
           const point = argv[2];
-          const envelope = render(argv);
+          const envelope = render(argv, cwd);
           const mine = ours(envelope.activeHooks);
           if (mine.length === 0) continue;
           const key = `${call.host} ${point}`;
@@ -146,14 +149,14 @@ describe('#6533 an unannotated manifest dispatches exactly as v1.21.0 on every q
     });
   }
 
-  test('a quick call that is not a render leaves the task directory as it was for an unannotated manifest', () => {
+  test('a quick call that is not a render leaves the task directory as it was for an unannotated manifest', (t) => {
     for (const run of RUNS) {
-      const recorded = recordInvocations(calls, { quickId: QUICK_ID, modes: run.modes, resumed: run.resumed });
+      const { cwd, taskDir, recorded } = recordedRun(t, calls, run);
       for (const call of calls) {
         for (const argv of recorded.get(`${call.file}:${call.line}`) || []) {
           if (argv[0] === 'loop') continue;
           const before = listing(taskDir);
-          const r = runOther(argv, 'demo task');
+          const r = runOther(argv, cwd);
           assert.equal(r.exitCode, 0, `${run.name}: ${argv.join(' ')}: ${r.stderr}`);
           assert.deepEqual(listing(taskDir), before, `${run.name}: ${argv.join(' ')} must write nothing`);
         }

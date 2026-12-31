@@ -63,6 +63,29 @@ describe('#7888: a quick or fast run without a text (one process for each call o
     assert.equal(init.resume_stage, 'unplanned');
   });
 
+  test('the resume key and annotated_hooks are one signal (ADR-6178 D2)', (t) => {
+    const PLAN = '<task type="auto">\n  <name>Do it</name>\n</task>\n';
+    const signal = (project, run) => {
+      const init = ok(project, ['query', 'init.quick', '--run', run]);
+      return [Object.hasOwn(init, 'resume'), String(ok(project, ['run', 'get', 'annotated_hooks', '--run', run, '--raw'])), init.resume_stage];
+    };
+    for (const [files, stage] of [[[], 'unplanned'], [['260101-abc-PLAN.md'], 'execute']]) {
+      const project = makeProject(t);
+      const dir = path.join(project.planning, 'quick', '260101-abc-my-task');
+      fs.mkdirSync(dir, { recursive: true });
+      for (const file of files) fs.writeFileSync(path.join(dir, file), PLAN);
+      assert.deepEqual(signal(project, startRun(project, 'quick', 'resume my-task')), [true, 'false', stage], `typed resume, ${stage}`);
+    }
+
+    const project = makeProject(t);
+    const run = startRun(project, 'quick', 'Fix the login page');
+    assert.deepEqual(signal(project, run), [false, 'true', undefined], 'a fresh run');
+    assert.deepEqual(signal(project, run), [false, 'true', 'unplanned'], 'a continued run with no plan');
+    const { task_dir: taskDir, quick_id: quickId } = ok(project, ['query', 'init.quick', '--run', run]);
+    fs.writeFileSync(path.join(taskDir, `${quickId}-PLAN.md`), PLAN);
+    assert.deepEqual(signal(project, run), [true, 'false', 'execute'], 'a continued run with a plan');
+  });
+
   test('row 26: --run after the task folder exists gives the same quick id and no second folder', (t) => {
     const project = makeProject(t);
     const run = startRun(project, 'quick', 'Fix the login page');

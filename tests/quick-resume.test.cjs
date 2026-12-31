@@ -21,7 +21,7 @@ const { hasQuickTaskRow, allocateIdsGivenUsed } = require('../gsd-core/bin/lib/q
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
 const { requireExited } = require('./helpers/process-seam.cjs');
-const { quickHookCallLines, startQuickRun, runFence } = require('./helpers/quick-render-calls.cjs');
+const { quickHookCallLines, startQuickRun, runFence, realGsdRun } = require('./helpers/quick-render-calls.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The `resume` facts of a task directory with no plan, no summary and no STATE.md row.
@@ -753,7 +753,7 @@ describe('#6530 the quick workflow\'s resume path', () => {
         const quickRun = startQuickRun(args);
         t.after(quickRun.cleanup);
         for (const f of files) fs.writeFileSync(path.join(quickRun.init.task_dir, f), '{}');
-        const r = requireExited(runFence(quickRun, call, { quickId: '260101-abc', interpreter: shell }), 'Step 4');
+        const r = requireExited(runFence(quickRun, call, { gsdRun: realGsdRun, interpreter: shell }), 'Step 4');
         assert.equal(r.exitCode, 0, r.stderr);
         return r.stdout.includes('does not evaluate its annotated hooks and gates again');
       };

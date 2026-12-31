@@ -9,11 +9,10 @@
  * A call line is a shell line that invokes `gsd_run loop render-hooks` or `gsd_run quick-tasks-task-json`. A fence is
  * its own shell, so each call runs with its whole fence, in a shell of its own with `set -u`.
  *
- * #7888: a fence reads the run record, not the typed text. So each shell gets a real run: `run start quick` with the
- * typed text, then `init.quick`, as Steps 1 and 2 do. Its `gsd_run` answers `run get` from the built CLI, records the
- * two verbs under test and does nothing for any other verb. The placeholders `{quick_id}`, `{run}` and `{task_key}`
- * are replaced as the workflow tells the reader to. A recorded argument vector has no `--run`, so a test can run it in
- * a project of its own.
+ * #7888: the two verbs take the quick task from the run record. So a test makes a real run first: `run start quick`
+ * with the typed text, then `init.quick`, as Steps 1 and 2 do (`startQuickRun`). The placeholders `{quick_id}`, `{run}`
+ * and `{task_key}` are replaced as the workflow tells the reader to. A recorded argument vector holds `--run <id>`, so
+ * it runs in the project of that run only.
  */
 
 const assert = require('node:assert/strict');
@@ -93,7 +92,7 @@ function fenceLines(call, { run, quickId = '260101-abc', taskKey = 'task' }) {
 const realGsdRun = `"${posix(process.execPath)}" "${posix(TOOLS_PATH)}" "$@"`;
 
 /** Run `script` under `interpreter` in the project of `quickRun`. */
-function runScript(quickRun, script, { interpreter = 'bash' } = {}) {
+function runScript(quickRun, script, { interpreter = 'bash', env = {} } = {}) {
   const dir = createTempDir('gsd-6533-fence-');
   try {
     // A script file, not `bash -c <text>`, as tests/render-hooks-workstream-6925.test.cjs explains for Git Bash.
@@ -102,44 +101,39 @@ function runScript(quickRun, script, { interpreter = 'bash' } = {}) {
     return runHook(posix(file), [], {
       interpreter,
       cwd: quickRun.project.root,
-      env: { ...process.env, ...TEST_ENV_BASE, ...homeSandboxEnv(quickRun.project.home), GSD_WORKSTREAM: '', GSD_PROJECT: '' },
+      env: { ...process.env, ...TEST_ENV_BASE, ...homeSandboxEnv(quickRun.project.home), GSD_WORKSTREAM: '', GSD_PROJECT: '', ...env },
     });
   } finally {
     cleanup(dir);
   }
 }
 
-/**
- * Run the whole fence of `call` for `quickRun`. `run get` reaches the built CLI; `gsdRun` is what the stub does for
- * every other verb.
- */
-function runFence(quickRun, call, { quickId, gsdRun = ':', interpreter } = {}) {
+/** Run the whole fence of `call` for `quickRun`. `gsdRun` is what the `gsd_run` stub does; `realGsdRun` is the built CLI. */
+function runFence(quickRun, call, { quickId, gsdRun = ':', interpreter, env } = {}) {
   return runScript(quickRun, [
-    `gsd_run() { case "$1 $2" in 'run get') ${realGsdRun};; *) ${gsdRun};; esac; }`,
+    `gsd_run() { ${gsdRun}; }`,
     'set -u',
     ...fenceLines(call, { run: quickRun.run, quickId }),
-  ], { interpreter });
+  ], { interpreter, env });
 }
 
 /**
  * Run each call with its own fence and return, per call line, the argument vectors it passed.
  *
  * @param {Array<{file: string, line: number, text: string}>} calls
- * @param {{quickId?: string, modes?: string, resumed?: boolean, args?: string}} vars
- *   `args` is the typed text; without it, it is built from `modes` and `resumed`
+ * @param {{run: string, project: object, init: object}} quickRun from `startQuickRun`; the caller removes it
  * @returns {Map<string, string[][]>} `<file>:<line>` → the argv of each gsd_run call the line made
  */
-function recordInvocations(calls, vars = {}) {
-  const quickRun = startQuickRun(vars.args ?? argumentsFor(vars));
+function recordInvocations(calls, quickRun) {
   const dir = createTempDir('gsd-6533-calls-');
   const outFile = posix(path.join(dir, 'calls.txt'));
   try {
     const script = [
       // A tab separates the arguments: no shipped call passes one. Only the two verbs under test are recorded.
       `record() { printf 'ARGS' >> "${outFile}"; for a in "$@"; do printf '\\t%s' "$a" >> "${outFile}"; done; printf '\\n' >> "${outFile}"; }`,
-      `gsd_run() { case "$1 $2" in 'run get') ${realGsdRun};; 'loop render-hooks') record "$@";; 'quick-tasks-task-json '*) cat >/dev/null; record "$@";; esac; }`,
+      `gsd_run() { case "$1 $2" in 'loop render-hooks' | 'quick-tasks-task-json '*) record "$@";; esac; }`,
       'set -u',
-      ...calls.map((c) => `printf 'CALL:${c.file}:${c.line}\\n' >> "${outFile}"\n(\n${fenceLines(c, { run: quickRun.run, quickId: vars.quickId }).join('\n')}\n) >/dev/null || exit 1`),
+      ...calls.map((c) => `printf 'CALL:${c.file}:${c.line}\\n' >> "${outFile}"\n(\n${fenceLines(c, { run: quickRun.run, quickId: quickRun.init.quick_id }).join('\n')}\n) >/dev/null || exit 1`),
     ];
     const r = runScript(quickRun, script);
     assertSeamExit(assert, r);
@@ -150,17 +144,13 @@ function recordInvocations(calls, vars = {}) {
         key = l.slice(5);
         byCall.set(key, []);
       } else if (l.startsWith('ARGS') && key) {
-        const argv = l.split('\t').slice(1);
-        const at = argv.indexOf('--run');
-        if (at !== -1) argv.splice(at, 2);
-        byCall.get(key).push(argv);
+        byCall.get(key).push(l.split('\t').slice(1));
       }
     }
     return byCall;
   } finally {
     cleanup(dir);
-    quickRun.cleanup();
   }
 }
 
-module.exports = { quickHostFiles, quickHookCallLines, recordInvocations, startQuickRun, runFence };
+module.exports = { quickHostFiles, quickHookCallLines, argumentsFor, recordInvocations, startQuickRun, runFence, realGsdRun };

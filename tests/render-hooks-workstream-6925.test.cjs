@@ -95,8 +95,7 @@ function runBlocks(blocks, { args, preset, dedent = false }) {
   const got = new Map();
   try {
     const driver = [
-      // #6533/#7888: an annotated block asks the run whether its hooks run; the stub says they do, with no mode.
-      `gsd_run() { case "$1 $2" in "loop render-hooks") { printf '%s\\t' "$GSD_TEST_SITE"; printf '[%s]' "$@"; printf '\\n'; } >> "${outFile}" ;; "run get") case "$3" in annotated_hooks) echo true ;; quick_modes) echo none ;; esac ;; esac; }`,
+      `gsd_run() { case "$1 $2" in "loop render-hooks") { printf '%s\\t' "$GSD_TEST_SITE"; printf '[%s]' "$@"; printf '\\n'; } >> "${outFile}" ;; esac; }`,
     ];
     blocks.forEach((block, i) => {
       const blockFile = posix(path.join(dir, `block-${i}.sh`));
@@ -177,8 +176,8 @@ function missingSubstitutionNote(file, lines) {
 const raw = (point) => [point, '--raw'];
 const TDD = ['execute:post', '--active-cap', 'tdd'];
 const AFTER_FINGERPRINT = ['verify:post', '--after-fingerprint', 'PHASE DIR', '--raw'];
-// #6533: the annotated renders name the quick task; its id placeholder stands as written in these runs.
-const quick = (point) => [point, '--context', 'quick', '--quick', '{quick_id}', '--quick-modes', 'none', '--raw'];
+// #7888: the annotated renders take the quick task from the run, so they name no task.
+const quick = (point) => [point, '--context', 'quick', '--raw'];
 const legacy = (point, context) => [point, '--context', context, '--raw'];
 const CALL_ARGUMENTS = {
   'gsd-core/references/autonomous-ui-design-contract.md': [raw('plan:pre')],
@@ -316,11 +315,11 @@ describe('#6533 the quick-tasks-task-json block names the workstream by its run'
       const run = startRun(project, 'quick', text);
       const init = ok(project, ['query', 'init.quick', '--run', run]);
       const call = quickHookCallLines().find((c) => c.text.includes('quick-tasks-task-json'));
-      const r = runFence({ project, run }, call, { quickId: init.quick_id, gsdRun: `printf '%s\\n' "$@" > argv.txt; cat >/dev/null` });
+      const r = runFence({ project, run }, call, { quickId: init.quick_id, gsdRun: `printf '%s\\n' "$@" > argv.txt` });
       assert.equal(r.exitCode, 0, r.stderr);
       const argv = fs.readFileSync(path.join(project.root, 'argv.txt'), 'utf8').split(/\r?\n/).filter(Boolean);
       assert.equal(argv[0], 'quick-tasks-task-json');
-      assert.deepEqual(argv.filter((a) => a.startsWith('--ws')), []);
+      assert.deepEqual(argv.filter((a) => a.startsWith('--ws') || a.startsWith('--quick')), []);
       assert.equal(argv[argv.indexOf('--run') + 1], run);
       // The verb looks the task up in the quick directory of the run's workstream.
       const taskDir = String(ok(project, ['run', 'get', 'task_dir', '--run', run, '--raw']));

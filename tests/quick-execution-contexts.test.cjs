@@ -18,8 +18,8 @@ const path = require('node:path');
 
 const { createTempProject, createTempDir, cleanup, runGsdToolsCaptured, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { quickHookCallLines, recordInvocations, startQuickRun, runFence } = require('./helpers/quick-render-calls.cjs');
-const { ok } = require('./helpers/quick-run-cli.cjs');
+const { quickHookCallLines, argumentsFor, recordInvocations, startQuickRun, runFence, realGsdRun } = require('./helpers/quick-render-calls.cjs');
+const { ok, makeProject, startRun } = require('./helpers/quick-run-cli.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { resolveAtFileOutput, captureStdoutMaybeSync } = require('../gsd-core/bin/lib/io.cjs');
@@ -902,6 +902,100 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
   });
 });
 
+describe('#7888 the two quick hook verbs take the quick task from the run (ADR-6178 D3)', () => {
+  /** A quick run of `args` after init.quick, removed when the test ends, and a CLI call in its project. */
+  function inRun(t, args) {
+    const quickRun = startQuickRun(args);
+    t.after(quickRun.cleanup);
+    const cwd = quickRun.project.root;
+    const { run } = quickRun;
+    const taskFile = path.join(quickRun.init.task_dir, `${quickRun.init.quick_id}-TASK.json`);
+    return {
+      ...quickRun,
+      taskFile,
+      render: (point, options) => json(cli(['loop', 'render-hooks', point, '--context', 'quick', '--run', run, '--raw'], { cwd, ...options }), point),
+      taskJson: (options) => json(cli(['quick-tasks-task-json', '--run', run, '--raw'], { cwd, ...options }), 'task json'),
+      reason: (argv) => refusal([...argv, '--run', run, '--raw'], { cwd }).reason,
+    };
+  }
+
+  test('the render names the task and the modes that the run holds', (t) => {
+    const quick = inRun(t, 'demo task --validate --discuss');
+    const envelope = quick.render('execute:post');
+    assert.deepEqual(names(envelope.activeHooks), ['quick-demo:gate', 'quick-demo:step', 'quick-only:step']);
+    assert.equal(envelope.quickContext.quick_id, quick.init.quick_id);
+    assert.equal(envelope.quickContext.task_dir, posix(fs.realpathSync(quick.init.task_dir)));
+    assert.deepEqual(envelope.quickContext.modes, ['discuss', 'validate']);
+    assert.equal(envelope.skipped, undefined);
+  });
+
+  test('the render of a resumed run holds no active hook and says why', (t) => {
+    const envelope = inRun(t, 'resume demo-task').render('execute:post');
+    assert.deepEqual(envelope, {
+      point: 'execute:post', activeHooks: [], rendered: '_No active hooks at execute:post._', quickContext: null, skipped: 'resumed-run',
+    });
+  });
+
+  test('the task file is written from the description of the run, one time, and no text is read from stdin', (t) => {
+    const quick = inRun(t, 'demo task');
+    const first = quick.taskJson({ stdin: 'another text' });
+    assert.deepEqual([first.written, first.task_file], [true, posix(fs.realpathSync(quick.taskFile))]);
+    const bytes = fs.readFileSync(quick.taskFile, 'utf8');
+    assert.equal(JSON.parse(bytes).description, 'demo task');
+    const again = quick.taskJson();
+    assert.deepEqual([again.written, again.task_file, again.note], [false, first.task_file, undefined]);
+    assert.equal(fs.readFileSync(quick.taskFile, 'utf8'), bytes);
+  });
+
+  test('the description is the stored answer of a run that was started without a text', (t) => {
+    const project = makeProject(t);
+    const run = startRun(project, 'quick', '--research');
+    ok(project, ['run', 'set', '--run', run, '--key', 'task_text', '--value', 'Fix the login page']);
+    const init = ok(project, ['query', 'init.quick', '--run', run]);
+    json(cli(['quick-tasks-task-json', '--run', run, '--raw'], { cwd: project.root }), 'task json');
+    const file = path.join(init.task_dir, `${init.quick_id}-TASK.json`);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).description, 'Fix the login page');
+  });
+
+  test('a run that skips annotated hooks writes nothing, and says so when the task scheduled them', (t) => {
+    const quick = inRun(t, 'resume demo-task');
+    assert.deepEqual(quick.taskJson(), { written: false, task_file: null, scheduled: 0, skipped: 'resumed-run' });
+    fs.writeFileSync(quick.taskFile, '{}');
+    const answer = quick.taskJson();
+    assert.equal(answer.written, false);
+    assert.match(answer.note, /does not evaluate its annotated hooks and gates again/);
+    assert.equal(fs.readFileSync(quick.taskFile, 'utf8'), '{}');
+  });
+
+  test('with no annotated hook the task file is not written', (t) => {
+    const quick = inRun(t, 'demo task');
+    assert.deepEqual(quick.taskJson({ home: homeUnannotated }), { written: false, task_file: null, scheduled: 0 });
+    assert.ok(!fs.existsSync(quick.taskFile));
+  });
+
+  test('--quick, --quick-id and --quick-modes beside --run are refused as conflicting', (t) => {
+    const quick = inRun(t, 'demo task');
+    for (const extra of [['--quick', QUICK_ID], ['--quick-modes', 'none'], ['--quick', QUICK_ID, '--quick-modes', 'none']]) {
+      assert.equal(quick.reason(['loop', 'render-hooks', 'plan:pre', '--context', 'quick', ...extra]), 'flag_conflict', extra.join(' '));
+    }
+    for (const extra of [['--quick-id', QUICK_ID], ['--quick-modes', 'none']]) {
+      assert.equal(quick.reason(['quick-tasks-task-json', ...extra]), 'flag_conflict', extra.join(' '));
+    }
+    assert.ok(!fs.existsSync(quick.taskFile));
+  });
+
+  test('a run of another workflow, a run before init.quick and an unknown point are refused', (t) => {
+    const project = makeProject(t);
+    for (const run of [startRun(project, 'fast', 'demo task'), startRun(project, 'quick', 'demo task')]) {
+      for (const argv of [['loop', 'render-hooks', 'plan:pre', '--context', 'quick'], ['quick-tasks-task-json']]) {
+        assert.equal(refusal([...argv, '--run', run, '--raw'], { cwd: project.root }).reason, 'usage', `${argv.join(' ')} ${run}`);
+      }
+    }
+    const resumed = inRun(t, 'resume demo-task');
+    refusal(['loop', 'render-hooks', 'plan:nowhere', '--context', 'quick', '--run', resumed.run, '--raw'], { cwd: resumed.project.root });
+  });
+});
+
 describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178 D2)', { skip: skipUnless('bash') }, () => {
   const FLAG_SETS = [
     { name: '/gsd-quick', modes: 'none' },
@@ -912,67 +1006,79 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
   ];
   const calls = quickHookCallLines();
 
-  function run(flagSet) {
-    const recorded = recordInvocations(calls, { quickId: QUICK_ID, modes: flagSet.modes, resumed: flagSet.resumed });
+  /** A quick run of the typed text `args`, removed when the test `t` ends. */
+  function quickRunOf(t, args) {
+    const quickRun = startQuickRun(args);
+    t.after(quickRun.cleanup);
+    return quickRun;
+  }
+
+  function run(t, flagSet) {
+    const quickRun = quickRunOf(t, argumentsFor(flagSet));
+    const cwd = quickRun.project.root;
+    const recorded = recordInvocations(calls, quickRun);
     const renders = [];
     const others = [];
     for (const call of calls) {
       for (const argv of recorded.get(`${call.file}:${call.line}`) || []) {
-        if (argv[0] === 'loop') renders.push({ call, argv, envelope: json(cli(argv), `${call.file}:${call.line}`) });
+        if (argv[0] === 'loop') renders.push({ call, argv, envelope: json(cli(argv, { cwd }), `${call.file}:${call.line}`) });
         else others.push({ call, argv });
       }
     }
-    return { renders, others };
+    return { quickRun, cwd, renders, others };
   }
 
   const returning = (renders, capId, kind) => renders.filter((r) => r.envelope.activeHooks.some((h) => h.capId === capId && h.kind === kind));
+  const contextOf = (argv) => argv[argv.indexOf('--context') + 1];
+  const modeList = (modes) => (modes === 'none' ? [] : modes.split(','));
 
   for (const flagSet of FLAG_SETS) {
-    test(`${flagSet.name}: the annotated execute:post step is rendered exactly once, with --quick and the modes, never --phase`, () => {
-      const { renders } = run(flagSet);
+    test(`${flagSet.name}: the annotated execute:post step is rendered exactly once, for the task and modes of the run, never with --phase`, (t) => {
+      const { quickRun, renders } = run(t, flagSet);
       const hits = returning(renders, 'quick-demo', 'step').filter((r) => r.argv[2] === 'execute:post');
       assert.equal(hits.length, 1);
       assert.equal(hits[0].call.host, 'quick');
       const argv = hits[0].argv;
-      assert.deepEqual(argv.slice(argv.indexOf('--context'), argv.indexOf('--context') + 2), ['--context', 'quick']);
-      assert.equal(argv[argv.indexOf('--quick') + 1], QUICK_ID);
-      assert.equal(argv[argv.indexOf('--quick-modes') + 1], flagSet.modes);
-      assert.deepEqual(hits[0].envelope.quickContext.modes, flagSet.modes === 'none' ? [] : flagSet.modes.split(','));
+      assert.equal(contextOf(argv), 'quick');
+      assert.equal(argv[argv.indexOf('--run') + 1], quickRun.run);
+      for (const flag of ['--phase', '--quick', '--quick-modes']) assert.ok(!argv.includes(flag), argv.join(' '));
+      assert.equal(hits[0].envelope.quickContext.quick_id, quickRun.init.quick_id);
+      assert.deepEqual(hits[0].envelope.quickContext.modes, modeList(flagSet.modes));
     });
 
-    test(`${flagSet.name}: a ["phase"] hook is rendered by no quick or quick-batch call`, () => {
-      const { renders } = run(flagSet);
+    test(`${flagSet.name}: a ["phase"] hook is rendered by no quick or quick-batch call`, (t) => {
+      const { renders } = run(t, flagSet);
       assert.deepEqual(renders.filter((r) => r.envelope.activeHooks.some((h) => h.capId === 'phase-only')).map((r) => r.argv.join(' ')), []);
     });
   }
 
-  test('a fresh run calls quick-tasks-task-json once, before the first annotated render, and it writes TASK.json', () => {
-    const { renders, others } = run(FLAG_SETS[0]);
+  test('a fresh run calls quick-tasks-task-json once, before the first annotated render, and it writes TASK.json', (t) => {
+    const { quickRun, cwd, renders, others } = run(t, FLAG_SETS[0]);
     const taskCalls = others.filter((o) => o.argv[0] === 'quick-tasks-task-json');
     assert.equal(taskCalls.length, 1);
-    const firstAnnotated = renders.findIndex((r) => r.argv.includes('--context') && r.argv[r.argv.indexOf('--context') + 1] === 'quick');
+    const firstAnnotated = renders.findIndex((r) => r.argv.includes('--context') && contextOf(r.argv) === 'quick');
     assert.ok(firstAnnotated !== -1);
     assert.ok(calls.indexOf(taskCalls[0].call) < calls.indexOf(renders[firstAnnotated].call));
-    const file = path.join(taskDir, `${QUICK_ID}-TASK.json`);
-    if (fs.existsSync(file)) cleanup(file);
-    assert.equal(json(cli(taskCalls[0].argv, { stdin: 'demo task' }), 'task json').written, true);
-    assert.ok(fs.existsSync(file));
-    cleanup(file);
+    assert.equal(json(cli(taskCalls[0].argv, { cwd }), 'task json').written, true);
+    assert.ok(fs.existsSync(path.join(quickRun.init.task_dir, `${quickRun.init.quick_id}-TASK.json`)));
   });
 
-  test('a resumed run renders no annotated hook and makes no quick-tasks-task-json call', () => {
+  test('a resumed run renders no annotated hook and writes no task file', (t) => {
     for (const modes of ['none', 'discuss,research,validate']) {
-      const { renders, others } = run({ modes, resumed: true });
+      const { quickRun, cwd, renders, others } = run(t, { modes, resumed: true });
       // /gsd-quick resume <slug> runs the quick host only; the quick-batch call is another command's.
-      const quick = renders.filter((r) => r.call.host === 'quick');
-      assert.ok(quick.length > 0);
-      assert.deepEqual(quick.filter((r) => r.envelope.activeHooks.some((h) => h.capId === 'quick-demo' || h.capId === 'quick-only')).map((r) => r.argv.join(' ')), []);
-      assert.deepEqual(others.filter((o) => o.argv[0] === 'quick-tasks-task-json'), []);
+      const annotated = renders.filter((r) => r.call.host === 'quick' && contextOf(r.argv) === 'quick');
+      assert.equal(annotated.length, 2);
+      for (const r of annotated) assert.deepEqual([r.envelope.activeHooks, r.envelope.skipped], [[], 'resumed-run']);
+      const taskCalls = others.filter((o) => o.argv[0] === 'quick-tasks-task-json');
+      assert.equal(taskCalls.length, 1);
+      assert.equal(json(cli(taskCalls[0].argv, { cwd }), 'task json').written, false);
+      assert.deepEqual(listing(quickRun.init.task_dir), []);
     }
   });
 
-  test('an annotated plan:pre contribution into planner still reaches the quick-batch planner render; a ["phase"] one does not', () => {
-    const { renders } = run({ modes: 'research,validate' });
+  test('an annotated plan:pre contribution into planner still reaches the quick-batch planner render; a ["phase"] one does not', (t) => {
+    const { renders } = run(t, { modes: 'research,validate' });
     const batch = renders.filter((r) => r.call.host === 'quick-batch' && r.argv[2] === 'plan:pre');
     assert.equal(batch.length, 1);
     const contributions = batch[0].envelope.activeHooks.filter((h) => h.kind === 'contribution' && h.into === 'planner').map((h) => h.capId);
@@ -982,9 +1088,15 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
   });
 
   const annotatedCalls = calls.filter((c) => /quick-tasks-task-json|--context quick(?=\s)/.test(c.text));
-  const annotatedArgv = (args) => [...recordInvocations(annotatedCalls, { quickId: QUICK_ID, args }).values()].flat();
+  /** The answers of the two annotated renders of the run of `args`. */
+  function annotatedRenders(t, args) {
+    const quickRun = quickRunOf(t, args);
+    const argv = [...recordInvocations(annotatedCalls, quickRun).values()].flat();
+    assert.equal(argv.length, 3, `${JSON.stringify(args)}: each annotated fence makes its one call`);
+    return argv.filter((a) => a[0] === 'loop').map((a) => json(cli(a, { cwd: quickRun.project.root }), args));
+  }
 
-  test('each annotated call gets the mode set of the run record, from the typed arguments', () => {
+  test('each annotated render gets the mode set of the run record, from the typed arguments', (t) => {
     assert.equal(annotatedCalls.length, 3, 'the task file, plan:pre and execute:post');
     for (const [args, modes] of [
       ['demo task', 'none'],
@@ -995,19 +1107,19 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
       ['demo\t--validate\ttask', 'validate'],
       ['demo --validated --fuller x--discuss task', 'none'],
     ]) {
-      const argv = annotatedArgv(args);
-      assert.deepEqual(argv.map((a) => a[a.indexOf('--quick-modes') + 1]), [modes, modes, modes], JSON.stringify(args));
-      // The real CLI takes what the fence passed: an empty mode set is a usage error.
-      for (const a of argv.filter((v) => v[0] === 'loop')) assert.notEqual(json(cli(a), args).quickContext, undefined, args);
+      for (const envelope of annotatedRenders(t, args)) assert.deepEqual(envelope.quickContext.modes, modeList(modes), JSON.stringify(args));
     }
   });
 
-  test('the run says whether it resumes: resume <slug> makes no annotated call, other text does', () => {
+  test('the run says whether it resumes: resume <slug> renders no annotated hook, other text does', (t) => {
     for (const args of ['resume demo-task', 'resume demo-task --validate', 'resume\tdemo-task --full']) {
-      assert.deepEqual(annotatedArgv(args), [], JSON.stringify(args));
+      for (const envelope of annotatedRenders(t, args)) assert.deepEqual([envelope.activeHooks, envelope.skipped], [[], 'resumed-run'], JSON.stringify(args));
     }
     for (const args of ['resumed work on the parser', 'fix resume demo-task']) {
-      assert.equal(annotatedArgv(args).length, 3, JSON.stringify(args));
+      for (const envelope of annotatedRenders(t, args)) {
+        assert.equal(envelope.skipped, undefined, JSON.stringify(args));
+        assert.ok(envelope.activeHooks.length > 0, JSON.stringify(args));
+      }
     }
   });
 
@@ -1021,24 +1133,25 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
     }
   });
 
-  test('the task file fence pipes the description of the run, and none of it is run', (t) => {
-    const quickRun = startQuickRun('Fix "a" $(touch pwned) `touch pwned-bt` b');
-    t.after(quickRun.cleanup);
+  test('the task file holds the description of the run, and none of it is run', (t) => {
+    const quickRun = quickRunOf(t, 'Fix "a" $(touch pwned) `touch pwned-bt` b');
     const description = String(ok(quickRun.project, ['run', 'get', 'task', '--run', quickRun.run, '--raw']));
     assert.ok(description.includes('$(touch pwned)'), description);
     const call = calls.find((c) => c.text.includes('quick-tasks-task-json'));
-    const r = runFence(quickRun, call, { quickId: QUICK_ID, gsdRun: 'cat > seen.txt' });
+    const r = runFence(quickRun, call, { gsdRun: `printf '%s\\n' "$@" > argv.txt` });
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(fs.readFileSync(path.join(quickRun.project.root, 'seen.txt'), 'utf8'), description);
+    const argv = fs.readFileSync(path.join(quickRun.project.root, 'argv.txt'), 'utf8').split(/\r?\n/).filter(Boolean);
+    assert.equal(json(cli(argv, { cwd: quickRun.project.root }), 'task json').written, true);
+    const file = path.join(quickRun.init.task_dir, `${quickRun.init.quick_id}-TASK.json`);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).description, description);
     assert.deepEqual(fs.readdirSync(quickRun.project.root).filter((f) => f.startsWith('pwned')), []);
   });
 
   test('each whole fence reads no value that only an earlier fence sets, fresh or resumed', (t) => {
     for (const args of ['demo task', 'demo --full', 'resume demo-task', 'demo --ws=alpha']) {
-      const quickRun = startQuickRun(args);
-      t.after(quickRun.cleanup);
+      const quickRun = quickRunOf(t, args);
       for (const call of annotatedCalls) {
-        const r = runFence(quickRun, call, { quickId: QUICK_ID });
+        const r = runFence(quickRun, call, { gsdRun: realGsdRun });
         assert.equal(r.exitCode, 0, `${call.file}:${call.line} ${args}: ${r.stderr}`);
         assert.equal(r.stderr, '', `${call.file}:${call.line} ${args}`);
       }
