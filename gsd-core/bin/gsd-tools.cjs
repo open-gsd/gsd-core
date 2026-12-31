@@ -6567,6 +6567,10 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // #7877: before --ws, so that `--run` never reaches a handler's own parser.
   const runFlag = takeRunFlag(args);
   args = runFlag.args;
+  // #7948: the MCP server marks each command that it starts, and MCP takes no --run. No record is read for such a call.
+  if ((runFlag.id !== null || runFlag.own !== null) && process.env[require('./lib/config-file-read.cjs').MCP_CALL_ENV]) {
+    error('--run is not available from MCP.', ERROR_REASON.USAGE);
+  }
   // --ws and GSD_WORKSTREAM are taken here. The stored pointer is read below, when the command goes on (#7975).
   readWorkstream(args, () => null);
   args = workstreamContext.args;

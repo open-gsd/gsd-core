@@ -210,7 +210,8 @@ The table gives examples.
 
 To run a refused command, run it with `gsd-tools` in a terminal.
 
-A call must not give `--cwd`. The `--project-dir` flag must name the project
+A call must not give `--cwd`. A call must not give `--run`, which names the run
+of a workflow. The `--project-dir` flag must name the project
 folder or a folder in it. A file or folder argument must also be in the project,
 or in the planning store that the server configuration names. Do not use `..` or
 `~` in a path. Text arguments, such as a commit message or a description, are not
@@ -324,6 +325,9 @@ as the package server, as `gsd://commands/*` resources and as prompts.
   `git status` in that folder, which must succeed. Then try again.
 - **`gsd_invoke_command` says that a call must not give `--cwd`** — remove the
   flag from the call. To name a project folder, use `--project-dir`.
+- **`gsd_invoke_command` says "--run is not available from MCP."** — remove the
+  flag from the call. To use the values of a run, run the command with
+  `gsd-tools` in a terminal.
 - **`gsd_invoke_command` gives a message about `--project-dir`** — give the flag
   in `args`, not as `family` or `subcommand`. Give it one time, with a value,
   and before a bare `--`.
