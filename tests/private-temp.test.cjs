@@ -282,7 +282,9 @@ for (const [implName, load] of IMPLEMENTATIONS) {
       const impl = load();
       const tmp = scratch(t);
       useTmp(t, tmp);
-      assert.equal(impl.privateTempDir('gsd', { create: false }), null);
+      // Windows gives the path without a check, so an absent folder has an answer there.
+      const expected = process.platform === 'win32' ? path.join(tmp, 'gsd') : null;
+      assert.equal(impl.privateTempDir('gsd', { create: false }), expected);
       assert.deepEqual(fs.readdirSync(tmp), []);
     });
 
