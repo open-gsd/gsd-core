@@ -79,21 +79,25 @@ printf 'CROSS_AI_ENABLED=%s\n' "$CROSS_AI_ENABLED"
 
 **If no plans are marked for cross-AI:** Skip to execute_waves.
 
-**If plans are marked:** run the block below. It puts the command and the timeout in files and prints only the two paths, so that no config value is pasted into a command.
+**If plans are marked:** run the two blocks below. They put the command and the timeout in files and print only the two paths, so that no config value is pasted into a command.
 
 ```bash
 CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --default "" --raw --run {run}) || exit
-CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 300 --raw --run {run}) || exit
 [ -n "$CROSS_AI_CMD" ] || { echo 'cross_ai_command=empty'; exit 0; }
 command_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-command.XXXXXX") || exit
-timeout_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-timeout.XXXXXX") || { rm -f -- "$command_file"; exit 1; }
 printf '%s' "$CROSS_AI_CMD" > "$command_file"
-printf '%s' "$CROSS_AI_TIMEOUT" > "$timeout_file"
-printf 'command_file=%s\ntimeout_file=%s\n' "$command_file" "$timeout_file"
+printf 'command_file=%s\n' "$command_file"
 ```
 
-**If it prints `cross_ai_command=empty`:** Error — tell user to set
+**If it prints `cross_ai_command=empty`:** Do not run the second block. Error — tell user to set
 `workflow.cross_ai_command` via `gsd_run query config-set workflow.cross_ai_command "<command>" --run {run}`.
+
+```bash
+CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 300 --raw --run {run}) || exit
+timeout_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-timeout.XXXXXX") || exit
+printf '%s' "$CROSS_AI_TIMEOUT" > "$timeout_file"
+printf 'timeout_file=%s\n' "$timeout_file"
+```
 
 **For each cross-AI plan (sequentially):**
 
