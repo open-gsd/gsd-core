@@ -101,9 +101,9 @@ by `$ITEM_COUNT` rounds):
    to the HEAD the batch was created against.
 5. **Route each entry's result:**
    - `status == "merged_removed"`: success. Mark the item's completion pending
-     (Step 9 calls `quick-batch complete` for it — do NOT call it here; a
+     (Step 9 calls `quick-batch complete` for it. Do NOT call it here, because a
      validated item still has verification ahead of it). **Clear the
-     durable worktree-recovery fields now (#3677)** — the worktree no
+     durable worktree-recovery fields now (#3677).** The worktree no
      longer exists on disk, so its `dispatched_worktree`/`dispatched_branch`/
      `dispatched_base` must not keep pointing at a removed path:
 

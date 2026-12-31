@@ -185,7 +185,7 @@ Quick mode uses the same system with a shorter path:
 
 Flags enable additional quality steps:
 - `--full` — Complete quality pipeline: discussion + research + plan-checking + verification
-- `--validate` — Plan-checking (max 2 iterations) and post-execution verification only; `workflow.quick_validate: true` turns it on for every new task and batch, `--skip-validate` leaves that out for one run
+- `--validate` — Plan-checking (max 2 iterations) and post-execution verification only. `workflow.quick_validate: true` turns it on for every new task and batch, and `--skip-validate` leaves that out for one run
 - `--discuss` — Lightweight discussion to surface gray areas before planning
 - `--research` — Focused research agent investigates approaches before planning
 

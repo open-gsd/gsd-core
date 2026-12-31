@@ -554,7 +554,7 @@
 - REQ-QUICK-07: Flags MUST be composable (`--discuss --research --full`)
 - REQ-QUICK-08: System MUST track quick tasks in `.planning/quick/YYMMDD-xxx-slug/`
 - REQ-QUICK-09: System MUST produce atomic commits for quick task execution
-- REQ-QUICK-10: With `workflow.quick_validate: true`, System MUST run every new quick task as if `--validate` had been given, unless `--skip-validate` is passed without an explicit `--validate` or `--full`
+- REQ-QUICK-10: With `workflow.quick_validate: true`, System MUST run every new quick task without `--skip-validate` as if `--validate` had been given. An explicit `--validate` or `--full` wins over `--skip-validate`
 
 ---
 

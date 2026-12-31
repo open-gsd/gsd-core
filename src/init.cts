@@ -1845,8 +1845,8 @@ function cmdInitQuick(
  * `commit_docs`, the roadmap/planning existence checks `quick-batch.md`'s
  * ROADMAP.md gate needs (same check `cmdInitQuick` runs), the `.planning/quick`
  * directory path, the `modes` of the run (`quickRunModes`), and the
- * `section_manifest` field gating the optional
- * `--research`/`--validate` step fragments on them — the same `flag:--research`/
+ * `section_manifest` field gating the optional `--research`/`--validate` step
+ * fragments on them — the same `flag:--research`/
  * `flag:--validate` atoms `quick`'s own section manifest already uses
  * (`WHEN_VOCABULARY` is workflow-agnostic; no new atom is needed). `--discuss`/
  * `--full` are rejected by `quick-batch-dispatch.cts`'s `parseQuickBatchArgs`

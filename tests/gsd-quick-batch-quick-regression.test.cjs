@@ -320,7 +320,7 @@ function isInlineCallSweepLine(sign, body, addedBodies, removedBodies) {
     : [...addedBodies].some((added) => swept(body, added));
 }
 
-// #7297: `workflow.quick_validate` validates every new quick task and quick batch by default, and
+// #7297: `workflow.quick_validate: true` validates every new quick task and quick batch, and
 // `--skip-validate` turns that off for one run. Both commands take the pair from one rule
 // (`quickRunModes`, src/init.cts), so a branch that adds it edits ordinary quick beside quick-batch.
 // That is a change to the contract the two commands share, not #3676 quick-batch phase work. Carved
@@ -332,9 +332,9 @@ const QUICK_VALIDATE_ADDED_7297 = {
     '**`--skip-validate` flag:** Leaves out, for one task, the validation that `workflow.quick_validate: true` adds to every new quick task. An explicit `--validate` or `--full` wins, and a resume uses its own flags only.',
   ]),
   'gsd-core/workflows/quick.md': new Set([
-    '- `--skip-validate` flag → not part of the description; a new task then runs without the validation that `workflow.quick_validate` adds (#7297)',
+    '- `--skip-validate` flag: not part of the description. A new task then runs without the validation that `workflow.quick_validate` adds (#7297)',
     'Banners by active modes (Step 2 displays the matching one, once `modes` is known):',
-    '`modes` holds the modes of this run: its flags, plus `validate` when `workflow.quick_validate` adds it (#7297). From here on it replaces the flags: set `DISCUSS_MODE`, `RESEARCH_MODE` and `VALIDATE_MODE` to `true` when it holds the mode, else `false`, in each block that reads them. Normalize `$FULL_MODE` as in Step 1, then display the matching banner of Step 1.',
+    '`modes` holds the modes of this run: its flags, plus `validate` when `workflow.quick_validate` adds it (#7297). From here on it replaces the flags. In each block that reads them, set `DISCUSS_MODE`, `RESEARCH_MODE` and `VALIDATE_MODE` to `true` when it holds the mode, else `false`. Normalize `$FULL_MODE` as in Step 1, then display the matching banner of Step 1.',
   ]),
 };
 const QUICK_VALIDATE_REMOVED_7297 = {

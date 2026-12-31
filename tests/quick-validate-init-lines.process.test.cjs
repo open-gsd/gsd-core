@@ -49,7 +49,7 @@ describe('#7297: bash runs the init lines of the quick workflows with the key on
     return JSON.parse(r.stdout).modes;
   }
 
-  test('quick.md', () => {
+  test('quick.md: a new task validates, --skip-validate and a resume do not', () => {
     const modes = (args) => runInitLines('gsd-core/workflows/quick.md', 'DISCUSS_PARAM=""', { GSD_ARGS: args, DESCRIPTION: 'fix the login' });
     fs.mkdirSync(path.join(tmpDir, '.planning', 'quick', '260101-abc-fix-login'), { recursive: true });
     assert.deepEqual(modes('fix the login'), ['validate']);
@@ -57,7 +57,7 @@ describe('#7297: bash runs the init lines of the quick workflows with the key on
     assert.deepEqual(modes('resume fix-login'), []);
   });
 
-  test('quick-batch.md', () => {
+  test('quick-batch.md: a new batch validates, --skip-validate and a resume do not', () => {
     const modes = (vars) => runInitLines('gsd-core/workflows/quick-batch.md', 'VALIDATE_PARAM=""',
       { GSD_ARGS: '', VALIDATE_MODE: 'false', SKIP_VALIDATE: 'false', RESEARCH_MODE: 'false', RESUME_BATCH_ID: '', ...vars });
     assert.deepEqual(modes({}), ['validate']);

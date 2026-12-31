@@ -46,7 +46,6 @@ Add flags to bring in more of the quality pipeline when the task warrants it.
 | `--research` | A focused research agent investigates approaches, libraries, and pitfalls before planning |
 | `--validate` | Plan-checking (up to 2 iterations) plus post-execution verification |
 | `--full` | All of the above — equivalent to `--discuss --research --validate` |
-| `--skip-validate` | Nothing: it leaves out the validation that `workflow.quick_validate` adds, for this task |
 
 Flags compose freely:
 
@@ -69,7 +68,7 @@ Flags compose freely:
 gsd-tools config-set workflow.quick_validate true
 ```
 
-Every new `/gsd-quick` task and every new `/gsd-quick-batch` run then behaves as if you had typed `--validate`; other flags add to it. For a change that needs no checks, opt out for one run:
+Every new `/gsd-quick` task and every new `/gsd-quick-batch` run then behaves as if you had typed `--validate`. Other flags add to it. For a change that needs no checks, opt out for one run:
 
 ```bash
 /gsd-quick --skip-validate "fix a typo in the footer"

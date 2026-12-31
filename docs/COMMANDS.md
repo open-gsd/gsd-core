@@ -1084,7 +1084,7 @@ Execute ad-hoc task with GSD guarantees.
 
 Granular flags are composable: `--discuss --research --validate` is equivalent to `--full`.
 
-With [`workflow.quick_validate: true`](CONFIGURATION.md#workflow-toggles) every new quick task runs as if `--validate` had been given. `--skip-validate` removes only that default: an explicit `--validate` or `--full` wins. `resume` uses its own flags only.
+With [`workflow.quick_validate: true`](CONFIGURATION.md#workflow-toggles) every new quick task runs as if `--validate` had been given. An explicit `--validate` or `--full` wins over `--skip-validate`. `resume` uses its own flags only.
 
 | Subcommand | Description |
 |------------|-------------|
