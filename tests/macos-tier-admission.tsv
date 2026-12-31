@@ -9,7 +9,6 @@ tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its symlinke
 tests/7976-shell-text-blocks.test.cjs	#7976: runs shipped shell blocks in bash and zsh, the macOS default shell
 tests/active-workstream-store.platform.test.cjs	#7975: the session pointer rules use mode bits, file links and owner checks
 tests/active-workstream-store.unit.test.cjs	baseline (#6551)
-tests/add-remove-phase-workstream.test.cjs	#7117: runs the shipped add-phase and remove-phase shell fences against real git and workstream paths
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
 tests/adr-612-bracket-write-path.test.cjs	baseline (#6551)
 tests/adr-index-gate.test.cjs	baseline (#6551)
@@ -134,6 +133,7 @@ tests/gate-decision-coverage-verify-stderr.test.cjs	baseline (#6551)
 tests/gate-decision-coverage-verify.unit.test.cjs	baseline (#6551)
 tests/gate-evaluation-scope.test.cjs	baseline (#6551)
 tests/gate-gap-analysis-plan-post.unit.test.cjs	baseline (#6551)
+tests/gate-phase-not-started.test.cjs	#7877: makes real folder links, one of which leads nowhere, and asserts how the gate lists and refuses them on macOS
 tests/gate-predicate.unit.test.cjs	baseline (#6551)
 tests/gate-tdd-red-evidence-containment.test.cjs	baseline (#6551)
 tests/gate-tdd-red-evidence.unit.test.cjs	baseline (#6551)
@@ -190,7 +190,6 @@ tests/in-process-cli.test.cjs	baseline (#6551)
 tests/ingest-docs-dependency-cycles-6693.test.cjs	#6693: joins the tier: its symlinked classification file is refused on a real filesystem
 tests/init-manager.test.cjs	baseline (#6551)
 tests/init.test.cjs	baseline (#6551)
-tests/insert-phase-init-context.test.cjs	#6968: joins the tier: it runs the shipped insert-phase.md argument fences under real bash and zsh, the macOS default shell, where word splitting and echo's backslash handling differ
 tests/install-file-plan.test.cjs	#7472: joins the tier: symlink refusal and temp-dir realpaths of the install plan
 tests/install-fs-adapter-seam.test.cjs	baseline (#6551)
 tests/install-minimal-hooks.test.cjs	baseline (#6551)
@@ -329,9 +328,11 @@ tests/roadmap-mode-field.test.cjs	baseline (#6551)
 tests/roadmap-parser.test.cjs	baseline (#6551)
 tests/roadmap-phase-fallback.test.cjs	baseline (#6551)
 tests/roadmap-upgrade-bracket.test.cjs	baseline (#6551)
+tests/run-context.test.cjs	#7877: run records are matched by exact file name, and the default macOS file system ignores letter case
 tests/run-tests-accounting.test.cjs	baseline (#6551)
 tests/run-tests-harness.test.cjs	baseline (#6551)
 tests/run-tests-temp-root.test.cjs	baseline (#6551)
+tests/run-workflows.process.test.cjs	#7877: runs the shipped blocks of six workflows with the built CLI in bash, and in zsh on macOS, against real git and workstream paths
 tests/runtime-artifact-layout-surface.test.cjs	#6331: creates symlinks, and asserts the manifest's chmod mode bits
 tests/runtime-artifact-layout.test.cjs	baseline (#6551)
 tests/secret-read-exemptions.test.cjs	baseline (#6551)

@@ -426,20 +426,12 @@ describe('#3135: gsd-core/workflows/add-backlog.md', () => {
     assert.ok(src.includes('ROADMAP.md'), 'add-backlog.md must write to ROADMAP.md');
   });
 
-  test('creates a phases/ directory under the resolved planning root', () => {
-    const src = fs.readFileSync(WORKFLOW, 'utf8');
-    // #5861: the phase directory is scoped through ${PLANNING_ROOT} (flat: .planning), not a root literal.
-    assert.ok(
-      src.includes('${PLANNING_ROOT}/phases/') && src.includes('mkdir -p "${PHASE_DIR}"'),
-      'add-backlog.md must create a phase directory under ${PLANNING_ROOT}/phases/',
-    );
-  });
-
-  test('uses generate-slug for the directory name', () => {
+  test('creates the phase directory with the scaffold verb, which slugs the name and writes .gitkeep', () => {
+    // #7877: the verb owns the planning root, the slug and the project_code prefix; tests/run-workflows runs the block.
     const src = fs.readFileSync(WORKFLOW, 'utf8');
     assert.ok(
-      src.includes('generate-slug'),
-      'add-backlog.md must use gsd-sdk query generate-slug to build the phase directory slug',
+      src.includes('gsd_run query scaffold phase-dir --phase {next} --name @run:description --gitkeep --run {run}'),
+      'add-backlog.md must create the 999.x directory with scaffold phase-dir',
     );
   });
 

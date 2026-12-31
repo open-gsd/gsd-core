@@ -441,6 +441,7 @@ const ORCH_VERBS = {
   'check.decision-format': gate('decision-format'),
   'check.evaluation-scope': [['check', 'evaluation-scope', '--phase', '3'], ['check', 'evaluation-scope', '--phase', '3', 'zzword']],
   'check.gap-analysis-plan-post': gate('gap-analysis-plan-post'),
+  'check.phase-not-started': gate('phase-not-started'),
   'check.predicate': [['check', 'predicate', '--predicate', HOLDS], ['check', 'predicate', '--predicate', HOLDS, 'zzword']],
   'check.prohibition-enforcement': gate('prohibition-enforcement'),
   'check.tdd-red-evidence': gate('tdd-red-evidence'),
@@ -492,6 +493,8 @@ const VERBATIM = {
   'quick-batch.complete': ['description'],
   'quick-batch.merge-routing': ['detail'],
   'quick-batch.parse-args': ['text'],
+  // #7877: the value that a step stores in a run is the user's own text.
+  'run.set': ['value'],
   // #6090: values that are the caller's own text, or (`worktree`) take the next token whatever it looks like.
   'git.base-branch': ['is-protected'],
   'task.is-behavior-adding': ['task-content'],

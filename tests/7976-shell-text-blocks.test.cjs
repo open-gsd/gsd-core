@@ -273,9 +273,12 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
     });
 
     test(`${shell}: add-backlog.md: a refused setting stops the block before the ROADMAP entry`, (t) => {
-      const [block] = blocks('gsd-core/workflows/add-backlog.md', 'phase.next-decimal');
+      // #7877: each block of this workflow is one call, so the check has a block of its own.
+      const [block] = blocks('gsd-core/workflows/add-backlog.md', 'init.quick-batch');
       assert.equal(run(t, shell, block, { SETTINGS_EXIT: '1' }).exitCode, 1);
       assert.equal(run(t, shell, block).exitCode, 0);
+      const text = fs.readFileSync(path.join(ROOT, 'gsd-core/workflows/add-backlog.md'), 'utf8');
+      assert.ok(text.indexOf('init.quick-batch') < text.indexOf('## Step 3: Write ROADMAP entry'));
     });
 
     for (const [name, env] of [['a failed checkout', { BASE_BRANCH: 'main', CHECKOUT_EXIT: '1' }], ['an empty base branch', { BASE_BRANCH: '' }]]) {

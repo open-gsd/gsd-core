@@ -868,6 +868,11 @@ interface PhaseResolutionOptions {
   context?: PhaseDirectoryContext;
   /** ADR-7241 rule 6: a milestone version (`1.0` or `v1.0`) that scopes the lookup exactly. */
   milestone?: string | null;
+  /**
+   * #7976: the caller refuses an unsafe folder name itself, because it answers with a reason of its own. It must
+   * check each name below the planning folder, as `refuseUnsafePhaseFolder` does.
+   */
+  callerChecksFolder?: boolean;
 }
 
 /**
@@ -1017,7 +1022,9 @@ function resolvePhaseRecord(
   }
 
   // #7976: the selected folder goes into shell text in workflows. Candidates and other phases are not checked.
-  if (status === 'directory' && selected) refuseUnsafePhaseFolder(ctx, path.join(cwd, selected.directory));
+  if (status === 'directory' && selected && !opts.callerChecksFolder) {
+    refuseUnsafePhaseFolder(ctx, path.join(cwd, selected.directory));
+  }
 
   const diskName = status === 'directory' && selected ? selected.phase_name : null;
   const roadmapName = roadmap && typeof roadmap.phase_name === 'string' && roadmap.phase_name !== ''

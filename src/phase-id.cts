@@ -1741,25 +1741,43 @@ const UNSAFE_PHASE_DIRECTORY_PART_RE = /[/\\\0]|\.\./;
 class PhaseDirectoryNameError extends Error {
   constructor(message: string, readonly kind: 'invalid' | 'collision' = 'invalid') { super(message); }
 }
-/** The name shape a reader compares with what is on disk; it refuses paths only. */
+/** The shape of a directory name. Readers use it: a name that exists is read as it is. */
 function phaseDirectoryShape(id: string, slug: string, projectCode?: string | null): string {
-  if (!id || [id, slug, projectCode ?? ''].some(part => UNSAFE_PHASE_DIRECTORY_PART_RE.test(part))) {
+  if (UNSAFE_PHASE_DIRECTORY_PART_RE.test(projectCode ?? '')) {
+    throw new PhaseDirectoryNameError('Invalid phase id or directory component: the setting project_code holds a path, ".." or NUL. Change it.');
+  }
+  if (!id || [id, slug].some(part => UNSAFE_PHASE_DIRECTORY_PART_RE.test(part))) {
     throw new PhaseDirectoryNameError('Invalid phase id or directory component: paths, .. and NUL are not allowed');
   }
   return `${projectCode ? `${projectCode}-` : ''}${id}-${slug}`;
 }
+
+/**
+ * A folder name that a command of a workflow cannot carry. It holds each character of `isShellUnsafeText`
+ * (#7976) and each other control character.
+ */
+const UNSAFE_COMMAND_NAME_RE = /[`'"$\\\x00-\x1f\x7f]/;
+const isUnsafeFolderName = (name: string): boolean => UNSAFE_COMMAND_NAME_RE.test(name);
+const UNSAFE_NAME_CHARACTERS = 'a quote, a backtick, "$", a backslash or a control character';
 
 /** #7976: refuse text that a workflow cannot put into shell text, in a name that is about to be written. */
 function assertWritableNamePart(what: string, value: string, remedy: string): void {
   if (isShellUnsafeText(value)) throw new PhaseDirectoryNameError(shellUnsafeMessage(what, value, remedy));
 }
 
-/** The name of a phase folder that a writer creates. */
+/** The name of a directory that is about to be made. */
 function phaseDirectoryName(id: string, slug: string, projectCode?: string | null): string {
   const name = phaseDirectoryShape(id, slug, projectCode);
   assertWritableNamePart('The setting project_code', projectCode ?? '', 'Change the setting project_code in .planning/config.json.');
   assertWritableNamePart('Phase id', id, 'Choose a phase id without these characters.');
   assertWritableNamePart('Phase slug', slug, 'Choose a title without these characters.');
+  // The other control characters.
+  if (projectCode && isUnsafeFolderName(projectCode)) {
+    throw new PhaseDirectoryNameError(`The setting project_code holds ${UNSAFE_NAME_CHARACTERS}. Change it.`);
+  }
+  if (isUnsafeFolderName(id) || isUnsafeFolderName(slug)) {
+    throw new PhaseDirectoryNameError(`The phase id holds ${UNSAFE_NAME_CHARACTERS}. Choose another id.`);
+  }
   return name;
 }
 
@@ -1783,6 +1801,15 @@ function recordedPhaseKey(id: string): string {
   // Whole-token normalization can discard a letter-suffixed continuation
   // (2A-2). Normalize its segments independently so it never aliases 2A.
   return (LEGACY_PHASE_ID_RE.test(id) ? id.split('-').map(normalizePhaseName).join('-') : id).toLowerCase();
+}
+
+/** Whether two typed references name one phase (#7877). A custom id stays whole; extra leading zeros do not count. */
+function samePhaseReference(a: string, b: string, projectCode?: string | null): boolean {
+  const key = (ref: string): string => {
+    const body = stripConfiguredProjectCodePrefix(ref, projectCode);
+    return recordedPhaseKey(isCustomPhaseId(body) ? body : body.split('-').map(part => part.replace(/^0+(?=\d)/, '')).join('-'));
+  };
+  return key(a) === key(b);
 }
 
 const CUSTOM_PHASE_ID_FILE = '.phase-id';
@@ -2509,6 +2536,8 @@ const phaseIdExports = {
   phaseScanTokenSource,
   phaseDirectoryName,
   phaseDirectoryShape,
+  isUnsafeFolderName,
+  samePhaseReference,
   validateCustomPhaseId,
   validateCustomPhaseIds,
   PhaseDirectoryNameError,

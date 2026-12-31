@@ -35,6 +35,21 @@ The secret-read guard also applies these rules (#7978):
 - A span that only tests whether a file exists, such as `$([ -f .env ] && echo prod)`, does not read the file.
 - The words that `xargs` gives fill the file options of `file` and `dd`, and the request fields of `gh` and `httpie`.
 
+The secret-read guard also limits the work that a command can cause (#7979):
+
+- Some work grows with the square of the length of a command. The guard counts that work in its budgets.
+- Examples are many words that open with `{(` and a `parallel` argument with many dots.
+- For a `parallel` argument, the guard counts at most the length of the word times the number of its dots.
+- It does this only when the command holds `{.}`, `{/.}` or `{=`.
+- Many commands that read many here-strings or here-documents are a third example.
+- So is one command with tens of thousands of here-strings that `xargs` or a pipe reads.
+- So are tens of thousands of `echo`, `printf` or `cat` commands in one process substitution, such as `source <(…)`.
+- So are tens of thousands of `cat` commands in a group that a pipe sends to `bash`.
+- One very long here-document in such a group, and nested process substitutions, can also reach the limit.
+- Wrappers between many shell keywords, such as `! env ! env`, are a fourth example.
+- Such a command can be `command-too-complex` at a much smaller size than the length limit.
+- The guard reads the writes of `echo`, `printf`, `cat` and `tee` in order, but not for all shell forms.
+
 The guard does not follow these forms:
 
 - Words that `xargs` reads from a file, or from a program such as `ls`. The guard cannot check them as options or fields.
