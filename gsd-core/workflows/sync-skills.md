@@ -1,6 +1,6 @@
 @~/.claude/gsd-core/references/response-language-directive.md
 
-# sync-skills — Cross-Runtime GSD Skill Sync
+# sync-skills — GSD Skill Sync
 
 **Command:** `/gsd:update --sync`
 

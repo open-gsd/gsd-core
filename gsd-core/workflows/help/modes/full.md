@@ -621,7 +621,7 @@ Usage: `/gsd:help --brief debug`
 **`/gsd:update [--sync] [--reapply] [--next | --rc]`**
 Update GSD to latest version with changelog preview.
 
-- `--sync` — sync managed GSD skills across runtime roots (replaces the former `gsd-sync-skills`)
+- `--sync` — check the managed GSD skills of one runtime (replaces the former `gsd-sync-skills`)
 - `--from <runtime>` and `--to <runtime>` — the runtimes of `--sync`. Both must be the same runtime.
 - `--dry-run` (default) or `--apply` — options of `--sync`. The check writes no file with either one.
 - `--reapply` — reapply local modifications after an update (replaces the former `gsd-reapply-patches`)
