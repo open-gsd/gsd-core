@@ -93,7 +93,7 @@ To continue, run the part with the protected name as a separate command, or use 
 The guard also refuses a command that gives a command reader the text of two or more writers. A command reader is `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, `eval`, `$SHELL`, or `source` with a process substitution or `/dev/stdin`. The writers are `echo`, `printf`, `cat` and `tee`:
 
 - The texts of the writers, in their written order, make a protected name. A part of a variable also counts.
-- A text that ends its line joins nothing after it. This is not true when a pipe stage that is not a known shell has a further stage. It is also not true when such a stage is in a substitution. A known shell is the plain name of a shell, or `source` or `.`. An example is `| tr -d '\n' | bash`. No text can have `+=`. No text can give a variable that a text uses a value with a variable in it. The text cannot end with a backslash.
+- A text that ends its line joins nothing after it. This is not true when a pipe stage that is not a known shell has a further stage. It is also not true when such a stage is in a substitution. A known shell is the plain name of a shell, or `source` or `.`. An example is `| tr -d '\n' | bash`. No text can have `+=`. No text can give a variable or an argument a value with a variable in it. The text cannot end with a backslash.
 - A writer between two others keeps them apart only in a plain list. A plain list has writers with `;` or newlines between them, and no inner group, `&&`, `||`, pipe, function, `exec`, `trap`, alias or output redirect. The command must not define `echo` or `printf` again.
 - The command does not need to name the protected file.
 - Of a text longer than 512 characters, the guard reads the first 256 and the last 256 characters.

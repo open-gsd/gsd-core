@@ -10535,17 +10535,10 @@ function plainList(writers) {
   });
 }
 
-// An assignment whose value has a variable, and a use of a variable. A value is read to the next `=` and an index to
-// the next `[`, so one pass reads them.
-const COPY_RE = /\b([A-Za-z_]\w*)(?:\[[^[\]]*\])?=[^\s;&|=]*\$\{?[A-Za-z_]/g;
-const USE_RE = /\$\{?[!#]?([A-Za-z_]\w*)/g;
-// Whether the texts append to a variable, or give one that a text uses a value with a variable.
-function appends(texts) {
-  const all = texts.join('\n');
-  if (all.includes('+=')) return true;
-  const used = new Set([...all.matchAll(USE_RE)].map((m) => m[1]));
-  return [...all.matchAll(COPY_RE)].some((m) => used.has(m[1]));
-}
+// A variable by its name. No value is read and no use is looked for: one that stands anywhere after a `=` counts.
+const VARIABLE_RE = /\$(?:\{[!#]?)?[A-Za-z_]/;
+// Whether the text appends to a variable, or may give one a value with a variable.
+const appends = (text) => text.includes('+=') || (text.includes('=') && VARIABLE_RE.test(text.slice(text.indexOf('='))));
 // A quoted string, also one that does not close, or an escaped character. One pass reads them.
 const QUOTED_OR_ESCAPED_RE = /'[^']*(?:'|$)|"[^"\\]*(?:\\[^][^"\\]*)*(?:"|\\?$)|\\[^]/g;
 const STAGE_END_RE = /(\|\||&&|;|\n|(?<!>)\|&?)/;
@@ -10610,7 +10603,7 @@ function joinsAcrossWriters(writers) {
   const plain = !redefined && plainList(writers);
   const given = writers.map(literalTexts);
   // A line end stops a join only where the list goes to its reader with no filter and no text is appended.
-  const stops = !filtered && !redefined && !appends(given.flatMap(({ texts }) => texts));
+  const stops = !filtered && !redefined && !appends(given.flatMap(({ texts }) => texts).join('\n'));
   for (const [k, { texts, ends: endsText, known, fed }] of given.entries()) {
     // In a substitution, the texts of a here-string or here-document are also judged on their own.
     if (fed && stdoutGoes(writers[k].segTokens ?? []) !== 'away') for (const text of texts) unreadWriters.fed.push(text);
@@ -14721,7 +14714,7 @@ function startsCommand(text) {
   // `x=$(` is the value of an assignment and `a$(` a part of a word, so no command starts there.
   if (!/(?:^|[ \t\n;&|({)])$/.test(opened)) return false;
   // The `(` or `{` of an assigned value does not start the command of the substitution.
-  const before = opened.replace(/=(?:\$\{[^ \t\n{}]*\}|\$\([^ \t\n()]*\))/g, '=_')
+  const before = opened.replace(/=(?:\$\{[^{}\n]*\}|\$\([^()\n]*\))/g, '=_')
     .replace(CASE_PATTERN_RE, ';').replace(REDIRECT_WORD_RE, ' ');
   return [before, before.replace(QUOTED_OR_ESCAPED_RE, '_')].some((read) => {
     const words = read.slice(Math.max(...[';', '&', '|', '\n', '(', '{'].map((c) => read.lastIndexOf(c))) + 1)
