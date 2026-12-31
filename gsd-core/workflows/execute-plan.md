@@ -61,6 +61,8 @@ Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir
 
 If `.planning/` missing: error.
 
+`<commit_unit>`, if given, is `{phase}-{plan}` in commits.
+
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 @~/.claude/gsd-core/references/executor-state-sections.md
@@ -202,7 +204,7 @@ Pattern B only (verify-only checkpoints). Skip for A/C.
    Truncation at this boundary is a known failure mode (see #2070 rescue logic in
    execute-phase.md step 5.5).
 
-   `<commit_unit>`, if given, is `{phase}-{plan}` in commits. After ALL segments, aggregate files/deviations/decisions, create SUMMARY.md, self-check:
+   After ALL segments, aggregate files/deviations/decisions, create SUMMARY.md, self-check:
    - Verify key-files.created exist on disk with `[ -f ]`
    - Check `: "${GSD_WS?}"; gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw ${GSD_WS:+--ws=${GSD_WS##* }}` returns `commits` with ≥1 entry (commits on THIS branch only — #5164; a commit that lives only on another branch does not satisfy the check; exit `69` means the scope could not be resolved, which is a failed self-check, never "no commits yet")
    - Re-run ALL `<acceptance_criteria>` from every task — if any fail, fix before finalizing SUMMARY
