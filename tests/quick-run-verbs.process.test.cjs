@@ -476,3 +476,62 @@ describe('#7888: quick_dir_rel is relative to the checkout, not to the project (
     assert.ok(init.quick_dir_rel.startsWith('app/.planning/quick/'), init.quick_dir_rel);
   });
 });
+
+const initOfRun = (project, text) => ['query', 'init.quick', '--run', startRun(project, 'quick', text)];
+
+describe('#7888: init.quick refuses a name that a later call cannot use', () => {
+  // An option, a quote, and a name that git refuses as a branch.
+  for (const template of ['-x{slug}', 'quick/"{slug}', 'quick/..{num}']) {
+    test(`git.quick_branch_template ${template} is refused, and no task folder is made`, (t) => {
+      const project = makeProject(t, { git: true, config: { git: { quick_branch_template: template } } });
+      const { error } = refused(project, initOfRun(project, 'Fix it'), 'usage');
+      assert.ok(error.message.includes('git.quick_branch_template'), error.message);
+      assert.deepEqual(quickDirs(project), []);
+    });
+  }
+
+  test('a template that gives a branch name is used', (t) => {
+    const project = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{num}-{slug}' } } });
+    const init = ok(project, initOfRun(project, 'Fix it'));
+    assert.equal(init.branch_name, `quick/${init.quick_id}-fix-it`);
+  });
+
+  const submodule = (entry) => `[submodule "a"]\n\tpath = ${entry}\n\turl = ../a\n`;
+
+  test('a submodule path with a "$" is refused with the path, and no task folder is made', (t) => {
+    const project = makeProject(t, { git: true });
+    writeFile(project, '.gitmodules', submodule('libs/a$b'));
+    const { error } = refused(project, initOfRun(project, 'Fix it'), 'usage');
+    assert.ok(error.message.includes('libs/a$b'), error.message);
+    assert.deepEqual(quickDirs(project), []);
+  });
+
+  test('a plain submodule path is listed', (t) => {
+    const project = makeProject(t, { git: true });
+    writeFile(project, '.gitmodules', submodule('libs/plain'));
+    assert.deepEqual(ok(project, initOfRun(project, 'Fix it')).submodule_paths, ['libs/plain']);
+  });
+});
+
+describe('#7888: a task whose description has no slug letters', () => {
+  test('gets the folder <id>-quick, and a second call gives the same task', (t) => {
+    const project = makeProject(t);
+    const call = initOfRun(project, '修复登录');
+    const first = ok(project, call);
+    assert.deepEqual(quickDirs(project), [`${first.quick_id}-quick`]);
+    const second = ok(project, call);
+    assert.deepEqual([second.quick_id, second.task_dir], [first.quick_id, first.task_dir]);
+    assert.ok(first.task_dir.endsWith(`/${first.quick_id}-quick`), first.task_dir);
+  });
+});
+
+describe('#7888: check dispatch-gate and a record that the guards do not get', () => {
+  test('a phase record that is not saved blocks, and the plain query keeps its answer', (t) => {
+    const project = gateFixture(t);
+    // A file in the place of the folder of the records of each phase.
+    writeFile(project, '.gsd/dispatch-isolation', 'x\n');
+    const verdict = gate(project, ['--phase', '7']);
+    assert.deepEqual([verdict.block, verdict.reason, verdict.isolation], [true, 'record_not_written', 'none'], JSON.stringify(verdict));
+    assert.equal(ok(project, ['query', 'dispatch-isolation', '--raw', '--phase', '7']), 'harness-worktree');
+  });
+});
